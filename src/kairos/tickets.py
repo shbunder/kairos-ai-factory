@@ -113,6 +113,8 @@ def _clean(store: Store, project: str, fields: Row, key: str | None = None) -> R
         if blocker == key:
             raise Refused('A ticket cannot wait for itself.')
         get(store, project, blocker)
+    if fields.get('repo'):
+        projects.place(store, project, fields['repo'])
     return fields
 
 

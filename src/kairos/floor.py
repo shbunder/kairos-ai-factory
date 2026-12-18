@@ -138,22 +138,33 @@ def _see_sessions(store: Store, name: str, seen: list[Row]) -> None:
         store.tell(project, 'sessions')
 
 
-def _see_branches(store: Store, name: str, project: str, found: list[Row]) -> None:
+def _shown_as(repo: str, branch: str) -> str:
+    """A branch of a further repository carries that repository's name, so two never look like one."""
+    return f'{repo}:{branch}' if repo else branch
+
+
+def _see_branches(store: Store, name: str, space: str, found: list[Row]) -> None:
+    """`space`: the project, or the project and one of its further repositories."""
+    project, _, repo = space.partition('.')
     if store.one('SELECT id FROM projects WHERE id = ?', project) is None:
         return
-    before = store.all('SELECT name, data FROM branches WHERE project = ? AND machine = ?', project, name)
-    if {r['name']: r['data'] for r in before} == {b['name']: b for b in found}:
+    here = store.all('SELECT name, data FROM branches WHERE project = ? AND machine = ?', project, name)
+    before = {r['name']: r['data'] for r in here if r['name'].rpartition(':')[0] == repo}
+    after = {_shown_as(repo, b['name']): b for b in found}
+    if before == after:
         return
-    store.run('DELETE FROM branches WHERE project = ? AND machine = ?', project, name)
-    for branch in found:
-        store.add('branches', project=project, machine=name, name=branch['name'], data=branch, seen=now())
+    for gone in before:
+        store.run('DELETE FROM branches WHERE project = ? AND machine = ? AND name = ?', project, name, gone)
+    for shown, branch in after.items():
+        store.add('branches', project=project, machine=name, name=shown, data=branch, seen=now())
     store.tell(project, 'branches')
 
 
 def branches(store: Store, who: Who, project: str) -> list[Row]:
     """One line per branch, with every machine it is on and the ticket it is for."""
     who.may_use(project)
-    by_branch = {t['branch']: t['key'] for t in tickets.board(store, who, project) if t['branch']}
+    rows = tickets.board(store, who, project)
+    by_branch = {_shown_as(t['repo'], t['branch']): t['key'] for t in rows if t['branch']}
     out: dict[str, Row] = {}
     for row in store.all('SELECT * FROM branches WHERE project = ? ORDER BY name', project):
         data = row['data']
@@ -192,8 +203,16 @@ def changes(store: Store, who: Who, project: str, branch: str) -> Row:
     told = {'state': 'asked', 'text': '', 'error': '', 'commit_at': line['at'], 'at': now()}
     with store.change():
         store.put('changes', ('project', 'branch'), project=project, branch=branch, **told)
-        base = projects.get(store, project)['settings']['branch']
-        _job(store, place, 'changes', '', {'project': project, 'branch': branch, 'base': base})
+        repo, _, ref = branch.rpartition(':')
+        its = projects.place(store, project, repo)
+        payload = {
+            'project': project,
+            'branch': branch,
+            'base': its['branch'],
+            'space': its['space'],
+            'ref': ref,
+        }
+        _job(store, place, 'changes', '', payload)
     return told
 
 
@@ -338,12 +357,14 @@ def _under(store: Store, gate: Row) -> str:
 
 def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str) -> str:
     states = ' -> '.join(s['id'] for s in settings['states'])
+    its = projects.place(store, ticket['project'], ticket['repo'])
     parts = [
         f'Your ticket is {ticket["key"]}: {ticket["title"]}',
         ticket['body'],
         f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
         _under(store, ticket),
-        f'You are on the branch {ticket["branch"]}; the main branch is {settings["branch"]}.',
+        f'You are on the branch {ticket["branch"]}; the main branch is {its["branch"]}.',
+        f'You work in the repository {its["name"]}: {its["address"]}' if its['name'] else '',
         f'States a ticket goes through: {states}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
         f"The project's check: {settings['check']}" if settings['check'] else '',
@@ -514,10 +535,13 @@ def take(store: Store, name: str) -> list[Row]:
 def _details(store: Store, one: Row) -> Row:
     project = projects.get(store, one['project'])
     settings = project['settings']
+    ticket = tickets.get(store, project['id'], one['ticket']) if one['ticket'] else {'repo': ''}
+    its = projects.place(store, project['id'], ticket['repo'])
     return {
         'project': project['id'],
-        'repo': project['repo'],
-        'base': settings['branch'],
+        'repo': its['address'],
+        'base': its['branch'],
+        'space': its['space'],
         'role': one['role'],
         'role_text': role_text(store, project['id'], one['role']),
         'name': one['name'],

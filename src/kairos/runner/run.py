@@ -130,7 +130,8 @@ class Runner:
     def _changes(self, job: Row) -> None:
         told = {'project': job['project'], 'branch': job['branch']}
         try:
-            told['text'] = self.spaces.changes(job['project'], job['base'], job['branch'])
+            space, ref = job.get('space', job['project']), job.get('ref', job['branch'])
+            told['text'] = self.spaces.changes(space, job['base'], ref)
         except Refused as no:
             told['error'] = no.said
         self.post('changes', told)
@@ -143,10 +144,11 @@ class Runner:
             raise Refused(
                 f'This machine may not work on {repo_key(job["repo"])}. Its runner.toml says what it may.'
             )
+        space = job.get('space', job['project'])  # a project's further repository has folders of its own
         folder = (
-            self.spaces.for_branch(job['project'], job['repo'], job['base'], job['branch'])
+            self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
             if job['branch']
-            else self.spaces.for_reading(job['project'], job['repo'], job['base'])
+            else self.spaces.for_reading(space, job['repo'], job['base'])
         )
         notes = self.config.root / 'sessions' / job['session']
         notes.mkdir(parents=True, exist_ok=True, mode=0o700)

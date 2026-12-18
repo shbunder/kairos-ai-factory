@@ -140,6 +140,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         blocked_by: list[str] | None = None,
         covers: list[str] | None = None,
         gate: str = '',
+        repo: str = '',
         project: str = '',
     ) -> Row:
         """Adds a ticket: type story, bug, finding, task or gate; priority 1 (first) to 5. `key` only when
@@ -147,11 +148,12 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
         A gate is a ticket over the tickets it `covers`: work that is landed and tested as one. It can be
         worked on once all of them came as far as the gate stands, and when it is done they are done with
-        it. `gate` puts a new ticket under a gate that is there, such as a finding from its test."""
+        it. `gate` puts a new ticket under a gate that is there, such as a finding from its test. `repo`: for
+        a project with several repositories, the name of the one this ticket is for; `project` lists them."""
         me, id = who(), here(project)
         fields = {
             'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone, 'area': area,
-            'priority': priority, 'blocked_by': blocked_by or [], 'covers': covers or [],
+            'priority': priority, 'blocked_by': blocked_by or [], 'covers': covers or [], 'repo': repo,
         }  # fmt: skip
         with store.change():
             made = tickets.add(store, me, id, title, key, state, **fields)
@@ -187,12 +189,15 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         blocked_by: list[str] | None = None,
         branch: str | None = None,
         covers: list[str] | None = None,
+        repo: str | None = None,
         project: str = '',
     ) -> Row:
-        """Changes what a ticket says. Only what you give changes. `covers`: all tickets under a gate."""
+        """Changes what a ticket says. Only what you give changes. `covers`: all tickets under a gate.
+        `repo`: which of the project's repositories it is for, by name; '' is the first."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
             'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch, 'covers': covers,
+            'repo': repo,
         }  # fmt: skip
         return _brief(tickets.edit(store, who(), here(project), key, **fields))
 

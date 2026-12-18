@@ -507,10 +507,14 @@ def _repos(store: Store) -> list[Row]:
     for row in store.all("SELECT id FROM projects WHERE archived = 0 AND repo != ''"):
         project = projects.get(store, row['id'])
         done = tickets.closed_keys(store, row['id'])
-        branches = store.all("SELECT key, branch FROM tickets WHERE project = ? AND branch != ''", row['id'])
-        closed = [t['branch'] for t in branches if t['key'] in done]
-        base = project['settings']['branch']
-        out.append({'id': row['id'], 'repo': project['repo'], 'branch': base, 'closed': closed})
+        branches = store.all(
+            "SELECT key, branch, repo FROM tickets WHERE project = ? AND branch != ''", row['id']
+        )
+        for its in projects.places(project):
+            closed = [t['branch'] for t in branches if t['key'] in done and t['repo'] == its['name']]
+            out.append(
+                {'id': its['space'], 'repo': its['address'], 'branch': its['branch'], 'closed': closed}
+            )
     return out
 
 

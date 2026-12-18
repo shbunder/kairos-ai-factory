@@ -17,7 +17,7 @@ PROTOCOLS = 'https:ssh:file'  # not `ext`, which runs a program
 
 _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
 LONGEST = 2_000_000
-_ID = re.compile(r'[a-z][a-z0-9-]*')
+_ID = re.compile(r'[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)?')  # a project, or one of its further repositories
 
 
 class Workspaces:
