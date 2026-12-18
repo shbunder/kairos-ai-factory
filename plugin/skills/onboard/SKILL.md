@@ -32,7 +32,7 @@ Tell the person in a few lines: name and id, what you bring (how many tickets an
 
 ## 4. Bring it
 
-1. `create_project`: id, name, one sentence about it, the repository's address (again without what stands before an @), and settings: `prefix`, `states`, `at_most`, `branch`, `setup`, `check`, `land`.
+1. `create_project`: id, name, one sentence about it, the repository's address (of `https` again without what stands before an @; of ssh the name stays, as in `git@host:path`, but never a password), and settings: `prefix`, `states`, `at_most`, `branch`, `setup`, `check`, `land`.
 2. Send the documents straight from the disk. Do not write them out in tool calls.
    - See the names first: `python3 "${CLAUDE_PLUGIN_ROOT}/bin/send.py" docs FOLDER --to design --dry`.
    - Make a folder only you can read: `mktemp -d`. Ask for an `upload_address`, and put the address in a file in that folder with the tool Write. The address holds a key, and every user of the machine can read a command line: so never put it in a command, also not with `echo` or a here-document.

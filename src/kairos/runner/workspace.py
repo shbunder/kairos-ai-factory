@@ -16,7 +16,7 @@ from kairos.store import Row
 PROTOCOLS = 'https:ssh:file'  # not `ext`, which runs a program
 
 SIGN_IN = (
-    'This machine could not get {repo}. Kairos keeps no name, password or token with an address: if the'
+    'This machine could not get {repo}. Kairos keeps no password or token with an address: if the'
     ' repository asks for one, sign git in to it on this machine, or say under [rewrite] in runner.toml how'
     ' this machine reaches it. Git said:'
 )
@@ -63,26 +63,14 @@ class Workspaces:
         with self._lock:
             if not (folder / '.git').exists():
                 folder.parent.mkdir(parents=True, exist_ok=True)
-                self._get(repo, folder)
+                try:
+                    self._git(folder.parent, 'clone', '--quiet', '--', repo, folder.name)
+                except Refused as no:
+                    raise Refused(f'{SIGN_IN.format(repo=repo)} {no.said}') from no
             for given, used in self.rewrite.items():  # the sessions that work here use git themselves
                 self._git(folder, 'config', f'url.{used}.insteadOf', given)
             self._git(folder, 'fetch', '--quiet', '--prune', 'origin')
         return folder
-
-    def _get(self, repo: str, folder: Path) -> None:
-        """The hub keeps no name with an address, and ssh needs one. Nearly every server has `git` there, so
-        that is tried first; then the address as it is, with the name this machine's own ssh gives it."""
-        ways = [repo]
-        if re.match(r'ssh://[^/@]+/|[^/@:]+:(?!//)', repo) and not any(map(repo.startswith, self.rewrite)):
-            ways.insert(0, re.sub(r'^(ssh://)?', r'\1git@', repo))
-        said = ''
-        for way in ways:
-            try:
-                self._git(folder.parent, 'clone', '--quiet', '--', way, folder.name)
-                return
-            except Refused as no:
-                said = said or no.said
-        raise Refused(f'{SIGN_IN.format(repo=repo)} {said}')
 
     def cannot_push(self, project: str) -> str:
         """Why a session here could not push its work, or nothing. Asks the repository's server and sends

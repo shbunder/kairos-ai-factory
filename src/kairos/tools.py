@@ -105,7 +105,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     ) -> Row:
         """Adds a project to the factory. States, unless you give others: idea and ready (backlog),
         building, built and landed (active), done and dropped (closed). `repo`: the address of its
-        repository, without what stands before an @, which can be a password or a token.
+        repository. Of an https address leave out what stands before an @, which can be a password or a
+        token; in one for ssh the name stays, as in git@host:path.
 
         `settings` may hold: prefix (for ticket keys), states (a list of {id, title, column: backlog |
         active | closed}), at_most ({state: number}), sessions_per_ticket and sessions_per_day (the most

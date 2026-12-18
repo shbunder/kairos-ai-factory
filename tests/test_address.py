@@ -1,4 +1,4 @@
-"""No name, password or token in a repository's address is kept, shown or handed out by the hub."""
+"""No password or token in a repository's address is kept, shown or handed out by the hub."""
 
 import json
 import re
@@ -12,8 +12,9 @@ from test_agents_door import PLUGIN, use
 
 from kairos import floor, projects, tickets, tools
 from kairos import hub as hub_
-from kairos.address import bare
+from kairos.address import bare, nameless
 from kairos.errors import Refused
+from kairos.runner.config import Config
 from kairos.runner.workspace import Workspaces
 from kairos.store import Store
 from kairos.who import OWNER, make_key
@@ -22,27 +23,37 @@ SECRET = 'https://me:TOKEN@github.com/me/private.git'
 CLEAN = 'https://github.com/me/private.git'
 KIT = 'https://TOKEN@github.com/me/kit.git'
 KIT_CLEAN = 'https://github.com/me/kit.git'
-SAME = {
+KEPT = {
     SECRET: CLEAN,
     'https://TOKEN@github.com/me/private': 'https://github.com/me/private',
     'HTTPS://me:TO@KEN@github.com/me/private': 'HTTPS://github.com/me/private',
     'https://github.com/me/private?access_token=TOKEN': 'https://github.com/me/private',
     'https://github.com/me/private#TOKEN': 'https://github.com/me/private',
-    'git@github.com:me/private.git': 'github.com:me/private.git',
-    'ssh://git@github.com/me/pri@vate.git': 'ssh://github.com/me/pri@vate.git',
     'https://github.com:8443/me/private.git': 'https://github.com:8443/me/private.git',
+    'git@github.com:me/private.git': 'git@github.com:me/private.git',
+    'me:TO@KEN@github.com:me/private.git': 'me@github.com:me/private.git',
+    'me:TOKEN@github.com/me/private.git': 'github.com/me/private.git',
+    'TOKEN@github.com/me/private.git': 'github.com/me/private.git',
+    'ssh://git@github.com/me/pri@vate.git': 'ssh://git@github.com/me/pri@vate.git',
+    'ssh://git@github.com:22/me/private.git': 'ssh://git@github.com:22/me/private.git',
+    'SSH://me:TO@KEN@github.com/me/private.git': 'SSH://me@github.com/me/private.git',
+    'ssh://:TOKEN@github.com/me/private.git': 'ssh://github.com/me/private.git',
     '/srv/git/me@home/private.git': '/srv/git/me@home/private.git',
 }
 
 
-@pytest.mark.parametrize('given', SAME)
-def test_the_hub_and_the_plugin_take_the_same_off(given: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize('given', KEPT)
+def test_only_the_name_for_ssh_stays_and_what_the_plugin_sends_still_matches(
+    given: str, tmp_path: Path
+) -> None:
+    assert bare(given) == bare(bare(given)) == KEPT[given]
     git(tmp_path, 'init', '-q')
     git(tmp_path, 'remote', 'add', 'origin', given)
     ask = 'import sys; from origin import origin; print(origin(sys.argv[1]))'
     program = [sys.executable, '-c', ask, str(tmp_path)]
     said = subprocess.run(program, cwd=PLUGIN / 'bin', capture_output=True, text=True, check=True).stdout
-    assert (bare(given), said.strip()) == (SAME[given], SAME[given])
+    assert said.strip() == nameless(given) == nameless(KEPT[given])
+    assert projects.repo_key(said) == projects.repo_key(given) == projects.repo_key(KEPT[given])
 
 
 def test_what_the_owner_gives_is_kept_and_shown_without_it(hub: Hub) -> None:
@@ -63,7 +74,9 @@ def test_what_the_owner_gives_is_kept_and_shown_without_it(hub: Hub) -> None:
 
 
 def test_an_address_that_hides_another_is_still_refused(store: Store) -> None:
-    for given in ('https://evil.com?@github.com/me/x', 'https://github.com/me/../x'):
+    over_ssh = 'evil.com:x@github.com/me/x', 'git@evil.com:x@github.com/me/x'
+    for given in ('https://evil.com?@github.com/me/x', 'https://github.com/me/../x', *over_ssh):
+        assert not Config('', '', ('github.com/me/*',)).allows(given)
         with pytest.raises(Refused, match='repository address'):
             projects.create(store, OWNER, 'mine', 'Mine', '', given)
 
@@ -116,30 +129,37 @@ def test_a_clone_made_with_such_an_address_goes_on_being_fetched(repo: Path, tmp
     assert 'me:TOKEN@' in git(folder, 'config', 'remote.origin.url')
 
 
-@pytest.mark.parametrize('given', ['example.com:server.git', 'ssh://example.com/server.git'])
-def test_a_machine_goes_to_an_ssh_server_as_git_unless_it_says_otherwise(
-    given: str, repo: Path, tmp_path: Path
+@pytest.mark.parametrize(
+    'given, kept',
+    [
+        ('git@example.com:server.git', 'git@example.com:server.git'),
+        ('ssh://git:TOKEN@example.com/server.git', 'ssh://git@example.com/server.git'),
+    ],
+)
+def test_a_runner_of_an_older_version_still_gets_an_address_it_can_clone_over_ssh(
+    given: str, kept: str, hub: Hub, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    start = given.removesuffix('server.git')
-    as_git = start.replace('example.com', 'git@example.com')
-    for at, way in enumerate((as_git, start)):  # the second: what the machine itself says goes first
-        folder = Workspaces(tmp_path / str(at), {way: f'{repo.parent}/'}).refresh('thing', given)
-        assert git(folder, 'config', 'remote.origin.url') == f'{way}server.git'
-
-
-def test_when_it_knows_no_name_the_machines_own_ssh_has_the_last_word(
-    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+    """It gives git the address just as the hub says it, and its ssh knows no name of its own."""
     ssh = tmp_path / 'ssh'
     ssh.write_text(
-        '#!/bin/sh\ncase "$*" in *git@*) echo "no git here" >&2; exit 255;; esac\n'
+        '#!/bin/sh\ncase "$*" in *git@example.com*) ;; *) echo "who are you" >&2; exit 255;; esac\n'
         f'exec git-upload-pack {repo}\n'
     )
     ssh.chmod(0o755)
     monkeypatch.setenv('GIT_SSH', str(ssh))
     monkeypatch.setenv('GIT_SSH_VARIANT', 'simple')
-    folder = Workspaces(tmp_path / 'work').refresh('thing', 'example.com:server.git')
-    assert (folder / 'README.md').exists()
+    projects.create(hub.store, OWNER, 'mine', 'Mine', '', given, {'prefix': 'M'})
+    tickets.add(hub.store, OWNER, 'mine', 'One', 'M-1', 'ready')
+    runner = hub.key('machine', 'box')
+    hello = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
+    hub.web.post('/api/runner/hello', json=hello, headers=runner).raise_for_status()
+    told = hub.web.post('/api/runner/report', json=hello, headers=runner).json()
+    floor.start(hub.store, OWNER, 'mine', 'M-1', '')
+    job = hub.web.post('/api/runner/take', json={}, headers=runner).json()
+    said = [one['repo'] for one in told['repos']] + re.findall(r'"repo": "([^"]+)"', json.dumps(job))
+    assert said == [kept, kept]
+    git(tmp_path, 'clone', '-q', '--', kept, 'clone')
+    assert (tmp_path / 'clone' / 'README.md').exists()
 
 
 def test_the_owner_is_told_what_to_do_when_a_new_clone_needs_a_sign_in(tmp_path: Path) -> None:

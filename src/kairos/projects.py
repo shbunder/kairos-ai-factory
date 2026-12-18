@@ -4,7 +4,7 @@ import re
 from typing import Any
 
 from kairos import sorting
-from kairos.address import bare
+from kairos.address import bare, nameless
 from kairos.errors import Refused, missing
 from kairos.given import Shape
 from kairos.store import Row, Store, now
@@ -68,7 +68,7 @@ DEFAULTS: Row = {
 
 def repo_key(url: str) -> str:
     """One spelling for a repository's address: git@github.com:a/b.git and https://github.com/a/b are one."""
-    short = re.sub(r'^(https?|ssh|git)://', '', bare(url), flags=re.IGNORECASE).replace(':', '/', 1)
+    short = re.sub(r'^(https?|ssh|git)://', '', nameless(url), flags=re.IGNORECASE).replace(':', '/', 1)
     return re.sub(r'(\.git)?/*$', '', short).lower()
 
 
@@ -91,14 +91,15 @@ def check_states(states: Any) -> None:
 
 def an_address(repo: str) -> str:
     """As Kairos keeps it. Only a plain address: no other one can hide in it, and git reads it the way
-    `repo_key` does. And no name, password or token: a machine has its own sign-in."""
+    `repo_key` does. And no password or token: a machine has its own sign-in."""
     if not is_plain(repo):
-        raise Refused('A repository address has no .., ?, #, %, backslash or space.')
+        raise Refused('A repository address has no .., ?, #, %, backslash or space, and no @ after host:')
     return bare(repo)
 
 
 def is_plain(repo: str) -> bool:
-    return not re.search(r'\.\.|[?#%\\\s\x00-\x1f]', repo)
+    """Git goes to `evil.com` for evil.com:x@github.com/me/thing, whatever stands after the @."""
+    return not re.search(r'\.\.|[?#%\\\s\x00-\x1f]|^[^/:]+:[^/]*@', repo)
 
 
 def _check_kinds(given: Row) -> None:

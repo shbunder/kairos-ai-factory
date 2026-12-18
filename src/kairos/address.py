@@ -1,4 +1,4 @@
-"""The address of a repository, as Kairos keeps it: without a name, password or token."""
+"""The address of a repository, as Kairos keeps it: without a password or token."""
 
 import contextlib
 import json
@@ -9,9 +9,22 @@ TOLD = 'You work in the repository '  # as floor.py tells a session, with a name
 
 
 def bare(address: str) -> str:
-    """The same rule as plugin/bin/origin.py, which stands alone on a machine; a test holds them together."""
+    """Without what can be a secret: all that stands before the @, and what follows a ? or #. Only the name
+    in an address for ssh stays, as in git@host:path: it is no secret, and a machine needs it to get there."""
     plain = re.split(r'[?#]', address.strip())[0]
-    return re.sub(r'^([a-z][a-z0-9+.-]*://)?[^/]*@', r'\1', plain, flags=re.IGNORECASE)
+    parts = re.match(r'([a-z][a-z0-9+.-]*://)?([^/]*)@(.*)', plain, flags=re.IGNORECASE | re.DOTALL)
+    if not parts:
+        return plain
+    scheme, before, rest = parts[1] or '', parts[2], parts[3]
+    over_ssh = 'ssh' in scheme.lower() if scheme else ':' in rest.split('/')[0]
+    name = before.split(':')[0] if over_ssh else ''
+    return f'{scheme}{name}@{rest}' if name else f'{scheme}{rest}'
+
+
+def nameless(address: str) -> str:
+    """To compare, and what the plugin sends: plugin/bin/origin.py has the same rule, because it stands
+    alone on a machine. A test holds them together."""
+    return re.sub(r'^([a-z][a-z0-9+.-]*://)?[^/]*@', r'\1', bare(address), flags=re.IGNORECASE)
 
 
 def clean(db: sqlite3.Connection) -> None:
