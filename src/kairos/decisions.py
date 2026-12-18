@@ -26,7 +26,7 @@ def record(
     session: str = '',
 ) -> Row:
     """`session`: for one opened by hand, so its question shows where it came from."""
-    who.may_use(project)
+    who.may_change(project)
     settings = projects.get(store, project)['settings']
     if not what.strip() or not why.strip():
         raise Refused('Say what you would do, and why.')

@@ -3,7 +3,7 @@ import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open,
 
 const GROUPS = [['Waits for you', ['waiting']], ['At work', ['working', 'starting', 'queued']], [STATE_WORDS.held, ['held']], ['Quiet', ['idle']], ['Finished', ['ended', 'failed']]];
 
-export const Where = ({ machines, id, size = 13 }) => { const m = machines.find((x) => x.id === id); return html`<span class="row" style="gap:5px" title=${m && !m.on ? 'This machine is off' : ''}><${Icon} name=${MACHINE[m?.kind] || 'server'} size=${size} /><span class="cut">${m?.name || id}${m && !m.on ? ' (off)' : ''}</span></span>`; };
+export const Where = ({ machines, id, size = 13 }) => { if (!id) return html`<span title="No machine of the factory sees this session">On their own computer</span>`; const m = machines.find((x) => x.id === id); return html`<span class="row" style="gap:5px" title=${m && !m.on ? 'This machine is off' : ''}><${Icon} name=${MACHINE[m?.kind] || 'server'} size=${size} /><span class="cut">${m?.name || id}${m && !m.on ? ' (off)' : ''}</span></span>`; };
 
 const OVER = ['ended', 'failed'];
 const Doing = ({ s }) => html`<span class=${s.ticket ? 'mono' : 'dim'}>${DOING(s)}</span>`;
@@ -89,7 +89,7 @@ function Session({ id, project, overview, ask }) {
       ${s.folder && html`<span class="row mono" style="gap:5px;overflow-wrap:anywhere"><${Icon} name="folder" size=${13} />${s.folder}</span>`}
       <span class="row" style="gap:5px"><${Icon} name="smartphone" size=${13} />${s.address ? html`<span>In the Claude app: <b>${s.seen_as || 'without a name'}</b></span>` : whyNoLink(s, overview.machines)}</span></div>
     <div class="log" ref=${log} onScroll=${(e) => { atEnd.current = e.target.scrollHeight - e.target.scrollTop - e.target.clientHeight < 60; }}>
-      ${!s.ours && html`<div class="empty"><h2>Opened by hand</h2><p>${s.who.name} opened this session at the machine${s.name ? html`, under the name <b>${s.name}</b>` : ''}. Kairos sees that it is there, what state it is in and which ticket it took, but not what it says.</p></div>`}
+      ${!s.ours && html`<div class="empty"><h2>Opened by hand</h2><p>${s.who.name} opened this session ${s.machine ? 'at the machine' : 'on their own computer'}${s.name ? html`, under the name <b>${s.name}</b>` : ''}. ${s.machine ? 'Kairos sees that it is there, what state it is in and which ticket it took, but not what it says.' : 'No machine of the factory sees it. Kairos knows only which ticket it took, and counts it as at work as long as it has one.'}</p></div>`}
       ${s.log.map((line) => html`<${Line} key=${line.id} line=${line} />`)}
       ${ask.map((a) => html`<${Ask} key=${a.id} ask=${a} />`)}
       ${s.state === 'failed' && s.waiting && html`<div class="trouble-line">${s.waiting}</div>`}
