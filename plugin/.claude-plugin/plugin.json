@@ -1,6 +1,5 @@
 {
   "name": "kairos",
-  "version": "0.1.0",
   "description": "Tickets, documents and sessions from your own Kairos factory, and a skill that brings a project in.",
   "license": "MIT",
   "userConfig": {

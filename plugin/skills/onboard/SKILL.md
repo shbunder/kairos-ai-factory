@@ -33,14 +33,17 @@ Tell the person in a few lines: name and id, what you bring (how many tickets an
 ## 4. Bring it
 
 1. `create_project`: id, name, one sentence about it, the repository's address, and settings: `prefix`, `states`, `at_most`, `branch`, `setup`, `check`, `land`.
-2. Ask for an `upload_address`. Send the documents straight from the disk. Do not write them out in tool calls:
-   `python3 "${CLAUDE_PLUGIN_ROOT}/bin/send.py" ADDRESS docs FOLDER --to design` (`--dry` first, to see the names).
-3. Tickets: write a small script in a temporary folder that turns the project's own board into a JSON list. Each ticket: `key`, `title`, `body`, `done_when`, `type` (story, bug, finding, task), `state`, `milestone`, `area`, `priority` (1 first, 5 last), `blocked_by`. Titles are short and say the result; the rest goes in `body`. Look at ten of them before sending: `send.py ADDRESS tickets FILE.json`.
+2. Send the documents straight from the disk. Do not write them out in tool calls.
+   - See the names first: `python3 "${CLAUDE_PLUGIN_ROOT}/bin/send.py" docs FOLDER --to design --dry`.
+   - Make a folder only you can read: `mktemp -d`. Ask for an `upload_address`, and put the address in a file in that folder with the tool Write. The address holds a key, and every user of the machine can read a command line: so never put it in a command, also not with `echo` or a here-document.
+   - Send: `python3 "${CLAUDE_PLUGIN_ROOT}/bin/send.py" docs FOLDER --to design < THAT-FILE`.
+   - Remove that folder when everything is sent, after step 3 and the pictures of part 5.
+3. Tickets: write a small script in a temporary folder that turns the project's own board into a JSON list. Each ticket: `key`, `title`, `body`, `done_when`, `type` (story, bug, finding, task), `state`, `milestone`, `area`, `priority` (1 first, 5 last), `blocked_by`. Titles are short and say the result; the rest goes in `body`. Look at ten of them before sending: `send.py tickets FILE.json < THAT-FILE`.
 4. Write the document `how-we-work` with `write_document`: how a ticket becomes finished work here, in the project's own rules. Short. The orchestrator and every session read it first.
 
 ## 5. Its own screens
 
-Kairos has boards, documents, sessions and branches for everybody. What is special about this project gets a screen of its own: test scores over time (`scores`), wireframes or screenshots (`gallery`), a list to look things up in (`table`), or a page of its own HTML (`page`). Make the ones for which there is something to show now, with `save_screen` and `post_to_screen`; choose an icon with `settings.icon`. Propose others, at most two.
+Kairos has boards, documents, sessions and branches for everybody. What is special about this project gets a screen of its own: test scores over time (`scores`), wireframes or screenshots (`gallery`), a list to look things up in (`table`), or a page of its own HTML (`page`). Make the ones for which there is something to show now, with `save_screen` and `post_to_screen`; choose an icon with `settings.icon`. A picture goes up with `send.py picture FILE < THAT-FILE`, which gives the id for its entry. Propose others, at most two.
 
 ## 6. Check and tell
 
