@@ -312,15 +312,7 @@ def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
         ask = asks.answer(store, who, id, str(told.get('answer', '')))
         if ask['kind'] == 'permission':
             floor.let_on(store, floor.session(store, ask['session'])['machine'])
-        if ask['session'] and ask['kind'] == 'question':
-            one = store.one('SELECT ours FROM sessions WHERE id = ?', ask['session'])
-            if one and one['ours']:
-                floor.say(
-                    store,
-                    who,
-                    ask['session'],
-                    f'You asked: {ask["question"]}\nThe owner answers: {ask["answer"]}',
-                )
+        floor.hear_answer(store, who, ask)
         return ask
 
 

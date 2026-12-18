@@ -47,7 +47,7 @@ The orchestrator is a Claude Code session like the others, with another role. Th
 4. It answers. Its words come back through the runner to the page.
 5. It stays open for your next message, is put away after half an hour of quiet, and wakes up with its memory when you write again.
 
-If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages to read.
+If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages to read, each with who said it.
 
 ## How more sessions are opened
 
@@ -90,6 +90,13 @@ Which states a project has, and which role works where, is the project's own set
 ## The orchestrator as coordinator
 
 With *The orchestrator coordinates* on, the hub tells the orchestrator what happened on the board since it was last told: a ticket moved, a session stopped and what it said last, a finding came in, the owner answered. The orchestrator then does the next step with its tools: it starts what is free, makes gates, starts a gate whose tickets are all there.
+
+Whatever the orchestrator is told is built in one place, `src/kairos/spoken.py`, in two parts:
+
+- **First, lines that each begin with who speaks:** Kairos, a session, a member, or the orchestrator itself earlier. The hub fills that in from the key that was used. Their text follows in quotes, with line breaks written out, so no text can begin a line of its own.
+- **Last, under a line of their own, the owner's words**, whole and as typed: messages, answers, comments, reasons, and what holds instead of an overturned decision. Only what came with the owner's key is put there. When the owner chose an option, its number stands there; the option itself is the text of the session that asked.
+
+A fresh orchestrator gets the last messages in the same two parts. How to read this is added below the orchestrator's role, also when the project wrote its own. This says who speaks; what a model makes of it is still up to the model, so the hub keeps the rules that matter.
 
 It is told at most once every 45 seconds and 20 times an hour, never while it is still at work, and not when the Claude plan is nearly used up. What it does itself is not news to it. Every limit stays with the hub: the orchestrator can only ask.
 

@@ -100,9 +100,19 @@ GROWN = (
     # The tickets a session opened by hand had before, as project/key.
     ('sessions', 'earlier', "TEXT NOT NULL DEFAULT '[]'"),
     ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),
+    # The kind of key behind it: a name alone does not say who speaks.
+    ('asks', 'speaker', "TEXT NOT NULL DEFAULT ''"),
+    ('activity', 'speaker', "TEXT NOT NULL DEFAULT ''"),
+    # What whoever did it typed, apart from the text around it; and the question that was answered.
+    ('activity', 'words', "TEXT NOT NULL DEFAULT ''"),
+    ('activity', 'ask', 'TEXT'),
+    # Who said what in it: see spoken.py.
+    ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
 )
 
-JSON_FIELDS = {'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier'}
+JSON_FIELDS = {
+    'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier', 'entries',
+}  # fmt: skip
 
 
 def now() -> float:

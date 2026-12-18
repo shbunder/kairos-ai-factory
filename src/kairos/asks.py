@@ -1,9 +1,8 @@
 """Questions for the owner. A session asks, only the owner answers, and the answer goes back to it."""
 
-from kairos import projects
+from kairos import projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
-from kairos.tickets import note
 from kairos.who import Who
 
 
@@ -20,16 +19,19 @@ def add(
 ) -> Row:
     who.may_use(project)
     projects.get(store, project)
+    if ticket:
+        tickets.get(store, project, ticket)
     if not question.strip():
         raise Refused('Ask something.')
     id = new_id()
     with store.change():
         store.add(
             'asks', id=id, project=project, ticket=ticket, session=who.session or session, kind=kind,
-            question=question, advice=advice, options=options or [], by=who.name, at=now(),
+            question=question, advice=advice, options=options or [], by=who.name,
+            speaker=who.kind, at=now(),
         )  # fmt: skip
         if kind == 'question':
-            note(store, project, ticket, 'ask', f'Asks you: {question}', who.name)
+            tickets.note(store, project, ticket, 'ask', f'Asks you: {question}', who)
     store.tell(project, 'asks')
     return get(store, id)
 
@@ -61,7 +63,8 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         ):
             raise Refused('That question is already answered.', 409)
         if ask['kind'] == 'question':
-            note(store, ask['project'], ask['ticket'], 'decision', _told(ask, text), who.name)
+            told = _told(ask, text)
+            tickets.note(store, ask['project'], ask['ticket'], 'decision', told, who, text, id)
         else:
             # It goes on when its machine has a place: see `let_on` in floor.py.
             store.run(

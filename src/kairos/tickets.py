@@ -6,7 +6,7 @@ from typing import Any
 from kairos import crew, projects
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, now
-from kairos.who import Who
+from kairos.who import KAIROS, Who
 
 TYPES = ('story', 'bug', 'finding', 'task', 'gate')
 EDITABLE = (
@@ -16,9 +16,27 @@ EDITABLE = (
 _KEY = re.compile(r'[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)+')
 
 
-def note(store: Store, project: str, ticket: str | None, kind: str, text: str, by: str) -> None:
-    store.add('activity', project=project, ticket=ticket, kind=kind, text=text, by=by, at=now())
+def note(
+    store: Store,
+    project: str,
+    ticket: str | None,
+    kind: str,
+    text: str,
+    who: Who,
+    words: str = '',
+    ask: str | None = None,
+) -> None:
+    """`words`: what `who` typed themselves, when `text` holds more than that. `ask`: the question this
+    answers."""
+    store.add(
+        'activity', project=project, ticket=ticket, kind=kind, text=text, by=who.name, speaker=who.kind,
+        words=words, ask=ask, at=now(),
+    )  # fmt: skip
     store.tell(project, 'activity')
+
+
+def is_key(key: str | None) -> bool:
+    return bool(key and _KEY.fullmatch(key))
 
 
 def get(store: Store, project: str, key: str) -> Row:
@@ -240,7 +258,7 @@ def add(
         )
         store.index(project, 'ticket', key, f'{key} {title}', _text(chosen))
         if not quiet:
-            note(store, project, key, 'new', f'New {chosen.get("type", "story")}: {title}', who.name)
+            note(store, project, key, 'new', f'New {chosen.get("type", "story")}: {title}', who)
     store.tell(project, 'tickets')
     return get(store, project, key)
 
@@ -297,9 +315,9 @@ def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row) -> N
             if chosen['assignee']
             else 'Given to nobody'
         )
-        note(store, project, key, 'assign', to, who.name)
+        note(store, project, key, 'assign', to, who)
     if others := [name.replace('_', ' ') for name in chosen if name != 'assignee']:
-        note(store, project, key, 'edit', f'Changed {", ".join(others)}', who.name)
+        note(store, project, key, 'edit', f'Changed {", ".join(others)}', who)
 
 
 def _works_on_one(store: Store, who: Who) -> Row | None:
@@ -334,7 +352,10 @@ def _room(store: Store, project: str, settings: Row, state: str, key: str) -> No
         raise Refused(f'{state} is full: at most {most}, now {", ".join(r["key"] for r in here)}.', 409)
 
 
-def move(store: Store, who: Who, project: str, key: str, state: str, why: str = '') -> Row:
+def move(
+    store: Store, who: Who, project: str, key: str, state: str, why: str = '', asked: Who | None = None
+) -> Row:
+    """`asked`: who wants this, when Kairos moves it for them."""
     who.may_use(project)
     _own_ticket_only(store, who, project, key)
     with store.change():
@@ -369,7 +390,8 @@ def move(store: Store, who: Who, project: str, key: str, state: str, why: str = 
             version=ticket['version'] + 1,
             updated=now(),
         )
-        note(store, project, key, 'move', f'{target["title"]}{": " + why if why else ""}', who.name)
+        text = f'{target["title"]}{": " + why if why else ""}'
+        note(store, project, key, 'move', text, asked or who, why)
         if ticket['type'] == 'gate' and state == _passed(settings):
             _pass(store, project, ticket, target)
     store.tell(project, 'tickets')
@@ -408,7 +430,7 @@ def _pass(store: Store, project: str, gate: Row, target: Row) -> None:
             where = {'project': project, 'key': key}
             store.run('UPDATE tickets SET version = version + 1 WHERE project = ? AND key = ?', project, key)
             store.set('tickets', where, state=target['id'], session=None, updated=now())
-            note(store, project, key, 'move', f'{target["title"]}: its gate {gate["key"]} passed', 'Kairos')
+            note(store, project, key, 'move', f'{target["title"]}: its gate {gate["key"]} passed', KAIROS)
 
 
 def claim(store: Store, who: Who, project: str, key: str, session: str, asked: Who | None = None) -> Row:
@@ -435,7 +457,7 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
             raise Refused(f'{key} is closed.', 409)
         if column[ticket['state']] == 'backlog':
             first = next(s['id'] for s in settings['states'] if s['column'] == 'active')
-            move(store, who, project, key, first)
+            move(store, who, project, key, first, asked=asked)
         store.set('tickets', {'project': project, 'key': key}, session=session, updated=now())
         for one in left:  # it went on to this one, so somebody else can take what it had
             release(store, one['project'], one['key'], session)
@@ -495,5 +517,5 @@ def comment(store: Store, who: Who, project: str, key: str, text: str) -> None:
     get(store, project, key)
     if not text.strip():
         raise Refused('A comment needs words.')
-    note(store, project, key, 'comment', text.strip(), who.name)
+    note(store, project, key, 'comment', text.strip(), who, text.strip())
     store.tell(project, 'tickets')

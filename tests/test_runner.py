@@ -98,8 +98,9 @@ def test_the_orchestrator_reads_only_and_stays_for_the_next_message(go: Callable
     floor.talk(it.store, OWNER, 'thing', 'Go on.')
     until(lambda: len(floor.thread(it.store, OWNER, 'thing')) == 4)
     said = [(m['who'], m['text']) for m in floor.thread(it.store, OWNER, 'thing')]
-    assert said[1] == ('orchestrator', 'heard: How are we doing?')
-    assert said[3] == ('orchestrator', 'heard: Go on.')
+    assert [who for who, _ in said] == ['you', 'orchestrator'] * 2
+    assert said[1][1].startswith('heard: Kairos | ') and said[1][1].endswith(':\nHow are we doing?')
+    assert said[3][1].endswith(':\nGo on.')
     args = it.started()[0]['args']
     assert len(it.started()) == 1
     assert not {'Bash', 'Edit', 'Write'} & set(args[args.index('--tools') + 1].split(','))
