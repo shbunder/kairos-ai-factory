@@ -313,6 +313,16 @@ def test_words_that_went_along_share_the_fate_of_that_job(store: Store, project:
     assert case.told(case.does(), fresh) == ''
 
 
+def test_words_for_one_ticket_are_not_told_on_another(store: Store, project: str) -> None:
+    case = Case(store, 'ticket', 'start')
+    floor.end(store, case.id, 'ended')  # missed: they are for the next one on T-1
+    tickets.add(store, OWNER, project, 'Something else', key='T-2')
+    other = floor.start(store, OWNER, project, 'T-2', words='Next')['id']
+    assert case.told(case.does(), other) == ''
+    fresh = case.begin('Next')
+    assert case.told(case.does(), fresh) == 'new'
+
+
 def test_what_is_marked_stands_in_the_order_it_was_said(store: Store, project: str) -> None:
     case = Case(store, 'lead', 'start')
     case.does()
