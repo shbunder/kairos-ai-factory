@@ -67,7 +67,20 @@ export const Markdown = ({ text }) => html`<div class="md" dangerouslySetInnerHT
 const listeners = new Set();
 export const toast = { show: null, say(text, kind = '') { this.show?.({ text, kind, at: Date.now() }); } };
 
-export async function call(method, path, body) {
+// A double click sends once: whoever sends the same again while it is under way, or right after, gets the first
+// one's answer. Only the last thing sent counts, so a change and its way back both arrive.
+const DOUBLE_CLICK = 500;
+let last = null;
+export function call(method, path, body) {
+  if (method === 'GET' || body instanceof FormData) return request(method, path, body);
+  const what = JSON.stringify([method, path, body]);
+  if (last?.what === what && (last.open || Date.now() - last.at < DOUBLE_CLICK)) return last.answer;
+  const mine = { what, at: Date.now(), open: true, answer: request(method, path, body) };
+  last = mine;
+  mine.answer.then(() => { mine.open = false; }, () => { if (last === mine) last = null; }); // what failed may go again at once
+  return mine.answer;
+}
+async function request(method, path, body) {
   const form = body instanceof FormData;
   let answer;
   try {
@@ -102,7 +115,9 @@ export function listen(onLive, onVersion) {
     source.addEventListener('open', (event) => { if (event.data) onVersion(JSON.parse(event.data).version); pause = 2000; onLive(true); tell([['*', '*']]); });
     source.onmessage = (event) => tell(JSON.parse(event.data));
     // A browser gives up for good when the hub answers with an error, as while it restarts. Then ask again.
-    source.onerror = () => { onLive(false); if (!over && source.readyState === EventSource.CLOSED) { again = setTimeout(open, pause); pause = Math.min(pause * 2, 30000); } };
+    // It does not say which error. One ordinary request does: on 401 they may not come in, and the page closes. On
+    // anything else, as 503 when the hub cannot check who they are just now, it stays and asks again.
+    source.onerror = () => { onLive(false); if (!over) call('GET', 'overview').catch(() => {}); if (!over && source.readyState === EventSource.CLOSED) { again = setTimeout(open, pause); pause = Math.min(pause * 2, 30000); } };
   };
   const back = () => { if (!document.hidden && source.readyState === EventSource.CLOSED) open(); };
   open();
@@ -163,6 +178,8 @@ export function remembered(name, start) {
 export const Problem = ({ error }) => error && html`<div class="page"><div class="empty"><h2>This cannot be shown</h2><p>${error.message}</p></div></div>`;
 export const Status = ({ state }) => html`<span class="dot ${state}" title=${state}></span>`;
 export const STATE_WORDS = { queued: 'Waiting for the machine', starting: 'Starting', working: 'Working', waiting: 'Waits for you', held: 'Goes on when there is a place', idle: 'Quiet', ended: 'Finished', failed: 'Failed' };
+// With a place on its machine. One that waits for an answer, or for a place, is not at work.
+export const atWork = (s) => ['queued', 'starting', 'working'].includes(s.state);
 export const Switch = ({ on, set, label }) => html`<button class="switch" type="button" role="switch" aria-checked=${String(!!on)} aria-label=${label} onClick=${() => set(!on)}></button>`;
 
 export function Say({ onSay, hint, busy }) {

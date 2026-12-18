@@ -1,6 +1,6 @@
 {
   "name": "kairos",
-  "description": "Tickets, documents and sessions from your own Kairos factory, and a skill that brings a project in.",
+  "description": "Tickets, documents and sessions from your own Kairos factory, a skill that brings a project in, and hooks that tell the factory whether a session works or waits for you.",
   "license": "MIT",
   "userConfig": {
     "address": {

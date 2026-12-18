@@ -31,9 +31,16 @@
 A project has a few named agents: Orchestrator, Builder, Reviewer, QA and Lander, unless the owner says otherwise in the project's settings. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and how many sessions it has at once.
 
 - **A session is one run of one agent on one ticket.** It shows under the agent and under the ticket. The orchestrator has no ticket: it is orchestrating.
-- **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took last if it took one; taking a next ticket frees the one before. That person is whoever has the key it took the ticket with; as long as that is not known, the owner. One that no machine of the factory sees, such as on a member's own computer, shows as at work as long as it has a ticket.
+- **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took last if it took one; taking a next ticket frees the one before. That person is whoever has the key it took the ticket with; as long as that is not known, the owner. One that no machine of the factory sees and that does not tell its own state, such as with an older plugin, shows as at work as long as it has a ticket.
 - **A ticket can be for somebody**: an agent, the owner or a member. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
 - **The orchestrator is the one agent that hands tickets to the others.** The hub refuses that to any other agent's session, and refuses the orchestrator a ticket that is for a person: it cannot start a session on it, wake one up for it, or take it itself. A session that has the ticket already keeps it until it stops, and only a person can give it to an agent.
+
+**What a session says of itself.** *Working*: it is in a turn, or something it started in the background still runs. *Waits for you*: it asks for a permission or asks you something, or you stopped its turn in its window. *Quiet*, for one opened by hand, and *Finished*, for one Kairos started: its turn is over and nothing runs.
+
+- **One Kairos started** says so through its runner. When it shows in the Claude app and you answer, stop or write to it there, Kairos hears that too: the question you answered closes on the page. That you stopped a turn in the middle shows within half a minute.
+- **One opened by hand** says so through the plugin's hooks, within a second or two, also on a machine without a runner. The hooks come with the plugin; your own Claude settings stay as they are. They work beside the session and never hold it up, also when the hub is slow or away. They send the session's id, its state, what kind of answer it waits for, and its folder, repository and branch; never what was said or what it wants to do. They send this for every session you open with the plugin, also outside a project: the hub then keeps nothing of it, and only sessions in a folder of a project show. With a member's key they tell only of that member's own sessions, in projects they are a member of. A name, password or token in the address of the repository is taken off before it is sent. For a script that runs Claude for one answer they send nothing.
+- **A runner reports the same every fifteen seconds**, from Claude Code's own list of sessions. That sets right what a hook could not tell. Where no runner is, a session that told its state and then fell silent for a day counts as over.
+- Each question stands by itself: an answer closes only the one it answers, also when one is from the session and another from a subagent it started. The session waits for you until the last one is answered. When Kairos cannot know which one you answered in the window, they stay open until the tool ran or that part of the session stopped. A question that a session takes back closes too, such as that of a subagent it stopped, also when the session runs hidden. Another part of it may go on meanwhile.
 
 The page *Who is at work* shows who is at work on what, since when, and where to open it in the Claude app, or why it is not there.
 
@@ -79,6 +86,15 @@ A session that waits for you, for an answer or a permission, keeps its folder bu
 Two ceilings hold for all three ways: at most 6 sessions on one ticket, all roles together, and at most 20 in any 24 hours for the project. Only the owner changes these numbers, in the project's settings. Sessions that failed count; sessions you opened by hand do not. A new orchestrator counts for the day too. At a ceiling no session starts, and none that ended wakes up, until you raise the number or, for the day, until older sessions are a day old. The ticket says so on its card, and Kairos puts a message for you on the page. What is at work goes on.
 
 A model never keeps the rules. It can only ask the hub, and the hub can say no.
+
+## What a ticket waits for
+
+A ticket can name others it waits for. The hub has one rule for when those are out of the way (`open_blockers` in `tickets.py`), and the board, starting a session and taking a ticket all use it.
+
+- **A ticket is free when the others are closed.** That holds unless the owner chooses otherwise in the project's settings.
+- **With `free_when` set to `landed`, on main is enough**: the other stands in the state `landed`, or in one in progress after it. A gate that a ticket waits for counts by where the gate itself stands.
+- **A ticket can say that it needs the test** (`needs_test`; on its page: *Waits until they are: Tested and done*). It then waits until the others are closed all the same.
+- **One that goes back from main holds again what did not begin yet.** The board shows the lock on those tickets again. A ticket that had begun goes on, and shows no lock; when it goes back to the backlog, it waits again. A wait that is added to a ticket in progress does hold it.
 
 ## Decisions
 

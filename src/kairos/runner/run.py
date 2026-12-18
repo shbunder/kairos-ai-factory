@@ -295,9 +295,9 @@ class Runner:
 
     def report(self) -> None:
         with self._reports:
-            told = {**self.about(), 'branches': self._branches()}
+            told, looked = {**self.about(), 'branches': self._branches()}, time.time()
             if (others := self._others()) is not None:
-                told['sessions'] = others
+                told |= {'sessions': others, 'looked': looked}
             told = self.post('report', told)
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:

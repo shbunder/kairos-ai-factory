@@ -291,6 +291,9 @@ class Lingers:
     def message(self, text: str, id: str) -> str:
         return text
 
+    def beside(self, order: object) -> Callable[[], list[str]]:
+        return list
+
     def read(self, line: str) -> Heard:
         if line.strip() == 'turn':
             return Heard(turn_over=True)

@@ -7,6 +7,7 @@ what Claude says is read from the conversation file Claude keeps; a hook tells w
 """
 
 import contextlib
+import hashlib
 import json
 import shlex
 import signal
@@ -14,20 +15,38 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+NOTED = 'events.jsonl'  # what the hooks note, in the session's notes
 TRUST = 'Yes, I trust this folder'
 PLACE = 'kairos-place'  # a line of our own: where the Claude app shows this session
+HERE = 'kairos-here'  # and one: somebody spoke to it, answered it or stopped it there
+EVENTS = ('SessionStart', 'UserPromptSubmit', 'SubagentStop', 'Stop')
+RAN = ('PostToolUse', 'PostToolUseFailure')  # after every tool, so these run beside the session
+# What becomes of one question, as approve.py notes it, with the hub's name for that question.
+ASKED, ANSWERED, WITHDRAWN = 'kairos-asked', 'kairos-answered', 'kairos-withdrawn'
+LISTED = {True: 2.0, False: 10.0}  # seconds between looks at Claude's own list, with a question open or not
+FRESH = 10.0  # seconds in which a question is looked at all the time: somebody may answer it at once
+STEADY = 3.0  # seconds the list must say the same: it runs a moment behind
 READY = 60.0
 LOOK = 0.4
+LONG = ('tool_response', 'last_assistant_message', 'prompt')  # nobody reads these here
 
 
-def note(file: str) -> None:
-    """Run by Claude Code as a hook: keeps what it was told, one line each."""
-    told = sys.stdin.read().replace('\n', ' ')
+def keep(file: str, told: dict[str, Any]) -> None:
+    """One line of what Claude Code told. Of what a tool was given only a mark of each value: enough to know
+    it again, and what was written or run is not kept a second time."""
+    kept = {name: value for name, value in told.items() if name not in LONG}
+    if isinstance(given := told.get('tool_input'), dict):
+        kept['tool_input'] = {name: _mark(value) for name, value in given.items()}
     with Path(file).open('a') as out:
-        out.write(told + '\n')
+        out.write(json.dumps(kept) + '\n')
+
+
+def _mark(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def script(environment: dict[str, str], command: list[str]) -> str:
@@ -155,13 +174,151 @@ class Place:
         return [json.dumps({'type': PLACE, 'address': self._address, 'name': self._name})]
 
 
+def status(session: str) -> str:
+    """How Claude Code itself lists this session: busy, idle or waiting. Nothing when it cannot tell."""
+    with contextlib.suppress(OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError):
+        done = subprocess.run(['claude', 'agents', '--json'], capture_output=True, text=True, timeout=10)
+        return next(one['status'] for one in json.loads(done.stdout) if one.get('sessionId') == session)
+    return ''
+
+
+@dataclass
+class Question:
+    """A permission that was asked for. `part`: which subagent asked, '' for the session itself. `answered`:
+    it was allowed; kept until its tool ran, so that this is not taken for the answer to one just like it."""
+
+    part: str
+    tool: str
+    given: dict[str, str]
+    answered: bool = False
+
+
+class Turn:
+    """Whether Claude is in a turn, and which questions stand open in it. Several can, from the session and
+    from what it started, and each is closed only by what is known of that one: its tool ran, Claude took it
+    back, or the part that asked it stopped. What cannot be told apart stays open.
+
+    No hook tells that a turn was stopped in the window, or at once that somebody said yes there. Claude's own
+    list of sessions shows those, so it is looked at as long as it matters."""
+
+    def __init__(self) -> None:
+        self.on = False
+        self._questions: dict[str, Question] = {}
+        self._session = ''
+        self._background = False  # the turn is over, but for what still runs
+        self._seen = ''  # what the list says, since the last event that mattered
+        self._waited = False  # it said so since then
+        self._since = self._next = self._fresh = 0.0
+
+    @property
+    def open(self) -> list[str]:
+        return [id for id, one in self._questions.items() if not one.answered]
+
+    def event(self, told: dict[str, Any]) -> list[str]:
+        what, before = told.get('hook_event_name'), self.on
+        self._session = str(told.get('session_id') or self._session)
+        closed = self._closes(told)
+        if not closed and what in (*RAN, 'SubagentStop'):
+            return []
+        if what in ('UserPromptSubmit', ASKED):
+            self.on = True
+        if what in ('UserPromptSubmit', 'Stop'):
+            self._background = bool(told.get('background_tasks'))
+            self.on = self._background or what != 'Stop'
+        self._seen, self._waited = '', False
+        self._fresh = time.monotonic() + FRESH if what in (ASKED, WITHDRAWN) else 0.0
+        self._next = self._after()
+        if closed:
+            return [_here(True, closed)]
+        # With a question open this may be another part of it that goes on.
+        return [_here(True)] if what == 'UserPromptSubmit' and not before and not self.open else []
+
+    def _closes(self, told: dict[str, Any]) -> list[str]:
+        """Keeps the list of questions, and answers which of them this event shows to be over."""
+        what, part, id = (
+            told.get('hook_event_name'),
+            str(told.get('agent_id') or ''),
+            str(told.get('ask', '')),
+        )
+        if what == ASKED:
+            self._questions[id] = Question(part, str(told.get('tool_name')), told.get('tool_input') or {})
+        elif what == ANSWERED and id in self._questions:  # the hub knows
+            self._questions[id].answered = True
+            if not told.get('allowed'):
+                del self._questions[id]
+        elif what == WITHDRAWN:
+            return self._drop([id])
+        elif what in RAN:
+            return self._ran(part, told)
+        elif what == 'SubagentStop':
+            return self._drop([id for id, one in self._questions.items() if one.part == part])
+        elif what == 'Stop':
+            every = not told.get('background_tasks')
+            return self._drop([id for id, one in self._questions.items() if every or not one.part])
+        return []
+
+    def _ran(self, part: str, told: dict[str, Any]) -> list[str]:
+        """A tool ran. What it was given may have grown since it was asked for: an answer comes with it."""
+        tool, given = told.get('tool_name'), (told.get('tool_input') or {}).items()
+        same = [
+            id
+            for id, one in self._questions.items()
+            if (one.part, one.tool) == (part, tool) and one.given.items() <= given
+        ]
+        if known := [id for id in same if self._questions[id].answered]:
+            return self._drop(known[:1])
+        return self._drop(same) if len(same) == 1 else []
+
+    def _drop(self, ids: list[str]) -> list[str]:
+        """Answers those that stood open."""
+        gone = {id: self._questions.pop(id) for id in ids if id in self._questions}
+        return [id for id, one in gone.items() if not one.answered]
+
+    def _after(self) -> float:
+        now = time.monotonic()
+        soon = now < self._fresh or (self._waited and self._seen != 'waiting')
+        return now if soon else now + LISTED[bool(self.open)]
+
+    def look(self) -> list[str]:
+        if not self.on or time.monotonic() < self._next:
+            return []
+        if seen := status(self._session):
+            before, self._seen = self._seen, seen
+            self._waited = self._waited or seen == 'waiting'
+            if before != seen:
+                self._since = time.monotonic()
+            elif seen != 'waiting' and time.monotonic() - self._since >= STEADY:
+                return self._settles()
+        self._next = self._after()
+        return []
+
+    def _settles(self) -> list[str]:
+        """The list says for a while that it does not wait. Idle: then nothing is open and nothing runs. Busy:
+        one part of it may have been answered while another waits, which the list does not show."""
+        self._next, open = self._after(), self.open
+        if self._seen == 'idle' and not self._background:
+            self.on = False
+            return [_here(False, self._drop(open))]
+        if self._waited and len(open) == 1 and not self._questions[open[0]].part:
+            self._questions[open[0]].answered = True
+            self._waited = False
+            return [_here(True, open)]
+        return []
+
+
+def _here(at_work: bool, settled: list[str] | None = None) -> str:
+    """`settled`: the questions that need no answer any more, by the hub's names for them."""
+    return json.dumps({'type': HERE, 'at_work': at_work, 'settled': settled or []})
+
+
 class Window:
     def __init__(self, name: str, notes: Path) -> None:
         self.name = name
         self.notes = notes
-        self.events = Tail(notes / 'events.jsonl', from_end=True)
+        self.events = Tail(notes / NOTED, from_end=True)
         self.talk: Tail | None = None
         self.place: Place | None = None
+        self.turn = Turn()
         self.asked = Asked()
 
     @property
@@ -200,7 +357,7 @@ class Window:
 
     def heard(self) -> list[str]:
         """New lines for the runner. A turn's end comes after everything said in it."""
-        out, over = [], False
+        out, here, over = [], [], False
         for line in self.events.lines():
             with contextlib.suppress(ValueError):
                 event = json.loads(line)
@@ -209,6 +366,7 @@ class Window:
                     self.talk = Tail(Path(event['transcript_path']), from_end=(self.notes / 'told').exists())
                     (self.notes / 'told').touch()
                     self.place = Place(Path(event['transcript_path']))
+                here += self.turn.event(event)
                 # With something still running in the background, Claude goes on by itself afterwards.
                 over = over or (event.get('hook_event_name') == 'Stop' and not event.get('background_tasks'))
         if over:
@@ -218,13 +376,14 @@ class Window:
         if self.talk:
             for line in self.talk.lines():
                 out += self.asked.read(line) or [kept for kept in [said(line)] if kept]
-        if over:
-            # A message that it did not read yet gets a turn of its own.
-            own = self.asked.shows and self.asked.waits
-            out.append(
-                json.dumps({'type': 'result', 'origin': {'kind': 'task-notification'} if own else None})
-            )
-        return out
+        here += self.turn.look()
+        if not over:
+            return [*out, *here]
+        # A message that it did not read yet gets a turn of its own.
+        own = self.asked.shows and self.asked.waits
+        result = json.dumps({'type': 'result', 'origin': {'kind': 'task-notification'} if own else None})
+        # Still on: somebody spoke to it again right after.
+        return [*out, result, *here] if self.turn.on else [*out, *here, result]
 
     def close(self) -> None:
         with contextlib.suppress(RuntimeError, subprocess.TimeoutExpired):
@@ -267,6 +426,6 @@ def main(arguments: list[str]) -> int:
 
 if __name__ == '__main__':
     if sys.argv[1] == '--note':
-        note(sys.argv[2])
+        keep(sys.argv[2], json.load(sys.stdin))
     else:
         sys.exit(main(sys.argv[1:]))

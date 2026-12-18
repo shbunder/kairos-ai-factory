@@ -781,6 +781,9 @@ class Says:
     def message(self, text: str, id: str) -> str:
         return f'{id} {text}'
 
+    def beside(self, order: object) -> Callable[[], list[str]]:
+        return list
+
     def read(self, line: str) -> Heard:
         word, id = line.split()
         kinds = {
