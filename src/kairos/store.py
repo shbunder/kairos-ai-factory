@@ -79,6 +79,12 @@ CREATE TABLE IF NOT EXISTS keys (
   session TEXT, created REAL NOT NULL, used REAL, revoked INTEGER NOT NULL DEFAULT 0, expires REAL);
 CREATE TABLE IF NOT EXISTS marks (
   project TEXT NOT NULL, name TEXT NOT NULL, value REAL NOT NULL, PRIMARY KEY (project, name));
+CREATE TABLE IF NOT EXISTS decisions (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, ticket TEXT, session TEXT, kind TEXT NOT NULL DEFAULT '',
+  what TEXT NOT NULL, why TEXT NOT NULL, options TEXT NOT NULL DEFAULT '[]', by_kind TEXT NOT NULL,
+  by_id TEXT NOT NULL, by_name TEXT NOT NULL, sent TEXT NOT NULL DEFAULT '', ask TEXT, at REAL NOT NULL,
+  overturned REAL, instead TEXT NOT NULL DEFAULT '', told INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS decisions_by_project ON decisions (project, at);
 CREATE VIRTUAL TABLE IF NOT EXISTS search
   USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
 """
