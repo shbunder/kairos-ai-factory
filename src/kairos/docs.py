@@ -69,12 +69,16 @@ def save(
         title = title or _title(body, path)
         if before and (before['body'], before['title']) == (body, title):
             return before
+        # One that was removed goes on after its last version: those stay.
+        last = store.one(
+            'SELECT MAX(version) AS version FROM doc_versions WHERE project = ? AND path = ?', project, path
+        )
         row = {
             'project': project,
             'path': path,
             'title': title,
             'body': body,
-            'version': current + 1,
+            'version': ((last or {})['version'] or 0) + 1,
             'by': who.name,
         }
         store.put('docs', ('project', 'path'), **row, updated=now())

@@ -1,7 +1,7 @@
 import pytest
 from conftest import AGENT, Hub
 
-from kairos import docs, screens
+from kairos import bring, docs, screens
 from kairos.errors import Refused
 from kairos.store import Store
 from kairos.who import OWNER, Who
@@ -19,6 +19,27 @@ def test_a_document_changed_by_another_is_not_overwritten(store: Store, project:
     docs.save(store, OWNER, project, 'plan', 'One')
     with pytest.raises(Refused, match='changed while'):
         docs.save(store, AGENT, project, 'plan', 'Two', version=0)
+
+
+@pytest.mark.parametrize('path', ['design/look', 'roles/builder'])
+def test_a_document_that_was_removed_can_be_written_again_with_its_history(
+    hub: Hub, project: str, path: str
+) -> None:
+    api = f'/api/projects/{project}/docs/{path}'
+    for body in ('one', 'two'):
+        hub.web.put(api, json={'body': body}).raise_for_status()
+    hub.web.delete(api).raise_for_status()
+    assert hub.web.get(api).status_code == 404
+    again = hub.web.put(api, json={'body': 'three', 'version': 0})  # as new as any other that is not there
+    assert again.status_code == 200
+    assert (again.json()['body'], again.json()['version']) == ('three', 3)
+    history = docs.history(hub.store, OWNER, project, path)
+    assert [(v['version'], v['body']) for v in history] == [(3, 'three'), (2, 'two'), (1, 'one')]
+    hub.web.delete(api).raise_for_status()
+    way_in = bring.open_for(hub.store, OWNER, project)
+    sent = hub.web.post(f'/api/agent/bring/{way_in}', json={'docs': [{'path': path, 'body': 'four'}]})
+    assert sent.status_code == 200
+    assert len(docs.history(hub.store, OWNER, project, path)) == 4
 
 
 @pytest.mark.parametrize('path', ['../secret', 'a/../b', '/etc/x', 'a//b', ''])
