@@ -81,7 +81,7 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         ):  # fmt: skip
             raise Refused('That question is already answered.', 409)
         if ask['kind'] == 'question':
-            note(store, ask['project'], ask['ticket'], 'decision', _told(ask, text), who.name)
+            note(store, ask['project'], ask['ticket'], 'decision', _told(who, ask, text), who.name)
         else:
             store.run("UPDATE sessions SET state = 'working', waiting = '' WHERE id = ?", ask['session'])
             store.tell(ask['project'], 'sessions')
@@ -89,7 +89,9 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
     return get(store, id)
 
 
-def _told(ask: Row, text: str) -> str:
+def _told(who: Who, ask: Row, text: str) -> str:
     """The answer first and whole. Only the question is cut, on the line that says whose it is."""
     asked = ' '.join(f'{ask["by"]} had asked: {ask["question"]}'.split())
+    if who.invited:  # not the owner's words, and no line of them can look like it
+        return f'{who.name}, a member of this project, answered: {" ".join(text.split())}\n  {asked[:400]}'
     return f'The owner answered: {text}\n  {asked[:400]}'
