@@ -95,7 +95,7 @@ If it is lost altogether, nothing that matters is: tickets and documents are in 
 
 You press *Start a session* on a ticket, the orchestrator uses its tool `start_session`, or the project has *Start sessions by itself* on. All three go the same way:
 
-1. The hub checks: is the ticket free, does nothing block it, is there room in its state, for its agent and on the machine, is the machine on? In one step the ticket is taken and a job is left for that machine.
+1. The hub checks: is the ticket free, does nothing block it, is there room in its state, for its agent and on the machine, is the machine on, and does it take this project? When no machine is named, the first one that is on, takes the project and has a place gets it. In one step the ticket is taken and a job is left for that machine.
 2. The runner makes a folder of its own for the ticket's branch (a git worktree) and starts `claude` there with the ticket, the role and a key for this session only.
 3. The session works with the factory's tools: it reads the ticket, asks you a question, moves the ticket on.
 4. When its turn is over and it asked nothing, the session is finished, its key is dead, and the ticket is free for the next role. If it did ask something, it waits; your answer goes to it.
@@ -107,6 +107,17 @@ A session that waits for you, for an answer or a permission, keeps its folder bu
 Two ceilings hold for all three ways: at most 6 sessions on one ticket, all roles together, and at most 20 in any 24 hours for the project. Only the owner changes these numbers, in the project's settings. Sessions that failed count; sessions you opened by hand do not. A new lead counts for the day too. At a ceiling no session starts, and none that ended wakes up, until you raise the number or, for the day, until older sessions are a day old. The ticket says so on its card, and Kairos puts a message for you on the page. What is at work goes on.
 
 A model never keeps the rules. It can only ask the hub, and the hub can say no.
+
+## Why a ticket does not start
+
+Every ticket that is ready, or that an agent is next on, shows who works on it or the one reason that nobody does, with what frees it. One function decides that, `why_not` in `src/kairos/floor.py`. Starting a session goes by it too, so what the board says and what the hub does are the same. The first of these that holds is the reason:
+
+1. **What stops everybody:** it waits for another ticket; it is for a person; no role works on it there; its repository is not in the project any more; it had as many sessions as a ticket gets; no machine with the right agent is on, takes the project and has a place; the project had its sessions of the day; its agent is busy with as many as it does at once; the state it goes to is full.
+2. **What only keeps it from starting by itself:** the project is archived; no agent is set to work in its state; the same agent tried it three times; the Claude plan is 90% used; the project does not start work by itself. Whoever may hand out work can start it all the same.
+
+The tool `board` gives the same sentence as `why`, and in `can_start` the tickets that `start_session` takes now. Members and guests read that a machine is full, and nothing of what fills it.
+
+Each runner tells the hub what its `runner.toml` allows, so the hub knows at once whether a machine takes a new project. A runner older than that does not tell; it gets the work, and refuses it itself when it may not do it. Something strange about one ticket, such as a repository that was taken out of the project, is the reason of that ticket and leaves the others alone. An open page follows within a few seconds when a reason changes, also when only time or work on another project changed it.
 
 ## What a ticket waits for
 
