@@ -189,30 +189,52 @@ def test_two_messages_are_two_turns_or_one(
 def test_a_hub_that_stops_lets_go_of_whoever_waits(
     store: Store, project: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    id = work(store)
+    finish_all(store)
+    session = {'Authorization': f'Bearer {floor.new_key(store, "box", id)}'}
     key = {'Authorization': f'Bearer {make_key(store, "machine", "box")}'}
-    asks = {'Authorization': f'Bearer {make_key(store, "owner", "owner")}', 'X-Kairos': '1'}
-    waits: list[str] = []
-    for name in ('wait', 'news'):
+    owner = {'Authorization': f'Bearer {make_key(store, "owner", "owner")}', 'X-Kairos': '1'}
+    inside: list[str] = []  # who waits at this moment
+
+    def watched(name: str) -> Callable[..., object]:
         real = getattr(store, name)
-        monkeypatch.setattr(store, name, lambda *a, n=name, real=real: waits.append(n) or real(*a))
+
+        def wait(*told: object) -> object:
+            inside.append(name)
+            try:
+                return real(*told)
+            finally:
+                inside.remove(name)
+
+        return wait
+
+    for name in ('wait', 'news'):
+        monkeypatch.setattr(store, name, watched(name))
     came: dict[str, object] = {}
 
     def take(address: str) -> None:
         answer = httpx.post(f'{address}/api/runner/take', json={}, headers=key, timeout=30)
         came['take'] = (answer.status_code, answer.text)
 
+    def may_it(address: str) -> None:
+        with httpx.Client(base_url=address, headers=session, timeout=30) as hub:
+            told = {'tool_name': 'Bash', 'tool_input': {'command': 'ls'}}
+            ask = hub.post('/api/hook/permission', json=told).json()['id']
+            answer = hub.get(f'/api/hook/permission/{ask}')
+        came['permission'] = (answer.status_code, answer.text)  # an error here counts as a no
+
     def look(address: str) -> None:
-        with httpx.stream('GET', f'{address}/api/news', headers=asks, timeout=30) as page:
+        with httpx.stream('GET', f'{address}/api/news', headers=owner, timeout=30) as page:
             came['page'] = b''.join(page.iter_raw()).startswith(b'event: open')  # else it was cut off
 
     with listening(make_hub(Settings(data=store.folder), store, ticks=3600)) as address:
-        threads = [threading.Thread(target=one, args=(address,)) for one in (take, look)]
+        threads = [threading.Thread(target=one, args=(address,)) for one in (take, may_it, look)]
         for thread in threads:
             thread.start()
-        until(lambda: {'wait', 'news'} <= set(waits))
+        until(lambda: sorted(inside) == ['news', 'wait', 'wait'])
     for thread in threads:
         thread.join()
-    assert came == {'take': (200, '[]'), 'page': True}
+    assert came == {'take': (200, '[]'), 'permission': (200, '{"answer":null}'), 'page': True}
 
 
 # The front
