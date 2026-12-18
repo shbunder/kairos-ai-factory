@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
+from functools import cached_property
 from itertools import groupby
 from pathlib import Path
 from typing import Any
@@ -416,23 +417,39 @@ def _may_hand_out(store: Store, who: Who, project: str) -> None:
 
 
 def _pick_machine(store: Store, settings: Row, area: str, wish: str, role: str) -> str:
-    """The one asked for, else the one for this area, the agent's own, the project's, or any that is on."""
+    """For a lead, which needs no place and works on no repository of its own."""
+    able, why = _able_machines(machines(store), settings, area, wish, role)
+    if why:
+        raise Refused(why, 409)
+    return able[0]['id']
+
+
+def _able_machines(every: list[Row], settings: Row, area: str, wish: str, role: str) -> tuple[list[Row], str]:
+    """The one asked for, else the one for this area, the agent's own, the project's, or any that is on. Else
+    why there is none."""
     agent = crew.program(settings, role)
-    on = [m['id'] for m in machines(store) if m['on'] and agent in m['report'].get('agents', [])]
     own = crew.agent(settings, role)['machine']
     if role == crew.ORCHESTRATOR:  # its place was an area before agents had one
         wish = wish or own
     name = wish or settings['areas'].get(area) or own or settings['machine']
     if not name:
-        if not on:
-            raise Refused(f'No machine with {agent} is on.', 409)
-        return on[0]
-    chosen = one_machine(store, name)
+        able = [m for m in every if m['on'] and agent in m['report'].get('agents', [])]
+        return able, '' if able else f'No machine with {agent} is on: the ticket starts when one is.'
+    chosen = next((m for m in every if m['id'] == name), None)
+    if chosen is None:
+        return [], f'The machine {name} does not exist. Choose another one in the project settings.'
     if not chosen['on']:
-        raise Refused(f'{chosen["name"]} is off.', 409)
-    if name not in on:
-        raise Refused(f'{chosen["name"]} does not have {agent}.', 409)
-    return name
+        return [], f'{chosen["name"]} is off: the ticket starts when it is on.'
+    if agent not in chosen['report'].get('agents', []):
+        return [], f'{chosen["name"]} does not have {agent}. Install it there, or choose another machine.'
+    return [chosen], ''
+
+
+def _takes(place: Row, space: str) -> bool:
+    """Whether this machine works on this repository. One that told of none yet, as right after its start,
+    may."""
+    setup = place['report'].get('setup')
+    return not setup or space in setup
 
 
 def _room(store: Store, name: str) -> tuple[int, int, int, int]:
@@ -448,17 +465,16 @@ def _room(store: Store, name: str) -> tuple[int, int, int, int]:
     return room, sum(count.get(s, 0) for s in AT_WORK), count.get('held', 0), count.get('waiting', 0)
 
 
-def _check_room(store: Store, name: str) -> None:
-    """For a new session. One that waits for a person takes no place, but only as many as the machine has
-    places wait for free: so it never has more than twice its number open. One that is held goes first."""
+def _places_taken(store: Store, name: str) -> str:
+    """Why this machine has no place for a new session; nothing when it has. One that waits for a person takes
+    no place, but only as many as the machine has places wait for free: so it never has more than twice its
+    number open. One that is held goes first."""
     room, at_work, held, waiting = _room(store, name)
-    if at_work + held + max(0, waiting - room) >= room:
-        called = one_machine(store, name)['name']
-        raise Refused(
-            f'{called} is full: {room} sessions at once. {at_work} at work, {held} held until there is a'
-            f' place, {waiting} waiting for a person.',
-            409,
-        )
+    if at_work + held + max(0, waiting - room) < room:
+        return ''
+    count = ((at_work, 'at work'), (held, 'held until there is a place'), (waiting, 'waiting for a person'))
+    places = '1 place' if room == 1 else f'{room} places'
+    return f'({places}: {", ".join(f"{n} {what}" for n, what in count if n)})'
 
 
 def let_on(store: Store, name: str) -> None:
@@ -484,6 +500,11 @@ def _check_agent(store: Store, project: str, role: str) -> None:
     """Whoever asks: an agent has no more sessions at once than the owner said."""
     settings = projects.get(store, project)['settings']
     crew.check_worker(settings, role)  # one that was a worker wakes up no more
+    if full := _agent_full(store, project, settings, role):
+        raise Refused(full, 409)
+
+
+def _agent_full(store: Store, project: str, settings: Row, role: str) -> str:
     one = crew.agent(settings, role)
     row = store.one(
         'SELECT COUNT(*) AS n FROM sessions WHERE project = ? AND role = ? AND ours = 1'
@@ -492,8 +513,12 @@ def _check_agent(store: Store, project: str, role: str) -> None:
         role,
     )
     busy = (row or {})['n']
-    if one['at_once'] and busy >= one['at_once']:
-        raise Refused(f'{one["name"]} is at work on {busy}, and does at most {one["at_once"]} at once.', 409)
+    if not one['at_once'] or busy < one['at_once']:
+        return ''
+    return (
+        f'{one["name"]} is at work on {busy}, and does at most {one["at_once"]} at once: the ticket starts'
+        ' when one of those is over.'
+    )
 
 
 def role(store: Store, who: Who, project: str, id: str) -> Row:
@@ -524,22 +549,15 @@ def start(
     """Gives a ticket to a new session."""
     _may_hand_out(store, who, project)
     _check_may_start(who)
-    settings = projects.get(store, project)['settings']
-    ticket = tickets.get(store, project, key)
-    role = role or _worker(settings, ticket) or crew.by_state(settings, ticket)
-    role = role or ('' if ticket['type'] == 'gate' else 'builder')
-    if not role:
-        raise Refused(f'No role works on a gate that stands in {ticket["state"]}. Name one.', 409)
-    role_text(store, project, role)
-    if waits := tickets.open_blockers(store, project, ticket):
-        raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
-    place = _pick_machine(store, settings, ticket['area'], machine, role)
-    _check_room(store, place)
     id = str(uuid.uuid4())
-    branch = ticket['branch'] or f'{"gate" if ticket["type"] == "gate" else "story"}/{key}'
     with store.change():
-        _check_ceilings(store, project, key)
-        _check_agent(store, project, role)
+        here = Scene(store, project)
+        ticket = tickets.get(store, project, key)
+        wish = Wish(ticket, who, role or _role_for(here.settings, ticket), machine)
+        if why := why_not(here, wish):
+            raise Refused(why.told(who), 409)
+        settings, role, place = here.settings, wish.role, _place(here, wish)[0]
+        branch = ticket['branch'] or f'{"gate" if ticket["type"] == "gate" else "story"}/{key}'
         _add_session(store, who, id, project, place, role, f'{role} {key}', branch)
         tickets.claim(store, OWNER, project, key, id, asked=who)
         store.set('tickets', {'project': project, 'key': key}, branch=branch)
@@ -552,6 +570,282 @@ def start(
         )
     store.tell(project, 'sessions')
     return session(store, id)
+
+
+# Why not
+
+
+@dataclass(frozen=True)
+class Reason:
+    """Why no session starts on a ticket. `text`: for everybody who sees the project, so it tells nothing of
+    another one. `more`: what else the owner reads. `starts`: whoever may hand out work can start one all the
+    same; it only does not start by itself."""
+
+    rule: str
+    text: str
+    more: str = ''
+    starts: bool = False
+
+    def told(self, who: Who) -> str:
+        return f'{self.text} {self.more}' if self.more and not who.bound else self.text
+
+    def shown(self, who: Who) -> Row:
+        return {'rule': self.rule, 'text': self.told(who), 'starts': self.starts}
+
+
+SOON = Reason('soon', 'Free to start. It starts by itself in a moment.', starts=True)
+
+
+@dataclass(frozen=True)
+class Wish:
+    """A session somebody wants. `who`: Kairos, when it is to start by itself."""
+
+    ticket: Row
+    who: Who
+    role: str
+    machine: str = ''
+
+
+class Scene:
+    """What the rules on starting look at, as it is now. Each thing is read once, for all tickets of the
+    project: so a long board is not slow. It is for one moment, and not kept."""
+
+    def __init__(self, store: Store, project: str) -> None:
+        self.store = store
+        self.project = projects.get(store, project)
+        self.id, self.settings = project, self.project['settings']
+        self.column = {s['id']: s['column'] for s in self.settings['states']}
+        self.title = {s['id']: s['title'] for s in self.settings['states']}
+        self.first = next(id for id, column in self.column.items() if column == 'active')
+        self._known: Row = {}
+
+    def once(self, read: Callable[..., Any], *about: Any) -> Any:
+        key = (read, about)
+        if key not in self._known:
+            self._known[key] = read(*about)
+        return self._known[key]
+
+    @cached_property
+    def stands(self) -> tickets.Stands:
+        return tickets.stands(self.store, self.id)
+
+    @cached_property
+    def machines(self) -> list[Row]:
+        return machines(self.store)
+
+    @cached_property
+    def at_ceiling(self) -> dict[str, int]:
+        return tickets.at_ceiling(self.store, self.id)
+
+    @cached_property
+    def day_full(self) -> str:
+        return _day_full(self.store, self.id)
+
+    @cached_property
+    def tried(self) -> dict[tuple[str, str], int]:
+        rows = self.store.all(
+            'SELECT ticket, role, COUNT(*) AS n FROM sessions WHERE project = ? GROUP BY ticket, role',
+            self.id,
+        )
+        return {(r['ticket'], r['role']): r['n'] for r in rows}
+
+    def state_full(self, state: str) -> str:
+        return tickets.state_full(self.store, self.id, self.settings, state)
+
+    def agent_full(self, role: str) -> str:
+        return _agent_full(self.store, self.id, self.settings, role)
+
+    def places_taken(self, machine: str) -> str:
+        return _places_taken(self.store, machine)
+
+    def space(self, repo: str) -> str:
+        return next(one['space'] for one in projects.places(self.project) if one['name'] == repo)
+
+
+def why_not(here: Scene, wish: Wish) -> Reason | None:
+    """The one place that decides whether a session starts on a ticket, and says why not: the first that
+    holds. The board shows it, and `start` goes by it, so the two never differ. Nothing: it can start.
+
+    First what stops everybody: the ticket itself, then the machines, then the limits of the project. Then
+    what only keeps it from starting by itself. A new rule is one more function in one of the two lists."""
+    for rule in STOPS:
+        if why := rule(here, wish):
+            return why
+    if wish.who.kind != KAIROS.kind:
+        return None
+    return next((replace(why, starts=True) for rule in HOLDS if (why := rule(here, wish))), None)
+
+
+def _waits(here: Scene, wish: Wish) -> Reason | None:
+    ticket = wish.ticket
+    goes_to = here.first if here.column[ticket['state']] == 'backlog' else ticket['state']
+    waits = tickets.open_blockers(here.store, here.id, ticket, goes_to, here.stands)
+    if not waits:
+        return None
+    early = here.settings['free_when'] == 'landed' and not ticket['needs_test']
+    blocks = ', '.join(key for key in waits if key in ticket['blocked_by'])
+    under = ', '.join(key for key in waits if key not in ticket['blocked_by'])
+    parts = [f'for {blocks} to be {"on the main branch" if early else "done"}'] if blocks else []
+    parts += [f'for {under} to come as far as {here.title[goes_to]}'] if under else []
+    return Reason('waits', f'{ticket["key"]} waits {" and ".join(parts)}.')
+
+
+def _for_a_person(here: Scene, wish: Wish) -> Reason | None:
+    try:
+        tickets.check_for_a_person(here.store, wish.who, here.id, wish.ticket)
+    except Refused as no:
+        return Reason('person', no.said)
+    return None
+
+
+def _no_role(here: Scene, wish: Wish) -> Reason | None:
+    if not wish.role:
+        where = here.title[wish.ticket['state']]
+        return Reason('nobody', f'No role works on a gate that stands in {where}. Name one.')
+    try:
+        crew.check_worker(here.settings, wish.role)
+        here.once(role_text, here.store, here.id, wish.role)
+    except Refused as no:
+        return Reason('nobody', no.said)
+    return None
+
+
+def _had_its_sessions(here: Scene, wish: Wish) -> Reason | None:
+    key = wish.ticket['key']
+    had = here.at_ceiling.get(key)
+    return Reason('ticket_full', f'{_ticket_full(here.store, here.id, key)} {RAISE}') if had else None
+
+
+def _no_place_in_state(here: Scene, wish: Wish) -> Reason | None:
+    if here.column[wish.ticket['state']] != 'backlog':
+        return None  # it stays where it is
+    full = here.once(here.state_full, here.first)
+    return Reason('state_full', full) if full else None
+
+
+def _agent_is_busy(here: Scene, wish: Wish) -> Reason | None:
+    full = here.once(here.agent_full, wish.role)
+    return Reason('agent_full', full) if full else None
+
+
+def _day_is_full(here: Scene, wish: Wish) -> Reason | None:
+    return Reason('day_full', f'{here.day_full} {RAISE}') if here.day_full else None
+
+
+def _no_machine(here: Scene, wish: Wish) -> Reason | None:
+    return _place(here, wish)[1]
+
+
+def _place(here: Scene, wish: Wish) -> tuple[str, Reason | None]:
+    """The machine this session goes to: of those it may go to, the first with a place. Else why none."""
+    return here.once(
+        _place_for, here, wish.ticket['area'], wish.machine, wish.role, wish.ticket['repo']
+    )  # fmt: skip
+
+
+def _place_for(here: Scene, area: str, wish: str, role: str, repo: str) -> tuple[str, Reason | None]:
+    able, why = _able_machines(here.machines, here.settings, area, wish, role)
+    if why:
+        return '', Reason('machine', why)
+    takes = [m for m in able if _takes(m, here.space(repo))]
+    if not takes:
+        one = f'{able[0]["name"]} does not take' if len(able) == 1 else 'No machine that is on takes'
+        return '', Reason('machine', f'{one} this project. Its runner.toml says which repositories it takes.')
+    for place in takes:
+        if not here.once(here.places_taken, place['id']):
+            return place['id'], None
+    if len(takes) > 1:
+        return '', Reason(
+            'room', 'Every machine that takes this project is full: the ticket starts when a place is free.'
+        )
+    text = f'{takes[0]["name"]} is full: the ticket starts when a place there is free.'
+    return '', Reason('room', text, here.once(here.places_taken, takes[0]['id']))
+
+
+def _nobody_is_next(here: Scene, wish: Wish) -> Reason | None:
+    """Started by hand, a builder takes it."""
+    if not here.settings['auto'] or _worker(here.settings, wish.ticket):
+        return None
+    where = here.title[wish.ticket['state']]
+    return Reason(
+        'nobody', f'No agent is set to work in {where}. Give the ticket to one, or start one on it.'
+    )
+
+
+def _tried_too_often(here: Scene, wish: Wish) -> Reason | None:
+    had = here.tried.get((wish.ticket['key'], wish.role), 0)
+    if not here.settings['auto'] or had < TRIES:
+        return None
+    name = crew.agent(here.settings, wish.role)['name']
+    text = f'{name} tried it {had} times, so it starts no more by itself.'
+    return Reason('tried', f'{text} See what came of it, then start it again.')
+
+
+def _plan_is_full(here: Scene, wish: Wish) -> Reason | None:
+    """It also keeps the orchestrator from being woken to hand out work."""
+    if not (here.settings['auto'] or here.settings['coordinator']):
+        return None
+    for place in here.machines:
+        if place['on'] and (line := _full_line(place)):
+            which = f' ({line["title"]})' if line.get('title') else ''
+            until = f'that is set back, {line["resets"]}' if line.get('resets') else 'there is room again'
+            return Reason(
+                'plan',
+                f'The Claude plan on {place["name"]} is {line["percent"]}% used{which}. From {PLAN_FULL}% on'
+                f' nothing starts by itself, until {until}.',
+            )
+    return None
+
+
+def _not_by_itself(here: Scene, wish: Wish) -> Reason | None:
+    if here.settings['auto']:
+        return None
+    if here.settings['coordinator']:
+        return Reason('by_hand', 'Free to start. The orchestrator hands it out, or the owner starts it.')
+    return Reason(
+        'by_hand', 'Free to start. This project does not start work by itself: the owner starts it.'
+    )
+
+
+RAISE = 'The owner can raise the number in the project settings.'
+# What stops everybody, in the order it is told.
+STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
+    _waits, _for_a_person, _no_role, _had_its_sessions, _no_machine, _day_is_full, _agent_is_busy,
+    _no_place_in_state,
+)  # fmt: skip
+# What only keeps a ticket from starting by itself.
+HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
+    _nobody_is_next, _tried_too_often, _plan_is_full, _not_by_itself,
+)  # fmt: skip
+
+
+def board(store: Store, who: Who, project: str) -> list[Row]:
+    """Every ticket, and why nobody works on it when somebody should."""
+    rows, here = tickets.board(store, who, project), Scene(store, project)
+    return [{**row, 'why': _why(here, who, row)} for row in rows]
+
+
+def ticket(store: Store, who: Who, project: str, key: str) -> Row:
+    """One ticket whole, with the same reason as on the board."""
+    row = tickets.full(store, who, project, key)
+    return {**row, 'why': _why(Scene(store, project), who, row)}
+
+
+def _why(here: Scene, who: Who, ticket: Row) -> Row | None:
+    """For a ticket that is ready, or that an agent is next on. None when somebody works on it."""
+    last = [id for id, column in here.column.items() if column == 'backlog'][-1]
+    if ticket['session'] or here.column[ticket['state']] == 'closed':
+        return None
+    if ticket['state'] != last and not _worker(here.settings, ticket):
+        return None
+    wish = Wish(ticket, KAIROS, _role_for(here.settings, ticket))
+    return (why_not(here, wish) or SOON).shown(who)
+
+
+def places(store: Store) -> list[tuple[Any, ...]]:
+    """Which machines are on, have a place free, and have room on their plan. When this changes every open
+    board is read again: what fills a machine may be work its reader hears nothing of."""
+    return [(m['id'], not _places_taken(store, m['id']), plan_full(m)) for m in machines(store) if m['on']]
 
 
 def _day_full(store: Store, project: str) -> str:
@@ -577,7 +871,7 @@ def _ticket_full(store: Store, project: str, key: str) -> str:
 def _check_ceilings(store: Store, project: str, key: str | None) -> None:
     """Whoever asks, also the owner: past these numbers no session starts, or wakes up after its end."""
     if full := (key and _ticket_full(store, project, key)) or _day_full(store, project):
-        raise Refused(f'{full} The owner can raise the number in the project settings.', 409)
+        raise Refused(f'{full} {RAISE}', 409)
 
 
 def tell_ceilings(store: Store) -> None:
@@ -643,6 +937,13 @@ def _worker(settings: Row, ticket: Row) -> str:
     if crew.is_person(ticket['assignee']):
         return ''
     return ticket['assignee'] or crew.by_state(settings, ticket)
+
+
+def _role_for(settings: Row, ticket: Row) -> str:
+    """Who gets it when nobody is named: also one that a person has and hands on. None for a gate on which
+    nobody works where it stands."""
+    role = _worker(settings, ticket) or crew.by_state(settings, ticket)
+    return role or ('' if ticket['type'] == 'gate' else 'builder')
 
 
 def _under(store: Store, gate: Row) -> str:
@@ -1389,7 +1690,13 @@ def _apart(project: str) -> Generator[None]:
 
 
 def plan_full(place: Row) -> bool:
-    return any(line.get('percent', 0) >= PLAN_FULL for line in place['report'].get('plan') or [])
+    return _full_line(place) is not None
+
+
+def _full_line(place: Row) -> Row | None:
+    """The first limit of the plan on this machine that is nearly used up."""
+    lines = place['report'].get('plan') or []
+    return next((line for line in lines if line.get('percent', 0) >= PLAN_FULL), None)
 
 
 def dispatch(store: Store) -> list[str]:
@@ -1398,30 +1705,27 @@ def dispatch(store: Store) -> list[str]:
     for project in store.all('SELECT id FROM projects WHERE archived = 0'):
         with _apart(project['id']):
             settings = projects.get(store, project['id'])['settings']
-            if not settings['auto'] or any(plan_full(m) for m in machines(store) if m['on']):
-                continue
-            for ticket in _waiting_for_a_worker(store, project['id'], settings):
-                try:
-                    role = _worker(settings, ticket)
-                    start(store, KAIROS, project['id'], ticket['key'], role)
-                    started.append(ticket['key'])
-                except Refused:
-                    continue  # full, at a ceiling, or the machine is off: the next round tries again
+            seen: set[str] = set()
+            while settings['auto']:
+                # Looked at again after each start: that one may have filled what the next one needs.
+                free = _waiting_for_a_worker(store, project['id'], settings)
+                one = next((t for t in free if t['key'] not in seen), None)
+                if one is None:
+                    break
+                seen.add(one['key'])
+                with suppress(Refused):  # something changed since: the next round looks again
+                    start(store, KAIROS, project['id'], one['key'], _worker(settings, one))
+                    started.append(one['key'])
     return started
 
 
 def _waiting_for_a_worker(store: Store, project: str, settings: Row) -> list[Row]:
-    rows = [
-        t
-        for t in tickets.board(store, OWNER, project)
-        if _worker(settings, t) and not t['session'] and not t['waits_for']
-    ]
-    tried = store.all(
-        'SELECT ticket, role, COUNT(*) AS n FROM sessions WHERE project = ? GROUP BY ticket, role', project
-    )
-    count = {(r['ticket'], r['role']): r['n'] for r in tried}
+    """What starts by itself now, the furthest first."""
+    free = [
+        t for t in board(store, OWNER, project)
+        if t['why'] and t['why']['rule'] == SOON.rule
+    ]  # fmt: skip
     column = {s['id']: i for i, s in enumerate(settings['states'])}
-    free = [t for t in rows if count.get((t['key'], _worker(settings, t)), 0) < TRIES]
     return sorted(free, key=lambda t: (-column[t['state']], t['priority'], t['position']))
 
 

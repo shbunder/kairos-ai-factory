@@ -72,7 +72,7 @@ def test_a_gate_does_not_pass_before_all_under_it_are_through(store: Store, proj
 def test_a_gate_gets_the_role_for_where_it_stands(store: Store, project: str) -> None:
     gate(store)
     floor.hello(store, 'box', BOX)
-    with pytest.raises(Refused, match='No role works on a gate that stands in ready'):
+    with pytest.raises(Refused, match='No role works on a gate that stands in Ready'):
         floor.start(store, OWNER, 'thing', 'G-1')
     tickets.move(store, OWNER, 'thing', 'G-1', 'landed')
     one = floor.start(store, OWNER, 'thing', 'G-1')
