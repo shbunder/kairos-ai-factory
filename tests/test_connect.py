@@ -76,12 +76,15 @@ def test_one_command_connects_claude_code(
         run('connect', given=(f' {key} ',))
     else:
         run('connect', f'{address}/', given=(key,))
-    install, configure = asked(fake)
+    install, refresh, update, configure = asked(fake)
     assert install['args'][:3] == ['plugin', 'install', 'kairos']
+    # Install leaves a plugin that is there as it is, so a second time these two bring the newest.
+    assert refresh['args'] == ['plugin', 'marketplace', 'update', 'kairos']
+    assert update['args'] == ['plugin', 'update', 'kairos@kairos']
     assert configure['args'][:2] == ['plugin', 'configure']
     assert json.loads(configure['given']) == {'address': address, 'key': key}
     # The key is in no command line, where every program on the machine could read it, and not printed.
-    assert key not in json.dumps([install, configure['args']])
+    assert key not in json.dumps([install, refresh, update, configure['args']])
     said = capsys.readouterr()
     assert not shows(said.out + said.err, key)
     assert not runner_toml.exists() or key not in runner_toml.read_text()
@@ -244,12 +247,33 @@ def test_the_keys_are_not_in_what_a_log_may_show(runner_toml: Path) -> None:
     assert not shows(repr(told), SECRET)
 
 
+def test_every_change_to_the_plugin_is_a_newer_version() -> None:
+    """Claude Code takes a written version as it is, and a plugin that has it already stays old. Without
+    one, in either file, the version is the commit the plugin came from, if it comes from this repository."""
+    top = Path(__file__).parent.parent
+    market = json.loads((top / '.claude-plugin/marketplace.json').read_text())
+    (entry,) = market['plugins']
+    plugin = json.loads((top / entry['source'] / '.claude-plugin/plugin.json').read_text())
+    assert (entry['source'], market['name'], plugin['name']) == ('./plugin', 'kairos', 'kairos')
+    assert 'version' not in plugin, 'a written version keeps every machine on the plugin it has'
+    assert 'version' not in entry, 'a written version keeps every machine on the plugin it has'
+
+
+def test_the_page_and_the_docs_give_the_same_line_for_a_newer_plugin() -> None:
+    top = Path(__file__).parent.parent
+    line = 'claude plugin marketplace update kairos && claude plugin update kairos@kairos'
+    assert f'text="{line}"' in (top / 'src/kairos/web/js/settings.js').read_text()
+    assert f'\n{line}\n' in (top / 'docs/install.md').read_text()
+
+
 def test_nothing_kairos_offers_puts_a_key_on_a_command_line() -> None:
     top = Path(__file__).parent.parent
     files = [top / 'README.md', *(top / 'docs').glob('*.md')]
     files += [*(top / 'plugin').rglob('*.md'), *(top / 'src').rglob('*.md')]
     files += [*(top / 'src/kairos/web/js').glob('*.js'), *(top / 'deploy').iterdir()]
-    option = re.compile(r'--key\b|key=|--connect[ =]\S*KEY|--header \S+=')
+    option = re.compile(
+        r'--key\b|key=|--connect[ =]\S*KEY|--header \S+=|send\.py\S* ADDRESS|(echo|printf)\b.*ADDRESS'
+    )
     found = {
         str(file): lines
         for file in files

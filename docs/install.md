@@ -55,7 +55,7 @@ The sessions Kairos starts reach the board by themselves. For the ones you open 
 kairos connect
 ```
 
-It asks for the key, tries it at the factory, installs the Kairos plugin and gives it the address and the key. Claude Code keeps the key with its own secrets. A session that is open already has to be opened again. `kairos join ... --connect` does both at once, and asks for both keys: first the machine's, then the one for Claude Code.
+It asks for the key, tries it at the factory, installs the Kairos plugin, or brings the newest one when it is there already, and gives it the address and the key. Claude Code keeps the key with its own secrets. A session that is open already has to be opened again. `kairos join ... --connect` does both at once, and asks for both keys: first the machine's, then the one for Claude Code.
 
 On a machine that did not join, give the address too. With uv there, Kairos itself need not be installed:
 
@@ -115,6 +115,14 @@ uv tool upgrade kairos && systemctl --user restart kairos-hub kairos-runner
 ```
 
 On every other machine, `uv tool upgrade kairos`, and then start its runner again: `systemctl --user restart kairos-runner`, or on a Mac stop it with Ctrl-C and run `kairos runner`. **Settings** shows which version each runner has, and marks one that is older than the hub. The hub never updates a machine: you do. The last number of a version counts the changes up to it.
+
+The plugin in Claude Code is apart from that, and does not renew itself. On each machine where you connected Claude Code, this line brings the newest one. It needs no key, and Kairos need not be installed there:
+
+```sh
+claude plugin marketplace update kairos && claude plugin update kairos@kairos
+```
+
+Then open the Claude sessions there again, or type `/reload-plugins` in them. The first half fetches what is on the main branch; the second half alone finds nothing new. The plugin has no version number of its own: its version is the commit it came from, so nobody has to raise a number. After a change elsewhere in Kairos it is renewed too, and is then the same.
 
 Sessions at work stop with the runner and go on where they were when it is back.
 

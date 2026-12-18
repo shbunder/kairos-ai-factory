@@ -1,6 +1,7 @@
 """The `kairos` command: the hub, a machine's runner, and keys."""
 
 import argparse
+import contextlib
 import getpass
 import signal
 import sys
@@ -13,7 +14,7 @@ import uvicorn
 
 from kairos.backup import copy_to
 from kairos.errors import Refused
-from kairos.hub import make_hub
+from kairos.hub import Server, make_hub
 from kairos.runner import config
 from kairos.runner.agents import agents
 from kairos.runner.connect import connect as connect_agents
@@ -27,10 +28,15 @@ def hub(args: argparse.Namespace) -> None:
     settings = Settings.from_environment()
     store = Store(settings.data)
     _first_key(store)
-    uvicorn.run(
+    told = uvicorn.Config(
         make_hub(settings, store), host=args.host, port=args.port, access_log=False, proxy_headers=True,
         timeout_graceful_shutdown=3,
     )  # fmt: skip
+    server = Server(told, store)
+    with contextlib.suppress(KeyboardInterrupt):
+        server.run()
+    if not server.started:
+        sys.exit(3)  # so that systemd tries again
 
 
 def _first_key(store: Store) -> None:

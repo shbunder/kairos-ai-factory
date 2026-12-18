@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import socket
 import threading
 import time
 import unicodedata
@@ -11,6 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
+import uvicorn
 from fastapi import Body, Depends, FastAPI, File, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -59,6 +61,19 @@ TEXT = {'text': str}
 type Json = Annotated[dict[str, Any], Body()]
 
 
+class Server(uvicorn.Server):
+    """Runners, pages and questions wait here for news. When the hub stops they are answered first: the end
+    of the app comes only after whoever still waits was cut off with an error."""
+
+    def __init__(self, config: uvicorn.Config, store: Store) -> None:
+        super().__init__(config)
+        self.store = store
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        self.store.stop_waiting()
+        await super().shutdown(sockets)
+
+
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
     door = Door(store, settings)
@@ -74,7 +89,6 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
         async with tools.lifespan(app):
             yield
         over.set()
-        store.stop_waiting()
 
     hub = FastAPI(title='Kairos', docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     hub.state.store = store
@@ -323,7 +337,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
         async def stream() -> AsyncGenerator[str]:
             after = store.count
             yield f'event: open\ndata: {json.dumps({"version": hub.state.version})}\n\n'
-            while not await request.is_disconnected():
+            while not (store.over or await request.is_disconnected()):
                 after, topics = await asyncio.to_thread(store.news, after, 15.0)
                 try:  # they may have been taken out of a project, or let go, while this page was open
                     now_is = await asyncio.to_thread(door.who, request)
@@ -570,7 +584,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
         while True:
             after = store.count
             jobs = await asyncio.to_thread(floor.take, store, name)
-            if jobs or time.monotonic() > until:
+            if jobs or store.over or time.monotonic() > until:
                 return jobs
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
 
@@ -614,7 +628,7 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
             if who.session is None or row['session'] != who.session:
                 raise Refused('That is not your question.', 403)
             held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
-            if (row['answered'] is not None and not held) or time.monotonic() > until:
+            if (row['answered'] is not None and not held) or store.over or time.monotonic() > until:
                 return {'answer': None if held else row['answer']}
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
 

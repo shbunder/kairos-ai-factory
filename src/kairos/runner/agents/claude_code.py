@@ -24,7 +24,8 @@ from kairos.store import Row
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
 # Where the plugin comes from, and the name it has once it is there.
 MARKETPLACE = 'shbunder/kairos-ai-factory'
-PLUGIN = 'kairos@kairos'
+MARKETPLACE_NAME = 'kairos'
+PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
 
@@ -144,6 +145,9 @@ class ClaudeCode:
     def connect(self, address: str, key: str) -> None:
         """The plugin, for this user. Asked by the person at the machine, so in their own environment."""
         _plugin('install', 'kairos', '--marketplace', MARKETPLACE)
+        # Install leaves one that is there as it is, and update looks only at what was fetched last.
+        _plugin('marketplace', 'update', MARKETPLACE_NAME)
+        _plugin('update', PLUGIN)
         _plugin('configure', PLUGIN, '--values-stdin', given=json.dumps({'address': address, 'key': key}))
 
     def others(self) -> list[Row] | None:
