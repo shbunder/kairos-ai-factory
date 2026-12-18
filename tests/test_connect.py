@@ -3,7 +3,9 @@
 import getpass
 import io
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import warnings
@@ -11,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Hub, listening
+from conftest import Hub, listening, until
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
@@ -135,6 +137,47 @@ def test_what_claude_code_says_is_told_unless_the_key_is_in_it(
         assert not shows(str(no.value), key)
 
 
+def test_a_plugin_that_came_from_elsewhere_is_told_with_what_to_do(
+    store: Store, address: str, fake: Path, runner_toml: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = make_key(store, 'agent', 'mac')
+    monkeypatch.setenv('FAKE_PLUGIN_FAILS', 'install')
+    here = {'name': 'kairos', 'source': 'directory', 'path': '/a/folder'}
+    monkeypatch.setenv('FAKE_MARKETPLACES', json.dumps([here]))
+    with pytest.raises(SystemExit, match='`claude plugin marketplace remove kairos`') as no:
+        run('connect', address, given=(key,))
+    assert '`kairos connect` again' in str(no.value)
+    assert 'claude update' not in str(no.value)
+    assert not shows(str(no.value), key)
+    # From the right place, or from a Claude Code that does not list them, it is something else.
+    right = {'name': 'kairos', 'source': 'github', 'repo': 'shbunder/kairos-ai-factory'}
+    for listed in (json.dumps([right]), 'what?'):
+        monkeypatch.setenv('FAKE_MARKETPLACES', listed)
+        with pytest.raises(SystemExit, match='claude update'):
+            run('connect', address, given=(key,))
+
+
+def test_stopping_while_it_connects_is_one_sentence(
+    store: Store, address: str, fake: Path, runner_toml: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = make_key(store, 'agent', 'mac')
+    monkeypatch.setenv('FAKE_PLUGIN_WAITS', 'install')
+    command = [sys.executable, '-m', 'kairos.cli', 'connect', address]
+    pipe = subprocess.PIPE
+    with subprocess.Popen(
+        command, stdin=pipe, stdout=pipe, stderr=pipe, text=True, start_new_session=True
+    ) as one:
+        assert one.stdin
+        one.stdin.write(f'{key}\n')
+        one.stdin.flush()
+        until(lambda: asked(fake))
+        os.killpg(one.pid, signal.SIGINT)  # as Ctrl-C does: to every program in the terminal
+        out, said = one.communicate(timeout=20)
+    assert one.returncode not in (0, None)
+    assert said == 'Stopped before Claude Code was connected: run `kairos connect` again.\n'
+    assert out == ''
+
+
 @pytest.mark.parametrize('command', ['connect', 'join'])
 @pytest.mark.parametrize(
     'typed',
@@ -238,6 +281,30 @@ def test_a_wrong_line_in_runner_toml_is_told_before_the_runner_logs_it(lines: st
         config.read(runner_toml)
     assert str(runner_toml) in no.value.said
     assert not shows(no.value.said, WRONG)
+
+
+@pytest.mark.parametrize(
+    ('lines', 'why'),
+    [
+        ('room = "3"', 'room is a whole number'),
+        ('room = true', 'room is a whole number'),
+        ('show = "no"', 'show is yes or no'),
+        ('root = 3', 'root is text'),
+        ('repos = "github.com/me/*"', 'repos is a list'),
+        ('headers = "X-Test"', 'headers is a set of named values'),
+        ('[headers]\n"X-Test" = 12345', r'X-Test in \[headers\] .* between quotes'),
+        ('[environment]\nROOM = 3', r'\[environment\] .* between quotes'),
+        ('[rewrite]\nthere = 3', r'\[rewrite\] .* between quotes'),
+    ],
+)
+def test_a_line_of_the_wrong_type_in_runner_toml_is_named(lines: str, why: str, runner_toml: Path) -> None:
+    runner_toml.parent.mkdir()
+    runner_toml.write_text(f'address = "http://127.0.0.1:1"\nkey = "{WRONG}"\n{lines}\n')
+    with pytest.raises(SystemExit, match=why) as no:
+        run('connect')  # it reads the same file, and ends by itself if it takes it
+    assert str(runner_toml) in str(no.value)
+    assert not shows(str(no.value), WRONG)
+    assert '12345' not in str(no.value)
 
 
 def test_the_keys_are_not_in_what_a_log_may_show(runner_toml: Path) -> None:
