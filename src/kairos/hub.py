@@ -23,6 +23,7 @@ from kairos import (
     __version__,
     asks,
     bring,
+    byhand,
     crew,
     decisions,
     docs,
@@ -169,6 +170,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             floor.tell_ceilings,
             floor.tell_overturned,
             floor.tell_answers,
+            byhand.tidy,
         )
         for step in steps:
             try:
@@ -516,6 +518,10 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
         who.may_use(found['id'])
         return {k: found[k] for k in ('id', 'name', 'about')}
 
+    @hub.post('/api/agent/session')
+    def state(told: Json, request: Request) -> Row:
+        return {'ok': byhand.heard(store, door.program(request), told)}
+
     @hub.get('/api/agent/key')
     def fits(request: Request) -> Row:
         """May this key stay on a machine, for the sessions opened there by hand? With the owner's, every
@@ -648,7 +654,8 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
             who.may_change(row['project'])  # nor is it allowed anything once somebody behind it left
             held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
             if (row['answered'] is not None and not held) or store.over or time.monotonic() > until:
-                return {'answer': None if held else row['answer']}
+                settled = row['answer'] == asks.ELSEWHERE and not row['answered_by']
+                return {'answer': None if held else row['answer'], **({'settled': True} if settled else {})}
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
 
 

@@ -116,6 +116,8 @@ GROWN = (
     ('sessions', 'earlier', "TEXT NOT NULL DEFAULT '[]'"),
     # Its work goes on, or may go on, outside its machine. Only its runner says when that is over.
     ('sessions', 'away', 'INTEGER NOT NULL DEFAULT 0'),
+    # When one opened by hand last told its own state, by the clock of its machine.
+    ('sessions', 'told_at', 'REAL NOT NULL DEFAULT 0'),
     ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),
     # The kind of key behind it: a name alone does not say who speaks.
     ('asks', 'speaker', "TEXT NOT NULL DEFAULT ''"),

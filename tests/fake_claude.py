@@ -2,7 +2,8 @@
 
 What it does follows from words in the message: `please crash`, `please ask`, `please sign out`,
 `please take long`, `please show` (where the app shows it), `please take along` (the next message, in
-the same turn).
+the same turn), `please stop a part` (which asks for a permission at that moment, `late`: when the turn is
+over already, `one of two`: while another question stays open).
 
 It also stands in for Claude's cloud: `--cloud` starts a session there, which commits and pushes to the
 branch it finds; `-p --cloud <id>` sends it words; `--teleport` shows a copy and saves it when left.
@@ -12,6 +13,7 @@ Files beside the log change how it behaves while they are there: `held` (a start
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -33,6 +35,36 @@ def permission() -> str:
     return json.loads(done.stdout)['hookSpecificOutput']['decision']['behavior']
 
 
+def stop_a_part(text: str, turn: int) -> None:
+    """As when a session stops a subagent that asks for something: Claude Code ends the hook."""
+    command = json.loads(option('--settings'))['hooks']['PermissionRequest'][0]['hooks'][0]['command']
+    notes, asked = Path(shlex.split(command)[-1]), []
+    for what in ('ls', 'rm')[: 2 if 'one of two' in text else 1]:
+        # Not in a group of its own: it ends with this program, whatever becomes of the test.
+        hook = subprocess.Popen(
+            shlex.split(command), text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        )
+        asked.append(hook)
+        hook.stdin.write(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': what}, 'agent_id': what}))
+        hook.stdin.close()
+        while not notes.exists() or notes.read_text().count('kairos-asked') < len(asked):
+            time.sleep(0.02)
+    said = {'content': [{'type': 'text', 'text': 'stopped a part'}]}
+    if 'late' in text:
+        tell(type='assistant', message=said)
+        tell(type='result', is_error=False, total_cost_usd=turn * 0.5)
+        time.sleep(1)
+    asked[0].terminate()
+    if 'late' not in text:
+        time.sleep(0 if 'at once' in text else 1)
+        tell(type='assistant', message=said)
+        tell(type='result', is_error=False, total_cost_usd=turn * 0.5)
+    for other in asked[1:]:
+        other.stdout.read()
+        tell(type='assistant', message=said)
+        tell(type='result', is_error=False, total_cost_usd=turn * 0.5, origin={'kind': 'task-notification'})
+
+
 def reads(line: str) -> str:
     """Says that it read this message, as Claude Code does."""
     told = json.loads(line)
@@ -44,6 +76,9 @@ def reads(line: str) -> str:
 def answer(text: str, turn: int) -> None:
     if 'please crash' in text:
         sys.exit('out of memory')
+    if 'please stop a part' in text:
+        stop_a_part(text, turn)
+        return
     if 'please take long' in text:
         time.sleep(60)
     if 'please show' in text:

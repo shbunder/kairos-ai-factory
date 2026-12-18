@@ -5,6 +5,7 @@ talk to it and how to read what it says. Another agent (Codex, OpenCode...) is o
 class that has these methods, and one line in `AGENTS`.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -50,6 +51,8 @@ class Heard:
     trouble: str = ''  # something wrong with the machine's sign-in, for its owner
     away: bool | None = None  # its work goes on, or may go on, outside this machine; None: nothing new
     doubt: str = ''  # with `away`: why that cannot be known now, and what the owner can do
+    at_work: bool | None = None  # somebody spoke to it, or answered or stopped it, where the app shows it
+    settled: list[str] = field(default_factory=list)  # the hub's names of questions it needs no answer to
     ended: bool = False  # it was asked to stop, and it did
 
 
@@ -77,6 +80,11 @@ class CodingAgent(Protocol):
         ...
 
     def read(self, line: str) -> Heard: ...
+
+    def beside(self, order: Order) -> Callable[[], list[str]]:
+        """What its helpers note beside its output from now on, such as that it took a question back: each
+        call gives the new lines, for `read`. Asked before the program starts."""
+        ...
 
     def away(self, order: Order) -> bool:
         """May its work still go on outside this machine? Also when its program here has ended. Such a

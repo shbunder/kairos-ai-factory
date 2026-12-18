@@ -67,6 +67,11 @@ DEFAULTS: Row = {
     'decision_kinds': sorting.KINDS,
 }
 
+CEILINGS = {
+    'sessions_per_ticket': 'Most sessions on one ticket',
+    'sessions_per_day': 'Most sessions in 24 hours',
+}
+
 
 def repo_key(url: str) -> str:
     """One spelling for a repository's address: git@github.com:a/b.git and https://github.com/a/b are one."""
@@ -102,15 +107,15 @@ def is_plain(repo: str) -> bool:
 
 
 def _check_kinds(given: Row) -> None:
+    for name, called in CEILINGS.items():
+        if type(given.get(name, 1)) is not int or given.get(name, 1) < 1:
+            raise Refused(f'{called} ({name}) must be a whole number of 1 or more.')
     for name, value in given.items():
         if type(value) is not type(DEFAULTS[name]):
             raise Refused(f'The setting {name} is like {DEFAULTS[name]!r}.')
     numbers = given.get('at_most', {}).values()
     if any(type(number) is not int or number < 0 for number in numbers):
         raise Refused('The setting at_most holds whole numbers.')
-    for name in ('sessions_per_ticket', 'sessions_per_day'):
-        if given.get(name, 1) < 1:
-            raise Refused(f'The setting {name} is 1 or more.')
     for name in ('areas', 'models', 'workers', 'gate_workers'):
         if not all(isinstance(value, str) for value in given.get(name, {}).values()):
             raise Refused(f'The setting {name} holds names.')
@@ -379,7 +384,7 @@ def overview(store: Store, who: Who) -> list[Row]:
         )
         busy = store.one(
             'SELECT COUNT(*) AS n FROM sessions WHERE project = ?'
-            " AND state IN ('working', 'waiting', 'held')",
+            " AND state IN ('queued', 'starting', 'working')",
             row['id'],
         )
         out.append({**project, 'counts': counts, 'asks': (waiting or {})['n'], 'busy': (busy or {})['n']})

@@ -16,6 +16,8 @@ from kairos.runner.machine import ask
 from kairos.store import Row
 
 NOTHING_FOLLOWS = 30.0
+BESIDE = 0.4  # seconds between looks at what the agent's helpers noted
+STOPPED = 'Somebody stopped it where the app shows it. It waits for what you say next.'
 PATIENCE = 10.0  # for a program to end by itself, before it is killed
 PROGRAM = 'program'  # in its notes while its program runs: the number of that
 
@@ -51,7 +53,10 @@ class Running:
         self._given: list[Given] = []
         self._well = False  # its last turn was no failure
         self._heard = 0
+        self._in_turn = False  # the agent did something since its last turn ended
         self._count = threading.Lock()
+        self._telling = threading.Lock()  # so what is told last is also the newest
+        self._beside = agent.beside(order)
         self._errors = order.notes / 'errors.txt'
         with self._errors.open('w') as errors:
             self._process = subprocess.Popen(
@@ -69,6 +74,7 @@ class Running:
         self._program.write_text(str(self._process.pid))
         self._reader = threading.Thread(target=self._listen, daemon=True)
         self._reader.start()
+        threading.Thread(target=self._watch_beside, daemon=True).start()
 
     @property
     def alive(self) -> bool:
@@ -143,6 +149,7 @@ class Running:
             for one in self._given:
                 one.read = one.read or one.id in heard.read
                 one.took = one.took or (one.read and heard.took)
+            self._in_turn = (self._in_turn or heard.took) and not heard.turn_over
             if heard.turn_over:
                 self._well = heard.took
                 self._answered(heard)
@@ -189,6 +196,10 @@ class Running:
             self.close()
 
     def _elsewhere(self, heard: Heard) -> Row:
+        if heard.at_work is not None:
+            return self._here(heard.at_work, heard.settled)
+        if heard.away is None:
+            return {}
         self.away = bool(heard.away)
         if heard.ended:
             return {'away': False, 'state': 'ended'}
@@ -196,15 +207,49 @@ class Running:
             return {'away': True, 'state': 'waiting', 'waiting': heard.doubt}
         return {'away': True, 'state': 'working'} if self.away else {'away': False}
 
+    def _here(self, at_work: bool, settled: list[str]) -> Row:
+        """Somebody was at this session where the app shows it: spoke to it, answered it, or stopped it.
+        `settled`: the questions that were closed there."""
+        closed: Row = {'settled': settled} if settled else {}
+        if at_work:
+            self.quiet_since = None
+            return {'state': 'working', **closed}
+        with self._count:
+            for one in self._given:
+                one.over = True  # that turn never ends
+        self.quiet_since = time.monotonic()
+        return {'state': 'waiting', 'waiting': STOPPED, **closed}
+
     def _listen(self) -> None:
         for line in self._process.stdout or ():
             heard = self.agent.read(line)
             if not heard.address:  # where its app shows it is no sign of a next turn
                 self._heard += 1
             self._signs(heard)
-            if news := self._news(heard):
-                self._heed(self.tell(self.id, {**news, 'took': self._jobs('took')}))
-        self._ended(self._process.wait())
+            with self._telling:
+                if news := self._news(heard):
+                    self._heed(self.tell(self.id, {**news, 'took': self._jobs('took')}))
+        code = self._process.wait()
+        self._hear_beside()
+        self._ended(code)
+
+    def _watch_beside(self) -> None:
+        while self._process.poll() is None:
+            self._hear_beside()
+            time.sleep(BESIDE)
+
+    def _hear_beside(self) -> None:
+        """Questions the agent took back, such as those of a part of it that it stopped. Its output does not
+        tell that. When its turn was over already, this may be all it still waited for."""
+        with self._telling:
+            settled = [id for line in self._beside() for id in self.agent.read(line).settled]
+            # A program that ended by itself failed, and is told as that.
+            if not settled or self._stopped or (self._process.poll() is not None and not self._closing):
+                return
+            with self._count:
+                at_work = self._in_turn or any(not one.over for one in self._given)
+                news: Row = {'state': 'working' if at_work else 'turn', 'given': self._jobs()}
+            self._heed(self.tell(self.id, {**news, 'settled': settled}))
 
     def _news(self, heard: Heard) -> Row:
         news: Row = {}
@@ -212,8 +257,7 @@ class Running:
             news['lines'] = heard.lines
         if heard.address:
             news |= {'address': heard.address, 'seen_as': heard.seen_as}
-        if heard.away is not None:
-            news |= self._elsewhere(heard)
+        news |= self._elsewhere(heard)
         if heard.turn_over:
             # The agent counts from the start of its process; the hub adds up.
             news |= {**self._turn_over(), 'cost': max(0.0, heard.cost - self._cost)}

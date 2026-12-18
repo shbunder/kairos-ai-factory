@@ -10,7 +10,7 @@ const Priority = ({ n }) => n === 3 ? null : html`<span title=${`Priority: ${PRI
 
 // Who has this ticket. In the backlog only when somebody was given it.
 function Has({ has, session, column }) {
-  if (has?.how === 'at work') return html`<div class="live"><${Icon} name=${whoIcon(has)} size=${13} cls=${session?.state === 'waiting' ? 'c-bronze' : 'c-alive'} /><span>${has.name}${session?.state === 'waiting' ? ' waits for you' : ''}</span><span class="meander ${session?.state === 'working' ? '' : session?.state === 'waiting' ? 'waiting' : 'still'}"></span></div>`;
+  if (has?.how === 'at work') return html`<div class="live"><${Icon} name=${whoIcon(has)} size=${13} cls=${session?.state === 'waiting' ? 'c-bronze' : 'c-alive'} /><span>${has.name}${session?.state === 'waiting' ? ' waits for you' : session?.state === 'held' ? ' goes on when there is a place' : ''}</span><span class="meander ${session?.state === 'working' ? '' : session?.state === 'waiting' ? 'waiting' : 'still'}"></span></div>`;
   if (column === 'closed' || (column === 'backlog' && has?.how !== 'assigned')) return null;
   return html`<div class="live">${has && html`<${Icon} name=${whoIcon(has)} size=${13} />`}<span>${!has ? 'Nobody has it' : has.how === 'assigned' ? `For ${has.name}` : `${has.name} is next`}</span></div>`;
 }

@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
@@ -83,6 +84,9 @@ class ClaudeCloud(ClaudeCode):
     def environment(self, order: Order) -> dict[str, str]:
         clean = {k: v for k, v in _clean_environment().items() if k not in KEYS}
         return {**clean, **order.environment}
+
+    def beside(self, order: Order) -> Callable[[], list[str]]:
+        return list  # the cloud cannot ask
 
     def read(self, line: str) -> Heard:
         with contextlib.suppress(ValueError):

@@ -490,14 +490,16 @@ def _is_away(store: Store, session: str | None) -> bool:
 def _put_down(store: Store, project: str, key: str, but: str = '') -> None:
     """Sessions opened by hand no longer have this ticket. That they had it is kept."""
     for one in store.all(
-        'SELECT id, earlier, machine FROM sessions WHERE project = ? AND ticket = ? AND ours = 0 AND id != ?',
+        'SELECT id, earlier, machine, told_at FROM sessions'
+        ' WHERE project = ? AND ticket = ? AND ours = 0 AND id != ?',
         project,
         key,
         but,
     ):
         earlier = list(dict.fromkeys([*one['earlier'], f'{project}/{key}']))
         store.set('sessions', {'id': one['id']}, ticket=None, earlier=earlier)
-        if not one['machine']:  # no machine sees it, so without a ticket nothing is known of it
+        # No machine sees it and it tells nothing itself, so without a ticket nothing is known of it.
+        if not one['machine'] and not one['told_at']:
             store.set('sessions', {'id': one['id']}, state='ended', updated=now())
 
 

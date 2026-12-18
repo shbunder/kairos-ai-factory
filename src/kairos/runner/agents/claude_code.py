@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -78,12 +79,15 @@ class ClaudeCode:
     def _settings(self, notes: Path, seen: bool) -> Row:
         # -I: a file in the folder it works in must not stand in for one of ours.
         python = f'"{sys.executable}" -I -m'
-        approve = {'type': 'command', 'command': f'{python} kairos.runner.approve', 'timeout': 43200}
-        hooks = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
+        told = shlex.quote(str(notes / claude_seen.NOTED))
+        approve = {'type': 'command', 'command': f'{python} kairos.runner.approve {told}', 'timeout': 43200}
+        hooks: dict[str, list[Row]] = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
         if seen:
-            told = shlex.quote(str(notes / 'events.jsonl'))
             keep = {'type': 'command', 'command': f'{python} {claude_seen.__name__} --note {told}'}
-            hooks |= {event: [{'matcher': '', 'hooks': [keep]}] for event in ('SessionStart', 'Stop')}
+            for event in claude_seen.EVENTS:
+                hooks[event] = [{'matcher': '', 'hooks': [keep]}]
+            for event in claude_seen.RAN:
+                hooks[event] = [{'matcher': '', 'hooks': [{**keep, 'async': True}]}]
         return {
             'permissions': {'allow': ['mcp__kairos'], 'disableBypassPermissionsMode': 'disable'},
             'hooks': hooks,
@@ -101,11 +105,18 @@ class ClaudeCode:
     def message(self, text: str, id: str) -> str:
         return json.dumps({'type': 'user', 'uuid': id, 'message': {'role': 'user', 'content': text}})
 
+    def beside(self, order: Order) -> Callable[[], list[str]]:
+        if order.show and self.shows():
+            return list  # the window reads them itself, with much more
+        return claude_seen.Tail(order.notes / claude_seen.NOTED, from_end=True).lines
+
     def read(self, line: str) -> Heard:
         try:
             told = json.loads(line)
         except ValueError:
             return Heard()
+        if told.get('hook_event_name') == claude_seen.WITHDRAWN:
+            return Heard(settled=[told['ask']])
         if told.get('type') == 'assistant' and not told.get('parent_tool_use_id'):
             message = told.get('message', {})
             lines = [said for part in message.get('content') or [] if (said := _line(part))]
@@ -117,6 +128,8 @@ class ClaudeCode:
             return self._result(told)
         if told.get('type') == claude_seen.PLACE:
             return Heard(address=told['address'], seen_as=told['name'])
+        if told.get('type') == claude_seen.HERE:
+            return Heard(at_work=told['at_work'], settled=told['settled'])
         return Heard()
 
     def _result(self, told: Row) -> Heard:
