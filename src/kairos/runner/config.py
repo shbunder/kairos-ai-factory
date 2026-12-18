@@ -11,10 +11,17 @@ from pathlib import Path
 import httpx
 
 from kairos.errors import Refused
+from kairos.given import only
 from kairos.projects import is_plain, repo_key
 
 KEY = re.compile(r'kairos_(?:owner|machine|agent)_([A-Za-z0-9_-]+)')
 HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+
+# What each line of runner.toml must be. In the last three, every value is text.
+SHAPE = {
+    'address': str, 'key': str, 'repos': [str], 'name': str, 'kind': str, 'root': str, 'room': int,
+    'agents': [str], 'show': bool, 'rewrite': dict, 'headers': dict, 'environment': dict,
+}  # fmt: skip
 
 
 def config_path() -> Path:
@@ -105,6 +112,20 @@ def read(path: Path) -> Config:
     if unknown or not told.get('address') or not told.get('key'):
         raise Refused(f'{path} needs an address and a key{", and has unknown lines" if unknown else ""}.')
     try:
+        told = only(told, SHAPE)
+    except Refused as no:
+        raise Refused(
+            f'{path}: write one line another way, text between quotes, and a number, true or false without: '
+            f'{no.said}'
+        ) from None
+    try:
+        for part in ('headers', 'environment', 'rewrite'):
+            for name, value in told.get(part, {}).items():
+                if not isinstance(value, str):  # only the name of a header is known not to be a key
+                    line = (
+                        f'{a_header_name(name)} in [{part}]' if part == 'headers' else f'a line in [{part}]'
+                    )
+                    raise Refused(f'{line} is not text: put what is after the = between quotes.')
         safe = {
             'address': an_address(told['address']),
             'key': a_key(told['key']),

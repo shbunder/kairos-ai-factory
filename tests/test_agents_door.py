@@ -112,6 +112,31 @@ def test_what_is_wrong_with_an_upload_address_is_told_without_it(
     assert 'one  (3 characters)' in send('', 'docs', str(tmp_path), '--dry')
 
 
+@pytest.mark.parametrize(
+    'words',
+    [
+        ['tickets', 'nowhere.json'],
+        ['picture', 'nowhere.png'],
+        ['docs', 'nowhere'],
+        ['docs', 'nowhere', '--dry'],
+        ['tickets', '.', '--dry'],  # a folder is no file
+    ],
+)
+def test_a_file_that_is_not_there_is_told_in_one_sentence(words: list[str], tmp_path: Path) -> None:
+    done = subprocess.run(
+        [sys.executable, str(PLUGIN / 'bin/send.py'), *words],
+        input='http://127.0.0.1:1/api/agent/bring/x', capture_output=True, text=True, cwd=tmp_path,
+    )  # fmt: skip
+    assert done.returncode not in (0, None)
+    assert done.stdout == ''
+    assert done.stderr.startswith(f'{words[1]} is not a ')
+    assert done.stderr.count('\n') == 1
+
+
+def test_a_key_in_the_place_of_a_file_is_not_repeated() -> None:
+    assert 'Zq7' not in send('', 'docs', 'kairos_agent_Zq7-Xw9_Vt3Kp5Rm8Yb2')
+
+
 def test_a_session_hears_how_to_keep_an_upload_address_off_a_command_line(
     store: Store, address: str, project: str
 ) -> None:
