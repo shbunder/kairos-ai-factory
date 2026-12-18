@@ -2,7 +2,7 @@
 import { html, useState, useMemo, useRef, useEffect, Icon, ROLE, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Dialog, Problem, toast } from './lib.js';
 
 const COLUMNS = { backlog: 'Backlog', active: 'In progress', closed: 'Closed' };
-const TYPE = { story: ['square', 'Story'], bug: ['bug', 'Bug'], finding: ['lightbulb', 'Finding'], task: ['list-todo', 'Task'] };
+const TYPE = { story: ['bookmark', 'Story'], bug: ['bug', 'Bug'], finding: ['lightbulb', 'Finding'], task: ['list-todo', 'Task'] };
 const FIRST_ROWS = 25;
 
 const PRIORITY = { 1: 'First', 2: 'Soon', 3: 'Normal', 4: 'Later', 5: 'Last' };
@@ -13,7 +13,7 @@ function Card({ ticket, session, column, selected, drag, base }) {
   return html`<a class="card ${column} ${selected ? 'sel' : ''} ${drag.key === ticket.key ? 'drag' : ''} ${drag.before === ticket.key ? 'above' : ''}" href=${`${base}/${ticket.key}`}
     draggable="true" data-key=${ticket.key}
     onDragStart=${(e) => { e.dataTransfer.setData('text/plain', ticket.key); e.dataTransfer.effectAllowed = 'move'; drag.begin(ticket.key); }} onDragEnd=${drag.end}>
-    <div class="meta"><span title=${word}><${Icon} name=${icon} size=${13} /></span><span class="mono dim">${ticket.key}</span><span class="grow"></span>
+    <div class="meta">${ticket.type !== 'story' && html`<span title=${word}><${Icon} name=${icon} size=${13} /></span>`}<span class="mono dim">${ticket.key}</span><span class="grow"></span>
       ${ticket.waits_for.length > 0 && html`<span class="row c-trouble" style="gap:4px" title=${`Waits for ${ticket.waits_for.join(', ')}`}><${Icon} name="lock" size=${12} />${ticket.waits_for.length === 1 ? ticket.waits_for[0] : ticket.waits_for.length}</span>`}<${Priority} n=${ticket.priority} /></div>
     <div class="title">${ticket.title}</div>
     ${column !== 'closed' && (ticket.area || ticket.milestone) && html`<div class="meta">${ticket.milestone && html`<span>${ticket.milestone}</span>`}${ticket.milestone && ticket.area && html`<span>·</span>`}${ticket.area && html`<span>${ticket.area}</span>`}</div>`}

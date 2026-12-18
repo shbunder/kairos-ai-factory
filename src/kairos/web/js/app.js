@@ -27,7 +27,7 @@ function Bar({ project, at, screens, asks, sessions, tip }) {
     ${link('/', 'boxes', 'All projects', at[0] === undefined, asks.length > 0 && html`<span class="badge">${asks.length}</span>`)}
     ${project && html`<hr />${PAGES.map(([id, icon, title]) => link(`${base}/${id}`, icon, title, at[0] === 'p' && at[2] === id, id === 'sessions' && busy > 0 && html`<span class="badge live">${busy}</span>`))}
       ${screens.length > 0 && html`<hr />${screens.map((s) => link(`${base}/screens/${s.id}`, s.settings.icon || KIND_ICON[s.kind], s.title, at[2] === 'screens' && at[3] === s.id))}`}`}
-    <span class="gap"></span>${project && link(`${base}/settings`, 'list-todo', `${project.name} settings`, at[2] === 'settings')}${link('/settings', 'settings', 'Settings', at[0] === 'settings')}</nav>`;
+    <span class="gap"></span>${project && link(`${base}/settings`, 'sliders-horizontal', `${project.name} settings`, at[2] === 'settings')}${link('/settings', 'settings', 'Settings', at[0] === 'settings')}</nav>`;
 }
 
 function Picker({ projects, project, asks }) {
@@ -45,7 +45,7 @@ function Palette({ project, projects, screens, close }) {
   useEffect(() => { const before = document.activeElement; box.current.focus(); return () => before?.focus?.(); }, []);
   useEffect(() => { setAt(0); if (!words.trim()) { setFound([]); return; } let live = true; const timer = setTimeout(async () => { const rows = await call('GET', `search?words=${encodeURIComponent(words)}&project=${project?.id || ''}`).catch(() => []); if (live) setFound(rows); }, 120); return () => { live = false; clearTimeout(timer); }; }, [words, project?.id]);
   const pages = [...(project ? [...PAGES.map(([id, icon, title]) => [`/p/${project.id}/${id}`, icon, title]), ...screens.map((s) => [`/p/${project.id}/screens/${s.id}`, s.settings.icon || KIND_ICON[s.kind], s.title])] : []), ...projects.filter((p) => p.id !== project?.id).map((p) => [`/p/${p.id}/board`, 'square-kanban', p.name]), ['/', 'boxes', 'All projects'], ['/settings', 'settings', 'Settings']];
-  const rows = [...found.map((f) => ({ to: `/p/${f.project}/${f.kind === 'doc' ? 'docs' : 'board'}/${f.ref}`, icon: f.kind === 'doc' ? 'file-text' : 'square', title: f.title, more: f.part })), ...pages.filter(([, , t]) => t.toLowerCase().includes(words.toLowerCase())).map(([to, icon, title]) => ({ to, icon, title }))];
+  const rows = [...found.map((f) => ({ to: `/p/${f.project}/${f.kind === 'doc' ? 'docs' : 'board'}/${f.ref}`, icon: f.kind === 'doc' ? 'file-text' : 'bookmark', title: f.title, more: f.part })), ...pages.filter(([, , t]) => t.toLowerCase().includes(words.toLowerCase())).map(([to, icon, title]) => ({ to, icon, title }))];
   const pick = (row) => { if (row) { close(); go(row.to); } };
   return html`<div class="veil" onMouseDown=${(e) => e.target === e.currentTarget && close()}><div class="dialog palette" role="dialog" aria-modal="true" aria-label="Search"><input ref=${box} aria-label="Search tickets, documents and pages" placeholder=${project ? `Search ${project.name}` : 'Search everything'} value=${words} onInput=${(e) => set(e.target.value)}
       onKeyDown=${(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setAt(Math.min(at + 1, rows.length - 1)); } if (e.key === 'ArrowUp') { e.preventDefault(); setAt(Math.max(at - 1, 0)); } if (e.key === 'Enter') pick(rows[at]); if (e.key === 'Escape') close(); }} />

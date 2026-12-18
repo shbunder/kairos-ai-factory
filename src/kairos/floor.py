@@ -195,7 +195,9 @@ def session(store: Store, id: str) -> Row:
 
 def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
     rows = store.all(
-        "SELECT * FROM sessions WHERE state NOT IN ('ended', 'failed') OR updated > ? ORDER BY updated DESC",
+        'SELECT s.*, t.title AS about FROM sessions s'
+        ' LEFT JOIN tickets t ON t.project = s.project AND t.key = s.ticket'
+        " WHERE s.state NOT IN ('ended', 'failed') OR s.updated > ? ORDER BY s.updated DESC",
         now() - 3 * 86400,
     )
     return [

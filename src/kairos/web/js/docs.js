@@ -27,7 +27,7 @@ export function Docs({ project, part }) {
   const [find, setFind] = useState('');
   const tree = useMemo(() => grow((data || []).filter((d) => !find || `${d.title} ${d.path}`.toLowerCase().includes(find.toLowerCase()))), [data, find]);
   if (!data) return html`<${Problem} error=${error} />`;
-  return html`<div class="split ${open ? 'open' : ''}"><nav aria-label="Documents">
+  return html`<div class="split ${open ? 'open' : ''}"><nav class="tree" aria-label="Documents">
       <div class="row" style="padding:2px 2px 8px"><input class="field grow" placeholder="Find a document" aria-label="Find a document" value=${find} onInput=${(e) => setFind(e.target.value)} /><button class="tool" title="New document" aria-label="New document" onClick=${() => setAdding(true)}><${Icon} name="plus" /></button></div>
       ${!data.length && html`<div class="empty" style="padding:18px 8px"><h2>No documents yet</h2><p>Design, decisions, research, how you work: what used to be in a wiki or in the repository goes here.</p></div>`}
       <${Folder} node=${tree} open=${open} base=${base} project=${project.id} /></nav>
