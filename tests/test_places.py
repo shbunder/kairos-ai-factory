@@ -187,3 +187,13 @@ def test_the_orchestrator_needs_no_place(store: Store, project: str) -> None:
     floor.heard(store, 'box', boss, {'state': 'idle'})
     floor.talk(store, OWNER, project, 'And now?')
     assert jobs(store) == [('say', boss)]
+
+
+def test_only_sessions_with_a_place_count_as_at_work(hub: Hub, project: str) -> None:
+    store = hub.store
+    first, second = begin(store, 'T-1', 'T-2')
+    wait(store, first, second)
+    begin(store, 'T-3', 'T-4')
+    answer(hub, second)
+    assert (state(store, first), state(store, second)) == ('waiting', 'held')
+    assert hub.web.get('/api/overview').json()['projects'][0]['busy'] == 2
