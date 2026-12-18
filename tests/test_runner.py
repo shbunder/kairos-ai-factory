@@ -17,6 +17,7 @@ from kairos.errors import Refused
 from kairos.runner import config
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
+from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
 from kairos.who import OWNER, make_key, who_has
 
@@ -334,6 +335,21 @@ def test_the_owner_sees_what_a_branch_changes(go: Callable[..., Floor], address:
     there = until(lambda: (told := httpx.get(see, headers=key).json())['state'] == 'there' and told)
     assert '-# Thing' in there['text']
     assert '+# Navy thing' in there['text']
+
+
+def test_a_branch_without_shared_history_hides_no_other(repo: Path, tmp_path: Path) -> None:
+    first = tmp_path / 'first'
+    git(first, 'checkout', '-q', '-b', 'story/new')
+    git(first, 'commit', '-q', '-m', 'New', '--allow-empty')
+    git(first, 'checkout', '-q', '--orphan', 'old-start')
+    git(first, 'commit', '-q', '-m', 'Another beginning', '--allow-empty')
+    git(first, 'push', '-q', str(repo), 'story/new', 'old-start')
+    spaces = Workspaces(tmp_path / 'work')
+    spaces.refresh('thing', str(repo))
+    found = {b['name']: b for b in spaces.branches('thing', 'main')}
+    assert found['story/new']['ahead'] == 1
+    assert found['old-start']['files'] == []
+    assert isinstance(spaces.changes('thing', 'main', 'old-start'), str)
 
 
 def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floor]) -> None:

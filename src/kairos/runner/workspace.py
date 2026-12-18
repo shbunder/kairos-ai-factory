@@ -10,6 +10,7 @@ import threading
 from pathlib import Path
 
 from kairos.errors import Refused
+from kairos.runner import machine
 from kairos.store import Row
 
 _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
@@ -122,9 +123,15 @@ class Workspaces:
         """The files it changes, so two branches that will meet in one file are seen before they land."""
         tip = self._git(main, 'rev-parse', base)
         if (tip, commit) not in self._changed:
-            names = self._git(main, 'diff', '--name-only', f'{tip}...{commit}')
+            # A branch with a beginning of its own meets nothing: everything in it is different.
+            start = self._start(main, tip, commit)
+            names = self._git(main, 'diff', '--name-only', start, commit) if start else ''
             self._changed[tip, commit] = names.splitlines()[:300]
         return self._changed[tip, commit]
+
+    def _start(self, main: Path, base: str, tip: str) -> str:
+        """Where the two parted; empty when they never were together."""
+        return machine.ask('git', '-C', str(main), 'merge-base', base, tip)
 
     def changes(self, project: str, base: str, branch: str) -> str:
         """Everything the branch changes next to the main branch, also what is not committed yet."""
@@ -132,12 +139,12 @@ class Workspaces:
         folder = self._folders(main).get(branch)
         from_ = f'origin/{_branch(base)}'
         if folder and Path(folder).is_dir():
-            start = self._git(Path(folder), 'merge-base', from_, 'HEAD')
+            start = self._start(main, from_, f'refs/heads/{branch}') or from_
             text = self._git(Path(folder), '--no-optional-locks', 'diff', '--no-ext-diff', start)
         else:
             known = self._git(main, 'for-each-ref', '--format=%(refname)', f'refs/heads/{branch}')
             tip = branch if known else f'origin/{branch}'
-            text = self._git(main, 'diff', '--no-ext-diff', f'{from_}...{tip}')
+            text = self._git(main, 'diff', '--no-ext-diff', self._start(main, from_, tip) or from_, tip)
         if len(text) > LONGEST:
             return text[:LONGEST] + '\n[The rest is left out: this branch changes too much to show.]'
         return text
