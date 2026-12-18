@@ -9,7 +9,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from itertools import groupby
 from pathlib import Path
 from typing import Any
@@ -107,7 +107,7 @@ def hello(store: Store, name: str, told: Row) -> None:
         store.put('machines', ('id',), id=name, seen=now(), report=_kept(told))
         hearing.restart(store, name)
         for cut_off in store.all(
-            'SELECT id, project, state, role FROM sessions WHERE machine = ? AND ours = 1 AND away = 0'
+            'SELECT id, project, state, lead_of FROM sessions WHERE machine = ? AND ours = 1 AND away = 0'
             " AND (state IN ('working', 'held', 'starting', 'queued')"
             " OR id IN (SELECT session FROM asks WHERE kind = 'permission' AND answered IS NULL))",
             name,
@@ -119,7 +119,7 @@ def hello(store: Store, name: str, told: Row) -> None:
             _forget_permissions(store, cut_off, 'The machine restarted')
             if _leaving(store, cut_off['id']):
                 continue  # it only has to hear that it stops
-            lead = cut_off['role'] == crew.LEAD
+            lead = is_lead(cut_off)
             said = [spoken.by(KAIROS, 'restarted')] if lead else []
             text = spoken.build(said) if lead else RESTARTED
             _job(store, name, 'say', cut_off['id'], {'text': text}, _kept_words(said, here=True))
@@ -163,6 +163,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'signed_in_until': lambda v: type(v) in (int, float),
     'shows': lambda v: type(v) is bool,
     'hides': lambda v: type(v) is bool,
+    'leads': lambda v: type(v) is bool,
     'setup': lambda v: type(v) is dict,
 }
 
@@ -377,25 +378,40 @@ def one_session(store: Store, who: Who, id: str) -> Row:
     return {**crew.shown(store, crew.as_seen(who, session(store, id))), 'log': said}
 
 
-def _check_may_start(who: Who) -> None:
+def _check_may_start(who: Who, person: str = '') -> None:
     """A session works on somebody's machine, on their Claude plan. Kairos does not know yet which machines
-    are there for the members too, so it refuses. The owner starts it, or the project does by itself."""
-    if who.bound:
+    are there for the members too, so it refuses. The owner starts it, or the project does by itself.
+    `person`: whose lead it is to be, when that is not the owner."""
+    if who.bound or person:
         raise Refused(
             'Kairos cannot tell yet which machines a member may use. Ask the owner to start this session.',
             403,
         )
 
 
-def _check_not_lead(who: Who, one: Row) -> None:
-    """The orchestrator starts sessions for the owner, so nobody else tells it what to do."""
-    if one['role'] == crew.LEAD and who.bound:
-        who.only_owner('talk to the orchestrator')
+def _whose(store: Store, who: Who) -> str:
+    """The person this is done for: the id of somebody invited, or empty for the owner. For a session Kairos
+    started that is whoever started it, and not the owner of its machine."""
+    people = session(store, who.session)['people'] if who.session else who.people
+    return people[0] if people else ''
+
+
+def _check_not_lead(store: Store, who: Who, one: Row) -> None:
+    """A lead works for the person whose conversation it is, so nobody else tells it what to do. The
+    orchestrator hands work to workers; another lead is not its to speak to or to stop."""
+    if not is_lead(one):
+        return
+    if who.bound:
+        who.only_owner('talk to a lead')
+    if one['lead_of'] != _whose(store, who):
+        raise Refused('That conversation is of somebody else. Only they talk to this lead.', 403)
+    if who.session is not None and one['role'] != crew.ORCHESTRATOR:
+        raise Refused(f'The {one["role"]} is a lead. Only people talk to it, and stop it.', 403)
 
 
 def _may_hand_out(store: Store, who: Who, project: str) -> None:
     who.may_change(project)
-    if who.session is not None and session(store, who.session)['role'] != 'orchestrator':
+    if who.session is not None and session(store, who.session)['role'] != crew.ORCHESTRATOR:
         raise Refused('Only the owner and the orchestrator hand out work.', 403)
 
 
@@ -404,7 +420,7 @@ def _pick_machine(store: Store, settings: Row, area: str, wish: str, role: str) 
     agent = crew.program(settings, role)
     on = [m['id'] for m in machines(store) if m['on'] and agent in m['report'].get('agents', [])]
     own = crew.agent(settings, role)['machine']
-    if role == crew.LEAD:  # its place was an area before agents had one
+    if role == crew.ORCHESTRATOR:  # its place was an area before agents had one
         wish = wish or own
     name = wish or settings['areas'].get(area) or own or settings['machine']
     if not name:
@@ -420,10 +436,10 @@ def _pick_machine(store: Store, settings: Row, area: str, wish: str, role: str) 
 
 
 def _room(store: Store, name: str) -> tuple[int, int, int, int]:
-    """How many places a machine has, and how many sessions are at work there, held, and waiting. The
-    orchestrator needs no place."""
+    """How many places a machine has, and how many sessions are at work there, held, and waiting. A
+    lead needs no place."""
     rows = store.all(
-        "SELECT state, COUNT(*) AS n FROM sessions WHERE machine = ? AND ours = 1 AND role != 'orchestrator'"
+        'SELECT state, COUNT(*) AS n FROM sessions WHERE machine = ? AND ours = 1 AND lead_of IS NULL'
         ' GROUP BY state',
         name,
     )
@@ -450,13 +466,13 @@ def let_on(store: Store, name: str) -> None:
     stay here, and a permission they were given is not passed on."""
     with store.change():
         held = store.all(
-            "SELECT id, project, role FROM sessions WHERE machine = ? AND state = 'held'"
+            "SELECT id, project, lead_of FROM sessions WHERE machine = ? AND state = 'held'"
             ' ORDER BY updated, rowid',
             name,
         )
         for one in held:
             room, at_work, _, _ = _room(store, name)
-            if at_work >= room and one['role'] != 'orchestrator':
+            if at_work >= room and not is_lead(one):
                 continue
             hears = hearing.waits(store, one['id'])
             # Without a message it is in the middle of its turn, and hears that it may go on.
@@ -466,7 +482,9 @@ def let_on(store: Store, name: str) -> None:
 
 def _check_agent(store: Store, project: str, role: str) -> None:
     """Whoever asks: an agent has no more sessions at once than the owner said."""
-    one = crew.agent(projects.get(store, project)['settings'], role)
+    settings = projects.get(store, project)['settings']
+    crew.check_worker(settings, role)  # one that was a worker wakes up no more
+    one = crew.agent(settings, role)
     row = store.one(
         'SELECT COUNT(*) AS n FROM sessions WHERE project = ? AND role = ? AND ours = 1'
         " AND state IN ('queued', 'starting', 'working', 'waiting', 'held')",
@@ -474,7 +492,7 @@ def _check_agent(store: Store, project: str, role: str) -> None:
         role,
     )
     busy = (row or {})['n']
-    if one['at_once'] and busy >= one['at_once'] and not one['leads']:
+    if one['at_once'] and busy >= one['at_once']:
         raise Refused(f'{one["name"]} is at work on {busy}, and does at most {one["at_once"]} at once.', 409)
 
 
@@ -513,8 +531,6 @@ def start(
     if not role:
         raise Refused(f'No role works on a gate that stands in {ticket["state"]}. Name one.', 409)
     role_text(store, project, role)
-    if role == 'orchestrator':
-        raise Refused('The orchestrator works for the whole project, not on a ticket.')
     if waits := tickets.open_blockers(store, project, ticket):
         raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
     place = _pick_machine(store, settings, ticket['area'], machine, role)
@@ -601,13 +617,23 @@ def _tell_ceiling(store: Store, project: str, key: str | None, mark: str, full: 
 
 
 def _add_session(
-    store: Store, who: Who, id: str, project: str, place: str, role: str, name: str, branch: str
+    store: Store,
+    who: Who,
+    id: str,
+    project: str,
+    place: str,
+    role: str,
+    name: str,
+    branch: str,
+    lead_of: str | None = None,
 ) -> None:
+    # Whose lead it is stands behind it, also when Kairos starts it: it may do no more than that person.
+    people = list(dict.fromkeys(([lead_of] if lead_of else []) + list(who.people)))
     # What it is to be. Its machine says how it was really started.
     hidden = '' if crew.agent(projects.get(store, project)['settings'], role)['shown'] else 'agent'
     store.add(
         'sessions', id=id, project=project, machine=place, role=role, name=name, state='queued', ours=1,
-        branch=branch, hidden=hidden, people=who.people, started=now(), updated=now(),
+        branch=branch, hidden=hidden, people=people, lead_of=lead_of, started=now(), updated=now(),
     )  # fmt: skip
 
 
@@ -651,7 +677,7 @@ def say(store: Store, who: Who, id: str, text: str) -> None:
     if one['project'] is None or not one['ours']:
         raise Refused('Kairos did not start that session, so it cannot send it a message.', 409)
     _may_hand_out(store, who, one['project'])
-    _check_not_lead(who, one)
+    _check_not_lead(store, who, one)
     if not text.strip():
         raise Refused('Say something.')
     if one['ticket'] and one['state'] == 'waiting':  # its ticket may have been taken from it meanwhile
@@ -663,9 +689,8 @@ def say(store: Store, who: Who, id: str, text: str) -> None:
         lines = '\n'.join(f'> {line}' for line in text.splitlines())
         told = f'From {who.name}, a member of this project, not the owner:\n\n{lines}'
     by = 'you' if who.owner or theirs else 'orchestrator'
-    if _is_lead(one):
-        entries = [spoken.by(who, 'wrote', text)]
-        _tell_lead(store, who, one['project'], one['role'], by, text, entries)
+    if is_lead(one):
+        _tell_lead(store, who, _talk_of(one), by, text, [spoken.by(who, 'wrote', text)])
     else:
         _say(store, who, one, text, by, [told or text], told)
 
@@ -685,11 +710,11 @@ def hear_answer(store: Store, who: Who, ask: Row) -> None:
         name, words = f'{who.name}, a member of this project,', ' '.join(words.split())
     answered = f'{ask["question"]}\n{name} answers: {words}'
     text, for_next = f'You asked: {answered}', f'{one["name"]} asked: {answered}'
-    entries = _answer_entries(ask, who, one['project']) if _is_lead(one) else [for_next]
+    entries = _answer_entries(ask, who, one['project']) if is_lead(one) else [for_next]
 
     def give() -> None:
-        if _is_lead(one):
-            _tell_lead(store, who, one['project'], one['role'], 'you', text, entries)
+        if is_lead(one):
+            _tell_lead(store, who, _talk_of(one), 'you', text, entries)
             return
         to = _has_now(store, one) or session(store, one['id'])
         _say(store, who, to, text if to['id'] == one['id'] else for_next, 'you', entries)
@@ -701,7 +726,7 @@ def hear_answer(store: Store, who: Who, ask: Row) -> None:
         if store.run('UPDATE asks SET told = 1 WHERE id = ? AND told = 0', ask['id']):
             give()
         return
-    if _is_lead(one) and not who.invited:
+    if is_lead(one) and not who.invited:
         return  # no machine is on, or the day is full: the next round tries again
     with store.change():
         if store.run('UPDATE asks SET told = 1 WHERE id = ? AND told = 0', ask['id']):
@@ -722,9 +747,10 @@ def tell_answers(store: Store) -> None:
             )
 
 
-def _is_lead(one: Row) -> bool:
-    """One that people talk to. It works for the whole project, and there is one of its role at a time."""
-    return one['role'] == crew.LEAD
+def is_lead(one: Row) -> bool:
+    """A session that people talk to. It works for the whole project, and there is one at a time in each
+    conversation. It stays a lead until it is over, also when the settings change meanwhile."""
+    return one['lead_of'] is not None
 
 
 def _leaving(store: Store, id: str) -> bool:
@@ -779,7 +805,7 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str, said: list[Any], 
 def _tell(store: Store, one: Row, kind: str, text: str, said: list[Any], **more: str) -> str:
     """The one way in which words reach a session. `text`: for a lead it is built here from `said`. What was
     said before and no session took goes along when the machine takes this: see `_given`. Answers the job."""
-    if _is_lead(one):
+    if is_lead(one):
         text = spoken.build(said, _earlier(store, one) if kind == 'start' else [])
     return _job(store, one['machine'], kind, one['id'], {_field(kind): text, **more}, _kept_words(said))
 
@@ -802,7 +828,7 @@ def _given(store: Store, one: Row, job: Row) -> Row:
     if job['state'] in hearing.OFFERED:  # else it has them, from the time before
         hearing.gather(store, one, job)
     again = job['state'] in (hearing.AGAIN, hearing.RETAKEN)
-    if _is_lead(one):
+    if is_lead(one):
         entries = [
             replace(entry, again=(again and not item['here']) or item['maybe'])
             for item in job['entries']
@@ -821,9 +847,11 @@ def _given(store: Store, one: Row, job: Row) -> Row:
 def _earlier(store: Store, one: Row) -> list[spoken.Entry]:
     """The last messages, for a lead that starts afresh; not those it is told as new."""
     rows = store.all(
-        'SELECT * FROM messages WHERE project = ? AND job NOT IN (SELECT id FROM jobs WHERE session = ?)'
-        ' ORDER BY id DESC LIMIT 12',
+        'SELECT * FROM messages WHERE project = ? AND lead = ? AND person = ?'
+        ' AND job NOT IN (SELECT id FROM jobs WHERE session = ?) ORDER BY id DESC LIMIT 12',
         one['project'],
+        one['role'],
+        one['lead_of'],
         one['id'],
     )
     return [entry for row in reversed(rows) for entry in spoken.again(row)]
@@ -834,7 +862,8 @@ def stop(store: Store, who: Who, id: str) -> None:
     if one['project'] is None or not one['ours']:
         raise Refused('Kairos did not start that session, so it does not stop it.', 409)
     _may_hand_out(store, who, one['project'])
-    _check_not_lead(who, one)
+    if not who.owner:  # who may stop what others have at work
+        _check_not_lead(store, who, one)
     if gone := one['away'] and _left(store, one['machine']):  # before it is news that somebody stopped it
         who.only_owner('say that it is over: its machine no longer works for the factory')
     with store.change():
@@ -958,7 +987,7 @@ def _after_turn(store: Store, one: Row, given: list[str]) -> tuple[str, str]:
     asked = store.one('SELECT question FROM asks WHERE session = ? AND answered IS NULL', one['id'])
     if asked:
         return 'waiting', asked['question']
-    return ('idle', '') if one['role'] == 'orchestrator' else ('ended', '')
+    return ('idle', '') if is_lead(one) else ('ended', '')
 
 
 def heard(store: Store, name: str, id: str, news: Row) -> str:
@@ -976,11 +1005,8 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             _log(store, id, line['kind'], line['text'])
             if line['kind'] == 'said':
                 store.set('sessions', {'id': id}, said=line['text'])
-                if one['role'] == 'orchestrator':
-                    store.add(
-                        'messages', project=one['project'], who='orchestrator', text=line['text'], at=now()
-                    )
-                    store.tell(one['project'], 'thread')
+                if is_lead(one):
+                    _keep(store, _talk_of(one), one['role'], line['text'])
         _hear_settled(store, one, news)
         state, waiting = _hear_away(store, one, news), news.get('waiting', '')
         if state == 'turn':
@@ -1064,9 +1090,9 @@ def _job(
 ) -> str:
     """`entries`: what somebody said in it. Answers its id."""
     text = payload.get('prompt', payload.get('text'))
-    if text and not isinstance(text, spoken.Told) and session(store, id)['role'] == crew.LEAD:
-        # Whoever adds a way to the orchestrator goes through there too.
-        raise TypeError('What the orchestrator is told is built by spoken.build.')
+    if text and not isinstance(text, spoken.Told) and is_lead(session(store, id)):
+        # Whoever adds a way to a lead goes through there too.
+        raise TypeError('What a lead is told is built by spoken.build.')
     job = new_id()
     store.add(
         'jobs', id=job, machine=place, kind=kind, session=id, payload=payload, entries=entries or [],
@@ -1107,20 +1133,21 @@ def _may_hear(store: Store, id: str) -> bool:
     """Whether words go to this session now. One that is over or has to stop is never opened for them, and one
     that is held waits for a place.
 
-    There are never two leads of one role at work: a fresh one starts only when the one before it is over.
-    When that one's machine is off nobody can stop it now, so it is over for the hub: its key is dead, and its
-    program is stopped as soon as that machine is back."""
+    There are never two leads at work in one conversation: a fresh one starts only when the one before it
+    is over. When that one's machine is off nobody can stop it now, so it is over for the hub: its key is
+    dead, and its program is stopped as soon as that machine is back."""
     one = session(store, id)
     if one['state'] in (*OVER, 'held') or _leaving(store, id):
         return False
-    if not _is_lead(one) or not hearing.waits(store, id, 'start'):
+    if not is_lead(one) or not hearing.waits(store, id, 'start'):
         return True
     others = store.all(
         'SELECT id, machine FROM sessions WHERE project = ? AND role = ? AND id != ? AND ours = 1'
-        " AND state NOT IN ('ended', 'failed')",
+        " AND lead_of = ? AND state NOT IN ('ended', 'failed')",
         one['project'],
         one['role'],
         id,
+        one['lead_of'],
     )
     on = {m['id'] for m in machines(store) if m['on']} if others else set()
     if any(other['machine'] in on for other in others):
@@ -1137,14 +1164,17 @@ def _details(store: Store, one: Row) -> Row:
     settings = project['settings']
     ticket = tickets.get(store, project['id'], one['ticket']) if one['ticket'] else {'repo': ''}
     its = projects.place(store, project['id'], ticket['repo'])
+    if is_lead(one):
+        _check_knows_leads(store, one['machine'], one['role'])
     return {
         'project': project['id'],
         'repo': its['address'],
         'base': its['branch'],
         'space': its['space'],
         'role': one['role'],
+        'lead': is_lead(one),
         'role_text': role_text(store, project['id'], one['role'])
-        + (f'\n\n{spoken.RULE}' if one['role'] == crew.LEAD else ''),
+        + (f'\n\n{spoken.RULE}' if is_lead(one) else ''),
         'name': one['name'],
         'ticket': one['ticket'],
         'branch': one['branch'],
@@ -1191,7 +1221,7 @@ def finished(store: Store, name: str, job: str, error: str = '') -> None:
                 _log(store, one['id'], 'trouble', error)
             elif one['state'] not in OVER:  # else how it ended stays as it is
                 _over(store, one['id'], 'failed', error)
-        elif row['kind'] == 'stop' and _is_lead(one) and one['state'] not in OVER:
+        elif row['kind'] == 'stop' and is_lead(one) and one['state'] not in OVER:
             end(store, one['id'], 'ended')  # its program is gone, and that news got lost: a next one waits
     if error:
         store.tell(one['project'] or '', 'sessions')
@@ -1200,66 +1230,119 @@ def finished(store: Store, name: str, job: str, error: str = '') -> None:
 # The conversation
 
 
-def thread(store: Store, who: Who, project: str) -> list[Row]:
+@dataclass(frozen=True)
+class Talk:
+    """One conversation: of one person with one lead of one project. It is kept apart from all others.
+    `person`: the id of somebody invited; empty for the owner."""
+
+    project: str
+    lead: str = crew.ORCHESTRATOR
+    person: str = ''
+
+
+def _talk_of(one: Row) -> Talk:
+    """The conversation this session of a lead is in."""
+    return Talk(one['project'], one['role'], one['lead_of'])
+
+
+def conversation(store: Store, who: Who, project: str, lead: str) -> Row:
+    """What whoever asks said to this lead and heard from it, and the session that is there now."""
+    said = thread(store, who, project, lead)
+    return {'messages': said, 'session': lead_now(store, Talk(project, lead, _whose(store, who)))}
+
+
+def thread(store: Store, who: Who, project: str, lead: str = crew.ORCHESTRATOR) -> list[Row]:
+    """Always the conversation of whoever asks: there is no way to name somebody else's, also not for the
+    owner."""
     who.may_use(project)
+    if not (who.owner or who.invited):
+        raise Refused('A conversation with a lead is only for the person whose it is.', 403)
     return store.all(
         'SELECT id, project, who, text, at FROM'
-        ' (SELECT * FROM messages WHERE project = ? ORDER BY id DESC LIMIT 200) ORDER BY id',
+        ' (SELECT * FROM messages WHERE project = ? AND lead = ? AND person = ?'
+        ' ORDER BY id DESC LIMIT 200) ORDER BY id',
         project,
+        lead,
+        _whose(store, who),
     )
 
 
 def orchestrator(store: Store, project: str) -> Row | None:
-    return _lead_now(store, project, crew.LEAD)
+    """The owner's."""
+    return lead_now(store, Talk(project))
 
 
-def _lead_now(store: Store, project: str, role: str) -> Row | None:
+def lead_now(store: Store, talk: Talk) -> Row | None:
     """The one that hears what is said now. One that is being stopped does not."""
     rows = store.all(
-        "SELECT * FROM sessions WHERE project = ? AND role = ? AND state NOT IN ('ended', 'failed')"
-        ' ORDER BY started DESC',
-        project,
-        role,
+        'SELECT * FROM sessions WHERE project = ? AND role = ? AND lead_of = ?'
+        " AND state NOT IN ('ended', 'failed') ORDER BY started DESC",
+        talk.project,
+        talk.lead,
+        talk.person,
     )
     return next((one for one in rows if not _leaving(store, one['id'])), None)
 
 
-def talk(store: Store, who: Who, project: str, text: str) -> None:
-    """The owner says something to the project's orchestrator, who starts when there is none."""
-    who.only_owner('talk to the orchestrator')
+def talk(store: Store, who: Who, project: str, text: str, lead: str = crew.ORCHESTRATOR) -> None:
+    """The owner says something to a lead of the project, which starts when it is not there."""
+    who.only_owner('talk to a lead')
+    crew.check_lead(projects.get(store, project)['settings'], lead)
     if not text.strip():
         raise Refused('Say something.')
-    _to_orchestrator(store, who, project, 'you', text, [spoken.by(who, 'wrote', text)])
+    _to_lead(
+        store, who, Talk(project, lead, _whose(store, who)), 'you', text, [spoken.by(who, 'wrote', text)]
+    )
 
 
-def _to_orchestrator(
-    store: Store, who: Who, project: str, by: str, text: str, entries: list[spoken.Entry]
+def _to_lead(store: Store, who: Who, talk: Talk, by: str, text: str, entries: list[spoken.Entry]) -> None:
+    """Also kept in the conversation. `text`: as the page shows it. `entries`: what the lead is told."""
+    with store.change():
+        job = _tell_lead(store, who, talk, by, text, entries)
+        _keep(store, talk, by, text, spoken.kept(entries), job)
+
+
+def _keep(
+    store: Store, talk: Talk, by: str, text: str, entries: list[Row] | None = None, job: str = ''
 ) -> None:
-    """Also kept in the conversation. `text`: as the page shows it. `entries`: what the orchestrator is
-    told."""
-    with store.change():
-        job = _tell_lead(store, who, project, crew.LEAD, by, text, entries)
-        kept = spoken.kept(entries)
-        store.add('messages', project=project, who=by, text=text, at=now(), entries=kept, job=job)
-    store.tell(project, 'thread')
+    """`by`: `you`, Kairos, or the lead itself, by its id."""
+    store.add(
+        'messages', project=talk.project, lead=talk.lead, person=talk.person, who=by, text=text,
+        at=now(), entries=entries or [], job=job,
+    )  # fmt: skip
+    store.tell(talk.project, 'thread')
 
 
-def _tell_lead(
-    store: Store, who: Who, project: str, role: str, by: str, text: str, entries: list[spoken.Entry]
-) -> str:
-    """To the lead of this role that is there now; without one, a fresh one starts. Never to one that is
-    over: that one stays so. Answers the job."""
+def _tell_lead(store: Store, who: Who, talk: Talk, by: str, text: str, entries: list[spoken.Entry]) -> str:
+    """To the lead that is there now in this conversation; without one, a fresh one starts. Never to one that
+    is over: that one stays so. Answers the job."""
+    project, lead = talk.project, talk.lead
     with store.change():
-        if one := _lead_now(store, project, role):
+        if one := lead_now(store, talk):
             return _say(store, who, one, text, by, entries)
-        _check_may_start(who)
+        settings = projects.get(store, project)['settings']
+        crew.check_lead(settings, lead)
+        _check_may_start(who, talk.person)
+        role_text(store, project, lead)  # one that nobody wrote yet does not start
         _check_ceilings(store, project, None)
-        place = _pick_machine(store, projects.get(store, project)['settings'], role, '', role)
+        place = _pick_machine(store, settings, lead if lead == crew.ORCHESTRATOR else '', '', lead)
+        _check_knows_leads(store, place, lead)
         id = str(uuid.uuid4())
-        _add_session(store, who, id, project, place, role, role, '')
+        _add_session(store, who, id, project, place, lead, lead, '', lead_of=talk.person)
         job = _tell(store, session(store, id), 'start', '', entries, branch='', folder='')
     store.tell(project, 'sessions')
     return job
+
+
+def _check_knows_leads(store: Store, name: str, lead: str) -> None:
+    """A runner from before there were several leads takes any other than the orchestrator for a worker, and
+    would give it a shell and an editor."""
+    one = one_machine(store, name)
+    if lead != crew.ORCHESTRATOR and not one['report'].get('leads'):
+        raise Refused(
+            f'{one["name"]} has an older Kairos, which knows no lead but the orchestrator. Renew it there.',
+            409,
+        )
 
 
 def tell_overturned(store: Store) -> None:
@@ -1288,7 +1371,7 @@ def tell_overturned(store: Store) -> None:
             try:
                 with store.change():
                     if store.run('UPDATE decisions SET told = 1 WHERE id = ? AND told = 0', one['id']):
-                        _to_orchestrator(store, OWNER, one['project'], 'you', text, entries)
+                        _to_lead(store, OWNER, Talk(one['project']), 'you', text, entries)
             except Refused:
                 continue
 
@@ -1351,34 +1434,42 @@ def wake(store: Store) -> list[str]:
     told = []
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         project = row['id']
+        talk = Talk(project)  # the owner's: only the owner has an orchestrator yet
         with _apart(project):
             if not projects.get(store, project)['settings']['coordinator']:
-                store.run("DELETE FROM marks WHERE project = ? AND name = 'told'", project)
+                store.run('DELETE FROM marks WHERE project = ? AND name = ?', project, _told_mark(talk))
                 continue
             last = store.one('SELECT MAX(id) AS n FROM activity WHERE project = ?', project)
             newest = (last or {})['n'] or 0
-            mark = store.one("SELECT value FROM marks WHERE project = ? AND name = 'told'", project)
+            mark = store.one(
+                'SELECT value FROM marks WHERE project = ? AND name = ?', project, _told_mark(talk)
+            )
             if mark is None:  # switched on just now: what was before is not news
-                _mark(store, project, newest)
+                _mark(store, talk, newest)
                 continue
             news = _news(store, project, int(mark['value']))
-            if any(_wakes(one) for one in news) and _may_wake(store, project):
+            if any(_wakes(one) for one in news) and _may_wake(store, talk):
                 entries = [
                     spoken.by(KAIROS, 'news'),
                     *_news_entries(store, news),
                     spoken.by(KAIROS, 'next'),
                 ]
                 try:
-                    _to_orchestrator(store, KAIROS, project, 'Kairos', spoken.build(entries), entries)
+                    _to_lead(store, KAIROS, talk, 'Kairos', spoken.build(entries), entries)
                 except Refused:
                     continue  # no machine is on, or the day is full: the next round tries again
-                _mark(store, project, newest)
+                _mark(store, talk, newest)
                 told.append(project)
     return told
 
 
-def _mark(store: Store, project: str, value: float) -> None:
-    store.put('marks', ('project', 'name'), project=project, name='told', value=value)
+def _told_mark(talk: Talk) -> str:
+    """The name of the mark up to where this person's orchestrator was told what happened."""
+    return f'told {talk.person}' if talk.person else 'told'
+
+
+def _mark(store: Store, talk: Talk, value: float) -> None:
+    store.put('marks', ('project', 'name'), project=talk.project, name=_told_mark(talk), value=value)
 
 
 def _news(store: Store, project: str, after: int) -> list[Row]:
@@ -1396,16 +1487,19 @@ def _wakes(one: Row) -> bool:
     return one['invited'] != GUEST and not (one['kind'] == 'ask' and asks.is_kairos(one))
 
 
-def _may_wake(store: Store, project: str) -> bool:
+def _may_wake(store: Store, talk: Talk) -> bool:
     """Not while it is at work, not too often, and not when the plan is nearly used up."""
-    one = orchestrator(store, project)
+    one = lead_now(store, talk)
     if one and one['state'] in ('queued', 'starting', 'working'):
         return False
     if any(plan_full(m) for m in machines(store) if m['on']):
         return False
     before = store.all(
-        "SELECT at FROM messages WHERE project = ? AND who = 'Kairos' AND at > ? ORDER BY at",
-        project,
+        'SELECT at FROM messages WHERE project = ? AND lead = ? AND person = ?'
+        " AND who = 'Kairos' AND at > ? ORDER BY at",
+        talk.project,
+        talk.lead,
+        talk.person,
         now() - 3600,
     )
     return len(before) < TOLD_AN_HOUR and (not before or now() - before[-1]['at'] >= QUIET)
@@ -1414,9 +1508,10 @@ def _may_wake(store: Store, project: str) -> bool:
 def tell_lead(store: Store, project: str, entries: list[spoken.Entry]) -> bool:
     """News that Kairos itself has for the orchestrator, also where it does not coordinate. Not while it is at
     work, not too often and not on a full plan: then this says no, and the next round tries again."""
-    if not _may_wake(store, project):
+    talk = Talk(project)  # the owner's, as in `wake`
+    if not _may_wake(store, talk):
         return False
-    _to_orchestrator(store, KAIROS, project, 'Kairos', spoken.build(entries), entries)
+    _to_lead(store, KAIROS, talk, 'Kairos', spoken.build(entries), entries)
     return True
 
 

@@ -247,7 +247,7 @@ class Runner:
             folder=folder, notes=notes, hub=self.config.address, key=key['key'], headers=self.config.headers,
             environment=self.config.environment, model=job['model'], permission_mode=job['permission_mode'],
             resume=begun.exists(), first=first or kept.get('first', ''), project=job['project'],
-            show=not hidden,
+            show=not hidden, lead=job.get('lead', job['role'] == 'orchestrator'),
         )  # fmt: skip
         if agent.far and (old := self.running.pop(job['session'], None)):
             old.stop()  # two programs never follow the same work
@@ -291,6 +291,7 @@ class Runner:
             'agents': sorted(self.agents),
             'setup': self._setup,
             'hides': not self.config.show,
+            'leads': True,  # it knows that a lead only reads: the hub gives one to no other runner
             **self._state,
         }
 

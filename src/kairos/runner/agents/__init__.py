@@ -32,6 +32,7 @@ class Order:
     resume: bool = False
     first: str = ''  # what it was asked when it began
     project: str = ''
+    lead: bool = False  # people talk to it, and it only reads: no shell, no editor
     show: bool = False  # as a session its owner also sees in the agent's own app, where that can be
 
 

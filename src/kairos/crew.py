@@ -1,6 +1,7 @@
 """The crew of a project: its agents and the people beside them. Who can have a ticket, and who has it.
 
-An agent is a name with a role: the text in the document roles/<id>, or the factory's own. A session is
+An agent is a name with a role: the text in the document roles/<id>, or the factory's own. People talk to a
+lead, which works for the whole project; every other agent is a worker, and works on tickets. A session is
 one run of one agent. A session somebody opened by hand is that person at work.
 """
 
@@ -11,7 +12,8 @@ from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import MEMBER, ROLES, Who, one_spelling
 
-LEAD = 'orchestrator'  # the one agent that hands tickets to the others
+ORCHESTRATOR = 'orchestrator'  # the one lead that hands tickets to the workers, and hears the board
+ALWAYS = {ORCHESTRATOR: {'lead': True}}  # whatever the settings say
 PERSON = '@'  # an assignee that begins with this is a person, so no agent's id looks like one
 OWNER = {'kind': 'person', 'id': '@owner', 'name': 'The owner'}
 
@@ -47,8 +49,18 @@ def agent(settings: Row, id: str) -> Row:
     """One that is not in the project's list, such as a role from before there were agents, still has a
     name."""
     listed = next((one for one in settings['agents'] if one['id'] == id), {'name': id.capitalize()})
-    quiet = {'machine': '', 'at_once': 0, 'model': '', 'shown': id == LEAD}  # the others work unseen
-    return {'kind': 'agent', 'id': id, **quiet, 'leads': id == LEAD, **listed}
+    quiet = {'machine': '', 'at_once': 0, 'model': '', 'shown': id == ORCHESTRATOR}  # the others work unseen
+    return {'kind': 'agent', 'id': id, **quiet, 'lead': False, **listed, **ALWAYS.get(id, {})}
+
+
+def check_worker(settings: Row, id: str) -> None:
+    if agent(settings, id)['lead']:
+        raise Refused(f'The agent {id} is a lead: it works for the whole project, not on a ticket.')
+
+
+def check_lead(settings: Row, id: str) -> None:
+    if not agent(settings, id)['lead']:
+        raise Refused(f'This project has no lead {id}.', 404)
 
 
 def program(settings: Row, id: str) -> str:
@@ -63,7 +75,7 @@ def agents(settings: Row) -> list[Row]:
 
 
 def team(store: Store, project: Row) -> list[Row]:
-    return agents(project['settings']) + [{**one, 'leads': False} for one in people(store, project['id'])]
+    return agents(project['settings']) + [{**one, 'lead': False} for one in people(store, project['id'])]
 
 
 def _short(one: Row) -> Row:
@@ -71,7 +83,7 @@ def _short(one: Row) -> Row:
 
 
 def check_assignee(store: Store, project: Row, assignee: str) -> None:
-    others = [one for one in team(store, project) if not one['leads']]
+    others = [one for one in team(store, project) if not one['lead']]
     if assignee and all(one['id'] != assignee for one in others):
         able = ', '.join(one['id'] + (f' ({one["name"]})' if is_person(one['id']) else '') for one in others)
         raise Refused(f'{assignee} cannot have a ticket. Choose from: {able}.')
@@ -91,9 +103,12 @@ def who_is(store: Store, settings: Row, session: Row | None) -> Row:
 
 
 def shown(store: Store, session: Row) -> Row:
-    """A session with whose it is, and what it does: its ticket, `orchestrating`, or nothing."""
+    """A session with whose it is, and what it does: its ticket, `orchestrating` or `in
+    conversation` for a lead, or nothing."""
     settings = projects.get(store, session['project'])['settings'] if session['ours'] else {}
-    doing = 'orchestrating' if session['role'] == LEAD else session['ticket'] or ''
+    doing = session['ticket'] or ''
+    if session['lead_of'] is not None:
+        doing = 'orchestrating' if session['role'] == ORCHESTRATOR else 'in conversation'
     return {**session, 'who': who_is(store, settings, session), 'doing': doing}
 
 
@@ -122,7 +137,7 @@ def has(store: Store, settings: Row, ticket: Row, session: Row | None) -> Row | 
 
 # People: who the owner let in, and to which projects
 
-TAKEN = {'owner', 'the owner', 'kairos', LEAD}  # names that already stand for somebody under a change
+TAKEN = {'owner', 'the owner', 'kairos', ORCHESTRATOR}  # names that already stand for somebody under a change
 
 
 def invited(store: Store, who: Who) -> list[Row]:
