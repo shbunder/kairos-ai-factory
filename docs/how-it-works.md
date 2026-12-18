@@ -103,17 +103,20 @@ A session keeps how it was started: without a link, it says why, also after it e
 
 ## Sessions in Claude's cloud
 
-An agent of a project can work in Claude's cloud instead of on a machine: choose `claude-cloud` under *Works with* in the project's settings. Only a machine whose owner put `"claude-cloud"` under `agents` in its `runner.toml` starts such sessions. It needs `tmux`, and the Claude GitHub App must have access to the repository.
+An agent of a project can work in Claude's cloud instead of on a machine: choose `claude-cloud` under *Works with* in the project's settings. Or choose it as the project's `agent`, for all its agents. Only the owner changes either, or gives the work of a state to an agent that works with another program. A session goes on with the one it began with; when you take the cloud away, one that is over there does not wake up there again. Only a machine whose owner put `"claude-cloud"` under `agents` in its `runner.toml` starts such sessions. It needs `tmux`, and the Claude GitHub App must have access to the repository.
 
 1. The runner brings the ticket's branch to GitHub and starts the session with `claude --cloud`. It counts on the Claude plan of the person at that machine, and takes a place on that machine.
-2. Every 45 seconds the runner reads what was said, from a copy of the conversation, and passes it on to the page. The session also shows in the Claude app, whatever *In the Claude app* says.
+2. Every 45 seconds the runner reads what was said, from a copy of the conversation, and passes it on to the page. The session also shows in the Claude app, whatever *In the Claude app* and `show` say.
 3. When the turn is over, the runner fetches the branch into the folder on the machine and says on the page what arrived.
 
 What is different there:
 
 - **It has none of the factory's tools**, because no key of the hub goes to the cloud. Its ticket is in its first message. It cannot move the ticket or ask a question by itself: it says so in its last words, and you or the orchestrator do it. So the orchestrator itself cannot run there.
 - **It cannot ask for permission.** It works only with the permission modes `auto`, `acceptEdits` and `plan`.
-- **Stop is a request.** The session hears it at its next step, so a command that is running may finish first. Kairos shows it as stopped at once, and does not see what it still does. Nothing can force it from here; the Kairos page gives its address, where you can see it.
+- **Stop is a request.** The session hears it at its next step, so a command that is running may finish first. Nothing can force it from here. Kairos shows the session as stopped, and frees its ticket, only when it sees that the work there is over.
+- **When Kairos cannot know whether it still works there, it says so.** This is so when the conversation cannot be read, when nothing new came for two hours (ten minutes after a stop), when a start was cut off halfway, or when its machine left the factory. The session then waits for you, with its address, and keeps its ticket. Look there. Stop tells it to stop; if Kairos still cannot see that it did, your next Stop counts as your word that it is over. Only yours counts, not the orchestrator's.
+- **A runner that stops does not stop it.** When the runner is back, it follows the session again.
+- A message that cannot be sent is tried again for as long as the session is at work.
 - What you write to it on the Kairos page reaches it as a message from a script, not as words of your own.
 - It reaches only the internet addresses that your cloud environment at claude.ai allows.
 
@@ -134,7 +137,7 @@ A project has one repository or several. The owner adds further ones on the sett
 |---|---|---|
 | Owner | You, in the browser | Everything; alone in answering questions |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
-| Agent | Claude Code, opened by you | Tickets, documents, roles, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, or change which decisions are yours |
+| Agent | Claude Code, opened by you | Tickets, documents, roles, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator: every ticket of the project, and sessions |
 
 A session that wants to do something Claude Code does not allow by itself asks you, on the page, and you see all of it. What is too long to show cannot be allowed. No answer is a no. Kairos never starts an agent with its permission checks switched off.

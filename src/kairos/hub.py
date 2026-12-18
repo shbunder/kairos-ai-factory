@@ -540,10 +540,14 @@ def _repos(store: Store) -> list[Row]:
         project = projects.get(store, row['id'])
         done = tickets.closed_keys(store, row['id'])
         branches = store.all(
-            "SELECT key, branch, repo FROM tickets WHERE project = ? AND branch != ''", row['id']
+            "SELECT key, branch, repo, session FROM tickets WHERE project = ? AND branch != ''", row['id']
         )
         for its in projects.places(project):
-            closed = [t['branch'] for t in branches if t['key'] in done and t['repo'] == its['name']]
+            closed = [
+                t['branch']
+                for t in branches
+                if t['key'] in done and t['repo'] == its['name'] and not t['session']
+            ]
             out.append(
                 {'id': its['space'], 'repo': its['address'], 'branch': its['branch'], 'closed': closed}
             )

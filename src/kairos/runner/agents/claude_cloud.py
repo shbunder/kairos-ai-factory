@@ -4,6 +4,9 @@ computer of Anthropic's, on the ticket's branch in the repository.
 A small program stands here for each such session. It starts the session and sends it words with
 `claude --cloud`, reads what was said from a copy that `claude --teleport` makes, and fetches the branch
 when a turn is over. No key of the hub goes along, so the session has none of the factory's tools.
+
+The session there lives on when this program ends. So what is known of it stands in cloud.json before
+anything is done, and the hub hears whether it may still be at work, or that this cannot be known.
 """
 
 import contextlib
@@ -31,12 +34,18 @@ from kairos.store import Row
 MODES = ('auto', 'acceptEdits', 'plan')  # the cloud has no way to ask the owner
 NOTE = 'kairos-note'  # a line of our own: what this program itself did or saw
 COPIED = 'This session is being continued from another machine.'
-SILENT = 7200.0  # nothing new for this long: it is taken to have failed
+STAND = 'kairos-stand'  # and one: whether work may go on there, and whether that can be known
+PROBLEMS = (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError)
+SILENT = 7200.0  # nothing new for this long: nobody knows whether it still works
+SILENT_STOPPED = 600.0  # the same, once it was told to stop
+UNSEEN = 3  # looks that failed, one after the other, before the owner hears of it
+TRIES = 5  # for words to a session that is not at work
 KEYS = ('KAIROS_KEY', 'KAIROS_ADDRESS', 'KAIROS_HEADERS')
 STOP = (
     'Stop now. End what is running, commit nothing more and push nothing more.'
     ' Say in one sentence how far you were.'
 )
+TOLD_TO_STOP = 'The session in the cloud was told to stop. Nothing can force it: see {address}'
 TOLD = (
     "You run in Claude's cloud, not on a machine of the factory, so you do not have the `kairos` tools that"
     ' the text above may name. What there is to know of your ticket stands below. Where a step needs those'
@@ -51,6 +60,7 @@ TOLD = (
 
 class ClaudeCloud(ClaudeCode):
     id = 'claude-cloud'
+    far = True
     look = 45.0  # seconds between two looks at a session that is at work
 
     def there(self) -> bool:
@@ -63,8 +73,9 @@ class ClaudeCloud(ClaudeCode):
             raise Refused(
                 f'In the cloud a session cannot ask you. Its permission mode is {" or ".join(MODES)}.'
             )
-        told = {'role': order.role_text, 'mode': order.permission_mode, 'model': order.model}
-        (order.notes / 'order.json').write_text(json.dumps(told))
+        if order.role_text:  # else it is only followed, and nothing starts
+            told = {'role': order.role_text, 'mode': order.permission_mode, 'model': order.model}
+            (order.notes / 'order.json').write_text(json.dumps({**told, 'first': order.first}))
         place = [str(order.folder), str(order.notes), str(self.look)]
         return [sys.executable, '-I', '-m', __name__, *place]
 
@@ -77,17 +88,15 @@ class ClaudeCloud(ClaudeCode):
             told = json.loads(line)
             if told.get('type') == NOTE:
                 return Heard(lines=[{'kind': told['kind'], 'text': told['text']}])
+            if told.get('type') == STAND:
+                return Heard(away=told['away'], doubt=told['doubt'], ended=told['ended'])
         return super().read(line)
 
-    def stop(self, order: Order) -> str:
-        cloud = Cloud(order.folder, order.notes, self.environment(order))
-        if not cloud.id:
-            return ''
-        try:
-            cloud.send(STOP)
-        except (RuntimeError, subprocess.TimeoutExpired):
-            return f'The session in the cloud could not be told to stop. Stop it at {cloud.address}'
-        return f'The session in the cloud was told to stop. Nothing can force it: see {cloud.address}'
+    def away(self, order: Order) -> bool:
+        return Cloud(order.folder, order.notes, {}).away
+
+    def farewell(self, owner: bool) -> str:
+        return json.dumps({'stop': True, 'owner': owner})
 
     def state(self) -> Row:
         return {}  # the sign-in and the plan are those of Claude Code on this machine
@@ -139,26 +148,11 @@ def _made_up(one: Row) -> bool:
     return (one.get('message') or {}).get('model') == '<synthetic>' and not one.get('isApiErrorMessage')
 
 
-class Screen:
-    """A window in which Claude Code runs as the ordinary program: `--cloud` and `--teleport` need one."""
+class Shown:
+    """A window that is there already."""
 
-    def __init__(self, name: str, folder: Path, notes: Path, env: dict[str, str], command: list[str]) -> None:
+    def __init__(self, name: str) -> None:
         self.name = name
-        start = notes / f'{name}.sh'
-        start.touch(mode=0o700)
-        # tmux hands down what it was started with, which may hold another session's key. The window stays a
-        # moment after the end, so that its last words can be read.
-        whole = f'unset {" ".join(KEYS)}; {shlex.join(command)}; echo "kairos-left $?"; exec sleep 60'
-        start.write_text(script(env, ['sh', '-c', whole]))
-        self._open = ('-d', '-s', name, '-x', '200', '-y', '50', '-c', str(folder), 'sh', str(start))
-
-    def __enter__(self) -> Self:
-        self.close()
-        tmux('new-session', *self._open)
-        return self
-
-    def __exit__(self, *_: type[BaseException] | BaseException | TracebackType | None) -> None:
-        self.close()
 
     def close(self) -> None:
         with contextlib.suppress(RuntimeError, subprocess.TimeoutExpired):
@@ -186,6 +180,40 @@ class Screen:
         tmux('send-keys', '-t', f'={self.name}:', 'Enter')
 
 
+class Screen(Shown):
+    """A window in which Claude Code runs as the ordinary program: `--cloud` and `--teleport` need one."""
+
+    def __init__(self, name: str, folder: Path, notes: Path, env: dict[str, str], command: list[str]) -> None:
+        super().__init__(name)
+        self.last = notes / f'{name}.txt'  # what it showed when its program had left
+        start = notes / f'{name}.sh'
+        start.touch(mode=0o700)
+        # tmux hands down what it was started with, which may hold another session's key. The window stays a
+        # moment after the end, so that its last words can be read.
+        whole = f'unset {" ".join(KEYS)}; {shlex.join(command)}; echo "kairos-left $?"; {self._keep()}'
+        start.write_text(script(env, ['sh', '-c', whole]))
+        self._open = ('-d', '-s', name, '-x', '200', '-y', '50', '-c', str(folder), 'sh', str(start))
+
+    def _keep(self) -> str:
+        """Whoever opened this window may be gone when its program leaves."""
+        file = shlex.quote(str(self.last))
+        look = f'tmux capture-pane -p -J -S -300 -t {shlex.quote(f"={self.name}:")} > {file}.new'
+        shown = f'{look}; grep -q "kairos-left" {file}.new && break; sleep 0.2'
+        return f'for _ in 1 2 3 4 5 6 7 8 9; do {shown}; done; mv {file}.new {file}; exec sleep 60'
+
+    def open(self) -> None:
+        self.close()
+        self.last.unlink(missing_ok=True)
+        tmux('new-session', *self._open)
+
+    def __enter__(self) -> Self:
+        self.open()
+        return self
+
+    def __exit__(self, *_: type[BaseException] | BaseException | TracebackType | None) -> None:
+        self.close()
+
+
 class Cloud:
     """One session there. What must outlive this program stands in cloud.json, in the session's notes."""
 
@@ -197,13 +225,24 @@ class Cloud:
         self.name: str = kept.get('name', '')
         self.sent: list[str] = kept.get('sent', [])
         self.told: list[str] = kept.get('told', [])  # what the hub heard already
+        self.more: list[str] = kept.get('more', [])  # said to it before it began
+        self.unsent: list[str] = kept.get('unsent', [])
+        self.starting: bool = kept.get('starting', False)  # begun, and what came of it is not known
+        self.working: bool = kept.get('working', False)  # its turn was not seen to be over
+        self.stopping: bool = kept.get('stopping', False)  # somebody asked it to stop
+        self.doubt: str = kept.get('doubt', '')  # why nobody knows now whether it works
+
+    @property
+    def away(self) -> bool:
+        return self.starting or self.working
 
     @property
     def address(self) -> str:
-        return f'https://claude.ai/code/{self.id}'
+        return f'https://claude.ai/code/{self.id}'.rstrip('/')
 
     def keep(self) -> None:
-        kept = {'id': self.id, 'name': self.name, 'sent': self.sent, 'told': self.told}
+        names = ('id', 'name', 'sent', 'told', 'more', 'unsent', 'starting', 'working', 'stopping', 'doubt')
+        kept = {name: getattr(self, name) for name in names}
         fresh = self._kept.with_suffix('.new')
         fresh.write_text(json.dumps(kept))
         fresh.replace(self._kept)
@@ -217,9 +256,16 @@ class Cloud:
             raise RuntimeError(f'git {words[0]}: {done.stderr.strip()[-600:]}')
         return done.stdout.strip()
 
-    def start(self, text: str) -> None:
-        """The cloud copies the branch from the repository's server, so first all of it goes there."""
+    def prepare(self, text: str) -> list[str]:
+        """The command that starts it. The cloud copies the branch from the repository's server, so first
+        all of it goes there. The session cannot look up its ticket: what it was asked first goes along,
+        also when an earlier start was refused."""
         order = json.loads((self.notes / 'order.json').read_text())
+        if not order['first']:
+            raise RuntimeError('What this session was asked is not known here any more. Start a new one.')
+        if text != order['first'] and text not in self.more:
+            self.more.append(text)
+            self.keep()
         branch = self.git('branch', '--show-current')
         if self.git('status', '--porcelain'):
             raise RuntimeError(
@@ -227,29 +273,64 @@ class Cloud:
             )
         self.fetch(branch)
         self.git('push', '--quiet', '--set-upstream', 'origin', f'HEAD:refs/heads/{branch}')
-        prompt = '\n\n'.join([order['role'], TOLD.format(branch=branch), text])
-        command = ['claude', '--cloud', prompt, '--permission-mode', order['mode']]
-        if order['model']:
-            command += ['--model', order['model']]
-        with Screen(f'{self.window}-start', self.folder, self.notes, self.env, command) as screen:
-            seen = screen.until(r'claude\.ai/code/session_\w+[\s\S]*kairos-left', 120)
-        self.id = re.findall(r'claude\.ai/code/(session_\w+)', seen)[-1]
-        self.name = next(iter(re.findall(r'Created cloud session: (.+)', seen)), '').strip()
+        prompt = '\n\n'.join([order['role'], TOLD.format(branch=branch), order['first'], *self.more])
         self.sent = [prompt]
+        command = ['claude', '--cloud', prompt, '--permission-mode', order['mode']]
+        return command + (['--model', order['model']] if order['model'] else [])
+
+    def start(self, command: list[str]) -> None:
+        """Its window is not closed here: what was begun goes on in it, also when this program ends."""
+        self.starting = True
         self.keep()
+        try:
+            Screen(f'{self.window}-start', self.folder, self.notes, self.env, command).open()
+        except RuntimeError:  # there is no window, so nothing began
+            self.starting = False
+            self.keep()
+            raise
+
+    def settle(self, wait: float) -> None:
+        """What came of a start, also of one an earlier program made. `starting` stays when that cannot be
+        told: it may have begun."""
+        seen = self._seen_of_start(wait)
+        left = re.search(r'kairos-left (\d+)', seen)
+        if found := re.findall(r'claude\.ai/code/(session_\w+)', seen):
+            self.id, self.working, self.more = found[-1], True, []
+            self.name = next(iter(re.findall(r'Created cloud session: (.+)', seen)), '').strip()
+        elif left is None or not 0 < int(left[1]) < 128:  # only then it said itself that nothing began
+            return
+        self.starting = False
+        self.keep()
+        self.forget_start()
+        if not self.id:
+            raise RuntimeError(f'Claude Code in the cloud: {seen.strip()[-800:]}')
+
+    def _seen_of_start(self, wait: float) -> str:
+        file = self.notes / f'{self.window}-start.txt'
+        if not file.exists():
+            with contextlib.suppress(RuntimeError, subprocess.TimeoutExpired):
+                return Shown(f'{self.window}-start').until('kairos-left', wait)
+            with contextlib.suppress(RuntimeError, subprocess.TimeoutExpired):
+                return Shown(f'{self.window}-start').text()
+        return file.read_text() if file.exists() else ''
+
+    def forget_start(self) -> None:
+        Shown(f'{self.window}-start').close()
 
     @property
     def window(self) -> str:
         return f'kairos-{self.notes.name[:8]}'
 
-    def send(self, text: str) -> None:
+    def send(self) -> None:
+        """The first of the words that wait."""
+        text = self.unsent[0]
         done = subprocess.run(
             ['claude', '-p', '--cloud', self.id, '--output-format', 'json'],
             input=text, capture_output=True, text=True, timeout=60, cwd=self.folder, env=self.env,
         )  # fmt: skip
         if done.returncode:
             raise RuntimeError(f'Claude Code in the cloud: {(done.stderr or done.stdout).strip()[-600:]}')
-        self.sent.append(text)
+        self.sent.append(self.unsent.pop(0))
         self.keep()
 
     def copy(self) -> list[str]:
@@ -279,7 +360,15 @@ class Cloud:
 
     def news(self) -> tuple[list[str], bool]:
         """What was said since the last look, as lines for the runner, and whether the turn is over."""
-        entries, over = turn(self.copy(), self.sent)
+        copy = self.copy()
+        entries, over = turn(copy, self.sent)
+        # Words that seemed not to arrive may have arrived after all.
+        there = [_plain(_text(one)) for one in entries]
+        while self.unsent and there.count(_plain(self.unsent[0])) > sum(
+            _plain(text) == _plain(self.unsent[0]) for text in self.sent
+        ):
+            self.sent.append(self.unsent.pop(0))
+            over = turn(copy, self.sent)[1]
         new = [one for one in entries if one.get('uuid') and one['uuid'] not in self.told]
         self.told += [one['uuid'] for one in new]
         return [line for one in new if (line := said(json.dumps(one)))], over
@@ -291,15 +380,15 @@ class Cloud:
             self.git('merge', '--quiet', '--ff-only', f'refs/remotes/origin/{branch}')
 
     def arrived(self) -> str:
-        branch, before = self.git('branch', '--show-current'), self.git('rev-parse', 'HEAD')
         try:
+            branch, before = self.git('branch', '--show-current'), self.git('rev-parse', 'HEAD')
             self.fetch(branch)
-        except (RuntimeError, subprocess.TimeoutExpired) as problem:
-            return note('trouble', f'The branch {branch} could not be brought here: {problem}')
-        after = self.git('rev-parse', 'HEAD')
-        if after == before:
-            return note('tool', f'Nothing new was pushed to {branch}.')
-        count = self.git('rev-list', '--count', f'{before}..{after}')
+            after = self.git('rev-parse', 'HEAD')
+            if after == before:
+                return note('tool', f'Nothing new was pushed to {branch}.')
+            count = self.git('rev-list', '--count', f'{before}..{after}')
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as problem:
+            return note('trouble', f'The branch could not be brought here: {problem}')
         return note('tool', f'The branch {branch} arrived, at {after[:7]}. New commits: {count}.')
 
 
@@ -308,78 +397,225 @@ def note(kind: str, text: str) -> str:
 
 
 class Post:
-    """This program at its work: passes words on, and looks at the session while that is at work."""
+    """This program at its work: passes words on, and looks at the session while that may be at work."""
 
     def __init__(self, cloud: Cloud, look: float) -> None:
         self.cloud = cloud
         self.look = look
-        self.words: queue.Queue[str | None] = queue.Queue()
-        self.working = False
+        self.given: queue.Queue[Row | None] = queue.Queue()
         self.heard_at = time.monotonic()
-        self._missed = 0
-        self._starting = self._leave = False
+        self._missed = self._tries = 0
+        self._fresh = cloud.starting  # what came of a start by an earlier program is looked up at once
+        self._starting = self._leave = self._closed = False
 
     def leave(self, *_: Any) -> None:
         self._leave = True
-        if not self._starting:  # else its address would be lost, and nobody could stop it
+        if not self._starting:  # else its address is known in a moment, and the next one need not look
             sys.exit(0)
 
     def listen(self) -> None:
         for line in sys.stdin:
-            with contextlib.suppress(ValueError, KeyError):
-                self.words.put(json.loads(line)['message']['content'])
-        self.words.put(None)
+            with contextlib.suppress(ValueError):
+                self.given.put(json.loads(line))
+        self.given.put(None)
+
+    # What the runner hears
 
     def place(self) -> None:
         tell(json.dumps({'type': PLACE, 'address': self.cloud.address, 'name': self.cloud.name}))
 
+    def stand(self, ended: bool = False) -> None:
+        told = {'away': self.cloud.away, 'doubt': self.cloud.doubt, 'ended': ended}
+        tell(json.dumps({'type': STAND, **told}))
+
+    def doubt(self, why: str) -> None:
+        """Nobody can know now whether it works. It is not over, and the owner can look."""
+        if self.cloud.doubt:
+            return
+        again = ' again' if self.cloud.stopping and self.cloud.id else ''
+        what = (
+            f'When you see there that it is over, press Stop{again}.'
+            if again or not self.cloud.id
+            else 'Press Stop to have it stop.'
+        )
+        stays = 'It may still be at work there, so it keeps its ticket.'
+        self.cloud.doubt = f'{why} {stays} Look at {self.cloud.address} {what}'
+        self.cloud.keep()
+        tell(note('trouble', self.cloud.doubt))
+        self.stand()
+
+    def sure(self) -> None:
+        if self.cloud.doubt:
+            self.cloud.doubt = ''
+            self.cloud.keep()
+            self.stand()
+
+    # Its work
+
     def run(self) -> None:
         if self.cloud.id:
             self.place()
-        while not self._leave:
+        if self.cloud.away:
+            self.stand()
+        while not self._leave and not (self._closed and not self.cloud.away):
             try:
-                text = self.words.get(timeout=self.look if self.working else None)
-            except queue.Empty:
-                self.see()
-                continue
-            if text is None:
-                return
-            self.pass_on(text)
+                self._step()
+            except PROBLEMS as problem:
+                if self.cloud.away:
+                    self.doubt(f'Following the session in the cloud went wrong: {problem}.')
+                elif self.cloud.stopping:
+                    tell(note('trouble', str(problem)))
+                    self.ended()
+                else:
+                    self.nothing_there()
+                    raise
+
+    def nothing_there(self) -> None:
+        """It failed, and nothing works in the cloud. What was said waits for the next start, if any."""
+        cloud = self.cloud
+        if not cloud.id:
+            cloud.more += cloud.unsent
+        cloud.unsent, cloud.doubt = [], ''
+        cloud.keep()
+        self.stand()
+
+    def _step(self) -> None:
+        try:
+            wait, self._fresh = 0.1 if self._fresh else self.look, False
+            given = self.given.get(timeout=wait if self.cloud.away else None)
+        except queue.Empty:
+            self.see()
+            return
+        if given is None:
+            self._closed = True
+        elif given.get('stop'):
+            self.stop(bool(given.get('owner')))
+        else:
+            self.pass_on(given['message']['content'])
 
     def pass_on(self, text: str) -> None:
-        if self.cloud.id:
-            self.cloud.send(text)
+        cloud = self.cloud
+        self.heard_at = time.monotonic()
+        if cloud.stopping:
+            tell(note('trouble', 'It was told to stop, so these words were not passed on.'))
+            self.stand()
+        elif cloud.starting or cloud.id:
+            cloud.unsent.append(text)
+            cloud.working = bool(cloud.id)  # before they go: they may arrive when it seems they did not
+            cloud.keep()
+            self.stand()
+            self.settle() if cloud.starting else self.send()
         else:
+            command = cloud.prepare(text)
             self._starting = True
-            self.cloud.start(text)
-            self._starting = False
-            self.place()
-        self.working, self.heard_at = True, time.monotonic()
+            try:
+                cloud.start(command)
+                self.stand()
+                self.settle()
+            finally:
+                self._starting = False
+
+    def settle(self) -> None:
+        self.cloud.settle(1 if self.cloud.doubt else 120)
+        if self.cloud.starting:
+            self.doubt('It is not known whether the session in the cloud began.')
+            return
+        self.place()
+        self.sure()
+        self.stand()
+        self.send()
+
+    def send(self) -> None:
+        """What was not passed on yet. What cannot be sent now is tried again at the next look."""
+        cloud = self.cloud
+        while cloud.unsent:
+            try:
+                cloud.send()
+            except (RuntimeError, OSError, subprocess.TimeoutExpired) as problem:
+                self._tries += 1
+                if cloud.stopping:
+                    self.doubt(f'The session in the cloud could not be told to stop: {problem}.')
+                elif self._tries == 1:
+                    why = f'These words did not reach the cloud, and are tried again: {problem}'
+                    tell(note('trouble', why))
+                return
+            self._tries = 0
+            self.heard_at = time.monotonic()
+            if cloud.stopping:
+                tell(note('trouble', TOLD_TO_STOP.format(address=cloud.address)))
+
+    def stop(self, owner: bool) -> None:
+        cloud = self.cloud
+        if not cloud.away:
+            self.ended()
+        elif cloud.doubt and owner and (cloud.stopping or cloud.starting):
+            tell(note('tool', 'The owner says that it is over.'))
+            self.ended()
+        elif cloud.stopping:
+            tell(note('trouble', 'It was told to stop already, and was not seen to be over yet.'))
+            self.stand()
+        else:
+            cloud.stopping, cloud.unsent = True, [STOP]
+            self._tries = 0
+            cloud.keep()
+            if cloud.starting:
+                self.see()
+            else:
+                self.sure()
+                self.send()
 
     def see(self) -> None:
-        lines, over = self._news()
+        cloud = self.cloud
+        if cloud.starting:
+            self.settle()
+            return
+        try:
+            lines, over = cloud.news()
+        except PROBLEMS as problem:
+            self._missed += 1
+            if self._missed >= UNSEEN:
+                self.doubt(f'The session in the cloud cannot be read now: {problem}.')
+            self.send()
+            return
+        self._missed = 0
         for line in lines:
             tell(line)
-        self.cloud.keep()  # only now: better told twice than never
-        if over:
-            tell(self.cloud.arrived())
-            tell(json.dumps({'type': 'result'}))
-            self.working = False
-        elif lines:
+        cloud.keep()  # only now: better told twice than never
+        if lines:
             self.heard_at = time.monotonic()
-        elif time.monotonic() - self.heard_at > SILENT:
-            raise RuntimeError(f'Nothing was heard from the cloud for two hours: {self.cloud.address}')
+        if over and (cloud.stopping or not cloud.unsent):
+            self.over()
+        elif over and self._tries >= TRIES:
+            cloud.working, cloud.unsent = False, []
+            cloud.keep()
+            raise RuntimeError('Your words could not be passed on to the cloud. It is not at work there.')
+        elif time.monotonic() - self.heard_at > (SILENT_STOPPED if cloud.stopping else SILENT):
+            self.doubt('Nothing new was heard from the cloud for a long time.')
+            self.send()
+        else:
+            if not (cloud.stopping and cloud.unsent):
+                self.sure()
+            self.send()
 
-    def _news(self) -> tuple[list[str], bool]:
-        try:
-            news = self.cloud.news()
-        except (RuntimeError, OSError, subprocess.TimeoutExpired) as problem:
-            self._missed += 1
-            if self._missed == 3:
-                tell(note('trouble', f'The session in the cloud cannot be read now: {problem}'))
-            return [], False
-        self._missed = 0
-        return news
+    def over(self) -> None:
+        tell(self.cloud.arrived())
+        if self.cloud.stopping:
+            self.ended()
+            return
+        self.cloud.working, self.cloud.doubt = False, ''
+        self.cloud.keep()
+        self.stand()
+        tell(json.dumps({'type': 'result'}))
+
+    def ended(self) -> None:
+        cloud = self.cloud
+        if cloud.starting:
+            cloud.forget_start()
+        cloud.starting = cloud.working = cloud.stopping = False
+        cloud.doubt, cloud.unsent = '', []
+        cloud.keep()
+        self.stand(ended=True)
+        self._leave = True
 
 
 def tell(line: str) -> None:
@@ -393,7 +629,7 @@ def main(arguments: list[str]) -> int:
     threading.Thread(target=post.listen, daemon=True).start()
     try:
         post.run()
-    except (RuntimeError, OSError, subprocess.TimeoutExpired) as problem:
+    except PROBLEMS as problem:
         print(problem, file=sys.stderr)
         return 1
     return 0

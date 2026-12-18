@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from kairos.runner.agents import CodingAgent, Order
+from kairos.runner.agents import CodingAgent, Heard, Order
 from kairos.store import Row
 
 NOTHING_FOLLOWS = 30.0
@@ -26,6 +26,7 @@ class Running:
         self.tell = tell
         self.trouble: str | None = None  # '' after a good turn; None before any
         self.quiet_since: float | None = None
+        self.away = False  # its work goes on outside this machine
         self._cost = 0.0
         self._closing = False
         self._over = False  # the hub has nothing more for it: when the program ends, so does the session
@@ -62,13 +63,19 @@ class Running:
         with self._count:
             self._unanswered += 1
             self._given.append(job)
+        self.tell(self.id, {'state': 'working'})  # before it hears: what it says of itself comes later
         try:
             self._process.stdin.write(self.agent.message(text) + '\n')
             self._process.stdin.flush()
         except OSError:
             return False
-        self.tell(self.id, {'state': 'working'})
         return True
+
+    def bid_farewell(self, owner: bool) -> None:
+        """Asks work that goes on elsewhere to stop. The program stays until it saw that it did."""
+        if self._process.stdin:
+            self._process.stdin.write(self.agent.farewell(owner) + '\n')
+            self._process.stdin.flush()
 
     def close(self) -> None:
         """No more messages: it finishes by itself and can be woken up later."""
@@ -110,7 +117,7 @@ class Running:
 
     def _settle(self, heard: int, unanswered: int) -> None:
         with self._count:
-            if self._heard != heard:
+            if self._heard != heard or self.away:
                 return
             self._unanswered -= unanswered
             over, given = self._unanswered == 0, [*self._given]
@@ -123,6 +130,14 @@ class Running:
         if state in ('closing', 'ended', 'failed'):
             self.close()
 
+    def _elsewhere(self, heard: Heard) -> Row:
+        self.away = bool(heard.away)
+        if heard.ended:
+            return {'away': False, 'state': 'ended'}
+        if heard.doubt:
+            return {'away': True, 'state': 'waiting', 'waiting': heard.doubt}
+        return {'away': True, 'state': 'working'} if self.away else {'away': False}
+
     def _listen(self) -> None:
         for line in self._process.stdout or ():
             heard = self.agent.read(line)
@@ -133,6 +148,8 @@ class Running:
                 news['lines'] = heard.lines
             if heard.address:
                 news |= {'address': heard.address, 'seen_as': heard.seen_as}
+            if heard.away is not None:
+                news |= self._elsewhere(heard)
             if heard.turn_over:
                 # The agent counts from the start of its process; the hub adds up.
                 news |= {**self._turn_over(), 'cost': max(0.0, heard.cost - self._cost)}
@@ -146,4 +163,5 @@ class Running:
             self.tell(self.id, {'state': 'idle', 'given': [*self._given]})
         elif not self._closing:
             why = self._errors.read_text()[-1500:].strip() or f'The program stopped by itself ({code}).'
-            self.tell(self.id, {'state': 'failed', 'waiting': why})
+            away = self.agent.away(self.order)
+            self.tell(self.id, {'state': 'failed', 'waiting': why, 'away': away})

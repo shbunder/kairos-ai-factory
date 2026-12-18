@@ -22,6 +22,10 @@ OVER = ('ended', 'failed')
 # its machine shows none, or its machine has no window to run it in.
 HIDDEN = ('agent', 'machine', 'window')
 PLAN_FULL = 90  # percent of the Claude plan; above it nothing starts by itself
+AWAY = (
+    'What it does goes on outside its machine, or may go on, and Kairos cannot see that now. So it keeps its'
+    ' ticket. Look at {where}. When you see there that it is over, press Stop.'
+)
 RESTARTED = 'The machine restarted while you worked. See where you were, and go on.'
 AGAIN = 30.0  # a job taken this many seconds ago, and not finished, is offered again
 TRIES = 3  # sessions of one role on one ticket, started by themselves
@@ -61,7 +65,8 @@ def hello(store: Store, name: str, told: Row) -> None:
         store.put('machines', ('id',), id=name, seen=now(), report=_kept(told))
         store.run("UPDATE jobs SET state = 'waiting' WHERE machine = ? AND state = 'taken'", name)
         for cut_off in store.all(
-            "SELECT id, project, state FROM sessions WHERE machine = ? AND ours = 1 AND (state = 'working'"
+            'SELECT id, project, state FROM sessions WHERE machine = ? AND ours = 1 AND away = 0'
+            " AND (state = 'working'"
             " OR id IN (SELECT session FROM asks WHERE kind = 'permission' AND answered IS NULL)"
             # It was about to hear that it may, and the program that asked is gone.
             " OR (state = 'held' AND id NOT IN"
@@ -72,6 +77,12 @@ def hello(store: Store, name: str, told: Row) -> None:
             _job(store, name, 'say', cut_off['id'], {'text': RESTARTED})
             state = 'held' if cut_off['state'] in ('waiting', 'held') else 'starting'
             store.set('sessions', {'id': cut_off['id']}, state=state, waiting='', updated=now())
+        # Work that goes on elsewhere was not cut off: the runner only has to look at it again.
+        for one in store.all(
+            "SELECT id FROM sessions WHERE machine = ? AND away = 1 AND state NOT IN ('ended', 'failed')",
+            name,
+        ):
+            _job(store, name, 'look', one['id'], {})
     store.tell('', 'machines')
 
 
@@ -85,7 +96,7 @@ def leave(store: Store, name: str) -> None:
             name,
         )
         for one in here:
-            end(store, one['id'], 'ended', 'This machine no longer works for the factory')
+            _over(store, one['id'], 'ended', 'This machine no longer works for the factory.')
     store.tell('', 'machines')
 
 
@@ -537,6 +548,8 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str) -> None:
     id = one['id']
     with store.change():
         one = session(store, id)  # its turn may have ended just now
+        if one['away'] and _left(store, one['machine']):
+            raise Refused('Its machine no longer works for the factory, so nothing reaches it.', 409)
         if one['state'] in OVER:
             _check_ceilings(store, one['project'], one['ticket'])
             _check_agent(store, one['project'], one['role'])
@@ -561,14 +574,46 @@ def stop(store: Store, who: Who, id: str) -> None:
     ):
         end(store, id, 'ended')
         return
-    _job(store, one['machine'], 'stop', id, {})
+    if one['away'] and _left(store, one['machine']):
+        who.only_owner('say that it is over: its machine no longer works for the factory')
+        end(store, id, 'ended')
+        return
+    # `owner`: when nobody can see whether work elsewhere is over, the owner's word counts, and no other.
+    # It counts only once the owner was told that it cannot be seen.
+    _job(
+        store,
+        one['machine'],
+        'stop',
+        id,
+        {'owner': who.owner and one['state'] == 'waiting', 'away': bool(one['away'])},
+    )
+
+
+def _left(store: Store, machine: str) -> bool:
+    return not store.one("SELECT 1 FROM keys WHERE kind = 'machine' AND name = ? AND revoked = 0", machine)
+
+
+def _over(store: Store, id: str, state: str, why: str) -> None:
+    """What a machine or the hub takes for the end. While its work may go on elsewhere it is not: it keeps
+    its ticket, and the owner is told that Kairos does not know."""
+    one = session(store, id)
+    if not one['away']:
+        end(store, id, state, why)
+        return
+    words = ' '.join(
+        part for part in (why, AWAY.format(where=one['address'] or 'the place it works')) if part
+    )
+    with store.change():
+        store.set('sessions', {'id': id}, state='waiting', waiting=words, updated=now())
+        _log(store, id, 'trouble', words)
+    store.tell(one['project'] or '', 'sessions')
 
 
 def end(store: Store, id: str, state: str, why: str = '') -> None:
     """The session is over: its ticket is free, its key is dead, and nobody waits for its questions."""
     one = session(store, id)
     with store.change():
-        store.set('sessions', {'id': id}, state=state, waiting=why, updated=now())
+        store.set('sessions', {'id': id}, state=state, waiting=why, away=0, updated=now())
         revoke(store, session=id)
         store.run(
             "UPDATE jobs SET state = 'dropped' WHERE session = ? AND kind = 'say' AND state = 'waiting'", id
@@ -637,7 +682,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
                         'messages', project=one['project'], who='orchestrator', text=line['text'], at=now()
                     )
                     store.tell(one['project'], 'thread')
-        state, waiting = news.get('state', ''), news.get('waiting', '')
+        state, waiting = _hear_away(store, one, news), news.get('waiting', '')
         if state == 'turn':
             # Its turn is over, but its program may still finish something it left running. So the
             # session is over only when the program is: the runner closes it and says `idle` then.
@@ -654,9 +699,18 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         at = one['updated'] if one['state'] == 'held' else now()  # it keeps its turn in the line
         store.set('sessions', {'id': id}, cost=cost, folder=news.get('folder') or one['folder'], updated=at)
         if state in OVER and one['state'] not in OVER:
-            end(store, id, state, waiting)
+            _over(store, id, state, waiting)
     store.tell(one['project'] or '', 'sessions')
     return 'closing' if closing else session(store, id)['state']
+
+
+def _hear_away(store: Store, one: Row, news: Row) -> str:
+    """Whether its work goes on outside its machine. While it does, no turn of it is over. Answers the state
+    the news tells of."""
+    away = bool(news.get('away', one['away'])) and one['state'] not in OVER
+    store.set('sessions', {'id': one['id']}, away=away)
+    state = news.get('state', '')
+    return 'working' if away and state in ('turn', 'idle') else state
 
 
 def _hear_hidden(store: Store, id: str, news: Row) -> None:
@@ -756,8 +810,8 @@ def finished(store: Store, name: str, job: str, error: str = '') -> None:
         return
     store.set('jobs', {'id': job}, state='failed' if error else 'done', error=error, finished=now())
     if error and row['session']:
-        if row['kind'] in ('start', 'say'):
-            end(store, row['session'], 'failed', error)
+        if row['kind'] in ('start', 'say', 'look'):
+            _over(store, row['session'], 'failed', error)
         else:
             _log(store, row['session'], 'trouble', error)
         store.tell(session(store, row['session'])['project'] or '', 'sessions')

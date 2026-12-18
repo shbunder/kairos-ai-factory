@@ -29,6 +29,7 @@ class Order:
     model: str = ''
     permission_mode: str = 'auto'
     resume: bool = False
+    first: str = ''  # what it was asked when it began
     project: str = ''
     show: bool = False  # as a session its owner also sees in the agent's own app, where that can be
 
@@ -43,10 +44,14 @@ class Heard:
     address: str = ''  # where the agent's own app shows this session, and the name it has there
     seen_as: str = ''
     trouble: str = ''  # something wrong with the machine's sign-in, for its owner
+    away: bool | None = None  # its work goes on, or may go on, outside this machine; None: nothing new
+    doubt: str = ''  # with `away`: why that cannot be known now, and what the owner can do
+    ended: bool = False  # it was asked to stop, and it did
 
 
 class CodingAgent(Protocol):
     id: str
+    far: bool  # it works outside this machine, and goes on there when its program here ends
 
     def there(self) -> bool:
         """Is it installed on this machine?"""
@@ -68,9 +73,14 @@ class CodingAgent(Protocol):
 
     def read(self, line: str) -> Heard: ...
 
-    def stop(self, order: Order) -> str:
-        """For work that goes on elsewhere when its program here has ended: ends that too. Answers what
-        the owner should know about it, or nothing."""
+    def away(self, order: Order) -> bool:
+        """May its work still go on outside this machine? Also when its program here has ended. Such a
+        session is not over, and only its program can say when it is."""
+        ...
+
+    def farewell(self, owner: bool) -> str:
+        """A line for its input while it is `away`: the work there is to stop, and the program ends once it
+        sees that it did. `owner`: the owner asks, who may know what cannot be seen from here."""
         ...
 
     def state(self) -> Row:

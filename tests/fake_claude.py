@@ -6,6 +6,8 @@ the same turn).
 
 It also stands in for Claude's cloud: `--cloud` starts a session there, which commits and pushes to the
 branch it finds; `-p --cloud <id>` sends it words; `--teleport` shows a copy and saves it when left.
+Files beside the log change how it behaves while they are there: `slow` (a start takes two seconds),
+`refuses` (no start), `deaf` (no words arrive), `blind` (no copy is made), `busy` (no turn is over yet).
 """
 
 import json
@@ -56,6 +58,10 @@ def cloud_file() -> Path:
     return Path(os.environ['FAKE_LOG']).with_name('cloud.jsonl')
 
 
+def cloud_is(what: str) -> bool:
+    return cloud_file().with_name(what).exists()
+
+
 def cloud_turn(text: str) -> None:
     """What the far side keeps of one turn. The first look at it comes in the middle."""
     turn = len(cloud_file().read_text().splitlines()) if cloud_file().exists() else 0
@@ -74,7 +80,9 @@ def cloud_turn(text: str) -> None:
 
 
 def cloud_start(text: str) -> None:
-    if 'please refuse' in text:
+    if cloud_is('slow'):
+        time.sleep(2)
+    if cloud_is('refuses'):
         sys.exit('Error: the cloud has no access to this repository')
 
     def git(*words: str) -> str:
@@ -95,9 +103,11 @@ def cloud_start(text: str) -> None:
 
 def cloud_copy() -> None:
     """The ordinary program with a copy of the conversation. Saved once it was told something."""
+    if cloud_is('blind'):
+        sys.exit('Error: that session cannot be shown')
     looked = cloud_file().with_name('looked')
     lines = cloud_file().read_text().splitlines()
-    if not looked.exists():
+    if not looked.exists() or cloud_is('busy'):
         looked.touch()
         made_up = {'content': [{'type': 'text', 'text': 'No response requested.'}]}
         made_up |= {'model': '<synthetic>', 'stop_reason': 'stop_sequence'}
@@ -130,6 +140,8 @@ def main() -> None:
         with Path(os.environ['FAKE_LOG']).open('a') as file:
             file.write(json.dumps({'args': sys.argv[1:], 'env': sorted(os.environ)}) + '\n')
         if '-p' in sys.argv:
+            if cloud_is('deaf'):
+                sys.exit('Error: no connection')
             cloud_turn(sys.stdin.read())
             print(json.dumps({'ok': True}))
         else:
