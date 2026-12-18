@@ -158,6 +158,7 @@ def test_a_message_that_is_not_in_the_conversation_is_read_from_its_job(
     floor.hello(store, 'box', {**BOX, 'name': 'box'})
     floor.talk(store, OWNER, project, 'Hello')
     (one,) = store.all('SELECT * FROM sessions')
+    store.run("UPDATE messages SET job = ''")  # said just before it, and not what is in this job
     entries = [spoken.by(OWNER, 'answer' if answer else 'wrote', WORDS)]
     payload = {'text': spoken.build(entries), 'built': True}
     store.add('jobs', id='old', machine='box', kind='say', session=one['id'], payload=payload, created=now())
@@ -208,3 +209,9 @@ def test_that_the_machine_restarted_is_not_told_to_the_next(store: Store, projec
     floor.talk(store, OWNER, project, 'And the door')
     (job,) = floor.take(store, 'box')
     assert 'Hello' in job['prompt'] and spoken.SAYS['restarted'] not in job['prompt']
+
+
+def test_an_answer_is_told_to_the_next_as_the_question_of_that_session(store: Store, project: str) -> None:
+    an_older_job(store, project, 'You asked: Which colour?\nThe owner answers: Red', 'waiting')
+    job = store.one("SELECT entries FROM jobs WHERE id = 'old'") or {}
+    assert job['entries'][0]['words'] == 'builder T-1 asked: Which colour?\nThe owner answers: Red'
