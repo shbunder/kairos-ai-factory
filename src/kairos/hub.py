@@ -71,6 +71,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     hub.add_middleware(_Headers)
     hub.add_middleware(Front, settings=settings)
     _door_routes(hub, door, settings)
+    _people_routes(hub, store, door, settings)
     _project_routes(hub, store, door)
     _ticket_routes(hub, store, door)
     _ask_routes(hub, store, door)
@@ -198,6 +199,30 @@ def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
         if key and key['kind'] == 'machine' and ended:
             floor.leave(door.store, key['name'])
         return {'ended': ended}
+
+
+def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -> None:
+    owner = _owner(door)
+
+    @hub.get('/api/people')
+    def everybody(who: Who = owner) -> Row:
+        """`can_come`: without Cloudflare Access in front, only the owner's key signs anybody in."""
+        return {'people': crew.invited(store, who), 'can_come': settings.access}
+
+    @hub.post('/api/people')
+    def invite(told: Json, who: Who = owner) -> Row:
+        address, name = str(told.get('address', '')), str(told.get('name', ''))
+        return crew.invite(store, who, address, name, settings.owner_email)
+
+    @hub.put('/api/people/{id}/projects/{project}')
+    def let_into(id: str, project: str, told: Json, who: Who = owner) -> Row:
+        crew.let_into(store, who, id, project, str(told.get('role', '')))
+        return {'ok': True}
+
+    @hub.delete('/api/people/{id}')
+    def let_go(id: str, who: Who = owner) -> Row:
+        crew.let_go(store, who, id)
+        return {'ok': True}
 
 
 def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
@@ -376,7 +401,7 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/agent/project')
     def project(repo: str, request: Request) -> Row:
-        who = door.who(request)
+        who = door.program(request)
         found = projects.by_repo(store, repo)
         if found is None:
             raise missing('A project with that repository')

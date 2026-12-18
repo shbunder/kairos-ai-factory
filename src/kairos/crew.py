@@ -4,9 +4,12 @@ An agent is a name with a role: the text in the document roles/<id>, or the fact
 one run of one agent. A session somebody opened by hand is that person at work.
 """
 
+import re
+
 from kairos import projects
-from kairos.errors import Refused
-from kairos.store import Row, Store
+from kairos.errors import Refused, missing
+from kairos.store import Row, Store, new_id, now
+from kairos.who import ROLES, Who, one_spelling
 
 LEAD = 'orchestrator'  # the one agent that hands tickets to the others
 PERSON = '@'  # an assignee that begins with this is a person, so no agent's id looks like one
@@ -82,3 +85,82 @@ def has(settings: Row, ticket: Row, session: Row | None) -> Row | None:
             one = next((o for o in team(settings) if o['id'] == id), None) or agent(settings, id)
             return {**_short(one), 'how': how}
     return None
+
+
+# People: who the owner let in, and to which projects
+
+TAKEN = {'owner', 'the owner', 'kairos', LEAD}  # names that already stand for somebody under a change
+
+
+def invited(store: Store, who: Who) -> list[Row]:
+    """Everybody who can sign in beside the owner, with their projects. Addresses are for the owner only."""
+    who.only_owner('see who was invited')
+    places: dict[str, Row] = {}
+    for one in store.all('SELECT * FROM members'):
+        places.setdefault(one['person'], {})[one['project']] = one['role']
+    rows = store.all('SELECT * FROM people WHERE ended IS NULL ORDER BY name')
+    keep = ('id', 'address', 'name', 'invited', 'seen')
+    return [{**{k: row[k] for k in keep}, 'projects': places.get(row['id'], {})} for row in rows]
+
+
+def invite(store: Store, who: Who, address: str, name: str, owner: str = '') -> Row:
+    """`owner`: the owner's own address, which is nobody else's. Somebody who was here before is the same
+    person again, in no project yet."""
+    who.only_owner('invite somebody')
+    address, name = one_spelling(address), name.strip()
+    if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', address) or not address.isprintable():
+        raise Refused('An address is like ada@example.com.')
+    if address == one_spelling(owner):
+        raise Refused('That is your own address. There is one owner.', 409)
+    if not name or len(name) > 60 or not name.isprintable():
+        raise Refused('Somebody needs a name, of at most 60 characters: it stands under what they do.')
+    with store.change():
+        before = store.one('SELECT id, ended FROM people WHERE address = ?', address)
+        if before and before['ended'] is None:
+            raise Refused(f'{address} was invited already.', 409)
+        id = before['id'] if before else new_id()
+        others = {one['name'].lower() for one in store.all('SELECT name FROM people WHERE id != ?', id)}
+        if name.lower() in TAKEN | others:
+            raise Refused(f"The name {name} is already somebody else's here.", 409)
+        store.put('people', ('id',), id=id, address=address, name=name, invited=now(), ended=None)
+    store.tell('', 'people')
+    return next(one for one in invited(store, who) if one['id'] == id)
+
+
+def _person(store: Store, id: str) -> Row:
+    row = store.one('SELECT * FROM people WHERE id = ? AND ended IS NULL', id)
+    if row is None:
+        raise missing('That person')
+    return row
+
+
+def let_into(store: Store, who: Who, id: str, project: str, role: str) -> None:
+    """Makes somebody a member or a guest of a project; with no role they leave it."""
+    who.only_owner('say who is in a project')
+    if role and role not in ROLES:
+        raise Refused(f'Somebody in a project is one of: {", ".join(ROLES)}. There is one owner.')
+    with store.change():
+        one = _person(store, id)
+        projects.get(store, project)
+        if role:
+            store.put('members', ('project', 'person'), project=project, person=id, role=role, added=now())
+            text = f'{one["name"]} is a {role} of this project now'
+        else:
+            if not store.run('DELETE FROM members WHERE project = ? AND person = ?', project, id):
+                return
+            text = f'{one["name"]} is no longer in this project'
+        store.add('activity', project=project, ticket=None, kind='project', text=text, by=who.name, at=now())
+    store.tell(project, 'activity')
+    store.tell('', 'people')
+
+
+def let_go(store: Store, who: Who, id: str) -> None:
+    """They cannot sign in any more. Their name stays under what they did, and tickets that were for them
+    wait until somebody gives them to another."""
+    who.only_owner('end an invitation')
+    with store.change():
+        _person(store, id)
+        for one in store.all('SELECT project FROM members WHERE person = ?', id):
+            let_into(store, who, id, one['project'], '')
+        store.set('people', {'id': id}, ended=now())
+    store.tell('', 'people')

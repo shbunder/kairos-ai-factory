@@ -57,7 +57,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     change = {'readOnlyHint': False, 'destructiveHint': False, 'openWorldHint': False}
 
     def who() -> Who:
-        me = door.who(get_http_request())
+        me = door.program(get_http_request())
         if me.kind == 'machine':
             raise Refused("A machine's key only takes work and reports it.", 403)
         return me
