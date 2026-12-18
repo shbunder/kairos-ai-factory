@@ -15,7 +15,7 @@ import uvicorn
 from kairos.backup import copy_to
 from kairos.errors import Refused
 from kairos.hub import Server, make_hub
-from kairos.runner import config
+from kairos.runner import checks, config
 from kairos.runner.agents import agents
 from kairos.runner.connect import connect as connect_agents
 from kairos.runner.run import Runner
@@ -76,6 +76,18 @@ def join(args: argparse.Namespace) -> None:
 
 def connect(args: argparse.Namespace) -> None:
     _connect(config.an_address(args.address or config.read(config.config_path()).address))
+
+
+def read_key(args: argparse.Namespace) -> None:
+    repo = checks.a_repo(args.repo)
+    if args.remove:
+        checks.keep(repo, '')
+        print(f'This machine no longer has a read key for {repo}. End the key at GitHub too.')
+        return
+    key = checks.a_read_key(_asked(f'A key of GitHub that may only read {repo}'))
+    checks.try_key(repo, key)
+    path = checks.keep(repo, key)
+    print(f'Kept in {path}, which only you can read. The runner here uses it from its next look on.')
 
 
 def _asked(what: str) -> str:
@@ -166,6 +178,13 @@ def build() -> argparse.ArgumentParser:
     )
     one.add_argument('address', nargs='?', help='where the factory is; left out, the one this machine joined')
     one.set_defaults(do=connect)
+
+    one = commands.add_parser(
+        'read-key', help='let this machine read the checks of a repository at GitHub; asks for a key'
+    )
+    one.add_argument('repo', help='the repository: github.com/me/thing')
+    one.add_argument('--remove', action='store_true', help='forget the key that is here')
+    one.set_defaults(do=read_key)
 
     one = commands.add_parser('runner', help='do the work on this machine')
     one.set_defaults(do=runner)

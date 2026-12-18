@@ -91,6 +91,12 @@ CREATE TABLE IF NOT EXISTS decisions (
   by_id TEXT NOT NULL, by_name TEXT NOT NULL, sent TEXT NOT NULL DEFAULT '', ask TEXT, at REAL NOT NULL,
   overturned REAL, instead TEXT NOT NULL DEFAULT '', told INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS decisions_by_project ON decisions (project, at);
+CREATE TABLE IF NOT EXISTS main_checks (
+  project TEXT NOT NULL, repo TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL,
+  PRIMARY KEY (project, repo, name));
+CREATE TABLE IF NOT EXISTS main_looks (
+  project TEXT NOT NULL, repo TEXT NOT NULL, machine TEXT NOT NULL, why TEXT NOT NULL, at REAL NOT NULL,
+  PRIMARY KEY (project, repo, machine));
 CREATE VIRTUAL TABLE IF NOT EXISTS search
   USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
 """

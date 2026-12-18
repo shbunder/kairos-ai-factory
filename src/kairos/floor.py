@@ -1179,6 +1179,15 @@ def _may_wake(store: Store, project: str) -> bool:
     return len(before) < TOLD_AN_HOUR and (not before or now() - before[-1]['at'] >= QUIET)
 
 
+def tell_lead(store: Store, project: str, entries: list[spoken.Entry]) -> bool:
+    """News that Kairos itself has for the orchestrator, also where it does not coordinate. Not while it is at
+    work, not too often and not on a full plan: then this says no, and the next round tries again."""
+    if not _may_wake(store, project):
+        return False
+    _to_orchestrator(store, KAIROS, project, 'Kairos', spoken.build(entries), entries)
+    return True
+
+
 def _news_entries(store: Store, news: list[Row]) -> list[spoken.Entry]:
     """An answer and the owner's words are never left out. Of the rest the last ones of each side are told, so
     nobody's many lines push out another's, and what is left out is counted."""

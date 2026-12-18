@@ -106,6 +106,23 @@ When they do not agree, the ticket stays open where it stands:
 
 Without such a request a runner looks at the repository's server every three minutes. So a commit pushed from another computer in the last minutes may not be seen yet when a ticket closes.
 
+## A check that fails on the main branch
+
+With *Watch the checks on the main branch* on, in the project's settings, a failure there does not go unheard. It is off until a project switches it on. Today it reads the checks of GitHub (Actions).
+
+1. A runner looks every five minutes with a read key, every ten without one, at the last finished runs on the main branch: after a landing, at night, or started by hand. Runs of pull requests do not count. The hub never calls out.
+2. It tells the hub what came of each job, and of one that failed the step and the tests that its log names.
+3. The hub keeps the rules:
+   - **One finding for one check** (a workflow), not for each run. It has the jobs, the tests and a link to the run. An open finding or bug that names the run or the test already is used instead of a new one.
+   - **The pass is written on it**, when every job that failed has passed in a later run. A run that skipped such a job shows nothing.
+   - What fails besides, and a failure after a pass, are written on the same finding as long as it is open. After one that is done, the next failure makes a new finding. After one that was given up, that happens only once the check has passed in between.
+   - At the very first look only what fails at that time counts.
+4. The orchestrator hears each of these, also in a project where it does not coordinate, within the same limits as other news.
+
+Names of checks, jobs and tests are text from a stranger. In a ticket they stand as code or in quotes, and the orchestrator gets them as quoted words. Which test failed is known only when the machine can read the log, or when the check wrote it beside the code, and when the log names it the way pytest, unittest, Go, Cargo, Jest, Vitest or Node do. Otherwise the finding has the job and the step.
+
+**What cannot be read is no failing check.** No key, no runs, no connection: the board says so in one line, as long as no machine can read them. How a machine gets a read key: [install](install.md#a-key-to-read-the-checks-at-github).
+
 ## The orchestrator as coordinator
 
 With *The orchestrator coordinates* on, the hub tells the orchestrator what happened on the board since it was last told: a ticket moved, a session stopped and what it said last, a finding came in, the owner answered. The orchestrator then does the next step with its tools: it starts what is free, makes gates, starts a gate whose tickets are all there.
@@ -155,7 +172,7 @@ What is different there:
 
 Four, each small and replaceable:
 
-1. **Runner to hub**, HTTPS, always started by the runner: `/api/runner/hello`, `report`, `take`, `jobs/{id}`, `sessions/{id}`. No machine needs an open port.
+1. **Runner to hub**, HTTPS, always started by the runner: `/api/runner/hello`, `report`, `take`, `jobs/{id}`, `sessions/{id}`, `checks`. No machine needs an open port.
 2. **Any coding agent to hub**, [MCP](https://modelcontextprotocol.io) at `/mcp`. Whatever speaks MCP can work with tickets and documents, also without a runner.
 3. **Runner to coding agent**, the class `CodingAgent` in `src/kairos/runner/agents`. Claude Code is the first: see [another agent](another-agent.md).
 4. **Project to hub**: only the addresses of its repositories. A project's own rules, roles (`roles/builder` and so on) and screens are documents and data in the hub.
@@ -187,7 +204,7 @@ A field of a ticket, a document or a message that is not of the type it must hav
 | Key | For | May |
 |---|---|---|
 | Owner | You, in the browser | Everything |
-| Machine | A runner | Take its own jobs and report on them; read no tickets |
+| Machine | A runner | Take its own jobs and report on them; read no tickets. In a project that watches its checks, what it tells of them makes findings |
 | Agent | Claude Code, opened by you | Tickets, documents, role texts, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator: every ticket of the project, and sessions |
 
