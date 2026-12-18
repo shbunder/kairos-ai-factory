@@ -125,6 +125,27 @@ def cloud_copy() -> None:
             return
 
 
+def plugin() -> None:
+    given = sys.stdin.read()
+    with Path(os.environ['FAKE_LOG']).open('a') as file:
+        file.write(json.dumps({'args': sys.argv[1:], 'given': given}) + '\n')
+    if sys.argv[2] == os.environ.get('FAKE_PLUGIN_FAILS'):
+        cut = int(os.environ.get('FAKE_PLUGIN_CUTS') or 0)
+        sys.exit(f'no such thing: {given[cut:]}')
+
+
+def cloud() -> None:
+    with Path(os.environ['FAKE_LOG']).open('a') as file:
+        file.write(json.dumps({'args': sys.argv[1:], 'env': sorted(os.environ)}) + '\n')
+    if '-p' in sys.argv:
+        if cloud_is('deaf'):
+            sys.exit('Error: no connection')
+        cloud_turn(sys.stdin.read())
+        print(json.dumps({'ok': True}))
+    else:
+        cloud_start(option('--cloud'))
+
+
 def main() -> None:
     if '--version' in sys.argv:
         print('9.9.9 (Claude Code)')
@@ -134,18 +155,12 @@ def main() -> None:
         print('Current week (all models): 78% used · resets Dec 18, 2am (UTC)')
     elif sys.argv[1:2] == ['agents']:
         print(os.environ.get('FAKE_AGENTS', '[]'))
+    elif sys.argv[1:2] == ['plugin']:
+        plugin()
     elif '--teleport' in sys.argv:
         cloud_copy()
     elif '--cloud' in sys.argv:
-        with Path(os.environ['FAKE_LOG']).open('a') as file:
-            file.write(json.dumps({'args': sys.argv[1:], 'env': sorted(os.environ)}) + '\n')
-        if '-p' in sys.argv:
-            if cloud_is('deaf'):
-                sys.exit('Error: no connection')
-            cloud_turn(sys.stdin.read())
-            print(json.dumps({'ok': True}))
-        else:
-            cloud_start(option('--cloud'))
+        cloud()
     else:
         log = Path(os.environ['FAKE_LOG'])
         seen = {'args': sys.argv[1:], 'folder': str(Path.cwd()), 'env': sorted(os.environ)}

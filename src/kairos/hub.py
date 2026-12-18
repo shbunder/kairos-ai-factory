@@ -19,7 +19,20 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kairos import asks, bring, crew, decisions, docs, floor, page, projects, screens, sorting, tickets
+from kairos import (
+    __version__,
+    asks,
+    bring,
+    crew,
+    decisions,
+    docs,
+    floor,
+    page,
+    projects,
+    screens,
+    sorting,
+    tickets,
+)
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.front import Front
@@ -290,6 +303,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 for a in asks.waiting(store, who)
             ],
             'machines': floor.machines_for(store, who),
+            'version': __version__,
             'sessions': floor.sessions(store, who),
             'at': now(),
         }
@@ -484,6 +498,15 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
             raise missing('A project with that repository')
         who.may_use(found['id'])
         return {k: found[k] for k in ('id', 'name', 'about')}
+
+    @hub.get('/api/agent/key')
+    def fits(request: Request) -> Row:
+        """May this key stay on a machine, for the sessions opened there by hand? With the owner's, every
+        session would answer for the owner; one of a session ends with it."""
+        who = door.program(request)
+        if who.kind != 'agent' or who.session:
+            raise Refused('It must be a key for Claude Code, made under Settings, Connect Claude Code.', 403)
+        return {'project': who.project}
 
     @hub.post('/api/agent/bring/{word}')
     def take(word: str, told: Json) -> Row:

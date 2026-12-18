@@ -14,6 +14,7 @@ An agent is one class with the methods of `CodingAgent` in [`src/kairos/runner/a
 | `far`, `away` | Does it work outside this machine? And for one session: may that work still go on, also when its program here has ended? Kairos keeps such a session and its ticket until its program says that the work is over |
 | `farewell` | A line for its input while its work goes on elsewhere: that is to stop, and the program ends once it sees that it did |
 | `state` | The machine's sign-in and how full the plan is |
+| `connect` | Gives the sessions a person opens here the factory's tools, with a key they made. The key goes where the agent keeps its secrets, never on a command line |
 | `others` | Sessions somebody opened by hand; `None` when it cannot tell now |
 
 `claude_cloud.py` is a second one: Claude Code in Claude's cloud.

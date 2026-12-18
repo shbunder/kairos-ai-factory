@@ -12,9 +12,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from kairos import asks, crew, decisions, projects, spoken, tickets
+from kairos import __version__, asks, crew, decisions, projects, spoken, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
+from kairos.version import older
 from kairos.who import GUEST, KAIROS, MEMBER, OWNER, Who, make_key, revoke
 
 ON = 60.0  # a machine seen this many seconds ago is on
@@ -56,6 +57,7 @@ def machines(store: Store) -> list[Row]:
             'on': now() - row['seen'] < ON,
             'name': row['report'].get('name') or row['id'],
             'kind': row['report'].get('kind') or 'server',
+            'old': older(row['report'].get('runner', ''), __version__),
         }
         for row in rows
     ]
