@@ -72,9 +72,15 @@ def repo_key(url: str) -> str:
 
 def check_states(states: Any) -> None:
     if not isinstance(states, list) or not all(
-        isinstance(s, dict) and s.get('id') and s.get('title') and s.get('column') in COLUMNS for s in states
+        isinstance(s, dict)
+        and all(isinstance(s.get(name), str) and s[name].strip() for name in ('id', 'title'))
+        and s.get('column') in COLUMNS
+        for s in states
     ):
-        raise Refused('Each state needs an id, a title and a column: backlog, active or closed.')
+        raise Refused(
+            'Each state needs an id, a title and a column: backlog, active or closed. The id and the title'
+            ' are text.'
+        )
     if len({s['id'] for s in states}) != len(states):
         raise Refused('Two states have the same id.')
     if {s['column'] for s in states} != set(COLUMNS):
@@ -107,10 +113,13 @@ def _check_kinds(given: Row) -> None:
 
 
 def _check_agents(agents: list[Row]) -> None:
-    if not all(isinstance(one, dict) for one in agents):
-        raise Refused('The setting agents is a list, each with an id and a name.')
-    ids = [one.get('id') for one in agents]
-    if len(set(map(str, ids))) != len(ids) or 'orchestrator' not in ids:
+    if not all(
+        isinstance(one, dict) and all(isinstance(one.get(k, ''), str) for k in ('id', 'name'))
+        for one in agents
+    ):
+        raise Refused('The setting agents is a list, each with an id and a name, which are text.')
+    ids = [one.get('id', '') for one in agents]
+    if len(set(ids)) != len(ids) or 'orchestrator' not in ids:
         raise Refused('Each agent has an id of its own, and one of them is the orchestrator.')
     for one in agents:
         if set(one) - {'id', 'name', 'machine', 'at_once', 'model', 'shown'}:
@@ -123,9 +132,9 @@ def _check_agents(agents: list[Row]) -> None:
             raise Refused('The model of an agent is one word, or nothing for what the machine uses.')
         if type(one.get('shown', False)) is not bool:
             raise Refused('Whether the sessions of an agent are shown is yes or no.')
-        if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', str(one.get('id', ''))):
+        if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', one.get('id', '')):
             raise Refused('The id of an agent is small letters, digits and dashes, and starts with a letter.')
-        if not str(one.get('name', '')).strip() or not isinstance(one.get('machine', ''), str):
+        if not one.get('name', '').strip() or not isinstance(one.get('machine', ''), str):
             raise Refused('An agent needs a name, and its machine is a name too.')
         if type(one.get('at_once', 0)) is not int or one.get('at_once', 0) < 0:
             raise Refused('How many an agent does at_once is a whole number; 0 is any.')

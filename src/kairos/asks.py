@@ -5,10 +5,9 @@ that came to the owner because it is theirs to make, and what Kairos itself tell
 that was reached.
 """
 
-from kairos import projects
+from kairos import projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
-from kairos.tickets import note
 from kairos.who import KAIROS, MEMBER, Who
 
 
@@ -22,19 +21,24 @@ def add(
     ticket: str | None = None,
     kind: str = 'question',
     session: str | None = None,
+    says: str = 'ask',
 ) -> Row:
+    """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with."""
     who.may_change(project)
     projects.get(store, project)
+    if ticket:
+        tickets.get(store, project, ticket)
     if not question.strip():
         raise Refused('Ask something.')
     id = new_id()
     with store.change():
         store.add(
             'asks', id=id, project=project, ticket=ticket, session=who.session or session, kind=kind,
-            question=question, advice=advice, options=options or [], by=who.name, at=now(),
+            question=question, advice=advice, options=options or [], by=who.name,
+            speaker=who.kind, says=says, at=now(),
         )  # fmt: skip
         if kind == 'question':
-            note(store, project, ticket, 'ask', f'Asks you: {question}', who)
+            tickets.note(store, project, ticket, 'ask', f'Asks you: {question}', who, ask=id)
     store.tell(project, 'asks')
     return get(store, id)
 
@@ -51,8 +55,14 @@ def waiting(store: Store, who: Who, project: str = '') -> list[Row]:
     return [r for r in rows if (not project or r['project'] == project) and who.sees(r['project'])]
 
 
+def is_kairos(one: Row) -> bool:
+    """Whether Kairos itself asked or did this. By its name only where the kind of key was not kept yet: a key
+    can have that name too."""
+    return (one['speaker'] or one['by']) == (KAIROS.kind if one['speaker'] else KAIROS.name)
+
+
 def owners_alone(store: Store, ask: Row) -> bool:
-    if ask['kind'] != 'question' or ask['by'] == KAIROS.name:
+    if ask['kind'] != 'question' or is_kairos(ask):
         return True
     return store.one('SELECT 1 FROM decisions WHERE ask = ?', ask['id']) is not None
 
@@ -82,7 +92,8 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         ):  # fmt: skip
             raise Refused('That question is already answered.', 409)
         if ask['kind'] == 'question':
-            note(store, ask['project'], ask['ticket'], 'decision', _told(who, ask, text), who)
+            told = _told(who, ask, text)
+            tickets.note(store, ask['project'], ask['ticket'], 'decision', told, who, text, id)
         else:
             # It goes on when its machine has a place: see `let_on` in floor.py.
             store.run(
