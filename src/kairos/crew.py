@@ -26,7 +26,8 @@ def agent(settings: Row, id: str) -> Row:
     """One that is not in the project's list, such as a role from before there were agents, still has a
     name."""
     listed = next((one for one in settings['agents'] if one['id'] == id), {'name': id.capitalize()})
-    return {'kind': 'agent', 'id': id, 'machine': '', 'at_once': 0, 'leads': id == LEAD, **listed}
+    quiet = {'machine': '', 'at_once': 0, 'model': '', 'shown': id == LEAD}  # the others work unseen
+    return {'kind': 'agent', 'id': id, **quiet, 'leads': id == LEAD, **listed}
 
 
 def agents(settings: Row) -> list[Row]:
