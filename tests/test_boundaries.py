@@ -349,3 +349,8 @@ def test_made_up_sign_ins_do_not_keep_the_hub_fetching(access: tuple[TestClient,
         headers = {'Cf-Access-Jwt-Assertion': sign(kid=f'made-up-{number}')}
         assert web.get('/api/overview', headers=headers).status_code == 401
     assert len(fetched) == 1
+
+
+def test_a_browser_asks_each_time_whether_the_page_changed(hub: Hub) -> None:
+    for path in ('/', '/web/js/app.js', '/web/app.css'):
+        assert hub.web.get(path).headers['cache-control'] == 'no-cache', path
