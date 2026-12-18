@@ -61,9 +61,20 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         ):
             raise Refused('That question is already answered.', 409)
         if ask['kind'] == 'question':
-            note(store, ask['project'], ask['ticket'], 'decision', f'{ask["question"]} — {text}', who.name)
+            note(store, ask['project'], ask['ticket'], 'decision', _told(ask, text), who.name)
         else:
-            store.run("UPDATE sessions SET state = 'working', waiting = '' WHERE id = ?", ask['session'])
+            # It goes on when its machine has a place: see `let_on` in floor.py.
+            store.run(
+                "UPDATE sessions SET state = 'held', waiting = '', updated = ?"
+                " WHERE id = ? AND state = 'waiting'",
+                now(), ask['session'],
+            )  # fmt: skip
             store.tell(ask['project'], 'sessions')
     store.tell(ask['project'], 'asks')
     return get(store, id)
+
+
+def _told(ask: Row, text: str) -> str:
+    """The answer first and whole. Only the question is cut, on the line that says whose it is."""
+    asked = ' '.join(f'{ask["by"]} had asked: {ask["question"]}'.split())
+    return f'The owner answered: {text}\n  {asked[:400]}'

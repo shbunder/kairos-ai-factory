@@ -150,7 +150,7 @@ export function remembered(name, start) {
 
 export const Problem = ({ error }) => error && html`<div class="page"><div class="empty"><h2>This cannot be shown</h2><p>${error.message}</p></div></div>`;
 export const Status = ({ state }) => html`<span class="dot ${state}" title=${state}></span>`;
-export const STATE_WORDS = { queued: 'Waiting for the machine', starting: 'Starting', working: 'Working', waiting: 'Waits for you', idle: 'Quiet', ended: 'Finished', failed: 'Failed' };
+export const STATE_WORDS = { queued: 'Waiting for the machine', starting: 'Starting', working: 'Working', waiting: 'Waits for you', held: 'Goes on when there is a place', idle: 'Quiet', ended: 'Finished', failed: 'Failed' };
 export const Switch = ({ on, set, label }) => html`<button class="switch" type="button" role="switch" aria-checked=${String(!!on)} aria-label=${label} onClick=${() => set(!on)}></button>`;
 
 export function Say({ onSay, hint, busy }) {
