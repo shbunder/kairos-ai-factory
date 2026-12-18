@@ -254,6 +254,47 @@ def test_a_ticket_keeps_the_sessions_that_were_opened_by_hand(store: Store, proj
     assert tickets.full(store, OWNER, project, other['key'])['sessions'] == []
 
 
+@pytest.mark.parametrize('told_first', [True, False])
+def test_a_session_opened_by_hand_that_goes_on_frees_the_ticket_it_had(
+    store: Store, project: str, told_first: bool
+) -> None:
+    ready(store, 'T-1', 'T-2')
+    if told_first:
+        floor.report(store, 'box', by_hand('mine'))
+    tickets.claim(store, AGENT, project, 'T-1', 'mine')
+    tickets.move(store, AGENT, project, 'T-1', 'built')
+    tickets.claim(store, AGENT, project, 'T-2', 'mine')
+    assert has(store) == ('Reviewer', 'next')
+    assert has(store, 'T-2') == ('The owner', 'at work')
+    floor.report(store, 'box', by_hand('mine'))
+    (row,) = [s for s in floor.sessions(store, OWNER, project) if s['id'] == 'mine']
+    assert row['ticket'] == 'T-2'
+    reviewer = floor.start(store, OWNER, project, 'T-1')
+    floor.report(store, 'box', {**BOX, 'sessions': []})
+    assert tickets.get(store, project, 'T-1')['session'] == reviewer['id']
+    assert tickets.get(store, project, 'T-2')['session'] is None
+
+
+def test_a_session_kairos_started_holds_its_ticket_until_it_stops(store: Store, project: str) -> None:
+    ready(store, 'T-1', 'T-2')
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    tickets.claim(store, AGENT, project, 'T-2', id)
+    assert tickets.get(store, project, 'T-1')['session'] == id
+
+
+def test_a_key_for_one_project_does_not_free_a_ticket_of_another(store: Store, project: str) -> None:
+    ready(store)
+    projects.create(store, OWNER, 'other', 'Other', '', 'https://github.com/someone/other.git')
+    tickets.add(store, OWNER, 'other', 'Theirs', key='O-1')
+    tickets.claim(store, AGENT, 'other', 'O-1', 'mine')  # no machine told about it yet
+    with pytest.raises(Refused, match='another project'):
+        tickets.claim(store, Who('agent', 'a', project), project, 'T-1', 'mine')
+    assert tickets.get(store, 'other', 'O-1')['session'] == 'mine'
+    assert tickets.get(store, project, 'T-1')['session'] is None
+    tickets.claim(store, Who('agent', 'a'), project, 'T-1', 'mine')  # a key that reaches both
+    assert tickets.get(store, 'other', 'O-1')['session'] is None
+
+
 def test_a_key_for_one_project_does_not_read_where_a_session_went_next(store: Store, project: str) -> None:
     ready(store)
     projects.create(store, OWNER, 'other', 'Other', '', 'https://github.com/someone/other.git')
