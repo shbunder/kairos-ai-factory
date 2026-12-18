@@ -67,7 +67,20 @@ export const Markdown = ({ text }) => html`<div class="md" dangerouslySetInnerHT
 const listeners = new Set();
 export const toast = { show: null, say(text, kind = '') { this.show?.({ text, kind, at: Date.now() }); } };
 
-export async function call(method, path, body) {
+// A double click sends once: whoever sends the same again while it is under way, or right after, gets the first
+// one's answer. Only the last thing sent counts, so a change and its way back both arrive.
+const DOUBLE_CLICK = 500;
+let last = null;
+export function call(method, path, body) {
+  if (method === 'GET' || body instanceof FormData) return request(method, path, body);
+  const what = JSON.stringify([method, path, body]);
+  if (last?.what === what && (last.open || Date.now() - last.at < DOUBLE_CLICK)) return last.answer;
+  const mine = { what, at: Date.now(), open: true, answer: request(method, path, body) };
+  last = mine;
+  mine.answer.then(() => { mine.open = false; }, () => { if (last === mine) last = null; }); // what failed may go again at once
+  return mine.answer;
+}
+async function request(method, path, body) {
   const form = body instanceof FormData;
   let answer;
   try {
