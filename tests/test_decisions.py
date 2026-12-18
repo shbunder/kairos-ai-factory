@@ -8,7 +8,7 @@ from conftest import AGENT, Hub, until
 from fastapi.testclient import TestClient
 from test_boundaries import call
 
-from kairos import asks, decisions, floor, projects, sorting, tickets
+from kairos import asks, decisions, floor, projects, sorting, spoken, tickets
 from kairos.errors import Refused
 from kairos.hub import make_hub
 from kairos.settings import Settings
@@ -276,13 +276,11 @@ def test_the_orchestrator_gets_the_answer_whole_and_no_other_words_as_the_owners
     answer = 'No. ' + 'Not before the test. ' * 100 + 'Never on a Friday.'
     asks.answer(store, OWNER, ask, answer)
     floor.wake(store)
-    lines = digest(store).splitlines()
-    assert [one for one in lines if one.startswith('- T-1: The owner answered: ')] == [
-        f'- T-1: The owner answered: {answer}'
-    ]
-    (asked,) = [one for one in lines if 'a laptop had asked: ' in one]
-    assert 'Put it live.' in asked and len(asked) < 500
-    assert not any('Put it live' in one and one.endswith('(owner)') for one in lines)
+    above, owners = digest(store).split(spoken.OWNERS)
+    assert owners.endswith(f':\n{answer}') and 'Put it live' not in owners
+    news, asked = [one for one in above.splitlines() if 'asked the owner a question' in one]
+    assert news == asked  # as news, and again with its answer
+    assert asked.startswith('Session "a laptop" | ') and 'Put it live.' in asked and len(asked) < 520
 
 
 def test_much_other_news_does_not_push_an_answer_out(store: Store, project: str) -> None:
@@ -291,7 +289,7 @@ def test_much_other_news_does_not_push_an_answer_out(store: Store, project: str)
     for n in range(60):
         tickets.comment(store, AGENT, project, 'T-1', f'Word {n}.')
     floor.wake(store)
-    assert 'The owner answered: No' in digest(store)
+    assert digest(store).endswith(':\nNo')
     assert 'Word 59.' in digest(store) and 'Word 9.' not in digest(store)
 
 

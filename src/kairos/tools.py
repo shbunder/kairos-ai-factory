@@ -10,6 +10,7 @@ from fastmcp.server.middleware import Middleware, MiddlewareContext
 from kairos import asks, bring, decisions, docs, floor, projects, screens, sorting, tickets
 from kairos.door import Door
 from kairos.errors import Refused
+from kairos.given import only
 from kairos.store import Row, Store
 from kairos.who import Who
 
@@ -57,7 +58,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     change = {'readOnlyHint': False, 'destructiveHint': False, 'openWorldHint': False}
 
     def who() -> Who:
-        me = door.who(get_http_request())
+        me = door.program(get_http_request())
         if me.kind == 'machine':
             raise Refused("A machine's key only takes work and reports it.", 403)
         return me
@@ -158,7 +159,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         worked on once all of them came as far as the gate stands, and when it is done they are done with
         it. `gate` puts a new ticket under a gate that is there, such as a finding from its test. `repo`: for
         a project with several repositories, the name of the one this ticket is for; `project` lists them.
-        `assignee`: who it is for: an agent's id, or `@owner`. Left out, where it stands says who is next."""
+        `assignee`: who it is for: an agent's id, or a person's, such as `@owner`. Left out, where
+        it stands says who is next."""
         me, id = who(), here(project)
         fields = {
             'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone, 'area': area,
@@ -181,9 +183,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             for one in new:
                 if not one.get('title'):
                     raise Refused('Each ticket needs a title.')
-                if unknown := set(one) - {'key', 'state', *tickets.EDITABLE}:
+                if unknown := set(one) - set(tickets.NEW):
                     raise Refused(f'A ticket has no {", ".join(sorted(unknown))}.')
-                tickets.add(store, me, id, **one)
+                tickets.add(store, me, id, **only(one, tickets.NEW))
         return {'added': len(new)}
 
     @mcp.tool(annotations=change)
@@ -205,7 +207,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     ) -> Row:
         """Changes what a ticket says. Only what you give changes. `covers`: all tickets under a gate.
         `repo`: which of the project's repositories it is for, by name; '' is the first. `assignee`: who it
-        is for: an agent's id, `@owner`, or '' for whoever is next where it stands."""
+        is for: an agent's id, a person's such as `@owner`, or '' for whoever is next where it stands."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
             'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch, 'covers': covers,
@@ -336,10 +338,14 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=look)
     def answer(id: str) -> Row:
-        """What the owner answered to a question; empty while it waits."""
+        """The answer to a question; empty while it waits. `answered_by`: who gave it. `by_owner`: whether
+        that was the owner. If not, a member of the project answered, whose word is not the owner's."""
         me, ask = who(), asks.get(store, id)
         me.may_use(ask['project'])
-        return {k: ask[k] for k in ('question', 'answer')}
+        return {
+            **{k: ask[k] for k in ('question', 'answer', 'answered_by')},
+            'by_owner': asks.by_owner(ask),
+        }
 
     @mcp.tool(annotations=look)
     def questions(project: str = '') -> list[Row]:

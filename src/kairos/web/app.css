@@ -2,11 +2,11 @@
    bronze for what wants you, verdigris for what is alive, terracotta for trouble.
    Surfaces follow Material's container roles: higher up is lighter, no shadows except on what floats. */
 
-@font-face { font-family: Plex; src: url(/web/fonts/ibm-plex-sans-latin-wght-normal.woff2); font-weight: 100 700; font-display: swap; }
-@font-face { font-family: Plex; src: url(/web/fonts/ibm-plex-sans-latin-ext-wght-normal.woff2); font-weight: 100 700; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
-@font-face { font-family: Plex; src: url(/web/fonts/ibm-plex-sans-greek-wght-normal.woff2); font-weight: 100 700; font-display: swap; unicode-range: U+0370-03FF; }
-@font-face { font-family: Plex Mono; src: url(/web/fonts/ibm-plex-mono-latin-400-normal.woff2); font-weight: 400; font-display: swap; }
-@font-face { font-family: Plex Mono; src: url(/web/fonts/ibm-plex-mono-latin-500-normal.woff2); font-weight: 500; font-display: swap; }
+@font-face { font-family: Plex; src: url(fonts/ibm-plex-sans-latin-wght-normal.woff2); font-weight: 100 700; font-display: swap; }
+@font-face { font-family: Plex; src: url(fonts/ibm-plex-sans-latin-ext-wght-normal.woff2); font-weight: 100 700; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
+@font-face { font-family: Plex; src: url(fonts/ibm-plex-sans-greek-wght-normal.woff2); font-weight: 100 700; font-display: swap; unicode-range: U+0370-03FF; }
+@font-face { font-family: Plex Mono; src: url(fonts/ibm-plex-mono-latin-400-normal.woff2); font-weight: 400; font-display: swap; }
+@font-face { font-family: Plex Mono; src: url(fonts/ibm-plex-mono-latin-500-normal.woff2); font-weight: 500; font-display: swap; }
 
 :root {
   color-scheme: dark;
@@ -180,6 +180,7 @@ label.lab > span { color: var(--dim); font-size: 12px; }
 .ask form { display: flex; gap: 8px; flex: 1 1 240px; }
 .askbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 7px 16px; width: 100%; background: var(--bronze-deep); color: var(--bronze); font-weight: 500; }
 .askbar:hover { filter: brightness(1.12); }
+.newer { flex: none; display: flex; align-items: center; gap: 10px; padding: 6px 16px; background: var(--container); border-bottom: 1px solid var(--line); }
 
 /* Board */
 .board { flex: 1; display: grid; grid-template-columns: minmax(270px, 1fr) minmax(290px, 1.25fr) minmax(250px, .85fr); overflow: auto hidden; }
@@ -214,7 +215,7 @@ label.lab > span { color: var(--dim); font-size: 12px; }
 .holds { position: relative; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
 .drawer .inside { padding: 18px 22px 48px; display: grid; gap: 20px; align-content: start; grid-template-columns: minmax(0, 1fr); }
 .drawer h1 { font-size: 19px; line-height: 26px; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(138px, 1fr)); gap: 12px; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(138px, 1fr)); gap: 12px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .part > h2 { font-size: 12px; font-weight: 600; color: var(--dim); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
 .veil { position: fixed; inset: 0; z-index: 40; background: oklch(8% .005 215 / .6); display: grid; justify-items: center; align-items: start; padding: 12vh 16px 16px; }
 .dialog { width: min(620px, 100%); max-height: 76vh; overflow: auto; background: var(--container); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--float); }

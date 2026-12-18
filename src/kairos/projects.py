@@ -5,9 +5,15 @@ from typing import Any
 
 from kairos import sorting
 from kairos.errors import Refused, missing
+from kairos.given import Shape
 from kairos.store import Row, Store, now
 from kairos.who import Who
 
+# What may be said about a project that is there.
+NEW: Shape = {'id': str, 'name': str, 'about': str, 'repo': str, 'settings': dict}
+CHANGE: Shape = {
+    'name': str, 'about': str, 'repo': str, 'repos': [dict], 'archived': bool, 'settings': dict,
+}  # fmt: skip
 COLUMNS = ('backlog', 'active', 'closed')
 
 DEFAULTS: Row = {
@@ -67,9 +73,15 @@ def repo_key(url: str) -> str:
 
 def check_states(states: Any) -> None:
     if not isinstance(states, list) or not all(
-        isinstance(s, dict) and s.get('id') and s.get('title') and s.get('column') in COLUMNS for s in states
+        isinstance(s, dict)
+        and all(isinstance(s.get(name), str) and s[name].strip() for name in ('id', 'title'))
+        and s.get('column') in COLUMNS
+        for s in states
     ):
-        raise Refused('Each state needs an id, a title and a column: backlog, active or closed.')
+        raise Refused(
+            'Each state needs an id, a title and a column: backlog, active or closed. The id and the title'
+            ' are text.'
+        )
     if len({s['id'] for s in states}) != len(states):
         raise Refused('Two states have the same id.')
     if {s['column'] for s in states} != set(COLUMNS):
@@ -113,10 +125,13 @@ def _check_how_it_works(one: Row) -> None:
 
 
 def _check_agents(agents: list[Row]) -> None:
-    if not all(isinstance(one, dict) for one in agents):
-        raise Refused('The setting agents is a list, each with an id and a name.')
-    ids = [one.get('id') for one in agents]
-    if len(set(map(str, ids))) != len(ids) or 'orchestrator' not in ids:
+    if not all(
+        isinstance(one, dict) and all(isinstance(one.get(k, ''), str) for k in ('id', 'name'))
+        for one in agents
+    ):
+        raise Refused('The setting agents is a list, each with an id and a name, which are text.')
+    ids = [one.get('id', '') for one in agents]
+    if len(set(ids)) != len(ids) or 'orchestrator' not in ids:
         raise Refused('Each agent has an id of its own, and one of them is the orchestrator.')
     for one in agents:
         if set(one) - {'id', 'name', 'machine', 'at_once', 'model', 'shown', 'runs'}:
@@ -124,9 +139,9 @@ def _check_agents(agents: list[Row]) -> None:
                 'An agent has an id, a name, a machine, how many it does at_once, a model, shown and runs.'
             )
         _check_how_it_works(one)
-        if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', str(one.get('id', ''))):
+        if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', one.get('id', '')):
             raise Refused('The id of an agent is small letters, digits and dashes, and starts with a letter.')
-        if not str(one.get('name', '')).strip() or not isinstance(one.get('machine', ''), str):
+        if not one.get('name', '').strip() or not isinstance(one.get('machine', ''), str):
             raise Refused('An agent needs a name, and its machine is a name too.')
         if type(one.get('at_once', 0)) is not int or one.get('at_once', 0) < 0:
             raise Refused('How many an agent does at_once is a whole number; 0 is any.')
@@ -177,6 +192,8 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
 def create(
     store: Store, who: Who, id: str, name: str, about: str = '', repo: str = '', settings: Row | None = None
 ) -> Row:
+    if who.invited:
+        who.only_owner('add a project')
     if who.kind == 'machine' or who.project is not None:
         raise Refused('This key cannot add projects.', 403)
     if not re.fullmatch(r'[a-z][a-z0-9-]{1,39}', id):
@@ -199,6 +216,8 @@ def create(
 
 def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
     who.may_use(id)
+    if who.invited:  # limits, commands, where work runs: all of it is the owner's
+        who.only_owner("change a project's settings")
     if who.session is not None:
         raise Refused('A session does not change the rules it works under. The owner does.', 403)
     project = get(store, id)
@@ -306,7 +325,7 @@ def overview(store: Store, who: Who) -> list[Row]:
     """Every project this key may see, with how many tickets stand where and how many questions wait."""
     out = []
     for row in store.all('SELECT * FROM projects WHERE archived = 0 ORDER BY name'):
-        if who.project not in (None, row['id']):
+        if not who.sees(row['id']):
             continue
         project = get(store, row['id'])
         column = {s['id']: s['column'] for s in project['settings']['states']}

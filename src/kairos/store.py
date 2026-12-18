@@ -77,6 +77,12 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE TABLE IF NOT EXISTS keys (
   id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, name TEXT NOT NULL, project TEXT,
   session TEXT, created REAL NOT NULL, used REAL, revoked INTEGER NOT NULL DEFAULT 0, expires REAL);
+CREATE TABLE IF NOT EXISTS people (
+  id TEXT PRIMARY KEY, address TEXT NOT NULL UNIQUE, name TEXT NOT NULL, invited REAL NOT NULL, seen REAL,
+  ended REAL);
+CREATE TABLE IF NOT EXISTS members (
+  project TEXT NOT NULL, person TEXT NOT NULL, role TEXT NOT NULL, added REAL NOT NULL,
+  PRIMARY KEY (project, person));
 CREATE TABLE IF NOT EXISTS marks (
   project TEXT NOT NULL, name TEXT NOT NULL, value REAL NOT NULL, PRIMARY KEY (project, name));
 CREATE TABLE IF NOT EXISTS decisions (
@@ -104,9 +110,30 @@ GROWN = (
     # Its work goes on, or may go on, outside its machine. Only its runner says when that is over.
     ('sessions', 'away', 'INTEGER NOT NULL DEFAULT 0'),
     ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),
+    # The kind of key behind it: a name alone does not say who speaks.
+    ('asks', 'speaker', "TEXT NOT NULL DEFAULT ''"),
+    ('activity', 'speaker', "TEXT NOT NULL DEFAULT ''"),
+    # What whoever did it typed, apart from the text around it; and the question that was answered.
+    ('activity', 'words', "TEXT NOT NULL DEFAULT ''"),
+    ('activity', 'ask', 'TEXT'),
+    # The names `text` was put together from, by label. Somebody chose each of them: see spoken.py.
+    ('activity', 'names', "TEXT NOT NULL DEFAULT '{}'"),
+    # Which sentence of spoken.SAYS a question of Kairos itself is.
+    ('asks', 'says', "TEXT NOT NULL DEFAULT 'ask'"),
+    # Who said what in it: see spoken.py.
+    ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
+    # Who answered, and who said a line to a session. Empty on what is older than that.
+    ('asks', 'answered_by', "TEXT NOT NULL DEFAULT ''"),
+    ('session_log', 'by', "TEXT NOT NULL DEFAULT ''"),
+    # `member` or `guest` when somebody the owner invited did this; empty otherwise.
+    ('asks', 'invited', "TEXT NOT NULL DEFAULT ''"),
+    ('activity', 'invited', "TEXT NOT NULL DEFAULT ''"),
 )
 
-JSON_FIELDS = {'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier'}
+JSON_FIELDS = {
+    'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier', 'entries',
+    'names',
+}  # fmt: skip
 
 
 def now() -> float:

@@ -53,9 +53,11 @@ def save(
     quiet: bool = False,
 ) -> Row:
     """`version`: the one the change was made on; 0 for a new document."""
-    who.may_use(project)
+    who.may_change(project)
     if who.session is not None and path.startswith('roles/'):
         raise Refused('A session does not rewrite what sessions are told. The owner does.', 403)
+    if who.invited and path.startswith('roles/'):
+        who.only_owner('change what sessions are told')
     projects.get(store, project)
     if not _PATH.fullmatch(path) or '..' in path:
         raise Refused('A document path is like design/how-it-looks: letters, digits, dashes and slashes.')
@@ -79,7 +81,7 @@ def save(
         store.add('doc_versions', **row, at=now())
         store.index(project, 'doc', path, title, body)
         if not quiet:
-            note(store, project, None, 'doc', f'{"Changed" if before else "New"} document: {title}', who.name)
+            note(store, project, None, 'doc', f'{"Changed" if before else "New"} document: {title}', who)
     store.tell(project, 'docs')
     return get(store, who, project, path)
 
@@ -91,7 +93,7 @@ def remove(store: Store, who: Who, project: str, path: str) -> None:
     with store.change():
         store.run('DELETE FROM docs WHERE project = ? AND path = ?', project, path)
         store.run("DELETE FROM search WHERE project = ? AND kind = 'doc' AND ref = ?", project, path)
-        note(store, project, None, 'doc', f'Removed document: {path}', who.name)
+        note(store, project, None, 'doc', f'Removed document: {path}', who)
     store.tell(project, 'docs')
 
 
@@ -107,6 +109,4 @@ def search(store: Store, who: Who, words: str, project: str = '') -> list[Row]:
         ' WHERE search MATCH ? ORDER BY rank LIMIT 60',
         query,
     )
-    return [
-        r for r in rows if (not project or r['project'] == project) and who.project in (None, r['project'])
-    ][:30]
+    return [r for r in rows if (not project or r['project'] == project) and who.sees(r['project'])][:30]

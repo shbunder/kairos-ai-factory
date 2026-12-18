@@ -46,7 +46,7 @@ def record(
                 session=session or None,
             )['id']  # fmt: skip
         else:
-            tickets.note(store, project, ticket or None, 'decided', f'Decided: {what}', who.name)
+            tickets.note(store, project, ticket or None, 'decided', f'Decided: {what}', who)
         id = _add(
             store, project, _maker(settings, who, mine), what=what, why=why, options=options, kind=name,
             sent=sent, ask=ask, ticket=ticket or None, session=who.session or session or None,
@@ -128,7 +128,7 @@ def overturn(store: Store, who: Who, id: str, instead: str) -> Row:
             raise Refused('Say what must hold instead.')
         store.set('decisions', {'id': id}, overturned=now(), instead=instead.strip())
         text = f'Overturned: {one["what"]}\nInstead: {instead.strip()}'
-        tickets.note(store, one['project'], one['ticket'], 'overturned', text, who.name)
+        tickets.note(store, one['project'], one['ticket'], 'overturned', text, who)
     store.tell(one['project'], 'decisions')
     return get(store, id)
 

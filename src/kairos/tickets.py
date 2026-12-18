@@ -5,20 +5,44 @@ from typing import Any
 
 from kairos import crew, projects
 from kairos.errors import Refused, missing
+from kairos.given import Shape
 from kairos.store import Row, Store, now
-from kairos.who import Who
+from kairos.who import KAIROS, Who
 
 TYPES = ('story', 'bug', 'finding', 'task', 'gate')
-EDITABLE = (
-    'title', 'body', 'done_when', 'type', 'milestone', 'area', 'priority', 'blocked_by', 'branch', 'covers',
-    'repo', 'assignee',
-)  # fmt: skip
+EDITABLE: Shape = {
+    'title': str, 'body': str, 'done_when': str, 'type': str, 'milestone': str, 'area': str, 'priority': int,
+    'blocked_by': [str], 'branch': str, 'covers': [str], 'repo': str, 'assignee': str,
+}  # fmt: skip
+# What a request may say about a ticket. `add` and `edit` have switches beside these, for Kairos itself.
+NEW: Shape = {'key': str, 'state': str, **EDITABLE}
+CHANGE: Shape = {'version': int, **EDITABLE}
 _KEY = re.compile(r'[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)+')
 
 
-def note(store: Store, project: str, ticket: str | None, kind: str, text: str, by: str) -> None:
-    store.add('activity', project=project, ticket=ticket, kind=kind, text=text, by=by, at=now())
+def note(
+    store: Store,
+    project: str,
+    ticket: str | None,
+    kind: str,
+    text: str,
+    who: Who,
+    words: str = '',
+    ask: str | None = None,
+    **names: str,
+) -> None:
+    """`text`: as people read it. The orchestrator is told the parts instead: `words`, what `who` typed
+    themselves, and `names`, what somebody may have chosen, by its label in spoken.py. `ask`: the question
+    this is, or answers."""
+    store.add(
+        'activity', project=project, ticket=ticket, kind=kind, text=text, by=who.name, speaker=who.kind,
+        invited=who.roles.get(project, ''), words=words, ask=ask, names=names, at=now(),
+    )  # fmt: skip
     store.tell(project, 'activity')
+
+
+def is_key(key: str | None) -> bool:
+    return bool(key and _KEY.fullmatch(key))
 
 
 def get(store: Store, project: str, key: str) -> Row:
@@ -41,20 +65,12 @@ def full(store: Store, who: Who, project: str, key: str) -> Row:
         key,
         f'{project}/{key}',
     )
-    ticket['sessions'] = [crew.shown(store, _as_seen(who, project, row)) for row in rows]
+    ticket['sessions'] = [crew.shown(store, crew.as_seen(who, row)) for row in rows]
     live = next((row for row in rows if row['id'] == ticket['session']), None)
-    ticket['has'] = crew.has(projects.get(store, project)['settings'], ticket, live)
+    ticket['has'] = crew.has(store, projects.get(store, project)['settings'], ticket, live)
     ticket['waits_for'] = open_blockers(store, project, ticket)
     ticket['at_ceiling'] = at_ceiling(store, project).get(key, 0)
     return ticket
-
-
-def _as_seen(who: Who, project: str, session: Row) -> Row:
-    """A session opened by hand may have gone on to another project, which a key for this one cannot read."""
-    if session['project'] == project or who.project is None:
-        return session
-    gone = dict.fromkeys(('folder', 'branch', 'said', 'waiting', 'address', 'seen_as'), '')
-    return {**session, **gone, 'project': None, 'ticket': None, 'earlier': []}
 
 
 def board(store: Store, who: Who, project: str) -> list[Row]:
@@ -80,7 +96,7 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
             'waits_for': open_blockers(store, project, row),
             'gate': under.get(row['key'], ''),
             'at_ceiling': full.get(row['key'], 0),
-            'has': crew.has(settings, row, live.get(row['session'])),
+            'has': crew.has(store, settings, row, live.get(row['session'])),
         }
         for row in rows
     ]
@@ -158,7 +174,7 @@ def _clean(store: Store, project: str, fields: Row, key: str | None = None) -> R
     if fields.get('repo'):
         projects.place(store, project, fields['repo'])
     if fields.get('assignee'):
-        crew.check_assignee(projects.get(store, project)['settings'], fields['assignee'])
+        crew.check_assignee(store, projects.get(store, project), fields['assignee'])
     return fields
 
 
@@ -175,7 +191,7 @@ def check_for_a_person(store: Store, who: Who, project: str, ticket: Row, sessio
     if session and ticket['session'] == session:
         return
     if crew.is_person(ticket['assignee']) and not who.person:
-        name = crew.named(projects.get(store, project)['settings'], ticket['assignee'])
+        name = crew.holder(store, projects.get(store, project)['settings'], ticket['assignee'])['name']
         raise Refused(f'{ticket["key"]} is for {name}, who can give it to somebody else.', 409)
 
 
@@ -208,7 +224,7 @@ def add(
     **fields: Any,
 ) -> Row:
     """`history`: it comes from an earlier board, so it may already stand where only the owner moves one."""
-    who.may_use(project)
+    who.may_change(project)
     settings = projects.get(store, project)['settings']
     states = [s['id'] for s in settings['states']]
     state = state or states[0]
@@ -240,7 +256,8 @@ def add(
         )
         store.index(project, 'ticket', key, f'{key} {title}', _text(chosen))
         if not quiet:
-            note(store, project, key, 'new', f'New {chosen.get("type", "story")}: {title}', who.name)
+            type = chosen.get('type', 'story')
+            note(store, project, key, 'new', f'New {type}: {title}', who, title=title, type=type)
     store.tell(project, 'tickets')
     return get(store, project, key)
 
@@ -259,7 +276,7 @@ def edit(
     **fields: Any,
 ) -> Row:
     """`version`: the one the change was made on. Somebody else's change in between is never overwritten."""
-    who.may_use(project)
+    who.may_change(project)
     _own_ticket_only(store, who, project, key)
     with store.change():
         ticket = get(store, project, key)
@@ -292,14 +309,11 @@ def edit(
 def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row) -> None:
     if 'assignee' in chosen:
         settings = projects.get(store, project)['settings']
-        to = (
-            f'Given to {crew.named(settings, chosen["assignee"])}'
-            if chosen['assignee']
-            else 'Given to nobody'
-        )
-        note(store, project, key, 'assign', to, who.name)
+        given = chosen['assignee']
+        to = crew.holder(store, settings, given)['name'] if given else 'nobody'
+        note(store, project, key, 'assign', f'Given to {to}', who, **{'for': to})
     if others := [name.replace('_', ' ') for name in chosen if name != 'assignee']:
-        note(store, project, key, 'edit', f'Changed {", ".join(others)}', who.name)
+        note(store, project, key, 'edit', f'Changed {", ".join(others)}', who)
 
 
 def _works_on_one(store: Store, who: Who) -> Row | None:
@@ -334,8 +348,11 @@ def _room(store: Store, project: str, settings: Row, state: str, key: str) -> No
         raise Refused(f'{state} is full: at most {most}, now {", ".join(r["key"] for r in here)}.', 409)
 
 
-def move(store: Store, who: Who, project: str, key: str, state: str, why: str = '') -> Row:
-    who.may_use(project)
+def move(
+    store: Store, who: Who, project: str, key: str, state: str, why: str = '', asked: Who | None = None
+) -> Row:
+    """`asked`: who wants this, when Kairos moves it for them."""
+    who.may_change(project)
     _own_ticket_only(store, who, project, key)
     with store.change():
         ticket = get(store, project, key)
@@ -370,7 +387,8 @@ def move(store: Store, who: Who, project: str, key: str, state: str, why: str = 
             version=ticket['version'] + 1,
             updated=now(),
         )
-        note(store, project, key, 'move', f'{target["title"]}{": " + why if why else ""}', who.name)
+        text = f'{target["title"]}{": " + why if why else ""}'
+        note(store, project, key, 'move', text, asked or who, why, state=target['title'])
         if ticket['type'] == 'gate' and state == _passed(settings):
             _pass(store, project, ticket, target)
     store.tell(project, 'tickets')
@@ -416,13 +434,14 @@ def _pass(store: Store, project: str, gate: Row, target: Row) -> None:
             one = get(store, project, key)['session']
             session = one if _is_away(store, one) else None
             store.set('tickets', where, state=target['id'], session=session, updated=now())
-            note(store, project, key, 'move', f'{target["title"]}: its gate {gate["key"]} passed', 'Kairos')
+            text = f'{target["title"]}: its gate {gate["key"]} passed'
+            note(store, project, key, 'move', text, KAIROS, state=target['title'], gate=gate['key'])
 
 
 def claim(store: Store, who: Who, project: str, key: str, session: str, asked: Who | None = None) -> Row:
     """One step, so two sessions never get the same ticket. `asked`: who wants this session to have it, when
     Kairos takes the ticket for it."""
-    who.may_use(project)
+    who.may_change(project)
     _own_ticket_only(store, who, project, key)
     with store.change():
         ticket = get(store, project, key)
@@ -443,7 +462,7 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
             raise Refused(f'{key} is closed.', 409)
         if column[ticket['state']] == 'backlog':
             first = next(s['id'] for s in settings['states'] if s['column'] == 'active')
-            move(store, who, project, key, first)
+            move(store, who, project, key, first, asked=asked)
         store.set('tickets', {'project': project, 'key': key}, session=session, updated=now())
         for one in left:  # it went on to this one, so somebody else can take what it had
             release(store, one['project'], one['key'], session)
@@ -480,7 +499,7 @@ def release(store: Store, project: str, key: str, session: str) -> None:
 
 def place(store: Store, who: Who, project: str, key: str, before: str | None) -> None:
     """Puts a ticket just above another, or last."""
-    who.may_use(project)
+    who.may_change(project)
     get(store, project, key)
     if before:
         here = get(store, project, before)['position']
@@ -503,5 +522,5 @@ def comment(store: Store, who: Who, project: str, key: str, text: str) -> None:
     get(store, project, key)
     if not text.strip():
         raise Refused('A comment needs words.')
-    note(store, project, key, 'comment', text.strip(), who.name)
+    note(store, project, key, 'comment', text.strip(), who, text.strip())
     store.tell(project, 'tickets')
