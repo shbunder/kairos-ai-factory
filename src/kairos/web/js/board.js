@@ -191,7 +191,7 @@ function Past({ s, project, machines, ticket, free, again }) {
   const does = async (path, body) => { setBusy(true); await act('POST', path, body); setBusy(false); again(); };
   const words = s.state === 'failed' ? s.waiting : s.said;
   return html`<div class="item run"><a class="over" href=${`/p/${project.id}/sessions/${s.id}`} aria-label=${`${s.who.name}, ${STATE_WORDS[s.state]}`}></a>
-    <${Status} state=${s.state} /><span class="name">${s.who.name}</span><small class="grow">${s.ours ? '' : 'by hand, '}${STATE_WORDS[s.state].toLowerCase()}, ${over ? ago(s.updated) : `since ${moment(s.started)}`}, on ${machines.find((m) => m.id === s.machine)?.name || s.machine}</small>
+    <${Status} state=${s.state} /><span class="name">${s.who.name}</span><small class="grow">${s.ours ? '' : 'by hand, '}${STATE_WORDS[s.state].toLowerCase()}, ${over ? ago(s.updated) : `since ${moment(s.started)}`}, ${s.machine ? `on ${machines.find((m) => m.id === s.machine)?.name || s.machine}` : 'on their own computer'}</small>
     ${s.address ? html`<${Open} s=${s} quiet />` : html`<small class="nolink" title=${whyNoLink(s, machines)}>${s.ours ? 'No link' : 'By hand'}</small>`}
     ${s.ours === 1 && !over && mayChange(project) && html`<button class="btn quiet stop" disabled=${busy} onClick=${() => does(`sessions/${s.id}/stop`)}><${Icon} name="circle-stop" size=${13} />Stop</button>`}
     ${s.ours === 1 && over && free && mayRule(project) && html`<button class="btn quiet" disabled=${busy} title=${`Starts ${s.who.name} on ${ticket} once more`} onClick=${() => does(`projects/${project.id}/tickets/${ticket}/start`, { role: s.role })}><${Icon} name="refresh-cw" size=${13} />Try again</button>`}

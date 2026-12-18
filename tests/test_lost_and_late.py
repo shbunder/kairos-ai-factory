@@ -288,7 +288,7 @@ class Lingers:
     def environment(self, order: object) -> dict[str, str]:
         return {}
 
-    def message(self, text: str) -> str:
+    def message(self, text: str, id: str) -> str:
         return text
 
     def read(self, line: str) -> Heard:

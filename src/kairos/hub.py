@@ -28,6 +28,7 @@ from kairos import (
     decisions,
     docs,
     floor,
+    older,
     page,
     projects,
     proven,
@@ -42,7 +43,7 @@ from kairos.given import only
 from kairos.settings import Settings
 from kairos.store import Row, Store, now
 from kairos.tools import make_tools
-from kairos.who import Who, make_key, revoke
+from kairos.who import Who, end_key, key_for, keys_of
 
 WEB = Path(__file__).parent / 'web'
 LONGEST_CHANGES = 4_000_000
@@ -78,6 +79,7 @@ class Server(uvicorn.Server):
 
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
+    older.take_in(store)
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
 
@@ -162,14 +164,16 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
     """Every few seconds: give out work for projects that want that, and notice machines going off."""
     on: set[str] = set()
     while not over.wait(every):
-        for step in (
+        steps = (
             proven.settle,
             floor.dispatch,
             floor.wake,
             floor.tell_ceilings,
             floor.tell_overturned,
+            floor.tell_answers,
             checks.tell,
-        ):
+        )
+        for step in steps:
             try:
                 step(store)
             except Exception as problem:  # one bad step ends neither the clock nor the steps after it
@@ -210,13 +214,15 @@ def _runner(door: Door) -> Any:
         who = door.who(request)
         if who.kind != 'machine':
             raise Refused("This needs a machine's key.", 403)
+        if who.bound:  # a runner hears of every project, and which work goes there is not said yet
+            raise Refused('Only machines of the owner work for the factory yet.', 403)
         return who.name
 
     return Depends(check)
 
 
 def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
-    owner = _owner(door)
+    person = _person(door)
 
     @hub.get('/api/health')
     def health() -> Row:
@@ -240,30 +246,25 @@ def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
         return answer
 
     @hub.get('/api/keys')
-    def keys(_: Who = owner) -> list[Row]:
-        return door.store.all(
-            'SELECT id, kind, name, project, created, used FROM keys'
-            ' WHERE revoked = 0 AND session IS NULL AND expires IS NULL ORDER BY created'
-        )
+    def keys(who: Who = person) -> list[Row]:
+        return keys_of(door.store, who)
 
     @hub.post('/api/keys')
-    def new_key(told: Json, _: Who = owner) -> Row:
+    def new_key(told: Json, who: Who = person) -> Row:
         given = only(told, {'kind': str, 'name': str, 'project': str})
-        kind, name = given.get('kind', ''), given.get('name', '').strip()
-        if kind == 'owner' or not name:
-            raise Refused('A key needs a name, and is for a machine or an agent.')
-        return {
-            'key': make_key(door.store, kind, name, given.get('project') or None),
-            'address': settings.address,
-        }
+        key = key_for(
+            door.store, who, given.get('kind', ''), given.get('name', ''), given.get('project') or None
+        )
+        door.store.tell('', 'keys')
+        return {'key': key, 'address': settings.address}
 
     @hub.delete('/api/keys/{id}')
-    def end_key(id: str, _: Who = owner) -> Row:
-        key = door.store.one('SELECT kind, name FROM keys WHERE id = ?', id)
-        ended = revoke(door.store, key_id=id)
-        if key and key['kind'] == 'machine' and ended:
-            floor.leave(door.store, key['name'])
-        return {'ended': ended}
+    def ends(id: str, who: Who = person) -> Row:
+        ended = end_key(door.store, who, id)
+        if ended and ended['kind'] == 'machine':
+            floor.leave(door.store, ended['name'])
+        door.store.tell('', 'keys')
+        return {'ended': 1 if ended else 0}
 
 
 def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -> None:
@@ -514,7 +515,7 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def project(repo: str, request: Request) -> Row:
         who = door.program(request)
         found = projects.by_repo(store, repo)
-        if found is None:
+        if found is None or (who.bound and not who.sees(found['id'])):
             raise missing('A project with that repository')
         who.may_use(found['id'])
         return {k: found[k] for k in ('id', 'name', 'about')}
@@ -598,11 +599,12 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return {'repos': _repos(store)}
 
     @hub.post('/api/runner/take')
-    async def take(name: str = machine) -> list[Row]:
+    async def take(request: Request, name: str = machine) -> list[Row]:
         """Waits up to twenty seconds for work, so a job starts at once without asking all the time."""
         until = time.monotonic() + 20
         while True:
             after = store.count
+            await asyncio.to_thread(door.who, request)  # its key may have ended while it waited
             jobs = await asyncio.to_thread(floor.take, store, name)
             if jobs or store.over or time.monotonic() > until:
                 return jobs
@@ -647,13 +649,14 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.get('/api/hook/permission/{id}')
     async def answer(id: str, request: Request) -> Row:
         """Waits up to twenty seconds for the owner's answer. The session asks again until there is one."""
-        who = await asyncio.to_thread(door.who, request)
         until = time.monotonic() + 20
         while True:
             after = store.count
+            who = await asyncio.to_thread(door.who, request)  # its key may have ended while it waited
             row = asks.get(store, id)
             if who.session is None or row['session'] != who.session:
                 raise Refused('That is not your question.', 403)
+            who.may_change(row['project'])  # nor is it allowed anything once somebody behind it left
             held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
             if (row['answered'] is not None and not held) or store.over or time.monotonic() > until:
                 return {'answer': None if held else row['answer']}
