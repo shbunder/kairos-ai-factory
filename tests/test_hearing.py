@@ -680,7 +680,7 @@ def test_a_runner_that_stops_while_it_hands_over_words_fails_nothing(
     assert (said, job['state'], it.session(id)['state']) == ([False], hearing.TAKEN, 'starting')
     it = go()
     # In one process the old runner's open question may still take it. Then it is offered after a while.
-    until(lambda: hearing.of_session(it.store, id, hearing.IN_HAND) or it.session(id)['state'] == 'idle')
+    until(lambda: hearing.of_session(it.store, id, [hearing.RETAKEN]) or it.session(id)['state'] == 'idle')
     it.store.run('UPDATE jobs SET taken = taken - 60')
     it.store.tell('', 'jobs')
     it.reaches(id, 'idle')
