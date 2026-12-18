@@ -289,6 +289,7 @@ class Runner:
             'runner': __version__,
             'room': self.config.room,
             'agents': sorted(self.agents),
+            'repos': list(self.config.repos),  # so that the hub gives it nothing it would refuse
             'setup': self._setup,
             'hides': not self.config.show,
             'leads': True,  # it knows that a lead only reads: the hub gives one to no other runner

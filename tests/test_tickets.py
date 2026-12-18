@@ -52,7 +52,7 @@ def test_a_full_state_takes_no_more(store: Store, project: str) -> None:
     for key in ('T-1', 'T-2'):
         tickets.add(store, OWNER, project, key, key=key)
     tickets.move(store, OWNER, project, 'T-1', 'building')
-    with pytest.raises(Refused, match='building is full: at most 1, now T-1'):
+    with pytest.raises(Refused, match='Building is full: at most 1, now T-1'):
         tickets.move(store, OWNER, project, 'T-2', 'building')
     assert tickets.get(store, project, 'T-2')['state'] == 'idea'
 

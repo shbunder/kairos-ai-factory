@@ -1,6 +1,7 @@
 """Tickets: what must be done, where it stands, and who has it."""
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from kairos import crew, landed, projects
@@ -89,10 +90,34 @@ def full(store: Store, who: Who, project: str, key: str) -> Row:
     return ticket
 
 
+@dataclass(frozen=True)
+class Stands:
+    """Where every ticket of a project stands, read once: whoever looks at many tickets passes it on."""
+
+    settings: Row
+    state: dict[str, str]
+
+    def closed(self) -> set[str]:
+        done = {s['id'] for s in self.settings['states'] if s['column'] == 'closed'}
+        return {key for key, state in self.state.items() if state in done}
+
+    def on_main(self) -> set[str]:
+        """The tickets in the state `landed`, or in one in progress after it."""
+        ids = [s['id'] for s in self.settings['states'] if s['column'] == 'active']
+        there = ids[ids.index('landed') :] if 'landed' in ids else []
+        return {key for key, state in self.state.items() if state in there}
+
+
+def stands(store: Store, project: str) -> Stands:
+    rows = store.all('SELECT key, state FROM tickets WHERE project = ?', project)
+    return Stands(projects.get(store, project)['settings'], {row['key']: row['state'] for row in rows})
+
+
 def board(store: Store, who: Who, project: str) -> list[Row]:
     """Every ticket, without its long text."""
     who.may_use(project)
-    settings = projects.get(store, project)['settings']
+    here = stands(store, project)
+    settings = here.settings
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
         ' covers, repo, assignee, unproven, needs_test, began_after, position, version,'
@@ -110,7 +135,7 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     return [
         {
             **row,
-            'waits_for': open_blockers(store, project, row),
+            'waits_for': open_blockers(store, project, row, here=here),
             'gate': under.get(row['key'], ''),
             'at_ceiling': full.get(row['key'], 0),
             'has': crew.has(store, settings, row, live.get(row['session'])),
@@ -139,50 +164,42 @@ def gates(store: Store, project: str) -> dict[str, str]:
     return {key: row['key'] for row in rows if row['key'] not in closed for key in row['covers']}
 
 
-def behind(store: Store, project: str, gate: Row, state: str = '') -> list[str]:
+def behind(here: Stands, gate: Row, state: str = '') -> list[str]:
     """The tickets under a gate that have not come as far as the gate stands, or as `state`. A closed
-    ticket is through. A gate closes when all of them reached the last state before closing."""
+    ticket is through, and one that is not there, or stands in no known state, came nowhere.
+    A gate closes when all of them reached the last state before closing."""
     if not gate.get('covers'):
         return []
-    states = projects.get(store, project)['settings']['states']
+    states = here.settings['states']
     last = max(i for i, s in enumerate(states) if s['column'] != 'closed')
     far = {s['id']: len(states) if s['column'] == 'closed' else i for i, s in enumerate(states)}
-    stands = {
-        r['key']: r['state'] for r in store.all('SELECT key, state FROM tickets WHERE project = ?', project)
-    }
-    wanted = min(far[state or gate['state']], last)
-    return [key for key in gate.get('covers') or [] if far[stands[key]] < wanted]
+    wanted = min(far.get(state or gate['state'], last), last)
+    return [key for key in gate.get('covers') or [] if far.get(here.state.get(key, ''), -1) < wanted]
 
 
 def closed_keys(store: Store, project: str) -> set[str]:
-    done = [s['id'] for s in projects.get(store, project)['settings']['states'] if s['column'] == 'closed']
-    rows = store.all('SELECT key, state FROM tickets WHERE project = ?', project)
-    return {row['key'] for row in rows if row['state'] in done}
+    return stands(store, project).closed()
 
 
-def open_blockers(store: Store, project: str, ticket: Row, state: str = '') -> list[str]:
+def open_blockers(
+    store: Store, project: str, ticket: Row, state: str = '', here: Stands | None = None
+) -> list[str]:
     """What it waits for: the tickets that block it, and for a gate the ones that are not as far yet. The one
     place that says so: the board, starting a session and taking a ticket all ask here.
 
     A ticket that blocks is out of the way when it is closed. Where the project says `free_when` landed, on
     main is enough, and one that goes back from there holds only what did not begin yet. A ticket that
     needs the test of the others keeps to the first rule."""
-    free = closed_keys(store, project)
-    settings = projects.get(store, project)['settings']
+    if not (ticket['blocked_by'] or ticket['covers']):
+        return []
+    here = here or stands(store, project)
+    settings, free = here.settings, here.closed()
     if settings['free_when'] == 'landed' and not ticket['needs_test']:
-        free |= _on_main(store, project, settings)
+        free |= here.on_main()
         if any(s['id'] == ticket['state'] and s['column'] == 'active' for s in settings['states']):
             free |= set(ticket['began_after'])
     waits = [key for key in ticket['blocked_by'] if key not in free]
-    return waits + [key for key in behind(store, project, ticket, state) if key not in waits]
-
-
-def _on_main(store: Store, project: str, settings: Row) -> set[str]:
-    """The tickets in the state `landed`, or in one in progress after it."""
-    ids = [s['id'] for s in settings['states'] if s['column'] == 'active']
-    there = ids[ids.index('landed') :]
-    rows = store.all('SELECT key, state FROM tickets WHERE project = ?', project)
-    return {row['key'] for row in rows if row['state'] in there}
+    return waits + [key for key in behind(here, ticket, state) if key not in waits]
 
 
 def ready(store: Store, who: Who, project: str) -> list[Row]:
@@ -435,14 +452,25 @@ def _check_says_when(settings: Row, state: str, done_when: str) -> None:
 
 
 def _room(store: Store, project: str, settings: Row, state: str, key: str) -> None:
+    if full := state_full(store, project, settings, state, key):
+        raise Refused(full, 409)
+
+
+def state_full(store: Store, project: str, settings: Row, state: str, key: str = '') -> str:
+    """Why no more tickets go into this state; nothing when there is room. `key`: one that is not counted."""
     most = settings['at_most'].get(state)
     if most is None:
-        return
+        return ''
     here = store.all(
         'SELECT key FROM tickets WHERE project = ? AND state = ? AND key != ?', project, state, key
     )
-    if len(here) >= most:
-        raise Refused(f'{state} is full: at most {most}, now {", ".join(r["key"] for r in here)}.', 409)
+    if len(here) < most:
+        return ''
+    title = next(s['title'] for s in settings['states'] if s['id'] == state)
+    if not here:
+        return f'{title} takes no tickets: its limit in the project settings is {most}.'
+    now_in = ', '.join(row['key'] for row in here)
+    return f'{title} is full: at most {most}, now {now_in}. One of them has to move on first.'
 
 
 def move(

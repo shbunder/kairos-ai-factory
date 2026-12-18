@@ -162,8 +162,10 @@ class _Headers:
 
 
 def _tick(store: Store, over: threading.Event, every: float) -> None:
-    """Every few seconds: give out work for projects that want that, and notice machines going off."""
+    """Every few seconds: give out work for projects that want that, and notice machines going off and
+    reasons that changed."""
     on: set[str] = set()
+    reasons: dict[str, list[Any]] = {}
     while not over.wait(every):
         steps = (
             proven.settle,
@@ -181,6 +183,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             except Exception as problem:  # one bad step ends neither the clock nor the steps after it
                 print(f'kairos: {step.__name__} failed: {problem!r}', flush=True)
         try:
+            floor.tell_reasons(store, reasons)
             fresh = {m['id'] for m in floor.machines(store) if m['on']}
             if fresh != on:
                 on = fresh
@@ -383,7 +386,7 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get(base)
     def board(project: str, who: Who = person) -> list[Row]:
-        return tickets.board(store, who, project)
+        return floor.board(store, who, project)
 
     @hub.post(base)
     def add(project: str, told: Json, who: Who = person) -> Row:
@@ -391,7 +394,7 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get(base + '/{key}')
     def one(project: str, key: str, who: Who = person) -> Row:
-        return tickets.full(store, who, project, key)
+        return floor.ticket(store, who, project, key)
 
     @hub.patch(base + '/{key}')
     def edit(project: str, key: str, told: Json, who: Who = person) -> Row:
@@ -405,12 +408,12 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 tickets.move(store, who, project, key, given['state'], given.get('why', ''))
             if 'before' in told:  # null puts it last
                 tickets.place(store, who, project, key, given.get('before'))
-        return tickets.full(store, who, project, key)
+        return floor.ticket(store, who, project, key)
 
     @hub.post(base + '/{key}/comment')
     def comment(project: str, key: str, told: Json, who: Who = person) -> Row:
         tickets.comment(store, who, project, key, only(told, TEXT).get('text', ''))
-        return tickets.full(store, who, project, key)
+        return floor.ticket(store, who, project, key)
 
     @hub.post(base + '/{key}/start')
     def start(project: str, key: str, told: Json, who: Who = person) -> Row:

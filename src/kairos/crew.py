@@ -56,10 +56,18 @@ def holder(store: Store, settings: Row, assignee: str) -> Row:
 def agent(settings: Row, id: str) -> Row:
     """One that is not in the project's list, such as a role from before there were agents, still has a
     name."""
-    listed = next((one for one in settings['agents'] if one['id'] == id), {'name': id.capitalize()})
+    listed = next((one for one in settings['agents'] if one['id'] == id), {})
     quiet = {'machine': '', 'at_once': 0, 'model': '', 'shown': id == ORCHESTRATOR}  # the others work unseen
-    about = listed.get('about') or ABOUT.get(id, '')
-    return {'kind': 'agent', 'id': id, **quiet, 'lead': False, **listed, 'about': about, **ALWAYS.get(id, {})}
+    return {
+        'kind': 'agent',
+        'id': id,
+        'name': id.capitalize(),
+        **quiet,
+        'lead': False,
+        **listed,
+        'about': listed.get('about') or ABOUT.get(id, ''),
+        **ALWAYS.get(id, {}),
+    }
 
 
 def check_worker(settings: Row, id: str) -> None:

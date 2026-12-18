@@ -176,7 +176,12 @@ def test_a_crash_is_told_on_the_ticket(go: Callable[..., Floor]) -> None:
 def test_a_machine_works_only_on_what_its_owner_allows(go: Callable[..., Floor]) -> None:
     it = go(repos=('github.com/me/*',))
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    with pytest.raises(Refused, match='Big Box does not take this project'):
+        floor.start(it.store, OWNER, 'thing', 'T-1')
+    with it.store.change():  # the runner keeps to it too, also when the hub does not know what it allows
+        told = {**floor.machines(it.store)[0]['report'], 'repos': None}
+        it.store.set('machines', {'id': 'box'}, report=told)
+        id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
     assert 'may not work on' in it.reaches(id, 'failed')['waiting']
     assert it.started() == []
     assert not (it.root / 'thing').exists()
