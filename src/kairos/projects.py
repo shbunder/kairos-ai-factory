@@ -5,9 +5,15 @@ from typing import Any
 
 from kairos import sorting
 from kairos.errors import Refused, missing
+from kairos.given import Shape
 from kairos.store import Row, Store, now
 from kairos.who import Who
 
+# What may be said about a project that is there.
+NEW: Shape = {'id': str, 'name': str, 'about': str, 'repo': str, 'settings': dict}
+CHANGE: Shape = {
+    'name': str, 'about': str, 'repo': str, 'repos': [dict], 'archived': bool, 'settings': dict,
+}  # fmt: skip
 COLUMNS = ('backlog', 'active', 'closed')
 
 DEFAULTS: Row = {
@@ -160,6 +166,8 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
 def create(
     store: Store, who: Who, id: str, name: str, about: str = '', repo: str = '', settings: Row | None = None
 ) -> Row:
+    if who.invited:
+        who.only_owner('add a project')
     if who.kind == 'machine' or who.project is not None:
         raise Refused('This key cannot add projects.', 403)
     if not re.fullmatch(r'[a-z][a-z0-9-]{1,39}', id):
@@ -182,6 +190,8 @@ def create(
 
 def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
     who.may_use(id)
+    if who.invited:  # limits, commands, where work runs: all of it is the owner's
+        who.only_owner("change a project's settings")
     if who.session is not None:
         raise Refused('A session does not change the rules it works under. The owner does.', 403)
     project = get(store, id)
@@ -289,7 +299,7 @@ def overview(store: Store, who: Who) -> list[Row]:
     """Every project this key may see, with how many tickets stand where and how many questions wait."""
     out = []
     for row in store.all('SELECT * FROM projects WHERE archived = 0 ORDER BY name'):
-        if who.project not in (None, row['id']):
+        if not who.sees(row['id']):
             continue
         project = get(store, row['id'])
         column = {s['id']: s['column'] for s in project['settings']['states']}

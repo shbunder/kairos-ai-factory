@@ -1,7 +1,8 @@
 """The door: how a request proves who sends it.
 
 A program sends its key in `Authorization: Bearer`. The owner's browser holds a cookie, given for the
-owner's key or for a Cloudflare Access sign-in with the owner's address. A browser's changes must also
+owner's key. Behind Cloudflare Access every request says who signed in there: the owner's address is the
+owner, an address the owner invited is that person, and any other is nobody. A browser's changes must also
 carry the header X-Kairos, which no other site can make it send.
 """
 
@@ -18,7 +19,7 @@ from fastapi import Request
 from kairos.errors import Refused
 from kairos.settings import Settings
 from kairos.store import Store
-from kairos.who import OWNER, Who, key_id, still_good, who_has
+from kairos.who import OWNER, Who, key_id, one_spelling, signed_in, still_good, who_has
 
 COOKIE = 'kairos'
 STAYS = 30 * 86400
@@ -76,7 +77,8 @@ class Door:
                 raise jwt.InvalidKeyError(name)
             return self._access_keys[name]
 
-    def _through_access(self, token: str) -> bool:
+    def _through_access(self, token: str) -> str:
+        """The address that signed in there; nothing when Cloudflare did not say this."""
         team = f'https://{self.settings.access_team}.cloudflareaccess.com'
         try:
             key = self._access_key(team, str(jwt.get_unverified_header(token).get('kid')))
@@ -84,8 +86,8 @@ class Door:
                 token, key, algorithms=['RS256'], audience=self.settings.access_audience, issuer=team
             )
         except jwt.PyJWTError:
-            return False
-        return str(told.get('email', '')).lower() == self.settings.owner_email
+            return ''
+        return one_spelling(str(told.get('email') or ''))
 
     def who(self, request: Request) -> Who:
         scheme, _, key = request.headers.get('authorization', '').partition(' ')
@@ -94,14 +96,28 @@ class Door:
             if found is None or found.kind == 'upload':
                 raise Refused('That key is not known here, or not any more.', 401)
             return found
-        if not self._browser(request):
-            raise Refused('Sign in first.', 401)
+        who = self._browser(request)
         if request.method not in SAFE and request.headers.get('x-kairos') != '1':
             raise Refused('That request did not come from Kairos.', 403)
-        return OWNER
+        return who
 
-    def _browser(self, request: Request) -> bool:
+    def program(self, request: Request) -> Who:
+        """For what programs use. Somebody who was invited has no key for those yet."""
+        who = self.who(request)
+        if who.invited:
+            raise Refused('This is for programs, with a key of their own.', 403)
+        return who
+
+    def _browser(self, request: Request) -> Who:
         if self._good_cookie(request.cookies.get(COOKIE, '')):
-            return True
+            return OWNER
         token = request.headers.get('cf-access-jwt-assertion', '')
-        return bool(self.settings.access and token and self._through_access(token))
+        address = self._through_access(token) if self.settings.access and token else ''
+        if not address:
+            raise Refused('Sign in first.', 401)
+        if address == self.settings.owner_email:
+            return OWNER
+        who = signed_in(self.store, address)
+        if who is None:
+            raise Refused(f'{address} was not invited here. The owner can do that.', 401)
+        return who

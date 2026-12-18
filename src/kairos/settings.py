@@ -25,7 +25,7 @@ class Settings:
             access_team=get('KAIROS_ACCESS_TEAM', ''),
             access_audience=get('KAIROS_ACCESS_AUDIENCE', ''),
             front=get('KAIROS_FRONT', ''),
-            owner_email=get('KAIROS_OWNER_EMAIL', '').lower(),
+            owner_email=get('KAIROS_OWNER_EMAIL', '').strip().lower(),
         )
 
     @property

@@ -16,8 +16,9 @@ from kairos.store import Store
 from kairos.who import make_key
 
 NAMED = {
-    '.js': re.compile(r"""(?:from|import)\s*['"]([./][^'"]+)['"]"""),
+    '.js': re.compile(r"""(?:from|import|new URL\()\s*['"]([./][^'"]+)['"]"""),
     '.css': re.compile(r'url\(([^)"]+)\)'),
+    '.webmanifest': re.compile(r'"src":\s*"([^"]+)"'),
 }
 
 
@@ -51,6 +52,16 @@ def test_everything_the_page_loads_has_the_version_in_its_address(hub: Hub) -> N
             todo += [urljoin(address, one) for one in named.findall(answer.text)]
     here = {f'{base}{one.relative_to(WEB).as_posix()}' for one in WEB.rglob('*.js')}
     assert here <= seen
+    assert f'{base}mark.svg' in seen
+
+
+def test_no_file_of_the_page_names_another_without_the_version(hub: Hub) -> None:
+    said = {'index.html': hub.web.get('/').text}
+    for file in WEB.rglob('*'):
+        if file.is_file() and file.name != 'index.html' and file.suffix != '.woff2':
+            said[file.relative_to(WEB).as_posix()] = file.read_text('utf-8')
+    bare = re.compile(r'\bweb/(?!at/)[^\s"\'`)]*')
+    assert {name: found for name, text in said.items() if (found := bare.findall(text))} == {}
 
 
 def test_an_open_page_hears_which_version_is_here(address: str, store: Store) -> None:

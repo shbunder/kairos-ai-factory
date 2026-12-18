@@ -17,7 +17,8 @@ export function Machine({ m }) {
 }
 
 export function Home({ overview }) {
-  const { projects, asks, machines, sessions } = overview;
+  const { projects, machines, sessions, me } = overview;
+  const asks = overview.asks.filter((a) => a.yours);
   const [adding, setAdding] = useState(false);
   const names = Object.fromEntries(projects.map((p) => [p.id, p.name]));
   const busy = sessions.filter((s) => ['working', 'waiting', 'starting', 'queued', 'held'].includes(s.state));
@@ -26,12 +27,12 @@ export function Home({ overview }) {
   return html`<div class="scroll"><div class="page">
     <header class="hero"><${Talos} mood=${asks.length ? 'wants' : off.length ? 'trouble' : 'calm'} working=${busy.length > 0} /><div><h1>${title}</h1><p class="dim">${busy.length && asks.length ? `${busy.length} at work. ` : ''}${machines.length ? `${machines.length - off.length} of ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'} on.` : 'No machine has joined yet.'}</p></div></header>
     ${asks.length > 0 && html`<div class="asks">${asks.map((a) => html`<${Ask} key=${a.id} ask=${a} where=${names[a.project]} />`)}</div>`}
-    <section class="sec"><h2>Projects<span class="grow"></span><button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a project</button></h2>
-      ${projects.length ? projects.map((p) => html`<${Project} key=${p.id} p=${p} />`) : html`<div class="empty"><p>No projects yet. Add one by asking Claude, in the project's own folder.</p></div>`}</section>
-    ${projects.length > 0 && html`<section class="sec"><h2>Decisions in the last seven days</h2>${projects.map((p) => html`<a key=${p.id} class="item row" style="display:flex;gap:16px" href=${`/p/${p.id}/decisions`}><span class="name grow cut">${p.name}</span><span class=${p.week.sent ? 'c-bronze' : 'dim'}>${p.week.sent} sent to you</span><span class="dim">${p.week.alone} decided without you</span><${Icon} name="chevron-right" size=${14} cls="faint" /></a>`)}</section>`}
+    <section class="sec"><h2>Projects<span class="grow"></span>${me.owner && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a project</button>`}</h2>
+      ${projects.length ? projects.map((p) => html`<${Project} key=${p.id} p=${p} />`) : html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}</section>
+    ${me.owner && projects.length > 0 && html`<section class="sec"><h2>Decisions in the last seven days</h2>${projects.map((p) => html`<a key=${p.id} class="item row" style="display:flex;gap:16px" href=${`/p/${p.id}/decisions`}><span class="name grow cut">${p.name}</span><span class=${p.week.sent ? 'c-bronze' : 'dim'}>${p.week.sent} sent to you</span><span class="dim">${p.week.alone} decided without you</span><${Icon} name="chevron-right" size=${14} cls="faint" /></a>`)}</section>`}
     ${busy.length > 0 && html`<section class="sec"><h2>At work now</h2>${busy.map((s) => html`<div key=${s.id}><small style="padding-left:10px">${names[s.project] || 'Not in a project'}</small><${Run} s=${s} machines=${machines} named /></div>`)}</section>`}
     <section class="sec"><h2>Machines</h2><div class="machines">${machines.map((m) => html`<${Machine} key=${m.id} m=${m} />`)}</div>
-      ${!machines.length && html`<div class="empty"><p>Work happens on your own machines. Let the first one join in <a class="c-bronze" href="/settings">Settings</a>.</p></div>`}</section>
+      ${!machines.length && me.owner && html`<div class="empty"><p>Work happens on your own machines. Let the first one join in <a class="c-bronze" href="/settings">Settings</a>.</p></div>`}</section>
   </div></div>${adding && html`<${AddProject} close=${() => setAdding(false)} />`}`;
 }
 
