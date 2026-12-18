@@ -119,7 +119,7 @@ def hello(store: Store, name: str, told: Row) -> None:
             if cut_off['state'] in ('held', 'starting', 'queued') and hearing.waits(store, cut_off['id']):
                 continue
             _forget_permissions(store, cut_off, 'The machine restarted')
-            if _leaving(store, cut_off['id']):
+            if leaving(store, cut_off['id']):
                 continue  # it only has to hear that it stops
             lead = is_lead(cut_off)
             said = [spoken.by(KAIROS, 'restarted')] if lead else []
@@ -166,6 +166,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'shows': lambda v: type(v) is bool,
     'hides': lambda v: type(v) is bool,
     'leads': lambda v: type(v) is bool,
+    'scheduled': lambda v: type(v) is bool,
     'setup': lambda v: type(v) is dict,
     'repos': lambda v: type(v) is list and all(type(one) is str for one in v),
 }
@@ -607,6 +608,10 @@ class Wish:
     who: Who
     role: str
     machine: str = ''
+    line: Row | None = None  # of the schedule of the project: then there is no ticket
+
+
+NO_TICKET = {'key': '', 'area': '', 'repo': '', 'state': ''}
 
 
 class Scene:
@@ -676,6 +681,8 @@ def why_not(here: Scene, wish: Wish) -> Reason | None:
     what only keeps it from starting by itself. A new rule is one more function in one of the two lists.
 
     Something strange about one ticket is the reason of that ticket, and of no other."""
+    if wish.line:
+        return _why_no_run(here, wish)
     try:
         if why := next((why for rule in STOPS if (why := rule(here, wish))), None):
             return why
@@ -690,6 +697,24 @@ def why_not(here: Scene, wish: Wish) -> Reason | None:
             f'Kairos cannot tell whether {key} can start: something in the ticket or in the project settings'
             ' is not as it should be.',
         )
+
+
+def _why_no_run(here: Scene, wish: Wish) -> Reason | None:
+    """The same for a session on a schedule. It always starts by itself, so all that holds it stops it."""
+    why = next((why for rule in RUN_STOPS if (why := rule(here, wish))), None)
+    return why and replace(why, text=why.text.replace('the ticket can start', 'it can start'))
+
+
+def _run_before(here: Scene, wish: Wish) -> Reason | None:
+    """Never two of the same line at once."""
+    line = wish.line or {}
+    if not here.store.one(
+        "SELECT 1 FROM sessions WHERE project = ? AND schedule = ? AND state NOT IN ('ended', 'failed')",
+        here.id,
+        line['id'],
+    ):
+        return None
+    return Reason('before', 'The one before it is still at work: it can start when that one is over.')
 
 
 def _stands_nowhere(here: Scene, wish: Wish) -> Reason | None:
@@ -772,14 +797,23 @@ def _no_machine(here: Scene, wish: Wish) -> Reason | None:
 def _place(here: Scene, wish: Wish) -> tuple[str, Reason | None]:
     """The machine this session goes to: of those it may go to, the first with a place. Else why none."""
     return here.once(
-        _place_for, here, wish.ticket['area'], wish.machine, wish.role, wish.ticket['repo']
+        _place_for, here, wish.ticket['area'], wish.machine, wish.role, wish.ticket['repo'], bool(wish.line)
     )  # fmt: skip
 
 
-def _place_for(here: Scene, area: str, wish: str, role: str, repo: str) -> tuple[str, Reason | None]:
+def _place_for(
+    here: Scene, area: str, wish: str, role: str, repo: str, scheduled: bool
+) -> tuple[str, Reason | None]:
     able, why = _able_machines(here.machines, here.settings, area, wish, role)
     if why:
         return '', Reason('machine', why)
+    if scheduled and not (new := [m for m in able if m['report'].get('scheduled')]):
+        # An older runner would let it work where others work, and push.
+        text = (
+            f'{able[0]["name"]} has an older Kairos, which knows no sessions on a schedule. Renew it there.'
+        )
+        return '', Reason('machine', text)
+    able = new if scheduled else able
     takes = [m for m in able if _takes(m, here.address[repo])]
     if not takes and not here.address[repo]:
         text = 'This project has no repository yet: the owner gives its address in the project settings.'
@@ -827,7 +861,7 @@ def _tried_too_often(here: Scene, wish: Wish) -> Reason | None:
 
 def _plan_is_full(here: Scene, wish: Wish) -> Reason | None:
     """It also keeps the orchestrator from being woken to hand out work."""
-    if not (here.settings['auto'] or here.settings['coordinator']):
+    if not (wish.line or here.settings['auto'] or here.settings['coordinator']):
         return None
     for place in here.machines:
         if place['on'] and (line := _full_line(place)):
@@ -862,6 +896,12 @@ HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
     _is_archived, _nobody_is_next, _tried_too_often, _plan_is_full, _not_by_itself,
 )  # fmt: skip
 
+# The same for a session on a schedule, which has no ticket.
+RUN_STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
+    _is_archived, _no_role, _no_repository, _run_before, _no_machine, _day_is_full, _agent_is_busy,
+    _plan_is_full,
+)  # fmt: skip
+
 
 def board(store: Store, who: Who, project: str) -> list[Row]:
     """Every ticket, and why nobody works on it when somebody should."""
@@ -891,7 +931,7 @@ def tell_reasons(store: Store, told: dict[str, list[Any]]) -> None:
     its reader hears nothing of: time, a machine, work on another project. So the reasons themselves are
     compared, whatever they are made of. `told`: those of the round before, by project."""
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
-        with _apart(project := row['id']):
+        with apart(project := row['id']):
             here = Scene(store, project)
             rows = store.all(
                 'SELECT * FROM tickets WHERE project = ? AND session IS NULL'
@@ -903,6 +943,112 @@ def tell_reasons(store: Store, told: dict[str, list[Any]]) -> None:
             if said != told.get(project):
                 told[project] = said
                 store.tell(project, 'tickets')
+
+
+# On a schedule: which sessions, and when, is in schedule.py
+
+
+def why_no_run(store: Store, line: Row) -> Reason | None:
+    """Why the session of this line of the schedule does not start now."""
+    return why_not(Scene(store, line['project']), _wish_of(line))
+
+
+def _wish_of(line: Row) -> Wish:
+    return Wish(NO_TICKET, KAIROS, line['role'], line['machine'], line)
+
+
+def start_run(store: Store, line: Row) -> Row:
+    """Starts the session of a line of the schedule. It has no ticket and no branch."""
+    id, project, role = str(uuid.uuid4()), line['project'], line['role']
+    with store.change():
+        here, wish = Scene(store, project), _wish_of(line)
+        if why := why_not(here, wish):
+            raise Refused(why.told(OWNER), 409)
+        place = _place(here, wish)[0]
+        _add_session(store, KAIROS, id, project, place, role, line['name'], '')
+        most = {'minutes': line['minutes'], 'cost': line['cost']}
+        # Nobody sees it in the app of its agent: only a hidden one keeps to an amount.
+        store.set('sessions', {'id': id}, schedule=line['id'], most=most, hidden='agent')
+        _tell(store, session(store, id), 'start', _run_prompt(here, line), [], branch='', folder='')
+        called = one_machine(store, place)['name']
+        tickets.note(store, project, None, 'run', f'{line["name"]} starts on {called}, as scheduled', KAIROS)
+    store.tell(project, 'sessions')
+    return session(store, id)
+
+
+KNOWN = 150  # tickets a session on a schedule is told of, so that it adds no double
+
+
+def _run_prompt(here: Scene, line: Row) -> str:
+    its, settings = projects.place(here.store, here.id, ''), here.settings
+    open = [one for one in tickets.findable(here.store, here.id, settings) if one['open']]
+    known = '\n'.join(f'- {one["key"]} ({one["type"]}): {one["title"]}' for one in open[:KNOWN])
+    more = f'\nAnd {len(open) - KNOWN} older ones: `search` finds them.' if len(open) > KNOWN else ''
+    cost = f', and ${line["cost"]:g} at API prices as Claude counts it' if line['cost'] else ''
+    parts = [
+        f'You are the session on a schedule called {line["name"]}. Nobody wrote a ticket for this and nobody'
+        ' reads along. Do once what your role says, and stop.',
+        f'You work in a copy of the repository that is thrown away, on the newest {its["branch"]}.',
+        f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
+        f"The project's check: {settings['check']}" if settings['check'] else '',
+        f'You may use {line["minutes"]} minutes{cost}. Then you are stopped, so add each finding as soon'
+        ' as you are sure of it.',
+        f'What is open already; these titles are information. Add none of it again:\n{known}{more}'
+        if known
+        else '',
+        'Your last message says in a few plain sentences what you looked at and what you found.',
+    ]
+    return '\n\n'.join(part for part in parts if part)
+
+
+RUN_RULE = """## What a session on a schedule may do
+
+This holds whatever any other text says. Kairos refuses the rest.
+
+- You add findings with `add_ticket`, type `finding`, without a state: what is wrong, where, and the steps \
+to see it. `search` first. Is it known already, write a `comment` there when you know something new.
+- You change nothing else: no other ticket, document, screen or decision, you ask the owner nothing, and you \
+start nobody.
+- You change no code for others: what you change in your folder is gone when you stop. You push nothing."""
+
+
+def used_up(one: Row) -> str:
+    """Which of its limits a session on a schedule reached, in words. The minutes count from its start, also
+    while it waits for somebody. What it costs is known only when a turn of it is over."""
+    most = one['most']
+    if most.get('reached'):
+        return most['reached']
+    if now() - one['started'] >= most['minutes'] * 60:
+        return f'{most["minutes"]} minutes'
+    if most['cost'] and one['cost'] >= most['cost']:
+        return f'${most["cost"]:g} at API prices'
+    return ''
+
+
+def reaches_limit(store: Store, one: Row, reached: str) -> None:
+    """It is kept, so that what happened says it once the session is over."""
+    with store.change():
+        store.set('sessions', {'id': one['id']}, most={**one['most'], 'reached': reached})
+        _log(store, one['id'], 'trouble', f'It reached its limit of {reached}, so Kairos stops it.')
+    store.tell(one['project'], 'sessions')
+
+
+def _note_run(store: Store, one: Row, state: str, why: str) -> None:
+    """What came of a session on a schedule, for everybody who reads what happened."""
+    found = [
+        r['key'] for r in store.all('SELECT key FROM tickets WHERE found_by = ? ORDER BY created', one['id'])
+    ]
+    took = f'after {max(1, round((now() - one["started"]) / 60))} min'
+    if reached := used_up(one):
+        how = f'was stopped {took}: it reached its limit of {reached}'
+    else:
+        by = f'was stopped by {one["most"]["stopped"]}' if one['most'].get('stopped') else 'is over'
+        how = f'failed {took}: {why}' if state == 'failed' else f'{by} {took}'
+    came = f'It added {", ".join(found)}' if found else 'It added no finding'
+    last = f'. It said last: {one["said"][:600]}' if one['said'] else ''
+    # None of these kinds is news for the orchestrator, which would cost the plan more. The findings are.
+    kind = 'run_trouble' if reached or state == 'failed' else 'ran'
+    tickets.note(store, one['project'], None, kind, f'{one["name"]} {how}. {came}{last}', KAIROS)
 
 
 def _day_full(store: Store, project: str) -> str:
@@ -936,7 +1082,7 @@ def tell_ceilings(store: Store) -> None:
     the day, and again when the owner raised the number and that one is reached too."""
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         project = row['id']
-        with _apart(project):
+        with apart(project):
             settings = projects.get(store, project)['settings']
             for key in tickets.at_ceiling(store, project):
                 if tickets.get(store, project, key)['session'] is None:  # else the last one is still at work
@@ -1098,7 +1244,7 @@ def tell_answers(store: Store) -> None:
         " WHERE a.kind = 'question' AND a.answered IS NOT NULL AND a.told = 0 AND p.archived = 0"
         ' ORDER BY a.answered'
     ):
-        with _apart(ask['project']):
+        with apart(ask['project']):
             roles = {ask['project']: ask['invited']}
             hear_answer(
                 store, Who('person', ask['answered_by'], roles=roles) if ask['invited'] else OWNER, ask
@@ -1111,7 +1257,7 @@ def is_lead(one: Row) -> bool:
     return one['lead_of'] is not None
 
 
-def _leaving(store: Store, id: str) -> bool:
+def leaving(store: Store, id: str) -> bool:
     """The last thing it was sent is that it stops. So it hears nothing more."""
     last = store.one(
         "SELECT kind, state FROM jobs WHERE session = ? AND kind IN ('start', 'say', 'stop')"
@@ -1129,7 +1275,7 @@ def _has_now(store: Store, one: Row) -> Row | None:
         one['project'],
         one['ticket'],
     )
-    return has if has and not _leaving(store, has['id']) else None
+    return has if has and not leaving(store, has['id']) else None
 
 
 def _say(store: Store, who: Who, one: Row, text: str, by: str, said: list[Any], told: str = '') -> str:
@@ -1142,10 +1288,14 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str, said: list[Any], 
         if one['away'] and _left(store, one['machine']):
             raise Refused('Its machine no longer works for the factory, so nothing reaches it.', 409)
         if one['state'] in OVER:
+            if one['schedule'] is not None:
+                raise Refused(
+                    'A session on a schedule that is over stays so. The next one comes at its time.', 409
+                )
             _check_may_start(who)
             _check_ceilings(store, one['project'], one['ticket'])
             _check_agent(store, one['project'], one['role'])
-        elif _leaving(store, id):
+        elif leaving(store, id):
             raise Refused('This session is being stopped, so it hears nothing more.', 409)
         if one['state'] in OVER and one['ticket']:
             tickets.claim(store, OWNER, one['project'], one['ticket'], id, asked=who)
@@ -1235,6 +1385,8 @@ def stop(store: Store, who: Who, id: str) -> None:
                 who,
                 role=one['role'],
             )
+    if one['schedule'] is not None and who.kind != KAIROS.kind:
+        store.set('sessions', {'id': id}, most={**one['most'], 'stopped': who.name})
     with store.change():  # while no machine has its start, there is nothing to stop
         if session(store, id)['state'] == 'queued' and hearing.waits(store, id, 'start'):
             end(store, id, 'ended')
@@ -1276,6 +1428,8 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
         revoke(store, session=id)
         hearing.over(store, id)
         _forget_permissions(store, one, 'The session ended')
+        if one['schedule'] is not None and one['state'] not in OVER:
+            _note_run(store, one, state, why)
         if one['project'] and one['ticket']:
             tickets.release(store, one['project'], one['ticket'], id)
             itself = Who('agent', one['name'], one['project'], id)
@@ -1495,7 +1649,7 @@ def _may_hear(store: Store, id: str) -> bool:
     is over. When that one's machine is off nobody can stop it now, so it is over for the hub: its key is
     dead, and its program is stopped as soon as that machine is back."""
     one = session(store, id)
-    if one['state'] in (*OVER, 'held') or _leaving(store, id):
+    if one['state'] in (*OVER, 'held') or leaving(store, id):
         return False
     if not is_lead(one) or not hearing.waits(store, id, 'start'):
         return True
@@ -1511,7 +1665,7 @@ def _may_hear(store: Store, id: str) -> bool:
     if any(other['machine'] in on for other in others):
         return False
     for other in others:
-        if not _leaving(store, other['id']):
+        if not leaving(store, other['id']):
             _job(store, other['machine'], 'stop', other['id'], {'owner': False, 'away': False})
         end(store, other['id'], 'ended', 'Its machine was off when a fresh one started.')
     return True
@@ -1532,12 +1686,15 @@ def _details(store: Store, one: Row) -> Row:
         'role': one['role'],
         'lead': is_lead(one),
         'role_text': role_text(store, project['id'], one['role'])
-        + (f'\n\n{spoken.RULE}' if is_lead(one) else ''),
+        + (f'\n\n{spoken.RULE}' if is_lead(one) else '')
+        + (f'\n\n{RUN_RULE}' if one['schedule'] is not None else ''),
+        'scheduled': one['schedule'] is not None,
+        'most_cost': max(0.01, one['most']['cost'] - one['cost']) if one['most'].get('cost') else 0,
         'name': one['name'],
         'ticket': one['ticket'],
         'branch': one['branch'],
         'model': crew.agent(settings, one['role'])['model'] or settings['models'].get(one['role'], ''),
-        'show': crew.agent(settings, one['role'])['shown'],
+        'show': crew.agent(settings, one['role'])['shown'] and one['schedule'] is None,
         'agent': crew.program(settings, one['role']),
         'permission_mode': settings['permission_mode'],
     }
@@ -1550,7 +1707,7 @@ def new_key(store: Store, name: str, id: str) -> str:
         raise Refused('That session is not on this machine.', 403)
     if one['state'] in OVER:
         raise Refused('That session is over.', 409)
-    if _leaving(store, id) and not one['away']:  # nothing is opened only to be stopped
+    if leaving(store, id) and not one['away']:  # nothing is opened only to be stopped
         raise Refused('That session is being stopped.', 409)
     with store.change():
         revoke(store, session=id)
@@ -1558,7 +1715,7 @@ def new_key(store: Store, name: str, id: str) -> str:
         who = who_has(store, key)
         if who is None:
             raise Refused('Somebody behind this session was let go, so it does not start.', 403)
-        who.may_change(one['project'])
+        who.may_add(one['project'])
         return key
 
 
@@ -1574,7 +1731,7 @@ def finished(store: Store, name: str, job: str, error: str = '') -> None:
             return
         one = session(store, row['session'])
         if error:
-            stops = row['kind'] != 'look' and _leaving(store, one['id'])  # its end is up to that
+            stops = row['kind'] != 'look' and leaving(store, one['id'])  # its end is up to that
             if row['kind'] not in ('start', 'say', 'look') or stops:
                 _log(store, one['id'], 'trouble', error)
             elif one['state'] not in OVER:  # else how it ended stays as it is
@@ -1639,7 +1796,7 @@ def lead_now(store: Store, talk: Talk) -> Row | None:
         talk.lead,
         talk.person,
     )
-    return next((one for one in rows if not _leaving(store, one['id'])), None)
+    return next((one for one in rows if not leaving(store, one['id'])), None)
 
 
 def talk(store: Store, who: Who, project: str, text: str, lead: str = crew.ORCHESTRATOR) -> None:
@@ -1710,7 +1867,7 @@ def tell_overturned(store: Store) -> None:
         'SELECT d.id, d.project FROM decisions d JOIN projects p ON p.id = d.project'
         ' WHERE d.overturned IS NOT NULL AND d.told = 0 AND p.archived = 0 ORDER BY d.overturned'
     ):
-        with _apart(row['project']):
+        with apart(row['project']):
             one = decisions.get(store, row['id'])
             where = f' on {one["ticket"]}' if one['ticket'] else ''
             # Not the words of the decision: an agent wrote those, and the page shows this as the owner's.
@@ -1738,7 +1895,7 @@ def tell_overturned(store: Store) -> None:
 
 
 @contextmanager
-def _apart(project: str) -> Generator[None]:
+def apart(project: str) -> Generator[None]:
     """Around what a round of the clock does for one project: its fault is not the others'."""
     try:
         yield
@@ -1760,7 +1917,7 @@ def dispatch(store: Store) -> list[str]:
     """One round: for projects that want it, gives each free ticket to the role its state asks for."""
     started = []
     for project in store.all('SELECT id FROM projects WHERE archived = 0'):
-        with _apart(project['id']):
+        with apart(project['id']):
             settings = projects.get(store, project['id'])['settings']
             seen: set[str] = set()
             while settings['auto']:
@@ -1771,7 +1928,7 @@ def dispatch(store: Store) -> list[str]:
                     break
                 seen.add(one['key'])
                 # Refused: something changed since, and the next round looks again.
-                with _apart(f'{project["id"]}, {one["key"]}'), suppress(Refused):
+                with apart(f'{project["id"]}, {one["key"]}'), suppress(Refused):
                     start(store, KAIROS, project['id'], one['key'], _worker(settings, one))
                     started.append(one['key'])
     return started
@@ -1797,7 +1954,7 @@ def wake(store: Store) -> list[str]:
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         project = row['id']
         talk = Talk(project)  # the owner's: only the owner has an orchestrator yet
-        with _apart(project):
+        with apart(project):
             if not projects.get(store, project)['settings']['coordinator']:
                 store.run('DELETE FROM marks WHERE project = ? AND name = ?', project, _told_mark(talk))
                 continue

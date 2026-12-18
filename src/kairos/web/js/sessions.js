@@ -95,5 +95,5 @@ function Session({ id, project, overview, ask }) {
       ${s.state === 'failed' && s.waiting && html`<div class="trouble-line">${s.waiting}</div>`}
       ${s.state === 'working' && html`<div class="meander" style="max-width:96px"></div>`}
     </div>
-    ${speaks && (!over || mayRule(project)) && html`<${Say} hint=${over ? 'Say something to wake it up again' : 'Say something to this session'} onSay=${async (text) => { atEnd.current = true; const ok = await act('POST', `sessions/${id}/say`, { text }); again(); return ok; }} />`}`;
+    ${speaks && (!over || (mayRule(project) && !s.schedule)) && html`<${Say} hint=${over ? 'Say something to wake it up again' : 'Say something to this session'} onSay=${async (text) => { atEnd.current = true; const ok = await act('POST', `sessions/${id}/say`, { text }); again(); return ok; }} />`}`;
 }

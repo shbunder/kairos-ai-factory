@@ -58,6 +58,7 @@ class Runner:
         self.over = threading.Event()
         self._reports = threading.Lock()  # one at a time, so an older look never comes after a newer one
         self._turns: dict[str, threading.Lock] = {}
+        self._thrown: dict[str, Running] = {}  # whose folder goes when their program ended
         self._state: Row = {}
         self._state_at = 0.0
         self._fetched: dict[str, float] = {}
@@ -231,12 +232,19 @@ class Runner:
             raise Refused(
                 f'This machine may not work on {repo_key(job["repo"])}. Its runner.toml says what it may.'
             )
+        scheduled = job.get('scheduled', False)
+        if scheduled and agent.far:
+            raise Refused(
+                f'{name} works outside this machine, where nothing keeps a session on a schedule from'
+                ' pushing. Give its role another coding agent.'
+            )
         space = job.get('space', job['project'])  # a project's further repository has folders of its own
-        folder = (
-            self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
-            if job['branch']
-            else self.spaces.for_reading(space, job['repo'], job['base'])
-        )
+        if scheduled:
+            folder = self.spaces.for_once(space, job['repo'], job['base'], job['session'])
+        elif job['branch']:
+            folder = self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
+        else:
+            folder = self.spaces.for_reading(space, job['repo'], job['base'])
         notes = self.config.root / 'sessions' / job['session']
         notes.mkdir(parents=True, exist_ok=True, mode=0o700)
         begun = notes / 'begun'
@@ -248,6 +256,7 @@ class Runner:
             environment=self.config.environment, model=job['model'], permission_mode=job['permission_mode'],
             resume=begun.exists(), first=first or kept.get('first', ''), project=job['project'],
             show=not hidden, lead=job.get('lead', job['role'] == 'orchestrator'),
+            scheduled=scheduled, most_cost=job.get('most_cost', 0),
         )  # fmt: skip
         if agent.far and (old := self.running.pop(job['session'], None)):
             old.stop()  # two programs never follow the same work
@@ -257,6 +266,8 @@ class Runner:
         fresh.write_text(json.dumps({'agent': agent.id, 'folder': str(folder), 'first': order.first}))
         fresh.replace(begun)
         self.running[job['session']] = running
+        if scheduled:
+            self._thrown[job['session']] = running
         return running
 
     def _hidden(self, agent: CodingAgent, job: Row) -> str:
@@ -277,6 +288,7 @@ class Runner:
             try:
                 self.report()
                 self._let_sleep()
+                self._throw_away()
             except Exception as problem:  # git that hangs, a full disk: the next round may go well
                 say(f'could not report: {why(problem)}')
             self.over.wait(REPORT)
@@ -292,6 +304,7 @@ class Runner:
             'repos': list(self.config.repos),  # so that the hub gives it nothing it would refuse
             'setup': self._setup,
             'hides': not self.config.show,
+            'scheduled': True,  # it keeps a session on a schedule from pushing, and throws its folder away
             'leads': True,  # it knows that a lead only reads: the hub gives one to no other runner
             **self._state,
         }
@@ -358,12 +371,20 @@ class Runner:
             if not running.alive:
                 self.running.pop(id, None)
 
+    def _throw_away(self) -> None:
+        """The folders of sessions on a schedule whose program ended. One that goes on gets a fresh one."""
+        for id in list(self._thrown):
+            with self._turns.setdefault(id, threading.Lock()):  # not while it is opened again
+                if self._thrown[id].gone:
+                    self.spaces.throw_away(self._thrown.pop(id).order.folder)
+
     def _sweep(self) -> None:
         """A runner that was killed may have left programs at work. They end before the hub hears that this
         one is there: it hands out anew what they were doing."""
         for notes in (self.config.root / 'sessions').glob('*'):
             if end_left_behind(notes):
                 self._clear(notes.name)
+        self.spaces.throw_all_away()
 
     def _clear(self, session: str) -> None:
         if agent := self._known.get(self._kept(session).get('agent', '')):

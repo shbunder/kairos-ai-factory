@@ -33,6 +33,8 @@ class Order:
     first: str = ''  # what it was asked when it began
     project: str = ''
     lead: bool = False  # people talk to it, and it only reads: no shell, no editor
+    scheduled: bool = False  # nobody reads along, and nothing of what it does in its folder is kept
+    most_cost: float = 0  # in dollars, as the agent counts it; it stops by itself there. 0: no such limit
     show: bool = False  # as a session its owner also sees in the agent's own app, where that can be
 
 

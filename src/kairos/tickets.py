@@ -277,7 +277,7 @@ def add(
 ) -> Row:
     """`history`: it comes from an earlier board, so it may already stand where only the owner moves one.
     That counts for a session the owner opened by hand, not for one Kairos started."""
-    who.may_change(project)
+    who.may_add(project)
     settings = projects.get(store, project)['settings']
     states = [s['id'] for s in settings['states']]
     state = state or states[0]
@@ -287,6 +287,7 @@ def add(
         who.only_owner(f'add a ticket in {state}')
     chosen = {k: v for k, v in fields.items() if k in EDITABLE and v is not None}
     _check_lead_adds(store, who, settings, state, chosen)
+    _check_scheduled_adds(who, states[0], state, chosen)
     if chosen.get('assignee'):
         _check_hands_out(store, who, project, {'assignee': ''})
     with store.change():
@@ -296,6 +297,9 @@ def add(
         if store.one('SELECT key FROM tickets WHERE project = ? AND key = ?', project, key):
             raise Refused(f'There already is a ticket {key}.', 409)
         chosen = _clean(store, project, {**chosen, 'title': title}, key)
+        if who.scheduled:
+            _check_no_double(store, project, settings, title)
+            chosen['found_by'] = who.session
         _check_covers(store, project, key, chosen.get('type', 'story'), chosen.get('covers') or [])
         if not history and any(s['id'] == state and s['column'] == 'closed' for s in settings['states']):
             bare = {'key': key, 'repo': '', 'branch': '', 'type': 'story', 'covers': []}
@@ -422,6 +426,42 @@ def _check_lead_adds(store: Store, who: Who, settings: Row, state: str, chosen: 
     if chosen.get('covers'):
         raise Refused('Of the leads, only the orchestrator puts tickets under a gate.', 403)
     _check_says_when(settings, state, chosen.get('done_when', ''))
+
+
+def _check_scheduled_adds(who: Who, first: str, state: str, chosen: Row) -> None:
+    """A session on a schedule adds what it found, at the start of the board, and hands out nothing."""
+    if not who.scheduled:
+        return
+    if chosen.get('type') != 'finding' or state != first:
+        raise Refused(f'A session on a schedule adds tickets of the type finding only, in {first}.', 403)
+    if given := [name for name in ('assignee', 'branch', 'covers', 'blocked_by') if chosen.get(name)]:
+        raise Refused(f'A session on a schedule does not say {given[0]} of what it found.', 403)
+
+
+def _check_no_double(store: Store, project: str, settings: Row, title: str) -> None:
+    """The same words in the title of a ticket that is open, or that was given up: the owner does not want
+    that one again each week. One that is done and found again is news."""
+    words = sorted(re.findall(r'\w+', title.lower()))
+    for old in findable(store, project, settings):
+        if sorted(re.findall(r'\w+', old['title'].lower())) == words:
+            how = 'is open' if old['open'] else 'was given up'
+            raise Refused(
+                f'{old["key"]} says the same and {how}, so this is no new finding. Is there something new'
+                f' about it, comment on {old["key"]}. Is it something else, say in the title what differs.',
+                409,
+            )
+
+
+def findable(store: Store, project: str, settings: Row) -> list[Row]:
+    """The tickets that say what is known already, the newest first: all but those that are done."""
+    passed = _passed(settings)
+    closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
+    rows = store.all(
+        'SELECT key, title, type, state FROM tickets WHERE project = ? AND state != ? ORDER BY created DESC',
+        project,
+        passed,
+    )
+    return [{**row, 'open': row['state'] not in closed} for row in rows]
 
 
 def _check_lead_changes(store: Store, who: Who, project: str, ticket: Row, after: Row, state: str) -> None:
@@ -651,6 +691,8 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
 def _check_can_have_one(who: Who, project: str, theirs: Row | None) -> None:
     if theirs is None:
         return
+    if theirs['schedule'] is not None:
+        raise Refused('A session on a schedule takes no ticket.', 409)
     if theirs['lead_of'] is not None:
         raise Refused('A lead works for the whole project, and takes no ticket.', 409)
     # One opened by hand may work on another project than its folder's, with a key that reaches both.

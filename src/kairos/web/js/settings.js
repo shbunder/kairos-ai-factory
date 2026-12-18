@@ -1,6 +1,7 @@
 // Settings: of the factory (look, machines, keys) and of one project (states, limits, who works).
 import { html, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast, whatShows } from './lib.js';
 import { Machine } from './home.js';
+import { Schedule } from './schedule.js';
 
 const KAIROS = 'git+https://github.com/shbunder/kairos-ai-factory';
 
@@ -170,6 +171,7 @@ export function ProjectSettings({ project, overview, refresh }) {
     ${s.main_checks.where && html`<label class="lab"><span>Only these checks, with commas between; empty is all of them</span><input class="field" value=${(s.main_checks.names || []).join(', ')} onChange=${(e) => set({ ...s, main_checks: { ...s.main_checks, names: e.target.value.split(',').map((w) => w.trim()).filter(Boolean) } })} /></label>`}
     <label class="lab"><span>A ticket that waits for another is free when that one is</span><select class="field" value=${s.free_when} onChange=${put('free_when')}><option value="done">Done</option><option value="landed">On main. A ticket can still say that it needs the test</option></select></label>
     <${Agents} project=${project} s=${s} set=${set} machines=${overview.machines} refresh=${refresh} />
+    <${Schedule} project=${project} agents=${s.agents} machines=${overview.machines} Brief=${RoleText} />
     <${Kinds} project=${project} s=${s} set=${set} />
     <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th><th>Who works on a gate</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td><td><${Worker} label=${`Who works on a gate in ${x.title}`} agents=${s.agents} value=${s.gate_workers[x.id]} set=${(role) => { const gate_workers = { ...s.gate_workers }; if (role) gate_workers[x.id] = role; else delete gate_workers[x.id]; set({ ...s, gate_workers }); }} /></td></tr>`)}</tbody></table></div></section>
     <div class="pair"><label class="lab"><span>Most sessions on one ticket, all roles together</span><input class="field" type="number" min="1" value=${s.sessions_per_ticket} onInput=${(e) => set({ ...s, sessions_per_ticket: e.target.value })} /></label>
