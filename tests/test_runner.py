@@ -1,92 +1,18 @@
 """The whole way: a hub on a real port, a runner, git, and a program in Claude's place."""
 
-import json
-import os
-import sys
-import threading
-from collections.abc import Callable, Generator
-from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
 import pytest
-from conftest import git, until
+from conftest import Floor, git, until
 
 from kairos import asks, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.runner import config
-from kairos.runner.config import Config
-from kairos.runner.run import Runner
 from kairos.runner.workspace import Workspaces
-from kairos.store import Row, Store
+from kairos.store import Store
 from kairos.who import OWNER, make_key, who_has
-
-
-@dataclass
-class Floor:
-    store: Store
-    runner: Runner
-    log: Path
-    root: Path
-
-    def session(self, id: str) -> Row:
-        return floor.session(self.store, id)
-
-    def reaches(self, id: str, state: str) -> Row:
-        return until(lambda: (one := self.session(id))['state'] == state and one)
-
-    def started(self) -> list[Row]:
-        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
-
-    def lines(self, id: str) -> list[str]:
-        return [line['text'] for line in floor.log(self.store, OWNER, id)]
-
-
-@pytest.fixture
-def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    bin = tmp_path / 'bin'
-    bin.mkdir()
-    program = bin / 'claude'
-    program.write_text(
-        f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).parent / "fake_claude.py"}" "$@"\n'
-    )
-    program.chmod(0o755)
-    monkeypatch.setenv('PATH', f'{bin}:{os.environ["PATH"]}')
-    monkeypatch.setenv('FAKE_LOG', str(tmp_path / 'claude.log'))
-    monkeypatch.setenv('ANTHROPIC_API_KEY', 'left behind')
-    monkeypatch.setenv('CLAUDECODE', '1')
-    return tmp_path / 'claude.log'
-
-
-@pytest.fixture
-def go(store: Store, address: str, repo: Path, tmp_path: Path, fake: Path) -> Generator[Callable[..., Floor]]:
-    projects.create(store, OWNER, 'thing', 'Thing', '', str(repo), {'prefix': 'T'})
-    threads: list[tuple[Runner, threading.Thread]] = []
-
-    def begin(**more: object) -> Floor:
-        key = make_key(store, 'machine', 'box')
-        told = {
-            'repos': (str(repo).lower().removesuffix('.git'),),
-            'root': tmp_path / 'kairos',
-            **more,
-        }
-        runner = Runner(Config(address, key, name='Big Box', kind='server', **told))  # type: ignore[arg-type]
-        thread = threading.Thread(target=runner.run)
-        thread.start()
-        threads.append((runner, thread))
-        until(lambda: any(m['on'] and m['report'].get('plan') for m in _reported(store, runner)))
-        return Floor(store, runner, fake, tmp_path / 'kairos')
-
-    yield begin
-    for runner, thread in threads:
-        runner.over.set()
-        thread.join(30)
-
-
-def _reported(store: Store, runner: Runner) -> list[Row]:
-    if runner._state and not any(m['report'].get('plan') for m in floor.machines(store)):
-        runner.report()
-    return floor.machines(store)
 
 
 def test_a_machine_shows_its_own_name_and_plan(go: Callable[..., Floor]) -> None:

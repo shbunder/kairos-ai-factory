@@ -11,6 +11,8 @@ from collections.abc import Callable
 from kairos.runner.agents import CodingAgent, Order
 from kairos.store import Row
 
+NOTHING_FOLLOWS = 30.0
+
 type Tell = Callable[[str, Row], str]
 
 
@@ -25,6 +27,10 @@ class Running:
         self.quiet_since: float | None = None
         self._cost = 0.0
         self._closing = False
+        self._unanswered = 0  # messages it got and has not finished a turn for
+        self._given: list[str] = []
+        self._heard = 0
+        self._count = threading.Lock()
         self._errors = order.notes / 'errors.txt'
         with self._errors.open('w') as errors:
             self._process = subprocess.Popen(
@@ -45,11 +51,14 @@ class Running:
     def alive(self) -> bool:
         return self._process.poll() is None and not self._closing
 
-    def say(self, text: str) -> bool:
-        """False when it is no longer there to hear it."""
+    def say(self, text: str, job: str = '') -> bool:
+        """False when it is no longer there to hear it. `job`: the hub's name for this message."""
         if not self.alive or self._process.stdin is None:
             return False
         self.quiet_since = None
+        with self._count:
+            self._unanswered += 1
+            self._given.append(job)
         try:
             self._process.stdin.write(self.agent.message(text) + '\n')
             self._process.stdin.flush()
@@ -64,6 +73,10 @@ class Running:
         if self._process.stdin:
             with contextlib.suppress(OSError):  # it was already gone
                 self._process.stdin.close()
+
+    def closing(self) -> None:
+        """The runner stops: when the program ends now, that is no failure."""
+        self._closing = True
 
     def stop(self, wait: float = 10) -> None:
         """Ends the agent and every program it started."""
@@ -80,15 +93,41 @@ class Running:
                 continue
         self._reader.join(wait)
 
+    def _turn_over(self) -> Row:
+        """`idle`, unless another message came in during the turn: then the next turn is about to start.
+        An agent may also have taken that message along in this turn. So when nothing follows, it is idle."""
+        with self._count:
+            self._unanswered = max(0, self._unanswered - 1)
+            if not self._unanswered:
+                return {'state': 'idle', 'given': [*self._given]}
+            timer = threading.Timer(NOTHING_FOLLOWS, self._settle, (self._heard, self._unanswered))
+        timer.daemon = True
+        timer.start()
+        return {'state': 'working'}
+
+    def _settle(self, heard: int, unanswered: int) -> None:
+        with self._count:
+            if self._heard != heard:
+                return
+            self._unanswered -= unanswered
+            over, given = self._unanswered == 0, [*self._given]
+        if (
+            over
+            and self.alive
+            and self.tell(self.id, {'state': 'idle', 'given': given}) in ('ended', 'failed')
+        ):
+            self.close()
+
     def _listen(self) -> None:
         for line in self._process.stdout or ():
             heard = self.agent.read(line)
+            self._heard += 1
             news: Row = {}
             if heard.lines:
                 news['lines'] = heard.lines
             if heard.turn_over:
                 # The agent counts from the start of its process; the hub adds up.
-                news |= {'state': 'idle', 'cost': max(0.0, heard.cost - self._cost)}
+                news |= {**self._turn_over(), 'cost': max(0.0, heard.cost - self._cost)}
                 self._cost = max(self._cost, heard.cost)
                 self.trouble = heard.trouble
                 self.quiet_since = time.monotonic()

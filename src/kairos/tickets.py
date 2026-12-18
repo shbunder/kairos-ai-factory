@@ -100,14 +100,18 @@ def add(
     key: str = '',
     state: str = '',
     quiet: bool = False,
+    history: bool = False,
     **fields: Any,
 ) -> Row:
+    """`history`: it comes from an earlier board, so it may already stand where only the owner moves one."""
     who.may_use(project)
     settings = projects.get(store, project)['settings']
     states = [s['id'] for s in settings['states']]
     state = state or states[0]
     if state not in states:
         raise Refused(f'{state} is not a state here. Choose from: {", ".join(states)}.')
+    if not history and any(s['id'] == state and s.get('owner') for s in settings['states']):
+        who.only_owner(f'add a ticket in {state}')
     chosen = {k: v for k, v in fields.items() if k in EDITABLE and v is not None}
     with store.change():
         key = key or _next_key(store, project, settings['prefix'] or 'T')
@@ -149,6 +153,7 @@ def edit(
 ) -> Row:
     """`version`: the one the change was made on. Somebody else's change in between is never overwritten."""
     who.may_use(project)
+    _own_ticket_only(store, who, project, key)
     with store.change():
         ticket = get(store, project, key)
         if version is not None and version != ticket['version']:
@@ -156,6 +161,8 @@ def edit(
         chosen = {k: v for k, v in fields.items() if k in EDITABLE and v is not None and v != ticket[k]}
         if chosen:
             _clean(store, project, chosen, key)
+            if 'branch' in chosen and _works_on_one(store, who):
+                raise Refused('A session stays on the branch it was given.', 403)
             store.set(
                 'tickets',
                 {'project': project, 'key': key},
@@ -171,12 +178,17 @@ def edit(
     return get(store, project, key)
 
 
+def _works_on_one(store: Store, who: Who) -> Row | None:
+    """The session asking, when it has a ticket of its own rather than the whole project."""
+    if who.session is None:
+        return None
+    return store.one("SELECT ticket, role FROM sessions WHERE id = ? AND role != 'orchestrator'", who.session)
+
+
 def _own_ticket_only(store: Store, who: Who, project: str, key: str) -> None:
     """A builder moves its own ticket. Only the orchestrator and people move others."""
-    if who.session is None:
-        return
-    session = store.one('SELECT ticket, role FROM sessions WHERE id = ?', who.session)
-    if session and session['role'] != 'orchestrator' and session['ticket'] not in (None, key):
+    session = _works_on_one(store, who)
+    if session and session['ticket'] not in (None, key):
         raise Refused(
             f'This session works on {session["ticket"]}. Report what you found as a new ticket.', 403
         )
@@ -235,6 +247,9 @@ def claim(store: Store, who: Who, project: str, key: str, session: str) -> Row:
         if ticket['session'] not in (None, session):
             raise Refused(f'{key} is taken by the session {ticket["session"][:8]}.', 409)
         settings = projects.get(store, project)['settings']
+        theirs = store.one('SELECT project FROM sessions WHERE id = ?', session)
+        if theirs and theirs['project'] not in (None, project):
+            raise Refused('That session works on another project.', 403)
         column = {s['id']: s['column'] for s in settings['states']}
         if column[ticket['state']] == 'closed':
             raise Refused(f'{key} is closed.', 409)

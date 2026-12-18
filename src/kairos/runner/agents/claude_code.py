@@ -55,7 +55,8 @@ class ClaudeCode:
     def _settings(self) -> Row:
         approve = {
             'type': 'command',
-            'command': f'"{sys.executable}" -m kairos.runner.approve',
+            # -I: a file in the folder it works in must not stand in for one of ours.
+            'command': f'"{sys.executable}" -I -m kairos.runner.approve',
             'timeout': 43200,
         }
         return {
@@ -109,8 +110,10 @@ class ClaudeCode:
         out['plan'] = _plan(ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env))
         return out
 
-    def others(self) -> list[Row]:
-        listed = _json(ask('claude', 'agents', '--json', env=_clean_environment())) or []
+    def others(self) -> list[Row] | None:
+        listed = _json(ask('claude', 'agents', '--json', env=_clean_environment()))
+        if listed is None:
+            return None
         return [
             {
                 'id': one['sessionId'],

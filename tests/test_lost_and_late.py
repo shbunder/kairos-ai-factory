@@ -1,0 +1,188 @@
+"""What happens when news is late, gets lost, or comes at the same time as other news."""
+
+import socket
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from conftest import Floor, until
+
+from kairos import asks, floor, projects, tickets
+from kairos.errors import Refused
+from kairos.front import Front
+from kairos.runner import session as session_module
+from kairos.runner.agents.claude_code import ClaudeCode
+from kairos.settings import Settings
+from kairos.store import Store, now
+from kairos.who import OWNER, Who
+
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
+
+
+def work(store: Store, key: str = 'T-1') -> str:
+    floor.hello(store, 'box', BOX)
+    tickets.add(store, OWNER, 'thing', 'Something', key=key)
+    return floor.start(store, OWNER, 'thing', key)['id']
+
+
+def finish_all(store: Store) -> None:
+    for job in floor.take(store, 'box'):
+        floor.finished(store, 'box', job['id'])
+
+
+# On the hub
+
+
+def test_an_answer_during_the_turn_keeps_the_session(store: Store, project: str) -> None:
+    id = work(store)
+    finish_all(store)
+    floor.heard(store, 'box', id, {'state': 'working'})
+    floor.say(store, OWNER, id, 'Blue')
+    job = floor.take(store, 'box')[0]['id']
+    assert floor.heard(store, 'box', id, {'state': 'idle', 'given': []}) == 'working'
+    assert tickets.get(store, project, 'T-1')['session'] == id
+    assert floor.heard(store, 'box', id, {'state': 'idle', 'given': [job]}) == 'ended'
+
+
+def test_late_news_wakes_nobody(store: Store, project: str) -> None:
+    id = work(store)
+    floor.end(store, id, 'ended')
+    assert floor.heard(store, 'box', id, {'state': 'working'}) == 'ended'
+
+
+def test_a_job_that_got_lost_is_offered_again(store: Store, project: str) -> None:
+    work(store)
+    first = floor.take(store, 'box')
+    assert floor.take(store, 'box') == []
+    store.run('UPDATE jobs SET taken = ?', now() - 60)
+    assert [job['id'] for job in floor.take(store, 'box')] == [first[0]['id']]
+    floor.finished(store, 'box', first[0]['id'])
+    store.run('UPDATE jobs SET taken = ?', now() - 60)
+    assert floor.take(store, 'box') == []
+
+
+def test_a_message_that_could_not_be_given_frees_the_ticket(store: Store, project: str) -> None:
+    id = work(store)
+    finish_all(store)
+    floor.say(store, OWNER, id, 'Go on')
+    floor.finished(store, 'box', floor.take(store, 'box')[0]['id'], 'no network')
+    assert floor.session(store, id)['state'] == 'failed'
+    assert tickets.get(store, project, 'T-1')['session'] is None
+
+
+def test_after_a_restart_one_that_waited_for_permission_goes_on(store: Store, project: str) -> None:
+    id = work(store)
+    finish_all(store)
+    ask = asks.add(store, Who('agent', 'b', project, id), project, 'May it?', 'ls', kind='permission')
+    store.set('sessions', {'id': id}, state='waiting')
+    floor.hello(store, 'box', BOX)
+    assert asks.get(store, ask['id'])['answered'] is not None
+    assert [(j['kind'], j['session']) for j in floor.take(store, 'box')] == [('say', id)]
+
+
+def test_a_ticket_taken_before_the_first_report_is_freed_at_the_end(store: Store, project: str) -> None:
+    tickets.add(store, OWNER, project, 'Something', key='T-1')
+    tickets.claim(store, OWNER, project, 'T-1', 'by-hand')
+    floor.report(store, 'box', {**BOX, 'sessions': [{'id': 'by-hand', 'state': 'working'}]})
+    assert floor.session(store, 'by-hand')['ticket'] == 'T-1'
+    floor.report(store, 'box', BOX)  # it could not tell: nothing is over
+    assert tickets.get(store, project, 'T-1')['session'] == 'by-hand'
+    floor.report(store, 'box', {**BOX, 'sessions': []})
+    assert tickets.get(store, project, 'T-1')['session'] is None
+
+
+def test_one_odd_project_does_not_stop_the_others(store: Store, project: str) -> None:
+    floor.hello(store, 'box', BOX)
+    projects.create(store, OWNER, 'able', 'Able', settings={'auto': True, 'prefix': 'A'})
+    with pytest.raises(Refused):
+        projects.update(store, OWNER, project, settings={'auto': True, 'workers': {'ready': None}})
+    tickets.add(store, OWNER, 'able', 'Go', state='ready')
+    assert floor.dispatch(store) == ['A-1']
+
+
+# On a machine
+
+
+def test_a_program_that_cannot_tell_is_not_an_empty_list(
+    fake: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert ClaudeCode().others() == []
+    monkeypatch.setenv('FAKE_AGENTS', 'not what you expect')
+    assert ClaudeCode().others() is None
+
+
+def test_stopping_the_runner_fails_no_session(go: Callable[..., Floor]) -> None:
+    it = go(room=3)
+    ids = []
+    for number in range(3):
+        tickets.add(it.store, OWNER, 'thing', 'Slow', key=f'T-{number}')
+        ids.append(floor.start(it.store, OWNER, 'thing', f'T-{number}', words='please take long')['id'])
+    for id in ids:
+        it.reaches(id, 'working')
+    until(lambda: len(it.runner.running) == 3)
+    it.runner.over.set()
+    until(lambda: not any(one._process.poll() is None for one in it.runner.running.values()))
+    time.sleep(0.3)
+    assert {it.session(id)['state'] for id in ids} == {'working'}
+
+
+def test_one_bad_round_does_not_end_the_reports(
+    go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    it = go()
+    rounds: list[int] = []
+
+    def report() -> None:
+        rounds.append(1)
+        raise subprocess.TimeoutExpired('git fetch', 300)
+
+    monkeypatch.setattr(it.runner, 'report', report)
+    monkeypatch.setattr('kairos.runner.run.REPORT', 0.01)
+    thread = threading.Thread(target=it.runner.watch, daemon=True)
+    thread.start()
+    until(lambda: len(rounds) > 2)
+
+
+def test_two_messages_are_two_turns_or_one(
+    go: Callable[..., Floor],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`please take along` answers two messages in one turn, as a real agent may."""
+    monkeypatch.setattr(session_module, 'NOTHING_FOLLOWS', 0.3)
+    it = go()
+    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor.start(it.store, OWNER, 'thing', 'T-1', words='please take along')['id']
+    it.reaches(id, 'working')
+    until(lambda: id in it.runner.running)
+    floor.say(it.store, OWNER, id, 'And blue')
+    it.reaches(id, 'ended')
+    assert any('And blue' in line for line in it.lines(id) if line.startswith('together'))
+
+
+# The front
+
+
+@pytest.mark.parametrize(
+    'host', [None, '', 'x.example.com:', 'x.example.com:99999', 'a b', '127.0.0.1@x.example.com', '[::1', '/']
+)
+def test_an_odd_name_is_not_the_hubs_own(address: str, host: str | None) -> None:
+    port = int(address.rsplit(':', 1)[1])
+    with socket.create_connection(('127.0.0.1', port), timeout=5) as line:
+        head = '' if host is None else f'Host: {host}\r\n'
+        line.sendall(f'GET /api/health HTTP/1.1\r\n{head}Connection: close\r\n\r\n'.encode())
+        said = line.recv(200).decode()
+    assert said.split()[1] in ('400', '404'), said
+
+
+def test_many_open_streams_do_not_close_the_front(tmp_path: Path) -> None:
+    front = Front(lambda *_: None, Settings(data=tmp_path))  # type: ignore[arg-type,return-value]
+    assert front.client._transport._pool._max_connections > 10_000  # type: ignore[attr-defined]
+
+
+def test_the_service_stops_the_runner_first() -> None:
+    unit = Path(__file__).parent.parent / 'deploy/kairos-runner.service'
+    assert 'KillMode=mixed' in unit.read_text()

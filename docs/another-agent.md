@@ -11,6 +11,6 @@ An agent is one class with the methods of `CodingAgent` in [`src/kairos/runner/a
 | `message` | How a person's words go to its input |
 | `read` | What a line of its output means: words, a tool, the end of a turn, the cost |
 | `state` | The machine's sign-in and how full the plan is |
-| `others` | Sessions somebody opened by hand |
+| `others` | Sessions somebody opened by hand; `None` when it cannot tell now |
 
 Add the class in a module beside `claude_code.py` and name it in `agents()`. It gets the factory's tools over MCP, at the address and with the key in the `Order`. `tests/fake_claude.py` shows how to test it without a model.

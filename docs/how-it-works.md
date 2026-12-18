@@ -64,9 +64,9 @@ Four, each small and replaceable:
 |---|---|---|
 | Owner | You, in the browser | Everything; alone in answering questions |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
-| Agent | Claude Code, opened by you | Tickets, documents, screens, sessions |
-| Session | One session the runner started | The same, for its own project, its own ticket and its own lifetime |
+| Agent | Claude Code, opened by you | Tickets, documents, roles, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, or say which states are yours alone |
+| Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator: every ticket of the project, and sessions |
 
-A session that wants to do something Claude Code does not allow by itself asks you, on the page. No answer is a no. Kairos never starts an agent with its permission checks switched off.
+A session that wants to do something Claude Code does not allow by itself asks you, on the page, and you see all of it. What is too long to show cannot be allowed. No answer is a no. Kairos never starts an agent with its permission checks switched off.
 
 A project's own HTML page is shown in a sealed frame: it can draw anything and reach nothing.

@@ -17,6 +17,7 @@ BUSY = ('queued', 'starting', 'working', 'waiting')
 OVER = ('ended', 'failed')
 PLAN_FULL = 90  # percent of the Claude plan; above it nothing starts by itself
 RESTARTED = 'The machine restarted while you worked. See where you were, and go on.'
+AGAIN = 30.0  # a job taken this many seconds ago, and not finished, is offered again
 TRIES = 3  # sessions of one role on one ticket, started by themselves
 ROLES = Path(__file__).parent / 'roles'
 
@@ -50,9 +51,27 @@ def hello(store: Store, name: str, told: Row) -> None:
         store.put('machines', ('id',), id=name, seen=now(), report=_kept(told))
         store.run("UPDATE jobs SET state = 'waiting' WHERE machine = ? AND state = 'taken'", name)
         for cut_off in store.all(
-            "SELECT id FROM sessions WHERE machine = ? AND ours = 1 AND state = 'working'", name
+            "SELECT id, project FROM sessions WHERE machine = ? AND ours = 1 AND (state = 'working' OR id IN"
+            " (SELECT session FROM asks WHERE kind = 'permission' AND answered IS NULL))",
+            name,
         ):
+            _forget_permissions(store, cut_off, 'The machine restarted')
             _job(store, name, 'say', cut_off['id'], {'text': RESTARTED})
+            store.set('sessions', {'id': cut_off['id']}, state='starting', waiting='', updated=now())
+    store.tell('', 'machines')
+
+
+def leave(store: Store, name: str) -> None:
+    """Its key ended. The sessions on it lose theirs, and their tickets are free for another machine."""
+    with store.change():
+        for one in store.all('SELECT id FROM sessions WHERE machine = ? AND ours = 1', name):
+            revoke(store, session=one['id'])
+        here = store.all(
+            "SELECT id FROM sessions WHERE machine = ? AND ours = 1 AND state NOT IN ('ended', 'failed')",
+            name,
+        )
+        for one in here:
+            end(store, one['id'], 'ended', 'This machine no longer works for the factory')
     store.tell('', 'machines')
 
 
@@ -90,9 +109,9 @@ def _see_sessions(store: Store, name: str, seen: list[Row]) -> None:
     known = {r['id']: r for r in store.all('SELECT * FROM sessions WHERE machine = ?', name)}
     touched: set[str] = set()
     for one in seen:
-        old = known.get(one['id'])
-        if old and old['ours']:
-            continue
+        old = known.get(one['id']) or store.one('SELECT * FROM sessions WHERE id = ?', one['id'])
+        if old and (old['ours'] or old['machine'] != name):
+            continue  # it tells its own news, or it is somebody else's
         project = projects.by_repo(store, one.get('repo') or '')
         new = {
             'name': one.get('name') or '', 'state': one['state'], 'waiting': one.get('waiting') or '',
@@ -101,6 +120,9 @@ def _see_sessions(store: Store, name: str, seen: list[Row]) -> None:
         }  # fmt: skip
         if old is None or any(old[k] != v for k, v in new.items()):
             started = one.get('started') or now()
+            if old is None:  # it may have taken a ticket before this machine told about it
+                has = store.one('SELECT key, project FROM tickets WHERE session = ?', one['id'])
+                new |= {'ticket': has['key'], 'project': has['project']} if has else {}
             store.put('sessions', ('id',), id=one['id'], machine=name, started=started, updated=now(), **new)
             touched.add(new['project'] or '')
     here = {one['id'] for one in seen}
@@ -346,12 +368,7 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
     with store.change():
         store.set('sessions', {'id': id}, state=state, waiting=why, updated=now())
         revoke(store, session=id)
-        store.run(
-            "UPDATE asks SET answer = 'The session ended', answered = ?"
-            " WHERE session = ? AND kind = 'permission' AND answered IS NULL",
-            now(),
-            id,
-        )
+        _forget_permissions(store, one, 'The session ended')
         if one['project'] and one['ticket']:
             tickets.release(store, one['project'], one['ticket'], id)
             if state == 'failed':
@@ -362,8 +379,24 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
     store.tell(one['project'] or '', 'asks')
 
 
-def _after_turn(store: Store, one: Row) -> tuple[str, str]:
-    """A session finished its turn. It waits for the owner, for a next message, or its work is over."""
+def _forget_permissions(store: Store, one: Row, why: str) -> None:
+    """Whoever asked is no longer there to hear the answer."""
+    store.run(
+        'UPDATE asks SET answer = ?, answered = ?'
+        " WHERE session = ? AND kind = 'permission' AND answered IS NULL",
+        why, now(), one['id'],
+    )  # fmt: skip
+    store.tell(one['project'] or '', 'asks')
+
+
+def _after_turn(store: Store, one: Row, given: list[str]) -> tuple[str, str]:
+    """A session finished its turn. It waits for the owner, for a next message, or its work is over.
+    `given`: the messages it had when it finished."""
+    on_their_way = store.all(
+        "SELECT id FROM jobs WHERE session = ? AND kind = 'say' AND state IN ('waiting', 'taken')", one['id']
+    )
+    if any(job['id'] not in given for job in on_their_way):
+        return 'working', ''
     asked = store.one('SELECT question FROM asks WHERE session = ? AND answered IS NULL', one['id'])
     if asked:
         return 'waiting', asked['question']
@@ -387,8 +420,8 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
                     store.tell(one['project'], 'thread')
         state, waiting = news.get('state', ''), news.get('waiting', '')
         if state == 'idle':
-            state, waiting = _after_turn(store, one)
-        if state and state not in OVER:
+            state, waiting = _after_turn(store, one, news.get('given') or [])
+        if state and state not in OVER and one['state'] not in OVER:  # late news wakes nobody
             store.set('sessions', {'id': id}, state=state, waiting=waiting)
         cost = one['cost'] + float(news.get('cost') or 0)
         store.set(
@@ -413,11 +446,15 @@ def _job(store: Store, place: str, kind: str, id: str, payload: Row) -> None:
 
 
 def take(store: Store, name: str) -> list[Row]:
-    """The jobs for this machine, in order, each with what its session needs."""
+    """The jobs for this machine, in order, each with what its session needs. One it took and said nothing
+    about is offered again: the answer may have got lost on the way. A runner does each job once."""
     out = []
     with store.change():
         for job in store.all(
-            "SELECT * FROM jobs WHERE machine = ? AND state = 'waiting' ORDER BY rowid", name
+            'SELECT * FROM jobs WHERE machine = ?'
+            " AND (state = 'waiting' OR (state = 'taken' AND taken < ?)) ORDER BY rowid",
+            name,
+            now() - AGAIN,
         ):
             store.set('jobs', {'id': job['id']}, state='taken', taken=now())
             if not job['session']:
@@ -454,6 +491,8 @@ def new_key(store: Store, name: str, id: str) -> str:
     one = session(store, id)
     if one['machine'] != name or not one['ours']:
         raise Refused('That session is not on this machine.', 403)
+    if one['state'] in OVER:
+        raise Refused('That session is over.', 409)
     with store.change():
         revoke(store, session=id)
         return make_key(store, 'agent', one['name'], one['project'], id)
@@ -463,9 +502,11 @@ def finished(store: Store, name: str, job: str, error: str = '') -> None:
     row = store.one('SELECT * FROM jobs WHERE id = ? AND machine = ?', job, name)
     if row is None:
         raise missing('That job')
+    if row['state'] in ('done', 'failed'):
+        return
     store.set('jobs', {'id': job}, state='failed' if error else 'done', error=error, finished=now())
     if error and row['session']:
-        if row['kind'] == 'start':
+        if row['kind'] in ('start', 'say'):
             end(store, row['session'], 'failed', error)
         else:
             _log(store, row['session'], 'trouble', error)

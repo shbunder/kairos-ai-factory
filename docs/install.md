@@ -39,7 +39,14 @@ On a Mac, run `kairos runner` in a terminal, or from a launch agent.
 
 1. A tunnel with `factory.example.com` to `http://localhost:7450`.
 2. Cloudflare Access in front: an application for the whole host name that lets in only your own address.
-3. A second Access application with the policy *Bypass* for the paths `/mcp`, `/api/runner`, `/api/agent` and `/api/hook`. Programs go there, with a Kairos key of their own; without one they get nothing.
+3. A way through for programs. For **runners**, a service token: make one in Access, add a policy with the action *Service Auth* for it to the application, and join with it. Nothing opens to the world:
+
+   ```sh
+   kairos join https://factory.example.com --key KEY --repo 'github.com/me/*' \
+     --header CF-Access-Client-Id=ID --header CF-Access-Client-Secret=SECRET
+   ```
+
+   The **plugin** on another machine cannot send a service token yet. It needs a second Access application with the policy *Bypass* for the paths `/mcp` and `/api/agent`. Programs go there with a Kairos key of their own; without one they get nothing.
 4. `~/.config/kairos/hub.env`, then `systemctl --user restart kairos-hub`:
 
 ```sh

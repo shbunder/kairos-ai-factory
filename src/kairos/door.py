@@ -8,6 +8,7 @@ carry the header X-Kairos, which no other site can make it send.
 import hashlib
 import hmac
 import secrets
+import threading
 import time
 from typing import Any
 
@@ -17,7 +18,7 @@ from fastapi import Request
 from kairos.errors import Refused
 from kairos.settings import Settings
 from kairos.store import Store
-from kairos.who import OWNER, Who, who_has
+from kairos.who import OWNER, Who, key_id, still_good, who_has
 
 COOKIE = 'kairos'
 STAYS = 30 * 86400
@@ -34,18 +35,23 @@ class Door:
             secret.write_text(secrets.token_hex(32))
         self._secret = secret.read_text().encode()
         self._wrong: list[float] = []
-        self._access_keys: Any = None
+        self._access_keys: dict[str, Any] = {}
+        self._fetched = 0.0
+        self._fetching = threading.Lock()
 
-    def cookie(self) -> str:
-        until = str(int(time.time()) + STAYS)
-        return f'{until}.{self._sign(until)}'
+    def cookie(self, key: str) -> str:
+        """Good for a while, and only as long as the key it was given for."""
+        told = f'{int(time.time()) + STAYS}.{key}'
+        return f'{told}.{self._sign(told)}'
 
     def _sign(self, text: str) -> str:
         return hmac.new(self._secret, text.encode(), hashlib.sha256).hexdigest()
 
     def _good_cookie(self, value: str) -> bool:
-        until, _, sign = value.partition('.')
-        return until.isdigit() and hmac.compare_digest(sign, self._sign(until)) and int(until) > time.time()
+        told, _, sign = value.rpartition('.')
+        until, _, key = told.partition('.')
+        signed = hmac.compare_digest(sign.encode(), self._sign(told).encode())
+        return signed and int(until) > time.time() and still_good(self.store, key)
 
     def sign_in(self, key: str) -> str:
         """A cookie for the owner's key. After ten wrong keys in a minute, nobody gets in for a while."""
@@ -57,14 +63,23 @@ class Door:
         if who is None or not who.owner:
             self._wrong.append(now)
             raise Refused("That is not the owner's key.", 401)
-        return self.cookie()
+        return self.cookie(key_id(self.store, key.strip()))
+
+    def _access_key(self, team: str, name: str) -> Any:
+        """Cloudflare's key with that name. A made-up name does not keep the hub fetching."""
+        with self._fetching:
+            if name not in self._access_keys and time.time() - self._fetched > 60:
+                self._fetched = time.time()
+                known = jwt.PyJWKClient(f'{team}/cdn-cgi/access/certs', timeout=5).get_signing_keys()
+                self._access_keys = {str(one.key_id): one.key for one in known}
+            if name not in self._access_keys:
+                raise jwt.InvalidKeyError(name)
+            return self._access_keys[name]
 
     def _through_access(self, token: str) -> bool:
         team = f'https://{self.settings.access_team}.cloudflareaccess.com'
-        if self._access_keys is None:
-            self._access_keys = jwt.PyJWKClient(f'{team}/cdn-cgi/access/certs', cache_keys=True)
         try:
-            key = self._access_keys.get_signing_key_from_jwt(token).key
+            key = self._access_key(team, str(jwt.get_unverified_header(token).get('kid')))
             told = jwt.decode(
                 token, key, algorithms=['RS256'], audience=self.settings.access_audience, issuer=team
             )

@@ -54,16 +54,51 @@ def check_states(states: Any) -> None:
         raise Refused('A project needs at least one state in each column: backlog, active and closed.')
 
 
-def _settings(given: Row, before: Row) -> Row:
+def check_address(repo: str) -> None:
+    """Only a plain address: no other one can hide in it, and git reads it the way `repo_key` does."""
+    if not is_plain(repo):
+        raise Refused('A repository address has no .., ?, #, %, backslash or space.')
+
+
+def is_plain(repo: str) -> bool:
+    return not re.search(r'\.\.|[?#%\\\s\x00-\x1f]', repo)
+
+
+def _check_kinds(given: Row) -> None:
+    for name, value in given.items():
+        if type(value) is not type(DEFAULTS[name]):
+            raise Refused(f'The setting {name} is like {DEFAULTS[name]!r}.')
+    numbers = given.get('at_most', {}).values()
+    if any(type(number) is not int or number < 0 for number in numbers):
+        raise Refused('The setting at_most holds whole numbers.')
+    for name in ('areas', 'models', 'workers'):
+        if not all(isinstance(value, str) for value in given.get(name, {}).values()):
+            raise Refused(f'The setting {name} holds names.')
+
+
+def _owners_rules(who: Who, before: Row, after: Row) -> None:
+    """How free sessions are is the owner's to say: no other key widens it."""
+    for rule in ('auto', 'permission_mode'):
+        if before[rule] != after[rule]:
+            who.only_owner(f'change {rule}')
+    if {s['id'] for s in before['states'] if s.get('owner')} != {
+        s['id'] for s in after['states'] if s.get('owner')
+    }:
+        who.only_owner('say which states only the owner moves tickets to')
+
+
+def _settings(who: Who, given: Row, before: Row) -> Row:
     unknown = set(given) - set(DEFAULTS)
     if unknown:
         raise Refused(f'Unknown settings: {", ".join(sorted(unknown))}. Known: {", ".join(DEFAULTS)}.')
+    _check_kinds(given)
     merged = {**before, **given}
     check_states(merged['states'])
     if merged['permission_mode'] not in ('auto', 'acceptEdits', 'manual', 'plan', 'dontAsk'):
         raise Refused(
             'permission_mode is auto, acceptEdits, manual, plan or dontAsk. Kairos never skips them all.'
         )
+    _owners_rules(who, before, merged)
     return merged
 
 
@@ -76,10 +111,11 @@ def create(
         raise Refused('A project id is 2 to 40 small letters, digits and dashes, and starts with a letter.')
     if store.one('SELECT id FROM projects WHERE id = ?', id):
         raise Refused(f'There already is a project {id}.', 409)
+    check_address(repo)
     if repo and (other := by_repo(store, repo)):
         raise Refused(f'That repository already belongs to the project {other["id"]}.', 409)
     prefix = re.sub(r'[^A-Z]', '', name.upper())[:4] or id[:3].upper()
-    chosen = _settings(settings or {}, {**DEFAULTS, 'prefix': prefix})
+    chosen = _settings(who, settings or {}, {**DEFAULTS, 'prefix': prefix})
     with store.change():
         store.add('projects', id=id, name=name, about=about, repo=repo, settings=chosen, created=now())
         store.add(
@@ -98,8 +134,11 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         k: v for k, v in changes.items() if k in ('name', 'about', 'repo', 'archived') and v is not None
     }
     if changes.get('settings'):
-        fields['settings'] = _settings(changes['settings'], project['settings'])
+        fields['settings'] = _settings(who, changes['settings'], project['settings'])
         _states_in_use(store, id, fields['settings']['states'])
+    if 'repo' in fields:
+        who.only_owner('move a project to another repository')
+        check_address(fields['repo'])
     if 'archived' in fields:
         who.only_owner('archive a project')
     if fields.get('repo') and (other := by_repo(store, fields['repo'])) and other['id'] != id:

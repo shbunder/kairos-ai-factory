@@ -64,8 +64,9 @@ class CodingAgent(Protocol):
         """The machine's sign-in and plan: signed_in_until, plan, version, trouble."""
         ...
 
-    def others(self) -> list[Row]:
-        """Sessions a person opened on this machine: id, name, state, waiting, folder, started."""
+    def others(self) -> list[Row] | None:
+        """Sessions a person opened on this machine: id, name, state, waiting, folder, started. None when
+        it cannot be told now: then nothing is taken to be over."""
         ...
 
 

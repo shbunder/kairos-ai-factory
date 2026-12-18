@@ -5,6 +5,7 @@ port, while the door in front of it guards one name. Somebody with the server ca
 program on the same machine, like a project's test version: `KAIROS_FRONT`. Never from the web page.
 """
 
+import re
 from urllib.parse import urlsplit
 
 import httpx
@@ -22,6 +23,7 @@ HOP = {
     'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'proxy-connection', 'te',
     'trailer', 'transfer-encoding', 'upgrade',
 }  # fmt: skip
+_HOST = re.compile(r'(?P<name>\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:(?P<port>\d{1,5}))?')
 
 
 def read_names(text: str) -> dict[str, str]:
@@ -36,6 +38,15 @@ def read_names(text: str) -> dict[str, str]:
     return out
 
 
+def _name(scope: Scope) -> str:
+    """From the header itself: a library that finds it odd would fall back on this machine's own name."""
+    said = [value.decode('latin-1') for key, value in scope['headers'] if key == b'host']
+    good = _HOST.fullmatch(said[0]) if len(said) == 1 else None
+    if good is None or int(good['port'] or 0) > 65535:
+        return ''
+    return good['name'].strip('[]').lower()
+
+
 class Front:
     """Plain ASGI around the hub."""
 
@@ -44,14 +55,18 @@ class Front:
         self.own = HERE | {urlsplit(settings.address).hostname or 'localhost'}
         self.others = read_names(settings.front)
         # A long answer may be silent for minutes; only the start has a limit.
-        self.client = httpx.AsyncClient(timeout=httpx.Timeout(None, connect=5), follow_redirects=False)
+        self.client = httpx.AsyncClient(
+            timeout=httpx.Timeout(None, connect=5),
+            follow_redirects=False,
+            limits=httpx.Limits(max_connections=None),
+        )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope['type'] != 'http':
             await self.app(scope, receive, send)
             return
         request = Request(scope, receive)
-        name = (request.url.hostname or '').lower()
+        name = _name(scope)
         if name in self.own:
             await self.app(scope, receive, send)
             return

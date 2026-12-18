@@ -45,6 +45,7 @@ class Runner:
         self._state_at = 0.0
         self._fetched: dict[str, float] = {}
         self._projects: list[Row] = []
+        self._jobs: dict[str, str | None] = {}  # what came of each; None while it is being done
         self.hub = httpx.Client(
             base_url=config.address,
             headers={**config.headers, 'Authorization': f'Bearer {config.key}'},
@@ -86,6 +87,10 @@ class Runner:
                 pause = min(pause * 2, 60)
                 continue
             for job in jobs:
+                if job['id'] in self._jobs:
+                    self._finished(job['id'])
+                    continue
+                self._jobs[job['id']] = None
                 threading.Thread(target=self.do, args=(job,), daemon=True).start()
 
     def do(self, job: Row) -> None:
@@ -97,8 +102,15 @@ class Runner:
             except Exception as problem:  # whatever went wrong belongs on the ticket, not in a log here
                 error = problem.said if isinstance(problem, Refused) else repr(problem)
                 say(f'{job["kind"]} failed: {error}')
+        self._jobs[job['id']] = error
+        self._finished(job['id'])
+
+    def _finished(self, id: str) -> None:
+        """Tells what came of a job. When this gets lost the hub offers the job again, and hears it then."""
+        if (error := self._jobs[id]) is None:
+            return
         try:
-            self.post(f'jobs/{job["id"]}', {'error': error})
+            self.post(f'jobs/{id}', {'error': error})
         except (httpx.HTTPError, Refused) as problem:
             say(f'could not report a job: {problem}')
 
@@ -107,8 +119,8 @@ class Runner:
 
     def _say(self, job: Row) -> None:
         running = self.running.get(job['session'])
-        if running is None or not running.say(job['text']):
-            self._open(job).say(job['text'])
+        if running is None or not running.say(job['text'], job['id']):
+            self._open(job).say(job['text'], job['id'])
 
     def _stop(self, job: Row) -> None:
         if running := self.running.pop(job['session'], None):
@@ -158,9 +170,9 @@ class Runner:
         while not self.over.is_set():
             try:
                 self.report()
-            except (httpx.HTTPError, Refused) as problem:
+                self._let_sleep()
+            except Exception as problem:  # git that hangs, a full disk: the next round may go well
                 say(f'could not report: {problem}')
-            self._let_sleep()
             self.over.wait(REPORT)
 
     def about(self) -> Row:
@@ -175,7 +187,10 @@ class Runner:
         }
 
     def report(self) -> None:
-        told = self.post('report', {**self.about(), 'sessions': self._others(), 'branches': self._branches()})
+        told = {**self.about(), 'branches': self._branches()}
+        if (others := self._others()) is not None:
+            told['sessions'] = others
+        told = self.post('report', told)
         self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
@@ -185,10 +200,13 @@ class Runner:
         for agent in self.agents.values():
             self._state = agent.state()
 
-    def _others(self) -> list[Row]:
+    def _others(self) -> list[Row] | None:
         out = []
         for agent in self.agents.values():
-            for one in agent.others():
+            listed = agent.others()
+            if listed is None:
+                return None
+            for one in listed:
                 folder = Path(one['folder']) if one['folder'] else None
                 if one['id'] not in self.running and folder and folder.is_dir():
                     git = ('git', '-C', str(folder))
@@ -235,5 +253,11 @@ class Runner:
         for loop in (self.watch, self.work):
             threading.Thread(target=loop, daemon=True).start()
         self.over.wait()
-        for running in list(self.running.values()):
-            running.stop()
+        stopping = list(self.running.values())
+        for running in stopping:  # first all of them, so that none is taken to have failed
+            running.closing()
+        stops = [threading.Thread(target=running.stop) for running in stopping]
+        for thread in stops:
+            thread.start()
+        for thread in stops:
+            thread.join()

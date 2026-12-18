@@ -13,6 +13,8 @@ from kairos.errors import Refused
 from kairos.runner import machine
 from kairos.store import Row
 
+PROTOCOLS = 'https:ssh:file'  # not `ext`, which runs a program
+
 _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
 LONGEST = 2_000_000
 _ID = re.compile(r'[a-z][a-z0-9-]*')
@@ -32,7 +34,7 @@ class Workspaces:
             text=True,
             timeout=wait,
             stdin=subprocess.DEVNULL,
-            env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_ALLOW_PROTOCOL': 'https:ssh:file'},
+            env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_ALLOW_PROTOCOL': PROTOCOLS},
         )
         if done.returncode:
             raise Refused(f'git {words[0]}: {done.stderr.strip()[-600:]}')

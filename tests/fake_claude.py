@@ -1,12 +1,14 @@
 """Stands in for the program `claude`: takes the same options and speaks the same lines, without a model.
 
-What it does follows from words in the message: `please crash`, `please ask`, `please sign out`.
+What it does follows from words in the message: `please crash`, `please ask`, `please sign out`,
+`please take long`, `please take along` (the next message, in the same turn).
 """
 
 import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -28,6 +30,13 @@ def permission() -> str:
 def answer(text: str, turn: int) -> None:
     if 'please crash' in text:
         sys.exit('out of memory')
+    if 'please take long' in text:
+        time.sleep(60)
+    if 'please take along' in text:
+        text = 'together ' + json.loads(sys.stdin.readline())['message']['content']
+        tell(type='assistant', message={'content': [{'type': 'text', 'text': text}]})
+        tell(type='result', is_error=False, total_cost_usd=0.5)
+        return
     if 'please sign out' in text:
         tell(type='result', is_error=True, result='Please run /login', total_cost_usd=0)
         return

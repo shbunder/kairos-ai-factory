@@ -9,6 +9,8 @@ ExecStart=%h/.local/bin/kairos runner
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=40
+# Only the runner is told to stop. It closes its sessions itself, so that they can go on afterwards.
+KillMode=mixed
 
 [Install]
 WantedBy=default.target

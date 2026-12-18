@@ -4,7 +4,9 @@ import asyncio
 import json
 import threading
 import time
+import unicodedata
 from collections.abc import AsyncGenerator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
@@ -26,6 +28,8 @@ from kairos.who import Who, make_key, revoke
 
 WEB = Path(__file__).parent / 'web'
 LONGEST_CHANGES = 4_000_000
+LONGEST_ASK = 20_000
+WAITING = 256
 POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
     "font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; "
@@ -49,6 +53,8 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
         over = threading.Event()
         worker = threading.Thread(target=_tick, args=(store, over, ticks), daemon=True)
         worker.start()
+        # Each open page, runner and waiting question holds a thread for a while. Python's own few run out.
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(WAITING, 'waits'))
         async with tools.lifespan(app):
             yield
         over.set()
@@ -185,7 +191,11 @@ def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
 
     @hub.delete('/api/keys/{id}')
     def end_key(id: str, _: Who = owner) -> Row:
-        return {'ended': revoke(door.store, key_id=id)}
+        key = door.store.one('SELECT kind, name FROM keys WHERE id = ?', id)
+        ended = revoke(door.store, key_id=id)
+        if key and key['kind'] == 'machine' and ended:
+            floor.leave(door.store, key['name'])
+        return {'ended': ended}
 
 
 def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
@@ -478,7 +488,7 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.get('/api/hook/permission/{id}')
     async def answer(id: str, request: Request) -> Row:
         """Waits up to twenty seconds for the owner's answer. The session asks again until there is one."""
-        who = door.who(request)
+        who = await asyncio.to_thread(door.who, request)
         until = time.monotonic() + 20
         while True:
             after = store.count
@@ -503,14 +513,32 @@ def _repos(store: Store) -> list[Row]:
     return out
 
 
+def _shown(given: Row) -> tuple[str, list[str]]:
+    """Everything a session wants to do, in words the owner can read. What is not shown cannot be allowed."""
+    parts = [str(given['command'])] if 'command' in given else []
+    for name, value in given.items():
+        if name != 'command':
+            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+            parts.append(f'{name}: {text}')
+    # A character that shows nothing, or turns the text around, is written out.
+    whole = ''.join(
+        c if c in '\n\t' or unicodedata.category(c)[0] != 'C' else f'\\u{ord(c):04x}'
+        for c in '\n\n'.join(parts)
+    )
+    if len(whole) <= LONGEST_ASK:
+        return whole, ['Allow', 'Deny']
+    said = f'This is too long to show: {len(whole)} characters. So it cannot be allowed here. It begins with:'
+    return f'{said}\n\n{whole[:2000]}', ['Deny']
+
+
 def _permission_ask(store: Store, who: Who, told: Row) -> Row:
     one = floor.session(store, who.session or '')
     tool, given = str(told.get('tool_name', 'a tool')), told.get('tool_input') or {}
-    detail = given.get('command') or given.get('file_path') or json.dumps(given, ensure_ascii=False)
+    detail, options = _shown(given)
     question = f'May {one["name"]} use {tool}?'
     with store.change():
         ask = asks.add(
-            store, who, one['project'], question, str(detail)[:4000], ['Allow', 'Deny'], one['ticket'],
+            store, who, one['project'], question, detail, options, one['ticket'],
             'permission',
         )  # fmt: skip
         store.set('sessions', {'id': one['id']}, state='waiting', waiting=question, updated=now())

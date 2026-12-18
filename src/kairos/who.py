@@ -80,6 +80,14 @@ def who_has(store: Store, key: str) -> Who | None:
     return Who(row['kind'], row['name'], row['project'], row['session'])
 
 
+def key_id(store: Store, key: str) -> str:
+    return (store.one('SELECT id FROM keys WHERE hash = ?', _hash(key)) or {'id': ''})['id']
+
+
+def still_good(store: Store, id: str) -> bool:
+    return store.one('SELECT id FROM keys WHERE id = ? AND revoked = 0', id) is not None
+
+
 def revoke(store: Store, *, key_id: str | None = None, session: str | None = None) -> int:
     if session is not None:
         return store.run('UPDATE keys SET revoked = 1 WHERE session = ? AND revoked = 0', session)

@@ -59,7 +59,17 @@ def _ticket(store: Store, who: Who, project: str, one: dict[str, Any]) -> bool:
     if store.one('SELECT key FROM tickets WHERE project = ? AND key = ?', project, one['key']):
         return False
     fields = {k: v for k, v in one.items() if k in tickets.EDITABLE and k not in ('title', 'blocked_by')}
-    tickets.add(store, who, project, one['title'], one['key'], one.get('state', ''), quiet=True, **fields)
+    tickets.add(
+        store,
+        who,
+        project,
+        one['title'],
+        one['key'],
+        one.get('state', ''),
+        quiet=True,
+        history=True,
+        **fields,
+    )
     return True
 
 

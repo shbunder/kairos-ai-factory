@@ -51,7 +51,10 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     change = {'readOnlyHint': False, 'destructiveHint': False, 'openWorldHint': False}
 
     def who() -> Who:
-        return door.who(get_http_request())
+        me = door.who(get_http_request())
+        if me.kind == 'machine':
+            raise Refused("A machine's key only takes work and reports it.", 403)
+        return me
 
     def here(project: str) -> str:
         """A session Kairos started may leave the project out."""
@@ -151,6 +154,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             for one in new:
                 if not one.get('title'):
                     raise Refused('Each ticket needs a title.')
+                if unknown := set(one) - {'key', 'state', *tickets.EDITABLE}:
+                    raise Refused(f'A ticket has no {", ".join(sorted(unknown))}.')
                 tickets.add(store, me, id, **one)
         return {'added': len(new)}
 
@@ -253,8 +258,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     @mcp.tool(annotations=look)
     def answer(id: str) -> Row:
         """What the owner answered to a question; empty while it waits."""
-        ask = asks.get(store, id)
-        who().may_use(ask['project'])
+        me, ask = who(), asks.get(store, id)
+        me.may_use(ask['project'])
         return {k: ask[k] for k in ('question', 'answer')}
 
     @mcp.tool(annotations=look)

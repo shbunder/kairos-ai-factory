@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from kairos.errors import Refused
-from kairos.projects import repo_key
+from kairos.projects import is_plain, repo_key
 
 
 def config_path() -> Path:
@@ -32,7 +32,9 @@ class Config:
 
     def allows(self, repo: str) -> bool:
         key = repo_key(repo)
-        return bool(key) and any(fnmatch.fnmatchcase(key, one.lower()) for one in self.repos)
+        return (
+            bool(key) and is_plain(repo) and any(fnmatch.fnmatchcase(key, one.lower()) for one in self.repos)
+        )
 
 
 def read(path: Path) -> Config:
