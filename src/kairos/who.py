@@ -26,6 +26,11 @@ class Who:
     def owner(self) -> bool:
         return self.kind == 'owner'
 
+    @property
+    def person(self) -> bool:
+        """Not a session Kairos started, and not Kairos itself. One opened by hand is a person at work."""
+        return self.session is None and self.kind != 'kairos'
+
     def only_owner(self, what: str) -> None:
         if not self.owner:
             raise Refused(f'Only the owner can {what}.', 403)
@@ -39,6 +44,7 @@ class Who:
 
 
 OWNER = Who('owner', 'owner')
+KAIROS = Who('kairos', 'Kairos')  # when it starts something by itself; no key is of this kind
 
 
 def _hash(key: str) -> str:

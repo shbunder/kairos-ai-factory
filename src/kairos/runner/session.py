@@ -125,7 +125,8 @@ class Running:
     def _listen(self) -> None:
         for line in self._process.stdout or ():
             heard = self.agent.read(line)
-            self._heard += 1
+            if not heard.address:  # where its app shows it is no sign of a next turn
+                self._heard += 1
             news: Row = {}
             if heard.lines:
                 news['lines'] = heard.lines

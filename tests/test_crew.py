@@ -93,6 +93,62 @@ def test_a_ticket_of_a_person_is_not_handed_to_an_agent(store: Store, project: s
     assert floor.start(store, OWNER, project, 'T-1')['role'] == 'builder'
 
 
+def for_the_owner(store: Store) -> None:
+    tickets.edit(store, OWNER, 'thing', 'T-1', assignee='@owner')
+
+
+def test_a_message_does_not_wake_an_agent_for_a_persons_ticket(store: Store, project: str) -> None:
+    ready(store)
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    for_the_owner(store)
+    floor.say(store, BOSS, id, 'Round it off')  # it is still at work, so it still hears
+    floor.end(store, id, 'ended')
+    with pytest.raises(Refused, match='T-1 is for The owner'):
+        floor.say(store, BOSS, id, 'Go on')
+    assert floor.session(store, id)['state'] == 'ended'
+    assert tickets.get(store, project, 'T-1')['session'] is None
+    floor.say(store, OWNER, id, 'Go on')
+    assert tickets.get(store, project, 'T-1')['session'] == id
+
+
+def test_a_message_does_not_set_a_waiting_agent_to_work_on_it(store: Store, project: str) -> None:
+    ready(store)
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    floor.heard(store, 'box', id, {'state': 'waiting', 'waiting': 'Which colour?'})
+    for_the_owner(store)
+    floor.say(store, BOSS, id, 'Blue')  # the ticket is still with it
+    floor.heard(store, 'box', id, {'state': 'waiting', 'waiting': 'Which colour?'})
+    tickets.move(store, OWNER, project, 'T-1', 'ready')  # the owner takes it back
+    with pytest.raises(Refused, match='T-1 is for The owner'):
+        floor.say(store, BOSS, id, 'Blue')
+    floor.say(store, OWNER, id, 'Blue')
+
+
+def test_no_agents_session_claims_a_persons_ticket(store: Store, project: str) -> None:
+    ready(store)
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    for_the_owner(store)
+    builder = Who('agent', 'builder T-1', project, id)
+    tickets.claim(store, builder, project, 'T-1', id)  # it has it already
+    tickets.move(store, OWNER, project, 'T-1', 'ready')
+    for who in (BOSS, builder):
+        with pytest.raises(Refused, match='T-1 is for The owner'):
+            tickets.claim(store, who, project, 'T-1', who.session or '')
+    tickets.claim(store, AGENT, project, 'T-1', 'mine')  # opened by hand: a person at work
+    assert has(store) == ('The owner', 'at work')
+
+
+def test_starting_by_itself_looks_again_at_whose_ticket_it_is(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(store, auto=True)
+    before = tickets.board(store, OWNER, project)
+    for_the_owner(store)  # just after the round read the board
+    monkeypatch.setattr(floor, '_waiting_for_a_worker', lambda *_: before)
+    assert floor.dispatch(store) == []
+    assert tickets.get(store, project, 'T-1')['session'] is None
+
+
 def test_only_people_and_the_orchestrator_hand_out_tickets(store: Store, project: str) -> None:
     ready(store)
     id = floor.start(store, OWNER, project, 'T-1')['id']
@@ -196,3 +252,17 @@ def test_a_ticket_keeps_the_sessions_that_were_opened_by_hand(store: Store, proj
         assert [s['id'] for s in tickets.full(store, OWNER, project, key)['sessions']] == ['mine']
     other = tickets.add(store, OWNER, project, 'Never touched', key='T-3')
     assert tickets.full(store, OWNER, project, other['key'])['sessions'] == []
+
+
+def test_a_key_for_one_project_does_not_read_where_a_session_went_next(store: Store, project: str) -> None:
+    ready(store)
+    projects.create(store, OWNER, 'other', 'Other', '', 'https://github.com/someone/other.git')
+    tickets.add(store, OWNER, 'other', 'Secret', key='O-1')
+    tickets.claim(store, AGENT, project, 'T-1', 'mine')
+    floor.report(store, 'box', by_hand('mine'))
+    tickets.claim(store, AGENT, 'other', 'O-1', 'mine')
+    store.run("UPDATE sessions SET folder = '/other', branch = 'story/O-1' WHERE id = 'mine'")
+    (row,) = tickets.full(store, Who('agent', 'a', project), project, 'T-1')['sessions']
+    assert row['id'] == 'mine' and not any(row[k] for k in ('project', 'ticket', 'doing', 'folder', 'branch'))
+    (row,) = tickets.full(store, OWNER, project, 'T-1')['sessions']
+    assert (row['doing'], row['folder']) == ('O-1', '/other')

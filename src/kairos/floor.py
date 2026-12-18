@@ -11,7 +11,7 @@ from pathlib import Path
 from kairos import asks, crew, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
-from kairos.who import OWNER, Who, make_key, revoke
+from kairos.who import KAIROS, OWNER, Who, make_key, revoke
 
 ON = 60.0  # a machine seen this many seconds ago is on
 BUSY = ('queued', 'starting', 'working', 'waiting')
@@ -346,8 +346,6 @@ def start(
     _may_hand_out(store, who, project)
     settings = projects.get(store, project)['settings']
     ticket = tickets.get(store, project, key)
-    if who.session is not None:
-        tickets.not_a_persons(store, project, ticket)
     role = role or _worker(settings, ticket) or crew.by_state(settings, ticket)
     role = role or ('' if ticket['type'] == 'gate' else 'builder')
     if not role:
@@ -365,7 +363,7 @@ def start(
         _check_ceilings(store, project, key)
         _check_agent(store, project, role)
         _add_session(store, id, project, place, role, f'{role} {key}', branch)
-        tickets.claim(store, OWNER, project, key, id)
+        tickets.claim(store, OWNER, project, key, id, asked=who)
         store.set('tickets', {'project': project, 'key': key}, branch=branch)
         prompt = _ticket_prompt(store, tickets.get(store, project, key), settings, words)
         _job(store, place, 'start', id, {'prompt': prompt, 'branch': branch, 'folder': key})
@@ -476,17 +474,20 @@ def say(store: Store, who: Who, id: str, text: str) -> None:
     _may_hand_out(store, who, one['project'])
     if not text.strip():
         raise Refused('Say something.')
-    _say(store, one, text, 'you' if who.owner else 'orchestrator')
+    if one['ticket'] and one['state'] == 'waiting':  # its ticket may have been taken from it meanwhile
+        ticket = tickets.get(store, one['project'], one['ticket'])
+        tickets.check_for_a_person(store, who, one['project'], ticket, id)
+    _say(store, who, one, text, 'you' if who.owner else 'orchestrator')
 
 
-def _say(store: Store, one: Row, text: str, by: str) -> None:
+def _say(store: Store, who: Who, one: Row, text: str, by: str) -> None:
     id = one['id']
     with store.change():
         if one['state'] in OVER:
             _check_ceilings(store, one['project'], one['ticket'])
             _check_agent(store, one['project'], one['role'])
         if one['state'] in OVER and one['ticket']:
-            tickets.claim(store, OWNER, one['project'], one['ticket'], id)
+            tickets.claim(store, OWNER, one['project'], one['ticket'], id, asked=who)
         _job(store, one['machine'], 'say', id, {'text': text})
         store.set('sessions', {'id': id}, state='starting', waiting='', updated=now())
         _log(store, id, by, text)
@@ -710,10 +711,10 @@ def talk(store: Store, who: Who, project: str, text: str) -> None:
     who.only_owner('talk to the orchestrator')
     if not text.strip():
         raise Refused('Say something.')
-    _to_orchestrator(store, project, 'you', text)
+    _to_orchestrator(store, who, project, 'you', text)
 
 
-def _to_orchestrator(store: Store, project: str, by: str, text: str) -> None:
+def _to_orchestrator(store: Store, who: Who, project: str, by: str, text: str) -> None:
     settings = projects.get(store, project)['settings']
     with store.change():
         one = orchestrator(store, project)
@@ -732,7 +733,7 @@ def _to_orchestrator(store: Store, project: str, by: str, text: str) -> None:
                 {'prompt': _with_earlier(earlier, text), 'branch': '', 'folder': ''},
             )
         else:
-            _say(store, one, text, by)
+            _say(store, who, one, text, by)
     store.tell(project, 'thread')
     store.tell(project, 'sessions')
 
@@ -762,7 +763,7 @@ def dispatch(store: Store) -> list[str]:
         for ticket in _waiting_for_a_worker(store, project['id'], settings):
             try:
                 role = _worker(settings, ticket)
-                start(store, Who('owner', 'Kairos'), project['id'], ticket['key'], role)
+                start(store, KAIROS, project['id'], ticket['key'], role)
                 started.append(ticket['key'])
             except Refused:
                 continue  # full, at a ceiling, or the machine is off: the next round tries again
@@ -804,7 +805,7 @@ def wake(store: Store) -> list[str]:
         news = _news(store, project, int(mark['value']))
         if news and _may_wake(store, project):
             try:
-                _to_orchestrator(store, project, 'Kairos', _digest(news))
+                _to_orchestrator(store, KAIROS, project, 'Kairos', _digest(news))
             except Refused:
                 continue  # no machine is on, or the day is full: the next round tries again
             _mark(store, project, newest)

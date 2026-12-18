@@ -254,3 +254,39 @@ def test_the_runner_says_a_session_is_over_only_when_its_program_is(tmp_path: Pa
     until(lambda: told and told[-1].get('state') == 'idle')
     states = [news.get('state') or news['lines'][0]['text'] for news in told]
     assert states == ['working', 'turn', 'late', 'idle']
+
+
+class Moves(Lingers):
+    """One that takes the second message along in its turn, and then only says where its app shows it."""
+
+    def command(self, order: object) -> list[str]:
+        program = (
+            'import sys, time\n'
+            'sys.stdin.readline(); sys.stdin.readline(); print("turn", flush=True)\n'
+            'time.sleep(0.1); print("place", flush=True); sys.stdin.read()\n'
+        )
+        return [sys.executable, '-c', program]
+
+    def read(self, line: str) -> Heard:
+        if line.strip() == 'place':
+            return Heard(address='https://app.example/s', seen_as='n')
+        return super().read(line)
+
+
+def test_a_new_address_is_not_a_next_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(session_module, 'NOTHING_FOLLOWS', 0.6)
+    told: list[Row] = []
+
+    def tell(_: str, news: Row) -> str:
+        told.append(news)
+        return 'closing' if news.get('state') == 'turn' else ''
+
+    order = Order('s', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {})
+    running = session_module.Running(Moves(), order, tell)  # type: ignore[arg-type]
+    running.say('Go')
+    running.say('And blue')
+    try:
+        until(lambda: any(news.get('state') == 'turn' for news in told), wait=5)
+        assert any(news.get('address') for news in told)
+    finally:
+        running.stop()

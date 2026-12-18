@@ -41,12 +41,20 @@ def full(store: Store, who: Who, project: str, key: str) -> Row:
         key,
         f'{project}/{key}',
     )
-    ticket['sessions'] = [crew.shown(store, row) for row in rows]
+    ticket['sessions'] = [crew.shown(store, _as_seen(who, project, row)) for row in rows]
     live = next((row for row in rows if row['id'] == ticket['session']), None)
     ticket['has'] = crew.has(projects.get(store, project)['settings'], ticket, live)
     ticket['waits_for'] = open_blockers(store, project, ticket)
     ticket['at_ceiling'] = at_ceiling(store, project).get(key, 0)
     return ticket
+
+
+def _as_seen(who: Who, project: str, session: Row) -> Row:
+    """A session opened by hand may have gone on to another project, which a key for this one cannot read."""
+    if session['project'] == project or who.project is None:
+        return session
+    gone = dict.fromkeys(('folder', 'branch', 'said', 'waiting', 'address', 'seen_as'), '')
+    return {**session, **gone, 'project': None, 'ticket': None, 'earlier': []}
 
 
 def board(store: Store, who: Who, project: str) -> list[Row]:
@@ -158,12 +166,15 @@ def _check_hands_out(store: Store, who: Who, project: str, ticket: Row) -> None:
     """Who gives a ticket to somebody: people, and the orchestrator as long as no person has it."""
     if _works_on_one(store, who):
         raise Refused('Only people and the orchestrator hand out tickets.', 403)
-    if who.session is not None:
-        not_a_persons(store, project, ticket)
+    check_for_a_person(store, who, project, ticket)
 
 
-def not_a_persons(store: Store, project: str, ticket: Row) -> None:
-    if crew.is_person(ticket['assignee']):
+def check_for_a_person(store: Store, who: Who, project: str, ticket: Row, session: str = '') -> None:
+    """A ticket that is for a person reaches an agent only when a person says so. Every way to a ticket
+    comes through here. `session`: who would work on it; one that has the ticket already keeps it."""
+    if session and ticket['session'] == session:
+        return
+    if crew.is_person(ticket['assignee']) and not who.person:
         name = crew.named(projects.get(store, project)['settings'], ticket['assignee'])
         raise Refused(f'{ticket["key"]} is for {name}, who can give it to somebody else.', 409)
 
@@ -400,14 +411,16 @@ def _pass(store: Store, project: str, gate: Row, target: Row) -> None:
             note(store, project, key, 'move', f'{target["title"]}: its gate {gate["key"]} passed', 'Kairos')
 
 
-def claim(store: Store, who: Who, project: str, key: str, session: str) -> Row:
-    """One step, so two sessions never get the same ticket."""
+def claim(store: Store, who: Who, project: str, key: str, session: str, asked: Who | None = None) -> Row:
+    """One step, so two sessions never get the same ticket. `asked`: who wants this session to have it, when
+    Kairos takes the ticket for it."""
     who.may_use(project)
     _own_ticket_only(store, who, project, key)
     with store.change():
         ticket = get(store, project, key)
         if ticket['session'] not in (None, session):
             raise Refused(f'{key} is taken by the session {ticket["session"][:8]}.', 409)
+        check_for_a_person(store, asked or who, project, ticket, session)
         settings = projects.get(store, project)['settings']
         theirs = store.one('SELECT project, ours FROM sessions WHERE id = ?', session)
         # One opened by hand may work on another project than its folder's, with a key that reaches both.
