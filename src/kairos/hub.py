@@ -15,17 +15,16 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kairos import asks, docs, floor, projects, screens, tickets
+from kairos import asks, bring, docs, floor, projects, screens, tickets
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.settings import Settings
-from kairos.store import Row, Store, new_id, now
+from kairos.store import Row, Store, now
 from kairos.tools import make_tools
 from kairos.who import Who, make_key, revoke
 
 WEB = Path(__file__).parent / 'web'
-PICTURES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif'}
-LARGEST = 12 * 1024 * 1024
+LONGEST_CHANGES = 4_000_000
 POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
     "font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; "
@@ -42,7 +41,9 @@ type Json = Annotated[dict[str, Any], Body()]
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
     door = Door(store, settings)
-    tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
+    tools = make_tools(store, door, settings.address).http_app(
+        path='/', stateless_http=True, host_origin_protection=False
+    )
 
     @asynccontextmanager
     async def life(app: FastAPI) -> AsyncGenerator[None]:
@@ -69,6 +70,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _ask_routes(hub, store, door)
     _document_routes(hub, store, door)
     _screen_routes(hub, store, door)
+    _agent_routes(hub, store, door)
     _floor_routes(hub, store, door)
     _runner_routes(hub, store, door)
     _hook_routes(hub, store, door)
@@ -167,8 +169,8 @@ def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
     @hub.get('/api/keys')
     def keys(_: Who = owner) -> list[Row]:
         return door.store.all(
-            'SELECT id, kind, name, project, created, used FROM keys WHERE revoked = 0 AND session IS NULL'
-            ' ORDER BY created'
+            'SELECT id, kind, name, project, created, used FROM keys'
+            ' WHERE revoked = 0 AND session IS NULL AND expires IS NULL ORDER BY created'
         )
 
     @hub.post('/api/keys')
@@ -346,34 +348,39 @@ def _screen_routes(hub: FastAPI, store: Store, door: Door) -> None:
         )
 
     @hub.post('/api/projects/{project}/files')
-    def upload(project: str, request: Request, file: Annotated[UploadFile, File()]) -> Row:
-        """A picture for a gallery. Sessions may send one too."""
-        who = door.who(request)
-        who.may_use(project)
-        projects.get(store, project)
-        if file.content_type not in PICTURES:
-            raise Refused('Only PNG, JPEG, WebP and GIF pictures.')
-        data = file.file.read(LARGEST + 1)
-        if len(data) > LARGEST:
-            raise Refused('That picture is larger than 12 MB.')
-        id = new_id()
-        (store.files / id).write_bytes(data)
-        store.add(
-            'files', id=id, project=project, name=file.filename or id, type=file.content_type, size=len(data),
-            by=who.name, at=now(),
-        )  # fmt: skip
-        return {'id': id}
+    def upload(project: str, file: Annotated[UploadFile, File()], who: Who = owner) -> Row:
+        data = file.file.read(bring.LARGEST + 1)
+        return {'id': bring.picture(store, who, project, file.filename or '', file.content_type or '', data)}
 
     @hub.get('/api/files/{id}')
     def download(id: str, _: Who = owner) -> FileResponse:
-        row = store.one('SELECT * FROM files WHERE id = ?', id)
-        if row is None:
-            raise missing('That file')
-        return FileResponse(
-            store.files / row['id'],
-            media_type=row['type'],
-            headers={'Cache-Control': 'private, max-age=86400'},
-        )
+        row = bring.picture_file(store, id)
+        headers = {'Cache-Control': 'private, max-age=86400'}
+        return FileResponse(store.files / row['id'], media_type=row['type'], headers=headers)
+
+
+def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    """For programs beside a Claude session: the plugin's start and the files it sends."""
+
+    @hub.get('/api/agent/project')
+    def project(repo: str, request: Request) -> Row:
+        who = door.who(request)
+        found = projects.by_repo(store, repo)
+        if found is None:
+            raise missing('A project with that repository')
+        who.may_use(found['id'])
+        return {k: found[k] for k in ('id', 'name', 'about')}
+
+    @hub.post('/api/agent/bring/{word}')
+    def take(word: str, told: Json) -> Row:
+        return bring.take(store, bring.who_brings(store, word), told)
+
+    @hub.post('/api/agent/bring/{word}/picture')
+    def picture(word: str, file: Annotated[UploadFile, File()]) -> Row:
+        who = bring.who_brings(store, word)
+        data = file.file.read(bring.LARGEST + 1)
+        kind = file.content_type or ''
+        return {'id': bring.picture(store, who, who.project or '', file.filename or '', kind, data)}
 
 
 def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
@@ -450,7 +457,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/runner/changes')
     def see_changes(told: Json, name: str = machine) -> Row:
-        text, error = str(told.get('text', ''))[:LARGEST], str(told.get('error', ''))
+        text, error = str(told.get('text', ''))[:LONGEST_CHANGES], str(told.get('error', ''))
         floor.see_changes(store, name, str(told['project']), str(told['branch']), text, error)
         return {'ok': True}
 

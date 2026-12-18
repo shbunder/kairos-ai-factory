@@ -1,0 +1,50 @@
+---
+name: onboard
+description: Brings a project into the Kairos factory - its tickets, documents, way of working and screens - without changing the repository. Use when somebody asks to onboard, add or connect a project (or this repository) to Kairos or to the factory, or to bring its board or documents over.
+---
+
+# Bring a project into the factory
+
+Kairos keeps what surrounds the code: tickets, decisions, design, research, who works on what. The repository keeps the code and what a developer needs to build and run it. You bring the first kind over. **You change nothing in the repository**: no files added, moved or removed, no commits.
+
+## 1. Look
+
+- Is it there already? `project` with the address of `origin`. If so, this is a top-up: bring only what is missing.
+- Read what tells how the project works: README, CLAUDE.md or AGENTS.md, the Makefile or package scripts, CI, and the last twenty commits.
+- Find its tickets (a board or todo file, a backlog folder, GitHub issues with `gh issue list`) and its documents (design, decisions, research, how people work).
+- Bring the newest state. If the checkout is behind `origin`, read from `origin` (`git show`, `git archive`) in a temporary folder; do not pull or switch branches in somebody's checkout.
+
+## 2. Decide
+
+| Goes to Kairos | Stays in the repository |
+|---|---|
+| Tickets, boards, backlogs, milestones | Code, tests, build and CI files |
+| Decisions, design, research, plans, lessons | README, install and API documentation |
+| How people and sessions work together, how work lands | CLAUDE.md: what a session needs to work in the code |
+
+Never bring secrets, tokens or private data of people, also not when a document holds them.
+
+Map the project's own states to Kairos' states. Keep the default states unless the project clearly works another way. Each state has a column: `backlog`, `active` or `closed`. Keep the keys the tickets have; the prefix is for new ones.
+
+## 3. Say what you will do
+
+Tell the person in a few lines: name and id, what you bring (how many tickets and documents, from where), the states, the check, how work lands, and which machine or area. Ask only what you could not find out, in one go. If they already said to go ahead, go on without waiting.
+
+## 4. Bring it
+
+1. `create_project`: id, name, one sentence about it, the repository's address, and settings: `prefix`, `states`, `at_most`, `branch`, `setup`, `check`, `land`.
+2. Ask for an `upload_address`. Send the documents straight from the disk. Do not write them out in tool calls:
+   `python3 "${CLAUDE_PLUGIN_ROOT}/bin/send.py" ADDRESS docs FOLDER --to design` (`--dry` first, to see the names).
+3. Tickets: write a small script in a temporary folder that turns the project's own board into a JSON list. Each ticket: `key`, `title`, `body`, `done_when`, `type` (story, bug, finding, task), `state`, `milestone`, `area`, `priority` (1 first, 5 last), `blocked_by`. Titles are short and say the result; the rest goes in `body`. Look at ten of them before sending: `send.py ADDRESS tickets FILE.json`.
+4. Write the document `how-we-work` with `write_document`: how a ticket becomes finished work here, in the project's own rules. Short. The orchestrator and every session read it first.
+
+## 5. Its own screens
+
+Kairos has boards, documents, sessions and branches for everybody. What is special about this project gets a screen of its own: test scores over time (`scores`), wireframes or screenshots (`gallery`), a list to look things up in (`table`), or a page of its own HTML (`page`). Make the ones for which there is something to show now, with `save_screen` and `post_to_screen`; choose an icon with `settings.icon`. Propose others, at most two.
+
+## 6. Check and tell
+
+- Compare the counts: tickets per state in the source and on `board`; documents found and `documents`.
+- Open three tickets and one long document with the tools, and see that nothing is cut off or misplaced.
+- Tell the person: what is there now, what you left out and why, and what they still do themselves: a machine works on a repository only when its own `runner.toml` allows it (`repos`).
+- If the repository still holds the old board, say so and offer a ticket to remove it. Do not remove it yourself.

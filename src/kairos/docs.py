@@ -43,7 +43,14 @@ def _title(body: str, path: str) -> str:
 
 
 def save(
-    store: Store, who: Who, project: str, path: str, body: str, title: str = '', version: int | None = None
+    store: Store,
+    who: Who,
+    project: str,
+    path: str,
+    body: str,
+    title: str = '',
+    version: int | None = None,
+    quiet: bool = False,
 ) -> Row:
     """`version`: the one the change was made on; 0 for a new document."""
     who.may_use(project)
@@ -71,7 +78,8 @@ def save(
         store.put('docs', ('project', 'path'), **row, updated=now())
         store.add('doc_versions', **row, at=now())
         store.index(project, 'doc', path, title, body)
-        note(store, project, None, 'doc', f'{"Changed" if before else "New"} document: {title}', who.name)
+        if not quiet:
+            note(store, project, None, 'doc', f'{"Changed" if before else "New"} document: {title}', who.name)
     store.tell(project, 'docs')
     return get(store, who, project, path)
 

@@ -1,0 +1,85 @@
+"""Bringing material in from files: documents, tickets and pictures a project already has.
+
+A session asks for an address that works for an hour and only takes things in. The files then go there
+straight from the disk, so nothing has to pass through a model word by word.
+"""
+
+from typing import Any
+
+from kairos import docs, projects, tickets
+from kairos.errors import Refused, missing
+from kairos.store import Row, Store, new_id, now
+from kairos.who import Who, make_key, who_has
+
+HOUR = 3600
+PICTURES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif'}
+LARGEST = 12 * 1024 * 1024
+
+
+def open_for(store: Store, who: Who, project: str) -> str:
+    """The word in the address."""
+    who.may_use(project)
+    projects.get(store, project)
+    return make_key(store, 'upload', who.name, project, who.session, expires=now() + HOUR)
+
+
+def who_brings(store: Store, word: str) -> Who:
+    found = who_has(store, word)
+    if found is None or found.kind != 'upload':
+        raise Refused('That address no longer works. Ask for a new one with the tool upload_address.', 401)
+    return Who('agent', found.name, found.project, found.session)
+
+
+def take(store: Store, who: Who, told: Row) -> Row:
+    """All or nothing. What is already here stays as it is, so the same files can come twice."""
+    project = who.project or ''
+    with store.change():
+        new_docs = [one for one in told.get('docs') or [] if _doc(store, who, project, one)]
+        new_tickets = [one for one in told.get('tickets') or [] if _ticket(store, who, project, one)]
+        for one in new_tickets:  # only now: a ticket may wait for one further on in the list
+            if one.get('blocked_by'):
+                tickets.edit(store, who, project, one['key'], blocked_by=one['blocked_by'], quiet=True)
+        if new_docs or new_tickets:
+            text = f'Brought in {len(new_docs)} documents and {len(new_tickets)} tickets'
+            tickets.note(store, project, None, 'project', text, who.name)
+    return {'documents': len(new_docs), 'tickets': len(new_tickets)}
+
+
+def _doc(store: Store, who: Who, project: str, one: dict[str, Any]) -> bool:
+    path = str(one.get('path', ''))
+    if store.one('SELECT path FROM docs WHERE project = ? AND path = ?', project, path):
+        return False
+    docs.save(store, who, project, path, str(one.get('body', '')), str(one.get('title', '')), quiet=True)
+    return True
+
+
+def _ticket(store: Store, who: Who, project: str, one: dict[str, Any]) -> bool:
+    if not one.get('key') or not one.get('title'):
+        raise Refused(f'Each ticket needs a key and a title: {str(one)[:120]}')
+    if store.one('SELECT key FROM tickets WHERE project = ? AND key = ?', project, one['key']):
+        return False
+    fields = {k: v for k, v in one.items() if k in tickets.EDITABLE and k not in ('title', 'blocked_by')}
+    tickets.add(store, who, project, one['title'], one['key'], one.get('state', ''), quiet=True, **fields)
+    return True
+
+
+def picture(store: Store, who: Who, project: str, name: str, type: str, data: bytes) -> str:
+    who.may_use(project)
+    projects.get(store, project)
+    if type not in PICTURES:
+        raise Refused('Only PNG, JPEG, WebP and GIF pictures.')
+    if len(data) > LARGEST:
+        raise Refused('That picture is larger than 12 MB.')
+    id = new_id()
+    (store.files / id).write_bytes(data)
+    store.add(
+        'files', id=id, project=project, name=name or id, type=type, size=len(data), by=who.name, at=now()
+    )
+    return id
+
+
+def picture_file(store: Store, id: str) -> Row:
+    row = store.one('SELECT * FROM files WHERE id = ?', id)
+    if row is None:
+        raise missing('That file')
+    return row

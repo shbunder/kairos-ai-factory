@@ -1,0 +1,8 @@
+{
+  "name": "kairos",
+  "owner": { "name": "Kairos" },
+  "metadata": { "description": "Connects Claude Code to your own Kairos factory." },
+  "plugins": [
+    { "name": "kairos", "source": "./plugin", "description": "Tickets, documents and sessions from your own Kairos factory, and a skill that brings a project in." }
+  ]
+}

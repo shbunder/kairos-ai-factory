@@ -93,7 +93,14 @@ def _next_key(store: Store, project: str, prefix: str) -> str:
 
 
 def add(
-    store: Store, who: Who, project: str, title: str, key: str = '', state: str = '', **fields: Any
+    store: Store,
+    who: Who,
+    project: str,
+    title: str,
+    key: str = '',
+    state: str = '',
+    quiet: bool = False,
+    **fields: Any,
 ) -> Row:
     who.may_use(project)
     settings = projects.get(store, project)['settings']
@@ -121,7 +128,8 @@ def add(
             **chosen,
         )
         store.index(project, 'ticket', key, f'{key} {title}', _text(chosen))
-        note(store, project, key, 'new', f'New {chosen.get("type", "story")}: {title}', who.name)
+        if not quiet:
+            note(store, project, key, 'new', f'New {chosen.get("type", "story")}: {title}', who.name)
     store.tell(project, 'tickets')
     return get(store, project, key)
 
@@ -130,7 +138,15 @@ def _text(ticket: Row) -> str:
     return f'{ticket.get("body", "")}\n{ticket.get("done_when", "")}'
 
 
-def edit(store: Store, who: Who, project: str, key: str, version: int | None = None, **fields: Any) -> Row:
+def edit(
+    store: Store,
+    who: Who,
+    project: str,
+    key: str,
+    version: int | None = None,
+    quiet: bool = False,
+    **fields: Any,
+) -> Row:
     """`version`: the one the change was made on. Somebody else's change in between is never overwritten."""
     who.may_use(project)
     with store.change():
@@ -149,7 +165,8 @@ def edit(store: Store, who: Who, project: str, key: str, version: int | None = N
             )
             after = get(store, project, key)
             store.index(project, 'ticket', key, f'{key} {after["title"]}', _text(after))
-            note(store, project, key, 'edit', f'Changed {", ".join(chosen).replace("_", " ")}', who.name)
+            if not quiet:
+                note(store, project, key, 'edit', f'Changed {", ".join(chosen).replace("_", " ")}', who.name)
             store.tell(project, 'tickets')
     return get(store, project, key)
 

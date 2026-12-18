@@ -76,7 +76,7 @@ class Door:
         scheme, _, key = request.headers.get('authorization', '').partition(' ')
         if scheme.lower() == 'bearer' and key:
             found = who_has(self.store, key.strip())
-            if found is None:
+            if found is None or found.kind == 'upload':
                 raise Refused('That key is not known here, or not any more.', 401)
             return found
         if not self._browser(request):

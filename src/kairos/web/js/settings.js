@@ -2,7 +2,7 @@
 import { html, useState, useEffect, Icon, MACHINE, useData, act, ago, Copy, Dialog, Switch, toast } from './lib.js';
 import { Machine } from './home.js';
 
-const PLUGIN = 'claude plugin marketplace add shbunder/kairos-ai-factory\nclaude plugin install kairos@kairos';
+const plugin = (address, key) => `claude plugin install kairos --marketplace shbunder/kairos-ai-factory --config address=${address} --config key=${key}`;
 
 export function Settings({ overview, look, setLook }) {
   const { data: keys, again } = useData('keys', '', ['machines']);
@@ -30,7 +30,7 @@ function NewKey({ kind, close }) {
     ${!made ? html`<label class="lab"><span>${machine ? 'A short name for its key. Kairos shows the name the machine gives itself.' : 'Where this Claude Code runs'}</span><input class="field" placeholder=${machine ? 'home-server' : 'my laptop'} value=${name} onInput=${(e) => set(e.target.value)} /></label><div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!name.trim()}>Make a key</button></div>`
     : html`<p class="dim">The key is shown only now. ${machine ? 'On that machine, where Claude Code is signed in and git can reach your repositories:' : 'In a terminal where Claude Code runs:'}</p><ol class="steps">
         ${machine ? html`<li>Install Kairos.<${Copy} text="uv tool install git+https://github.com/shbunder/kairos-ai-factory" /></li><li>Join, and say which repositories may be worked on there.<${Copy} text=${`kairos join ${address} --key ${made.key} --repo 'github.com/YOUR-NAME/*'`} /></li><li>Start working.<${Copy} text="kairos runner" /></li>`
-        : html`<li>Keep the address and the key where Claude Code finds them.<${Copy} text=${`mkdir -p ~/.config/kairos && (umask 077; printf '%s' '${JSON.stringify({ address, key: made.key })}' > ~/.config/kairos/claude.json)`} /></li><li>Add the plugin.<${Copy} text=${PLUGIN} /></li><li>In a project's folder, start Claude and ask: “Onboard this project to Kairos”.</li>`}</ol>
+        : html`<li>Add the Kairos plugin.<${Copy} text=${plugin(address, made.key)} /></li><li>In a project's folder, start Claude and ask: “Onboard this project to Kairos”.</li>`}</ol>
       <div class="row"><span class="grow"></span><button type="button" class="btn main-act" onClick=${close}>Done</button></div>`}<//>`;
 }
 

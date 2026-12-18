@@ -1,0 +1,28 @@
+{
+  "name": "kairos",
+  "version": "0.1.0",
+  "description": "Tickets, documents and sessions from your own Kairos factory, and a skill that brings a project in.",
+  "license": "MIT",
+  "userConfig": {
+    "address": {
+      "type": "string",
+      "title": "Address",
+      "description": "Where your factory is, like https://factory.example.com",
+      "required": true
+    },
+    "key": {
+      "type": "string",
+      "title": "Key",
+      "description": "Made in Kairos under Settings, Connect Claude Code",
+      "required": true,
+      "sensitive": true
+    }
+  },
+  "mcpServers": {
+    "kairos": {
+      "type": "http",
+      "url": "${user_config.address}/mcp/",
+      "headers": { "Authorization": "Bearer ${user_config.key}" }
+    }
+  }
+}

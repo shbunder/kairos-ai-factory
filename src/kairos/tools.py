@@ -7,7 +7,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, docs, floor, projects, screens, tickets
+from kairos import asks, bring, docs, floor, projects, screens, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.store import Row, Store
@@ -45,7 +45,7 @@ def _brief(ticket: Row) -> Row:
     return {k: ticket[k] for k in keep if ticket.get(k)}
 
 
-def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat list of tools, not a branching function
+def make_tools(store: Store, door: Door, address: str = '') -> FastMCP:  # noqa: C901 - one flat list of tools, not a branching function
     mcp = FastMCP('kairos', instructions=INSTRUCTIONS, middleware=[_PlainRefusals()])
     look = {'readOnlyHint': True, 'openWorldHint': False}
     change = {'readOnlyHint': False, 'destructiveHint': False, 'openWorldHint': False}
@@ -213,6 +213,16 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         research/…, roles/builder (this project's own version of a role)."""
         saved = docs.save(store, who(), here(project), path, body, title, version)
         return {k: saved[k] for k in ('path', 'title', 'version')}
+
+    @mcp.tool(annotations=change)
+    def upload_address(project: str = '') -> Row:
+        """An address that takes in files for one hour: many documents, tickets or pictures at once, without
+        writing them out in a tool call. POST JSON {docs: [{path, body, title}], tickets: [the fields of
+        add_ticket, each with a key]} to it; what is already there is left alone. A picture goes to the same
+        address with /picture behind it, as the form field `file`, and gives an id for a gallery entry."""
+        word = bring.open_for(store, who(), here(project))
+        base = address or str(get_http_request().base_url).rstrip('/').removesuffix('/mcp')
+        return {'address': f'{base}/api/agent/bring/{word}', 'works_for': 'one hour'}
 
     @mcp.tool(annotations=look)
     def search(words: str, project: str = '') -> list[Row]:

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from kairos.errors import Refused
 from kairos.store import Store, new_id, now
 
-KINDS = ('owner', 'machine', 'agent')
+KINDS = ('owner', 'machine', 'agent', 'upload')
 
 
 @dataclass(frozen=True)
@@ -46,7 +46,12 @@ def _hash(key: str) -> str:
 
 
 def make_key(
-    store: Store, kind: str, name: str, project: str | None = None, session: str | None = None
+    store: Store,
+    kind: str,
+    name: str,
+    project: str | None = None,
+    session: str | None = None,
+    expires: float | None = None,
 ) -> str:
     """The key itself is shown once and never kept."""
     if kind not in KINDS:
@@ -61,13 +66,14 @@ def make_key(
         project=project,
         session=session,
         created=now(),
+        expires=expires,
     )
     return key
 
 
 def who_has(store: Store, key: str) -> Who | None:
     row = store.one('SELECT * FROM keys WHERE hash = ? AND revoked = 0', _hash(key))
-    if row is None:
+    if row is None or (row['expires'] and row['expires'] < now()):
         return None
     if now() - (row['used'] or 0) > 60:
         store.run('UPDATE keys SET used = ? WHERE id = ?', now(), row['id'])
