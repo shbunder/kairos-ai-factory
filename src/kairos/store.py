@@ -1,0 +1,222 @@
+"""Everything Kairos keeps, in one SQLite file.
+
+One connection, one lock: writes are small and rare. Whatever changes announces its topic, so an
+open screen knows what to fetch again.
+"""
+
+import json
+import sqlite3
+import threading
+import time
+import uuid
+from collections.abc import Generator, Iterable
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+type Row = dict[str, Any]
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, about TEXT NOT NULL DEFAULT '', repo TEXT NOT NULL DEFAULT '',
+  settings TEXT NOT NULL DEFAULT '{}', created REAL NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS tickets (
+  project TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+  done_when TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT 'story', state TEXT NOT NULL,
+  milestone TEXT NOT NULL DEFAULT '', area TEXT NOT NULL DEFAULT '', priority INTEGER NOT NULL DEFAULT 3,
+  blocked_by TEXT NOT NULL DEFAULT '[]', session TEXT, branch TEXT NOT NULL DEFAULT '',
+  position REAL NOT NULL, version INTEGER NOT NULL DEFAULT 1, created REAL NOT NULL, updated REAL NOT NULL,
+  PRIMARY KEY (project, key));
+CREATE TABLE IF NOT EXISTS activity (
+  id INTEGER PRIMARY KEY, project TEXT NOT NULL, ticket TEXT, kind TEXT NOT NULL, text TEXT NOT NULL,
+  by TEXT NOT NULL, at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS activity_by_project ON activity (project, id);
+CREATE TABLE IF NOT EXISTS docs (
+  project TEXT NOT NULL, path TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+  version INTEGER NOT NULL, by TEXT NOT NULL, updated REAL NOT NULL, PRIMARY KEY (project, path));
+CREATE TABLE IF NOT EXISTS doc_versions (
+  project TEXT NOT NULL, path TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL,
+  body TEXT NOT NULL, by TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (project, path, version));
+CREATE TABLE IF NOT EXISTS screens (
+  project TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL,
+  settings TEXT NOT NULL DEFAULT '{}', content TEXT NOT NULL DEFAULT '', position REAL NOT NULL,
+  updated REAL NOT NULL, PRIMARY KEY (project, id));
+CREATE TABLE IF NOT EXISTS screen_entries (
+  project TEXT NOT NULL, screen TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, at REAL NOT NULL,
+  PRIMARY KEY (project, screen, id));
+CREATE TABLE IF NOT EXISTS files (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL,
+  by TEXT NOT NULL, at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS asks (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, ticket TEXT, session TEXT, kind TEXT NOT NULL,
+  question TEXT NOT NULL, advice TEXT NOT NULL DEFAULT '', options TEXT NOT NULL DEFAULT '[]',
+  answer TEXT, by TEXT NOT NULL, at REAL NOT NULL, answered REAL);
+CREATE TABLE IF NOT EXISTS machines (
+  id TEXT PRIMARY KEY, seen REAL NOT NULL DEFAULT 0, report TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY, project TEXT, ticket TEXT, machine TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, waiting TEXT NOT NULL DEFAULT '',
+  folder TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '', ours INTEGER NOT NULL DEFAULT 0,
+  said TEXT NOT NULL DEFAULT '', cost REAL NOT NULL DEFAULT 0, started REAL NOT NULL, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS session_log (
+  id INTEGER PRIMARY KEY, session TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS log_by_session ON session_log (session, id);
+CREATE TABLE IF NOT EXISTS branches (
+  project TEXT NOT NULL, machine TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, seen REAL NOT NULL,
+  PRIMARY KEY (project, machine, name));
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY, machine TEXT NOT NULL, kind TEXT NOT NULL, session TEXT, payload TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'waiting', error TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
+  taken REAL, finished REAL);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY, project TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS keys (
+  id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, name TEXT NOT NULL, project TEXT,
+  session TEXT, created REAL NOT NULL, used REAL, revoked INTEGER NOT NULL DEFAULT 0);
+CREATE VIRTUAL TABLE IF NOT EXISTS search
+  USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
+"""
+
+JSON_FIELDS = {'settings', 'blocked_by', 'options', 'data', 'report', 'payload'}
+
+
+def now() -> float:
+    return time.time()
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _read(row: sqlite3.Row) -> Row:
+    return {name: json.loads(row[name]) if name in JSON_FIELDS else row[name] for name in row.keys()}  # noqa: SIM118 - a sqlite3.Row iterates over its values
+
+
+def _write(name: str, value: Any) -> Any:
+    return json.dumps(value, ensure_ascii=False) if name in JSON_FIELDS else value
+
+
+class Store:
+    """The database, and who to tell when something in it changes."""
+
+    def __init__(self, folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.folder = folder
+        self.files = folder / 'files'
+        self.files.mkdir(exist_ok=True)
+        self._lock = threading.RLock()
+        self._depth = 0
+        self._db = sqlite3.connect(folder / 'kairos.sqlite', check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute('PRAGMA journal_mode=WAL')
+        self._db.execute('PRAGMA synchronous=NORMAL')
+        self._db.executescript(SCHEMA)
+        self._changed = threading.Condition()
+        self._news: list[tuple[int, str, str]] = []
+        self._count = 0
+        self._over = False
+
+    @contextmanager
+    def change(self) -> Generator[None]:
+        """Everything inside happens, or nothing does. May be nested."""
+        with self._lock:
+            outer = self._depth == 0
+            if outer:
+                self._db.execute('BEGIN IMMEDIATE')
+            self._depth += 1
+            try:
+                yield
+            except BaseException:
+                self._depth -= 1
+                if outer:
+                    self._db.execute('ROLLBACK')
+                raise
+            self._depth -= 1
+            if outer:
+                self._db.execute('COMMIT')
+
+    def run(self, sql: str, *values: Any) -> int:
+        """How many rows it changed."""
+        with self._lock:
+            return self._db.execute(sql, values).rowcount
+
+    def all(self, sql: str, *values: Any) -> list[Row]:
+        with self._lock:
+            return [_read(row) for row in self._db.execute(sql, values).fetchall()]
+
+    def one(self, sql: str, *values: Any) -> Row | None:
+        with self._lock:
+            row = self._db.execute(sql, values).fetchone()
+        return _read(row) if row else None
+
+    def add(self, table: str, **fields: Any) -> int:
+        names = ', '.join(fields)
+        marks = ', '.join('?' * len(fields))
+        with self._lock:
+            done = self._db.execute(
+                f'INSERT INTO {table} ({names}) VALUES ({marks})',  # noqa: S608 - names come from the code
+                [_write(name, value) for name, value in fields.items()],
+            )
+            return done.lastrowid or 0
+
+    def put(self, table: str, keys: Iterable[str], **fields: Any) -> None:
+        """Adds the row, or changes the one with these keys."""
+        keys = tuple(keys)
+        names = ', '.join(fields)
+        marks = ', '.join('?' * len(fields))
+        changes = ', '.join(f'{name} = excluded.{name}' for name in fields if name not in keys)
+        with self._lock:
+            self._db.execute(
+                f'INSERT INTO {table} ({names}) VALUES ({marks}) '  # noqa: S608 - names come from the code
+                f'ON CONFLICT ({", ".join(keys)}) DO UPDATE SET {changes}',
+                [_write(name, value) for name, value in fields.items()],
+            )
+
+    def set(self, table: str, where: Row, **fields: Any) -> int:
+        changes = ', '.join(f'{name} = ?' for name in fields)
+        which = ' AND '.join(f'{name} = ?' for name in where)
+        return self.run(
+            f'UPDATE {table} SET {changes} WHERE {which}',  # noqa: S608 - names come from the code
+            *[_write(name, value) for name, value in fields.items()],
+            *where.values(),
+        )
+
+    def index(self, project: str, kind: str, ref: str, title: str, body: str) -> None:
+        self.run('DELETE FROM search WHERE project = ? AND kind = ? AND ref = ?', project, kind, ref)
+        self.add('search', project=project, kind=kind, ref=ref, title=title, body=body)
+
+    def tell(self, project: str, topic: str) -> None:
+        """Something about this topic changed in this project ('' for the whole factory)."""
+        with self._changed:
+            self._count += 1
+            self._news = [*self._news[-199:], (self._count, project, topic)]
+            self._changed.notify_all()
+
+    @property
+    def count(self) -> int:
+        with self._changed:
+            return self._count
+
+    def news(self, after: int, wait: float) -> tuple[int, list[tuple[str, str]]]:
+        """What changed since `after`; waits for the first change. More than the list holds: ('*', '*')."""
+        with self._changed:
+            self._changed.wait_for(lambda: self._over or self._count > after, timeout=wait)
+            fresh = [item for item in self._news if item[0] > after]
+            if fresh and fresh[0][0] > after + 1:
+                return self._count, [('*', '*')]
+            return self._count, list(dict.fromkeys((project, topic) for _, project, topic in fresh))
+
+    def wait(self, after: int, wait: float) -> int:
+        with self._changed:
+            self._changed.wait_for(lambda: self._over or self._count > after, timeout=wait)
+            return self._count
+
+    def stop_waiting(self) -> None:
+        """The hub stops: whoever waits for a change goes home now."""
+        with self._changed:
+            self._over = True
+            self._changed.notify_all()
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()

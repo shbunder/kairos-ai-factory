@@ -1,0 +1,314 @@
+"""The whole way: a hub on a real port, a runner, git, and a program in Claude's place."""
+
+import json
+import os
+import sys
+import threading
+from collections.abc import Callable, Generator
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+import pytest
+from conftest import git, until
+
+from kairos import asks, floor, projects, tickets
+from kairos.errors import Refused
+from kairos.runner import config
+from kairos.runner.config import Config
+from kairos.runner.run import Runner
+from kairos.store import Row, Store
+from kairos.who import OWNER, make_key, who_has
+
+
+@dataclass
+class Floor:
+    store: Store
+    runner: Runner
+    log: Path
+    root: Path
+
+    def session(self, id: str) -> Row:
+        return floor.session(self.store, id)
+
+    def reaches(self, id: str, state: str) -> Row:
+        return until(lambda: (one := self.session(id))['state'] == state and one)
+
+    def started(self) -> list[Row]:
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def lines(self, id: str) -> list[str]:
+        return [line['text'] for line in floor.log(self.store, OWNER, id)]
+
+
+@pytest.fixture
+def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    bin = tmp_path / 'bin'
+    bin.mkdir()
+    program = bin / 'claude'
+    program.write_text(
+        f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).parent / "fake_claude.py"}" "$@"\n'
+    )
+    program.chmod(0o755)
+    monkeypatch.setenv('PATH', f'{bin}:{os.environ["PATH"]}')
+    monkeypatch.setenv('FAKE_LOG', str(tmp_path / 'claude.log'))
+    monkeypatch.setenv('ANTHROPIC_API_KEY', 'left behind')
+    monkeypatch.setenv('CLAUDECODE', '1')
+    return tmp_path / 'claude.log'
+
+
+@pytest.fixture
+def go(store: Store, address: str, repo: Path, tmp_path: Path, fake: Path) -> Generator[Callable[..., Floor]]:
+    projects.create(store, OWNER, 'thing', 'Thing', '', str(repo), {'prefix': 'T'})
+    threads: list[tuple[Runner, threading.Thread]] = []
+
+    def begin(**more: object) -> Floor:
+        key = make_key(store, 'machine', 'box')
+        told = {
+            'repos': (str(repo).lower().removesuffix('.git'),),
+            'root': tmp_path / 'kairos',
+            **more,
+        }
+        runner = Runner(Config(address, key, name='Big Box', kind='server', **told))  # type: ignore[arg-type]
+        thread = threading.Thread(target=runner.run)
+        thread.start()
+        threads.append((runner, thread))
+        until(lambda: any(m['on'] and m['report'].get('plan') for m in _reported(store, runner)))
+        return Floor(store, runner, fake, tmp_path / 'kairos')
+
+    yield begin
+    for runner, thread in threads:
+        runner.over.set()
+        thread.join(30)
+
+
+def _reported(store: Store, runner: Runner) -> list[Row]:
+    if runner._state and not any(m['report'].get('plan') for m in floor.machines(store)):
+        runner.report()
+    return floor.machines(store)
+
+
+def test_a_machine_shows_its_own_name_and_plan(go: Callable[..., Floor]) -> None:
+    place = floor.machines(go().store)[0]
+    assert (place['id'], place['name'], place['kind'], place['on']) == ('box', 'Big Box', 'server', True)
+    plan = [{'title': 'Current week (all models)', 'percent': 78, 'resets': 'Dec 18, 2am (UTC)'}]
+    assert place['report']['plan'] == plan
+    assert place['report']['agents'] == ['claude-code']
+    assert place['report']['signed_in_until'] == 1893456000
+
+
+def test_a_ticket_is_built_in_a_folder_and_branch_of_its_own(go: Callable[..., Floor]) -> None:
+    it = go()
+    tickets.add(
+        it.store, OWNER, 'thing', 'Make it blue', key='T-1', body='All of it.', done_when='It is blue.'
+    )
+    id = floor.start(it.store, OWNER, 'thing', 'T-1', words='Softly.')['id']
+    assert tickets.get(it.store, 'thing', 'T-1')['session'] == id
+    one = it.reaches(id, 'ended')
+
+    folder = it.root / 'thing' / 'work' / 'story--T-1'
+    assert (one['folder'], one['cost']) == (str(folder), 0.5)
+    assert git(folder, 'branch', '--show-current') == 'story/T-1'
+    for part in ('Make it blue', 'All of it.', 'Done when: It is blue.', 'Softly.'):
+        assert part in one['said']
+    assert 'Bash make check' in it.lines(id)
+
+    seen = it.started()[0]
+    assert seen['folder'] == str(folder)
+    assert not {'ANTHROPIC_API_KEY', 'CLAUDECODE'} & set(seen['env'])
+    args = seen['args']
+    assert args[args.index('--session-id') + 1] == id
+    assert args[args.index('--permission-mode') + 1] == 'auto'
+    assert '--strict-mcp-config' in args
+    assert not [a for a in args if 'dangerously' in a]
+
+    # Its turn is over: the ticket is free for the next role, and its key is dead.
+    assert tickets.get(it.store, 'thing', 'T-1')['session'] is None
+    assert it.store.all('SELECT id FROM keys WHERE session = ? AND revoked = 0', id) == []
+
+
+def test_the_owner_answers_a_permission_question(go: Callable[..., Floor]) -> None:
+    it = go()
+    tickets.add(it.store, OWNER, 'thing', 'please ask', key='T-1')
+    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    ask = until(lambda: asks.waiting(it.store, OWNER))[0]
+    assert (ask['question'], ask['advice']) == ('May builder T-1 use Bash?', 'rm -r old')
+    assert it.session(id)['state'] == 'waiting'
+    asks.answer(it.store, OWNER, ask['id'], 'Deny')
+    assert it.reaches(id, 'ended')['said'] == 'permission: deny'
+
+
+def test_a_question_keeps_the_session_until_the_answer(go: Callable[..., Floor]) -> None:
+    it = go()
+    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    ask = asks.add(it.store, OWNER, 'thing', 'Which blue?', session=id, ticket='T-1')
+    assert it.reaches(id, 'waiting')['waiting'] == 'Which blue?'
+    assert tickets.get(it.store, 'thing', 'T-1')['session'] == id
+    asks.answer(it.store, OWNER, ask['id'], 'Navy')
+    floor.say(it.store, OWNER, id, 'Navy')
+    assert it.reaches(id, 'ended')['said'] == 'heard: Navy'
+    assert len(it.started()) == 1
+
+
+def test_a_session_that_stopped_goes_on_where_it_was(go: Callable[..., Floor]) -> None:
+    it = go()
+    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    it.reaches(id, 'ended')
+    floor.say(it.store, OWNER, id, 'One more coat')
+    until(lambda: it.session(id)['said'] == 'heard: One more coat')
+    first, second = it.started()
+    assert first['folder'] == second['folder']
+    assert second['args'][second['args'].index('--resume') + 1] == id
+    assert it.reaches(id, 'ended')['cost'] == 1.0
+
+
+def test_the_orchestrator_reads_only_and_stays_for_the_next_message(go: Callable[..., Floor]) -> None:
+    it = go()
+    floor.talk(it.store, OWNER, 'thing', 'How are we doing?')
+    until(lambda: len(floor.thread(it.store, OWNER, 'thing')) == 2)
+    floor.talk(it.store, OWNER, 'thing', 'Go on.')
+    until(lambda: len(floor.thread(it.store, OWNER, 'thing')) == 4)
+    said = [(m['who'], m['text']) for m in floor.thread(it.store, OWNER, 'thing')]
+    assert said[1] == ('orchestrator', 'heard: How are we doing?')
+    assert said[3] == ('orchestrator', 'heard: Go on.')
+    args = it.started()[0]['args']
+    assert len(it.started()) == 1
+    assert not {'Bash', 'Edit', 'Write'} & set(args[args.index('--tools') + 1].split(','))
+    one = floor.orchestrator(it.store, 'thing')
+    assert one is not None
+    it.reaches(one['id'], 'idle')
+
+
+def test_a_crash_is_told_on_the_ticket(go: Callable[..., Floor]) -> None:
+    it = go()
+    tickets.add(it.store, OWNER, 'thing', 'please crash', key='T-1')
+    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    assert 'out of memory' in it.reaches(id, 'failed')['waiting']
+    ticket = tickets.full(it.store, OWNER, 'thing', 'T-1')
+    assert ticket['session'] is None
+    assert 'out of memory' in ticket['activity'][0]['text']
+
+
+def test_a_machine_works_only_on_what_its_owner_allows(go: Callable[..., Floor]) -> None:
+    it = go(repos=('github.com/me/*',))
+    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    assert 'may not work on' in it.reaches(id, 'failed')['waiting']
+    assert it.started() == []
+    assert not (it.root / 'thing').exists()
+
+
+def test_stop_ends_the_program(go: Callable[..., Floor]) -> None:
+    it = go()
+    floor.talk(it.store, OWNER, 'thing', 'Hello')
+    id = until(lambda: floor.orchestrator(it.store, 'thing'))['id']
+    it.reaches(id, 'idle')
+    process = it.runner.running[id]._process
+    floor.stop(it.store, OWNER, id)
+    it.reaches(id, 'ended')
+    assert process.poll() is not None
+
+
+def test_a_full_machine_and_a_machine_that_is_off_take_nothing(store: Store, project: str) -> None:
+    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets.add(store, OWNER, project, 'Two', key='T-2')
+    with pytest.raises(Refused, match='No machine with claude-code is on'):
+        floor.start(store, OWNER, project, 'T-1')
+    floor.hello(store, 'box', {'name': 'Big Box', 'room': 1, 'agents': ['claude-code']})
+    floor.start(store, OWNER, project, 'T-1')
+    with pytest.raises(Refused, match='Big Box is full'):
+        floor.start(store, OWNER, project, 'T-2')
+    assert tickets.get(store, project, 'T-2')['state'] == 'idea'
+    store.run('UPDATE machines SET seen = seen - 120')
+    projects.update(store, OWNER, project, settings={'machine': 'box'})
+    with pytest.raises(Refused, match='Big Box is off'):
+        floor.start(store, OWNER, project, 'T-2')
+
+
+def test_after_a_restart_the_work_goes_on(store: Store, project: str) -> None:
+    tickets.add(store, OWNER, project, 'One', key='T-1')
+    about = {'agents': ['claude-code']}
+    floor.hello(store, 'box', about)
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    assert [j['kind'] for j in floor.take(store, 'box')] == ['start']
+    assert floor.take(store, 'box') == []
+    floor.hello(store, 'box', about)  # it went down before it said the job was done
+    jobs = floor.take(store, 'box')
+    assert [j['kind'] for j in jobs] == ['start']
+    floor.finished(store, 'box', jobs[0]['id'])
+    floor.heard(store, 'box', id, {'state': 'working'})
+    floor.hello(store, 'box', about)
+    assert [(j['kind'], j['text']) for j in floor.take(store, 'box')] == [('say', floor.RESTARTED)]
+
+
+def test_work_starts_by_itself_only_where_that_is_wanted_and_the_plan_has_room(
+    store: Store, project: str
+) -> None:
+    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
+    tickets.add(store, OWNER, project, 'An idea', key='T-2')
+    place = {'agents': ['claude-code'], 'plan': [{'title': 'Week', 'percent': 95}]}
+    floor.hello(store, 'box', place)
+    assert floor.dispatch(store) == []
+    projects.update(store, OWNER, project, settings={'auto': True})
+    assert floor.dispatch(store) == []
+    floor.hello(store, 'box', {**place, 'plan': [{'title': 'Week', 'percent': 50}]})
+    assert floor.dispatch(store) == ['T-1']
+    assert floor.dispatch(store) == []
+
+
+def test_a_ticket_that_keeps_failing_is_left_alone(store: Store, project: str) -> None:
+    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
+    projects.update(store, OWNER, project, settings={'auto': True})
+    floor.hello(store, 'box', {'agents': ['claude-code']})
+    for _ in range(floor.TRIES):
+        assert floor.dispatch(store) == ['T-1']
+        floor.end(store, tickets.get(store, project, 'T-1')['session'], 'failed', 'again')
+    assert floor.dispatch(store) == []
+
+
+def test_one_machine_cannot_speak_for_another(store: Store, address: str, project: str) -> None:
+    floor.hello(store, 'box', {'agents': ['claude-code']})
+    tickets.add(store, OWNER, project, 'One', key='T-1')
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    other = {'Authorization': f'Bearer {make_key(store, "machine", "other")}'}
+    for path in (f'sessions/{id}', f'sessions/{id}/key'):
+        answer = httpx.post(f'{address}/api/runner/{path}', json={'state': 'ended'}, headers=other)
+        assert answer.status_code == 403
+    assert floor.session(store, id)['state'] == 'queued'
+
+
+def test_sessions_opened_by_hand_are_seen_and_go_again(store: Store) -> None:
+    projects.create(store, OWNER, 'thing', 'Thing', '', 'git@github.com:me/thing.git')
+    one = {'id': 'abc', 'name': 'mine', 'state': 'working', 'repo': 'github.com/me/thing', 'started': 5.0}
+    floor.report(store, 'box', {'sessions': [one]})
+    found = floor.sessions(store, OWNER, 'thing')
+    assert [(s['name'], s['ours'], s['state']) for s in found] == [('mine', 0, 'working')]
+    with pytest.raises(Refused, match='did not start that session'):
+        floor.stop(store, OWNER, 'abc')
+    floor.report(store, 'box', {'sessions': []})
+    assert floor.session(store, 'abc')['state'] == 'ended'
+
+
+def test_joining_writes_a_file_only_its_owner_reads(tmp_path: Path) -> None:
+    path = tmp_path / 'deep' / 'runner.toml'
+    config.write(path, 'https://f.example.com/', 'k"ey', ['github.com/Me/*'], {'X-Door': 'open'})
+    told = config.read(path)
+    assert (told.address, told.key, told.headers) == ('https://f.example.com', 'k"ey', {'X-Door': 'open'})
+    assert path.stat().st_mode & 0o77 == 0
+    assert told.allows('git@github.com:me/thing.git')
+    assert not told.allows('https://github.com/you/thing')
+    assert not told.allows('ext::sh -c evil github.com/me/x')
+
+
+def test_a_key_belongs_to_one_session(store: Store, project: str) -> None:
+    floor.hello(store, 'box', {'agents': ['claude-code']})
+    tickets.add(store, OWNER, project, 'One', key='T-1')
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    old = floor.new_key(store, 'box', id)
+    new = floor.new_key(store, 'box', id)
+    assert who_has(store, old) is None
+    who = who_has(store, new)
+    assert who is not None
+    assert (who.project, who.session) == (project, id)

@@ -1,0 +1,127 @@
+"""Folders to work in: one clone per project, and one worktree per branch.
+
+Everything stays under the runner's own root. Checkouts the owner uses are never touched.
+"""
+
+import os
+import re
+import subprocess
+import threading
+from pathlib import Path
+
+from kairos.errors import Refused
+from kairos.store import Row
+
+_BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
+_ID = re.compile(r'[a-z][a-z0-9-]*')
+
+
+class Workspaces:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._lock = threading.Lock()
+        self._counts: dict[tuple[str, str], tuple[int, int]] = {}
+
+    def _git(self, folder: Path, *words: str, wait: float = 300) -> str:
+        done = subprocess.run(
+            ['git', '-C', str(folder), *words],
+            capture_output=True,
+            text=True,
+            timeout=wait,
+            stdin=subprocess.DEVNULL,
+            env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_ALLOW_PROTOCOL': 'https:ssh:file'},
+        )
+        if done.returncode:
+            raise Refused(f'git {words[0]}: {done.stderr.strip()[-600:]}')
+        return done.stdout.strip()
+
+    def clone(self, project: str) -> Path:
+        if not _ID.fullmatch(project):
+            raise Refused(f'{project} is not a project id.')
+        return self.root / project / 'main'
+
+    def refresh(self, project: str, repo: str) -> Path:
+        """The project's clone, with what is new on the server of the repository."""
+        folder = self.clone(project)
+        with self._lock:
+            if not (folder / '.git').exists():
+                folder.parent.mkdir(parents=True, exist_ok=True)
+                self._git(folder.parent, 'clone', '--quiet', '--', repo, folder.name)
+            self._git(folder, 'fetch', '--quiet', '--prune', 'origin')
+        return folder
+
+    def for_reading(self, project: str, repo: str, base: str) -> Path:
+        """The clone itself, standing on the newest main branch. Nobody builds here."""
+        folder = self.refresh(project, repo)
+        with self._lock:
+            self._git(folder, 'checkout', '--quiet', '--force', '--detach', f'origin/{_branch(base)}')
+        return folder
+
+    def for_branch(self, project: str, repo: str, base: str, branch: str) -> Path:
+        """A folder of its own for this branch. The same branch always gets the same folder."""
+        branch = _branch(branch)
+        main = self.refresh(project, repo)
+        folder = self.root / project / 'work' / branch.replace('/', '--')
+        with self._lock:
+            if (folder / '.git').exists():
+                return folder
+            self._git(main, 'worktree', 'prune')
+            known = self._git(main, 'for-each-ref', '--format=%(refname)')
+            if f'refs/heads/{branch}' in known.splitlines():
+                self._git(main, 'worktree', 'add', '--quiet', str(folder), branch)
+            else:
+                there = f'refs/remotes/origin/{branch}' in known.splitlines()
+                start = f'origin/{branch}' if there else f'origin/{_branch(base)}'
+                self._git(main, 'worktree', 'add', '--quiet', '--no-track', '-b', branch, str(folder), start)
+        return folder
+
+    def branches(self, project: str, base: str) -> list[Row]:
+        """Each branch, here or on the repository's server: how far from the main branch, and where."""
+        main = self.clone(project)
+        if not (main / '.git').exists():
+            return []
+        folders = self._folders(main)
+        parts = '%(refname)%09%(objectname)%09%(committerdate:unix)%09%(contents:subject)'
+        lines = self._git(main, 'for-each-ref', f'--format={parts}', 'refs/heads', 'refs/remotes/origin')
+        found: dict[str, Row] = {}
+        for line in sorted(lines.splitlines(), reverse=True):  # remotes first, then what is here wins
+            ref, commit, at, subject = line.split('\t', 3)
+            name = re.sub(r'^refs/(heads|remotes/origin)/', '', ref)
+            if name in ('HEAD', base):
+                continue
+            ahead, behind = self._distance(main, f'origin/{base}', commit)
+            on_server = ref.startswith('refs/remotes') or found.get(name, {}).get('remote', False)
+            found[name] = {
+                'name': name, 'at': int(at), 'subject': subject[:200], 'ahead': ahead, 'behind': behind,
+                'remote': on_server, 'folder': folders.get(name, ''), 'dirty': self._dirty(folders.get(name)),
+            }  # fmt: skip
+        return list(found.values())
+
+    def _folders(self, main: Path) -> dict[str, str]:
+        out, here = {}, ''
+        for line in self._git(main, 'worktree', 'list', '--porcelain').splitlines():
+            if line.startswith('worktree '):
+                here = line[9:]
+            elif line.startswith('branch refs/heads/'):
+                out[line[18:]] = here
+        return out
+
+    def _distance(self, main: Path, base: str, commit: str) -> tuple[int, int]:
+        tip = self._git(main, 'rev-parse', base)
+        if (tip, commit) not in self._counts:
+            behind, ahead = self._git(
+                main, 'rev-list', '--left-right', '--count', f'{tip}...{commit}'
+            ).split()
+            self._counts[tip, commit] = int(ahead), int(behind)
+        return self._counts[tip, commit]
+
+    def _dirty(self, folder: str | None) -> bool:
+        if not folder or not Path(folder).is_dir():
+            return False
+        return bool(self._git(Path(folder), '--no-optional-locks', 'status', '--porcelain'))
+
+
+def _branch(name: str) -> str:
+    if not _BRANCH.fullmatch(name) or '..' in name or name.endswith(('/', '.lock')):
+        raise Refused(f'{name} is not a branch name.')
+    return name

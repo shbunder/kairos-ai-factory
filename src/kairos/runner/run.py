@@ -1,0 +1,223 @@
+"""The runner's two loops: one takes jobs from the hub, one tells the hub what is on this machine."""
+
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from kairos import __version__
+from kairos.errors import Refused
+from kairos.projects import repo_key
+from kairos.runner import machine
+from kairos.runner.agents import CodingAgent, Order, agents
+from kairos.runner.config import Config
+from kairos.runner.session import Running
+from kairos.runner.workspace import Workspaces
+from kairos.store import Row
+
+REPORT = 15.0
+LOOK_AT_PLAN = 600.0
+FETCH = 180.0
+ASLEEP = 1800.0  # a quiet session's program is closed after this; a message wakes it again
+
+
+def say(text: str) -> None:
+    print(f'kairos: {text}', flush=True)
+
+
+class Runner:
+    def __init__(self, config: Config, known: dict[str, CodingAgent] | None = None) -> None:
+        self.config = config
+        self.agents = {k: a for k, a in (agents() if known is None else known).items() if a.there()}
+        self.spaces = Workspaces(config.root)
+        self.running: dict[str, Running] = {}
+        self.over = threading.Event()
+        self._turns: dict[str, threading.Lock] = {}
+        self._state: Row = {}
+        self._state_at = 0.0
+        self._fetched: dict[str, float] = {}
+        self._projects: list[Row] = []
+        self.hub = httpx.Client(
+            base_url=config.address,
+            headers={**config.headers, 'Authorization': f'Bearer {config.key}'},
+            timeout=40,
+        )
+
+    # Calls to the hub
+
+    def post(self, path: str, told: Row) -> Any:
+        answer = self.hub.post(f'/api/runner/{path}', json=told)
+        if answer.status_code in (401, 403):
+            raise Refused(f'The factory does not know this machine: {answer.text[:200]}', 403)
+        return answer.raise_for_status().json()
+
+    def tell(self, session: str, news: Row) -> str:
+        """Reports on a session. A hub that is away for a moment loses nothing: this waits for it."""
+        for pause in (1, 2, 5, 10, 30, 60, 60, 60):
+            try:
+                return self.post(f'sessions/{session}', news)['state']
+            except (httpx.TransportError, httpx.HTTPStatusError) as problem:
+                if isinstance(problem, httpx.HTTPStatusError) and problem.response.status_code < 500:
+                    say(f'the factory did not accept a report: {problem.response.text[:200]}')
+                    return ''
+                if self.over.wait(pause):
+                    return ''
+        return ''
+
+    # Jobs
+
+    def work(self) -> None:
+        pause = 1.0
+        while not self.over.is_set():
+            try:
+                jobs = self.post('take', {})
+                pause = 1.0
+            except (httpx.HTTPError, Refused) as problem:
+                say(f'no work to be had: {problem}')
+                self.over.wait(pause)
+                pause = min(pause * 2, 60)
+                continue
+            for job in jobs:
+                threading.Thread(target=self.do, args=(job,), daemon=True).start()
+
+    def do(self, job: Row) -> None:
+        """One job. Jobs for the same session wait for each other."""
+        error = ''
+        with self._turns.setdefault(job['session'], threading.Lock()):
+            try:
+                {'start': self._start, 'say': self._say, 'stop': self._stop}[job['kind']](job)
+            except Exception as problem:  # whatever went wrong belongs on the ticket, not in a log here
+                error = problem.said if isinstance(problem, Refused) else repr(problem)
+                say(f'{job["kind"]} failed: {error}')
+        try:
+            self.post(f'jobs/{job["id"]}', {'error': error})
+        except (httpx.HTTPError, Refused) as problem:
+            say(f'could not report a job: {problem}')
+
+    def _start(self, job: Row) -> None:
+        self._open(job).say(job['prompt'])
+
+    def _say(self, job: Row) -> None:
+        running = self.running.get(job['session'])
+        if running is None or not running.say(job['text']):
+            self._open(job).say(job['text'])
+
+    def _stop(self, job: Row) -> None:
+        if running := self.running.pop(job['session'], None):
+            running.stop()
+        self.tell(job['session'], {'state': 'ended'})
+
+    def _open(self, job: Row) -> Running:
+        agent = self.agents.get(job['agent'])
+        if agent is None:
+            raise Refused(f'{job["agent"]} is not on this machine.')
+        if not self.config.allows(job['repo']):
+            raise Refused(
+                f'This machine may not work on {repo_key(job["repo"])}. Its runner.toml says what it may.'
+            )
+        folder = (
+            self.spaces.for_branch(job['project'], job['repo'], job['base'], job['branch'])
+            if job['branch']
+            else self.spaces.for_reading(job['project'], job['repo'], job['base'])
+        )
+        notes = self.config.root / 'sessions' / job['session']
+        notes.mkdir(parents=True, exist_ok=True, mode=0o700)
+        begun = notes / 'begun'
+        key = self.post(f'sessions/{job["session"]}/key', {})
+        order = Order(
+            session=job['session'], name=job['name'], role=job['role'], role_text=job['role_text'],
+            folder=folder, notes=notes, hub=self.config.address, key=key['key'], headers=self.config.headers,
+            environment=self.config.environment, model=job['model'], permission_mode=job['permission_mode'],
+            resume=begun.exists(),
+        )  # fmt: skip
+        self.tell(job['session'], {'state': 'starting', 'folder': str(folder)})
+        running = Running(agent, order, self.tell)
+        begun.touch()
+        self.running[job['session']] = running
+        return running
+
+    # Reports
+
+    def watch(self) -> None:
+        while not self.over.is_set():
+            try:
+                self.report()
+            except (httpx.HTTPError, Refused) as problem:
+                say(f'could not report: {problem}')
+            self._let_sleep()
+            self.over.wait(REPORT)
+
+    def about(self) -> Row:
+        return {
+            'name': self.config.name or machine.name(),
+            'kind': self.config.kind or machine.kind(),
+            'system': machine.system(),
+            'runner': __version__,
+            'room': self.config.room,
+            'agents': sorted(self.agents),
+            **self._state,
+        }
+
+    def report(self) -> None:
+        told = self.post('report', {**self.about(), 'sessions': self._others(), 'branches': self._branches()})
+        self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
+        if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
+            self._state_at = time.monotonic()
+            threading.Thread(target=self._look_at_plan, daemon=True).start()
+
+    def _look_at_plan(self) -> None:
+        for agent in self.agents.values():
+            self._state = agent.state()
+
+    def _others(self) -> list[Row]:
+        out = []
+        for agent in self.agents.values():
+            for one in agent.others():
+                folder = Path(one['folder']) if one['folder'] else None
+                if one['id'] not in self.running and folder and folder.is_dir():
+                    git = ('git', '-C', str(folder))
+                    one['repo'] = repo_key(machine.ask(*git, 'remote', 'get-url', 'origin'))
+                    one['branch'] = machine.ask(*git, 'branch', '--show-current')
+                    out.append(one)
+        return out
+
+    def _branches(self) -> Row:
+        out = {}
+        for project in self._projects:
+            try:
+                if time.monotonic() - self._fetched.get(project['id'], -FETCH) >= FETCH:
+                    self._fetched[project['id']] = time.monotonic()
+                    self.spaces.refresh(project['id'], project['repo'])
+                out[project['id']] = self.spaces.branches(project['id'], project['branch'])
+            except Refused as no:
+                say(f'{project["id"]}: {no.said}')
+        return out
+
+    def _let_sleep(self) -> None:
+        for id, running in list(self.running.items()):
+            if running.trouble is not None and running.trouble != self._state.get('trouble', ''):
+                self._state['trouble'] = running.trouble
+            if running.quiet_since and time.monotonic() - running.quiet_since > ASLEEP:
+                running.close()
+            if not running.alive:
+                self.running.pop(id, None)
+
+    def run(self) -> None:
+        """Until `over`. The agents stop with it; the hub lets them go on when the runner is back."""
+        pause = 1.0
+        while not self.over.is_set():
+            try:
+                self.post('hello', self.about())
+                break
+            except httpx.HTTPError as problem:
+                say(f'the factory does not answer yet: {problem}')
+                self.over.wait(pause)
+                pause = min(pause * 2, 60)
+        say(f'{self.about()["name"]} is at work for {self.config.address}')
+        for loop in (self.watch, self.work):
+            threading.Thread(target=loop, daemon=True).start()
+        self.over.wait()
+        for running in list(self.running.values()):
+            running.stop()

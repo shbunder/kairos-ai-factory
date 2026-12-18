@@ -1,0 +1,67 @@
+"""Questions for the owner. A session asks, only the owner answers, and the answer goes back to it."""
+
+from kairos import projects
+from kairos.errors import Refused, missing
+from kairos.store import Row, Store, new_id, now
+from kairos.tickets import note
+from kairos.who import Who
+
+
+def add(
+    store: Store,
+    who: Who,
+    project: str,
+    question: str,
+    advice: str = '',
+    options: list[str] | None = None,
+    ticket: str | None = None,
+    kind: str = 'question',
+    session: str | None = None,
+) -> Row:
+    who.may_use(project)
+    projects.get(store, project)
+    if not question.strip():
+        raise Refused('Ask something.')
+    id = new_id()
+    with store.change():
+        store.add(
+            'asks', id=id, project=project, ticket=ticket, session=who.session or session, kind=kind,
+            question=question, advice=advice, options=options or [], by=who.name, at=now(),
+        )  # fmt: skip
+        if kind == 'question':
+            note(store, project, ticket, 'ask', f'Asks you: {question}', who.name)
+    store.tell(project, 'asks')
+    return get(store, id)
+
+
+def get(store: Store, id: str) -> Row:
+    row = store.one('SELECT * FROM asks WHERE id = ?', id)
+    if row is None:
+        raise missing('That question')
+    return row
+
+
+def waiting(store: Store, who: Who, project: str = '') -> list[Row]:
+    rows = store.all('SELECT * FROM asks WHERE answered IS NULL ORDER BY at')
+    return [
+        r for r in rows if (not project or r['project'] == project) and who.project in (None, r['project'])
+    ]
+
+
+def answer(store: Store, who: Who, id: str, text: str) -> Row:
+    who.only_owner('answer')
+    if not text.strip():
+        raise Refused('An answer needs words.')
+    with store.change():
+        ask = get(store, id)
+        if not store.run(
+            'UPDATE asks SET answer = ?, answered = ? WHERE id = ? AND answered IS NULL', text, now(), id
+        ):
+            raise Refused('That question is already answered.', 409)
+        if ask['kind'] == 'question':
+            note(store, ask['project'], ask['ticket'], 'decision', f'{ask["question"]} — {text}', who.name)
+        else:
+            store.run("UPDATE sessions SET state = 'working', waiting = '' WHERE id = ?", ask['session'])
+            store.tell(ask['project'], 'sessions')
+    store.tell(ask['project'], 'asks')
+    return get(store, id)

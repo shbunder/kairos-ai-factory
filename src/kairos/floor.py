@@ -1,0 +1,526 @@
+"""The factory floor: machines, the sessions on them, and the work handed out.
+
+A machine's runner calls in, takes its jobs and reports. Kairos never calls a machine. The hub keeps
+the rules (limits, one session per ticket, who may start what); a model never does.
+"""
+
+import uuid
+from pathlib import Path
+
+from kairos import projects, tickets
+from kairos.errors import Refused, missing
+from kairos.store import Row, Store, new_id, now
+from kairos.who import OWNER, Who, make_key, revoke
+
+ON = 60.0  # a machine seen this many seconds ago is on
+BUSY = ('queued', 'starting', 'working', 'waiting')
+OVER = ('ended', 'failed')
+PLAN_FULL = 90  # percent of the Claude plan; above it nothing starts by itself
+RESTARTED = 'The machine restarted while you worked. See where you were, and go on.'
+TRIES = 3  # sessions of one role on one ticket, started by themselves
+ROLES = Path(__file__).parent / 'roles'
+
+
+# Machines
+
+
+def machines(store: Store) -> list[Row]:
+    rows = store.all('SELECT * FROM machines ORDER BY id')
+    return [
+        {
+            **row,
+            'on': now() - row['seen'] < ON,
+            'name': row['report'].get('name') or row['id'],
+            'kind': row['report'].get('kind') or 'server',
+        }
+        for row in rows
+    ]
+
+
+def one_machine(store: Store, name: str) -> Row:
+    found = next((m for m in machines(store) if m['id'] == name), None)
+    if found is None:
+        raise missing(f'The machine {name}')
+    return found
+
+
+def hello(store: Store, name: str, told: Row) -> None:
+    """A runner starts. What it took and never finished is offered again; who was at work goes on."""
+    with store.change():
+        store.put('machines', ('id',), id=name, seen=now(), report=_kept(told))
+        store.run("UPDATE jobs SET state = 'waiting' WHERE machine = ? AND state = 'taken'", name)
+        for cut_off in store.all(
+            "SELECT id FROM sessions WHERE machine = ? AND ours = 1 AND state = 'working'", name
+        ):
+            _job(store, name, 'say', cut_off['id'], {'text': RESTARTED})
+    store.tell('', 'machines')
+
+
+def _kept(told: Row) -> Row:
+    fields = (
+        'name',
+        'kind',
+        'agents',
+        'room',
+        'plan',
+        'signed_in_until',
+        'version',
+        'system',
+        'runner',
+        'trouble',
+    )
+    return {k: told[k] for k in fields if k in told}
+
+
+def report(store: Store, name: str, told: Row) -> None:
+    """What a machine sees: its own sessions, others on it, branches, and how full the Claude plan is."""
+    was_on = any(m['id'] == name and m['on'] for m in machines(store))
+    with store.change():
+        store.put('machines', ('id',), id=name, seen=now(), report=_kept(told))
+        if 'sessions' in told:
+            _see_sessions(store, name, told['sessions'])
+        for project, found in (told.get('branches') or {}).items():
+            _see_branches(store, name, project, found)
+    if not was_on:
+        store.tell('', 'machines')
+
+
+def _see_sessions(store: Store, name: str, seen: list[Row]) -> None:
+    """Sessions somebody opened by hand. The ones Kairos started report for themselves."""
+    known = {r['id']: r for r in store.all('SELECT * FROM sessions WHERE machine = ?', name)}
+    touched: set[str] = set()
+    for one in seen:
+        old = known.get(one['id'])
+        if old and old['ours']:
+            continue
+        project = projects.by_repo(store, one.get('repo') or '')
+        new = {
+            'name': one.get('name') or '', 'state': one['state'], 'waiting': one.get('waiting') or '',
+            'folder': one.get('folder') or '', 'branch': one.get('branch') or '',
+            'project': project['id'] if project else (old or {}).get('project'),
+        }  # fmt: skip
+        if old is None or any(old[k] != v for k, v in new.items()):
+            started = one.get('started') or now()
+            store.put('sessions', ('id',), id=one['id'], machine=name, started=started, updated=now(), **new)
+            touched.add(new['project'] or '')
+    here = {one['id'] for one in seen}
+    for old in known.values():
+        if not old['ours'] and old['state'] not in OVER and old['id'] not in here:
+            end(store, old['id'], 'ended')
+    for project in touched:
+        store.tell(project, 'sessions')
+
+
+def _see_branches(store: Store, name: str, project: str, found: list[Row]) -> None:
+    if store.one('SELECT id FROM projects WHERE id = ?', project) is None:
+        return
+    before = store.all('SELECT name, data FROM branches WHERE project = ? AND machine = ?', project, name)
+    if {r['name']: r['data'] for r in before} == {b['name']: b for b in found}:
+        return
+    store.run('DELETE FROM branches WHERE project = ? AND machine = ?', project, name)
+    for branch in found:
+        store.add('branches', project=project, machine=name, name=branch['name'], data=branch, seen=now())
+    store.tell(project, 'branches')
+
+
+def branches(store: Store, who: Who, project: str) -> list[Row]:
+    """One line per branch, with every machine it is on and the ticket it is for."""
+    who.may_use(project)
+    by_branch = {t['branch']: t['key'] for t in tickets.board(store, who, project) if t['branch']}
+    out: dict[str, Row] = {}
+    for row in store.all('SELECT * FROM branches WHERE project = ? ORDER BY name', project):
+        data = row['data']
+        line = out.setdefault(
+            row['name'],
+            {
+                'name': row['name'],
+                'ticket': by_branch.get(row['name']),
+                'places': [],
+                'ahead': 0,
+                'behind': 0,
+                'at': 0,
+            },
+        )
+        line['places'].append(
+            {'machine': row['machine'], **{k: data.get(k) for k in ('folder', 'dirty', 'remote')}}
+        )
+        if data.get('at', 0) >= line['at']:
+            line.update({k: data.get(k) for k in ('ahead', 'behind', 'at', 'subject')})
+    return sorted(out.values(), key=lambda b: -b['at'])
+
+
+# Sessions
+
+
+def session(store: Store, id: str) -> Row:
+    row = store.one('SELECT * FROM sessions WHERE id = ?', id)
+    if row is None:
+        raise missing('That session')
+    return row
+
+
+def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
+    rows = store.all(
+        "SELECT * FROM sessions WHERE state NOT IN ('ended', 'failed') OR updated > ? ORDER BY updated DESC",
+        now() - 3 * 86400,
+    )
+    return [
+        r for r in rows if (not project or r['project'] == project) and who.project in (None, r['project'])
+    ]
+
+
+def log(store: Store, who: Who, id: str) -> list[Row]:
+    if project := session(store, id)['project']:
+        who.may_use(project)
+    return store.all(
+        'SELECT * FROM (SELECT * FROM session_log WHERE session = ? ORDER BY id DESC LIMIT 400) ORDER BY id',
+        id,
+    )
+
+
+def _may_hand_out(store: Store, who: Who, project: str) -> None:
+    who.may_use(project)
+    if who.session is not None and session(store, who.session)['role'] != 'orchestrator':
+        raise Refused('Only the owner and the orchestrator hand out work.', 403)
+
+
+def _pick_machine(store: Store, settings: Row, area: str, wish: str) -> str:
+    """The one asked for, else the one for this area, else the project's own, else any that is on."""
+    agent = settings['agent']
+    on = [m['id'] for m in machines(store) if m['on'] and agent in m['report'].get('agents', [])]
+    name = wish or settings['areas'].get(area) or settings['machine']
+    if not name:
+        if not on:
+            raise Refused(f'No machine with {agent} is on.', 409)
+        return on[0]
+    chosen = one_machine(store, name)
+    if not chosen['on']:
+        raise Refused(f'{chosen["name"]} is off.', 409)
+    if name not in on:
+        raise Refused(f'{chosen["name"]} does not have {agent}.', 409)
+    return name
+
+
+def _check_room(store: Store, name: str) -> None:
+    place = one_machine(store, name)
+    room = int(place['report'].get('room') or 3)
+    busy = store.one(
+        "SELECT COUNT(*) AS n FROM sessions WHERE machine = ? AND ours = 1 AND role != 'orchestrator'"
+        " AND state IN ('queued', 'starting', 'working', 'waiting')",
+        name,
+    )
+    if (busy or {})['n'] >= room:
+        raise Refused(f'{place["name"]} is full: {room} sessions at once.', 409)
+
+
+def role_text(store: Store, project: str, role: str) -> str:
+    """The project's own version of the role (a document), else the factory's."""
+    own = store.one('SELECT body FROM docs WHERE project = ? AND path = ?', project, f'roles/{role}')
+    if own:
+        return own['body']
+    default = ROLES / f'{role}.md'
+    if not role.isalpha() or not default.is_file():
+        raise Refused(f'There is no role {role}. Write one as the document roles/{role}.')
+    return default.read_text()
+
+
+def start(
+    store: Store, who: Who, project: str, key: str, role: str = '', machine: str = '', words: str = ''
+) -> Row:
+    """Gives a ticket to a new session."""
+    _may_hand_out(store, who, project)
+    settings = projects.get(store, project)['settings']
+    ticket = tickets.get(store, project, key)
+    role = role or settings['workers'].get(ticket['state'], 'builder')
+    role_text(store, project, role)
+    if role == 'orchestrator':
+        raise Refused('The orchestrator works for the whole project, not on a ticket.')
+    place = _pick_machine(store, settings, ticket['area'], machine)
+    _check_room(store, place)
+    id = str(uuid.uuid4())
+    branch = ticket['branch'] or f'story/{key}'
+    with store.change():
+        _add_session(store, id, project, place, role, f'{role} {key}', branch)
+        tickets.claim(store, OWNER, project, key, id)
+        store.set('tickets', {'project': project, 'key': key}, branch=branch)
+        prompt = _ticket_prompt(tickets.get(store, project, key), settings, words)
+        _job(store, place, 'start', id, {'prompt': prompt, 'branch': branch, 'folder': key})
+        called = one_machine(store, place)['name']
+        tickets.note(store, project, key, 'start', f'A {role} starts on {called}', who.name)
+    store.tell(project, 'sessions')
+    return session(store, id)
+
+
+def _add_session(store: Store, id: str, project: str, place: str, role: str, name: str, branch: str) -> None:
+    store.add(
+        'sessions', id=id, project=project, machine=place, role=role, name=name, state='queued', ours=1,
+        branch=branch, started=now(), updated=now(),
+    )  # fmt: skip
+
+
+def _ticket_prompt(ticket: Row, settings: Row, words: str) -> str:
+    states = ' -> '.join(s['id'] for s in settings['states'])
+    parts = [
+        f'Your ticket is {ticket["key"]}: {ticket["title"]}',
+        ticket['body'],
+        f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
+        f'You are on the branch {ticket["branch"]}; the main branch is {settings["branch"]}.',
+        f'States a ticket goes through: {states}.',
+        f"The project's check: {settings['check']}" if settings['check'] else '',
+        f'How finished work lands: {settings["land"]}' if settings['land'] else '',
+        f'From whoever started you: {words}' if words else '',
+    ]
+    return '\n\n'.join(part for part in parts if part)
+
+
+def say(store: Store, who: Who, id: str, text: str) -> None:
+    """A message to a session Kairos runs. One that stopped wakes up and goes on."""
+    one = session(store, id)
+    if one['project'] is None or not one['ours']:
+        raise Refused('Kairos did not start that session, so it cannot send it a message.', 409)
+    _may_hand_out(store, who, one['project'])
+    if not text.strip():
+        raise Refused('Say something.')
+    with store.change():
+        if one['state'] in OVER and one['ticket']:
+            tickets.claim(store, OWNER, one['project'], one['ticket'], id)
+        _job(store, one['machine'], 'say', id, {'text': text})
+        store.set('sessions', {'id': id}, state='starting', waiting='', updated=now())
+        _log(store, id, 'you' if who.owner else 'orchestrator', text)
+    store.tell(one['project'], 'sessions')
+
+
+def stop(store: Store, who: Who, id: str) -> None:
+    one = session(store, id)
+    if one['project'] is None or not one['ours']:
+        raise Refused('Kairos did not start that session, so it does not stop it.', 409)
+    _may_hand_out(store, who, one['project'])
+    if one['state'] == 'queued' and store.run(
+        "UPDATE jobs SET state = 'dropped' WHERE session = ? AND state = 'waiting'", id
+    ):
+        end(store, id, 'ended')
+        return
+    _job(store, one['machine'], 'stop', id, {})
+
+
+def end(store: Store, id: str, state: str, why: str = '') -> None:
+    """The session is over: its ticket is free, its key is dead, and nobody waits for its questions."""
+    one = session(store, id)
+    with store.change():
+        store.set('sessions', {'id': id}, state=state, waiting=why, updated=now())
+        revoke(store, session=id)
+        store.run(
+            "UPDATE asks SET answer = 'The session ended', answered = ?"
+            " WHERE session = ? AND kind = 'permission' AND answered IS NULL",
+            now(),
+            id,
+        )
+        if one['project'] and one['ticket']:
+            tickets.release(store, one['project'], one['ticket'], id)
+            if state == 'failed':
+                tickets.note(
+                    store, one['project'], one['ticket'], 'trouble', f'The session failed: {why}', one['name']
+                )
+    store.tell(one['project'] or '', 'sessions')
+    store.tell(one['project'] or '', 'asks')
+
+
+def _after_turn(store: Store, one: Row) -> tuple[str, str]:
+    """A session finished its turn. It waits for the owner, for a next message, or its work is over."""
+    asked = store.one('SELECT question FROM asks WHERE session = ? AND answered IS NULL', one['id'])
+    if asked:
+        return 'waiting', asked['question']
+    return ('idle', '') if one['role'] == 'orchestrator' else ('ended', '')
+
+
+def heard(store: Store, name: str, id: str, news: Row) -> str:
+    """What a session Kairos runs just did, told by its runner. Answers the state it is in now."""
+    one = session(store, id)
+    if one['machine'] != name:
+        raise Refused('That session is on another machine.', 403)
+    with store.change():
+        for line in news.get('lines') or []:
+            _log(store, id, line['kind'], line['text'])
+            if line['kind'] == 'said':
+                store.set('sessions', {'id': id}, said=line['text'])
+                if one['role'] == 'orchestrator':
+                    store.add(
+                        'messages', project=one['project'], who='orchestrator', text=line['text'], at=now()
+                    )
+                    store.tell(one['project'], 'thread')
+        state, waiting = news.get('state', ''), news.get('waiting', '')
+        if state == 'idle':
+            state, waiting = _after_turn(store, one)
+        if state and state not in OVER:
+            store.set('sessions', {'id': id}, state=state, waiting=waiting)
+        cost = one['cost'] + float(news.get('cost') or 0)
+        store.set(
+            'sessions', {'id': id}, cost=cost, folder=news.get('folder') or one['folder'], updated=now()
+        )
+        if state in OVER and one['state'] not in OVER:
+            end(store, id, state, waiting)
+    store.tell(one['project'] or '', 'sessions')
+    return session(store, id)['state']
+
+
+def _log(store: Store, id: str, kind: str, text: str) -> None:
+    store.add('session_log', session=id, kind=kind, text=text[:20000], at=now())
+
+
+# Jobs
+
+
+def _job(store: Store, place: str, kind: str, id: str, payload: Row) -> None:
+    store.add('jobs', id=new_id(), machine=place, kind=kind, session=id, payload=payload, created=now())
+    store.tell('', 'jobs')
+
+
+def take(store: Store, name: str) -> list[Row]:
+    """The jobs for this machine, in order, each with what its session needs."""
+    out = []
+    with store.change():
+        for job in store.all(
+            "SELECT * FROM jobs WHERE machine = ? AND state = 'waiting' ORDER BY rowid", name
+        ):
+            store.set('jobs', {'id': job['id']}, state='taken', taken=now())
+            one = session(store, job['session'])
+            details = {} if job['kind'] == 'stop' else _details(store, one)
+            out.append(
+                {'id': job['id'], 'kind': job['kind'], 'session': one['id'], **details, **job['payload']}
+            )
+    return out
+
+
+def _details(store: Store, one: Row) -> Row:
+    project = projects.get(store, one['project'])
+    settings = project['settings']
+    return {
+        'project': project['id'],
+        'repo': project['repo'],
+        'base': settings['branch'],
+        'role': one['role'],
+        'role_text': role_text(store, project['id'], one['role']),
+        'name': one['name'],
+        'ticket': one['ticket'],
+        'branch': one['branch'],
+        'model': settings['models'].get(one['role'], ''),
+        'agent': settings['agent'],
+        'permission_mode': settings['permission_mode'],
+    }
+
+
+def new_key(store: Store, name: str, id: str) -> str:
+    """A key for one session, asked for at the moment it starts. The one it had before stops working."""
+    one = session(store, id)
+    if one['machine'] != name or not one['ours']:
+        raise Refused('That session is not on this machine.', 403)
+    with store.change():
+        revoke(store, session=id)
+        return make_key(store, 'agent', one['name'], one['project'], id)
+
+
+def finished(store: Store, name: str, job: str, error: str = '') -> None:
+    row = store.one('SELECT * FROM jobs WHERE id = ? AND machine = ?', job, name)
+    if row is None:
+        raise missing('That job')
+    store.set('jobs', {'id': job}, state='failed' if error else 'done', error=error, finished=now())
+    if error:
+        if row['kind'] == 'start':
+            end(store, row['session'], 'failed', error)
+        else:
+            _log(store, row['session'], 'trouble', error)
+        store.tell(session(store, row['session'])['project'] or '', 'sessions')
+
+
+# The conversation
+
+
+def thread(store: Store, who: Who, project: str) -> list[Row]:
+    who.may_use(project)
+    return store.all(
+        'SELECT * FROM (SELECT * FROM messages WHERE project = ? ORDER BY id DESC LIMIT 200) ORDER BY id',
+        project,
+    )
+
+
+def orchestrator(store: Store, project: str) -> Row | None:
+    return store.one(
+        "SELECT * FROM sessions WHERE project = ? AND role = 'orchestrator'"
+        " AND state NOT IN ('ended', 'failed')"
+        ' ORDER BY started DESC',
+        project,
+    )
+
+
+def talk(store: Store, who: Who, project: str, text: str) -> None:
+    """The owner says something to the project's orchestrator, who starts when there is none."""
+    who.only_owner('talk to the orchestrator')
+    if not text.strip():
+        raise Refused('Say something.')
+    settings = projects.get(store, project)['settings']
+    with store.change():
+        one = orchestrator(store, project)
+        earlier = thread(store, who, project)[-12:]
+        store.add('messages', project=project, who='you', text=text, at=now())
+        if one is None:
+            place = _pick_machine(store, settings, 'orchestrator', '')
+            id = str(uuid.uuid4())
+            _add_session(store, id, project, place, 'orchestrator', 'orchestrator', '')
+            _job(
+                store,
+                place,
+                'start',
+                id,
+                {'prompt': _with_earlier(earlier, text), 'branch': '', 'folder': ''},
+            )
+        else:
+            say(store, who, one['id'], text)
+    store.tell(project, 'thread')
+    store.tell(project, 'sessions')
+
+
+def _with_earlier(earlier: list[Row], text: str) -> str:
+    if not earlier:
+        return text
+    lines = '\n\n'.join(f'{m["who"]}: {m["text"][:1500]}' for m in earlier)
+    before = f'You start afresh. The last messages before this, for context:\n\n{lines}'
+    return f'{before}\n\nThe owner now says:\n\n{text}'
+
+
+# Starting by itself
+
+
+def plan_full(place: Row) -> bool:
+    return any(line.get('percent', 0) >= PLAN_FULL for line in place['report'].get('plan') or [])
+
+
+def dispatch(store: Store) -> list[str]:
+    """One round: for projects that want it, gives each free ticket to the role its state asks for."""
+    started = []
+    for project in store.all('SELECT id FROM projects WHERE archived = 0'):
+        settings = projects.get(store, project['id'])['settings']
+        if not settings['auto'] or any(plan_full(m) for m in machines(store) if m['on']):
+            continue
+        for ticket in _waiting_for_a_worker(store, project['id'], settings):
+            try:
+                role = settings['workers'][ticket['state']]
+                start(store, Who('owner', 'Kairos'), project['id'], ticket['key'], role)
+                started.append(ticket['key'])
+            except Refused:
+                continue  # full, or the machine is off: the next round tries again
+    return started
+
+
+def _waiting_for_a_worker(store: Store, project: str, settings: Row) -> list[Row]:
+    rows = [
+        t
+        for t in tickets.board(store, OWNER, project)
+        if t['state'] in settings['workers'] and not t['session'] and not t['waits_for']
+    ]
+    tried = store.all(
+        'SELECT ticket, role, COUNT(*) AS n FROM sessions WHERE project = ? GROUP BY ticket, role', project
+    )
+    count = {(r['ticket'], r['role']): r['n'] for r in tried}
+    column = {s['id']: i for i, s in enumerate(settings['states'])}
+    free = [t for t in rows if count.get((t['key'], settings['workers'][t['state']]), 0) < TRIES]
+    return sorted(free, key=lambda t: (-column[t['state']], t['priority'], t['position']))

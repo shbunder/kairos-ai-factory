@@ -1,0 +1,75 @@
+"""The seam between the runner and a coding agent.
+
+The runner knows folders, branches and the hub. A coding agent knows how to start one program, how to
+talk to it and how to read what it says. Another agent (Codex, OpenCode...) is one more module with a
+class that has these methods, and one line in `AGENTS`.
+"""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+from kairos.store import Row
+
+
+@dataclass(frozen=True)
+class Order:
+    """Everything one session needs, the same for every coding agent."""
+
+    session: str
+    name: str
+    role: str
+    role_text: str
+    folder: Path  # where it works
+    notes: Path  # a private folder of its own, outside the code
+    hub: str
+    key: str
+    headers: dict[str, str]
+    environment: dict[str, str]
+    model: str = ''
+    permission_mode: str = 'auto'
+    resume: bool = False
+
+
+@dataclass
+class Heard:
+    """What one line of the agent's output means."""
+
+    lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble, text}
+    turn_over: bool = False
+    cost: float = 0  # what this process has cost so far, in dollars
+    trouble: str = ''  # something wrong with the machine's sign-in, for its owner
+
+
+class CodingAgent(Protocol):
+    id: str
+
+    def there(self) -> bool:
+        """Is it installed on this machine?"""
+        ...
+
+    def command(self, order: Order) -> list[str]:
+        """The program and its options. It reads messages from its input until that closes."""
+        ...
+
+    def environment(self, order: Order) -> dict[str, str]: ...
+
+    def message(self, text: str) -> str:
+        """One message from a person, as a line for its input."""
+        ...
+
+    def read(self, line: str) -> Heard: ...
+
+    def state(self) -> Row:
+        """The machine's sign-in and plan: signed_in_until, plan, version, trouble."""
+        ...
+
+    def others(self) -> list[Row]:
+        """Sessions a person opened on this machine: id, name, state, waiting, folder, started."""
+        ...
+
+
+def agents() -> dict[str, CodingAgent]:
+    from kairos.runner.agents.claude_code import ClaudeCode
+
+    return {agent.id: agent for agent in (ClaudeCode(),)}

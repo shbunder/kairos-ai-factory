@@ -1,0 +1,482 @@
+"""The hub: the web page, its API, the runners' calls, and the tools for Claude sessions."""
+
+import asyncio
+import json
+import threading
+import time
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import Body, Depends, FastAPI, File, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from kairos import asks, docs, floor, projects, screens, tickets
+from kairos.door import COOKIE, STAYS, Door
+from kairos.errors import Refused, missing
+from kairos.settings import Settings
+from kairos.store import Row, Store, new_id, now
+from kairos.tools import make_tools
+from kairos.who import Who, make_key, revoke
+
+WEB = Path(__file__).parent / 'web'
+PICTURES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif'}
+LARGEST = 12 * 1024 * 1024
+POLICY = (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; "
+    "form-action 'self'; frame-ancestors 'none'"
+)
+SEALED = (
+    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src data: blob:; font-src data:; frame-ancestors 'self'"
+)
+
+type Json = Annotated[dict[str, Any], Body()]
+
+
+def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
+    store = store or Store(settings.data)
+    door = Door(store, settings)
+    tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
+
+    @asynccontextmanager
+    async def life(app: FastAPI) -> AsyncGenerator[None]:
+        over = threading.Event()
+        worker = threading.Thread(target=_tick, args=(store, over, ticks), daemon=True)
+        worker.start()
+        async with tools.lifespan(app):
+            yield
+        over.set()
+        store.stop_waiting()
+
+    hub = FastAPI(title='Kairos', docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
+    hub.state.store = store
+    hub.state.door = door
+
+    @hub.exception_handler(Refused)
+    async def _refused(_: Request, no: Refused) -> JSONResponse:
+        return JSONResponse({'said': no.said}, no.status)
+
+    @hub.middleware('http')
+    async def _headers(request: Request, call_next: Callable[..., Any]) -> Response:
+        answer = await call_next(request)
+        answer.headers.setdefault('Content-Security-Policy', POLICY)
+        answer.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        answer.headers.setdefault('Referrer-Policy', 'no-referrer')
+        if request.url.path.startswith('/api'):
+            answer.headers.setdefault('Cache-Control', 'no-store')
+        return answer
+
+    _door_routes(hub, door, settings)
+    _project_routes(hub, store, door)
+    _ticket_routes(hub, store, door)
+    _ask_routes(hub, store, door)
+    _document_routes(hub, store, door)
+    _screen_routes(hub, store, door)
+    _floor_routes(hub, store, door)
+    _runner_routes(hub, store, door)
+    _hook_routes(hub, store, door)
+    hub.mount('/mcp', tools)
+    hub.mount('/web', StaticFiles(directory=WEB))
+
+    @hub.get('/{path:path}', include_in_schema=False)
+    def page(path: str) -> FileResponse:
+        if path.startswith(('api/', 'mcp')):
+            raise missing('That address')
+        return FileResponse(WEB / 'index.html', headers={'Cache-Control': 'no-cache'})
+
+    return hub
+
+
+def _tick(store: Store, over: threading.Event, every: float) -> None:
+    """Every few seconds: give out work for projects that want that, and notice machines going off."""
+    on: set[str] = set()
+    while not over.wait(every):
+        try:
+            floor.dispatch(store)
+            fresh = {m['id'] for m in floor.machines(store) if m['on']}
+            if fresh != on:
+                on = fresh
+                store.tell('', 'machines')
+        except Exception as problem:  # one bad round must not end the clock
+            print(f'kairos: a round of the clock failed: {problem!r}', flush=True)
+
+
+def _owner(door: Door) -> Any:
+    def check(request: Request) -> Who:
+        who = door.who(request)
+        who.only_owner('do this')
+        return who
+
+    return Depends(check)
+
+
+def _runner(door: Door) -> Any:
+    def check(request: Request) -> str:
+        who = door.who(request)
+        if who.kind != 'machine':
+            raise Refused("This needs a machine's key.", 403)
+        return who.name
+
+    return Depends(check)
+
+
+def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
+    owner = _owner(door)
+
+    @hub.get('/api/health')
+    def health() -> Row:
+        return {'ok': True}
+
+    @hub.post('/api/sign-in')
+    def sign_in(told: Json, request: Request) -> JSONResponse:
+        answer = JSONResponse({'ok': True})
+        secure = request.headers.get('x-forwarded-proto', request.url.scheme) == 'https'
+        answer.set_cookie(
+            COOKIE, door.sign_in(str(told.get('key', ''))), max_age=STAYS, httponly=True, samesite='strict',
+            secure=secure,
+        )  # fmt: skip
+        return answer
+
+    @hub.post('/api/sign-out')
+    def sign_out() -> JSONResponse:
+        answer = JSONResponse({'ok': True})
+        answer.delete_cookie(COOKIE)
+        return answer
+
+    @hub.get('/api/keys')
+    def keys(_: Who = owner) -> list[Row]:
+        return door.store.all(
+            'SELECT id, kind, name, project, created, used FROM keys WHERE revoked = 0 AND session IS NULL'
+            ' ORDER BY created'
+        )
+
+    @hub.post('/api/keys')
+    def new_key(told: Json, _: Who = owner) -> Row:
+        kind, name = str(told.get('kind')), str(told.get('name', '')).strip()
+        if kind == 'owner' or not name:
+            raise Refused('A key needs a name, and is for a machine or an agent.')
+        return {
+            'key': make_key(door.store, kind, name, told.get('project') or None),
+            'address': settings.address,
+        }
+
+    @hub.delete('/api/keys/{id}')
+    def end_key(id: str, _: Who = owner) -> Row:
+        return {'ended': revoke(door.store, key_id=id)}
+
+
+def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    owner = _owner(door)
+
+    @hub.get('/api/overview')
+    def overview(who: Who = owner) -> Row:
+        return {
+            'projects': projects.overview(store, who),
+            'asks': asks.waiting(store, who),
+            'machines': floor.machines(store),
+            'sessions': floor.sessions(store, who),
+            'at': now(),
+        }
+
+    @hub.post('/api/projects')
+    def create(told: Json, who: Who = owner) -> Row:
+        names = ('id', 'name', 'about', 'repo', 'settings')
+        return projects.create(store, who, **{k: v for k, v in told.items() if k in names})
+
+    @hub.patch('/api/projects/{project}')
+    def update(project: str, told: Json, who: Who = owner) -> Row:
+        return projects.update(store, who, project, **{k: v for k, v in told.items() if k != 'id'})
+
+    @hub.get('/api/projects/{project}/activity')
+    def activity(project: str, who: Who = owner, before: int = 0) -> list[Row]:
+        who.may_use(project)
+        return store.all(
+            'SELECT * FROM activity WHERE project = ? AND (? = 0 OR id < ?) ORDER BY id DESC LIMIT 100',
+            project,
+            before,
+            before,
+        )
+
+    @hub.get('/api/search')
+    def search(words: str, project: str = '', who: Who = owner) -> list[Row]:
+        return docs.search(store, who, words, project)
+
+    @hub.get('/api/news')
+    async def news(request: Request, _: Who = owner) -> StreamingResponse:
+        """Tells an open page what to fetch again. Never the data itself."""
+
+        async def stream() -> AsyncGenerator[str]:
+            after = store.count
+            yield 'event: open\ndata: {}\n\n'
+            while not await request.is_disconnected():
+                after, topics = await asyncio.to_thread(store.news, after, 15.0)
+                yield f'data: {json.dumps(topics)}\n\n' if topics else ': still here\n\n'
+
+        return StreamingResponse(
+            stream(),
+            media_type='text/event-stream',
+            headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-store'},
+        )
+
+
+def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    owner = _owner(door)
+    base = '/api/projects/{project}/tickets'
+
+    @hub.get(base)
+    def board(project: str, who: Who = owner) -> list[Row]:
+        return tickets.board(store, who, project)
+
+    @hub.post(base)
+    def add(project: str, told: Json, who: Who = owner) -> Row:
+        return tickets.add(store, who, project, **{'title': '', **told})
+
+    @hub.get(base + '/{key}')
+    def one(project: str, key: str, who: Who = owner) -> Row:
+        return tickets.full(store, who, project, key)
+
+    @hub.patch(base + '/{key}')
+    def edit(project: str, key: str, told: Json, who: Who = owner) -> Row:
+        return tickets.edit(store, who, project, key, **told)
+
+    @hub.post(base + '/{key}/move')
+    def move(project: str, key: str, told: Json, who: Who = owner) -> Row:
+        with store.change():
+            if told.get('state'):
+                tickets.move(store, who, project, key, told['state'], told.get('why', ''))
+            if 'before' in told:
+                tickets.place(store, who, project, key, told['before'])
+        return tickets.full(store, who, project, key)
+
+    @hub.post(base + '/{key}/comment')
+    def comment(project: str, key: str, told: Json, who: Who = owner) -> Row:
+        tickets.comment(store, who, project, key, str(told.get('text', '')))
+        return tickets.full(store, who, project, key)
+
+    @hub.post(base + '/{key}/start')
+    def start(project: str, key: str, told: Json, who: Who = owner) -> Row:
+        chosen = {k: told[k] for k in ('role', 'machine', 'words') if told.get(k)}
+        return floor.start(store, who, project, key, **chosen)
+
+
+def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    owner = _owner(door)
+
+    @hub.post('/api/asks/{id}')
+    def answer(id: str, told: Json, who: Who = owner) -> Row:
+        ask = asks.answer(store, who, id, str(told.get('answer', '')))
+        if ask['session'] and ask['kind'] == 'question':
+            one = store.one('SELECT ours FROM sessions WHERE id = ?', ask['session'])
+            if one and one['ours']:
+                floor.say(
+                    store,
+                    who,
+                    ask['session'],
+                    f'You asked: {ask["question"]}\nThe owner answers: {ask["answer"]}',
+                )
+        return ask
+
+
+def _document_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    owner = _owner(door)
+    base = '/api/projects/{project}/docs'
+
+    @hub.get(base)
+    def tree(project: str, who: Who = owner) -> list[Row]:
+        return docs.tree(store, who, project)
+
+    @hub.get(base + '/{path:path}')
+    def one(project: str, path: str, who: Who = owner) -> Row:
+        return {**docs.get(store, who, project, path), 'history': docs.history(store, who, project, path)}
+
+    @hub.put(base + '/{path:path}')
+    def save(project: str, path: str, told: Json, who: Who = owner) -> Row:
+        return docs.save(
+            store, who, project, path, str(told.get('body', '')), told.get('title', ''), told.get('version')
+        )
+
+    @hub.delete(base + '/{path:path}')
+    def remove(project: str, path: str, who: Who = owner) -> Row:
+        docs.remove(store, who, project, path)
+        return {'ok': True}
+
+
+def _screen_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    owner = _owner(door)
+
+    @hub.get('/api/projects/{project}/screens')
+    def all(project: str, who: Who = owner) -> list[Row]:
+        return screens.every(store, who, project)
+
+    @hub.get('/api/projects/{project}/screens/{id}')
+    def one(project: str, id: str, who: Who = owner) -> Row:
+        return screens.get(store, who, project, id)
+
+    @hub.delete('/api/projects/{project}/screens/{id}')
+    def remove(project: str, id: str, who: Who = owner) -> Row:
+        screens.remove(store, who, project, id)
+        return {'ok': True}
+
+    @hub.get('/api/projects/{project}/screens/{id}/page')
+    def page(project: str, id: str, who: Who = owner) -> HTMLResponse:
+        """The project's own HTML. Sealed by this header, also when somebody opens the address itself."""
+        return HTMLResponse(
+            screens.get(store, who, project, id)['content'], headers={'Content-Security-Policy': SEALED}
+        )
+
+    @hub.post('/api/projects/{project}/files')
+    def upload(project: str, request: Request, file: Annotated[UploadFile, File()]) -> Row:
+        """A picture for a gallery. Sessions may send one too."""
+        who = door.who(request)
+        who.may_use(project)
+        projects.get(store, project)
+        if file.content_type not in PICTURES:
+            raise Refused('Only PNG, JPEG, WebP and GIF pictures.')
+        data = file.file.read(LARGEST + 1)
+        if len(data) > LARGEST:
+            raise Refused('That picture is larger than 12 MB.')
+        id = new_id()
+        (store.files / id).write_bytes(data)
+        store.add(
+            'files', id=id, project=project, name=file.filename or id, type=file.content_type, size=len(data),
+            by=who.name, at=now(),
+        )  # fmt: skip
+        return {'id': id}
+
+    @hub.get('/api/files/{id}')
+    def download(id: str, _: Who = owner) -> FileResponse:
+        row = store.one('SELECT * FROM files WHERE id = ?', id)
+        if row is None:
+            raise missing('That file')
+        return FileResponse(
+            store.files / row['id'],
+            media_type=row['type'],
+            headers={'Cache-Control': 'private, max-age=86400'},
+        )
+
+
+def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    owner = _owner(door)
+
+    @hub.get('/api/projects/{project}/sessions')
+    def all(project: str, who: Who = owner) -> list[Row]:
+        return floor.sessions(store, who, project)
+
+    @hub.get('/api/sessions/{id}')
+    def one(id: str, who: Who = owner) -> Row:
+        return {**floor.session(store, id), 'log': floor.log(store, who, id)}
+
+    @hub.post('/api/sessions/{id}/say')
+    def say(id: str, told: Json, who: Who = owner) -> Row:
+        floor.say(store, who, id, str(told.get('text', '')))
+        return {'ok': True}
+
+    @hub.post('/api/sessions/{id}/stop')
+    def stop(id: str, who: Who = owner) -> Row:
+        floor.stop(store, who, id)
+        return {'ok': True}
+
+    @hub.get('/api/projects/{project}/branches')
+    def branches(project: str, who: Who = owner) -> list[Row]:
+        return floor.branches(store, who, project)
+
+    @hub.get('/api/projects/{project}/thread')
+    def thread(project: str, who: Who = owner) -> Row:
+        return {'messages': floor.thread(store, who, project), 'session': floor.orchestrator(store, project)}
+
+    @hub.post('/api/projects/{project}/thread')
+    def talk(project: str, told: Json, who: Who = owner) -> Row:
+        floor.talk(store, who, project, str(told.get('text', '')))
+        return {'ok': True}
+
+
+def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    machine = _runner(door)
+
+    @hub.post('/api/runner/hello')
+    def hello(told: Json, name: str = machine) -> Row:
+        floor.hello(store, name, told)
+        return {'name': name}
+
+    @hub.post('/api/runner/report')
+    def report(told: Json, name: str = machine) -> Row:
+        floor.report(store, name, told)
+        return {
+            'repos': [
+                {'id': p['id'], 'repo': p['repo'], 'branch': p['settings']['branch']} for p in _repos(store)
+            ]
+        }
+
+    @hub.post('/api/runner/take')
+    async def take(name: str = machine) -> list[Row]:
+        """Waits up to twenty seconds for work, so a job starts at once without asking all the time."""
+        until = time.monotonic() + 20
+        while True:
+            after = store.count
+            jobs = await asyncio.to_thread(floor.take, store, name)
+            if jobs or time.monotonic() > until:
+                return jobs
+            await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
+
+    @hub.post('/api/runner/jobs/{id}')
+    def finished(id: str, told: Json, name: str = machine) -> Row:
+        floor.finished(store, name, id, str(told.get('error', '')))
+        return {'ok': True}
+
+    @hub.post('/api/runner/sessions/{id}')
+    def heard(id: str, told: Json, name: str = machine) -> Row:
+        return {'state': floor.heard(store, name, id, told)}
+
+    @hub.post('/api/runner/sessions/{id}/key')
+    def session_key(id: str, name: str = machine) -> Row:
+        return {'key': floor.new_key(store, name, id)}
+
+
+def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    @hub.post('/api/hook/permission')
+    def ask(told: Json, request: Request) -> Row:
+        """Claude Code asks whether a session may do something. Only the owner says yes."""
+        who = door.who(request)
+        if who.session is None:
+            raise Refused('Only a session Kairos started asks this way.', 403)
+        return {'id': _permission_ask(store, who, told)['id']}
+
+    @hub.get('/api/hook/permission/{id}')
+    async def answer(id: str, request: Request) -> Row:
+        """Waits up to twenty seconds for the owner's answer. The session asks again until there is one."""
+        who = door.who(request)
+        until = time.monotonic() + 20
+        while True:
+            after = store.count
+            row = asks.get(store, id)
+            if who.session is None or row['session'] != who.session:
+                raise Refused('That is not your question.', 403)
+            if row['answered'] is not None or time.monotonic() > until:
+                return {'answer': row['answer']}
+            await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
+
+
+def _repos(store: Store) -> list[Row]:
+    return [
+        projects.get(store, r['id'])
+        for r in store.all("SELECT id FROM projects WHERE archived = 0 AND repo != ''")
+    ]
+
+
+def _permission_ask(store: Store, who: Who, told: Row) -> Row:
+    one = floor.session(store, who.session or '')
+    tool, given = str(told.get('tool_name', 'a tool')), told.get('tool_input') or {}
+    detail = given.get('command') or given.get('file_path') or json.dumps(given, ensure_ascii=False)
+    question = f'May {one["name"]} use {tool}?'
+    with store.change():
+        ask = asks.add(
+            store, who, one['project'], question, str(detail)[:4000], ['Allow', 'Deny'], one['ticket'],
+            'permission',
+        )  # fmt: skip
+        store.set('sessions', {'id': one['id']}, state='waiting', waiting=question, updated=now())
+    store.tell(one['project'], 'sessions')
+    return ask

@@ -1,0 +1,150 @@
+"""Claude Code, as it is installed: the same program, under the sign-in of the person at this machine.
+
+The sign-in is never read, copied or sent anywhere.
+"""
+
+import json
+import os
+import re
+import shutil
+import sys
+from datetime import datetime
+from typing import Any
+
+from kairos.runner.agents import Heard, Order
+from kairos.runner.machine import ask
+from kairos.store import Row
+
+# The orchestrator hands out work; it has no hands of its own.
+READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
+STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
+SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
+
+
+def _clean_environment() -> dict[str, str]:
+    """Without what a surrounding Claude session or a forgotten key would leave behind."""
+    return {k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE', 'ANTHROPIC_'))}
+
+
+class ClaudeCode:
+    id = 'claude-code'
+
+    def there(self) -> bool:
+        return shutil.which('claude') is not None
+
+    def command(self, order: Order) -> list[str]:
+        tools = order.notes / 'tools.json'
+        tools.touch(mode=0o600)
+        headers = {**order.headers, 'Authorization': f'Bearer {order.key}'}
+        kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
+        tools.write_text(json.dumps({'mcpServers': {'kairos': kairos}}))
+        command = [
+            'claude', '--print', '--verbose',
+            '--input-format', 'stream-json', '--output-format', 'stream-json',
+            '--resume' if order.resume else '--session-id', order.session, '--name', order.name,
+            '--permission-mode', order.permission_mode, '--append-system-prompt', order.role_text,
+            '--setting-sources', 'project', '--settings', json.dumps(self._settings()),
+            '--mcp-config', str(tools), '--strict-mcp-config',
+        ]  # fmt: skip
+        if order.role == 'orchestrator':
+            command += ['--tools', READ_ONLY]
+        if order.model:
+            command += ['--model', order.model]
+        return command
+
+    def _settings(self) -> Row:
+        approve = {
+            'type': 'command',
+            'command': f'"{sys.executable}" -m kairos.runner.approve',
+            'timeout': 43200,
+        }
+        return {
+            'permissions': {'allow': ['mcp__kairos'], 'disableBypassPermissionsMode': 'disable'},
+            'hooks': {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]},
+        }
+
+    def environment(self, order: Order) -> dict[str, str]:
+        return {
+            **_clean_environment(),
+            **order.environment,
+            'KAIROS_ADDRESS': order.hub,
+            'KAIROS_KEY': order.key,
+            'KAIROS_HEADERS': json.dumps(order.headers),
+        }
+
+    def message(self, text: str) -> str:
+        return json.dumps({'type': 'user', 'message': {'role': 'user', 'content': text}})
+
+    def read(self, line: str) -> Heard:
+        try:
+            told = json.loads(line)
+        except ValueError:
+            return Heard()
+        if told.get('type') == 'assistant' and not told.get('parent_tool_use_id'):
+            parts = told.get('message', {}).get('content') or []
+            return Heard(lines=[said for part in parts if (said := _line(part))])
+        if told.get('type') == 'result':
+            return self._result(told)
+        return Heard()
+
+    def _result(self, told: Row) -> Heard:
+        heard = Heard(turn_over=True, cost=float(told.get('total_cost_usd') or 0))
+        if told.get('is_error'):
+            why = str(
+                told.get('result') or '; '.join(map(str, told.get('errors') or [])) or told.get('subtype')
+            )
+            heard.lines.append({'kind': 'trouble', 'text': why})
+            if SIGNED_OUT.search(why):
+                heard.trouble = 'Claude Code is signed out on this machine. Run: claude auth login'
+        return heard
+
+    def state(self) -> Row:
+        env = _clean_environment()
+        out: Row = {'version': ask('claude', '--version', env=env)}
+        login = _json(ask('claude', 'auth', 'status', '--json', env=env)) or {}
+        if login.get('loggedIn') is False:
+            out['trouble'] = 'Claude Code is signed out on this machine. Run: claude auth login'
+        if ends := login.get('loginExpiresAt'):
+            out['signed_in_until'] = datetime.fromisoformat(ends).timestamp()
+        out['plan'] = _plan(ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env))
+        return out
+
+    def others(self) -> list[Row]:
+        listed = _json(ask('claude', 'agents', '--json', env=_clean_environment())) or []
+        return [
+            {
+                'id': one['sessionId'],
+                'name': one.get('name') or '',
+                'state': STATES.get(one.get('status', ''), 'working'),
+                'waiting': str(one.get('waitingFor') or ''),
+                'folder': one.get('cwd') or '',
+                'started': float(one.get('startedAt') or 0) / 1000,
+            }
+            for one in listed
+            if one.get('sessionId')
+        ]
+
+
+def _json(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def _line(part: Row) -> Row | None:
+    if part.get('type') == 'text' and part['text'].strip():
+        return {'kind': 'said', 'text': part['text'].strip()}
+    if part.get('type') == 'tool_use':
+        given = part.get('input') or {}
+        detail = next(
+            (given[k] for k in ('command', 'file_path', 'pattern', 'query', 'key') if given.get(k)), ''
+        )
+        return {'kind': 'tool', 'text': f'{part["name"]} {detail}'.strip()[:2000]}
+    return None
+
+
+def _plan(text: str) -> list[Row]:
+    """`Current week (all models): 78% used · resets Dec 20, 9am` is one line of the plan."""
+    found = re.findall(r'^\W*(Current [^:\n]+):\s*(\d+)% used(?:\s*\W\s*resets (.+))?$', text, re.MULTILINE)
+    return [{'title': title, 'percent': int(used), 'resets': resets.strip()} for title, used, resets in found]
