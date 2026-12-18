@@ -84,6 +84,15 @@ Two ceilings hold for all three ways: at most 6 sessions on one ticket, all role
 
 A model never keeps the rules. It can only ask the hub, and the hub can say no.
 
+## What a ticket waits for
+
+A ticket can name others it waits for. The hub has one rule for when those are out of the way (`open_blockers` in `tickets.py`), and the board, starting a session and taking a ticket all use it.
+
+- **A ticket is free when the others are closed.** That holds unless the owner chooses otherwise in the project's settings.
+- **With `free_when` set to `landed`, on main is enough**: the other stands in the state `landed`, or in one in progress after it. A gate that a ticket waits for counts by where the gate itself stands.
+- **A ticket can say that it needs the test** (`needs_test`; on its page: *Waits until they are: Tested and done*). It then waits until the others are closed all the same.
+- **One that goes back from main holds again what did not begin yet.** The board shows the lock on those tickets again. A ticket that had begun goes on, and shows no lock; when it goes back to the backlog, it waits again. A wait that is added to a ticket in progress does hold it.
+
 ## Decisions
 
 A session that faces a choice others must know of records it with the tool `record_decision`: what it would do, why, what else it could do, and which kind of decision it is. The hub then says who decides. The session does not.

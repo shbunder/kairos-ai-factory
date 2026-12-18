@@ -59,6 +59,8 @@ DEFAULTS: Row = {
     # The same for a gate: a ticket over other tickets, worked on once they all came as far as it stands.
     'gate_workers': {'landed': 'tester'},
     'auto': False,
+    # When a ticket is free of the one it waits for: `done`, or `landed`: as soon as that one is on main.
+    'free_when': 'done',
     # The orchestrator hears what happens on the board and hands out the work itself.
     'coordinator': False,
     # The kinds of decision here, and which are the owner's. Those that always are stand in sorting.py.
@@ -173,7 +175,7 @@ def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
         'auto', 'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents',
-        'decision_kinds', 'agent',
+        'decision_kinds', 'agent', 'free_when',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
@@ -202,6 +204,12 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
         raise Refused(
             'permission_mode is auto, acceptEdits, manual, plan or dontAsk. Kairos never skips them all.'
         )
+    if merged['free_when'] not in ('done', 'landed'):
+        raise Refused('free_when is done or landed.')
+    if merged['free_when'] == 'landed' and not any(
+        s['id'] == 'landed' and s['column'] == 'active' for s in merged['states']
+    ):
+        raise Refused('With free_when landed, the project needs a state landed, in progress.')
     _owners_rules(who, before, merged)
     return merged
 
