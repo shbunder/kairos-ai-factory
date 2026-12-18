@@ -82,16 +82,19 @@ def by_state(settings: Row, ticket: Row) -> str:
     return settings['gate_workers' if ticket['type'] == 'gate' else 'workers'].get(ticket['state'], '')
 
 
-def who_is(settings: Row, session: Row | None) -> Row:
-    """Whose session this is. One that nobody told about yet was opened by hand."""
-    return _short(agent(settings, session['role'])) if session and session['ours'] else OWNER
+def who_is(store: Store, settings: Row, session: Row | None) -> Row:
+    """Whose session this is. One opened by hand is of the person whose key it has; as long as that is not
+    known, it counts as the owner's."""
+    if session and session['ours']:
+        return _short(agent(settings, session['role']))
+    return holder(store, settings, f'{PERSON}{session["person"]}') if session and session['person'] else OWNER
 
 
 def shown(store: Store, session: Row) -> Row:
     """A session with whose it is, and what it does: its ticket, `orchestrating`, or nothing."""
     settings = projects.get(store, session['project'])['settings'] if session['ours'] else {}
     doing = 'orchestrating' if session['role'] == LEAD else session['ticket'] or ''
-    return {**session, 'who': who_is(settings, session), 'doing': doing}
+    return {**session, 'who': who_is(store, settings, session), 'doing': doing}
 
 
 def as_seen(who: Who, session: Row) -> Row:
@@ -108,7 +111,7 @@ def has(store: Store, settings: Row, ticket: Row, session: Row | None) -> Row | 
     """Who has this ticket, and how: at work on it now, assigned, or next because of where it stands."""
     closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
     if ticket['session']:
-        return {**who_is(settings, session), 'how': 'at work'}
+        return {**who_is(store, settings, session), 'how': 'at work'}
     if ticket['state'] in closed:
         return None
     for id, how in ((ticket['assignee'], 'assigned'), (by_state(settings, ticket), 'next')):
@@ -179,9 +182,30 @@ def let_into(store: Store, who: Who, id: str, project: str, role: str) -> None:
             if not store.run('DELETE FROM members WHERE project = ? AND person = ?', project, id):
                 return
             text = f'{one["name"]} is no longer in this project'
+        if role != MEMBER:
+            _put_down_all(store, id, project)
         store.add('activity', project=project, ticket=None, kind='project', text=text, by=who.name, at=now())
     store.tell(project, 'activity')
     store.tell('', 'people')
+
+
+def _put_down_all(store: Store, id: str, project: str) -> None:
+    """Sessions somebody opened by hand have no ticket here any more, so another can take it."""
+    theirs = 'SELECT id FROM sessions WHERE ours = 0 AND person = ?'
+    store.run(
+        f'UPDATE tickets SET session = NULL WHERE project = ? AND session IN ({theirs})',  # noqa: S608 - no value in it
+        project,
+        id,
+    )
+    store.run(
+        "UPDATE sessions SET ticket = NULL, state = CASE machine WHEN '' THEN 'ended' ELSE state END,"
+        ' updated = ? WHERE ours = 0 AND person = ? AND project = ?',
+        now(),
+        id,
+        project,
+    )
+    store.tell(project, 'tickets')
+    store.tell(project, 'sessions')
 
 
 def let_go(store: Store, who: Who, id: str) -> None:

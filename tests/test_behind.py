@@ -212,11 +212,82 @@ def test_a_session_of_somebody_else_is_not_moved_with_a_key_of_a_member(
         tickets.claim(store, who, project, 'T-2', 'owners')
     with pytest.raises(Refused, match='another project'):
         tickets.claim(store, who, project, 'T-2', 'elsewhere')
-    tickets.claim(store, OWNER, other, 'O-1', 'unseen')  # no machine told about that one
-    with pytest.raises(Refused, match='another project'):
+    tickets.add(store, OWNER, project, 'Three', key='T-3')
+    tickets.claim(store, OWNER, project, 'T-3', 'early')  # no machine told about that one
+    session(store, project, 'before', ours=0, earlier=['thing/T-7'])  # from before it was kept whose it is
+    session(store, project, 'started')
+    for id in ('early', 'before', 'started'):
+        with pytest.raises(Refused, match='somebody else'):
+            tickets.claim(store, who, project, 'T-2', id)
+    tickets.claim(store, OWNER, other, 'O-1', 'unseen')
+    with pytest.raises(Refused, match='somebody else'):
         tickets.claim(store, who, project, 'T-2', 'unseen')
     assert tickets.get(store, project, 'T-1')['session'] == 'owners'
     assert tickets.claim(store, who, project, 'T-2', 'mine')['session'] == 'mine'
+
+
+def test_a_session_opened_by_hand_shows_under_the_name_of_whose_key_it_has(
+    people: People, project: str
+) -> None:
+    store = people.store
+    people.invite('bob', thing='member')
+    who = has(store, theirs(people, 'bob'))
+    for key in ('T-1', 'T-2', 'T-3'):
+        tickets.add(store, OWNER, project, key, key=key)
+    floor.report(store, 'box', {**BOX, 'sessions': [{'id': 'seen', 'state': 'working', 'repo': REPO}]})
+    bob = {'kind': 'person', 'id': f'@{people.ids["bob"]}', 'name': 'Bob'}
+
+    def shown(key: str) -> list[Row]:
+        """On the board, on the ticket, and under Who is at work."""
+        on_board = next(t for t in tickets.board(store, OWNER, project) if t['key'] == key)
+        full = tickets.full(store, OWNER, project, key)
+        at_work = next(s for s in floor.sessions(store, OWNER, project) if s['ticket'] == key)
+        picks = (on_board['has'], full['has'], full['sessions'][0]['who'], at_work['who'])
+        return [{k: one[k] for k in bob} for one in picks]
+
+    tickets.claim(store, who, project, 'T-1', 'unseen')
+    tickets.claim(store, who, project, 'T-2', 'seen')
+    tickets.claim(store, has(store, make_key(store, 'agent', 'laptop')), project, 'T-3', 'owners')
+    assert shown('T-1') == shown('T-2') == [bob] * 4
+    assert tickets.full(store, OWNER, project, 'T-1')['activity'][0]['by'] == 'Bob (laptop)'
+    assert tickets.full(store, OWNER, project, 'T-3')['has']['id'] == '@owner'
+    # What the machine tells later does not change whose it is.
+    floor.report(store, 'box', {**BOX, 'sessions': [{'id': 'seen', 'state': 'idle', 'repo': REPO}]})
+    assert shown('T-2') == [bob] * 4
+    # The owner's key says otherwise.
+    tickets.claim(store, has(store, make_key(store, 'agent', 'desk')), project, 'T-2', 'seen')
+    assert shown('T-2') == [crew.OWNER] * 4
+
+
+def test_a_session_no_machine_sees_is_at_work_as_long_as_it_has_a_ticket(
+    people: People, project: str
+) -> None:
+    store = people.store
+    people.invite('bob', thing='member')
+    who = has(store, theirs(people, 'bob'))
+    for key in ('T-1', 'T-2'):
+        tickets.add(store, OWNER, project, key, key=key)
+    tickets.claim(store, who, project, 'T-1', 'unseen')
+    tickets.claim(store, who, project, 'T-2', 'unseen')
+    one = floor.session(store, 'unseen')
+    assert (one['state'], one['ticket'], one['earlier']) == ('working', 'T-2', ['thing/T-1'])
+    tickets.move(store, who, project, 'T-2', 'done')
+    assert floor.session(store, 'unseen')['state'] == 'ended'
+    tickets.claim(store, who, project, 'T-1', 'unseen')
+    assert floor.session(store, 'unseen')['state'] == 'working'
+    # Under a gate that passes, and for somebody who left, it is over too.
+    tickets.add(store, OWNER, project, 'Gate', key='T-9', type='gate', covers=['T-1'])
+    tickets.move(store, OWNER, project, 'T-1', 'landed')
+    tickets.move(store, OWNER, project, 'T-9', 'done')
+    assert floor.session(store, 'unseen')['state'] == 'ended'
+    tickets.add(store, OWNER, project, 'Last', key='T-3')
+    tickets.claim(store, who, project, 'T-3', 'unseen')
+    crew.let_into(store, OWNER, people.ids['bob'], project, 'guest')  # who has no tickets
+    assert tickets.get(store, project, 'T-3')['session'] is None
+    assert floor.session(store, 'unseen')['state'] == 'ended'
+    # A machine that sees it after all tells of it from then on.
+    floor.report(store, 'box', {**BOX, 'sessions': [{'id': 'unseen', 'state': 'idle', 'repo': REPO}]})
+    assert floor.session(store, 'unseen')['machine'] == 'box'
 
 
 def test_a_key_of_a_member_asks_nothing_in_the_name_of_a_session(people: People, project: str) -> None:

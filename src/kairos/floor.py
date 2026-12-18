@@ -180,7 +180,7 @@ def _see_sessions(store: Store, name: str, seen: list[Row]) -> None:
     touched: set[str] = set()
     for one in seen:
         old = known.get(one['id']) or store.one('SELECT * FROM sessions WHERE id = ?', one['id'])
-        if old and (old['ours'] or old['machine'] != name):
+        if old and (old['ours'] or old['machine'] not in (name, '')):
             continue  # it tells its own news, or it is somebody else's
         # It belongs where its ticket is; without one, where its folder is.
         has = store.one('SELECT key, project FROM tickets WHERE session = ?', one['id'])

@@ -134,6 +134,8 @@ GROWN = (
     ('keys', 'person', "TEXT NOT NULL DEFAULT ''"),
     # Whoever was behind its start, beside the owner. Its machine's owner is behind it too: see who.py.
     ('sessions', 'people', "TEXT NOT NULL DEFAULT '[]'"),
+    # Of one opened by hand: whose key it took its ticket with. Empty: the owner's. NULL: not known.
+    ('sessions', 'person', 'TEXT'),
 )
 
 JSON_FIELDS = {
