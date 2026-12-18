@@ -7,7 +7,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, decisions, docs, floor, projects, screens, sorting, tickets
+from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sorting, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -49,6 +49,7 @@ def _brief(ticket: Row) -> Row:
         'branch',
         'waits_for',
         'at_ceiling',
+        'unproven',
         'covers',
         'gate',
         'repo',
@@ -223,8 +224,10 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=change)
     def move_ticket(key: str, state: str, why: str = '', project: str = '') -> Row:
-        """Moves a ticket to another state, with one plain sentence on why or how it was proven."""
-        return _brief(tickets.move(store, who(), here(project), key, state, why))
+        """Moves a ticket to another state, with one plain sentence on why or how it was proven. To
+        close one, that sentence is needed and its branch must be on the main branch, as a machine sees it. If
+        not, this says why, and the ticket shows it until that is gone."""
+        return _brief(proven.move(store, who(), here(project), key, state, why))
 
     @mcp.tool(annotations=change)
     def claim_ticket(key: str, session: str = '', project: str = '') -> Row:

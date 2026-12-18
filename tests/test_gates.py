@@ -66,7 +66,7 @@ def test_a_gate_does_not_pass_before_all_under_it_are_through(store: Store, proj
     with pytest.raises(Refused, match='waits for'):
         tickets.move(store, OWNER, 'thing', 'G-1', 'done')
     tickets.move(store, OWNER, 'thing', 'G-1', 'dropped')  # giving it up frees what was under it
-    assert tickets.move(store, AGENT, 'thing', 'T-1', 'done')['state'] == 'done'
+    assert tickets.move(store, AGENT, 'thing', 'T-1', 'done', 'It works')['state'] == 'done'
 
 
 def test_a_gate_gets_the_role_for_where_it_stands(store: Store, project: str) -> None:

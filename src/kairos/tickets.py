@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from kairos import crew, projects
+from kairos import crew, landed, projects
 from kairos.errors import Refused, missing
 from kairos.given import Shape
 from kairos.store import Row, Store, now
@@ -18,6 +18,14 @@ EDITABLE: Shape = {
 NEW: Shape = {'key': str, 'state': str, **EDITABLE}
 CHANGE: Shape = {'version': int, **EDITABLE}
 _KEY = re.compile(r'[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)+')
+
+
+class Unproven(Refused):
+    """A session says a ticket is finished and the machines see otherwise."""
+
+    def __init__(self, key: str, why: str) -> None:
+        super().__init__(f'{key} does not close: {why}', 409)
+        self.why = why
 
 
 def note(
@@ -79,7 +87,7 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     settings = projects.get(store, project)['settings']
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
-        ' covers, repo, assignee, position, version, updated FROM tickets WHERE project = ?'
+        ' covers, repo, assignee, unproven, position, version, updated FROM tickets WHERE project = ?'
         ' ORDER BY position, key',
         project,
     )
@@ -244,6 +252,9 @@ def add(
             raise Refused(f'There already is a ticket {key}.', 409)
         chosen = _clean(store, project, {**chosen, 'title': title}, key)
         _check_covers(store, project, key, chosen.get('type', 'story'), chosen.get('covers') or [])
+        if not history and any(s['id'] == state and s['column'] == 'closed' for s in settings['states']):
+            bare = {'key': key, 'repo': '', 'branch': '', 'type': 'story', 'covers': []}
+            _check_landed(store, who, project, {**bare, **chosen}, state)
         last = store.one('SELECT MAX(position) AS p FROM tickets WHERE project = ?', project)
         store.add(
             'tickets',
@@ -292,6 +303,8 @@ def edit(
                 _check_hands_out(store, who, project, ticket)
             if 'branch' in chosen and _works_on_one(store, who):
                 raise Refused('A session stays on the branch it was given.', 403)
+            if not chosen.get('branch', 'kept') and not _is_somebody(who):
+                raise Refused('Only people take the branch of a ticket away: it says where its work is.', 403)
             store.set(
                 'tickets',
                 {'project': project, 'key': key},
@@ -302,19 +315,25 @@ def edit(
             after = get(store, project, key)
             store.index(project, 'ticket', key, f'{key} {after["title"]}', _text(after))
             if not quiet:
-                _note_edit(store, who, project, key, chosen)
+                _note_edit(store, who, project, key, chosen, ticket['branch'])
             store.tell(project, 'tickets')
     return get(store, project, key)
 
 
-def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row) -> None:
+def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row, branch: str) -> None:
+    """`branch`: the one it had. Which work a ticket stands for is to be seen afterwards."""
     if 'assignee' in chosen:
         settings = projects.get(store, project)['settings']
         given = chosen['assignee']
         to = crew.holder(store, settings, given)['name'] if given else 'nobody'
         note(store, project, key, 'assign', f'Given to {to}', who, **{'for': to})
     if others := [name.replace('_', ' ') for name in chosen if name != 'assignee']:
-        note(store, project, key, 'edit', f'Changed {", ".join(others)}', who)
+        to = (
+            f'. The branch was {branch or "none"} and is {chosen["branch"] or "none"}'
+            if 'branch' in chosen
+            else ''
+        )
+        note(store, project, key, 'edit', f'Changed {", ".join(others)}{to}', who)
 
 
 def _works_on_one(store: Store, who: Who) -> Row | None:
@@ -373,8 +392,8 @@ def move(
                 raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
         if target['column'] == 'active':
             _room(store, project, settings, state, key)
-        if target['column'] == 'closed' and not who.owner and (gate := gates(store, project).get(key)):
-            raise Refused(f'{key} is under the gate {gate} and closes with it.', 409)
+        if target['column'] == 'closed':
+            _check_closes(store, who, project, ticket, state, why)
         stays = target['column'] == 'active' or _is_away(store, ticket['session'])
         session = ticket['session'] if stays else None
         if session is None:  # a session somebody opened by hand no longer shows it as its own
@@ -385,6 +404,7 @@ def move(
             state=state,
             session=session,
             assignee=_still_for(settings, ticket),
+            unproven={} if target['column'] == 'closed' else ticket['unproven'],
             version=ticket['version'] + 1,
             updated=now(),
         )
@@ -394,6 +414,40 @@ def move(
             _pass(store, project, ticket, target)
     store.tell(project, 'tickets')
     return get(store, project, key)
+
+
+def _is_somebody(who: Who) -> bool:
+    """The owner or somebody they invited. A session opened by hand is not: a model asks there too."""
+    return who.owner or who.invited
+
+
+def _check_closes(store: Store, who: Who, project: str, ticket: Row, state: str, why: str) -> None:
+    """A session closes a ticket only when it says how that was proven, and the work is on the main branch.
+    What is given up needs no such sentence."""
+    if not who.owner and (gate := gates(store, project).get(ticket['key'])):
+        raise Refused(f'{ticket["key"]} is under the gate {gate} and closes with it.', 409)
+    passes = state == _passed(projects.get(store, project)['settings'])
+    if passes and not why.strip() and not _is_somebody(who):
+        raise Refused(f'Say in one sentence how {ticket["key"]} was proven.')
+    _check_landed(store, who, project, ticket, state)
+
+
+def _check_landed(store: Store, who: Who, project: str, ticket: Row, state: str) -> None:
+    if not _is_somebody(who) and (differs := differences(store, project, ticket, state)):
+        raise Unproven(ticket['key'], ' '.join(differs))
+
+
+def differences(store: Store, project: str, ticket: Row, state: str) -> list[str]:
+    """What keeps a session from closing this ticket as `state`. With a gate that passes, also what is under
+    it and still open."""
+    out = landed.differences(store, project, ticket)
+    if ticket['type'] == 'gate' and state == _passed(projects.get(store, project)['settings']):
+        closed = closed_keys(store, project)
+        for key in ticket['covers']:
+            if key not in closed:
+                under = landed.differences(store, project, get(store, project, key))
+                out += [f'{key}: {text}' for text in under]
+    return out
 
 
 def _is_away(store: Store, session: str | None) -> bool:
@@ -434,7 +488,7 @@ def _pass(store: Store, project: str, gate: Row, target: Row) -> None:
             store.run('UPDATE tickets SET version = version + 1 WHERE project = ? AND key = ?', project, key)
             one = get(store, project, key)['session']
             session = one if _is_away(store, one) else None
-            store.set('tickets', where, state=target['id'], session=session, updated=now())
+            store.set('tickets', where, state=target['id'], session=session, unproven={}, updated=now())
             text = f'{target["title"]}: its gate {gate["key"]} passed'
             note(store, project, key, 'move', text, KAIROS, state=target['title'], gate=gate['key'])
 

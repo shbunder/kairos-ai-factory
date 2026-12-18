@@ -324,7 +324,7 @@ def test_a_gate_that_passes_tells_names_as_names(hub: Hub, project: str, fresh: 
     key = hub.key('agent')
     use(hub, key, 'add_ticket', title='Under it', key=KEY, state='landed')
     use(hub, key, 'add_ticket', title='The gate', key=f'{KEY}-2', type='gate', covers=[KEY], state='landed')
-    use(hub, key, 'move_ticket', key=f'{KEY}-2', state='done')
+    use(hub, key, 'move_ticket', key=f'{KEY}-2', state='done', why='It works')
     line = f'Kairos | moved a ticket | ticket: "{KEY}" | state: "{YES}" | gate: "{KEY}-2"'
     assert line in named(hub, project, fresh)
 

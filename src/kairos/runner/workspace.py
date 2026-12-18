@@ -27,6 +27,8 @@ class Workspaces:
         self._lock = threading.Lock()
         self._counts: dict[tuple[str, str], tuple[int, int]] = {}
         self._changed: dict[tuple[str, str], list[str]] = {}
+        self._adds: dict[tuple[str, str], bool] = {}
+        self._landed: set[str] = set()  # commits whose work was seen on the main branch: it stays there
 
     def _git(self, folder: Path, *words: str, wait: float = 300) -> str:
         own = [
@@ -114,17 +116,27 @@ class Workspaces:
         parts = '%(refname)%09%(objectname)%09%(committerdate:unix)%09%(contents:subject)'
         lines = self._git(main, 'for-each-ref', f'--format={parts}', 'refs/heads', 'refs/remotes/origin')
         found: dict[str, Row] = {}
+        server: dict[str, Row] = {}  # the commit each branch has there
         for line in sorted(lines.splitlines(), reverse=True):  # remotes first, then what is here wins
             ref, commit, at, subject = line.split('\t', 3)
             name = re.sub(r'^refs/(heads|remotes/origin)/', '', ref)
             if name in ('HEAD', base):
                 continue
             ahead, behind = self._distance(main, f'origin/{base}', commit)
-            on_server = ref.startswith('refs/remotes') or found.get(name, {}).get('remote', False)
+            one = {
+                'commit': commit, 'at': int(at), 'ahead': ahead,
+                'landed': not ahead or self._is_in(main, f'origin/{base}', commit),
+            }  # fmt: skip
+            if ref.startswith('refs/remotes'):
+                server[name] = one
+            there = server.get(name)
             found[name] = {
-                'name': name, 'at': int(at), 'subject': subject[:200], 'ahead': ahead, 'behind': behind,
+                'name': name, **one, 'subject': subject[:200], 'behind': behind,
                 'files': self._files(main, f'origin/{base}', commit) if ahead else [],
-                'remote': on_server, 'folder': folders.get(name, ''), 'dirty': self._dirty(folders.get(name)),
+                'remote': there is not None,
+                'pushed': there is not None and not self._distance(main, there['commit'], commit)[0],
+                'there': there if there != one else None,
+                'folder': folders.get(name, ''), 'dirty': self._dirty(folders.get(name)),
             }  # fmt: skip
         return list(found.values())
 
@@ -145,6 +157,17 @@ class Workspaces:
             ).split()
             self._counts[tip, commit] = int(ahead), int(behind)
         return self._counts[tip, commit]
+
+    def _is_in(self, main: Path, base: str, commit: str) -> bool:
+        """Whether the work is there as other commits, as after a squash: merging it would change nothing.
+        Needs git 2.38; an older one says no."""
+        tip = self._git(main, 'rev-parse', base)
+        if commit not in self._landed and (tip, commit) not in self._adds:
+            merged = machine.ask('git', '-C', str(main), 'merge-tree', '--write-tree', tip, commit)
+            self._adds[tip, commit] = merged != self._git(main, 'rev-parse', f'{tip}^{{tree}}')
+            if not self._adds[tip, commit]:
+                self._landed.add(commit)
+        return commit in self._landed
 
     def _files(self, main: Path, base: str, commit: str) -> list[str]:
         """The files it changes, so two branches that will meet in one file are seen before they land."""
