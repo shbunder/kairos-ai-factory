@@ -4,8 +4,36 @@ import { Machine } from './home.js';
 
 const plugin = (address, key) => `claude plugin install kairos --marketplace shbunder/kairos-ai-factory --config address=${address} --config key=${key}`;
 
+// Who the owner let in, and to which projects.
+const ROLES = [['', 'Not in it'], ['member', 'Member'], ['guest', 'Guest']];
+
+function People({ projects }) {
+  const { data, again } = useData('people', '', ['people']);
+  const [inviting, setInviting] = useState(false);
+  if (!data) return null;
+  const put = async (one, project, role) => { await act('PUT', `people/${one.id}/projects/${project.id}`, { role }); again(); };
+  return html`<section class="sec"><h2>People<span class="grow"></span><button class="btn" onClick=${() => setInviting(true)}><${Icon} name="plus" size=${14} />Invite somebody</button></h2>
+    <p class="dim" style="max-width:70ch">A member writes and accepts tickets and documents, answers questions and speaks to sessions at work, in the projects you add them to. A guest reads and comments. Limits, settings, machines and who is here stay yours. A member cannot start sessions yet: Kairos does not know which machines are there for them too.</p>
+    ${!data.can_come && html`<p class="c-trouble row" style="align-items:flex-start"><${Icon} name="triangle-alert" size=${14} /><span>Nobody you invite can sign in yet. That goes through Cloudflare Access, which is not set up for this factory.</span></p>`}
+    ${data.people.length > 0 && html`<div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Address</th><th>Last here</th>${projects.map((p) => html`<th key=${p.id}>${p.name}</th>`)}<th></th></tr></thead><tbody>${data.people.map((one) => html`<tr key=${one.id}><td>${one.name}</td><td class="dim">${one.address}</td><td class="dim">${one.seen ? ago(one.seen) : 'Never'}</td>
+      ${projects.map((p) => html`<td key=${p.id}><select class="field" style="width:110px" aria-label=${`${one.name} in ${p.name}`} value=${one.projects[p.id] || ''} onChange=${(e) => put(one, p, e.target.value)}>${ROLES.map(([id, word]) => html`<option value=${id}>${word}</option>`)}</select></td>`)}
+      <td style="text-align:right"><button class="btn quiet stop" onClick=${async () => { if (confirm(`End the invitation of ${one.name}? They cannot sign in any more, from now on.`)) { await act('DELETE', `people/${one.id}`); again(); } }}>End</button></td></tr>`)}</tbody></table></div>`}
+    ${inviting && html`<${Invite} close=${() => { setInviting(false); again(); }} />`}</section>`;
+}
+
+function Invite({ close }) {
+  const [p, set] = useState({ address: '', name: '' });
+  const put = (name) => (e) => set({ ...p, [name]: e.target.value });
+  return html`<${Dialog} title="Invite somebody" close=${close} onSubmit=${async () => { if (await act('POST', 'people', p)) close(); }}>
+    <label class="lab"><span>The address they sign in with</span><input class="field" type="email" value=${p.address} onInput=${put('address')} /></label>
+    <label class="lab"><span>Their name. It stands under everything they do.</span><input class="field" value=${p.name} onInput=${put('name')} /></label>
+    <p class="dim">Kairos sends no message. Let the address in at Cloudflare Access too, add them to a project here, and tell them where this page is.</p>
+    <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!p.address.trim() || !p.name.trim()}>Invite</button></div><//>`;
+}
+
 export function Settings({ overview, look, setLook }) {
-  const { data: keys, again } = useData('keys', '', ['machines']);
+  const { owner, name } = overview.me;
+  const { data: keys, again } = useData(owner ? 'keys' : null, '', ['machines']);
   const [making, setMaking] = useState(null);
   const [note, setNote] = useState(typeof Notification === 'undefined' ? 'none' : Notification.permission);
   return html`<div class="head"><h1>Settings</h1></div><div class="scroll"><div class="page">
@@ -13,12 +41,14 @@ export function Settings({ overview, look, setLook }) {
       <div class="row"><span class="grow">Light instead of dark</span><${Switch} label="Light" on=${look.theme === 'light'} set=${(on) => setLook({ ...look, theme: on ? 'light' : 'dark' })} /></div>
       <div class="row"><span class="grow">Pages on the right, conversation on the left</span><${Switch} label="Pages on the right" on=${look.right} set=${(right) => setLook({ ...look, right })} /></div>
       ${note !== 'none' && html`<div class="row"><span class="grow">Tell me on this device when something waits for me<br /><small>${note === 'denied' ? 'This browser blocks it. Allow notifications for this site first.' : 'Works while Kairos is open, also in the background.'}</small></span><${Switch} label="Notifications" on=${look.notify && note === 'granted'} set=${async (on) => { if (on && note !== 'granted') setNote(await Notification.requestPermission()); setLook({ ...look, notify: on }); }} /></div>`}</div></section>
+    ${!owner && html`<section class="sec"><h2>You</h2><p class="dim">You are here as ${name}. That name stands under what you do.</p><p style="margin-top:12px"><a class="btn" href="/cdn-cgi/access/logout" target="_self"><${Icon} name="log-out" size=${14} />Sign out</a></p></section>`}
+    ${owner && html`<${People} projects=${overview.projects} />
     <section class="sec"><h2>Machines<span class="grow"></span><button class="btn" onClick=${() => setMaking('machine')}><${Icon} name="plus" size=${14} />Let a machine join</button></h2>
       ${overview.machines.length ? html`<div class="machines">${overview.machines.map((m) => html`<${Machine} key=${m.id} m=${m} />`)}</div>` : html`<p class="dim">Work happens on your own machines, under your own Claude sign-in. Each one calls the factory; the factory never calls a machine.</p>`}</section>
     <section class="sec"><h2>Claude Code<span class="grow"></span><button class="btn" onClick=${() => setMaking('agent')}><${Icon} name="plus" size=${14} />Connect Claude Code</button></h2><p class="dim" style="max-width:70ch">With the Kairos plugin, every Claude session you open yourself can read and change tickets and documents too, and can bring a new project in.</p>
       <p class="dim" style="max-width:70ch;margin-top:8px">A project in Claude and a project in Kairos are two different things, and nothing joins them. In Claude, a project is a place to keep chats and files together. In Kairos, it is a repository with its tickets, documents and agents. Sessions that Kairos starts do not go into a Claude project: the Claude app lists them by name, each beginning with “Kairos”. From a session here, <b>Open in Claude</b> opens the same conversation there.</p></section>
     <section class="sec"><h2>Keys</h2>${keys && html`<div class="wide"><table class="table mid"><thead><tr><th>For</th><th>Kind</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody>${keys.map((k) => html`<tr key=${k.id}><td>${k.name}</td><td class="dim">${{ owner: 'You', machine: 'Machine', agent: 'Claude Code' }[k.kind]}${k.project ? `, ${k.project} only` : ''}</td><td class="dim">${ago(k.created)}</td><td class="dim">${k.used ? ago(k.used) : 'Never'}</td><td style="text-align:right">${k.kind !== 'owner' && html`<button class="btn quiet stop" onClick=${async () => { if (confirm(`End the key for ${k.name}? Whatever uses it stops working at once.`)) { await act('DELETE', `keys/${k.id}`); again(); } }}>End</button>`}</td></tr>`)}</tbody></table></div>`}
-      <p style="margin-top:18px"><button class="btn" onClick=${async () => { await act('POST', 'sign-out'); location.assign('/'); }}><${Icon} name="log-out" size=${14} />Sign out on this device</button></p></section>
+      <p style="margin-top:18px"><button class="btn" onClick=${async () => { await act('POST', 'sign-out'); location.assign('/'); }}><${Icon} name="log-out" size=${14} />Sign out on this device</button></p></section>`}
   </div></div>${making && html`<${NewKey} kind=${making} close=${() => { setMaking(null); again(); }} />`}`;
 }
 

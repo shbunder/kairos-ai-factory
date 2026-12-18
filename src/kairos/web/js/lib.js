@@ -24,6 +24,10 @@ export const ROLE = { builder: 'hammer', reviewer: 'scan-eye', tester: 'flask-co
 export const whoIcon = (who) => (who?.kind === 'person' ? 'user' : ROLE[who?.id] || 'bot');
 export const DOING = (s) => s.doing || 'No ticket taken';
 
+// What somebody may do in a project. The hub decides; the page only leaves out what it would refuse.
+export const mayChange = (project) => project.role !== 'guest';
+export const mayRule = (project) => project.role === 'owner';
+
 // The same conversation, in the Claude app.
 export const Open = ({ s, quiet }) => s.address && html`<a class="btn ${quiet ? 'quiet' : ''}" href=${s.address} target="_blank" rel="noreferrer" title=${s.seen_as ? `In the Claude app it is called ${s.seen_as}` : ''}><${Icon} name="external-link" size=${13} />Open in Claude</a>`;
 export function whyNoLink(s, machines) {
@@ -71,7 +75,7 @@ export async function call(method, path, body) {
   } catch { throw Object.assign(new Error('The factory does not answer. Is the server on?'), { status: 0 }); }
   const told = await answer.json().catch(() => ({}));
   if (!answer.ok) {
-    if (answer.status === 401 && path !== 'sign-in') signedOut();
+    if (answer.status === 401 && path !== 'sign-in') signedOut(told.said || '');
     throw Object.assign(new Error(told.said || `That did not work (${answer.status}).`), { status: answer.status });
   }
   return told;
@@ -190,7 +194,7 @@ export function Dialog({ title, close, children, onSubmit }) {
     </div></div>`;
 }
 
-// One question for the owner, with its answers.
+// One question, with its answers for whoever may give one.
 export function Ask({ ask, where }) {
   const [words, set] = useState('');
   const [busy, setBusy] = useState(false);
@@ -201,8 +205,8 @@ export function Ask({ ask, where }) {
       ${ask.ticket && html`<a class="chip mono" href=${`/p/${ask.project}/board/${ask.ticket}`}>${ask.ticket}</a>`}</div>
     <h3>${ask.question}</h3>
     ${ask.advice && (permission ? html`<pre>${ask.advice}</pre>` : html`<p class="advice">${ask.advice}</p>`)}
-    <div class="answers">
+    ${!ask.yours ? html`<p class="faint">${permission || ask.by === 'Kairos' ? 'This one is for the owner.' : 'This waits for the owner or a member.'}</p>` : html`<div class="answers">
       ${ask.options.map((one, i) => html`<button class="btn ${i === 0 && !permission ? 'main-act' : ''}" disabled=${busy} onClick=${() => answer(one)}>${one}</button>`)}
       ${!permission && html`<form onSubmit=${(e) => { e.preventDefault(); answer(words); }}><input class="field grow" aria-label="Your own answer" placeholder="Or answer in your own words" value=${words} onInput=${(e) => set(e.target.value)} /><button class="btn" disabled=${busy || !words.trim()}>Answer</button></form>`}
-    </div></article>`;
+    </div>`}</article>`;
 }

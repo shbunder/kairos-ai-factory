@@ -1,5 +1,5 @@
 // The project's documents: a tree beside the text, every version kept.
-import { html, useState, useMemo, useEffect, Icon, useData, call, act, go, ago, moment, Markdown, remembered, toast, Dialog, Problem } from './lib.js';
+import { html, useState, useMemo, useEffect, Icon, useData, call, act, go, ago, moment, Markdown, remembered, toast, Dialog, Problem, mayChange, mayRule } from './lib.js';
 
 function grow(docs) {
   const root = { folders: {}, docs: [] };
@@ -28,7 +28,7 @@ export function Docs({ project, part }) {
   const tree = useMemo(() => grow((data || []).filter((d) => !find || `${d.title} ${d.path}`.toLowerCase().includes(find.toLowerCase()))), [data, find]);
   if (!data) return html`<${Problem} error=${error} />`;
   return html`<div class="split ${open ? 'open' : ''}"><nav class="tree" aria-label="Documents">
-      <div class="row" style="padding:2px 2px 8px"><input class="field grow" placeholder="Find a document" aria-label="Find a document" value=${find} onInput=${(e) => setFind(e.target.value)} /><button class="tool" title="New document" aria-label="New document" onClick=${() => setAdding(true)}><${Icon} name="plus" /></button></div>
+      <div class="row" style="padding:2px 2px 8px"><input class="field grow" placeholder="Find a document" aria-label="Find a document" value=${find} onInput=${(e) => setFind(e.target.value)} />${mayChange(project) && html`<button class="tool" title="New document" aria-label="New document" onClick=${() => setAdding(true)}><${Icon} name="plus" /></button>`}</div>
       ${!data.length && html`<div class="empty" style="padding:18px 8px"><h2>No documents yet</h2><p>Design, decisions, research, how you work: what used to be in a wiki or in the repository goes here.</p></div>`}
       <${Folder} node=${tree} open=${open} base=${base} project=${project.id} /></nav>
     <section>${open ? html`<${Doc} key=${open} project=${project} path=${open} base=${base} />` : html`<div class="page"><div class="empty"><h2>Pick a document</h2><p>Every version is kept, whoever wrote it. Sessions read and write the same documents.</p></div></div>`}</section>
@@ -56,10 +56,11 @@ function Doc({ project, path, base }) {
   if (!doc && text === null) return null;
   const save = async () => { try { await call('PUT', api, { body: text, version: from }); setText(null); go(`${base}/${path}`, true); again(); } catch (problem) { toast.say(problem.message, 'trouble'); } };
   const shown = old || doc;
+  const writes = mayRule(project) || (mayChange(project) && !path.startsWith('roles/'));
   return html`<div class="head"><a class="tool phone-only" aria-label="All documents" href=${base}><${Icon} name="chevron-left" size=${18} /></a><span class="mono dim cut grow">${path}</span>
       ${text !== null ? html`<button class="btn main-act" onClick=${save}>Save</button><button class="btn quiet" onClick=${() => { setText(null); if (!doc) go(base); }}>Cancel</button>` : html`
         <button class="btn quiet" aria-pressed=${String(past)} onClick=${() => { setPast(!past); setOld(null); }}><${Icon} name="history" size=${14} /><span class="wide-only">Version ${shown.version}</span></button>
-        ${old ? html`<button class="btn" onClick=${() => { setText(old.body); setFrom(doc.version); setOld(null); setPast(false); }}>Bring this one back</button>` : html`<button class="btn" onClick=${() => { setText(doc.body); setFrom(doc.version); }}><${Icon} name="pencil" size=${14} />Edit</button>`}`}</div>
+        ${!writes ? '' : old ? html`<button class="btn" onClick=${() => { setText(old.body); setFrom(doc.version); setOld(null); setPast(false); }}>Bring this one back</button>` : html`<button class="btn" onClick=${() => { setText(doc.body); setFrom(doc.version); }}><${Icon} name="pencil" size=${14} />Edit</button>`}`}</div>
     <div class="scroll" style="display:flex">
       ${text !== null ? html`<textarea class="field code" aria-label="The document, in Markdown" style="flex:1;border:0;border-radius:0;padding:28px 36px;resize:none;background:var(--surface);line-height:21px" value=${text} onInput=${(e) => setText(e.target.value)} onKeyDown=${(e) => { if (e.key === 's' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } }}></textarea>`
       : html`<article class="doc grow">${!/^\s*#\s/.test(shown.body) && html`<h1 style="font-size:26px;line-height:34px;margin-bottom:16px">${shown.title}</h1>`}<${Markdown} text=${shown.body} /><p class="faint" style="margin-top:40px;font-size:12px">${shown.by}, ${moment(shown.updated || shown.at)}</p></article>`}

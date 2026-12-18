@@ -31,8 +31,8 @@
 A project has a few named agents: Orchestrator, Builder, Reviewer, QA and Lander, unless the owner says otherwise in the project's settings. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and how many sessions it has at once.
 
 - **A session is one run of one agent on one ticket.** It shows under the agent and under the ticket. The orchestrator has no ticket: it is orchestrating.
-- **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took if it took one. Until people have names of their own, that person is the owner.
-- **A ticket can be for somebody**: an agent or a person. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
+- **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took if it took one. Until people have keys of their own, that person is the owner.
+- **A ticket can be for somebody**: an agent, the owner or a member. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
 - **The orchestrator is the one agent that hands tickets to the others.** The hub refuses that to any other agent's session, and refuses the orchestrator a ticket that is for a person: it cannot start a session on it, wake one up for it, or take it itself. A session that has the ticket already keeps it until it stops, and only a person can give it to an agent.
 
 The page *Who is at work* shows who is at work on what, since when, and where to open it in the Claude app.
@@ -96,9 +96,24 @@ A project has one repository or several. The owner adds further ones on the sett
 
 ## Who may do what
 
+There is one owner. The owner invites others by the address they sign in with, gives each a name, and adds them to projects as a member or a guest. An address that was not invited gets nothing, and what the owner takes away is gone at once. Everything somebody does carries their name.
+
+| | Owner | Member, in their projects | Guest, in their projects |
+|---|---|---|---|
+| See a project | All | Theirs, and no trace of another | Theirs, and no trace of another |
+| Comment | Yes | Yes | Yes |
+| Write, move and accept tickets; write documents | Yes | Yes, but not into a state marked for the owner, nor the role texts | No |
+| Answer a question of a session | Yes | Yes, but not whether a session may do something, nor what Kairos itself asks the owner | No |
+| Speak to a session at work, stop it | Yes | Yes, but not the orchestrator | No |
+| Start a session, or wake one up | Yes | Not yet: Kairos cannot tell which machines are there for members too | No |
+| Limits, settings, projects, keys, machines, people | Yes | No | No |
+
+A project that starts sessions by itself does so for a member's ticket too: the owner switched that on. Words of a member reach a session with their name and that they are not the owner's. People have no keys yet, so the tools for Claude Code are not open to them.
+
+
 | Key | For | May |
 |---|---|---|
-| Owner | You, in the browser | Everything; alone in answering questions |
+| Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
 | Agent | Claude Code, opened by you | Tickets, documents, roles, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, or say which states are yours alone |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator: every ticket of the project, and sessions |
