@@ -152,12 +152,16 @@ There is one owner. The owner invites others by the address they sign in with, g
 | See a project | All | Theirs, and no trace of another | Theirs, and no trace of another |
 | Comment | Yes | Yes | Yes |
 | Write, move and accept tickets; write documents | Yes | Yes, but not into a state marked for the owner, nor the role texts | No |
+| Add a link to the page *Links* | Yes | Yes | No |
+| Remove a link, or a page the project brought | Yes | No | No |
 | Answer a question of a session | Yes | Yes, but not whether a session may do something, a decision that is the owner's, nor what Kairos itself tells the owner | No |
 | Speak to a session at work, stop it | Yes | Yes, but not the orchestrator | No |
 | Start a session, or wake one up | Yes | Not yet: Kairos cannot tell which machines are there for members too | No |
 | Limits, settings, which decisions are the owner's, projects, keys, machines, people; overturn a decision | Yes | No | No |
 
 A member's ticket is worked on like the owner's. Where the owner switched on that sessions start by themselves or that the orchestrator coordinates, Kairos may start work on it by itself, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. People have no keys yet, so the tools for Claude Code are not open to them.
+
+Every project has the page *Links*, for pages kept elsewhere, such as Claude artifacts. Sessions add to it too, with `post_to_screen`.
 
 A field of a ticket, a document or a message that is not of the type it must have is refused, whoever sends it.
 
