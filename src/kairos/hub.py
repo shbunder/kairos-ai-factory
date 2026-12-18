@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kairos import asks, bring, docs, floor, projects, screens, tickets
+from kairos import asks, bring, crew, docs, floor, projects, screens, tickets
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.front import Front
@@ -206,7 +206,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.get('/api/overview')
     def overview(who: Who = owner) -> Row:
         return {
-            'projects': projects.overview(store, who),
+            'projects': [{**p, 'team': crew.team(p['settings'])} for p in projects.overview(store, who)],
             'asks': asks.waiting(store, who),
             'machines': floor.machines(store),
             'sessions': floor.sessions(store, who),
@@ -402,9 +402,13 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def all(project: str, who: Who = owner) -> list[Row]:
         return floor.sessions(store, who, project)
 
+    @hub.get('/api/projects/{project}/roles/{id}')
+    def role(project: str, id: str, who: Who = owner) -> Row:
+        return floor.role(store, who, project, id)
+
     @hub.get('/api/sessions/{id}')
     def one(id: str, who: Who = owner) -> Row:
-        return {**floor.session(store, id), 'log': floor.log(store, who, id)}
+        return {**crew.shown(store, floor.session(store, id)), 'log': floor.log(store, who, id)}
 
     @hub.post('/api/sessions/{id}/say')
     def say(id: str, told: Json, who: Who = owner) -> Row:

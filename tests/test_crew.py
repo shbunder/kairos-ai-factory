@@ -1,0 +1,174 @@
+"""The agents of a project: who has a ticket, who may be given one, and whose session each row is."""
+
+import pytest
+from conftest import AGENT, REPO, Hub
+
+from kairos import floor, projects, tickets
+from kairos.errors import Refused
+from kairos.store import Row, Store, now
+from kairos.who import OWNER, Who
+
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 9}
+BOSS = Who('agent', 'orchestrator', 'thing', 'boss')
+
+
+def ready(store: Store, *keys: str, **settings: object) -> None:
+    floor.hello(store, 'box', BOX)
+    for key in keys or ('T-1',):
+        tickets.add(store, OWNER, 'thing', f'Work {key}', key=key, state='ready')
+    store.add(
+        'sessions', id='boss', project='thing', machine='box', role='orchestrator', name='orchestrator',
+        state='idle', ours=1, started=now(), updated=now(),
+    )  # fmt: skip
+    if settings:
+        projects.update(store, OWNER, 'thing', settings=settings)
+
+
+def crew(**changes: Row) -> list[Row]:
+    return [{**one, **changes.get(one['id'], {})} for one in projects.DEFAULTS['agents']]
+
+
+def card(store: Store, key: str = 'T-1') -> Row:
+    return next(t for t in tickets.board(store, OWNER, 'thing') if t['key'] == key)
+
+
+def has(store: Store, key: str = 'T-1') -> tuple[str, str]:
+    one = card(store, key)['has']
+    return (one['name'], one['how'])
+
+
+def by_hand(*ids: str) -> Row:
+    return {**BOX, 'sessions': [{'id': id, 'state': 'working', 'repo': REPO} for id in ids]}
+
+
+def test_every_session_is_somebodys(store: Store, project: str) -> None:
+    ready(store, 'T-1', 'T-2')
+    floor.start(store, OWNER, project, 'T-1')
+    tickets.claim(store, AGENT, project, 'T-2', 'mine')
+    floor.report(store, 'box', by_hand('mine', 'loose'))
+    rows = {r['id']: (r['who']['kind'], r['who']['name'], r['doing']) for r in floor.sessions(store, OWNER)}
+    assert rows.pop('boss') == ('agent', 'Orchestrator', 'orchestrating')
+    assert rows.pop('mine') == ('person', 'The owner', 'T-2')
+    assert rows.pop('loose') == ('person', 'The owner', '')  # it took no ticket, and is a row like the others
+    assert list(rows.values()) == [('agent', 'Builder', 'T-1')]
+
+
+def test_the_board_says_who_has_a_ticket(store: Store, project: str) -> None:
+    ready(store, 'T-1', 'T-2')
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    assert has(store) == ('Builder', 'at work')
+    tickets.move(store, AGENT, project, 'T-1', 'built')
+    floor.end(store, id, 'ended')
+    assert has(store) == ('Reviewer', 'next')
+    tickets.edit(store, OWNER, project, 'T-1', assignee='@owner')
+    assert has(store) == ('The owner', 'assigned')
+    tickets.move(store, OWNER, project, 'T-1', 'landed')
+    assert has(store) == ('The owner', 'assigned')  # a person keeps it until somebody says otherwise
+    tickets.edit(store, OWNER, project, 'T-1', assignee='')
+    assert card(store)['has'] is None
+    tickets.claim(store, AGENT, project, 'T-2', 'mine')  # before its machine told about the session
+    assert has(store, 'T-2') == ('The owner', 'at work')
+    assert tickets.full(store, OWNER, project, 'T-2')['has']['name'] == 'The owner'
+
+
+def test_an_agent_that_was_given_a_ticket_gets_it_and_hands_it_on(store: Store, project: str) -> None:
+    ready(store, auto=True)
+    tickets.edit(store, BOSS, project, 'T-1', assignee='tester')
+    assert has(store) == ('QA', 'assigned')
+    assert floor.dispatch(store) == ['T-1']
+    one = floor.session(store, tickets.get(store, project, 'T-1')['session'])
+    assert one['role'] == 'tester'
+    tickets.move(store, OWNER, project, 'T-1', 'built')
+    assert tickets.get(store, project, 'T-1')['assignee'] == ''
+
+
+def test_a_ticket_of_a_person_is_not_handed_to_an_agent(store: Store, project: str) -> None:
+    ready(store, auto=True)
+    tickets.edit(store, OWNER, project, 'T-1', assignee='@owner')
+    assert floor.dispatch(store) == []
+    with pytest.raises(Refused, match='T-1 is for The owner'):
+        floor.start(store, BOSS, project, 'T-1', 'builder')
+    with pytest.raises(Refused, match='T-1 is for The owner'):
+        tickets.edit(store, BOSS, project, 'T-1', assignee='builder')
+    assert floor.start(store, OWNER, project, 'T-1')['role'] == 'builder'
+
+
+def test_only_people_and_the_orchestrator_hand_out_tickets(store: Store, project: str) -> None:
+    ready(store)
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    builder = Who('agent', 'builder T-1', project, id)
+    with pytest.raises(Refused, match='Only people and the orchestrator'):
+        tickets.edit(store, builder, project, 'T-1', assignee='tester')
+    with pytest.raises(Refused, match='Only people and the orchestrator'):
+        tickets.add(store, builder, project, 'Found', assignee='tester')
+    for nobody in ('painter', '@somebody', 'orchestrator'):
+        with pytest.raises(Refused, match='cannot have a ticket'):
+            tickets.edit(store, OWNER, project, 'T-1', assignee=nobody)
+
+
+def test_an_agent_works_on_so_many_at_once_whoever_starts_it(store: Store, project: str) -> None:
+    ready(store, 'T-1', 'T-2', auto=True, agents=crew(builder={'at_once': 1}))
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    with pytest.raises(Refused, match='Builder is at work on 1, and does at most 1 at once'):
+        floor.start(store, OWNER, project, 'T-2')
+    assert floor.dispatch(store) == []
+    floor.end(store, id, 'ended')
+    floor.start(store, OWNER, project, 'T-2')
+    with pytest.raises(Refused, match='at most 1 at once'):
+        floor.say(store, OWNER, id, 'Go on')  # it would wake up beside the other
+
+
+def test_an_agent_runs_where_it_is_told(store: Store, project: str) -> None:
+    ready(store, agents=crew(builder={'machine': 'mac'}, orchestrator={'machine': 'mac'}))
+    floor.hello(store, 'mac', BOX)
+    assert floor.start(store, OWNER, project, 'T-1')['machine'] == 'mac'
+    store.run("DELETE FROM sessions WHERE id = 'boss'")
+    floor.talk(store, OWNER, project, 'Hello')
+    one = floor.orchestrator(store, project)
+    assert one and one['machine'] == 'mac'
+
+
+def test_the_owner_says_which_agents_there_are(store: Store, project: str) -> None:
+    ready(store)
+    with pytest.raises(Refused, match='Only the owner can change agents'):
+        projects.update(store, AGENT, project, settings={'agents': crew(builder={'at_once': 50})})
+    painter = {'id': 'painter', 'name': 'Painter'}
+    projects.update(store, OWNER, project, settings={'agents': [*crew(), painter]})
+    tickets.edit(store, OWNER, project, 'T-1', assignee='painter')
+    with pytest.raises(Refused, match='T-1 is still for painter'):
+        projects.update(store, OWNER, project, settings={'agents': crew()})
+    for wrong in (
+        [painter],  # nobody hands out the work
+        [*crew(), painter, painter],
+        [*crew(), {'id': 'No Good', 'name': 'x'}],
+        [*crew(), {'id': 'x', 'name': ' '}],
+        [*crew(), {**painter, 'at_once': -1}],
+        [*crew(), {**painter, 'at_once': True}],
+        [*crew(), {**painter, 'free': 'yes'}],
+        [*crew(), 'painter'],
+    ):
+        with pytest.raises(Refused):
+            projects.update(store, OWNER, project, settings={'agents': wrong})
+
+
+def test_a_role_from_before_there_were_agents_still_has_a_name(store: Store, project: str) -> None:
+    ready(store, workers={'ready': 'painter'})
+    store.run("UPDATE projects SET settings = json_remove(settings, '$.agents')")
+    assert has(store) == ('Painter', 'next')
+    tickets.edit(store, OWNER, project, 'T-1', assignee='painter')
+
+
+def test_the_page_gets_the_team(hub: Hub, project: str) -> None:
+    (one,) = hub.web.get('/api/overview').json()['projects']
+    names = [(m['name'], m['kind'], m['leads']) for m in one['team']]
+    assert names[0] == ('Orchestrator', 'agent', True)
+    assert ('QA', 'agent', False) in names and ('The owner', 'person', False) in names
+
+
+def test_the_owner_reads_and_changes_what_an_agent_is_told(hub: Hub, project: str) -> None:
+    at = f'/api/projects/{project}/roles'
+    told = hub.web.get(f'{at}/builder').json()
+    assert told['version'] == 0 and 'You are a builder' in told['text']
+    hub.web.put(f'/api/projects/{project}/docs/roles/builder', json={'body': 'Build.', 'version': 0})
+    assert hub.web.get(f'{at}/builder').json() == {'text': 'Build.', 'version': 1}
+    assert hub.web.get(f'{at}/painter').json() == {'text': '', 'version': 0}

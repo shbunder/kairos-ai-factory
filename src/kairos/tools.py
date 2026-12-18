@@ -45,6 +45,8 @@ def _brief(ticket: Row) -> Row:
         'covers',
         'gate',
         'repo',
+        'assignee',
+        'has',
     )
     return {k: ticket[k] for k in keep if ticket.get(k)}
 
@@ -98,7 +100,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         Kairos starts; only the owner changes them), branch, setup (makes a fresh copy ready to work in),
         check (the command), land (how finished work reaches the main branch, in words), machine, areas
         ({area: machine}; `orchestrator` counts as an area), models ({role: model}), agent,
-        permission_mode, workers ({state: role}), auto (start sessions by itself)."""
+        permission_mode, workers ({state: agent}), agents (a list of {id, name, machine, at_once}; the id is
+        the role, with its text in the document roles/<id>; only the owner changes them), auto (start
+        sessions by itself)."""
         return projects.create(store, who(), id, name, about, repo, settings)
 
     @mcp.tool(annotations=change)
@@ -143,6 +147,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         covers: list[str] | None = None,
         gate: str = '',
         repo: str = '',
+        assignee: str = '',
         project: str = '',
     ) -> Row:
         """Adds a ticket: type story, bug, finding, task or gate; priority 1 (first) to 5. `key` only when
@@ -151,11 +156,13 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         A gate is a ticket over the tickets it `covers`: work that is landed and tested as one. It can be
         worked on once all of them came as far as the gate stands, and when it is done they are done with
         it. `gate` puts a new ticket under a gate that is there, such as a finding from its test. `repo`: for
-        a project with several repositories, the name of the one this ticket is for; `project` lists them."""
+        a project with several repositories, the name of the one this ticket is for; `project` lists them.
+        `assignee`: who it is for: an agent's id, or `@owner`. Left out, where it stands says who is next."""
         me, id = who(), here(project)
         fields = {
             'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone, 'area': area,
             'priority': priority, 'blocked_by': blocked_by or [], 'covers': covers or [], 'repo': repo,
+            'assignee': assignee,
         }  # fmt: skip
         with store.change():
             made = tickets.add(store, me, id, title, key, state, **fields)
@@ -192,14 +199,16 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         branch: str | None = None,
         covers: list[str] | None = None,
         repo: str | None = None,
+        assignee: str | None = None,
         project: str = '',
     ) -> Row:
         """Changes what a ticket says. Only what you give changes. `covers`: all tickets under a gate.
-        `repo`: which of the project's repositories it is for, by name; '' is the first."""
+        `repo`: which of the project's repositories it is for, by name; '' is the first. `assignee`: who it
+        is for: an agent's id, `@owner`, or '' for whoever is next where it stands."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
             'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch, 'covers': covers,
-            'repo': repo,
+            'repo': repo, 'assignee': assignee,
         }  # fmt: skip
         return _brief(tickets.edit(store, who(), here(project), key, **fields))
 
@@ -292,9 +301,10 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=look)
     def sessions(project: str = '') -> Row:
-        """The sessions on this project, the machines with whether they are on, and the branches."""
+        """The sessions on this project, the machines with whether they are on, and the branches. `who` has
+        the session: an agent, or a person who opened it by hand. `doing`: its ticket, or orchestrating."""
         me, id = who(), here(project)
-        keep = ('id', 'role', 'name', 'ticket', 'machine', 'state', 'waiting', 'branch', 'said', 'updated')
+        keep = ('id', 'who', 'doing', 'name', 'machine', 'state', 'waiting', 'branch', 'said', 'updated')
         places = [
             {'name': m['id'], 'on': m['on'], 'plan': m['report'].get('plan')} for m in floor.machines(store)
         ]
@@ -306,8 +316,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=change)
     def start_session(key: str, role: str = '', machine: str = '', words: str = '', project: str = '') -> Row:
-        """Gives a ticket to a new session: builder, reviewer, tester or a role of the project's own.
-        Left out, the role and the machine follow from the ticket. `words`: anything extra it must know."""
+        """Lets an agent work on a ticket, in a new session. `role`: the agent's id, such as builder,
+        reviewer or tester. Left out, the agent and the machine follow from the ticket. `words`: anything
+        extra it must know."""
         one = floor.start(store, who(), here(project), key, role, machine, words)
         return {k: one[k] for k in ('id', 'name', 'machine', 'state')}
 

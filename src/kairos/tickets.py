@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from kairos import projects
+from kairos import crew, projects
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, now
 from kairos.who import Who
@@ -11,7 +11,7 @@ from kairos.who import Who
 TYPES = ('story', 'bug', 'finding', 'task', 'gate')
 EDITABLE = (
     'title', 'body', 'done_when', 'type', 'milestone', 'area', 'priority', 'blocked_by', 'branch', 'covers',
-    'repo',
+    'repo', 'assignee',
 )  # fmt: skip
 _KEY = re.compile(r'[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)+')
 
@@ -34,9 +34,12 @@ def full(store: Store, who: Who, project: str, key: str) -> Row:
     ticket['activity'] = store.all(
         'SELECT * FROM activity WHERE project = ? AND ticket = ? ORDER BY id DESC LIMIT 100', project, key
     )
-    ticket['sessions'] = store.all(
+    rows = store.all(
         'SELECT * FROM sessions WHERE project = ? AND ticket = ? ORDER BY started DESC', project, key
     )
+    ticket['sessions'] = [crew.shown(store, row) for row in rows]
+    live = next((row for row in rows if row['id'] == ticket['session']), None)
+    ticket['has'] = crew.has(projects.get(store, project)['settings'], ticket, live)
     ticket['waits_for'] = open_blockers(store, project, ticket)
     ticket['at_ceiling'] = at_ceiling(store, project).get(key, 0)
     return ticket
@@ -45,19 +48,27 @@ def full(store: Store, who: Who, project: str, key: str) -> Row:
 def board(store: Store, who: Who, project: str) -> list[Row]:
     """Every ticket, without its long text."""
     who.may_use(project)
-    projects.get(store, project)
+    settings = projects.get(store, project)['settings']
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
-        ' covers, repo, position, version, updated FROM tickets WHERE project = ? ORDER BY position, key',
+        ' covers, repo, assignee, position, version, updated FROM tickets WHERE project = ?'
+        ' ORDER BY position, key',
         project,
     )
     under, full = gates(store, project), at_ceiling(store, project)
+    live = {
+        one['id']: one
+        for one in store.all(
+            'SELECT s.* FROM sessions s JOIN tickets t ON t.session = s.id WHERE t.project = ?', project
+        )
+    }
     return [
         {
             **row,
             'waits_for': open_blockers(store, project, row),
             'gate': under.get(row['key'], ''),
             'at_ceiling': full.get(row['key'], 0),
+            'has': crew.has(settings, row, live.get(row['session'])),
         }
         for row in rows
     ]
@@ -134,7 +145,23 @@ def _clean(store: Store, project: str, fields: Row, key: str | None = None) -> R
         get(store, project, blocker)
     if fields.get('repo'):
         projects.place(store, project, fields['repo'])
+    if fields.get('assignee'):
+        crew.check_assignee(projects.get(store, project)['settings'], fields['assignee'])
     return fields
+
+
+def _check_hands_out(store: Store, who: Who, project: str, ticket: Row) -> None:
+    """Who gives a ticket to somebody: people, and the orchestrator as long as no person has it."""
+    if _works_on_one(store, who):
+        raise Refused('Only people and the orchestrator hand out tickets.', 403)
+    if who.session is not None:
+        not_a_persons(store, project, ticket)
+
+
+def not_a_persons(store: Store, project: str, ticket: Row) -> None:
+    if crew.is_person(ticket['assignee']):
+        name = crew.named(projects.get(store, project)['settings'], ticket['assignee'])
+        raise Refused(f'{ticket["key"]} is for {name}, who can give it to somebody else.', 409)
 
 
 def _check_covers(store: Store, project: str, key: str, type: str, covers: list[str]) -> None:
@@ -175,6 +202,8 @@ def add(
     if not history and any(s['id'] == state and s.get('owner') for s in settings['states']):
         who.only_owner(f'add a ticket in {state}')
     chosen = {k: v for k, v in fields.items() if k in EDITABLE and v is not None}
+    if chosen.get('assignee'):
+        _check_hands_out(store, who, project, {'assignee': ''})
     with store.change():
         key = key or _next_key(store, project, settings['prefix'] or 'T')
         if not _KEY.fullmatch(key):
@@ -226,6 +255,8 @@ def edit(
             _clean(store, project, chosen, key)
             after = {**ticket, **chosen}
             _check_covers(store, project, key, after['type'], after['covers'])
+            if 'assignee' in chosen:
+                _check_hands_out(store, who, project, ticket)
             if 'branch' in chosen and _works_on_one(store, who):
                 raise Refused('A session stays on the branch it was given.', 403)
             store.set(
@@ -238,9 +269,22 @@ def edit(
             after = get(store, project, key)
             store.index(project, 'ticket', key, f'{key} {after["title"]}', _text(after))
             if not quiet:
-                note(store, project, key, 'edit', f'Changed {", ".join(chosen).replace("_", " ")}', who.name)
+                _note_edit(store, who, project, key, chosen)
             store.tell(project, 'tickets')
     return get(store, project, key)
+
+
+def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row) -> None:
+    if 'assignee' in chosen:
+        settings = projects.get(store, project)['settings']
+        to = (
+            f'Given to {crew.named(settings, chosen["assignee"])}'
+            if chosen['assignee']
+            else 'Given to nobody'
+        )
+        note(store, project, key, 'assign', to, who.name)
+    if others := [name.replace('_', ' ') for name in chosen if name != 'assignee']:
+        note(store, project, key, 'edit', f'Changed {", ".join(others)}', who.name)
 
 
 def _works_on_one(store: Store, who: Who) -> Row | None:
@@ -310,6 +354,7 @@ def move(store: Store, who: Who, project: str, key: str, state: str, why: str = 
             {'project': project, 'key': key},
             state=state,
             session=session,
+            assignee=_still_for(settings, ticket),
             version=ticket['version'] + 1,
             updated=now(),
         )
@@ -318,6 +363,13 @@ def move(store: Store, who: Who, project: str, key: str, state: str, why: str = 
             _pass(store, project, ticket, target)
     store.tell(project, 'tickets')
     return get(store, project, key)
+
+
+def _still_for(settings: Row, ticket: Row) -> str:
+    """An agent's part is over when the work moves on: where it goes then says who is next. A person keeps
+    it, and so does an agent that was given what has not begun yet."""
+    begun = any(s['id'] == ticket['state'] and s['column'] != 'backlog' for s in settings['states'])
+    return '' if begun and not crew.is_person(ticket['assignee']) else ticket['assignee']
 
 
 def _passed(settings: Row) -> str:

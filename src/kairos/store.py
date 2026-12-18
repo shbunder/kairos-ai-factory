@@ -87,6 +87,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search
 GROWN = (
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
     ('tickets', 'repo', "TEXT NOT NULL DEFAULT ''"),
+    ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
     ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),
 )
 

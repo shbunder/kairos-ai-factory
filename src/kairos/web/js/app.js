@@ -10,7 +10,7 @@ import { Screen, KIND_ICON } from './screens.js';
 import { Chat } from './chat.js';
 import { Settings, ProjectSettings } from './settings.js';
 
-const PAGES = [['board', 'square-kanban', 'Board'], ['sessions', 'bot', 'Sessions'], ['branches', 'git-branch', 'Branches'], ['docs', 'book-text', 'Documents'], ['activity', 'activity', 'What happened']];
+const PAGES = [['board', 'square-kanban', 'Board'], ['sessions', 'users-round', 'Who is at work'], ['branches', 'git-branch', 'Branches'], ['docs', 'book-text', 'Documents'], ['activity', 'activity', 'What happened']];
 
 function Door({ enter }) {
   const [key, set] = useState('');

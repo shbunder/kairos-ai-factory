@@ -20,6 +20,10 @@ export const Helmet = ({ size = 24 }) => html`<svg width=${size} height=${size} 
 export const MACHINE = { server: 'server', laptop: 'laptop', computer: 'monitor' };
 export const ROLE = { builder: 'hammer', reviewer: 'scan-eye', tester: 'flask-conical', lander: 'git-merge', orchestrator: 'compass' };
 
+// An agent or a person: whoever has a session or a ticket.
+export const whoIcon = (who) => (who?.kind === 'person' ? 'user' : ROLE[who?.id] || 'bot');
+export const DOING = (s) => s.doing || 'No ticket taken';
+
 export function ago(at) {
   const s = Math.max(0, Date.now() / 1000 - at);
   if (s < 60) return 'just now';

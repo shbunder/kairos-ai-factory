@@ -7,7 +7,7 @@ the rules (limits, one session per ticket, who may start what); a model never do
 import uuid
 from pathlib import Path
 
-from kairos import asks, projects, tickets
+from kairos import asks, crew, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import OWNER, Who, make_key, revoke
@@ -22,7 +22,7 @@ TRIES = 3  # sessions of one role on one ticket, started by themselves
 DAY = 86400.0  # the ceiling on sessions per day counts this many seconds back
 QUIET = 45.0  # the orchestrator is told what happened this long after it was last told, not sooner
 TOLD_AN_HOUR = 20  # and not more often than this
-TELLS = ('new', 'move', 'start', 'end', 'trouble', 'comment', 'ask', 'decision')
+TELLS = ('new', 'move', 'assign', 'start', 'end', 'trouble', 'comment', 'ask', 'decision')
 ROLES = Path(__file__).parent / 'roles'
 
 
@@ -249,7 +249,9 @@ def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
         now() - 3 * 86400,
     )
     return [
-        r for r in rows if (not project or r['project'] == project) and who.project in (None, r['project'])
+        crew.shown(store, r)
+        for r in rows
+        if (not project or r['project'] == project) and who.project in (None, r['project'])
     ]
 
 
@@ -268,11 +270,14 @@ def _may_hand_out(store: Store, who: Who, project: str) -> None:
         raise Refused('Only the owner and the orchestrator hand out work.', 403)
 
 
-def _pick_machine(store: Store, settings: Row, area: str, wish: str) -> str:
-    """The one asked for, else the one for this area, else the project's own, else any that is on."""
+def _pick_machine(store: Store, settings: Row, area: str, wish: str, role: str) -> str:
+    """The one asked for, else the one for this area, the agent's own, the project's, or any that is on."""
     agent = settings['agent']
     on = [m['id'] for m in machines(store) if m['on'] and agent in m['report'].get('agents', [])]
-    name = wish or settings['areas'].get(area) or settings['machine']
+    own = crew.agent(settings, role)['machine']
+    if role == crew.LEAD:  # its place was an area before agents had one
+        wish = wish or own
+    name = wish or settings['areas'].get(area) or own or settings['machine']
     if not name:
         if not on:
             raise Refused(f'No machine with {agent} is on.', 409)
@@ -297,6 +302,31 @@ def _check_room(store: Store, name: str) -> None:
         raise Refused(f'{place["name"]} is full: {room} sessions at once.', 409)
 
 
+def _check_agent(store: Store, project: str, role: str) -> None:
+    """Whoever asks: an agent has no more sessions at once than the owner said."""
+    one = crew.agent(projects.get(store, project)['settings'], role)
+    row = store.one(
+        'SELECT COUNT(*) AS n FROM sessions WHERE project = ? AND role = ? AND ours = 1'
+        " AND state IN ('queued', 'starting', 'working', 'waiting')",
+        project,
+        role,
+    )
+    busy = (row or {})['n']
+    if one['at_once'] and busy >= one['at_once'] and not one['leads']:
+        raise Refused(f'{one["name"]} is at work on {busy}, and does at most {one["at_once"]} at once.', 409)
+
+
+def role(store: Store, who: Who, project: str, id: str) -> Row:
+    """What an agent is told. `version`: of the project's own text; 0 when it has none."""
+    who.may_use(project)
+    own = store.one('SELECT version FROM docs WHERE project = ? AND path = ?', project, f'roles/{id}')
+    try:
+        text = role_text(store, project, id)
+    except Refused:  # a new agent: nobody wrote it yet
+        text = ''
+    return {'text': text, 'version': own['version'] if own else 0}
+
+
 def role_text(store: Store, project: str, role: str) -> str:
     """The project's own version of the role (a document), else the factory's."""
     own = store.one('SELECT body FROM docs WHERE project = ? AND path = ?', project, f'roles/{role}')
@@ -315,7 +345,10 @@ def start(
     _may_hand_out(store, who, project)
     settings = projects.get(store, project)['settings']
     ticket = tickets.get(store, project, key)
-    role = role or _worker(settings, ticket) or ('' if ticket['type'] == 'gate' else 'builder')
+    if who.session is not None:
+        tickets.not_a_persons(store, project, ticket)
+    role = role or _worker(settings, ticket) or crew.by_state(settings, ticket)
+    role = role or ('' if ticket['type'] == 'gate' else 'builder')
     if not role:
         raise Refused(f'No role works on a gate that stands in {ticket["state"]}. Name one.', 409)
     role_text(store, project, role)
@@ -323,12 +356,13 @@ def start(
         raise Refused('The orchestrator works for the whole project, not on a ticket.')
     if waits := tickets.open_blockers(store, project, ticket):
         raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
-    place = _pick_machine(store, settings, ticket['area'], machine)
+    place = _pick_machine(store, settings, ticket['area'], machine, role)
     _check_room(store, place)
     id = str(uuid.uuid4())
     branch = ticket['branch'] or f'{"gate" if ticket["type"] == "gate" else "story"}/{key}'
     with store.change():
         _check_ceilings(store, project, key)
+        _check_agent(store, project, role)
         _add_session(store, id, project, place, role, f'{role} {key}', branch)
         tickets.claim(store, OWNER, project, key, id)
         store.set('tickets', {'project': project, 'key': key}, branch=branch)
@@ -401,8 +435,11 @@ def _add_session(store: Store, id: str, project: str, place: str, role: str, nam
 
 
 def _worker(settings: Row, ticket: Row) -> str:
-    """The role for a ticket that stands where this one does; none when nobody works on it there."""
-    return settings['gate_workers' if ticket['type'] == 'gate' else 'workers'].get(ticket['state'], '')
+    """The agent this ticket goes to by itself: the one it was given to, else the one whose turn it is. None
+    when a person has it."""
+    if crew.is_person(ticket['assignee']):
+        return ''
+    return ticket['assignee'] or crew.by_state(settings, ticket)
 
 
 def _under(store: Store, gate: Row) -> str:
@@ -446,6 +483,7 @@ def _say(store: Store, one: Row, text: str, by: str) -> None:
     with store.change():
         if one['state'] in OVER:
             _check_ceilings(store, one['project'], one['ticket'])
+            _check_agent(store, one['project'], one['role'])
         if one['state'] in OVER and one['ticket']:
             tickets.claim(store, OWNER, one['project'], one['ticket'], id)
         _job(store, one['machine'], 'say', id, {'text': text})
@@ -674,7 +712,7 @@ def _to_orchestrator(store: Store, project: str, by: str, text: str) -> None:
         store.add('messages', project=project, who=by, text=text, at=now())
         if one is None:
             _check_ceilings(store, project, None)
-            place = _pick_machine(store, settings, 'orchestrator', '')
+            place = _pick_machine(store, settings, 'orchestrator', '', 'orchestrator')
             id = str(uuid.uuid4())
             _add_session(store, id, project, place, 'orchestrator', 'orchestrator', '')
             _job(

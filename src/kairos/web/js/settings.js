@@ -1,5 +1,5 @@
 // Settings: of the factory (look, machines, keys) and of one project (states, limits, who works).
-import { html, useState, useEffect, Icon, MACHINE, useData, act, ago, Copy, Dialog, Switch, toast } from './lib.js';
+import { html, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast } from './lib.js';
 import { Machine } from './home.js';
 
 const plugin = (address, key) => `claude plugin install kairos --marketplace shbunder/kairos-ai-factory --config address=${address} --config key=${key}`;
@@ -51,6 +51,35 @@ function Setup({ project, machines }) {
     ${places.map((p) => { const [how, text] = line(m, p); return html`<div key=${p.id} class="row" style="align-items:flex-start;padding:3px 0 3px 22px;font-size:12.5px"><${Icon} name=${{ good: 'check', bad: 'triangle-alert', warn: 'triangle-alert', off: 'x' }[how]} size=${14} cls=${{ good: 'c-alive', bad: 'c-trouble', warn: 'c-bronze', off: 'faint' }[how]} /><span style="min-width:0;overflow-wrap:anywhere">${places.length > 1 ? html`<b>${p.name}: </b>` : ''}${text}</span></div>`; })}</div>`) : html`<p class="faint">No machine has joined yet.</p>`}</section>`;
 }
 
+// What an agent is told: the project's own text, or the one Kairos brings.
+function RoleText({ project, one, close }) {
+  const [role, set] = useState(null);
+  useEffect(() => { call('GET', `projects/${project.id}/roles/${one.id}`).then(set, (problem) => { toast.say(problem.message, 'trouble'); close(); }); }, []);
+  const save = async () => { if (await act('PUT', `projects/${project.id}/docs/roles/${one.id}`, { body: role.text, title: `What the ${one.name} is told`, version: role.version })) { toast.say('Saved'); close(); } };
+  return html`<${Dialog} title=${`What ${one.name} is told`} close=${close} onSubmit=${save}>${role && html`<p class="dim">${role.version ? `This project's own text, in the document roles/${one.id}.` : role.text ? 'The text Kairos brings. Saved here, it becomes this project\'s own.' : 'It has no text yet, and cannot start without one.'}</p>
+    <textarea class="field code" rows="18" aria-label="Role text" value=${role.text} onInput=${(e) => set({ ...role, text: e.target.value })}></textarea>`}
+    <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!role?.text.trim()}>Save the text</button></div><//>`;
+}
+
+function Agents({ project, s, set, machines }) {
+  const [reading, setReading] = useState(null);
+  const [name, setName] = useState('');
+  const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 30);
+  const change = (one, fields) => set({ ...s, agents: s.agents.map((x) => (x === one ? { ...x, ...fields } : x)) });
+  const add = () => { if (id && !s.agents.some((x) => x.id === id)) { set({ ...s, agents: [...s.agents, { id, name: name.trim(), machine: '', at_once: 0 }] }); setName(''); } };
+  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Agents</h2><p class="dim" style="margin-bottom:6px">Each session is one run of one of these on one ticket. The orchestrator is the one that hands tickets to the others. An area with a machine of its own goes before the agent's machine.</p>
+    <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Runs on</th><th>At once</th><th></th><th></th></tr></thead><tbody>${s.agents.map((one) => html`<tr key=${one.id}>
+      <td><input class="field" style="width:150px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
+      <td><select class="field" style="width:170px" aria-label=${`Where ${one.name} runs`} value=${one.machine || ''} onChange=${(e) => change(one, { machine: e.target.value })}><option value="">As the project</option>${machines.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</select></td>
+      <td>${one.id === 'orchestrator' ? html`<span class="dim">One</span>` : html`<input class="field" type="number" min="0" style="width:76px" placeholder="Any" aria-label=${`How many ${one.name} does at once`} value=${one.at_once || ''} onInput=${(e) => change(one, { at_once: Number(e.target.value) })} />`}</td>
+      <td><button type="button" class="btn quiet" onClick=${() => setReading(one)}>Role text</button></td>
+      <td>${one.id !== 'orchestrator' && html`<button type="button" class="tool" aria-label=${`Remove ${one.name}`} title="Remove" onClick=${() => set({ ...s, agents: s.agents.filter((x) => x !== one) })}><${Icon} name="x" size=${14} /></button>`}</td></tr>`)}</tbody></table></div>
+    <div class="row" style="margin-top:8px"><input class="field" style="width:220px" aria-label="Name of a new agent" placeholder="Another agent, such as Designer" value=${name} onInput=${(e) => setName(e.target.value)} /><button type="button" class="btn" disabled=${!id} onClick=${add}><${Icon} name="plus" size=${14} />Add</button></div>
+    ${reading && html`<${RoleText} project=${project} one=${reading} close=${() => setReading(null)} />`}</section>`;
+}
+
+const Worker = ({ label, value, agents, set }) => html`<select class="field" style="width:130px" aria-label=${label} value=${value || ''} onChange=${(e) => set(e.target.value)}><option value="">Nobody</option>${agents.filter((one) => one.id !== 'orchestrator').map((one) => html`<option value=${one.id}>${one.name}</option>`)}${value && !agents.some((one) => one.id === value) && html`<option value=${value}>${value}</option>`}</select>`;
+
 export function ProjectSettings({ project, overview, refresh }) {
   const [s, set] = useState(project.settings);
   const [about, setAbout] = useState(project.about);
@@ -69,9 +98,10 @@ export function ProjectSettings({ project, overview, refresh }) {
     <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => setRepo(e.target.value)} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
     <label class="lab"><span>More repositories of this project, one on each line: a short name, its address, and its main branch if that differs</span><textarea class="field mono" rows=${Math.max(2, more.split('\n').length)} placeholder="kit https://github.com/me/thing-kit" value=${more} onInput=${(e) => setMore(e.target.value)}></textarea></label>
     <${Setup} project=${project} machines=${overview.machines} />
-    <div class="row" style="padding:10px 0"><span class="grow"><b>Start sessions by itself</b><br /><span class="dim">Kairos gives every ready ticket to the role below, within the limits, as long as the Claude plan has room.</span></span><${Switch} label="Start sessions by itself" on=${s.auto} set=${(auto) => set({ ...s, auto })} /></div>
+    <div class="row" style="padding:10px 0"><span class="grow"><b>Start sessions by itself</b><br /><span class="dim">Kairos gives every ready ticket to the agent whose turn it is, within the limits, as long as the Claude plan has room.</span></span><${Switch} label="Start sessions by itself" on=${s.auto} set=${(auto) => set({ ...s, auto })} /></div>
     <div class="row" style="padding:10px 0"><span class="grow"><b>The orchestrator coordinates</b><br /><span class="dim">Kairos tells the orchestrator what happens on the board. It hands out the work, groups it under gates and starts the tests. Kairos still keeps every limit.</span></span><${Switch} label="The orchestrator coordinates" on=${s.coordinator} set=${(coordinator) => set({ ...s, coordinator })} /></div>
-    <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th><th>Who works on a gate</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><input class="field" style="width:130px" aria-label=${`Who works on ${x.title}`} placeholder="Nobody" value=${s.workers[x.id] || ''} onInput=${(e) => worker(x.id, e.target.value.trim())} /></td><td><input class="field" style="width:130px" aria-label=${`Who works on a gate in ${x.title}`} placeholder="Nobody" value=${s.gate_workers[x.id] || ''} onInput=${(e) => { const gate_workers = { ...s.gate_workers }; const role = e.target.value.trim(); if (role) gate_workers[x.id] = role; else delete gate_workers[x.id]; set({ ...s, gate_workers }); }} /></td></tr>`)}</tbody></table></div></section>
+    <${Agents} project=${project} s=${s} set=${set} machines=${overview.machines} />
+    <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th><th>Who works on a gate</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td><td><${Worker} label=${`Who works on a gate in ${x.title}`} agents=${s.agents} value=${s.gate_workers[x.id]} set=${(role) => { const gate_workers = { ...s.gate_workers }; if (role) gate_workers[x.id] = role; else delete gate_workers[x.id]; set({ ...s, gate_workers }); }} /></td></tr>`)}</tbody></table></div></section>
     <div class="pair"><label class="lab"><span>Most sessions on one ticket, all roles together</span><input class="field" type="number" min="1" value=${s.sessions_per_ticket} onInput=${(e) => set({ ...s, sessions_per_ticket: Number(e.target.value) })} /></label>
       <label class="lab"><span>Most sessions in 24 hours, the orchestrator's too</span><input class="field" type="number" min="1" value=${s.sessions_per_day} onInput=${(e) => set({ ...s, sessions_per_day: Number(e.target.value) })} /></label></div>
     <div class="pair"><label class="lab"><span>Machine, also for the orchestrator</span><select class="field" value=${s.machine} onChange=${put('machine')}><option value="">Any that is on</option>${overview.machines.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</select></label>
@@ -80,6 +110,6 @@ export function ProjectSettings({ project, overview, refresh }) {
     <label class="lab"><span>Getting a fresh copy ready to work in</span><input class="field mono" placeholder="make setup" value=${s.setup} onInput=${put('setup')} /></label>
     <label class="lab"><span>The project's check, run before a ticket is called built</span><input class="field mono" placeholder="make check" value=${s.check} onInput=${put('check')} /></label>
     <label class="lab"><span>How finished work reaches the main branch</span><textarea class="field" rows="3" value=${s.land} onInput=${put('land')}></textarea></label>
-    <p class="faint">A gate is a ticket over other tickets: work that is landed and tested as one. It is worked on once all of them came as far as it stands. What the builder, reviewer, lander, tester and orchestrator are told can be changed too: write the document roles/builder, and so on.</p>
+    <p class="faint">A gate is a ticket over other tickets: work that is landed and tested as one. It is worked on once all of them came as far as it stands.</p>
   </div></div></div>`;
 }
