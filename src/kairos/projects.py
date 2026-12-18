@@ -16,6 +16,14 @@ CHANGE: Shape = {
 }  # fmt: skip
 COLUMNS = ('backlog', 'active', 'closed')
 
+# The leads a project starts with, beside the orchestrator. One from before gets them when its owner asks:
+# see `crew.add_leads`.
+LEADS: list[Row] = [
+    {'id': 'product', 'name': 'Product', 'machine': '', 'at_once': 0, 'lead': True},
+    {'id': 'design', 'name': 'Design', 'machine': '', 'at_once': 0, 'lead': True},
+    {'id': 'architect', 'name': 'Architect', 'machine': '', 'at_once': 0, 'lead': True},
+]
+
 DEFAULTS: Row = {
     'prefix': '',
     'states': [
@@ -47,6 +55,7 @@ DEFAULTS: Row = {
     # orchestrator always is one, and the others are workers unless this says so.
     'agents': [
         {'id': 'orchestrator', 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
+        *LEADS,
         {'id': 'builder', 'name': 'Builder', 'machine': '', 'at_once': 0},
         {'id': 'reviewer', 'name': 'Reviewer', 'machine': '', 'at_once': 0},
         {'id': 'tester', 'name': 'QA', 'machine': '', 'at_once': 0},

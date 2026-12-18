@@ -11,7 +11,7 @@ from kairos import docs, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.given import only
 from kairos.store import Row, Store, new_id, now
-from kairos.who import Who, make_key, who_has
+from kairos.who import KAIROS, Who, make_key, who_has
 
 HOUR = 3600
 PICTURES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif'}
@@ -48,7 +48,8 @@ def take(store: Store, who: Who, told: Row) -> Row:
         ]
         for one in new_tickets:  # only now: a ticket may wait for one further on in the list
             if one.get('blocked_by'):
-                tickets.edit(store, who, project, one['key'], blocked_by=one['blocked_by'], quiet=True)
+                # By Kairos, as a part of adding it: not everybody who adds a ticket may change one.
+                tickets.edit(store, KAIROS, project, one['key'], blocked_by=one['blocked_by'], quiet=True)
         if new_docs or new_tickets:
             text = f'Brought in {len(new_docs)} documents and {len(new_tickets)} tickets'
             tickets.note(store, project, None, 'project', text, who)
