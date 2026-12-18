@@ -31,6 +31,7 @@ def ready(store: Store, **settings: object) -> None:
 def orchestrator(store: Store) -> Who:
     store.add(
         'sessions', id='o', project='thing', machine='box', role='orchestrator', state='working', ours=1,
+        lead_of='',
         started=now() - 2 * floor.DAY, updated=now(),
     )  # fmt: skip
     return Who('agent', 'orchestrator', 'thing', 'o')

@@ -43,7 +43,8 @@ DEFAULTS: Row = {
     # `machine`: where it runs, if not where the project does. `at_once`: 0 is as many as there is room for.
     # `model`: which model it thinks with; none is what the machine uses. `shown`: its sessions are also
     # seen in the coding agent's own app; left out, only those of the orchestrator are. `runs`: the coding
-    # agent it works with, if not the project's.
+    # agent it works with, if not the project's. `lead`: people talk to it, and it has no tickets; the
+    # orchestrator always is one, and the others are workers unless this says so.
     'agents': [
         {'id': 'orchestrator', 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
         {'id': 'builder', 'name': 'Builder', 'machine': '', 'at_once': 0},
@@ -122,6 +123,12 @@ def _check_how_it_works(one: Row) -> None:
         raise Refused("What an agent runs is the name of a coding agent, or nothing for the project's.")
     if type(one.get('shown', False)) is not bool:
         raise Refused('Whether the sessions of an agent are shown is yes or no.')
+    if type(one.get('lead', False)) is not bool:
+        raise Refused('Whether an agent is a lead is yes or no.')
+    if one.get('id') == 'orchestrator' and not one.get('lead', True):
+        raise Refused('The orchestrator is always a lead.')
+    if one.get('id') == 'you' and one.get('lead'):  # in a conversation that is the person
+        raise Refused('A lead has another id than `you`.')
 
 
 def _check_agents(agents: list[Row]) -> None:
@@ -134,9 +141,10 @@ def _check_agents(agents: list[Row]) -> None:
     if len(set(ids)) != len(ids) or 'orchestrator' not in ids:
         raise Refused('Each agent has an id of its own, and one of them is the orchestrator.')
     for one in agents:
-        if set(one) - {'id', 'name', 'machine', 'at_once', 'model', 'shown', 'runs'}:
+        if set(one) - {'id', 'name', 'machine', 'at_once', 'model', 'shown', 'runs', 'lead'}:
             raise Refused(
-                'An agent has an id, a name, a machine, how many it does at_once, a model, shown and runs.'
+                'An agent has an id, a name, a machine, how many it does at_once, a model, shown, runs and'
+                ' lead.'
             )
         _check_how_it_works(one)
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', one.get('id', '')):
@@ -145,6 +153,14 @@ def _check_agents(agents: list[Row]) -> None:
             raise Refused('An agent needs a name, and its machine is a name too.')
         if type(one.get('at_once', 0)) is not int or one.get('at_once', 0) < 0:
             raise Refused('How many an agent does at_once is a whole number; 0 is any.')
+
+
+def _check_workers(settings: Row) -> None:
+    leads = {one['id'] for one in settings['agents'] if one.get('lead')}
+    for name in ('workers', 'gate_workers'):
+        for state, agent in settings[name].items():
+            if agent in leads:
+                raise Refused(f'{agent} is a lead, and takes no tickets. Choose another agent for {state}.')
 
 
 def _runs(settings: Row, agent: str | None) -> str:
@@ -180,6 +196,7 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
     merged = {**before, **given}
     check_states(merged['states'])
     _check_agents(merged['agents'])
+    _check_workers(merged)
     sorting.check(merged['decision_kinds'])
     if merged['permission_mode'] not in ('auto', 'acceptEdits', 'manual', 'plan', 'dontAsk'):
         raise Refused(
@@ -263,9 +280,9 @@ def _states_in_use(store: Store, id: str, states: list[Row]) -> None:
 
 
 def _agents_in_use(store: Store, id: str, settings: Row) -> None:
-    """An agent that still has tickets stays. `@`: people are not in this list."""
+    """An agent that still has tickets stays, and stays a worker. `@`: people are not in this list."""
     closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
-    there = {one['id'] for one in settings['agents']}
+    there = {one['id'] for one in settings['agents'] if not one.get('lead')}
     there |= {*settings['workers'].values(), *settings['gate_workers'].values()}
     for row in store.all('SELECT key, state, assignee FROM tickets WHERE project = ?', id):
         given = row['assignee']

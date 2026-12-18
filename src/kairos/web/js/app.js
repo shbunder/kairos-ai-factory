@@ -85,11 +85,14 @@ function App() {
   const [look, setLook] = remembered('look', { theme: 'dark', right: false, notify: false });
   const [chat, setChat] = remembered('chat', innerWidth > 1180);
   const [last, setLast] = remembered('project', null);
+  const [talksWith, setWith] = remembered('lead', 'orchestrator');
   const [finding, setFinding] = useState(false);
   const [tip, setTip] = useState(null);
   const { data: overview, error, again } = useData('overview', '', ['projects', 'people', 'tickets', 'asks', 'machines', 'sessions', 'decisions']);
   const id = at[0] === 'p' ? at[1] : at.length ? last : null;
   const project = overview?.projects.find((p) => p.id === id);
+  const leads = (project?.team || []).filter((one) => one.lead);
+  const lead = leads.find((one) => one.id === talksWith) || leads.find((one) => one.id === 'orchestrator');
   const screens = useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens']).data || [];
 
   useEffect(() => listen(setLive, (version) => setNewer(isNewer(version))), []);
@@ -123,10 +126,10 @@ function App() {
   return html`<div class="frame ${look.right ? 'right' : ''}">
     <header class="top"><div class="who"><a class="mark ${waiting.length ? 'wants' : off ? 'trouble' : ''}" href="/" aria-label="Kairos, all projects"><${Helmet} size=${25} /></a><${Picker} projects=${overview.projects} project=${inProject ? project : null} asks=${waiting} /></div>
       <button class="find wide-only" onClick=${() => setFinding(true)}><${Icon} name="search" size=${14} /><span class="grow cut">Search tickets, documents and pages</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '}K</kbd></button>
-      <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button>${project && html`<button class="tool" aria-pressed=${String(chat)} title="The orchestrator" aria-label="The orchestrator" onClick=${() => setChat(!chat)}><${Icon} name="message-square" size=${17} /><span class="wide-only">Orchestrator</span></button>`}</div></header>
+      <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button>${project && html`<button class="tool" aria-pressed=${String(chat)} title=${`The conversation with ${lead.name}`} aria-label=${`The conversation with ${lead.name}`} onClick=${() => setChat(!chat)}><${Icon} name="message-square" size=${17} /><span class="wide-only">${lead.name}</span></button>`}</div></header>
     <${Bar} project=${project} at=${at} screens=${screens} asks=${waiting} sessions=${mine} tip=${(text, el) => setTip(text && matchMedia('(min-width: 761px)').matches ? { text, box: el.getBoundingClientRect() } : null)} />
     <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asks=${asks} />`}${page}</main>
-    ${chat && project && html`<${Chat} key=${project.id} project=${project} overview=${overview} close=${() => setChat(false)} />`}
+    ${chat && project && html`<${Chat} key=${`${project.id} ${lead.id}`} project=${project} overview=${overview} leads=${leads} lead=${lead} choose=${setWith} close=${() => setChat(false)} />`}
     <footer class="status">${!live && html`<span class="c-trouble"><${Icon} name="wifi-off" size=${13} />Not connected, trying again</span>`}
       ${overview.machines.map((m) => html`<a key=${m.id} href="/settings" title=${m.on ? 'On' : 'Off'}><${Icon} name=${MACHINE[m.kind] || 'server'} size=${13} />${m.name}<span class="dot ${m.on ? 'on' : 'off'}"></span></a>`)}<span class="grow"></span>
       ${working > 0 && html`<span class="c-alive">${working} at work<i class="meander" style="width:36px"></i></span>`}${plan && html`<span class=${plan.percent >= 90 ? 'c-trouble' : plan.percent >= 75 ? 'c-bronze' : ''} title=${`${plan.title}${plan.resets ? `, starts again ${plan.resets}` : ''}`}><${Icon} name="gauge" size=${13} />Plan ${plan.percent}% used</span>`}</footer>

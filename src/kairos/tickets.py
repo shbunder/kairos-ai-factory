@@ -343,14 +343,16 @@ def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row, bran
 
 
 def _works_on_one(store: Store, who: Who) -> Row | None:
-    """The session asking, when it has a ticket of its own rather than the whole project."""
+    """The session asking, unless it is the orchestrator, which hands out the work of the whole project."""
     if who.session is None:
         return None
-    return store.one("SELECT ticket, role FROM sessions WHERE id = ? AND role != 'orchestrator'", who.session)
+    return store.one(
+        'SELECT ticket, role FROM sessions WHERE id = ? AND role != ?', who.session, crew.ORCHESTRATOR
+    )
 
 
 def _own_ticket_only(store: Store, who: Who, project: str, key: str) -> None:
-    """A builder moves its own ticket. Only the orchestrator and people move others."""
+    """A worker moves its own ticket. Only leads and people move others."""
     session = _works_on_one(store, who)
     if session and session['ticket'] not in (None, key):
         own = store.one(
@@ -515,10 +517,7 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
         check_for_a_person(store, asked or who, project, ticket, session)
         settings = projects.get(store, project)['settings']
         theirs = store.one('SELECT * FROM sessions WHERE id = ?', session)
-        # One opened by hand may work on another project than its folder's, with a key that reaches both.
-        elsewhere = theirs and theirs['project'] not in (None, project)
-        if elsewhere and (theirs['ours'] or not who.sees(theirs['project'])):
-            raise Refused('That session works on another project.', 403)
+        _check_can_have_one(who, project, theirs)
         if who.session is None and who.bound:
             _check_theirs(store, who, session, theirs)
         left = [] if theirs and theirs['ours'] else _held(store, session, project, key)
@@ -543,6 +542,16 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
     store.tell(project, 'tickets')
     store.tell(project, 'sessions')
     return get(store, project, key)
+
+
+def _check_can_have_one(who: Who, project: str, theirs: Row | None) -> None:
+    if theirs is None:
+        return
+    if theirs['lead_of'] is not None:
+        raise Refused('A lead works for the whole project, and takes no ticket.', 409)
+    # One opened by hand may work on another project than its folder's, with a key that reaches both.
+    if theirs['project'] not in (None, project) and (theirs['ours'] or not who.sees(theirs['project'])):
+        raise Refused('That session works on another project.', 403)
 
 
 def _check_theirs(store: Store, who: Who, session: str, known: Row | None) -> None:

@@ -20,6 +20,11 @@ STARTER = '\n\nFrom whoever started you: '
 
 def take_in(store: Store) -> None:
     with store.change():
+        # There was one lead, the orchestrator, and it was the owner's.
+        store.run(
+            "UPDATE sessions SET lead_of = '' WHERE ours = 1 AND role = ? AND lead_of IS NULL",
+            crew.ORCHESTRATOR,
+        )
         left = store.all(
             "SELECT * FROM jobs WHERE entries = 'null' AND kind IN ('start', 'say') ORDER BY rowid"
         )
@@ -68,14 +73,15 @@ def _behind_a_stop(store: Store, job: Row) -> bool:
 
 
 def _another_came(store: Store, one: Row) -> bool:
-    """A later session on this ticket; for a lead, a later one of its role."""
+    """A later session on this ticket; for a lead, a later one in its conversation."""
     return bool(
         store.one(
             'SELECT 1 FROM sessions WHERE project = ? AND ticket IS ? AND (ticket IS NOT NULL OR role = ?)'
-            ' AND ours = 1 AND id != ? AND started > ?',
+            ' AND lead_of IS ? AND ours = 1 AND id != ? AND started > ?',
             one['project'],
             one['ticket'],
             one['role'],
+            one['lead_of'],
             one['id'],
             one['started'],
         )
@@ -104,8 +110,8 @@ def _words(store: Store, one: Row, job: Row) -> list[Row]:
     text = job['payload'].get('prompt') or job['payload'].get('text') or ''
     restarted = [spoken.by(KAIROS, 'restarted')]
     if text in (floor.RESTARTED, spoken.build(restarted)):  # for this session only
-        return hearing.said(spoken.kept(restarted) if one['role'] == crew.LEAD else [], here=True)
-    if one['role'] == crew.LEAD:
+        return hearing.said(spoken.kept(restarted) if floor.is_lead(one) else [], here=True)
+    if floor.is_lead(one):
         return hearing.said(_said_to_a_lead(store, one, job, text))
     if job['kind'] == 'start' or 'prompt' in job['payload']:
         # The words stand last. What is above them in the text cannot be mistaken for the line before them.

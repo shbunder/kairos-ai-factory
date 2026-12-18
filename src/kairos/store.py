@@ -127,7 +127,7 @@ GROWN = (
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
     # What somebody said in it: see hearing.py. `null` is a job of an older version: see older.py.
     ('jobs', 'entries', "TEXT NOT NULL DEFAULT 'null'"),
-    # The job that brings it to the orchestrator.
+    # The job that brings it to the lead.
     ('messages', 'job', "TEXT NOT NULL DEFAULT ''"),
     # Whether an answer went on its way to a session. What is older than this counts as told.
     ('asks', 'told', 'INTEGER NOT NULL DEFAULT 1'),
@@ -145,6 +145,10 @@ GROWN = (
     ('sessions', 'people', "TEXT NOT NULL DEFAULT '[]'"),
     # Of one opened by hand: whose key it took its ticket with. Empty: the owner's. NULL: not known.
     ('sessions', 'person', 'TEXT'),
+    # Of a lead: whose conversation this session is; empty is the owner's. NULL: a worker, or opened by hand.
+    ('sessions', 'lead_of', 'TEXT'),
+    # The lead this conversation is with. There was one before this.
+    ('messages', 'lead', "TEXT NOT NULL DEFAULT 'orchestrator'"),
 )
 
 JSON_FIELDS = {

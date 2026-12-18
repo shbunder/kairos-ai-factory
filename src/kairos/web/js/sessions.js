@@ -19,9 +19,9 @@ export function Run({ s, project, machines, named }) {
 }
 
 const About = ({ one, machines }) => html`<span class="dim" style="font-size:12px">${[
-  one.leads && 'The one agent that hands tickets to the others',
+  one.lead && (one.id === 'orchestrator' ? 'A lead, and the one agent that hands tickets to the others' : 'A lead: the owner talks to it, and it has no tickets'),
   one.machine && `runs on ${machines.find((m) => m.id === one.machine)?.name || one.machine}`,
-  one.at_once > 0 && !one.leads && `at most ${one.at_once} at once`].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())}</span>`;
+  one.at_once > 0 && !one.lead && `at most ${one.at_once} at once`].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())}</span>`;
 
 // Who is at work on what, since when, and where to see it.
 function Team({ project, sessions, machines }) {
@@ -73,8 +73,8 @@ function Session({ id, project, overview, ask }) {
   useEffect(() => setStopping(false), [s?.state]);
   if (!s) return html`<${Problem} error=${error} />`;
   const over = ['ended', 'failed'].includes(s.state);
-  // A member speaks to a session at work; to wake one up, and to the orchestrator, only the owner does.
-  const speaks = s.ours === 1 && (mayRule(project) || (mayChange(project) && s.role !== 'orchestrator'));
+  // A member speaks to a session at work; to wake one up, and to a lead, only the owner does.
+  const speaks = s.ours === 1 && (mayRule(project) || (mayChange(project) && s.lead_of === null));
   return html`<div class="head">
       <a class="tool phone-only" aria-label="Who is at work" href=${`/p/${project.id}/sessions`}><${Icon} name="chevron-left" size=${18} /></a>
       <${Status} state=${s.state} /><div class="grow"><h1 class="cut">${s.who.name}</h1></div>

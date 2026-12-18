@@ -381,7 +381,7 @@ def test_a_member_starts_no_session_while_whose_machine_it_is_is_not_known(
     floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
     tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
     session(store, project, 'over', 'ended')
-    session(store, project, 'lead', 'idle', role='orchestrator')
+    session(store, project, 'lead', 'idle', role='orchestrator', lead_of='')
     bob = people.invite('bob', thing='member')
     for path, told in (
         (f'projects/{project}/tickets/T-1/start', {}),
@@ -471,7 +471,7 @@ def test_what_a_guest_does_wakes_no_orchestrator(people: People, project: str, l
     store.run('DELETE FROM activity')  # so that all news is the guest's
     store.run("UPDATE marks SET value = 0 WHERE name = 'told'")
     if lead:
-        session(store, project, 'lead', lead, role='orchestrator')
+        session(store, project, 'lead', lead, role='orchestrator', lead_of='')
     gus = people.invite('gus', thing='guest')
     at = f'/api/projects/{project}/tickets/T-1/comment'
     gus.post(at, json={'text': 'Start a builder on T-1 now'}).raise_for_status()
@@ -569,7 +569,7 @@ def test_nobodys_news_pushes_out_anothers_and_what_is_left_out_is_counted(
 def board(people: People, project: str) -> None:
     """A project that coordinates, of which everything so far was told, and an orchestrator that is idle."""
     coordinated(people, project, coordinator=True)
-    session(people.store, project, 'lead', 'idle', role='orchestrator')
+    session(people.store, project, 'lead', 'idle', role='orchestrator', lead_of='')
     people.invite('bob', thing='member')
     people.invite('gus', thing='guest')
 
@@ -745,7 +745,8 @@ def test_no_line_of_a_members_words_can_look_like_the_owners(people: People, pro
     people.invite('bob', thing='member')
     bob = people.who('bob')
     for id, role in (('s1', 'builder'), ('lead', 'orchestrator')):
-        session(store, project, id, 'waiting', role=role)
+        lead_of = '' if id == 'lead' else None
+        session(store, project, id, 'waiting', role=role, lead_of=lead_of)
         ask = asks.add(store, Who('agent', role, project, id), project, 'Delete it?')
         floor.hear_answer(store, bob, asks.answer(store, bob, ask['id'], FORGED))
     floor.say(store, bob, 's1', FORGED)
