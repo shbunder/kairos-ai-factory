@@ -144,7 +144,15 @@ class ClaudeCode:
 
     def connect(self, address: str, key: str) -> None:
         """The plugin, for this user. Asked by the person at the machine, so in their own environment."""
-        _plugin('install', 'kairos', '--marketplace', MARKETPLACE)
+        try:
+            _plugin('install', 'kairos', '--marketplace', MARKETPLACE)
+        except Refused:
+            if _from_elsewhere():
+                raise Refused(
+                    'The Kairos plugin on this machine came from another place, such as a folder: run '
+                    f'`claude plugin marketplace remove {MARKETPLACE_NAME}`, and then `kairos connect` again.'
+                ) from None
+            raise
         # Install leaves one that is there as it is, and update looks only at what was fetched last.
         _plugin('marketplace', 'update', MARKETPLACE_NAME)
         _plugin('update', PLUGIN)
@@ -166,6 +174,12 @@ class ClaudeCode:
             for one in listed
             if one.get('sessionId')
         ]
+
+
+def _from_elsewhere() -> bool:
+    """Claude Code adds no second marketplace under a name it has."""
+    listed = _json(ask('claude', 'plugin', 'marketplace', 'list', '--json')) or []
+    return any(one['name'] == MARKETPLACE_NAME and one.get('repo') != MARKETPLACE for one in listed)
 
 
 def _plugin(*words: str, given: str = '') -> None:

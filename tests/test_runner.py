@@ -1,5 +1,6 @@
 """The whole way: a hub on a real port, a runner, git, and a program in Claude's place."""
 
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +14,7 @@ from kairos.errors import Refused
 from kairos.runner import config
 from kairos.runner.agents import Order
 from kairos.runner.agents.claude_code import ClaudeCode
+from kairos.runner.run import Runner, why
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
 from kairos.who import OWNER, make_key, who_has
@@ -281,6 +283,33 @@ def test_joining_writes_a_file_only_its_owner_reads(tmp_path: Path) -> None:
     assert told.allows('git@github.com:me/thing.git')
     assert not told.allows('https://github.com/you/thing')
     assert not told.allows('ext::sh -c evil github.com/me/x')
+
+
+def test_the_log_says_why_the_factory_refuses_what_a_machine_says(
+    store: Store, address: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    key = make_key(store, 'machine', 'box')
+    told = config.Config(address, key, (), name='Box', kind='server', root=tmp_path, room='3')  # type: ignore[arg-type]
+    runner = Runner(told, {})
+    thread = threading.Thread(target=runner.run)
+    thread.start()
+    said = ''
+    try:
+
+        def heard() -> bool:
+            nonlocal said
+            said += capsys.readouterr().out
+            return '\n' in said
+
+        until(heard)
+    finally:
+        runner.over.set()
+        thread.join(30)
+    assert 'has the wrong type: room.' in said
+    assert 'does not answer' not in said
+    with pytest.raises(httpx.HTTPStatusError) as no:  # the same for a report later on
+        runner.report()
+    assert 'has the wrong type: room.' in why(no.value)
 
 
 def test_a_key_belongs_to_one_session(store: Store, project: str) -> None:

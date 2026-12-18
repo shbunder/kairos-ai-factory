@@ -85,6 +85,15 @@ def send_picture(address: str, file: Path) -> None:
     print(f'{file}: {answer["id"]}')
 
 
+def there(files: list[Path], folders: bool) -> None:
+    """Before anything is sent, so that a wrong name does not leave half of it there."""
+    for file in files:
+        if not (file.is_file() or (folders and file.is_dir())):
+            shown = 'What was given' if 'kairos_' in str(file) else file  # it may be a key
+            kind = 'file or folder' if folders else 'file'
+            sys.exit(f'{shown} is not a {kind} that is there: look at the name, and run this again.')
+
+
 def main() -> None:
     top = Words(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     top.add_argument('what', choices=['docs', 'tickets', 'picture'])
@@ -95,6 +104,7 @@ def main() -> None:
     if any('/api/agent/bring/' in word or 'kairos_upload_' in word for word in sys.argv[1:]):
         top.error('')
     args = top.parse_args()
+    there(args.files, folders=args.what == 'docs')
     if args.what == 'picture':
         address = '' if args.dry else the_address()
         for file in args.files:

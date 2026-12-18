@@ -28,6 +28,16 @@ def say(text: str) -> None:
     print(f'kairos: {text}', flush=True)
 
 
+def why(problem: Exception) -> str:
+    """What the hub said when it refused something; the error itself only tells that it did."""
+    if not isinstance(problem, httpx.HTTPStatusError):
+        return str(problem)
+    try:
+        return str(problem.response.json()['said'])
+    except (ValueError, KeyError, TypeError):
+        return str(problem)
+
+
 class Runner:
     def __init__(self, config: Config, known: dict[str, CodingAgent] | None = None) -> None:
         self.config = config
@@ -257,7 +267,7 @@ class Runner:
                 self.report()
                 self._let_sleep()
             except Exception as problem:  # git that hangs, a full disk: the next round may go well
-                say(f'could not report: {problem}')
+                say(f'could not report: {why(problem)}')
             self.over.wait(REPORT)
 
     def about(self) -> Row:
@@ -346,7 +356,9 @@ class Runner:
                 self.post('hello', self.about())
                 break
             except httpx.HTTPError as problem:
-                say(f'the factory does not answer yet: {problem}')
+                refused = isinstance(problem, httpx.HTTPStatusError) and problem.response.status_code < 500
+                what = 'does not take this machine in' if refused else 'does not answer yet'
+                say(f'the factory {what}: {why(problem)}')
                 self.over.wait(pause)
                 pause = min(pause * 2, 60)
         say(f'{self.about()["name"]} is at work for {self.config.address}')
