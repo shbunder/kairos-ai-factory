@@ -34,5 +34,5 @@ function Talk({ project, overview, sessions, asks, leads, lead, choose, close })
       ${['queued', 'starting', 'working'].includes(one?.state) && html`<div class="meander" style="width:72px"></div>`}
     </div>
     ${!able && html`<p class="dim" style="padding:0 18px 10px">No machine is on, so nobody can answer now.</p>`}
-    <${Say} hint=${`Message ${lead.name} of ${project.name}`} busy=${!able} onSay=${async (text) => { const ok = await act('POST', path, { text }); again(); return ok; }} /></aside>`;
+    <${Say} where=${`${overview.me.id} ${path}`} hint=${`Message ${lead.name} of ${project.name}`} busy=${!able} onSay=${async (text) => { const ok = await act('POST', path, { text }); again(); return ok; }} /></aside>`;
 }

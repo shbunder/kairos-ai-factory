@@ -29,7 +29,7 @@ export function Crew({ project, sessions, asks, me, on, here, open, aside }) {
   const colours = tints(project.team);
   return html`<section class="crew ${aside ? 'aside' : ''}" aria-label="The agents of this project">
     ${mayRule(project) ? html`<nav class="leads" aria-label="Talk to">${leads.map((lead) => { const now = leadNow(lead, { sessions, asks, me, on });
-        return html`<a key=${lead.id} class="lead tint-${colours[lead.id]} ${now.state} ${open === lead.id ? 'on' : ''}" href=${withLead(here, lead.id)} aria-current=${open === lead.id ? 'true' : undefined}><${Helmet} size=${30} /><div class="grow"><div class="named"><b>${lead.name}</b><span class="now"><span class="dot ${now.state}"></span>${now.words}</span></div><p>${lead.about || 'A lead this project added'}</p></div></a>`; })}</nav>`
+        return html`<a key=${lead.id} class="lead tint-${colours[lead.id]} ${now.state} ${open === lead.id ? 'on' : ''}" href=${withLead(here, lead.id)} title=${[lead.name, lead.about].filter(Boolean).join(': ')} aria-current=${open === lead.id ? 'true' : undefined}><${Helmet} size=${30} /><div class="grow"><div class="named"><b>${lead.name}</b><span class="now"><span class="dot ${now.state}"></span>${now.words}</span></div><p>${lead.about || 'A lead this project added'}</p></div></a>`; })}</nav>`
       : html`<p class="dim">Only the owner can talk to the leads of this project for now. ${youCan(project)}</p>`}
     <${Workers} project=${project} sessions=${sessions} /></section>`;
 }

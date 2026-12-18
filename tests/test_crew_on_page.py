@@ -2,7 +2,9 @@
 
 import json
 import re
+import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 from conftest import Hub, People
@@ -106,3 +108,69 @@ def test_the_page_knows_whose_leads_are_yours(people: People, project: str) -> N
     bob = people.invite('bob', thing='member')
     assert people.web('ada').get('/api/overview').json()['me']['id'] == ''
     assert bob.get('/api/overview').json()['me']['id'] == people.ids['bob']
+
+
+@pytest.fixture(scope='module')
+def files(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A copy of the page's files that Node takes for modules, as a browser does."""
+    here = tmp_path_factory.mktemp('web')
+    for part in ('js', 'vendor'):
+        shutil.copytree(WEB / part, here / part)
+    # What cleans Markdown needs a whole browser, and nothing here shows any.
+    (here / 'vendor' / 'purify.js').write_text('export default { addHook() {} };')
+    (here / 'package.json').write_text('{"type": "module"}')
+    return here / 'js'
+
+
+def in_files(files: Path, ask: str) -> str:
+    """What `ask` says when it runs beside the page's own files, with as much of a browser as they need."""
+    start = """const went = [];
+    Object.assign(globalThis, { addEventListener() {}, dispatchEvent() {}, PopStateEvent: class {} });
+    Object.assign(globalThis, { innerWidth: 1400, history: { pushState: (a, b, to) => went.push(to) } });
+    globalThis.location = { pathname: '/p/thing/board', search: '?lead=design' };
+    const { go } = await import('./lib.js');
+    const { Crew } = await import('./crew.js');
+    const { Chat } = await import('./chat.js');
+    const team = [{ id: 'design', name: 'Design', kind: 'agent', lead: true }];
+    const open = { sessions: [], asks: [], me: '', here: '/', leads: team, id: 'design' };
+    const given = (role) => ({ project: { id: 'thing', role, team }, ...open });
+    """
+    node = ['node', '--input-type=module']
+    run = subprocess.run(node, input=start + ask, capture_output=True, text=True, check=True, cwd=files)
+    return run.stdout.strip()
+
+
+@pytest.mark.parametrize(('role', 'sees'), [('owner', 'true'), ('member', 'false'), ('guest', 'false')])
+def test_only_who_rules_sees_the_leads_and_a_box_to_write_in(files: Path, role: str, sees: str) -> None:
+    assert in_files(files, f"console.log(JSON.stringify(Crew(given('{role}'))).includes('Talk to'))") == sees
+    assert in_files(files, f"console.log(Chat(given('{role}')).type.name === 'Talk')") == sees
+
+
+def test_the_conversation_stays_open_from_page_to_page(files: Path) -> None:
+    assert in_files(files, "go('/p/thing/docs'); console.log(went[0])") == '/p/thing/docs?lead=design'
+    assert in_files(files, "innerWidth = 390; go('/p/thing/docs'); console.log(went[0])") == '/p/thing/docs'
+
+
+def typing(steps: str) -> object:
+    program = f'{(WEB / "js" / "typed.js").read_text()}\n{steps}'
+    node = ['node', '--input-type=module']
+    return json.loads(subprocess.run(node, input=program, capture_output=True, text=True, check=True).stdout)
+
+
+def test_half_typed_words_stay_with_their_own_conversation() -> None:
+    steps = "type('product', 'half a th'); type('design', 'blue'); await send('design', async () => true);"
+    assert typing(f"{steps} console.log(JSON.stringify([typed('product'), typed('design')]))") == [
+        'half a th',
+        '',
+    ]
+
+
+def test_words_that_did_not_arrive_come_back_where_they_were_typed() -> None:
+    steps = """type('product', 'first'); let done; const sent = [];
+    const going = send('product', (words) => {
+      sent.push(words);
+      return new Promise((then) => { done = then; });
+    });
+    type('design', 'blue'); type('product', 'second'); done(null); await going;
+    console.log(JSON.stringify([sent, typed('product'), typed('design')]))"""
+    assert typing(steps) == [['first'], 'first\nsecond', 'blue']
