@@ -1,11 +1,15 @@
 """Who is asking, and what they may touch.
 
 People first. There is one owner. Everybody else is somebody the owner invited by address: a member or a
-guest of the projects the owner added them to, and nothing anywhere else. They have no key of their own.
+guest of the projects the owner added them to, and nothing anywhere else.
 
 Three kinds of key. The owner may do everything. A machine's key only takes work and reports. An
 agent's key is for a Claude session: it changes tickets and documents, but never answers for the owner.
 A session Kairos started has a key of its own, for its own project, that dies with the session.
+
+A key belongs to a person: the owner, or somebody invited. It may do no more than that person may at that
+moment. Behind a session stand whoever started it and the owner of its machine, and it may do only what each
+of them may. That is looked up at every request, so what the owner takes away is gone at the next one.
 """
 
 import hashlib
@@ -13,7 +17,7 @@ import secrets
 from dataclasses import dataclass, field
 
 from kairos.errors import Refused
-from kairos.store import Store, new_id, now
+from kairos.store import Row, Store, new_id, now
 
 KINDS = ('owner', 'machine', 'agent', 'upload')
 MEMBER, GUEST = 'member', 'guest'  # there is no role that makes a second owner
@@ -28,7 +32,9 @@ class Who:
     session: str | None = None
     id: str = ''
     key: str = ''  # the id of the key it came with
-    roles: dict[str, str] = field(default_factory=dict)  # of somebody invited: member or guest, by project
+    # What those behind this may, when the owner is not alone there: member or guest, by project.
+    roles: dict[str, str] = field(default_factory=dict)
+    people: tuple[str, ...] = ()  # the ids of whoever the owner invited and is behind this
 
     @property
     def owner(self) -> bool:
@@ -41,28 +47,35 @@ class Who:
 
     @property
     def invited(self) -> bool:
+        """Somebody the owner invited, in a browser: not a key of theirs, and not a session."""
         return self.kind == 'person'
 
     @property
+    def bound(self) -> bool:
+        """Somebody the owner invited is behind this, so `roles` says what it may, and where."""
+        return self.invited or bool(self.people)
+
+    @property
     def by_hand(self) -> bool:
-        """A Claude session the owner opened. Every key for Claude Code is the owner's, as long as people have
-        none of their own: this cannot tell who uses it."""
-        return self.kind == 'agent' and self.session is None
+        """A Claude session the owner opened, with a key of the owner's. Who uses that key cannot be seen."""
+        return self.kind == 'agent' and self.session is None and not self.bound
 
     def only_owner(self, what: str) -> None:
         if not self.owner:
             raise Refused(f'Only the owner can {what}.', 403)
 
     def sees(self, project: str | None) -> bool:
-        if self.invited:
-            return project in self.roles
+        if self.bound and project not in self.roles:
+            return False
         return self.kind != 'machine' and self.project in (None, project)
 
     def may_use(self, project: str | None) -> None:
         """To read, and to comment. Agents reach the project their key is for; machines work through the
         runner's own calls; people are in the projects the owner added them to."""
-        if self.invited and not self.sees(project):
-            raise Refused('You are not in this project. The owner can add you.', 403)
+        if self.bound and project not in self.roles:
+            if self.invited:
+                raise Refused('You are not in this project. The owner can add you.', 403)
+            raise Refused('Somebody behind this key is not in this project. The owner can add them.', 403)
         if self.kind == 'machine':
             raise Refused("A machine's key only takes work and reports it.", 403)
         if self.project is not None and self.project != project:
@@ -91,10 +104,18 @@ def make_key(
     session: str | None = None,
     expires: float | None = None,
     made_with: str | None = None,
+    person: str = '',
 ) -> str:
-    """The key itself is shown once and never kept. `made_with`: the id of the key this one ends with."""
+    """The key itself is shown once and never kept. `made_with`: the id of the key this one ends with.
+    `person`: whose it is; empty: the owner's."""
     if kind not in KINDS:
         raise Refused(f'A key is for one of: {", ".join(KINDS)}.')
+    if person and kind not in ('machine', 'agent'):
+        raise Refused("There is one owner, and that key is the owner's.", 403)
+    if kind == 'machine' and store.one(
+        "SELECT 1 FROM keys WHERE kind = 'machine' AND name = ? AND person != ?", name, person
+    ):  # whoever has the name has the sessions that are there
+        raise Refused(f'The machine {name} is of somebody else. Choose another name.', 409)
     key = f'kairos_{kind}_{secrets.token_urlsafe(32)}'
     store.add(
         'keys',
@@ -107,6 +128,7 @@ def make_key(
         created=now(),
         expires=expires,
         made_with=made_with,
+        person=person,
     )
     return key
 
@@ -115,11 +137,57 @@ def who_has(store: Store, key: str) -> Who | None:
     row = store.one('SELECT * FROM keys WHERE hash = ? AND revoked = 0', _hash(key))
     if row is None or (row['expires'] and row['expires'] < now()):
         return None
-    if row['made_with'] and not still_good(store, row['made_with']):
+    source = store.one('SELECT * FROM keys WHERE id = ?', row['made_with']) if row['made_with'] else row
+    if source is None or source['revoked']:
+        return None
+    people = _behind(store, source)
+    roles = _roles_of_all(store, people)
+    if roles is None:
         return None
     if now() - (row['used'] or 0) > 60:
         store.run('UPDATE keys SET used = ? WHERE id = ?', now(), row['id'])
-    return Who(row['kind'], row['name'], row['project'], row['session'], key=row['id'])
+    name = row['name']
+    if people and row['kind'] == 'agent' and row['session'] is None:  # what it does carries their name
+        name = f'{_name(store, people[0])} ({name})'
+    return Who(row['kind'], name, row['project'], row['session'], key=row['id'], roles=roles, people=people)
+
+
+def machine_of(store: Store, machine: str) -> str:
+    """Whose machine it is: the id of somebody invited, or empty for the owner's."""
+    row = store.one("SELECT person FROM keys WHERE kind = 'machine' AND name = ? LIMIT 1", machine)
+    return row['person'] if row else ''
+
+
+def _behind(store: Store, key: Row) -> tuple[str, ...]:
+    """Everybody behind this key beside the owner: whose it is, and for a session Kairos started whoever
+    started it and the owner of its machine."""
+    ids = [key['person']]
+    if key['session'] and (
+        one := store.one('SELECT people, machine FROM sessions WHERE id = ?', key['session'])
+    ):
+        ids += [*one['people'], machine_of(store, one['machine'])]
+    return tuple(dict.fromkeys(id for id in ids if id))
+
+
+def _roles_of_all(store: Store, people: tuple[str, ...]) -> dict[str, str] | None:
+    """The projects all of them are in, each with the least that one of them is there. None when one of them
+    was let go: then nothing is left."""
+    each = []
+    for id in people:
+        if store.one('SELECT 1 FROM people WHERE id = ? AND ended IS NULL', id) is None:
+            return None
+        each.append(_roles(store, id))
+    shared = set(each[0]).intersection(*each[1:]) if each else set()
+    return {one: GUEST if any(roles[one] == GUEST for roles in each) else MEMBER for one in shared}
+
+
+def _roles(store: Store, person: str) -> dict[str, str]:
+    rows = store.all('SELECT project, role FROM members WHERE person = ?', person)
+    return {one['project']: one['role'] for one in rows}
+
+
+def _name(store: Store, person: str) -> str:
+    return (store.one('SELECT name FROM people WHERE id = ?', person) or {'name': ''})['name']
 
 
 def one_spelling(address: str) -> str:
@@ -133,8 +201,7 @@ def signed_in(store: Store, address: str) -> Who | None:
         return None
     if now() - (row['seen'] or 0) > 60:
         store.run('UPDATE people SET seen = ? WHERE id = ?', now(), row['id'])
-    places = store.all('SELECT project, role FROM members WHERE person = ?', row['id'])
-    return Who('person', row['name'], id=row['id'], roles={one['project']: one['role'] for one in places})
+    return Who('person', row['name'], id=row['id'], roles=_roles(store, row['id']), people=(row['id'],))
 
 
 def key_id(store: Store, key: str) -> str:

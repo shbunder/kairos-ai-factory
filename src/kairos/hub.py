@@ -200,6 +200,8 @@ def _runner(door: Door) -> Any:
         who = door.who(request)
         if who.kind != 'machine':
             raise Refused("This needs a machine's key.", 403)
+        if who.bound:  # a runner hears of every project, and which work goes there is not said yet
+            raise Refused('Only machines of the owner work for the factory yet.', 403)
         return who.name
 
     return Depends(check)
@@ -494,7 +496,7 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def project(repo: str, request: Request) -> Row:
         who = door.program(request)
         found = projects.by_repo(store, repo)
-        if found is None:
+        if found is None or (who.bound and not who.sees(found['id'])):
             raise missing('A project with that repository')
         who.may_use(found['id'])
         return {k: found[k] for k in ('id', 'name', 'about')}
@@ -628,6 +630,7 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
             row = asks.get(store, id)
             if who.session is None or row['session'] != who.session:
                 raise Refused('That is not your question.', 403)
+            who.may_change(row['project'])  # nor is it allowed anything once somebody behind it left
             held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
             if (row['answered'] is not None and not held) or store.over or time.monotonic() > until:
                 return {'answer': None if held else row['answer']}

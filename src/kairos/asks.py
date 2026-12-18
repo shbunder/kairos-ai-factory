@@ -28,6 +28,8 @@ def add(
     projects.get(store, project)
     if ticket:
         tickets.get(store, project, ticket)
+    if session and who.bound and store.one('SELECT 1 FROM sessions WHERE id = ? AND ours = 1', session):
+        raise Refused('That session asks its own questions.', 403)  # the answer would go there
     if not question.strip():
         raise Refused('Ask something.')
     id = new_id()
@@ -68,7 +70,9 @@ def owners_alone(store: Store, ask: Row) -> bool:
 
 
 def may_answer(store: Store, who: Who, ask: Row) -> bool:
-    return who.owner or (who.roles.get(ask['project']) == MEMBER and not owners_alone(store, ask))
+    return who.owner or (
+        who.invited and who.roles.get(ask['project']) == MEMBER and not owners_alone(store, ask)
+    )
 
 
 def answer(store: Store, who: Who, id: str, text: str) -> Row:

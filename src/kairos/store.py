@@ -130,11 +130,15 @@ GROWN = (
     ('activity', 'invited', "TEXT NOT NULL DEFAULT ''"),
     # The key an upload address was made with. It ends with that one.
     ('keys', 'made_with', 'TEXT'),
+    # Whose key it is: somebody the owner invited. Empty, as on every key from before this: the owner's.
+    ('keys', 'person', "TEXT NOT NULL DEFAULT ''"),
+    # Whoever was behind its start, beside the owner. Its machine's owner is behind it too: see who.py.
+    ('sessions', 'people', "TEXT NOT NULL DEFAULT '[]'"),
 )
 
 JSON_FIELDS = {
     'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier', 'entries',
-    'names',
+    'names', 'people',
 }  # fmt: skip
 
 

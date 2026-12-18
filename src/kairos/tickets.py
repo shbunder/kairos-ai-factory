@@ -7,7 +7,7 @@ from kairos import crew, projects
 from kairos.errors import Refused, missing
 from kairos.given import Shape
 from kairos.store import Row, Store, now
-from kairos.who import KAIROS, Who
+from kairos.who import KAIROS, Who, machine_of
 
 TYPES = ('story', 'bug', 'finding', 'task', 'gate')
 EDITABLE: Shape = {
@@ -450,13 +450,20 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
             raise Refused(f'{key} is taken by the session {ticket["session"][:8]}.', 409)
         check_for_a_person(store, asked or who, project, ticket, session)
         settings = projects.get(store, project)['settings']
-        theirs = store.one('SELECT project, ours FROM sessions WHERE id = ?', session)
+        theirs = store.one('SELECT project, ours, machine FROM sessions WHERE id = ?', session)
         # One opened by hand may work on another project than its folder's, with a key that reaches both.
-        fixed = theirs and (theirs['ours'] or who.project is not None)
-        if fixed and theirs['project'] not in (None, project):
+        elsewhere = theirs and theirs['project'] not in (None, project)
+        if elsewhere and (theirs['ours'] or not who.sees(theirs['project'])):
             raise Refused('That session works on another project.', 403)
+        if (
+            theirs
+            and who.session is None
+            and who.bound
+            and machine_of(store, theirs['machine']) not in who.people
+        ):
+            raise Refused('That session is of somebody else.', 403)
         left = [] if theirs and theirs['ours'] else _held(store, session, project, key)
-        if who.project is not None and any(one['project'] != project for one in left):
+        if any(not who.sees(one['project']) for one in left):
             raise Refused('That session works on another project.', 403)
         column = {s['id']: s['column'] for s in settings['states']}
         if column[ticket['state']] == 'closed':

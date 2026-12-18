@@ -157,7 +157,7 @@ There is one owner. The owner invites others by the address they sign in with, g
 | Start a session, or wake one up | Yes | Not yet: Kairos cannot tell which machines are there for members too | No |
 | Limits, settings, which decisions are the owner's, projects, keys, machines, people; overturn a decision | Yes | No | No |
 
-A member's ticket is worked on like the owner's. Where the owner switched on that sessions start by themselves or that the orchestrator coordinates, Kairos may start work on it by itself, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. People have no keys yet, so the tools for Claude Code are not open to them.
+A member's ticket is worked on like the owner's. Where the owner switched on that sessions start by themselves or that the orchestrator coordinates, Kairos may start work on it by itself, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. People make no keys yet, so the tools for Claude Code are not open to them.
 
 A field of a ticket, a document or a message that is not of the type it must have is refused, whoever sends it.
 
@@ -167,6 +167,13 @@ A field of a ticket, a document or a message that is not of the type it must hav
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
 | Agent | Claude Code, opened by you | Tickets, documents, role texts, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator: every ticket of the project, and sessions |
+
+**A key belongs to a person, and does no more than that person may.** Every key there is today is yours: only you make them. The hub already keeps the rule for the day that others have keys too:
+
+- A key of a member opens only their projects, and one of a guest only reads and comments. Neither answers a question, starts a session, or does anything else that is yours alone. What comes with it carries the name of its person.
+- Behind a session Kairos started stand whoever started it and the owner of its machine. It may do only what each of them may.
+- This is looked up at every request. What you take from somebody is gone from their keys, and from a session that is at work, at the next thing it asks the hub. What its program does on its machine without the hub, it does until it stops. Somebody you let go and invite again starts without keys.
+- The name of a machine stays with the person who had it first. A machine of somebody else than you does not work for the factory yet.
 
 **What agents are told is yours.** The documents under `roles/` are changed only by you on the page, and by a session you opened by hand. A session Kairos started is refused, whatever its role, the orchestrator too: it asks you. So are members, guests and machines. This holds for every way in: the tool, the page, and an address for bringing files in, which may do no more than the session that asked for it. It works for an hour, and ends sooner with the key it was made with: when that session is over, or when you end the key.
 

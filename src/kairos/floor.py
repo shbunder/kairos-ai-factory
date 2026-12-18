@@ -16,7 +16,7 @@ from kairos import __version__, asks, crew, decisions, projects, spoken, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.version import older
-from kairos.who import GUEST, KAIROS, MEMBER, OWNER, Who, make_key, revoke
+from kairos.who import GUEST, KAIROS, MEMBER, OWNER, Who, make_key, revoke, who_has
 
 ON = 60.0  # a machine seen this many seconds ago is on
 # At work, or about to be: it has a place on its machine. One that is `waiting` for a person gave its place
@@ -67,7 +67,7 @@ def machines_for(store: Store, who: Who) -> list[Row]:
     """What somebody sees of them. The machines are the owner's: others see which are there and on, how full
     the plan is, and what is set up for their own projects."""
     every = machines(store)
-    if not who.invited:
+    if not who.bound:
         return every
     if not who.roles:
         return []
@@ -323,7 +323,7 @@ def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
 
 def log(store: Store, who: Who, id: str) -> list[Row]:
     project = session(store, id)['project']
-    if project or who.invited:
+    if project or who.bound:
         who.may_use(project)
     return store.all(
         'SELECT * FROM (SELECT * FROM session_log WHERE session = ? ORDER BY id DESC LIMIT 400) ORDER BY id',
@@ -339,7 +339,7 @@ def one_session(store: Store, who: Who, id: str) -> Row:
 def _check_may_start(who: Who) -> None:
     """A session works on somebody's machine, on their Claude plan. Kairos does not know yet which machines
     are there for the members too, so it refuses. The owner starts it, or the project does by itself."""
-    if who.invited:
+    if who.bound:
         raise Refused(
             'Kairos cannot tell yet which machines a member may use. Ask the owner to start this session.',
             403,
@@ -348,7 +348,7 @@ def _check_may_start(who: Who) -> None:
 
 def _check_not_lead(who: Who, one: Row) -> None:
     """The orchestrator starts sessions for the owner, so nobody else tells it what to do."""
-    if one['role'] == crew.LEAD and who.invited:
+    if one['role'] == crew.LEAD and who.bound:
         who.only_owner('talk to the orchestrator')
 
 
@@ -485,7 +485,7 @@ def start(
     with store.change():
         _check_ceilings(store, project, key)
         _check_agent(store, project, role)
-        _add_session(store, id, project, place, role, f'{role} {key}', branch)
+        _add_session(store, who, id, project, place, role, f'{role} {key}', branch)
         tickets.claim(store, OWNER, project, key, id, asked=who)
         store.set('tickets', {'project': project, 'key': key}, branch=branch)
         prompt = _ticket_prompt(store, tickets.get(store, project, key), settings, words)
@@ -560,12 +560,14 @@ def _tell_ceiling(store: Store, project: str, key: str | None, mark: str, full: 
         decisions.by_rule(store, project, rule, name, f'Nothing more starts {what}', full, key)
 
 
-def _add_session(store: Store, id: str, project: str, place: str, role: str, name: str, branch: str) -> None:
+def _add_session(
+    store: Store, who: Who, id: str, project: str, place: str, role: str, name: str, branch: str
+) -> None:
     # What it is to be. Its machine says how it was really started.
     hidden = '' if crew.agent(projects.get(store, project)['settings'], role)['shown'] else 'agent'
     store.add(
         'sessions', id=id, project=project, machine=place, role=role, name=name, state='queued', ours=1,
-        branch=branch, hidden=hidden, started=now(), updated=now(),
+        branch=branch, hidden=hidden, people=who.people, started=now(), updated=now(),
     )  # fmt: skip
 
 
@@ -615,10 +617,11 @@ def say(store: Store, who: Who, id: str, text: str) -> None:
         ticket = tickets.get(store, one['project'], one['ticket'])
         tickets.check_for_a_person(store, who, one['project'], ticket, id)
     told = ''
-    if who.invited:  # each line is marked, so none can look like somebody else's
+    theirs = who.bound and who.person  # also when it comes with a key of theirs
+    if theirs:  # each line is marked, so none can look like somebody else's
         lines = '\n'.join(f'> {line}' for line in text.splitlines())
         told = f'From {who.name}, a member of this project, not the owner:\n\n{lines}'
-    by = 'you' if who.owner or who.invited else 'orchestrator'
+    by = 'you' if who.owner or theirs else 'orchestrator'
     _say(store, who, one, text, by, [spoken.by(who, 'wrote', text)], told)
 
 
@@ -944,7 +947,12 @@ def new_key(store: Store, name: str, id: str) -> str:
         raise Refused('That session is over.', 409)
     with store.change():
         revoke(store, session=id)
-        return make_key(store, 'agent', one['name'], one['project'], id)
+        key = make_key(store, 'agent', one['name'], one['project'], id)
+        who = who_has(store, key)
+        if who is None:
+            raise Refused('Somebody behind this session was let go, so it does not start.', 403)
+        who.may_change(one['project'])
+        return key
 
 
 def finished(store: Store, name: str, job: str, error: str = '') -> None:
@@ -1004,7 +1012,7 @@ def _to_orchestrator(
             _check_ceilings(store, project, None)
             place = _pick_machine(store, settings, 'orchestrator', '', 'orchestrator')
             id = str(uuid.uuid4())
-            _add_session(store, id, project, place, 'orchestrator', 'orchestrator', '')
+            _add_session(store, who, id, project, place, 'orchestrator', 'orchestrator', '')
             prompt = spoken.build(entries, [part for one in reversed(before) for part in spoken.again(one)])
             _job(store, place, 'start', id, {'prompt': prompt, 'branch': '', 'folder': ''})
         else:
@@ -1197,8 +1205,9 @@ def _news_entry(store: Store, one: Row) -> list[spoken.Entry]:
 
 
 def _who(one: Row) -> Who:
-    """Who did this. Somebody who was invited is told as what they were then: a member or a guest."""
-    if one['invited']:
+    """Who did this. Somebody who was invited is told as what they were then: a member or a guest. A Claude
+    session is told as a session, also one of a member; but what came from a guest says so."""
+    if one['invited'] == GUEST or (one['invited'] and one['speaker'] != 'agent'):
         return Who(one['invited'], one['by'])
     return Who(one['speaker'], one['by']) if one['speaker'] else Who('older', '')
 

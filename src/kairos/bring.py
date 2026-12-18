@@ -4,6 +4,7 @@ A session asks for an address that works for an hour and only takes things in. T
 straight from the disk, so nothing has to pass through a model word by word.
 """
 
+from dataclasses import replace
 from typing import Any
 
 from kairos import docs, projects, tickets
@@ -32,7 +33,7 @@ def who_brings(store: Store, word: str) -> Who:
     found = who_has(store, word)
     if found is None or found.kind != 'upload':
         raise Refused('That address no longer works. Ask for a new one with the tool upload_address.', 401)
-    return Who('agent', found.name, found.project, found.session)
+    return replace(found, kind='agent')
 
 
 def take(store: Store, who: Who, told: Row) -> Row:

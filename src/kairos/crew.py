@@ -190,6 +190,7 @@ def let_go(store: Store, who: Who, id: str) -> None:
     who.only_owner('end an invitation')
     with store.change():
         _person(store, id)
+        store.run('UPDATE keys SET revoked = 1 WHERE person = ?', id)  # also when they are invited again
         for one in store.all('SELECT project FROM members WHERE person = ?', id):
             let_into(store, who, id, one['project'], '')
         store.set('people', {'id': id}, ended=now())
