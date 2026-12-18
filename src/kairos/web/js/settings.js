@@ -1,0 +1,61 @@
+// Settings: of the factory (look, machines, keys) and of one project (states, limits, who works).
+import { html, useState, useEffect, Icon, MACHINE, useData, act, ago, Copy, Dialog, Switch, toast } from './lib.js';
+import { Machine } from './home.js';
+
+const PLUGIN = 'claude plugin marketplace add shbunder/kairos-ai-factory\nclaude plugin install kairos@kairos';
+
+export function Settings({ overview, look, setLook }) {
+  const { data: keys, again } = useData('keys', '', ['machines']);
+  const [making, setMaking] = useState(null);
+  const [note, setNote] = useState(typeof Notification === 'undefined' ? 'none' : Notification.permission);
+  return html`<div class="head"><h1>Settings</h1></div><div class="scroll"><div class="page">
+    <section class="sec" style="margin-top:0"><h2>Look</h2><div class="form">
+      <div class="row"><span class="grow">Light instead of dark</span><${Switch} label="Light" on=${look.theme === 'light'} set=${(on) => setLook({ ...look, theme: on ? 'light' : 'dark' })} /></div>
+      <div class="row"><span class="grow">Pages on the right, conversation on the left</span><${Switch} label="Pages on the right" on=${look.right} set=${(right) => setLook({ ...look, right })} /></div>
+      ${note !== 'none' && html`<div class="row"><span class="grow">Tell me on this device when something waits for me<br /><small>${note === 'denied' ? 'This browser blocks it. Allow notifications for this site first.' : 'Works while Kairos is open, also in the background.'}</small></span><${Switch} label="Notifications" on=${look.notify && note === 'granted'} set=${async (on) => { if (on && note !== 'granted') setNote(await Notification.requestPermission()); setLook({ ...look, notify: on }); }} /></div>`}</div></section>
+    <section class="sec"><h2>Machines<span class="grow"></span><button class="btn" onClick=${() => setMaking('machine')}><${Icon} name="plus" size=${14} />Let a machine join</button></h2>
+      ${overview.machines.length ? html`<div class="machines">${overview.machines.map((m) => html`<${Machine} key=${m.id} m=${m} />`)}</div>` : html`<p class="dim">Work happens on your own machines, under your own Claude sign-in. Each one calls the factory; the factory never calls a machine.</p>`}</section>
+    <section class="sec"><h2>Claude Code<span class="grow"></span><button class="btn" onClick=${() => setMaking('agent')}><${Icon} name="plus" size=${14} />Connect Claude Code</button></h2><p class="dim" style="max-width:70ch">With the Kairos plugin, every Claude session you open yourself can read and change tickets and documents too, and can bring a new project in.</p></section>
+    <section class="sec"><h2>Keys</h2>${keys && html`<div class="wide"><table class="table"><thead><tr><th>For</th><th>Kind</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody>${keys.map((k) => html`<tr key=${k.id}><td>${k.name}</td><td class="dim">${{ owner: 'You', machine: 'Machine', agent: 'Claude Code' }[k.kind]}${k.project ? `, ${k.project} only` : ''}</td><td class="dim">${ago(k.created)}</td><td class="dim">${k.used ? ago(k.used) : 'Never'}</td><td style="text-align:right">${k.kind !== 'owner' && html`<button class="btn quiet stop" onClick=${async () => { if (confirm(`End the key for ${k.name}? Whatever uses it stops working at once.`)) { await act('DELETE', `keys/${k.id}`); again(); } }}>End</button>`}</td></tr>`)}</tbody></table></div>`}
+      <p style="margin-top:18px"><button class="btn" onClick=${async () => { await act('POST', 'sign-out'); location.assign('/'); }}><${Icon} name="log-out" size=${14} />Sign out on this device</button></p></section>
+  </div></div>${making && html`<${NewKey} kind=${making} close=${() => { setMaking(null); again(); }} />`}`;
+}
+
+function NewKey({ kind, close }) {
+  const [name, set] = useState('');
+  const [made, setMade] = useState(null);
+  const machine = kind === 'machine';
+  const address = made?.address || location.origin;
+  return html`<${Dialog} title=${machine ? 'Let a machine join' : 'Connect Claude Code'} close=${close} onSubmit=${async () => { if (!made) setMade(await act('POST', 'keys', { kind, name: machine ? name.toLowerCase().replace(/[^a-z0-9]+/g, '-') : name })); }}>
+    ${!made ? html`<label class="lab"><span>${machine ? 'A short name for its key. Kairos shows the name the machine gives itself.' : 'Where this Claude Code runs'}</span><input class="field" placeholder=${machine ? 'home-server' : 'my laptop'} value=${name} onInput=${(e) => set(e.target.value)} /></label><div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!name.trim()}>Make a key</button></div>`
+    : html`<p class="dim">The key is shown only now. ${machine ? 'On that machine, where Claude Code is signed in and git can reach your repositories:' : 'In a terminal where Claude Code runs:'}</p><ol class="steps">
+        ${machine ? html`<li>Install Kairos.<${Copy} text="uv tool install git+https://github.com/shbunder/kairos-ai-factory" /></li><li>Join, and say which repositories may be worked on there.<${Copy} text=${`kairos join ${address} --key ${made.key} --repo 'github.com/YOUR-NAME/*'`} /></li><li>Start working.<${Copy} text="kairos runner" /></li>`
+        : html`<li>Keep the address and the key where Claude Code finds them.<${Copy} text=${`mkdir -p ~/.config/kairos && (umask 077; printf '%s' '${JSON.stringify({ address, key: made.key })}' > ~/.config/kairos/claude.json)`} /></li><li>Add the plugin.<${Copy} text=${PLUGIN} /></li><li>In a project's folder, start Claude and ask: “Onboard this project to Kairos”.</li>`}</ol>
+      <div class="row"><span class="grow"></span><button type="button" class="btn main-act" onClick=${close}>Done</button></div>`}<//>`;
+}
+
+export function ProjectSettings({ project, overview, refresh }) {
+  const [s, set] = useState(project.settings);
+  const [about, setAbout] = useState(project.about);
+  const [repo, setRepo] = useState(project.repo);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { set(project.settings); setAbout(project.about); setRepo(project.repo); }, [project.id]);
+  const put = (name) => (e) => set({ ...s, [name]: e.target.value });
+  const limit = (state, n) => { const at_most = { ...s.at_most }; if (n) at_most[state] = Number(n); else delete at_most[state]; set({ ...s, at_most }); };
+  const worker = (state, role) => { const workers = { ...s.workers }; if (role) workers[state] = role; else delete workers[state]; set({ ...s, workers }); };
+  const save = async () => { setBusy(true); if (await act('PATCH', `projects/${project.id}`, { about, repo, settings: s })) toast.say('Saved'); refresh(); setBusy(false); };
+  const areas = Object.entries(s.areas);
+  return html`<div class="head"><h1>${project.name} settings</h1><span class="grow"></span><button class="btn main-act" disabled=${busy} onClick=${save}>Save</button></div><div class="scroll"><div class="page"><div class="form">
+    <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => setAbout(e.target.value)} /></label>
+    <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => setRepo(e.target.value)} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
+    <div class="row" style="padding:10px 0"><span class="grow"><b>Start sessions by itself</b><br /><span class="dim">Kairos gives every ready ticket to the role below, within the limits, as long as the Claude plan has room.</span></span><${Switch} label="Start sessions by itself" on=${s.auto} set=${(auto) => set({ ...s, auto })} /></div>
+    <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><input class="field" style="width:130px" aria-label=${`Who works on ${x.title}`} placeholder="Nobody" value=${s.workers[x.id] || ''} onInput=${(e) => worker(x.id, e.target.value.trim())} /></td></tr>`)}</tbody></table></div></section>
+    <div class="pair"><label class="lab"><span>Machine, also for the orchestrator</span><select class="field" value=${s.machine} onChange=${put('machine')}><option value="">Any that is on</option>${overview.machines.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</select></label>
+      <label class="lab"><span>What a session may do without asking</span><select class="field" value=${s.permission_mode} onChange=${put('permission_mode')}><option value="auto">Claude judges each step, and asks when unsure</option><option value="acceptEdits">Change files; ask for the rest</option><option value="manual">Ask for everything</option><option value="dontAsk">Only what is allowed; never ask</option><option value="plan">Plan only</option></select></label></div>
+    ${areas.length > 0 && html`<div><span class="dim">Some areas go to their own machine</span>${areas.map(([area, id]) => html`<div class="row" style="padding:4px 0"><span class="grow">${area}</span><${Icon} name=${MACHINE[overview.machines.find((m) => m.id === id)?.kind] || 'server'} size=${14} />${overview.machines.find((m) => m.id === id)?.name || id}</div>`)}</div>`}
+    <label class="lab"><span>Getting a fresh copy ready to work in</span><input class="field mono" placeholder="make setup" value=${s.setup} onInput=${put('setup')} /></label>
+    <label class="lab"><span>The project's check, run before a ticket is called built</span><input class="field mono" placeholder="make check" value=${s.check} onInput=${put('check')} /></label>
+    <label class="lab"><span>How finished work reaches the main branch</span><textarea class="field" rows="3" value=${s.land} onInput=${put('land')}></textarea></label>
+    <p class="faint">What the builder, reviewer, tester and orchestrator are told can be changed too: write the document roles/builder, and so on.</p>
+  </div></div></div>`;
+}
