@@ -8,6 +8,8 @@ from kairos.errors import Refused, missing
 from kairos.store import Row, Store, now
 from kairos.who import Who
 
+# What may be said about a project that is there.
+CHANGE = ('name', 'about', 'repo', 'repos', 'archived', 'settings')
 COLUMNS = ('backlog', 'active', 'closed')
 
 DEFAULTS: Row = {

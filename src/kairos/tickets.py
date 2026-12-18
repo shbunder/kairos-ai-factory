@@ -6,18 +6,33 @@ from typing import Any
 from kairos import crew, projects
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, now
-from kairos.who import Who
+from kairos.who import KAIROS, Who
 
 TYPES = ('story', 'bug', 'finding', 'task', 'gate')
 EDITABLE = (
     'title', 'body', 'done_when', 'type', 'milestone', 'area', 'priority', 'blocked_by', 'branch', 'covers',
     'repo', 'assignee',
 )  # fmt: skip
+# What a request may say about a ticket. `add` and `edit` have switches beside these, for Kairos itself.
+NEW = ('key', 'state', *EDITABLE)
+CHANGE = ('version', *EDITABLE)
 _KEY = re.compile(r'[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)+')
 
 
-def note(store: Store, project: str, ticket: str | None, kind: str, text: str, by: str) -> None:
-    store.add('activity', project=project, ticket=ticket, kind=kind, text=text, by=by, at=now())
+def note(
+    store: Store,
+    project: str,
+    ticket: str | None,
+    kind: str,
+    text: str,
+    who: Who,
+    cause: str = '',
+) -> None:
+    """`cause`: member or guest, when Kairos or a session does this because of somebody invited."""
+    store.add(
+        'activity', project=project, ticket=ticket, kind=kind, text=text, by=who.name,
+        invited=cause or who.roles.get(project, ''), at=now(),
+    )  # fmt: skip
     store.tell(project, 'activity')
 
 
@@ -232,7 +247,7 @@ def add(
         )
         store.index(project, 'ticket', key, f'{key} {title}', _text(chosen))
         if not quiet:
-            note(store, project, key, 'new', f'New {chosen.get("type", "story")}: {title}', who.name)
+            note(store, project, key, 'new', f'New {chosen.get("type", "story")}: {title}', who)
     store.tell(project, 'tickets')
     return get(store, project, key)
 
@@ -289,9 +304,9 @@ def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row) -> N
             if chosen['assignee']
             else 'Given to nobody'
         )
-        note(store, project, key, 'assign', to, who.name)
+        note(store, project, key, 'assign', to, who)
     if others := [name.replace('_', ' ') for name in chosen if name != 'assignee']:
-        note(store, project, key, 'edit', f'Changed {", ".join(others)}', who.name)
+        note(store, project, key, 'edit', f'Changed {", ".join(others)}', who)
 
 
 def _works_on_one(store: Store, who: Who) -> Row | None:
@@ -361,9 +376,9 @@ def move(store: Store, who: Who, project: str, key: str, state: str, why: str = 
             version=ticket['version'] + 1,
             updated=now(),
         )
-        note(store, project, key, 'move', f'{target["title"]}{": " + why if why else ""}', who.name)
+        note(store, project, key, 'move', f'{target["title"]}{": " + why if why else ""}', who)
         if ticket['type'] == 'gate' and state == _passed(settings):
-            _pass(store, project, ticket, target)
+            _pass(store, project, ticket, target, who)
     store.tell(project, 'tickets')
     return get(store, project, key)
 
@@ -392,7 +407,7 @@ def _passed(settings: Row) -> str:
     return next(s['id'] for s in settings['states'] if s['column'] == 'closed')
 
 
-def _pass(store: Store, project: str, gate: Row, target: Row) -> None:
+def _pass(store: Store, project: str, gate: Row, target: Row, who: Who) -> None:
     """A gate that passes takes everything under it along."""
     closed = closed_keys(store, project)
     for key in gate['covers']:
@@ -400,7 +415,8 @@ def _pass(store: Store, project: str, gate: Row, target: Row) -> None:
             where = {'project': project, 'key': key}
             store.run('UPDATE tickets SET version = version + 1 WHERE project = ? AND key = ?', project, key)
             store.set('tickets', where, state=target['id'], session=None, updated=now())
-            note(store, project, key, 'move', f'{target["title"]}: its gate {gate["key"]} passed', 'Kairos')
+            text = f'{target["title"]}: its gate {gate["key"]} passed'
+            note(store, project, key, 'move', text, KAIROS, who.roles.get(project, ''))
 
 
 def claim(store: Store, who: Who, project: str, key: str, session: str, asked: Who | None = None) -> Row:
@@ -487,5 +503,5 @@ def comment(store: Store, who: Who, project: str, key: str, text: str) -> None:
     get(store, project, key)
     if not text.strip():
         raise Refused('A comment needs words.')
-    note(store, project, key, 'comment', text.strip(), who.name)
+    note(store, project, key, 'comment', text.strip(), who)
     store.tell(project, 'tickets')

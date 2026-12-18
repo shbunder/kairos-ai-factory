@@ -41,7 +41,7 @@ def take(store: Store, who: Who, told: Row) -> Row:
                 tickets.edit(store, who, project, one['key'], blocked_by=one['blocked_by'], quiet=True)
         if new_docs or new_tickets:
             text = f'Brought in {len(new_docs)} documents and {len(new_tickets)} tickets'
-            tickets.note(store, project, None, 'project', text, who.name)
+            tickets.note(store, project, None, 'project', text, who)
     return {'documents': len(new_docs), 'tickets': len(new_tickets)}
 
 

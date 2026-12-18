@@ -34,7 +34,7 @@ def add(
             question=question, advice=advice, options=options or [], by=who.name, at=now(),
         )  # fmt: skip
         if kind == 'question':
-            note(store, project, ticket, 'ask', f'Asks you: {question}', who.name)
+            note(store, project, ticket, 'ask', f'Asks you: {question}', who)
     store.tell(project, 'asks')
     return get(store, id)
 
@@ -76,12 +76,13 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         if ask['kind'] == 'permission' and text == 'Allow' and 'Allow' not in ask['options']:
             raise Refused('This cannot be allowed: there was too much to show you.', 409)
         if not store.run(
-            'UPDATE asks SET answer = ?, answered = ?, answered_by = ? WHERE id = ? AND answered IS NULL',
-            text, now(), who.name, id,
+            'UPDATE asks SET answer = ?, answered = ?, answered_by = ?, invited = ?'
+            ' WHERE id = ? AND answered IS NULL',
+            text, now(), who.name, who.roles.get(ask['project'], ''), id,
         ):  # fmt: skip
             raise Refused('That question is already answered.', 409)
         if ask['kind'] == 'question':
-            note(store, ask['project'], ask['ticket'], 'decision', _told(who, ask, text), who.name)
+            note(store, ask['project'], ask['ticket'], 'decision', _told(who, ask, text), who)
         else:
             # It goes on when its machine has a place: see `let_on` in floor.py.
             store.run(
@@ -92,6 +93,12 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
             store.tell(ask['project'], 'sessions')
     store.tell(ask['project'], 'asks')
     return get(store, id)
+
+
+def by_owner(ask: Row) -> bool:
+    """Whether the owner gave this answer. A permission nobody could answer any more was closed by Kairos."""
+    closed = ask['kind'] == 'permission' and not ask['answered_by']
+    return ask['answered'] is not None and not ask['invited'] and not closed
 
 
 def _told(who: Who, ask: Row, text: str) -> str:

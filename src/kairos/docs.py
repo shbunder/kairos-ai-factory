@@ -81,7 +81,7 @@ def save(
         store.add('doc_versions', **row, at=now())
         store.index(project, 'doc', path, title, body)
         if not quiet:
-            note(store, project, None, 'doc', f'{"Changed" if before else "New"} document: {title}', who.name)
+            note(store, project, None, 'doc', f'{"Changed" if before else "New"} document: {title}', who)
     store.tell(project, 'docs')
     return get(store, who, project, path)
 
@@ -93,7 +93,7 @@ def remove(store: Store, who: Who, project: str, path: str) -> None:
     with store.change():
         store.run('DELETE FROM docs WHERE project = ? AND path = ?', project, path)
         store.run("DELETE FROM search WHERE project = ? AND kind = 'doc' AND ref = ?", project, path)
-        note(store, project, None, 'doc', f'Removed document: {path}', who.name)
+        note(store, project, None, 'doc', f'Removed document: {path}', who)
     store.tell(project, 'docs')
 
 

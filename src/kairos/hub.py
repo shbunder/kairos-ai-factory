@@ -43,6 +43,12 @@ SEALED = (
 type Json = Annotated[dict[str, Any], Body()]
 
 
+def _only(told: Row, names: tuple[str, ...]) -> Row:
+    """What comes in from outside reaches a function only by the names given here: functions also have
+    switches that are for Kairos itself."""
+    return {name: told[name] for name in names if name in told}
+
+
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
     door = Door(store, settings)
@@ -269,12 +275,11 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/projects')
     def create(told: Json, who: Who = owner) -> Row:
-        names = ('id', 'name', 'about', 'repo', 'settings')
-        return projects.create(store, who, **{k: v for k, v in told.items() if k in names})
+        return projects.create(store, who, **_only(told, ('id', 'name', 'about', 'repo', 'settings')))
 
     @hub.patch('/api/projects/{project}')
     def update(project: str, told: Json, who: Who = owner) -> Row:
-        return projects.update(store, who, project, **{k: v for k, v in told.items() if k != 'id'})
+        return projects.update(store, who, project, **_only(told, projects.CHANGE))
 
     @hub.get('/api/projects/{project}/activity')
     def activity(project: str, who: Who = person, before: int = 0) -> list[Row]:
@@ -328,7 +333,7 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post(base)
     def add(project: str, told: Json, who: Who = person) -> Row:
-        return tickets.add(store, who, project, **{'title': '', **told})
+        return tickets.add(store, who, project, **{'title': '', **_only(told, tickets.NEW)})
 
     @hub.get(base + '/{key}')
     def one(project: str, key: str, who: Who = person) -> Row:
@@ -336,7 +341,7 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.patch(base + '/{key}')
     def edit(project: str, key: str, told: Json, who: Who = person) -> Row:
-        return tickets.edit(store, who, project, key, **told)
+        return tickets.edit(store, who, project, key, **_only(told, tickets.CHANGE))
 
     @hub.post(base + '/{key}/move')
     def move(project: str, key: str, told: Json, who: Who = person) -> Row:

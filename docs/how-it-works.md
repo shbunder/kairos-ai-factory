@@ -91,7 +91,7 @@ Which states a project has, and which role works where, is the project's own set
 
 With *The orchestrator coordinates* on, the hub tells the orchestrator what happened on the board since it was last told: a ticket moved, a session stopped and what it said last, a finding came in, the owner answered. The orchestrator then does the next step with its tools: it starts what is free, makes gates, starts a gate whose tickets are all there.
 
-It is told at most once every 45 seconds and 20 times an hour, never while it is still at work, and not when the Claude plan is nearly used up. What it does itself is not news to it. Every limit stays with the hub: the orchestrator can only ask.
+It is told at most once every 45 seconds and 20 times an hour, never while it is still at work, and not when the Claude plan is nearly used up. What it does itself is not news to it, and what a member or a guest did is told only together with other news. Every limit stays with the hub: the orchestrator can only ask.
 
 ## Sessions you also see in the Claude app
 
@@ -122,7 +122,7 @@ There is one owner. The owner invites others by the address they sign in with, g
 | Start a session, or wake one up | Yes | Not yet: Kairos cannot tell which machines are there for members too | No |
 | Limits, settings, which decisions are the owner's, projects, keys, machines, people; overturn a decision | Yes | No | No |
 
-A project that starts sessions by itself does so for a member's ticket too: the owner switched that on. Words of a member reach a session with their name and that they are not the owner's. People have no keys yet, so the tools for Claude Code are not open to them.
+Nothing a member or a guest does starts a session by a way around. In a project that starts sessions by itself, a ticket they changed last, or that came free because they moved another one, waits until the owner or the orchestrator starts or changes it. What they did wakes no orchestrator either: it hears that with the next other news, with their name and whether they are a member or a guest. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. People have no keys yet, so the tools for Claude Code are not open to them.
 
 
 | Key | For | May |

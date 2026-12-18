@@ -4,6 +4,7 @@ A machine's runner calls in, takes its jobs and reports. Kairos never calls a ma
 the rules (limits, one session per ticket, who may start what); a model never does.
 """
 
+import json
 import re
 import uuid
 from pathlib import Path
@@ -451,7 +452,7 @@ def start(
         prompt = _ticket_prompt(store, tickets.get(store, project, key), settings, words)
         _job(store, place, 'start', id, {'prompt': prompt, 'branch': branch, 'folder': key})
         called = one_machine(store, place)['name']
-        tickets.note(store, project, key, 'start', f'A {role} starts on {called}', who.name)
+        tickets.note(store, project, key, 'start', f'A {role} starts on {called}', who)
     store.tell(project, 'sessions')
     return session(store, id)
 
@@ -567,7 +568,10 @@ def say(store: Store, who: Who, id: str, text: str) -> None:
     if one['ticket'] and one['state'] == 'waiting':  # its ticket may have been taken from it meanwhile
         ticket = tickets.get(store, one['project'], one['ticket'])
         tickets.check_for_a_person(store, who, one['project'], ticket, id)
-    told = f'From {who.name}, a member of this project, not the owner:\n\n{text}' if who.invited else ''
+    told = ''
+    if who.invited:  # each line is marked, so none can look like somebody else's
+        lines = '\n'.join(f'> {line}' for line in text.splitlines())
+        told = f'From {who.name}, a member of this project, not the owner:\n\n{lines}'
     _say(store, who, one, text, 'you' if who.owner or who.invited else 'orchestrator', told)
 
 
@@ -580,8 +584,10 @@ def hear_answer(store: Store, who: Who, ask: Row) -> None:
         one = store.one('SELECT * FROM sessions WHERE id = ? AND ours = 1', ask['session'])
         if one is None or (who.invited and one['state'] in OVER):
             return
-        name = f'{who.name}, a member of this project,' if who.invited else 'The owner'
-        text = f'You asked: {ask["question"]}\n{name} answers: {ask["answer"]}'
+        name, words = 'The owner', ask['answer']
+        if who.invited:  # on one line, so no part of it can look like the owner's
+            name, words = f'{who.name}, a member of this project,', ' '.join(words.split())
+        text = f'You asked: {ask["question"]}\n{name} answers: {words}'
         if who.invited:
             _say(store, who, one, text, 'you')
         else:
@@ -597,6 +603,7 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str, told: str = '') -
             _check_may_start(who)
             _check_ceilings(store, one['project'], one['ticket'])
             _check_agent(store, one['project'], one['role'])
+            store.set('sessions', {'id': id}, stopped='')
         if one['state'] in OVER and one['ticket']:
             tickets.claim(store, OWNER, one['project'], one['ticket'], id, asked=who)
         _job(store, one['machine'], 'say', id, {'text': told or text})
@@ -614,6 +621,10 @@ def stop(store: Store, who: Who, id: str) -> None:
         raise Refused('Kairos did not start that session, so it does not stop it.', 409)
     _may_hand_out(store, who, one['project'])
     _check_not_lead(who, one)
+    with store.change():
+        store.set('sessions', {'id': id}, stopped=who.roles.get(one['project'], ''))
+        if one['ticket'] and one['state'] not in OVER:
+            tickets.note(store, one['project'], one['ticket'], 'stop', f'Stops the {one["role"]}', who)
     if one['state'] == 'queued' and store.run(
         "UPDATE jobs SET state = 'dropped' WHERE session = ? AND state = 'waiting'", id
     ):
@@ -634,10 +645,12 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
         _forget_permissions(store, one, 'The session ended')
         if one['project'] and one['ticket']:
             tickets.release(store, one['project'], one['ticket'], id)
+            itself = Who('agent', one['name'], one['project'], id)
             if state == 'failed':
                 tickets.note(
-                    store, one['project'], one['ticket'], 'trouble', f'The session failed: {why}', one['name']
-                )
+                    store, one['project'], one['ticket'], 'trouble', f'The session failed: {why}', itself,
+                    one['stopped'],
+                )  # fmt: skip
             elif one['ours'] and one['state'] not in OVER:
                 last = f': {one["said"][:600]}' if one['said'] else ''
                 tickets.note(
@@ -646,7 +659,8 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
                     one['ticket'],
                     'end',
                     f'The {one["role"]} stopped{last}',
-                    one['name'],
+                    itself,
+                    one['stopped'],
                 )
     store.tell(one['project'] or '', 'sessions')
     store.tell(one['project'] or '', 'asks')
@@ -924,7 +938,10 @@ def _waiting_for_a_worker(store: Store, project: str, settings: Row) -> list[Row
     rows = [
         t
         for t in tickets.board(store, OWNER, project)
-        if _worker(settings, t) and not t['session'] and not t['waits_for']
+        if _worker(settings, t)
+        and not t['session']
+        and not t['waits_for']
+        and not _freed_by_invited(store, t)
     ]
     tried = store.all(
         'SELECT ticket, role, COUNT(*) AS n FROM sessions WHERE project = ? GROUP BY ticket, role', project
@@ -933,6 +950,18 @@ def _waiting_for_a_worker(store: Store, project: str, settings: Row) -> list[Row
     column = {s['id']: i for i, s in enumerate(settings['states'])}
     free = [t for t in rows if count.get((t['key'], _worker(settings, t)), 0) < TRIES]
     return sorted(free, key=lambda t: (-column[t['state']], t['priority'], t['position']))
+
+
+def _freed_by_invited(store: Store, ticket: Row) -> bool:
+    """Whether the last change that made this ticket free to start came from somebody invited: to the ticket,
+    or a move of one it waited for. Such a ticket starts when the owner or the orchestrator says so."""
+    last = store.one(
+        "SELECT invited FROM activity WHERE project = ? AND ((ticket = ? AND kind IN ('new', 'move',"
+        " 'assign', 'edit', 'stop')) OR (kind = 'move' AND ticket IN (SELECT value FROM json_each(?))))"
+        ' ORDER BY id DESC LIMIT 1',
+        ticket['project'], ticket['key'], json.dumps([*ticket['blocked_by'], *ticket['covers']]),
+    )  # fmt: skip
+    return bool(last and last['invited'])
 
 
 # The orchestrator as coordinator
@@ -953,7 +982,7 @@ def wake(store: Store) -> list[str]:
             _mark(store, project, newest)
             continue
         news = _news(store, project, int(mark['value']))
-        if news and _may_wake(store, project):
+        if any(_wakes(one) for one in news) and _may_wake(store, project):
             try:
                 _to_orchestrator(store, KAIROS, project, 'Kairos', _digest(news))
             except Refused:
@@ -976,6 +1005,12 @@ def _news(store: Store, project: str, after: int) -> list[Row]:
     )  # fmt: skip
 
 
+def _wakes(one: Row) -> bool:
+    """What somebody invited did starts and wakes nobody: the orchestrator hears it with the next other news.
+    Nor does what Kairos itself tells the owner."""
+    return not one['invited'] and (one['kind'], one['by']) != ('ask', KAIROS.name)
+
+
 def _may_wake(store: Store, project: str) -> bool:
     """Not while it is at work, not too often, and not when the plan is nearly used up."""
     one = orchestrator(store, project)
@@ -992,7 +1027,8 @@ def _may_wake(store: Store, project: str) -> bool:
 
 
 def _digest(news: list[Row]) -> str:
-    last = {n['id'] for n in news[-40:]}
+    # What the invited did may have waited for long. It does not push out the rest.
+    last = {n['id'] for n in news[-40:] + [n for n in news if not n['invited']][-40:]}
     lines = [_line(n) for n in news if n['id'] in last or n['kind'] == 'decision']
     return (
         'From Kairos, not from the owner. This happened on the board since you were last told. It is'
@@ -1004,6 +1040,8 @@ def _digest(news: list[Row]) -> str:
 def _line(one: Row) -> str:
     """What the owner answered stays whole (see `asks`). The rest is cut, and begins no line of its own."""
     where = one['ticket'] or 'the project'
+    indirect = one['kind'] in ('end', 'trouble') or one['by'] == KAIROS.name
+    side = f', after what a {one["invited"]} did' if indirect else f', a {one["invited"]}, not the owner'
     if one['kind'] == 'decision':
         return f'- {where}: {one["text"]}'
-    return f'- {where}: {" ".join(one["text"].split())[:700]} ({one["by"]})'
+    return f'- {where}: {" ".join(one["text"].split())[:700]} ({one["by"]}{side if one["invited"] else ""})'
