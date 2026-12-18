@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from kairos import __version__, asks, crew, decisions, projects, spoken, tickets
+from kairos import __version__, asks, crew, decisions, landed, projects, spoken, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.version import older
@@ -212,6 +212,8 @@ def _see_branches(store: Store, name: str, space: str, found: list[Row]) -> None
     here = store.all('SELECT name, data FROM branches WHERE project = ? AND machine = ?', project, name)
     before = {r['name']: r['data'] for r in here if r['name'].rpartition(':')[0] == repo}
     after = {projects.shown_as(repo, b['name']): b for b in found}
+    # A server may delete a branch once it is merged. That this machine saw it on the main branch is kept.
+    after |= {n: {**b, 'gone': True} for n, b in before.items() if n not in after and landed.stays_known(b)}
     if before == after:
         return
     for gone in before:
@@ -229,6 +231,8 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
     out: dict[str, Row] = {}
     for row in store.all('SELECT * FROM branches WHERE project = ? ORDER BY name', project):
         data = row['data']
+        if data.get('gone'):
+            continue
         line = out.setdefault(
             row['name'],
             {
@@ -288,6 +292,39 @@ def see_changes(store: Store, name: str, project: str, branch: str, text: str, e
     where = {'project': project, 'branch': branch}
     store.set('changes', where, state='failed' if error else 'there', text=text, error=error, at=now())
     store.tell(project, 'changes')
+
+
+def ask_to_look(store: Store, project: str, key: str) -> list[str]:
+    """Leaves a job for each machine that is on and works with the repositories of this ticket: fetch, and
+    tell what you see. One that is not done yet, for the same ticket, is not left twice."""
+    ticket = tickets.get(store, project, key)
+    repos = {ticket['repo'], *(tickets.get(store, project, one)['repo'] for one in ticket['covers'])}
+    out = []
+    with store.change():
+        for name in sorted(repos):
+            told = {'space': projects.place(store, project, name)['space'], 'for': f'{project}/{key}'}
+            for one in machines(store):
+                if not one['on'] or told['space'] not in (one['report'].get('setup') or {}):
+                    continue
+                open = store.all(
+                    "SELECT id, payload FROM jobs WHERE machine = ? AND kind = 'see'"
+                    " AND state IN ('waiting', 'taken')",
+                    one['id'],
+                )
+                if not (same := [job['id'] for job in open if job['payload'] == told]):
+                    same = [_job(store, one['id'], 'see', '', told)]
+                out += same
+    return out
+
+
+def looked(store: Store, looks: list[str]) -> bool | None:
+    """Whether a machine looked again, once all are through; None as long as one is still at it. One that went
+    off is not waited for."""
+    on = {one['id'] for one in machines(store) if one['on']}
+    jobs = [job for id in looks if (job := store.one('SELECT machine, state FROM jobs WHERE id = ?', id))]
+    if any(job['state'] in ('waiting', 'taken') and job['machine'] in on for job in jobs):
+        return None
+    return any(job['state'] == 'done' for job in jobs)
 
 
 # Sessions
@@ -524,7 +561,7 @@ def tell_ceilings(store: Store) -> None:
     the day, and again when the owner raised the number and that one is reached too."""
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         project = row['id']
-        with _apart(project):
+        with apart(project):
             settings = projects.get(store, project)['settings']
             for key in tickets.at_ceiling(store, project):
                 if tickets.get(store, project, key)['session'] is None:  # else the last one is still at work
@@ -857,15 +894,17 @@ def _log(store: Store, id: str, kind: str, text: str, by: str = '') -> None:
 # Jobs
 
 
-def _job(store: Store, place: str, kind: str, id: str, payload: Row) -> None:
+def _job(store: Store, place: str, kind: str, id: str, payload: Row) -> str:
     words = payload.get('prompt', payload.get('text'))
     if words and not isinstance(words, spoken.Told) and session(store, id)['role'] == crew.LEAD:
         # Whoever adds a way to the orchestrator goes through there too.
         raise TypeError('What the orchestrator is told is built by spoken.build.')
     if isinstance(words, spoken.Told):
         payload = {**payload, 'built': True}
-    store.add('jobs', id=new_id(), machine=place, kind=kind, session=id, payload=payload, created=now())
+    job = new_id()
+    store.add('jobs', id=job, machine=place, kind=kind, session=id, payload=payload, created=now())
     store.tell('', 'jobs')
+    return job
 
 
 def take(store: Store, name: str) -> list[Row]:
@@ -949,6 +988,7 @@ def finished(store: Store, name: str, job: str, error: str = '') -> None:
     if row['state'] in ('done', 'failed'):
         return
     store.set('jobs', {'id': job}, state='failed' if error else 'done', error=error, finished=now())
+    store.tell('', 'jobs')
     if error and row['session']:
         if row['kind'] in ('start', 'say', 'look'):
             _over(store, row['session'], 'failed', error)
@@ -1015,7 +1055,7 @@ def tell_overturned(store: Store) -> None:
         'SELECT d.id, d.project FROM decisions d JOIN projects p ON p.id = d.project'
         ' WHERE d.overturned IS NOT NULL AND d.told = 0 AND p.archived = 0 ORDER BY d.overturned'
     ):
-        with _apart(row['project']):
+        with apart(row['project']):
             one = decisions.get(store, row['id'])
             where = f' on {one["ticket"]}' if one['ticket'] else ''
             # Not the words of the decision: an agent wrote those, and the page shows this as the owner's.
@@ -1043,7 +1083,7 @@ def tell_overturned(store: Store) -> None:
 
 
 @contextmanager
-def _apart(project: str) -> Generator[None]:
+def apart(project: str) -> Generator[None]:
     """Around what a round of the clock does for one project: its fault is not the others'."""
     try:
         yield
@@ -1059,7 +1099,7 @@ def dispatch(store: Store) -> list[str]:
     """One round: for projects that want it, gives each free ticket to the role its state asks for."""
     started = []
     for project in store.all('SELECT id FROM projects WHERE archived = 0'):
-        with _apart(project['id']):
+        with apart(project['id']):
             settings = projects.get(store, project['id'])['settings']
             if not settings['auto'] or any(plan_full(m) for m in machines(store) if m['on']):
                 continue
@@ -1100,7 +1140,7 @@ def wake(store: Store) -> list[str]:
     told = []
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         project = row['id']
-        with _apart(project):
+        with apart(project):
             if not projects.get(store, project)['settings']['coordinator']:
                 store.run("DELETE FROM marks WHERE project = ? AND name = 'told'", project)
                 continue

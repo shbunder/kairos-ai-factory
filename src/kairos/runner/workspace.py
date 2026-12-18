@@ -116,18 +116,21 @@ class Workspaces:
         parts = '%(refname)%09%(objectname)%09%(committerdate:unix)%09%(contents:subject)'
         lines = self._git(main, 'for-each-ref', f'--format={parts}', 'refs/heads', 'refs/remotes/origin')
         found: dict[str, Row] = {}
+        there: dict[str, str] = {}  # the commit each branch has on the server
         for line in sorted(lines.splitlines(), reverse=True):  # remotes first, then what is here wins
             ref, commit, at, subject = line.split('\t', 3)
             name = re.sub(r'^refs/(heads|remotes/origin)/', '', ref)
             if name in ('HEAD', base):
                 continue
             ahead, behind = self._distance(main, f'origin/{base}', commit)
-            on_server = ref.startswith('refs/remotes') or found.get(name, {}).get('remote', False)
+            if ref.startswith('refs/remotes'):
+                there[name] = commit
             found[name] = {
                 'name': name, 'at': int(at), 'subject': subject[:200], 'ahead': ahead, 'behind': behind,
                 'landed': not ahead or self._is_in(main, f'origin/{base}', commit),
                 'files': self._files(main, f'origin/{base}', commit) if ahead else [],
-                'remote': on_server, 'folder': folders.get(name, ''), 'dirty': self._dirty(folders.get(name)),
+                'remote': name in there, 'apart': there.get(name, commit) != commit,
+                'folder': folders.get(name, ''), 'dirty': self._dirty(folders.get(name)),
             }  # fmt: skip
         return list(found.values())
 

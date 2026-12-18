@@ -21,13 +21,10 @@ _KEY = re.compile(r'[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)+')
 
 
 class Unproven(Refused):
-    """A session says a ticket is finished and the machines see otherwise. `differs`: what."""
+    """A session says a ticket is finished and the machines see otherwise. `differs`: what, by its kind."""
 
-    def __init__(self, key: str, differs: str) -> None:
-        super().__init__(
-            f'{key} does not close: {differs} Do not try again before that changed. If you cannot change it,'
-            ' stop and say so: the owner sees this.', 409,
-        )  # fmt: skip
+    def __init__(self, key: str, differs: dict[str, str]) -> None:
+        super().__init__(f'{key} does not close: {" ".join(differs.values())}', 409)
         self.differs = differs
 
 
@@ -255,7 +252,7 @@ def add(
         chosen = _clean(store, project, {**chosen, 'title': title}, key)
         _check_covers(store, project, key, chosen.get('type', 'story'), chosen.get('covers') or [])
         if not history and any(s['id'] == state and s['column'] == 'closed' for s in settings['states']):
-            _check_landed(store, who, project, {'key': key, 'repo': '', 'branch': '', **chosen})
+            _check_landed(store, who, project, {'key': key, 'repo': '', 'branch': '', **chosen}, passes=False)
         last = store.one('SELECT MAX(position) AS p FROM tickets WHERE project = ?', project)
         store.add(
             'tickets',
@@ -316,19 +313,25 @@ def edit(
             after = get(store, project, key)
             store.index(project, 'ticket', key, f'{key} {after["title"]}', _text(after))
             if not quiet:
-                _note_edit(store, who, project, key, chosen)
+                _note_edit(store, who, project, key, chosen, ticket['branch'])
             store.tell(project, 'tickets')
     return get(store, project, key)
 
 
-def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row) -> None:
+def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row, branch: str) -> None:
+    """`branch`: the one it had. Which work a ticket stands for is to be seen afterwards."""
     if 'assignee' in chosen:
         settings = projects.get(store, project)['settings']
         given = chosen['assignee']
         to = crew.holder(store, settings, given)['name'] if given else 'nobody'
         note(store, project, key, 'assign', f'Given to {to}', who, **{'for': to})
     if others := [name.replace('_', ' ') for name in chosen if name != 'assignee']:
-        note(store, project, key, 'edit', f'Changed {", ".join(others)}', who)
+        to = (
+            f'. The branch was {branch or "none"} and is {chosen["branch"] or "none"}'
+            if 'branch' in chosen
+            else ''
+        )
+        note(store, project, key, 'edit', f'Changed {", ".join(others)}{to}', who)
 
 
 def _works_on_one(store: Store, who: Who) -> Row | None:
@@ -423,20 +426,25 @@ def _check_closes(store: Store, who: Who, project: str, ticket: Row, why: str, p
         raise Refused(f'{ticket["key"]} is under the gate {gate} and closes with it.', 409)
     if passes and not why.strip() and not _is_somebody(who):
         raise Refused(f'Say in one sentence how {ticket["key"]} was proven.')
-    _check_landed(store, who, project, ticket)
+    _check_landed(store, who, project, ticket, passes)
+
+
+def _check_landed(store: Store, who: Who, project: str, ticket: Row, passes: bool) -> None:
+    if not _is_somebody(who) and (differs := differences(store, project, ticket, passes)):
+        raise Unproven(ticket['key'], differs)
+
+
+def differences(store: Store, project: str, ticket: Row, passes: bool = True) -> dict[str, str]:
+    """What keeps a session from closing this ticket, by kind. With a gate that passes, also what is under it
+    and still open."""
+    out = landed.differences(store, project, ticket)
     if passes and ticket['type'] == 'gate':
         closed = closed_keys(store, project)
         for key in ticket['covers']:
             if key not in closed:
-                _check_landed(store, who, project, get(store, project, key), ticket['key'])
-
-
-def _check_landed(store: Store, who: Who, project: str, ticket: Row, closes: str = '') -> None:
-    """`closes`: the gate that would take this ticket along."""
-    if _is_somebody(who):
-        return
-    if differs := landed.difference(store, project, ticket):
-        raise Unproven(closes or ticket['key'], f'{ticket["key"]}: {differs}' if closes else differs)
+                under = landed.differences(store, project, get(store, project, key))
+                out |= {f'{key} {kind}': f'{key}: {text}' for kind, text in under.items()}
+    return out
 
 
 def is_unproven(store: Store, project: str, key: str) -> bool:
@@ -445,7 +453,8 @@ def is_unproven(store: Store, project: str, key: str) -> bool:
 
 
 def forget_unproven(store: Store, project: str, key: str) -> None:
-    """The ticket moved, so the question is of before. What it said stays in the ticket's history."""
+    """The ticket moved or the difference is gone: the question is of before. What it said stays in the
+    ticket's history."""
     if store.run(f'DELETE {_UNPROVEN}', project, key):
         store.tell(project, 'asks')
 

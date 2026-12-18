@@ -29,6 +29,7 @@ from kairos import (
     floor,
     page,
     projects,
+    proven,
     screens,
     sorting,
     tickets,
@@ -159,7 +160,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
     """Every few seconds: give out work for projects that want that, and notice machines going off."""
     on: set[str] = set()
     while not over.wait(every):
-        for step in (floor.dispatch, floor.wake, floor.tell_ceilings, floor.tell_overturned):
+        for step in (proven.settle, floor.dispatch, floor.wake, floor.tell_ceilings, floor.tell_overturned):
             try:
                 step(store)
             except Exception as problem:  # one bad step ends neither the clock nor the steps after it

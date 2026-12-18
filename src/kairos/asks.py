@@ -22,8 +22,10 @@ def add(
     kind: str = 'question',
     session: str | None = None,
     says: str = 'ask',
+    differs: list[str] | None = None,
 ) -> Row:
-    """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with."""
+    """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with.
+    `differs`: the kinds of difference it is about, as in landed.py."""
     who.may_change(project)
     projects.get(store, project)
     if ticket:
@@ -35,7 +37,7 @@ def add(
         store.add(
             'asks', id=id, project=project, ticket=ticket, session=who.session or session, kind=kind,
             question=question, advice=advice, options=options or [], by=who.name,
-            speaker=who.kind, says=says, at=now(),
+            speaker=who.kind, says=says, differs=differs or [], at=now(),
         )  # fmt: skip
         if kind == 'question':
             tickets.note(store, project, ticket, 'ask', f'Asks you: {question}', who, ask=id)

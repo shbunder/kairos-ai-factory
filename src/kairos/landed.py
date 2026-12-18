@@ -8,13 +8,15 @@ from kairos import projects
 from kairos.store import Row, Store
 
 
-def difference(store: Store, project: str, ticket: Row) -> str:
-    """What is not on the main branch, in words for people; nothing when all of it is. A ticket without a
-    branch has nothing to compare."""
+def differences(store: Store, project: str, ticket: Row) -> dict[str, str]:
+    """Why its work does not count as on the main branch: each kind of difference once, in words for people.
+    Empty when all of it is there. A ticket without a branch has nothing to compare."""
     its = projects.place(store, project, ticket['repo'])
-    if ticket['branch'] in ('', its['branch']) or not its['address']:
-        return ''
+    if not ticket['branch'] or not its['address']:
+        return {}
     branch = projects.shown_as(its['name'], ticket['branch'])
+    if ticket['branch'] == its['branch']:
+        return {'main': f'Its branch is {branch}, the main branch itself: that does not show what was done.'}
     seen = store.all(
         "SELECT b.data, COALESCE(json_extract(m.report, '$.name'), b.machine) AS called FROM branches b"
         ' LEFT JOIN machines m ON m.id = b.machine WHERE b.project = ? AND b.name = ?',
@@ -22,18 +24,27 @@ def difference(store: Store, project: str, ticket: Row) -> str:
         branch,
     )
     if not seen:
-        return f'No machine sees its branch {branch}.'
+        return {'unseen': f'No machine sees its branch {branch}.'}
+    out: dict[str, str] = {}
+    for one in seen:  # also where an older commit stands: the newest may be the one on the server
+        if one['data'].get('apart'):
+            out['apart'] = f'{branch} is at another commit on {one["called"]} than on the server.'
     for one in _that_count(seen):
         data = one['data']
         if data.get('dirty'):
-            return f'The folder of {branch} on {one["called"]} has changes that are not committed.'
+            out['dirty'] = f'The folder of {branch} on {one["called"]} has changes that are not committed.'
         # The same commit may be on a machine that looked at the main branch longer ago.
         same = [other['data'] for other in seen if other['data'].get('at') == data.get('at')]
         if not any(_is_in(other) for other in same):
             n = data.get('ahead', 0)
             many = f'{n} commit{"" if n == 1 else "s"}'
-            return f'{many} of {branch} not on {its["branch"]}, as {one["called"]} sees it.'
-    return ''
+            out['ahead'] = f'{many} of {branch} not on {its["branch"]}, as {one["called"]} sees it.'
+    return out
+
+
+def stays_known(data: Row) -> bool:
+    """Whether a branch that is gone still proves its work: a machine saw all of it on the main branch."""
+    return bool(data.get('landed')) and not data.get('apart') and not data.get('dirty')
 
 
 def _that_count(seen: list[Row]) -> list[Row]:
