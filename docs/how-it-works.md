@@ -142,16 +142,16 @@ Without such a request a runner looks at the repository's server every three min
 
 With *Watch the checks on the main branch* on, in the project's settings, a failure there does not go unheard. It is off until a project switches it on. Today it reads the checks of GitHub (Actions).
 
-1. A runner looks every five minutes with a read key, every ten without one, at the last finished runs on the main branch: after a landing, at night, or started by hand. Runs of pull requests do not count. The hub never calls out.
+1. A runner looks every five minutes with a read key, every ten without one, at the last finished runs on the main branch: after a landing, at night, or started by hand (`push`, `schedule` and `workflow_dispatch` at GitHub). Runs of pull requests do not count, and neither does what anybody can start on a public repository, such as with an issue or a comment. The hub never calls out.
 2. It tells the hub what came of each job, and of one that failed the step and the tests that its log names.
 3. The hub keeps the rules:
-   - **One finding for one check** (a workflow), not for each run. It has the jobs, the tests and a link to the run. An open finding or bug that names the run or the test already is used instead of a new one.
+   - **One finding for one check** (a workflow), not for each run. It has the jobs, the tests and a link to the run. An open finding or bug that names the run or the test already is used instead of a new one, unless it stands for another check.
    - **The pass is written on it**, when every job that failed has passed in a later run. A run that skipped such a job shows nothing.
    - What fails besides, and a failure after a pass, are written on the same finding as long as it is open. After one that is done, the next failure makes a new finding. After one that was given up, that happens only once the check has passed in between.
    - At the very first look only what fails at that time counts.
 4. The orchestrator hears each of these, also in a project where it does not coordinate, within the same limits as other news.
 
-Names of checks, jobs and tests are text from a stranger. In a ticket they stand as code or in quotes, and the orchestrator gets them as quoted words. Which test failed is known only when the machine can read the log, or when the check wrote it beside the code, and when the log names it the way pytest, unittest, Go, Cargo, Jest, Vitest or Node do. Otherwise the finding has the job and the step.
+Names of checks, jobs and tests are text from a stranger. In a ticket they stand as code or in quotes, and the orchestrator gets them as quoted words. Which test failed is known only when the machine can read the log, or when the check wrote it beside the code, and when the log names it the way pytest, unittest, Go, Cargo, Jest, Vitest or Node do. Otherwise the finding has the job and the step, and says why the log was not read. A log that is gone or does not come holds up no other run.
 
 **What cannot be read is no failing check.** No key, no runs, no connection: the board says so in one line, as long as no machine can read them. How a machine gets a read key: [install](install.md#a-key-to-read-the-checks-at-github).
 

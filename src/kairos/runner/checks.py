@@ -15,12 +15,20 @@ from typing import Any
 
 import httpx
 
+from kairos.checks import MOST_RUNS
 from kairos.errors import Refused
 from kairos.projects import repo_key
 from kairos.runner.config import config_path
 from kairos.store import Row
 
 EVERY, EVERY_WITH_KEY = 600.0, 300.0  # without a key GitHub answers sixty questions an hour
+# Only what those who may write to the repository start, or its clock. GitHub files runs under the main branch
+# that anybody can start too: for an issue, a comment, a star, or after somebody's pull request.
+EVENTS = ('push', 'schedule', 'workflow_dispatch')
+PAGE, PAGES = 100, 3  # of one event: how many runs are on a page, and how many pages are read at most
+FIRST, FIRST_WITH_KEY = 10, 30  # of one event: how many are looked at in any case
+LOOK = 240.0  # seconds for the runs of one repository; the next look goes on with the rest
+TRIES, BREATH = 2, 1.0  # for one log, and the seconds between them
 AGAIN = 120.0  # after a look that went wrong
 PAUSE = 20.0
 API = 'https://api.github.com'
@@ -46,11 +54,11 @@ NAMED = [
 
 
 class Unreadable(Exception):
-    """`why`: a word of `kairos.checks.WHYS`."""
+    """`why`: a word of `kairos.checks.WHYS`. `gone`: the server answers that this is not there."""
 
-    def __init__(self, why: str) -> None:
+    def __init__(self, why: str, gone: bool = False) -> None:
         super().__init__(why)
-        self.why = why
+        self.why, self.gone = why, gone
 
 
 # The read keys of this machine
@@ -139,7 +147,7 @@ class GitHub:
         try:
             with self._web.stream('GET', path, params=query) as answer:
                 if not answer.is_success:
-                    raise Unreadable(self._why(answer))
+                    raise Unreadable(self._why(answer), answer.status_code in (404, 410))
                 for part in answer.iter_bytes():
                     kept += part
                     del kept[:-LONGEST]
@@ -164,25 +172,57 @@ class GitHub:
             raise Unreadable('connection') from None
 
     def look(self, branch: str, names: list[str], seen: set[str]) -> tuple[str, list[Row]]:
-        """The runs on this branch that are finished and were not seen yet, the newest first; and why that
-        is not all of them."""
+        """The runs on this branch that are finished and were not seen yet, at most MOST_RUNS; and why that
+        is not all of them. The oldest first, so that a look that is cut short leaves no hole: the next one
+        goes on from there. At the very first look the newest first: how it stands now is what counts."""
         out: list[Row] = []
+        why = ''
         try:
-            told = self.ask(
-                f'{self.base}/actions/runs', branch=branch, status='completed',
-                per_page=30 if self._key else 10, exclude_pull_requests='true',
-            )['workflow_runs']  # fmt: skip
-            runs = [one for one in told if _is_on(one, branch) and _is_chosen(one, names)]
-            for one in runs:
-                failed = one['conclusion'] in FAILED
-                known = f'{one["id"]}.{one["run_attempt"]}' in seen
-                if not known and (failed or one['conclusion'] == 'success'):
-                    out.append(self._run(one, failed))
-            return ('' if runs else 'none'), out
+            runs = [one for event in EVENTS for one in self._runs(event, branch, names, seen)]
+            new = [
+                one
+                for one in runs
+                if f'{one["id"]}.{one["run_attempt"]}' not in seen
+                and (one['conclusion'] in FAILED or one['conclusion'] == 'success')
+            ]
+            new.sort(key=lambda one: one['run_started_at'], reverse=not seen)
         except Unreadable as no:
             return no.why, out
         except (KeyError, TypeError, ValueError, AttributeError):  # not the answer it should be
             return 'connection', out
+        until = time.monotonic() + LOOK
+        for one in new[:MOST_RUNS]:
+            if time.monotonic() > until:
+                break
+            try:
+                out.append(self._run(one, one['conclusion'] in FAILED))
+            except Unreadable as no:  # one that cannot be read holds up no other
+                why = no.why
+                if why == 'limit':
+                    break
+            except (KeyError, TypeError, ValueError, AttributeError):
+                why = 'connection'
+        return why or ('' if runs else 'none'), out
+
+    def _runs(self, event: str, branch: str, names: list[str], seen: set[str]) -> list[Row]:
+        """The finished runs that this event started, the newest first, as far back as the oldest one that was
+        seen, and the newest few in any case: a slow run can end after a younger one was seen. GitHub is
+        asked for one event at a time, so no run of another kind takes the place of these."""
+        few = FIRST_WITH_KEY if self._key else FIRST
+        known = {mark.partition('.')[0] for mark in seen}
+        out: list[Row] = []
+        for page in range(1, PAGES + 1):
+            told = self.ask(
+                f'{self.base}/actions/runs', event=event, branch=branch, status='completed',
+                per_page=PAGE, page=page, exclude_pull_requests='true',
+            )['workflow_runs']  # fmt: skip
+            out += [one for one in told if _is_on(one, branch) and _is_chosen(one, names)]
+            met = [at for at, one in enumerate(out) if str(one['id']) in known]
+            if met:
+                return out[: max(met[-1] + 1, few)]
+            if len(told) < PAGE:
+                break
+        return out[:few]
 
     def _run(self, one: Row, failed: bool) -> Row:
         jobs = self._jobs(one, failed)
@@ -205,7 +245,7 @@ class GitHub:
                     out.append({'name': job['name'], 'result': 'skipped'})
                 elif failed and came in FAILED:
                     steps = [s['name'] for s in job.get('steps') or [] if s.get('conclusion') in FAILED]
-                    tests, unread = self._tests(job['id']) if logs < LOGS else ([], False)
+                    tests, unread = self._tests(job['id']) if logs < LOGS else ([], '')
                     logs += 1
                     out.append(
                         {'name': job['name'], 'result': 'failed', 'step': (steps or [''])[0], 'tests': tests,
@@ -217,35 +257,45 @@ class GitHub:
                 break
         return out
 
-    def _tests(self, job: int) -> tuple[list[str], bool]:
-        """The tests that failed, from the log, or from what the check wrote beside the code; and whether the
-        log stayed closed. GitHub shows no log without a key, also of a public repository."""
-        unread = not self._key
+    def _tests(self, job: int) -> tuple[list[str], str]:
+        """The tests that failed, from the log, or from what the check wrote beside the code; and why the log
+        was not read: a word of `kairos.checks.UNREAD`. GitHub shows no log without a key, also of a public
+        repository."""
+        unread = 'no_key'
         if self._key:
-            try:
-                text = self._read(f'{self.base}/actions/jobs/{job}/logs').decode('utf-8', 'replace')
-                if found := failed_tests(text):
-                    return found, False
-            except Unreadable as no:
-                if no.why in ('limit', 'connection'):
-                    raise  # the next look finds this run again
-                unread = True
+            text, unread = self._log(job)
+            if found := failed_tests(text):
+                return found, ''
         try:
             notes = self.ask(f'{self.base}/check-runs/{job}/annotations', per_page=50)
         except Unreadable as no:
-            if no.why in ('limit', 'connection'):
+            if no.why == 'limit':
                 raise
             return [], unread
         titles = [one['title'] for one in notes if one['annotation_level'] == 'failure' and one['title']]
         return list(dict.fromkeys(titles))[:TESTS], unread
 
+    def _log(self, job: int) -> tuple[str, str]:
+        """What it says, or why it was not read. Only at the limit does the run wait for the next look."""
+        for left in reversed(range(TRIES)):
+            try:
+                return self._read(f'{self.base}/actions/jobs/{job}/logs').decode('utf-8', 'replace'), ''
+            except Unreadable as no:
+                if no.why == 'limit':
+                    raise
+                if no.gone or no.why == 'bad_key':
+                    return '', 'gone' if no.gone else 'bad_key'
+                if left:
+                    time.sleep(BREATH)
+        return '', 'connection'
+
 
 def _is_on(run: Row, branch: str) -> bool:
-    """A pull request from a copy of the repository can come from a branch of the same name."""
+    """Looked at here too, and not only asked for: a copy of the repository can have a branch of this name."""
     own = (run.get('head_repository') or {}).get('full_name') == (run.get('repository') or {}).get(
         'full_name'
     )
-    return own and run['head_branch'] == branch and not run['event'].startswith('pull_request')
+    return own and run['head_branch'] == branch and run['event'] in EVENTS
 
 
 def _is_chosen(run: Row, names: list[str]) -> bool:

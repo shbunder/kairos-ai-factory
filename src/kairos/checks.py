@@ -22,11 +22,11 @@ RUN: Shape = {
     'id': int, 'check': str, 'called': str, 'number': int, 'attempt': int, 'at': int, 'url': str,
     'passed': bool, 'jobs': [dict],
 }  # fmt: skip
-JOB: Shape = {'name': str, 'result': str, 'step': str, 'tests': [str], 'unread': bool}
+JOB: Shape = {'name': str, 'result': str, 'step': str, 'tests': [str], 'unread': str}
 RESULTS = ('passed', 'failed', 'skipped')
-MOST_RUNS, MOST_JOBS, MOST_TESTS = 50, 500, 20
+MOST_RUNS, MOST_JOBS, MOST_TESTS = 100, 500, 20
 LONGEST = 300  # signs of one name from outside
-SEEN = 60  # runs of one check that are kept as seen
+SEEN = 300  # runs of one check that are kept as seen: as many as a machine may find on the pages it reads
 FRESH = 1800.0  # a look longer ago than this says nothing about now
 KINDS = ('fails', 'fails_more', 'fails_again', 'passes')  # of activity; each has a sentence in spoken.SAYS
 
@@ -39,6 +39,14 @@ WHYS = {
     'connection': 'the server did not answer as it should',
     'place': 'it does not know how to read the checks of this repository',
 }  # fmt: skip
+
+# Why the log of a job that failed was not read, by the word the machine tells.
+UNREAD = {
+    'no_key': 'the machine has no key that opens the log',
+    'bad_key': 'the key of the machine does not open the log',
+    'gone': 'the log is not there any more',
+    'connection': 'the server did not give the log',
+}
 
 
 # What a runner is asked
@@ -106,9 +114,11 @@ def _run(told: Any) -> Row:
         raise Refused('A run has an id, a check, a number and an attempt.')
     jobs = {}
     for job in one['jobs'][:MOST_JOBS]:
-        job = {'name': '', 'result': '', 'step': '', 'tests': [], 'unread': False, **only(job, JOB)}
+        job = {'name': '', 'result': '', 'step': '', 'tests': [], 'unread': '', **only(job, JOB)}
         if job['result'] not in RESULTS:
             raise Refused(f'What came of a job is one of: {", ".join(RESULTS)}.')
+        if job['unread'] and job['unread'] not in UNREAD:
+            raise Refused('That is no reason Kairos knows.')
         job['tests'] = [test[:LONGEST] for test in job['tests'][:MOST_TESTS]]
         job['step'] = job['step'][:LONGEST]
         jobs[job['name'][:LONGEST]] = job
@@ -128,9 +138,11 @@ def _take_in(store: Store, project: str, its: Row, data: Row, runs: list[Row], f
     last, about = None, {}
     for run in runs:
         mark = f'{run["id"]}.{run["attempt"]}'
-        if mark in data['seen'] or run['number'] < data['from']:
+        if mark in data['seen']:
             continue
         data['seen'] = [*data['seen'], mark][-SEEN:]
+        if run['number'] < data['from']:
+            continue
         failed = _compare(data['jobs'], run)
         if failed:
             last, about = run, {**about, **failed}
@@ -204,9 +216,13 @@ def _new(store: Store, project: str, its: Row, data: Row, run: Row, failed: Row)
 
 
 def _there(store: Store, project: str, its: Row, run: Row, failed: Row) -> str:
-    """An open finding or bug that names this run, or a test that failed in it."""
+    """An open finding or bug that names this run, or a test that failed in it. Not one that stands for
+    another check already: the pass of the one would be written on it while the other still fails."""
     words = [_address(its, run), *(test for _, test in _pairs(failed) if len(test) >= 12)]
-    closed = tickets.closed_keys(store, project)
+    taken = {
+        row['data']['ticket'] for row in store.all('SELECT * FROM main_checks WHERE project = ?', project)
+    }
+    not_these = taken | tickets.closed_keys(store, project)
     for row in store.all(
         "SELECT key, title, body FROM tickets WHERE project = ? AND type IN ('finding', 'bug') AND repo = ?"
         ' ORDER BY position',
@@ -214,7 +230,7 @@ def _there(store: Store, project: str, its: Row, run: Row, failed: Row) -> str:
         its['name'],
     ):
         text = f'{row["title"]}\n{row["body"]}'
-        if row['key'] not in closed and any(_names(text, word) for word in words if word):
+        if row['key'] not in not_these and any(_names(text, word) for word in words if word):
             return row['key']
     return ''
 
@@ -252,7 +268,7 @@ def _about(name: str, job: Row) -> str:
     if job['tests']:
         return f'{where}. Failed: {", ".join(_code(test) for test in job["tests"])}'
     if job['unread']:
-        return f'{where}. Which test failed is not known: the machine has no key that opens the log.'
+        return f'{where}. Which test failed is not known: {UNREAD[job["unread"]]}.'
     return f'{where}. No failed test was found in its log.'
 
 

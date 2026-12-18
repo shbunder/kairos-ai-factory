@@ -13,6 +13,7 @@ import pytest
 from conftest import AGENT, REPO, Floor, Hub, listening, until
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
+from test_boundaries import as_session, work
 from test_connect import run as command
 
 from kairos import checks, floor, projects, spoken, tickets
@@ -175,6 +176,33 @@ def test_two_checks_have_a_finding_each_and_only_those_that_were_named(store: St
     assert len(findings(store)) == 2
 
 
+def test_two_checks_that_fail_on_the_same_test_do_not_share_a_finding(store: Store, watched: str) -> None:
+    night = {'check': 'night.yml', 'called': 'Night'}
+    tells(store, ran(1, job()), ran(1, job(), id=900, **night))
+    first, second = findings(store)
+    tells(store, ran(2))
+    passed = store.all("SELECT ticket FROM activity WHERE kind = 'passes'")
+    assert [one['ticket'] for one in passed] == [first['key']]
+    tells(store, ran(2, id=901, **night))
+    passed = store.all("SELECT ticket FROM activity WHERE kind = 'passes' ORDER BY id")
+    assert [one['ticket'] for one in passed] == [first['key'], second['key']]
+
+
+def test_a_run_from_before_the_first_look_is_not_asked_for_again(store: Store, watched: str) -> None:
+    tells(store, ran(5))
+    tells(store, ran(1, job()))
+    asked = checks.wanted(store, projects.get(store, 'thing'), projects.place(store, 'thing', ''))
+    assert asked and asked['seen'] == ['105.1', '101.1'] and findings(store) == []
+
+
+@pytest.mark.parametrize('why', checks.UNREAD)
+def test_the_finding_says_why_the_log_was_not_read(store: Store, watched: str, why: str) -> None:
+    tells(store, ran(1, job(tests=(), unread=why)))
+    assert checks.UNREAD[why] in findings(store)[0]['body']
+    with pytest.raises(Refused):
+        tells(store, ran(2, job(tests=(), unread='because')))
+
+
 def test_off_until_a_project_switches_it_on(hub: Hub, project: str) -> None:
     key = hub.key('machine', 'box')
     floor.hello(hub.store, 'box', BOX)
@@ -285,20 +313,23 @@ def test_what_cannot_be_read_is_said_once_and_fails_nothing(hub: Hub, watched: s
 
 
 class GitHub:
-    """A stand-in. `needs`: the key it wants; its logs need one always, and stand on another server."""
+    """A stand-in. `needs`: the key it wants; its logs need one always, and stand on another server. It gives
+    the runs that were asked for, by branch, event and page, as GitHub does."""
 
     def __init__(self) -> None:
         self.runs: list[Row] = []
         self.jobs: dict[int, list[Row]] = {}
         self.log, self.needs, self.status = '', '', 200
         self.notes: list[Row] = []
+        self.log_status: dict[int, int] = {}  # by job; the others have their log
+        self.no_jobs: set[int] = set()
         self.asked: list[tuple[str, str]] = []
         self.logs = FastAPI()
         self.logs_at = ''
         self.app = FastAPI()
         base = '/repos/someone/thing'
         self.app.get(base + '/actions/runs')(self._runs)
-        self.app.get(base + '/actions/runs/{id}/jobs')(lambda id: {'jobs': self.jobs[int(id)]})
+        self.app.get(base + '/actions/runs/{id}/jobs')(self._jobs)
         self.app.get(base + '/actions/jobs/{id}/logs')(self._to_log)
         self.app.get(base + '/check-runs/{id}/annotations')(lambda id: JSONResponse(self.notes))
         self.logs.get('/log')(self._log)
@@ -310,11 +341,26 @@ class GitHub:
             return JSONResponse({'message': KEY}, self.status, {'x-ratelimit-remaining': '0'})
         if self.needs and key != f'Bearer {self.needs}':
             return JSONResponse({'message': 'Not Found'}, 404)
-        return JSONResponse({'workflow_runs': self.runs})
+        asks = request.query_params
+        runs = [
+            one for one in self.runs
+            if asks.get('branch') in (None, one['head_branch']) and asks.get('event') in (None, one['event'])
+        ]  # fmt: skip
+        size = min(int(asks.get('per_page', 30)), 100)
+        start = (int(asks.get('page', 1)) - 1) * size
+        return JSONResponse({'total_count': len(runs), 'workflow_runs': runs[start : start + size]})
 
-    def _to_log(self, request: Request) -> Response:
+    def _jobs(self, id: int) -> Response:
+        if id in self.no_jobs:
+            return JSONResponse({'message': 'Server Error'}, 502)
+        return JSONResponse({'jobs': self.jobs[id]})
+
+    def _to_log(self, id: int, request: Request) -> Response:
+        self.asked.append((f'log of {id}', ''))
         if not request.headers.get('authorization'):
             return JSONResponse({'message': 'Must have admin rights to Repository.'}, 403)
+        if id in self.log_status:
+            return JSONResponse({'message': 'No'}, self.log_status[id])
         return RedirectResponse(f'{self.logs_at}/log', 302)
 
     def _log(self, request: Request) -> PlainTextResponse:
@@ -326,7 +372,8 @@ class GitHub:
         self.runs.insert(0, {
             'id': number, 'path': '.github/workflows/ci.yml', 'name': 'Tests', 'event': 'push',
             'run_number': number, 'run_attempt': 1, 'conclusion': conclusion, 'head_branch': 'main',
-            'run_started_at': f'2026-12-18T10:00:{number:02}Z', 'repository': here, 'head_repository': here,
+            'run_started_at': f'2026-12-18T10:{number // 60:02}:{number % 60:02}Z', 'repository': here,
+            'head_repository': here,
             'html_url': f'https://github.com/someone/thing/actions/runs/{number}', **more,
         })  # fmt: skip
         steps = [
@@ -344,6 +391,7 @@ def github(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[GitHub]
     with listening(one.app) as address, listening(one.logs) as logs:
         one.logs_at = logs.replace('127.0.0.1', 'localhost')
         monkeypatch.setattr(looking, 'API', address)
+        monkeypatch.setattr(looking, 'BREATH', 0.0)
         yield one
 
 
@@ -357,7 +405,7 @@ def test_with_a_key_the_failed_test_is_named_and_the_key_goes_nowhere_else(githu
     github.add(1)
     why, (one,) = look(KEY)
     assert why == '' and one['jobs'] == [
-        {'name': 'check', 'result': 'failed', 'step': 'make check', 'tests': [TEST], 'unread': False}
+        {'name': 'check', 'result': 'failed', 'step': 'make check', 'tests': [TEST], 'unread': ''}
     ]
     assert ('log', '') in github.asked
 
@@ -365,7 +413,7 @@ def test_with_a_key_the_failed_test_is_named_and_the_key_goes_nowhere_else(githu
 def test_without_a_key_a_public_repository_still_shows_what_fails(github: GitHub) -> None:
     github.add(1)
     (one,) = look()[1]
-    assert (one['jobs'][0]['tests'], one['jobs'][0]['unread']) == ([], True)
+    assert (one['jobs'][0]['tests'], one['jobs'][0]['unread']) == ([], 'no_key')
     github.notes = [
         {'annotation_level': 'failure', 'title': TEST},
         {'annotation_level': 'failure', 'title': ''},
@@ -384,6 +432,115 @@ def test_only_finished_runs_of_the_branch_itself_count(github: GitHub) -> None:
     assert [one['id'] for one in look(names=['Tests'])[1]] == [1]
     assert look(seen={'6.1', '1.1'}) == ('', [])
     assert look(names=['Nothing']) == ('none', [])
+
+
+@pytest.mark.parametrize('event', ['push', 'schedule', 'workflow_dispatch'])
+def test_a_landing_the_clock_and_a_start_by_hand_count(github: GitHub, event: str) -> None:
+    github.add(1, event=event)
+    assert [one['id'] for one in look()[1]] == [1]
+
+
+@pytest.mark.parametrize('obeys', [True, False])
+@pytest.mark.parametrize(
+    'event',
+    ['issues', 'issue_comment', 'discussion', 'discussion_comment', 'fork', 'watch', 'workflow_run',
+     'pull_request', 'pull_request_target', 'pull_request_review', 'repository_dispatch'],
+)  # fmt: skip
+def test_what_anybody_can_start_does_not_count(
+    github: GitHub, monkeypatch: pytest.MonkeyPatch, event: str, obeys: bool
+) -> None:
+    """Also when the server gives it although another event was asked for."""
+    github.add(1, event=event)
+    if not obeys:
+        real = looking.GitHub.ask
+        monkeypatch.setattr(
+            looking.GitHub, 'ask',
+            lambda it, path, **asks: real(it, path, **{k: v for k, v in asks.items() if k != 'event'}),
+        )  # fmt: skip
+    assert look() == ('none', [])
+
+
+@pytest.mark.parametrize('key', ['', KEY])
+def test_runs_of_strangers_do_not_hide_a_failure(github: GitHub, key: str) -> None:
+    github.add(1)
+    for number in range(2, 352):
+        event = 'issues' if number % 2 else 'pull_request'
+        github.add(number, event=event, head_repository={'full_name': 'stranger/thing'})
+    assert [one['id'] for one in look(key)[1]] == [1]
+
+
+@pytest.mark.parametrize('key', ['', KEY])
+def test_a_busy_main_hides_no_failure_between_two_looks(
+    store: Store, watched: str, github: GitHub, key: str
+) -> None:
+    """More runs than one page has, and than one look reads: the next look goes on where this one stopped."""
+
+    def a_look() -> int:
+        asked = checks.wanted(store, projects.get(store, 'thing'), projects.place(store, 'thing', ''))
+        assert asked
+        why, runs = look(key, seen=set(asked['seen']))
+        tells(store, *runs, why=why)
+        return len(runs)
+
+    github.add(1, 'success')
+    assert a_look() == 1
+    github.add(2, path='rare.yml', name='Rare')
+    for number in range(3, 153):
+        github.add(number, 'success')
+    assert [a_look() for _ in range(3)] == [100, 51, 0]
+    (one,) = findings(store)
+    assert '"Rare"' in one['title'] and said(store) == ['fails']
+
+
+def test_a_second_try_of_the_oldest_run_is_seen(github: GitHub) -> None:
+    github.add(1, 'success', run_attempt=2)
+    github.add(2, 'success')
+    assert [one['attempt'] for one in look(seen={'1.1', '2.1'})[1]] == [2]
+
+
+def test_a_slow_run_that_ends_after_a_younger_one_was_seen_is_told(github: GitHub) -> None:
+    github.add(1, name='Slow', path='slow.yml')
+    github.add(2, 'success')
+    assert [one['id'] for one in look(seen={'2.1'})[1]] == [1]
+
+
+def test_the_first_look_at_a_long_history_reads_only_the_newest(github: GitHub) -> None:
+    for number in range(1, 151):
+        github.add(number, 'success')
+    assert [one['id'] for one in look()[1]] == list(range(150, 140, -1))
+    assert len(look(KEY)[1]) == looking.FIRST_WITH_KEY
+
+
+@pytest.mark.parametrize(
+    ('status', 'unread', 'times'),
+    [(410, 'gone', 1), (404, 'gone', 1), (403, 'bad_key', 1), (500, 'connection', 2)],
+)
+def test_a_log_that_does_not_open_holds_up_no_other_run(
+    github: GitHub, status: int, unread: str, times: int
+) -> None:
+    for number in (1, 2, 3):
+        github.add(number)
+    github.log_status[2] = status
+    why, runs = look(KEY)
+    assert why == ''
+    assert {one['id']: (one['jobs'][0]['tests'], one['jobs'][0]['unread']) for one in runs} == {
+        1: ([TEST], ''), 2: ([], unread), 3: ([TEST], ''),
+    }  # fmt: skip
+    assert [what for what, _ in github.asked].count('log of 2') == times
+
+
+def test_at_the_limit_a_log_waits_for_the_next_look(github: GitHub) -> None:
+    github.add(1)
+    github.log_status[1] = 429
+    assert look(KEY) == ('limit', [])
+
+
+def test_a_run_whose_jobs_cannot_be_read_holds_up_no_other(github: GitHub) -> None:
+    for number in (1, 2, 3):
+        github.add(number)
+    github.no_jobs = {2}
+    why, runs = look(KEY)
+    assert why == 'connection' and [one['id'] for one in runs] == [3, 1]
 
 
 def test_a_run_that_fails_without_a_job_is_seen(github: GitHub) -> None:
@@ -516,5 +673,10 @@ def test_one_repository_that_goes_wrong_does_not_stop_the_others(
 
 
 def test_an_agents_key_may_switch_it_on_but_a_session_may_not(store: Store, project: str) -> None:
+    one = as_session(work(store, project, 'T-1'))
+    with pytest.raises(Refused, match='A session does not change the rules'):
+        projects.update(store, one, project, settings={'main_checks': ON})
+    place = projects.place(store, project, '')
+    assert checks.wanted(store, projects.get(store, project), place) is None
     projects.update(store, AGENT, project, settings={'main_checks': ON})
-    assert checks.wanted(store, projects.get(store, project), projects.place(store, project, ''))
+    assert checks.wanted(store, projects.get(store, project), place)
