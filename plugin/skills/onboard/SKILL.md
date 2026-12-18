@@ -43,7 +43,7 @@ Tell the person in a few lines: name and id, what you bring (how many tickets an
 
 ## 5. Its own screens
 
-Kairos has boards, documents, sessions and branches for everybody. What is special about this project gets a screen of its own: test scores over time (`scores`), wireframes or screenshots (`gallery`), a list to look things up in (`table`), or a page of its own HTML (`page`). Make the ones for which there is something to show now, with `save_screen` and `post_to_screen`; choose an icon with `settings.icon`. A picture goes up with `send.py picture FILE < THAT-FILE`, which gives the id for its entry. Propose others, at most two.
+Kairos has boards, documents, sessions and branches for everybody. What is special about this project gets a screen of its own: test scores over time (`scores`), wireframes or screenshots (`gallery`), a list to look things up in (`table`), or a page of its own HTML (`page`). Make the ones for which there is something to show now, with `save_screen` and `post_to_screen`; choose an icon with `settings.icon`. A picture goes up with `send.py picture FILE < THAT-FILE`, which gives the id for its entry. Pages kept elsewhere, such as Claude artifacts, go on the screen `links`, which every project has: `post_to_screen` with `title`, `link` and `text`. Propose others, at most two.
 
 ## 6. Check and tell
 
