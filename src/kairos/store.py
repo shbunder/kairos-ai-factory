@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, machine TEXT NOT NULL, kind TEXT NOT NULL, session TEXT, payload TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'waiting', error TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
   taken REAL, finished REAL);
+CREATE INDEX IF NOT EXISTS jobs_by_session ON jobs (session);
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY, project TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS keys (
@@ -126,17 +127,31 @@ GROWN = (
     ('asks', 'says', "TEXT NOT NULL DEFAULT 'ask'"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
+    # What somebody said in it: see hearing.py. `null` is a job of an older version: see older.py.
+    ('jobs', 'entries', "TEXT NOT NULL DEFAULT 'null'"),
+    # The job that brings it to the orchestrator.
+    ('messages', 'job', "TEXT NOT NULL DEFAULT ''"),
+    # Whether an answer went on its way to a session. What is older than this counts as told.
+    ('asks', 'told', 'INTEGER NOT NULL DEFAULT 1'),
     # Who answered, and who said a line to a session. Empty on what is older than that.
     ('asks', 'answered_by', "TEXT NOT NULL DEFAULT ''"),
     ('session_log', 'by', "TEXT NOT NULL DEFAULT ''"),
     # `member` or `guest` when somebody the owner invited did this; empty otherwise.
     ('asks', 'invited', "TEXT NOT NULL DEFAULT ''"),
     ('activity', 'invited', "TEXT NOT NULL DEFAULT ''"),
+    # The key an upload address was made with. It ends with that one.
+    ('keys', 'made_with', 'TEXT'),
+    # Whose key it is: somebody the owner invited. Empty, as on every key from before this: the owner's.
+    ('keys', 'person', "TEXT NOT NULL DEFAULT ''"),
+    # Whoever was behind its start, beside the owner. Its machine's owner is behind it too: see who.py.
+    ('sessions', 'people', "TEXT NOT NULL DEFAULT '[]'"),
+    # Of one opened by hand: whose key it took its ticket with. Empty: the owner's. NULL: not known.
+    ('sessions', 'person', 'TEXT'),
 )
 
 JSON_FIELDS = {
     'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier', 'entries',
-    'names', 'unproven',
+    'names', 'people', 'unproven',
 }  # fmt: skip
 
 

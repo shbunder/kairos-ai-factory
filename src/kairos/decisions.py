@@ -26,12 +26,12 @@ def record(
     session: str = '',
 ) -> Row:
     """`session`: for one opened by hand, so its question shows where it came from."""
-    who.may_use(project)
+    who.may_change(project)
     settings = projects.get(store, project)['settings']
     if not what.strip() or not why.strip():
         raise Refused('Say what you would do, and why.')
     mine = store.one('SELECT * FROM sessions WHERE id = ?', who.session) if who.session else None
-    ticket = ticket or (mine or {}).get('ticket') or ''
+    ticket = ticket or tickets.of_session(store, project, who.session or session) or ''
     if ticket:
         tickets.get(store, project, ticket)
     options = [one for one in options or [] if one.strip() and one != what]

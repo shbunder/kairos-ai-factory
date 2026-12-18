@@ -33,6 +33,14 @@ def permission() -> str:
     return json.loads(done.stdout)['hookSpecificOutput']['decision']['behavior']
 
 
+def reads(line: str) -> str:
+    """Says that it read this message, as Claude Code does."""
+    told = json.loads(line)
+    if '--replay-user-messages' in sys.argv:
+        tell(**told, isReplay=True)
+    return told['message']['content']
+
+
 def answer(text: str, turn: int) -> None:
     if 'please crash' in text:
         sys.exit('out of memory')
@@ -41,7 +49,7 @@ def answer(text: str, turn: int) -> None:
     if 'please show' in text:
         tell(type='kairos-place', address='https://app.example/s1', name='Kairos thing builder T-1')
     if 'please take along' in text:
-        text = 'together ' + json.loads(sys.stdin.readline())['message']['content']
+        text = 'together ' + reads(sys.stdin.readline())
         tell(type='assistant', message={'content': [{'type': 'text', 'text': text}]})
         tell(type='result', is_error=False, total_cost_usd=0.5)
         return
@@ -172,7 +180,7 @@ def main() -> None:
             file.write(json.dumps(seen) + '\n')
         tell(type='system', subtype='init')
         for turn, line in enumerate(sys.stdin, 1):
-            answer(json.loads(line)['message']['content'], turn)
+            answer(reads(line), turn)
 
 
 if __name__ == '__main__':
