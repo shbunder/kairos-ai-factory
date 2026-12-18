@@ -1,0 +1,60 @@
+"""Sessions somebody opened by hand, as they tell about themselves: the plugin's hooks say so at once. A
+machine's report tells the same later, and which machine it is: see `_see_sessions` in floor.py."""
+
+from kairos import floor, projects
+from kairos.errors import Refused
+from kairos.given import only
+from kairos.store import Row, Store, now
+from kairos.who import Who
+
+TELLS = {'id': str, 'state': str, 'waiting': str, 'at': float, 'repo': str, 'folder': str, 'branch': str}
+STATES = ('working', 'waiting', 'idle', 'ended')
+SHOWN = ('waiting', 'folder', 'branch')
+LONGEST = 300  # characters of each of those
+
+
+def heard(store: Store, who: Who, told: Row) -> bool:
+    """False when this is not news, or the board does not show that session: no machine told about it and its
+    folder belongs to no project, or Kairos started it."""
+    if not who.by_hand:
+        raise Refused('Only a key for Claude Code tells about a session opened by hand.', 403)
+    one = {name: v[:LONGEST] if name in SHOWN else v for name, v in only(told, TELLS).items()}
+    if not one.get('id') or one.get('state') not in STATES:
+        raise Refused(f'Say which session it is, and its state: {", ".join(STATES)}.')
+    at = min(one.get('at', now()), now())
+    with store.change():
+        old = store.one('SELECT * FROM sessions WHERE id = ?', one['id'])
+        if old and (old['ours'] or not who.sees(old['project']) or at < old['told_at']):
+            return False
+        has = store.one('SELECT key, project FROM tickets WHERE session = ?', one['id'])
+        found = projects.by_repo(store, one.get('repo', ''))
+        project = (has or {}).get('project') or (found or {}).get('id') or (old or {}).get('project')
+        unknown = old is None and (project is None or one['state'] == 'ended')
+        if unknown or not who.sees(project):
+            return False
+        if one['state'] == 'ended':
+            if old['state'] not in floor.OVER:
+                floor.end(store, one['id'], 'ended')
+            store.set('sessions', {'id': one['id']}, told_at=at)
+            return True
+        new = {'state': one['state'], 'waiting': one.get('waiting', ''), 'project': project}
+        new |= {name: one[name] for name in ('folder', 'branch') if name in one}
+        if old is None:
+            new |= {'machine': '', 'started': now(), **({'ticket': has['key']} if has else {})}
+            store.add('sessions', id=one['id'], updated=now(), told_at=at, **new)
+        else:
+            store.set('sessions', {'id': one['id']}, updated=now(), told_at=at, **new)
+    for place in {project, old['project'] if old else project}:
+        store.tell(place or '', 'sessions')
+    return True
+
+
+def tidy(store: Store) -> None:
+    """One round: where no runner is, nobody tells that a session was cut off. After a day without a word
+    it is over, and its ticket is free; a next word brings it back."""
+    for one in store.all(
+        "SELECT id FROM sessions WHERE ours = 0 AND machine = '' AND told_at < ?"
+        " AND state NOT IN ('ended', 'failed')",
+        now() - floor.DAY,
+    ):
+        floor.end(store, one['id'], 'ended')

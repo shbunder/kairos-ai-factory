@@ -10,7 +10,7 @@ An agent is one class with the methods of `CodingAgent` in [`src/kairos/runner/a
 | `shows` | Can a session here be seen in the agent's own app? |
 | `command`, `environment` | How to start it, from an `Order`: role, folder, key, model, go on or begin |
 | `message` | How a person's words go to its input |
-| `read` | What a line of its output means: words, a tool, the end of a turn, the cost, and the address and name its own app shows the session under |
+| `read` | What a line of its output means: words, a tool, the end of a turn, the cost, the address and name its own app shows the session under, and that somebody answered, stopped or spoke to it there |
 | `far`, `away` | Does it work outside this machine? And for one session: may that work still go on, also when its program here has ended? Kairos keeps such a session and its ticket until its program says that the work is over |
 | `farewell` | A line for its input while its work goes on elsewhere: that is to stop, and the program ends once it sees that it did |
 | `state` | The machine's sign-in and how full the plan is |

@@ -10,6 +10,9 @@ from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, MEMBER, Who
 
+# Somebody answered a permission question in the agent's own window. This is no answer to the agent.
+ELSEWHERE = 'It was answered where the session is shown'
+
 
 def add(
     store: Store,
@@ -95,10 +98,12 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
             told = _told(who, ask, text)
             tickets.note(store, ask['project'], ask['ticket'], 'decision', told, who, text, id)
         else:
-            # It goes on when its machine has a place: see `let_on` in floor.py.
+            # It goes on when its machine has a place: see `let_on` in floor.py. With another such question
+            # open it still waits.
             store.run(
                 "UPDATE sessions SET state = 'held', waiting = '', updated = ?"
-                " WHERE id = ? AND state = 'waiting'",
+                " WHERE id = ? AND state = 'waiting' AND NOT EXISTS (SELECT 1 FROM asks"
+                " WHERE session = sessions.id AND kind = 'permission' AND answered IS NULL)",
                 now(), ask['session'],
             )  # fmt: skip
             store.tell(ask['project'], 'sessions')

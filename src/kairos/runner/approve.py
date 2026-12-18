@@ -11,17 +11,20 @@ import httpx
 LONGEST = 11 * 3600
 
 
-def owner_says(hub: httpx.Client, told: dict[str, object]) -> str:
+def owner_says(hub: httpx.Client, told: dict[str, object]) -> str | None:
+    """None when somebody answered in the agent's own window: then this has no say in it."""
     id = hub.post('/api/hook/permission', json=told).raise_for_status().json()['id']
     until = time.monotonic() + LONGEST
     while time.monotonic() < until:
         try:
-            answer = hub.get(f'/api/hook/permission/{id}').raise_for_status().json()['answer']
+            heard = hub.get(f'/api/hook/permission/{id}').raise_for_status().json()
         except httpx.TransportError:
             time.sleep(5)  # the hub restarts; the question is still there
             continue
-        if answer is not None:
-            return str(answer)
+        if heard.get('settled'):
+            return None
+        if heard['answer'] is not None:
+            return str(heard['answer'])
     return 'No answer in time.'
 
 
@@ -35,6 +38,8 @@ def main() -> None:
             answer = owner_says(hub, json.load(sys.stdin))
     except httpx.HTTPError as problem:
         answer = f'The owner could not be asked: {problem}'
+    if answer is None:
+        return
     decision = {'behavior': 'allow'} if answer == 'Allow' else {'behavior': 'deny', 'message': answer}
     print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': decision}}))
 

@@ -12,6 +12,7 @@ from kairos.runner.agents import CodingAgent, Heard, Order
 from kairos.store import Row
 
 NOTHING_FOLLOWS = 30.0
+STOPPED = 'Somebody stopped it where the app shows it. It waits for what you say next.'
 
 type Tell = Callable[[str, Row], str]
 
@@ -131,12 +132,28 @@ class Running:
             self.close()
 
     def _elsewhere(self, heard: Heard) -> Row:
+        if heard.at_work is not None:
+            return self._here(heard.at_work, heard.settled)
+        if heard.away is None:
+            return {}
         self.away = bool(heard.away)
         if heard.ended:
             return {'away': False, 'state': 'ended'}
         if heard.doubt:
             return {'away': True, 'state': 'waiting', 'waiting': heard.doubt}
         return {'away': True, 'state': 'working'} if self.away else {'away': False}
+
+    def _here(self, at_work: bool, settled: float) -> Row:
+        """Somebody was at this session where the app shows it: spoke to it, answered it, or stopped it.
+        `settled`: how many seconds ago, as the hub has another clock."""
+        since = {'settled': max(0.0, time.time() - settled)} if settled else {}
+        if at_work:
+            self.quiet_since = None
+            return {'state': 'working', **since}
+        with self._count:
+            self._unanswered = 0  # that turn never ends
+        self.quiet_since = time.monotonic()
+        return {'state': 'waiting', 'waiting': STOPPED, **since}
 
     def _listen(self) -> None:
         for line in self._process.stdout or ():
@@ -148,8 +165,7 @@ class Running:
                 news['lines'] = heard.lines
             if heard.address:
                 news |= {'address': heard.address, 'seen_as': heard.seen_as}
-            if heard.away is not None:
-                news |= self._elsewhere(heard)
+            news |= self._elsewhere(heard)
             if heard.turn_over:
                 # The agent counts from the start of its process; the hub adds up.
                 news |= {**self._turn_over(), 'cost': max(0.0, heard.cost - self._cost)}

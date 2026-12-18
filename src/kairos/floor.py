@@ -32,6 +32,8 @@ AWAY = (
     ' ticket. Look at {where}. When you see there that it is over, press Stop.'
 )
 RESTARTED = 'The machine restarted while you worked. See where you were, and go on.'
+BEFORE = 30.0  # a runner that does not say when it looked did so at most this many seconds ago
+LAGS = 2.0  # an agent's own list of sessions may be this many seconds behind
 AGAIN = 30.0  # a job taken this many seconds ago, and not finished, is offered again
 TRIES = 3  # sessions of one role on one ticket, started by themselves
 DAY = 86400.0  # the ceiling on sessions per day counts this many seconds back
@@ -167,20 +169,23 @@ def report(store: Store, name: str, told: Row) -> None:
     with store.change():
         store.put('machines', ('id',), id=name, seen=now(), report=_kept(told))
         if 'sessions' in told:
-            _see_sessions(store, name, told['sessions'])
+            looked = told.get('looked')
+            looked = min(looked, now()) if type(looked) in (int, float) else now() - BEFORE
+            _see_sessions(store, name, told['sessions'], looked)
         for project, found in (told.get('branches') or {}).items():
             _see_branches(store, name, project, found)
     if not was_on:
         store.tell('', 'machines')
 
 
-def _see_sessions(store: Store, name: str, seen: list[Row]) -> None:
-    """Sessions somebody opened by hand. The ones Kairos started report for themselves."""
+def _see_sessions(store: Store, name: str, seen: list[Row], looked: float) -> None:
+    """Sessions somebody opened by hand. The ones Kairos started report for themselves. `looked`: when the
+    machine saw this. What such a session told itself after that (see byhand.py) is newer."""
     known = {r['id']: r for r in store.all('SELECT * FROM sessions WHERE machine = ?', name)}
     touched: set[str] = set()
     for one in seen:
         old = known.get(one['id']) or store.one('SELECT * FROM sessions WHERE id = ?', one['id'])
-        if old and (old['ours'] or old['machine'] != name):
+        if old and (old['ours'] or old['machine'] not in (name, '')):  # '': only it told about itself
             continue  # it tells its own news, or it is somebody else's
         # It belongs where its ticket is; without one, where its folder is.
         has = store.one('SELECT key, project FROM tickets WHERE session = ?', one['id'])
@@ -190,7 +195,9 @@ def _see_sessions(store: Store, name: str, seen: list[Row]) -> None:
             'folder': one.get('folder') or '', 'branch': one.get('branch') or '',
             'project': project['id'] if project else (old or {}).get('project'),
         }  # fmt: skip
-        if old is None or any(old[k] != v for k, v in new.items()):
+        if old and looked < old['told_at'] + LAGS:
+            new |= {'state': old['state'], 'waiting': old['waiting']}
+        if old is None or old['machine'] != name or any(old[k] != v for k, v in new.items()):
             started = one.get('started') or now()
             if old is None:  # it may have taken a ticket before this machine told about it
                 new |= {'ticket': has['key']} if has else {}
@@ -198,7 +205,8 @@ def _see_sessions(store: Store, name: str, seen: list[Row]) -> None:
             touched.add(new['project'] or '')
     here = {one['id'] for one in seen}
     for old in known.values():
-        if not old['ours'] and old['state'] not in OVER and old['id'] not in here:
+        gone = old['state'] not in OVER and old['id'] not in here and looked >= old['told_at'] + LAGS
+        if not old['ours'] and gone:
             end(store, old['id'], 'ended')
     for project in touched:
         store.tell(project, 'sessions')
@@ -661,7 +669,8 @@ def _say(
         _job(store, one['machine'], 'say', id, {'text': given})
         if one['state'] != 'held':  # else it keeps its turn in the line
             state = 'starting' if one['state'] in AT_WORK else 'held'
-            store.set('sessions', {'id': id}, state=state, waiting='', updated=now())
+            if not _asks_permission(store, id):  # else it hears this once that is answered
+                store.set('sessions', {'id': id}, state=state, waiting='', updated=now())
         let_on(store, one['machine'])
         _log(store, id, by, text, who.name)
     store.tell(one['project'], 'sessions')
@@ -764,14 +773,33 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
     store.tell(one['project'] or '', 'asks')
 
 
-def _forget_permissions(store: Store, one: Row, why: str) -> None:
-    """Whoever asked is no longer there to hear the answer."""
+def _forget_permissions(store: Store, one: Row, why: str, before: float | None = None) -> None:
+    """Whoever asked is no longer there to hear the answer, or does not need it. `before`: only what was asked
+    until then."""
     store.run(
         'UPDATE asks SET answer = ?, answered = ?'
-        " WHERE session = ? AND kind = 'permission' AND answered IS NULL",
-        why, now(), one['id'],
+        " WHERE session = ? AND kind = 'permission' AND answered IS NULL AND at <= ?",
+        why, now(), one['id'], now() if before is None else before,
     )  # fmt: skip
     store.tell(one['project'] or '', 'asks')
+
+
+def _asks_permission(store: Store, id: str) -> str:
+    """The question it cannot go on without. As long as one is open, it waits."""
+    ask = store.one(
+        "SELECT question FROM asks WHERE session = ? AND kind = 'permission' AND answered IS NULL", id
+    )
+    return ask['question'] if ask else ''
+
+
+def _may_go_on(store: Store, one: Row, state: str, waiting: str) -> tuple[str, str]:
+    """One that says it is at work is not while a question is open, and one that is held gets on only with a
+    place."""
+    if state not in AT_WORK:
+        return state, waiting
+    if question := _asks_permission(store, one['id']):
+        return ('waiting' if one['state'] != 'held' else ''), question
+    return ('' if one['state'] == 'held' else state), ''
 
 
 def _after_turn(store: Store, one: Row, given: list[str]) -> tuple[str, str]:
@@ -816,8 +844,10 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             state = 'working' if closing else state
         elif state == 'idle':
             state, waiting = _after_turn(store, one, news.get('given') or [])
-        if one['state'] == 'held' and state in AT_WORK:
-            state = ''  # only a place lets it on
+        if 'settled' in news and one['state'] not in OVER:
+            _forget_permissions(store, one, asks.ELSEWHERE, now() - float(news['settled']))
+            one['state'] = state  # also when it was held: it is at work already, place or not
+        state, waiting = _may_go_on(store, one, state, waiting)
         if state and state not in OVER and one['state'] not in OVER:  # late news wakes nobody
             store.set('sessions', {'id': id}, state=state, waiting=waiting)
         cost = one['cost'] + float(news.get('cost') or 0)

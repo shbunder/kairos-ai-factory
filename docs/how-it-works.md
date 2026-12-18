@@ -35,6 +35,13 @@ A project has a few named agents: Orchestrator, Builder, Reviewer, QA and Lander
 - **A ticket can be for somebody**: an agent, the owner or a member. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
 - **The orchestrator is the one agent that hands tickets to the others.** The hub refuses that to any other agent's session, and refuses the orchestrator a ticket that is for a person: it cannot start a session on it, wake one up for it, or take it itself. A session that has the ticket already keeps it until it stops, and only a person can give it to an agent.
 
+**What a session says of itself.** *Working*: it is in a turn, or something it started in the background still runs. *Waits for you*: it asks for a permission or asks you something, or you stopped its turn in its window. *Quiet*, for one opened by hand, and *Finished*, for one Kairos started: its turn is over and nothing runs.
+
+- **One Kairos started** says so through its runner. When it shows in the Claude app and you answer, stop or write to it there, Kairos hears that too: the question on the page closes. That you stopped a turn in the middle shows within half a minute.
+- **One opened by hand** says so through the plugin's hooks, within a second or two, also on a machine without a runner. The hooks come with the plugin; your own Claude settings stay as they are. They work beside the session and never hold it up, also when the hub is slow or away. They send the session's id, its state, what kind of answer it waits for, and its folder, repository and branch; never what was said or what it wants to do. Only sessions in a folder of a project show this way. A script that runs Claude for one answer does not.
+- **A runner reports the same every fifteen seconds**, from Claude Code's own list of sessions. That sets right what a hook could not tell. Where no runner is, a session that fell silent for a day counts as over.
+- With several questions open, a session waits until the last one is answered, as Claude Code says it too. Another part of it may go on meanwhile.
+
 The page *Who is at work* shows who is at work on what, since when, and where to open it in the Claude app, or why it is not there.
 
 ## Where the orchestrator runs

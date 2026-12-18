@@ -78,11 +78,12 @@ class ClaudeCode:
         # -I: a file in the folder it works in must not stand in for one of ours.
         python = f'"{sys.executable}" -I -m'
         approve = {'type': 'command', 'command': f'{python} kairos.runner.approve', 'timeout': 43200}
-        hooks = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
+        hooks: dict[str, list[Row]] = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
         if seen:
             told = shlex.quote(str(notes / 'events.jsonl'))
             keep = {'type': 'command', 'command': f'{python} {claude_seen.__name__} --note {told}'}
-            hooks |= {event: [{'matcher': '', 'hooks': [keep]}] for event in ('SessionStart', 'Stop')}
+            for event in claude_seen.EVENTS:
+                hooks.setdefault(event, []).append({'matcher': '', 'hooks': [keep]})
         return {
             'permissions': {'allow': ['mcp__kairos'], 'disableBypassPermissionsMode': 'disable'},
             'hooks': hooks,
@@ -112,6 +113,8 @@ class ClaudeCode:
             return self._result(told)
         if told.get('type') == claude_seen.PLACE:
             return Heard(address=told['address'], seen_as=told['name'])
+        if told.get('type') == claude_seen.HERE:
+            return Heard(at_work=told['at_work'], settled=told['settled'])
         return Heard()
 
     def _result(self, told: Row) -> Heard:

@@ -3,7 +3,7 @@ import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open,
 
 const GROUPS = [['Waits for you', ['waiting']], ['At work', ['working', 'starting', 'queued', 'held']], ['Quiet', ['idle']], ['Finished', ['ended', 'failed']]];
 
-export const Where = ({ machines, id, size = 13 }) => { const m = machines.find((x) => x.id === id); return html`<span class="row" style="gap:5px" title=${m && !m.on ? 'This machine is off' : ''}><${Icon} name=${MACHINE[m?.kind] || 'server'} size=${size} /><span class="cut">${m?.name || id}${m && !m.on ? ' (off)' : ''}</span></span>`; };
+export const Where = ({ machines, id, size = 13 }) => { const m = machines.find((x) => x.id === id); return html`<span class="row" style="gap:5px" title=${m && !m.on ? 'This machine is off' : ''}><${Icon} name=${MACHINE[m?.kind] || 'server'} size=${size} /><span class="cut">${m?.name || id || 'A machine without a runner'}${m && !m.on ? ' (off)' : ''}</span></span>`; };
 
 const OVER = ['ended', 'failed'];
 const Doing = ({ s }) => html`<span class=${s.ticket ? 'mono' : 'dim'}>${DOING(s)}</span>`;
