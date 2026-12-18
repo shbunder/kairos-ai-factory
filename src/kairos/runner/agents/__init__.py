@@ -23,9 +23,9 @@ class Order:
     folder: Path  # where it works
     notes: Path  # a private folder of its own, outside the code
     hub: str
-    key: str
-    headers: dict[str, str]
-    environment: dict[str, str]
+    key: str = field(repr=False)
+    headers: dict[str, str] = field(repr=False)
+    environment: dict[str, str] = field(repr=False)
     model: str = ''
     permission_mode: str = 'auto'
     resume: bool = False
@@ -86,6 +86,11 @@ class CodingAgent(Protocol):
     def state(self) -> Row:
         """The machine's sign-in and plan: signed_in_until, plan, version, trouble, and `shows`: whether
         its sessions can be seen in the agent's own app."""
+        ...
+
+    def connect(self, address: str, key: str) -> None:
+        """Gives the sessions a person opens on this machine the factory's tools, from now on. The key
+        goes where this agent keeps its secrets, and never on a command line."""
         ...
 
     def others(self) -> list[Row] | None:

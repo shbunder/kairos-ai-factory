@@ -1,6 +1,6 @@
 [project]
 name = "kairos"
-version = "0.1.0"
+dynamic = ["version"]
 description = "A self-hosted factory floor for software built by AI coding sessions: tickets, documents, sessions and screens, kept apart from the code."
 requires-python = ">=3.12"
 license = { text = "MIT" }
@@ -20,6 +20,11 @@ kairos = "kairos.cli:main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "code"
+path = "build_version.py"
+expression = "version()"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/kairos"]

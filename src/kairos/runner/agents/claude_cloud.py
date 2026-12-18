@@ -101,6 +101,9 @@ class ClaudeCloud(ClaudeCode):
     def state(self) -> Row:
         return {}  # the sign-in and the plan are those of Claude Code on this machine
 
+    def connect(self, address: str, key: str) -> None:
+        """Nothing: the sessions a person opens on this machine are Claude Code's own."""
+
     def others(self) -> list[Row]:
         return []
 
