@@ -21,6 +21,7 @@ from kairos import asks, bring, crew, decisions, docs, floor, projects, screens,
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.front import Front
+from kairos.given import only
 from kairos.settings import Settings
 from kairos.store import Row, Store, now
 from kairos.tools import make_tools
@@ -40,13 +41,9 @@ SEALED = (
     "img-src data: blob:; font-src data:; frame-ancestors 'self'"
 )
 
+TEXT = {'text': str}
+
 type Json = Annotated[dict[str, Any], Body()]
-
-
-def _only(told: Row, names: tuple[str, ...]) -> Row:
-    """What comes in from outside reaches a function only by the names given here: functions also have
-    switches that are for Kairos itself."""
-    return {name: told[name] for name in names if name in told}
 
 
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
@@ -188,8 +185,9 @@ def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
     def sign_in(told: Json, request: Request) -> JSONResponse:
         answer = JSONResponse({'ok': True})
         secure = request.headers.get('x-forwarded-proto', request.url.scheme) == 'https'
+        key = only(told, {'key': str}).get('key', '')
         answer.set_cookie(
-            COOKIE, door.sign_in(str(told.get('key', ''))), max_age=STAYS, httponly=True, samesite='strict',
+            COOKIE, door.sign_in(key), max_age=STAYS, httponly=True, samesite='strict',
             secure=secure,
         )  # fmt: skip
         return answer
@@ -209,11 +207,12 @@ def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
 
     @hub.post('/api/keys')
     def new_key(told: Json, _: Who = owner) -> Row:
-        kind, name = str(told.get('kind')), str(told.get('name', '')).strip()
+        given = only(told, {'kind': str, 'name': str, 'project': str})
+        kind, name = given.get('kind', ''), given.get('name', '').strip()
         if kind == 'owner' or not name:
             raise Refused('A key needs a name, and is for a machine or an agent.')
         return {
-            'key': make_key(door.store, kind, name, told.get('project') or None),
+            'key': make_key(door.store, kind, name, given.get('project') or None),
             'address': settings.address,
         }
 
@@ -236,12 +235,12 @@ def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -
 
     @hub.post('/api/people')
     def invite(told: Json, who: Who = owner) -> Row:
-        address, name = str(told.get('address', '')), str(told.get('name', ''))
-        return crew.invite(store, who, address, name, settings.owner_email)
+        given = only(told, {'address': str, 'name': str})
+        return crew.invite(store, who, given.get('address', ''), given.get('name', ''), settings.owner_email)
 
     @hub.put('/api/people/{id}/projects/{project}')
     def let_into(id: str, project: str, told: Json, who: Who = owner) -> Row:
-        crew.let_into(store, who, id, project, str(told.get('role', '')))
+        crew.let_into(store, who, id, project, only(told, {'role': str}).get('role', ''))
         return {'ok': True}
 
     @hub.delete('/api/people/{id}')
@@ -279,11 +278,11 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/projects')
     def create(told: Json, who: Who = owner) -> Row:
-        return projects.create(store, who, **_only(told, ('id', 'name', 'about', 'repo', 'settings')))
+        return projects.create(store, who, **only(told, projects.NEW))
 
     @hub.patch('/api/projects/{project}')
     def update(project: str, told: Json, who: Who = owner) -> Row:
-        return projects.update(store, who, project, **_only(told, projects.CHANGE))
+        return projects.update(store, who, project, **only(told, projects.CHANGE))
 
     @hub.get('/api/projects/{project}/activity')
     def activity(project: str, who: Who = person, before: int = 0) -> list[Row]:
@@ -337,7 +336,7 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post(base)
     def add(project: str, told: Json, who: Who = person) -> Row:
-        return tickets.add(store, who, project, **{'title': '', **_only(told, tickets.NEW)})
+        return tickets.add(store, who, project, **{'title': '', **only(told, tickets.NEW)})
 
     @hub.get(base + '/{key}')
     def one(project: str, key: str, who: Who = person) -> Row:
@@ -345,26 +344,28 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.patch(base + '/{key}')
     def edit(project: str, key: str, told: Json, who: Who = person) -> Row:
-        return tickets.edit(store, who, project, key, **_only(told, tickets.CHANGE))
+        return tickets.edit(store, who, project, key, **only(told, tickets.CHANGE))
 
     @hub.post(base + '/{key}/move')
     def move(project: str, key: str, told: Json, who: Who = person) -> Row:
+        given = only(told, {'state': str, 'why': str, 'before': str})
         with store.change():
-            if told.get('state'):
-                tickets.move(store, who, project, key, told['state'], told.get('why', ''))
-            if 'before' in told:
-                tickets.place(store, who, project, key, told['before'])
+            if given.get('state'):
+                tickets.move(store, who, project, key, given['state'], given.get('why', ''))
+            if 'before' in told:  # null puts it last
+                tickets.place(store, who, project, key, given.get('before'))
         return tickets.full(store, who, project, key)
 
     @hub.post(base + '/{key}/comment')
     def comment(project: str, key: str, told: Json, who: Who = person) -> Row:
-        tickets.comment(store, who, project, key, str(told.get('text', '')))
+        tickets.comment(store, who, project, key, only(told, TEXT).get('text', ''))
         return tickets.full(store, who, project, key)
 
     @hub.post(base + '/{key}/start')
     def start(project: str, key: str, told: Json, who: Who = person) -> Row:
-        chosen = {k: told[k] for k in ('role', 'machine', 'words') if told.get(k)}
-        return floor.start(store, who, project, key, **chosen)
+        return floor.start(
+            store, who, project, key, **only(told, {'role': str, 'machine': str, 'words': str})
+        )
 
 
 def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
@@ -372,7 +373,7 @@ def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/asks/{id}')
     def answer(id: str, told: Json, who: Who = person) -> Row:
-        ask = asks.answer(store, who, id, str(told.get('answer', '')))
+        ask = asks.answer(store, who, id, only(told, {'answer': str}).get('answer', ''))
         if ask['kind'] == 'permission':
             floor.let_on(store, floor.session(store, ask['session'])['machine'])
         floor.hear_answer(store, who, ask)
@@ -389,7 +390,7 @@ def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/decisions/{id}/overturn')
     def overturn(id: str, told: Json, who: Who = owner) -> Row:
-        one = decisions.overturn(store, who, id, str(told.get('instead', '')))
+        one = decisions.overturn(store, who, id, only(told, {'instead': str}).get('instead', ''))
         floor.tell_overturned(store)
         return one
 
@@ -409,9 +410,8 @@ def _document_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.put(base + '/{path:path}')
     def save(project: str, path: str, told: Json, who: Who = person) -> Row:
-        return docs.save(
-            store, who, project, path, str(told.get('body', '')), told.get('title', ''), told.get('version')
-        )
+        given = only(told, {'body': str, 'title': str, 'version': int})
+        return docs.save(store, who, project, path, **{'body': '', **given})
 
     @hub.delete(base + '/{path:path}')
     def remove(project: str, path: str, who: Who = owner) -> Row:
@@ -497,7 +497,7 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/sessions/{id}/say')
     def say(id: str, told: Json, who: Who = person) -> Row:
-        floor.say(store, who, id, str(told.get('text', '')))
+        floor.say(store, who, id, only(told, TEXT).get('text', ''))
         return {'ok': True}
 
     @hub.post('/api/sessions/{id}/stop')
@@ -519,7 +519,7 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/projects/{project}/thread')
     def talk(project: str, told: Json, who: Who = owner) -> Row:
-        floor.talk(store, who, project, str(told.get('text', '')))
+        floor.talk(store, who, project, only(told, TEXT).get('text', ''))
         return {'ok': True}
 
 

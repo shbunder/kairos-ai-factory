@@ -8,6 +8,7 @@ from typing import Any
 
 from kairos import docs, projects, tickets
 from kairos.errors import Refused, missing
+from kairos.given import only
 from kairos.store import Row, Store, new_id, now
 from kairos.who import Who, make_key, who_has
 
@@ -34,8 +35,12 @@ def take(store: Store, who: Who, told: Row) -> Row:
     """All or nothing. What is already here stays as it is, so the same files can come twice."""
     project = who.project or ''
     with store.change():
-        new_docs = [one for one in told.get('docs') or [] if _doc(store, who, project, one)]
-        new_tickets = [one for one in told.get('tickets') or [] if _ticket(store, who, project, one)]
+        given = only(told, {'docs': [dict], 'tickets': [dict]})
+        shape = {'path': str, 'title': str, 'body': str}
+        new_docs = [d for one in given.get('docs', []) if _doc(store, who, project, d := only(one, shape))]
+        new_tickets = [
+            t for one in given.get('tickets', []) if _ticket(store, who, project, t := only(one, tickets.NEW))
+        ]
         for one in new_tickets:  # only now: a ticket may wait for one further on in the list
             if one.get('blocked_by'):
                 tickets.edit(store, who, project, one['key'], blocked_by=one['blocked_by'], quiet=True)
@@ -46,10 +51,10 @@ def take(store: Store, who: Who, told: Row) -> Row:
 
 
 def _doc(store: Store, who: Who, project: str, one: dict[str, Any]) -> bool:
-    path = str(one.get('path', ''))
+    path = one.get('path', '')
     if store.one('SELECT path FROM docs WHERE project = ? AND path = ?', project, path):
         return False
-    docs.save(store, who, project, path, str(one.get('body', '')), str(one.get('title', '')), quiet=True)
+    docs.save(store, who, project, path, one.get('body', ''), one.get('title', ''), quiet=True)
     return True
 
 

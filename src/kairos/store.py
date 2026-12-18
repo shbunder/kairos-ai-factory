@@ -111,10 +111,9 @@ GROWN = (
     # Who answered, and who said a line to a session. Empty on what is older than that.
     ('asks', 'answered_by', "TEXT NOT NULL DEFAULT ''"),
     ('session_log', 'by', "TEXT NOT NULL DEFAULT ''"),
-    # `member` or `guest` when somebody the owner invited did this, or made it happen; empty otherwise.
+    # `member` or `guest` when somebody the owner invited did this; empty otherwise.
     ('asks', 'invited', "TEXT NOT NULL DEFAULT ''"),
     ('activity', 'invited', "TEXT NOT NULL DEFAULT ''"),
-    ('sessions', 'stopped', "TEXT NOT NULL DEFAULT ''"),
 )
 
 JSON_FIELDS = {'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier'}

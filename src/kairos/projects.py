@@ -5,11 +5,15 @@ from typing import Any
 
 from kairos import sorting
 from kairos.errors import Refused, missing
+from kairos.given import Shape
 from kairos.store import Row, Store, now
 from kairos.who import Who
 
 # What may be said about a project that is there.
-CHANGE = ('name', 'about', 'repo', 'repos', 'archived', 'settings')
+NEW: Shape = {'id': str, 'name': str, 'about': str, 'repo': str, 'settings': dict}
+CHANGE: Shape = {
+    'name': str, 'about': str, 'repo': str, 'repos': [dict], 'archived': bool, 'settings': dict,
+}  # fmt: skip
 COLUMNS = ('backlog', 'active', 'closed')
 
 DEFAULTS: Row = {

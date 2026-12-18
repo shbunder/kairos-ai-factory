@@ -5,34 +5,25 @@ from typing import Any
 
 from kairos import crew, projects
 from kairos.errors import Refused, missing
+from kairos.given import Shape
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, Who
 
 TYPES = ('story', 'bug', 'finding', 'task', 'gate')
-EDITABLE = (
-    'title', 'body', 'done_when', 'type', 'milestone', 'area', 'priority', 'blocked_by', 'branch', 'covers',
-    'repo', 'assignee',
-)  # fmt: skip
+EDITABLE: Shape = {
+    'title': str, 'body': str, 'done_when': str, 'type': str, 'milestone': str, 'area': str, 'priority': int,
+    'blocked_by': [str], 'branch': str, 'covers': [str], 'repo': str, 'assignee': str,
+}  # fmt: skip
 # What a request may say about a ticket. `add` and `edit` have switches beside these, for Kairos itself.
-NEW = ('key', 'state', *EDITABLE)
-CHANGE = ('version', *EDITABLE)
+NEW: Shape = {'key': str, 'state': str, **EDITABLE}
+CHANGE: Shape = {'version': int, **EDITABLE}
 _KEY = re.compile(r'[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)+')
 
 
-def note(
-    store: Store,
-    project: str,
-    ticket: str | None,
-    kind: str,
-    text: str,
-    who: Who,
-    *,
-    cause: str = '',
-) -> None:
-    """`cause`: member or guest, when Kairos or a session does this because of somebody invited."""
+def note(store: Store, project: str, ticket: str | None, kind: str, text: str, who: Who) -> None:
     store.add(
         'activity', project=project, ticket=ticket, kind=kind, text=text, by=who.name,
-        invited=cause or who.roles.get(project, ''), at=now(),
+        invited=who.roles.get(project, ''), at=now(),
     )  # fmt: skip
     store.tell(project, 'activity')
 
@@ -379,7 +370,7 @@ def move(store: Store, who: Who, project: str, key: str, state: str, why: str = 
         )
         note(store, project, key, 'move', f'{target["title"]}{": " + why if why else ""}', who)
         if ticket['type'] == 'gate' and state == _passed(settings):
-            _pass(store, project, ticket, target, who)
+            _pass(store, project, ticket, target)
     store.tell(project, 'tickets')
     return get(store, project, key)
 
@@ -408,7 +399,7 @@ def _passed(settings: Row) -> str:
     return next(s['id'] for s in settings['states'] if s['column'] == 'closed')
 
 
-def _pass(store: Store, project: str, gate: Row, target: Row, who: Who) -> None:
+def _pass(store: Store, project: str, gate: Row, target: Row) -> None:
     """A gate that passes takes everything under it along."""
     closed = closed_keys(store, project)
     for key in gate['covers']:
@@ -417,7 +408,7 @@ def _pass(store: Store, project: str, gate: Row, target: Row, who: Who) -> None:
             store.run('UPDATE tickets SET version = version + 1 WHERE project = ? AND key = ?', project, key)
             store.set('tickets', where, state=target['id'], session=None, updated=now())
             text = f'{target["title"]}: its gate {gate["key"]} passed'
-            note(store, project, key, 'move', text, KAIROS, cause=who.roles.get(project, ''))
+            note(store, project, key, 'move', text, KAIROS)
 
 
 def claim(store: Store, who: Who, project: str, key: str, session: str, asked: Who | None = None) -> Row:

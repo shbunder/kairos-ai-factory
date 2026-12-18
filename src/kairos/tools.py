@@ -10,6 +10,7 @@ from fastmcp.server.middleware import Middleware, MiddlewareContext
 from kairos import asks, bring, decisions, docs, floor, projects, screens, sorting, tickets
 from kairos.door import Door
 from kairos.errors import Refused
+from kairos.given import only
 from kairos.store import Row, Store
 from kairos.who import Who
 
@@ -183,7 +184,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
                     raise Refused('Each ticket needs a title.')
                 if unknown := set(one) - set(tickets.NEW):
                     raise Refused(f'A ticket has no {", ".join(sorted(unknown))}.')
-                tickets.add(store, me, id, **one)
+                tickets.add(store, me, id, **only(one, tickets.NEW))
         return {'added': len(new)}
 
     @mcp.tool(annotations=change)
