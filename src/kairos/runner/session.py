@@ -125,10 +125,13 @@ class Running:
     def _listen(self) -> None:
         for line in self._process.stdout or ():
             heard = self.agent.read(line)
-            self._heard += 1
+            if not heard.address:  # where its app shows it is no sign of a next turn
+                self._heard += 1
             news: Row = {}
             if heard.lines:
                 news['lines'] = heard.lines
+            if heard.address:
+                news |= {'address': heard.address, 'seen_as': heard.seen_as}
             if heard.turn_over:
                 # The agent counts from the start of its process; the hub adds up.
                 news |= {**self._turn_over(), 'cost': max(0.0, heard.cost - self._cost)}

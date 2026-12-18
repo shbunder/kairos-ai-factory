@@ -32,6 +32,15 @@ DEFAULTS: Row = {
     # Which coding agent does the work. Each machine says which ones it has.
     'agent': 'claude-code',
     'areas': {},
+    # Who works here. The id is the role: its text is the document roles/<id>, or the factory's own.
+    # `machine`: where it runs, if not where the project does. `at_once`: 0 is as many as there is room for.
+    'agents': [
+        {'id': 'orchestrator', 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
+        {'id': 'builder', 'name': 'Builder', 'machine': '', 'at_once': 0},
+        {'id': 'reviewer', 'name': 'Reviewer', 'machine': '', 'at_once': 0},
+        {'id': 'tester', 'name': 'QA', 'machine': '', 'at_once': 0},
+        {'id': 'lander', 'name': 'Lander', 'machine': '', 'at_once': 0},
+    ],
     'permission_mode': 'auto',
     'models': {},
     # Which role works on a ticket that stands here, and whether sessions start by themselves.
@@ -86,9 +95,27 @@ def _check_kinds(given: Row) -> None:
             raise Refused(f'The setting {name} holds names.')
 
 
+def _check_agents(agents: list[Row]) -> None:
+    if not all(isinstance(one, dict) for one in agents):
+        raise Refused('The setting agents is a list, each with an id and a name.')
+    ids = [one.get('id') for one in agents]
+    if len(set(map(str, ids))) != len(ids) or 'orchestrator' not in ids:
+        raise Refused('Each agent has an id of its own, and one of them is the orchestrator.')
+    for one in agents:
+        if set(one) - {'id', 'name', 'machine', 'at_once'}:
+            raise Refused('An agent has an id, a name, a machine, and how many it does at_once.')
+        if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', str(one.get('id', ''))):
+            raise Refused('The id of an agent is small letters, digits and dashes, and starts with a letter.')
+        if not str(one.get('name', '')).strip() or not isinstance(one.get('machine', ''), str):
+            raise Refused('An agent needs a name, and its machine is a name too.')
+        if type(one.get('at_once', 0)) is not int or one.get('at_once', 0) < 0:
+            raise Refused('How many an agent does at_once is a whole number; 0 is any.')
+
+
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
-    for rule in ('auto', 'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day'):
+    rules = ('auto', 'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents')
+    for rule in rules:
         if before[rule] != after[rule]:
             who.only_owner(f'change {rule}')
     if {s['id'] for s in before['states'] if s.get('owner')} != {
@@ -104,6 +131,7 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
     _check_kinds(given)
     merged = {**before, **given}
     check_states(merged['states'])
+    _check_agents(merged['agents'])
     if merged['permission_mode'] not in ('auto', 'acceptEdits', 'manual', 'plan', 'dontAsk'):
         raise Refused(
             'permission_mode is auto, acceptEdits, manual, plan or dontAsk. Kairos never skips them all.'
@@ -148,6 +176,7 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
     if changes.get('settings'):
         fields['settings'] = _settings(who, changes['settings'], project['settings'])
         _states_in_use(store, id, fields['settings']['states'])
+        _agents_in_use(store, id, fields['settings'])
     if 'repo' in fields:
         who.only_owner('move a project to another repository')
         check_address(fields['repo'])
@@ -168,6 +197,17 @@ def _states_in_use(store: Store, id: str, states: list[Row]) -> None:
     used = {row['state'] for row in store.all('SELECT DISTINCT state FROM tickets WHERE project = ?', id)}
     if lost := used - {s['id'] for s in states}:
         raise Refused(f'Tickets still stand in: {", ".join(sorted(lost))}. Move them first.', 409)
+
+
+def _agents_in_use(store: Store, id: str, settings: Row) -> None:
+    """An agent that still has tickets stays. `@`: people are not in this list."""
+    closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
+    there = {one['id'] for one in settings['agents']}
+    there |= {*settings['workers'].values(), *settings['gate_workers'].values()}
+    for row in store.all('SELECT key, state, assignee FROM tickets WHERE project = ?', id):
+        given = row['assignee']
+        if given and not given.startswith('@') and given not in there and row['state'] not in closed:
+            raise Refused(f'{row["key"]} is still for {given}. Give it to somebody else first.', 409)
 
 
 def get(store: Store, id: str) -> Row:

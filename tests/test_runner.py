@@ -108,6 +108,13 @@ def test_the_orchestrator_reads_only_and_stays_for_the_next_message(go: Callable
     it.reaches(one['id'], 'idle')
 
 
+def test_where_the_app_shows_a_session_reaches_the_hub(go: Callable[..., Floor]) -> None:
+    it = go()
+    tickets.add(it.store, OWNER, 'thing', 'please show', key='T-1')
+    one = it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
+    assert (one['address'], one['seen_as']) == ('https://app.example/s1', 'Kairos thing builder T-1')
+
+
 def test_a_crash_is_told_on_the_ticket(go: Callable[..., Floor]) -> None:
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'please crash', key='T-1')

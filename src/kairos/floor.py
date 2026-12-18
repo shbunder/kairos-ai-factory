@@ -4,13 +4,14 @@ A machine's runner calls in, takes its jobs and reports. Kairos never calls a ma
 the rules (limits, one session per ticket, who may start what); a model never does.
 """
 
+import re
 import uuid
 from pathlib import Path
 
-from kairos import asks, projects, tickets
+from kairos import asks, crew, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
-from kairos.who import OWNER, Who, make_key, revoke
+from kairos.who import KAIROS, OWNER, Who, make_key, revoke
 
 ON = 60.0  # a machine seen this many seconds ago is on
 BUSY = ('queued', 'starting', 'working', 'waiting')
@@ -22,7 +23,7 @@ TRIES = 3  # sessions of one role on one ticket, started by themselves
 DAY = 86400.0  # the ceiling on sessions per day counts this many seconds back
 QUIET = 45.0  # the orchestrator is told what happened this long after it was last told, not sooner
 TOLD_AN_HOUR = 20  # and not more often than this
-TELLS = ('new', 'move', 'start', 'end', 'trouble', 'comment', 'ask', 'decision')
+TELLS = ('new', 'move', 'assign', 'start', 'end', 'trouble', 'comment', 'ask', 'decision')
 ROLES = Path(__file__).parent / 'roles'
 
 
@@ -249,7 +250,9 @@ def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
         now() - 3 * 86400,
     )
     return [
-        r for r in rows if (not project or r['project'] == project) and who.project in (None, r['project'])
+        crew.shown(store, r)
+        for r in rows
+        if (not project or r['project'] == project) and who.project in (None, r['project'])
     ]
 
 
@@ -268,11 +271,14 @@ def _may_hand_out(store: Store, who: Who, project: str) -> None:
         raise Refused('Only the owner and the orchestrator hand out work.', 403)
 
 
-def _pick_machine(store: Store, settings: Row, area: str, wish: str) -> str:
-    """The one asked for, else the one for this area, else the project's own, else any that is on."""
+def _pick_machine(store: Store, settings: Row, area: str, wish: str, role: str) -> str:
+    """The one asked for, else the one for this area, the agent's own, the project's, or any that is on."""
     agent = settings['agent']
     on = [m['id'] for m in machines(store) if m['on'] and agent in m['report'].get('agents', [])]
-    name = wish or settings['areas'].get(area) or settings['machine']
+    own = crew.agent(settings, role)['machine']
+    if role == crew.LEAD:  # its place was an area before agents had one
+        wish = wish or own
+    name = wish or settings['areas'].get(area) or own or settings['machine']
     if not name:
         if not on:
             raise Refused(f'No machine with {agent} is on.', 409)
@@ -297,6 +303,31 @@ def _check_room(store: Store, name: str) -> None:
         raise Refused(f'{place["name"]} is full: {room} sessions at once.', 409)
 
 
+def _check_agent(store: Store, project: str, role: str) -> None:
+    """Whoever asks: an agent has no more sessions at once than the owner said."""
+    one = crew.agent(projects.get(store, project)['settings'], role)
+    row = store.one(
+        'SELECT COUNT(*) AS n FROM sessions WHERE project = ? AND role = ? AND ours = 1'
+        " AND state IN ('queued', 'starting', 'working', 'waiting')",
+        project,
+        role,
+    )
+    busy = (row or {})['n']
+    if one['at_once'] and busy >= one['at_once'] and not one['leads']:
+        raise Refused(f'{one["name"]} is at work on {busy}, and does at most {one["at_once"]} at once.', 409)
+
+
+def role(store: Store, who: Who, project: str, id: str) -> Row:
+    """What an agent is told. `version`: of the project's own text; 0 when it has none."""
+    who.may_use(project)
+    own = store.one('SELECT version FROM docs WHERE project = ? AND path = ?', project, f'roles/{id}')
+    try:
+        text = role_text(store, project, id)
+    except Refused:  # a new agent: nobody wrote it yet
+        text = ''
+    return {'text': text, 'version': own['version'] if own else 0}
+
+
 def role_text(store: Store, project: str, role: str) -> str:
     """The project's own version of the role (a document), else the factory's."""
     own = store.one('SELECT body FROM docs WHERE project = ? AND path = ?', project, f'roles/{role}')
@@ -315,7 +346,8 @@ def start(
     _may_hand_out(store, who, project)
     settings = projects.get(store, project)['settings']
     ticket = tickets.get(store, project, key)
-    role = role or _worker(settings, ticket) or ('' if ticket['type'] == 'gate' else 'builder')
+    role = role or _worker(settings, ticket) or crew.by_state(settings, ticket)
+    role = role or ('' if ticket['type'] == 'gate' else 'builder')
     if not role:
         raise Refused(f'No role works on a gate that stands in {ticket["state"]}. Name one.', 409)
     role_text(store, project, role)
@@ -323,14 +355,15 @@ def start(
         raise Refused('The orchestrator works for the whole project, not on a ticket.')
     if waits := tickets.open_blockers(store, project, ticket):
         raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
-    place = _pick_machine(store, settings, ticket['area'], machine)
+    place = _pick_machine(store, settings, ticket['area'], machine, role)
     _check_room(store, place)
     id = str(uuid.uuid4())
     branch = ticket['branch'] or f'{"gate" if ticket["type"] == "gate" else "story"}/{key}'
     with store.change():
         _check_ceilings(store, project, key)
+        _check_agent(store, project, role)
         _add_session(store, id, project, place, role, f'{role} {key}', branch)
-        tickets.claim(store, OWNER, project, key, id)
+        tickets.claim(store, OWNER, project, key, id, asked=who)
         store.set('tickets', {'project': project, 'key': key}, branch=branch)
         prompt = _ticket_prompt(store, tickets.get(store, project, key), settings, words)
         _job(store, place, 'start', id, {'prompt': prompt, 'branch': branch, 'folder': key})
@@ -401,8 +434,11 @@ def _add_session(store: Store, id: str, project: str, place: str, role: str, nam
 
 
 def _worker(settings: Row, ticket: Row) -> str:
-    """The role for a ticket that stands where this one does; none when nobody works on it there."""
-    return settings['gate_workers' if ticket['type'] == 'gate' else 'workers'].get(ticket['state'], '')
+    """The agent this ticket goes to by itself: the one it was given to, else the one whose turn it is. None
+    when a person has it."""
+    if crew.is_person(ticket['assignee']):
+        return ''
+    return ticket['assignee'] or crew.by_state(settings, ticket)
 
 
 def _under(store: Store, gate: Row) -> str:
@@ -438,16 +474,20 @@ def say(store: Store, who: Who, id: str, text: str) -> None:
     _may_hand_out(store, who, one['project'])
     if not text.strip():
         raise Refused('Say something.')
-    _say(store, one, text, 'you' if who.owner else 'orchestrator')
+    if one['ticket'] and one['state'] == 'waiting':  # its ticket may have been taken from it meanwhile
+        ticket = tickets.get(store, one['project'], one['ticket'])
+        tickets.check_for_a_person(store, who, one['project'], ticket, id)
+    _say(store, who, one, text, 'you' if who.owner else 'orchestrator')
 
 
-def _say(store: Store, one: Row, text: str, by: str) -> None:
+def _say(store: Store, who: Who, one: Row, text: str, by: str) -> None:
     id = one['id']
     with store.change():
         if one['state'] in OVER:
             _check_ceilings(store, one['project'], one['ticket'])
+            _check_agent(store, one['project'], one['role'])
         if one['state'] in OVER and one['ticket']:
-            tickets.claim(store, OWNER, one['project'], one['ticket'], id)
+            tickets.claim(store, OWNER, one['project'], one['ticket'], id, asked=who)
         _job(store, one['machine'], 'say', id, {'text': text})
         store.set('sessions', {'id': id}, state='starting', waiting='', updated=now())
         _log(store, id, by, text)
@@ -525,6 +565,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         raise Refused('That session is on another machine.', 403)
     closing = False
     with store.change():
+        _hear_address(store, id, news)
         for line in news.get('lines') or []:
             _log(store, id, line['kind'], line['text'])
             if line['kind'] == 'said':
@@ -553,6 +594,13 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             end(store, id, state, waiting)
     store.tell(one['project'] or '', 'sessions')
     return 'closing' if closing else session(store, id)['state']
+
+
+def _hear_address(store: Store, id: str, news: Row) -> None:
+    """Where the agent's own app shows this session. The owner clicks on it, so only a web address."""
+    address = str(news.get('address') or '')[:500]
+    if re.fullmatch(r'https://[^\s"<>\\]+', address):
+        store.set('sessions', {'id': id}, address=address, seen_as=str(news.get('seen_as') or '')[:200])
 
 
 def _log(store: Store, id: str, kind: str, text: str) -> None:
@@ -663,10 +711,10 @@ def talk(store: Store, who: Who, project: str, text: str) -> None:
     who.only_owner('talk to the orchestrator')
     if not text.strip():
         raise Refused('Say something.')
-    _to_orchestrator(store, project, 'you', text)
+    _to_orchestrator(store, who, project, 'you', text)
 
 
-def _to_orchestrator(store: Store, project: str, by: str, text: str) -> None:
+def _to_orchestrator(store: Store, who: Who, project: str, by: str, text: str) -> None:
     settings = projects.get(store, project)['settings']
     with store.change():
         one = orchestrator(store, project)
@@ -674,7 +722,7 @@ def _to_orchestrator(store: Store, project: str, by: str, text: str) -> None:
         store.add('messages', project=project, who=by, text=text, at=now())
         if one is None:
             _check_ceilings(store, project, None)
-            place = _pick_machine(store, settings, 'orchestrator', '')
+            place = _pick_machine(store, settings, 'orchestrator', '', 'orchestrator')
             id = str(uuid.uuid4())
             _add_session(store, id, project, place, 'orchestrator', 'orchestrator', '')
             _job(
@@ -685,7 +733,7 @@ def _to_orchestrator(store: Store, project: str, by: str, text: str) -> None:
                 {'prompt': _with_earlier(earlier, text), 'branch': '', 'folder': ''},
             )
         else:
-            _say(store, one, text, by)
+            _say(store, who, one, text, by)
     store.tell(project, 'thread')
     store.tell(project, 'sessions')
 
@@ -715,7 +763,7 @@ def dispatch(store: Store) -> list[str]:
         for ticket in _waiting_for_a_worker(store, project['id'], settings):
             try:
                 role = _worker(settings, ticket)
-                start(store, Who('owner', 'Kairos'), project['id'], ticket['key'], role)
+                start(store, KAIROS, project['id'], ticket['key'], role)
                 started.append(ticket['key'])
             except Refused:
                 continue  # full, at a ceiling, or the machine is off: the next round tries again
@@ -757,7 +805,7 @@ def wake(store: Store) -> list[str]:
         news = _news(store, project, int(mark['value']))
         if news and _may_wake(store, project):
             try:
-                _to_orchestrator(store, project, 'Kairos', _digest(news))
+                _to_orchestrator(store, KAIROS, project, 'Kairos', _digest(news))
             except Refused:
                 continue  # no machine is on, or the day is full: the next round tries again
             _mark(store, project, newest)

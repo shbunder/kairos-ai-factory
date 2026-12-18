@@ -102,6 +102,8 @@ class ClaudeCode:
             return Heard(lines=[said for part in parts if (said := _line(part))])
         if told.get('type') == 'result':
             return self._result(told)
+        if told.get('type') == claude_seen.PLACE:
+            return Heard(address=told['address'], seen_as=told['name'])
         return Heard()
 
     def _result(self, told: Row) -> Heard:

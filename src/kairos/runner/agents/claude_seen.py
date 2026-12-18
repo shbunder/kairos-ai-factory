@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 TRUST = 'Yes, I trust this folder'
+PLACE = 'kairos-place'  # a line of our own: where the Claude app shows this session
 READY = 60.0
 LOOK = 0.4
 
@@ -84,12 +85,37 @@ def said(line: str) -> str | None:
     return json.dumps({'type': 'assistant', 'message': told.get('message')})
 
 
+class Place:
+    """Reads from the conversation file where the Claude app shows this session, and under which name.
+    It reads from the beginning: a session that wakes up may have said so before we looked."""
+
+    def __init__(self, file: Path) -> None:
+        self._file = Tail(file)
+        self._address = self._name = ''
+
+    def news(self) -> list[str]:
+        before = (self._address, self._name)
+        for line in self._file.lines():
+            if '"bridge_status"' not in line and '"custom-title"' not in line:
+                continue  # most of the file, and some of it is long
+            with contextlib.suppress(ValueError):
+                told = json.loads(line)
+                if told.get('subtype') == 'bridge_status':
+                    self._address = told.get('url') or self._address
+                elif told.get('type') == 'custom-title':
+                    self._name = told.get('customTitle') or self._name
+        if not self._address or before == (self._address, self._name):
+            return []
+        return [json.dumps({'type': PLACE, 'address': self._address, 'name': self._name})]
+
+
 class Window:
     def __init__(self, name: str, notes: Path) -> None:
         self.name = name
         self.notes = notes
         self.events = Tail(notes / 'events.jsonl', from_end=True)
         self.talk: Tail | None = None
+        self.place: Place | None = None
 
     @property
     def there(self) -> bool:
@@ -135,10 +161,13 @@ class Window:
                     # What was said before this window opened was told before.
                     self.talk = Tail(Path(event['transcript_path']), from_end=(self.notes / 'told').exists())
                     (self.notes / 'told').touch()
+                    self.place = Place(Path(event['transcript_path']))
                 # With something still running in the background, Claude goes on by itself afterwards.
                 over = over or (event.get('hook_event_name') == 'Stop' and not event.get('background_tasks'))
         if over:
             time.sleep(LOOK)  # the last words reach the file a moment after the hook
+        if self.place:
+            out += self.place.news()
         if self.talk:
             out += [kept for line in self.talk.lines() if (kept := said(line))]
         return [*out, json.dumps({'type': 'result'})] if over else out
