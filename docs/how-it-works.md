@@ -155,9 +155,10 @@ There is one owner. The owner invites others by the address they sign in with, g
 | Answer a question of a session | Yes | Yes, but not whether a session may do something, a decision that is the owner's, nor what Kairos itself tells the owner | No |
 | Speak to a session at work, stop it | Yes | Yes, but not the orchestrator | No |
 | Start a session, or wake one up | Yes | Not yet: Kairos cannot tell which machines are there for members too | No |
-| Limits, settings, which decisions are the owner's, projects, keys, machines, people; overturn a decision | Yes | No | No |
+| Make a key for Claude Code, see and end it | Yes, and every key of others | Yes, their own | No, only end one from before |
+| Limits, settings, which decisions are the owner's, projects, machines, people; overturn a decision | Yes | No | No |
 
-A member's ticket is worked on like the owner's. Where the owner switched on that sessions start by themselves or that the orchestrator coordinates, Kairos may start work on it by itself, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. People make no keys yet, so the tools for Claude Code are not open to them.
+A member's ticket is worked on like the owner's. Where the owner switched on that sessions start by themselves or that the orchestrator coordinates, Kairos may start work on it by itself, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. A member can make keys for Claude Code under Settings; the tools then do what the member may. A guest cannot.
 
 A field of a ticket, a document or a message that is not of the type it must have is refused, whoever sends it.
 
@@ -165,12 +166,12 @@ A field of a ticket, a document or a message that is not of the type it must hav
 |---|---|---|
 | Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
-| Agent | Claude Code, opened by you | Tickets, documents, role texts, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
+| Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, role texts, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator: every ticket of the project, and sessions |
 
-**A key belongs to a person, and does no more than that person may.** Every key there is today is yours: only you make them. The hub already keeps the rule for the day that others have keys too:
+**A key belongs to a person, and does no more than that person may.** A member makes and ends keys of their own for Claude Code, on the page. You see every key with whose it is, and can end each. Only you make a key for a machine.
 
-- A key of a member opens only their projects, and one of a guest only reads and comments. Neither answers a question, starts a session, or does anything else that is yours alone. What comes with it carries the name of its person.
+- A key of a member opens only their projects. With it their Claude session can also take a ticket, change a project's screens and write down decisions that are not yours. In a project where they are a guest, also after you made them one, it only reads and comments. Neither answers a question, starts a session, or does anything else that is yours alone. What comes with it carries the name of its person.
 - Behind a session Kairos started stand whoever started it and the owner of its machine. It may do only what each of them may.
 - This is looked up at every request. What you take from somebody is gone from their keys, and from a session that is at work, at the next thing it asks the hub. What its program does on its machine without the hub, it does until it stops. Somebody you let go and invite again starts without keys.
 - The name of a machine stays with the person who had it first. A machine of somebody else than you does not work for the factory yet.

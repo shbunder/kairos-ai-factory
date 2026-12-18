@@ -186,12 +186,67 @@ def test_a_key_of_somebody_who_was_let_go_is_dead_by_itself(people: People, proj
     assert who_has(people.store, key) is None
 
 
-def test_people_make_no_keys_yet(people: People, project: str) -> None:
+def test_a_member_makes_and_ends_keys_of_their_own(
+    people: People,
+    tools: Hub,
+    project: str,
+    other: str,  # noqa: F811
+) -> None:
+    bob, carol = people.invite('bob', thing='member'), people.invite('carol', thing='member')
+    ada = people.web('ada')
+    make_key(people.store, 'agent', 'desk')
+    made = bob.post('/api/keys', json={'kind': 'agent', 'name': 'laptop'}).json()
+    assert call(tools, 'board', bearer(made['key']), project=project)[0]
+    assert not call(tools, 'board', bearer(made['key']), project=other)[0]
+    assert has(people.store, made['key']).name == 'Bob (laptop)'
+    (mine,) = bob.get('/api/keys').json()
+    assert (mine['name'], mine['whose']) == ('laptop', 'Bob')
+    assert carol.get('/api/keys').json() == []
+    assert {(k['name'], k['whose']) for k in ada.get('/api/keys').json()} == {('desk', ''), ('laptop', 'Bob')}
+    # Nobody ends the key of another, but the owner ends each.
+    owners = next(k['id'] for k in ada.get('/api/keys').json() if k['name'] == 'desk')
+    assert carol.delete(f'/api/keys/{mine["id"]}').status_code == 403
+    assert bob.delete(f'/api/keys/{owners}').status_code == 403
+    assert bob.delete(f'/api/keys/{mine["id"]}').json() == {'ended': 1}
+    assert who_has(people.store, made['key']) is None
+    again = bob.post('/api/keys', json={'kind': 'agent', 'name': 'two', 'project': project}).json()['key']
+    ada.delete(f'/api/keys/{bob.get("/api/keys").json()[0]["id"]}').raise_for_status()
+    assert who_has(people.store, again) is None
+    assert bob.get('/api/keys').json() == []
+
+
+def test_a_member_makes_no_other_key(
+    people: People,
+    tools: Hub,
+    project: str,
+    other: str,  # noqa: F811
+) -> None:
     bob = people.invite('bob', thing='member')
-    for kind in ('agent', 'machine', 'owner'):
-        assert bob.post('/api/keys', json={'kind': kind, 'name': 'mine'}).status_code == 403
+    for told in (
+        {'kind': 'machine', 'name': 'mine'},
+        {'kind': 'owner', 'name': 'mine'},
+        {'kind': 'upload', 'name': 'mine'},
+        {'kind': 'agent', 'name': 'mine', 'project': other},
+    ):
+        assert bob.post('/api/keys', json=told).status_code == 403, told
+    for name in ('', ' ', 'a\nb', 'x' * 61):
+        assert bob.post('/api/keys', json={'kind': 'agent', 'name': name}).status_code == 400, name
+    # A key makes no keys, and sees none.
+    key = bearer(theirs(people, 'bob'))
+    assert tools.web.post('/api/keys', json={'kind': 'agent', 'name': 'x'}, headers=key).status_code == 403
+    assert len(people.store.all('SELECT * FROM keys')) == 1
     with pytest.raises(Refused, match='one owner'):
         theirs(people, 'bob', 'owner')
+
+
+def test_a_guest_makes_no_key_and_can_end_one_from_before(people: People, project: str) -> None:
+    gus = people.invite('gus', thing='member')
+    key = gus.post('/api/keys', json={'kind': 'agent', 'name': 'laptop'}).json()['key']
+    crew.let_into(people.store, OWNER, people.ids['gus'], project, 'guest')
+    assert gus.post('/api/keys', json={'kind': 'agent', 'name': 'more'}).status_code == 403
+    (mine,) = gus.get('/api/keys').json()
+    assert gus.delete(f'/api/keys/{mine["id"]}').status_code == 200
+    assert who_has(people.store, key) is None
 
 
 def test_a_session_of_somebody_else_is_not_moved_with_a_key_of_a_member(

@@ -40,7 +40,7 @@ from kairos.given import only
 from kairos.settings import Settings
 from kairos.store import Row, Store, now
 from kairos.tools import make_tools
-from kairos.who import Who, make_key, revoke
+from kairos.who import Who, end_key, key_for, keys_of
 
 WEB = Path(__file__).parent / 'web'
 LONGEST_CHANGES = 4_000_000
@@ -208,7 +208,7 @@ def _runner(door: Door) -> Any:
 
 
 def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
-    owner = _owner(door)
+    person = _person(door)
 
     @hub.get('/api/health')
     def health() -> Row:
@@ -232,30 +232,25 @@ def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
         return answer
 
     @hub.get('/api/keys')
-    def keys(_: Who = owner) -> list[Row]:
-        return door.store.all(
-            'SELECT id, kind, name, project, created, used FROM keys'
-            ' WHERE revoked = 0 AND session IS NULL AND expires IS NULL ORDER BY created'
-        )
+    def keys(who: Who = person) -> list[Row]:
+        return keys_of(door.store, who)
 
     @hub.post('/api/keys')
-    def new_key(told: Json, _: Who = owner) -> Row:
+    def new_key(told: Json, who: Who = person) -> Row:
         given = only(told, {'kind': str, 'name': str, 'project': str})
-        kind, name = given.get('kind', ''), given.get('name', '').strip()
-        if kind == 'owner' or not name:
-            raise Refused('A key needs a name, and is for a machine or an agent.')
-        return {
-            'key': make_key(door.store, kind, name, given.get('project') or None),
-            'address': settings.address,
-        }
+        key = key_for(
+            door.store, who, given.get('kind', ''), given.get('name', ''), given.get('project') or None
+        )
+        door.store.tell('', 'keys')
+        return {'key': key, 'address': settings.address}
 
     @hub.delete('/api/keys/{id}')
-    def end_key(id: str, _: Who = owner) -> Row:
-        key = door.store.one('SELECT kind, name FROM keys WHERE id = ?', id)
-        ended = revoke(door.store, key_id=id)
-        if key and key['kind'] == 'machine' and ended:
-            floor.leave(door.store, key['name'])
-        return {'ended': ended}
+    def ends(id: str, who: Who = person) -> Row:
+        ended = end_key(door.store, who, id)
+        if ended and ended['kind'] == 'machine':
+            floor.leave(door.store, ended['name'])
+        door.store.tell('', 'keys')
+        return {'ended': 1 if ended else 0}
 
 
 def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -> None:
