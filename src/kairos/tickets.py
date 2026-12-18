@@ -419,6 +419,9 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
         fixed = theirs and (theirs['ours'] or who.project is not None)
         if fixed and theirs['project'] not in (None, project):
             raise Refused('That session works on another project.', 403)
+        left = [] if theirs and theirs['ours'] else _held(store, session, project, key)
+        if who.project is not None and any(one['project'] != project for one in left):
+            raise Refused('That session works on another project.', 403)
         column = {s['id']: s['column'] for s in settings['states']}
         if column[ticket['state']] == 'closed':
             raise Refused(f'{key} is closed.', 409)
@@ -426,6 +429,8 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
             first = next(s['id'] for s in settings['states'] if s['column'] == 'active')
             move(store, who, project, key, first)
         store.set('tickets', {'project': project, 'key': key}, session=session, updated=now())
+        for one in left:  # it went on to this one, so somebody else can take what it had
+            release(store, one['project'], one['key'], session)
         _put_down(store, project, key, but=session)
         before = store.one('SELECT project, ticket FROM sessions WHERE id = ? AND ours = 0', session)
         if before and before['ticket'] and (before['project'], before['ticket']) != (project, key):
@@ -436,8 +441,18 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
     return get(store, project, key)
 
 
+def _held(store: Store, session: str, project: str, but: str) -> list[Row]:
+    """The other tickets this session has, also when no machine told about the session yet."""
+    return store.all(
+        'SELECT project, key FROM tickets WHERE session = ? AND NOT (project = ? AND key = ?)',
+        session,
+        project,
+        but,
+    )
+
+
 def release(store: Store, project: str, key: str, session: str) -> None:
-    """The session is over. The ticket keeps its state; somebody else can take it."""
+    """The session is over or went on. The ticket keeps its state; somebody else can take it."""
     if store.run(
         'UPDATE tickets SET session = NULL WHERE project = ? AND key = ? AND session = ?',
         project,
