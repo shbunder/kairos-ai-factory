@@ -52,8 +52,10 @@ class Runner:
             'stop': self._stop,
             'look': self._look,
             'changes': self._changes,
+            'see': self._see,
         }
         self.over = threading.Event()
+        self._reports = threading.Lock()  # one at a time, so an older look never comes after a newer one
         self._turns: dict[str, threading.Lock] = {}
         self._state: Row = {}
         self._state_at = 0.0
@@ -205,6 +207,14 @@ class Runner:
             told['error'] = no.said
         self.post('changes', told)
 
+    def _see(self, job: Row) -> None:
+        """Looks at a repository's server now, not at the next round, and tells what is there."""
+        its = next((one for one in self._projects if one['id'] == job['space']), None)
+        if its is None:
+            raise Refused(f'This machine does not work on {job["space"]}.')
+        self.spaces.refresh(its['id'], its['repo'])
+        self.report()
+
     def _open(self, job: Row, first: str = '') -> Running:
         kept = self._kept(job['session'])
         # It goes on with the agent it began with: that one has its conversation.
@@ -284,11 +294,12 @@ class Runner:
         }
 
     def report(self) -> None:
-        told = {**self.about(), 'branches': self._branches()}
-        if (others := self._others()) is not None:
-            told['sessions'] = others
-        told = self.post('report', told)
-        self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
+        with self._reports:
+            told = {**self.about(), 'branches': self._branches()}
+            if (others := self._others()) is not None:
+                told['sessions'] = others
+            told = self.post('report', told)
+            self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
             threading.Thread(target=self._look_at_plan, daemon=True).start()

@@ -30,6 +30,7 @@ from kairos import (
     older,
     page,
     projects,
+    proven,
     screens,
     sorting,
     tickets,
@@ -162,6 +163,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
     on: set[str] = set()
     while not over.wait(every):
         steps = (
+            proven.settle,
             floor.dispatch,
             floor.wake,
             floor.tell_ceilings,

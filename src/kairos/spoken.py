@@ -36,6 +36,8 @@ SAYS = {
     'end': 'stopped',
     'trouble': 'had trouble, and its session failed',
     'comment': 'commented',
+    'unproven': 'wanted to close a ticket, and Kairos said no: its work is not on the main branch as the'
+    ' machines see it',
     'ask': 'asked the owner a question',
     'decision': 'was answered by the owner',  # only from before it was kept who speaks
     # questions and answers
@@ -69,7 +71,7 @@ SAYS = {
 IDS = ('question', 'option', 'decision')
 LABELS = (
     *IDS, 'ticket', 'title', 'type', 'state', 'gate', 'for', 'role', 'machine', 'called', 'by', 'project',
-    'number', 'tickets',
+    'number', 'tickets', 'reason',
 )  # fmt: skip
 
 # Stands below the role, also below one the project wrote itself.
