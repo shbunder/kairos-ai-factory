@@ -241,6 +241,37 @@ def test_a_session_keeps_where_its_app_shows_it(store: Store, project: str) -> N
     assert (row['address'], row['seen_as']) == ('https://app.example/s1', 'Kairos thing')
 
 
+def test_a_session_keeps_why_its_app_does_not_show_it(store: Store, project: str) -> None:
+    ready(store)
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    assert floor.session(store, id)['hidden'] == 'agent'  # before its machine says a word
+    agents = projects.get(store, project)['settings']['agents']
+    agents = [{**one, 'shown': True} for one in agents]
+    projects.update(store, OWNER, project, settings={'agents': agents})
+    floor.heard(store, 'box', id, {'state': 'working'})
+    floor.heard(store, 'box', id, {'state': 'ended'})
+    (row,) = tickets.full(store, OWNER, project, 'T-1')['sessions']
+    assert (row['state'], row['hidden']) == ('ended', 'agent')
+    floor.heard(store, 'box', id, {'hidden': 'window'})  # its machine knows how it was started
+    floor.heard(store, 'box', id, {'hidden': 'nonsense'})
+    assert floor.session(store, id)['hidden'] == 'window'
+    floor.talk(store, OWNER, project, 'Hello')
+    lead = floor.orchestrator(store, project)
+    assert lead is not None and lead['hidden'] == ''
+
+
+def test_a_session_woken_up_hidden_forgets_where_its_app_showed_it(store: Store, project: str) -> None:
+    ready(store)
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    floor.heard(store, 'box', id, {'state': 'starting', 'hidden': ''})
+    floor.heard(store, 'box', id, {'address': 'https://app.example/s1', 'seen_as': 'Kairos thing'})
+    floor.heard(store, 'box', id, {'state': 'working'})
+    assert floor.session(store, id)['address'] == 'https://app.example/s1'
+    floor.heard(store, 'box', id, {'state': 'starting', 'hidden': 'agent'})
+    row = floor.session(store, id)
+    assert (row['address'], row['seen_as'], row['hidden']) == ('', '', 'agent')
+
+
 def test_a_ticket_keeps_the_sessions_that_were_opened_by_hand(store: Store, project: str) -> None:
     ready(store, 'T-1', 'T-2')
     tickets.claim(store, AGENT, project, 'T-1', 'mine')
