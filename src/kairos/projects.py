@@ -241,9 +241,19 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
     if fields.get('repo') and (other := by_repo(store, fields['repo'])) and other['id'] != id:
         raise Refused(f'That repository already belongs to the project {other["id"]}.', 409)
     if fields:
-        store.set('projects', {'id': id}, **fields)
+        with store.change():
+            store.set('projects', {'id': id}, **fields)
+            _note_main(store, who, id, project['settings'], fields.get('settings', project['settings']))
         store.tell('', 'projects')
     return get(store, id)
+
+
+def _note_main(store: Store, who: Who, id: str, before: Row, after: Row) -> None:
+    """What counts as finished is measured against the main branch, so a change of it is in the history."""
+    if before['branch'] != after['branch']:
+        text = f'The main branch is now {after["branch"]}. It was {before["branch"]}'
+        store.add('activity', project=id, kind='project', text=text, by=who.name, speaker=who.kind, at=now())
+        store.tell(id, 'activity')
 
 
 def _states_in_use(store: Store, id: str, states: list[Row]) -> None:
@@ -312,6 +322,11 @@ def places(project: Row) -> list[Row]:
         }
         for one in project['repos']
     ]
+
+
+def shown_as(repo: str, branch: str) -> str:
+    """A branch of a further repository carries that repository's name, so two never look like one."""
+    return f'{repo}:{branch}' if repo else branch
 
 
 def place(store: Store, id: str, name: str) -> Row:

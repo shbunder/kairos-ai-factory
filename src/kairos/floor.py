@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from kairos import __version__, asks, crew, decisions, projects, spoken, tickets
+from kairos import __version__, asks, crew, decisions, landed, projects, spoken, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.version import older
@@ -38,7 +38,7 @@ DAY = 86400.0  # the ceiling on sessions per day counts this many seconds back
 QUIET = 45.0  # the orchestrator is told what happened this long after it was last told, not sooner
 TOLD_AN_HOUR = 20  # and not more often than this
 # The kinds of activity that are news to the orchestrator. Each has a sentence in spoken.SAYS.
-NEWS = ('new', 'move', 'assign', 'start', 'stop', 'end', 'trouble', 'comment', 'ask', 'decision')
+NEWS = ('new', 'move', 'assign', 'start', 'stop', 'end', 'trouble', 'comment', 'unproven', 'ask', 'decision')
 MOST = 700  # signs of what others said or chose, in one line of news
 LAST = 40  # lines of news of each side: members, guests, and all others
 ROLES = Path(__file__).parent / 'roles'
@@ -204,11 +204,6 @@ def _see_sessions(store: Store, name: str, seen: list[Row]) -> None:
         store.tell(project, 'sessions')
 
 
-def _shown_as(repo: str, branch: str) -> str:
-    """A branch of a further repository carries that repository's name, so two never look like one."""
-    return f'{repo}:{branch}' if repo else branch
-
-
 def _see_branches(store: Store, name: str, space: str, found: list[Row]) -> None:
     """`space`: the project, or the project and one of its further repositories."""
     project, _, repo = space.partition('.')
@@ -216,7 +211,9 @@ def _see_branches(store: Store, name: str, space: str, found: list[Row]) -> None
         return
     here = store.all('SELECT name, data FROM branches WHERE project = ? AND machine = ?', project, name)
     before = {r['name']: r['data'] for r in here if r['name'].rpartition(':')[0] == repo}
-    after = {_shown_as(repo, b['name']): b for b in found}
+    after = {projects.shown_as(repo, b['name']): b for b in found}
+    # A server may delete a branch once it is merged. That this machine saw it on the main branch is kept.
+    after |= {n: {**b, 'gone': True} for n, b in before.items() if n not in after and landed.stays_known(b)}
     if before == after:
         return
     for gone in before:
@@ -230,10 +227,12 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
     """One line per branch, with every machine it is on and the ticket it is for."""
     who.may_use(project)
     rows = tickets.board(store, who, project)
-    by_branch = {_shown_as(t['repo'], t['branch']): t['key'] for t in rows if t['branch']}
+    by_branch = {projects.shown_as(t['repo'], t['branch']): t['key'] for t in rows if t['branch']}
     out: dict[str, Row] = {}
     for row in store.all('SELECT * FROM branches WHERE project = ? ORDER BY name', project):
         data = row['data']
+        if data.get('gone'):
+            continue
         line = out.setdefault(
             row['name'],
             {
@@ -293,6 +292,24 @@ def see_changes(store: Store, name: str, project: str, branch: str, text: str, e
     where = {'project': project, 'branch': branch}
     store.set('changes', where, state='failed' if error else 'there', text=text, error=error, at=now())
     store.tell(project, 'changes')
+
+
+def ask_to_look(store: Store, project: str, key: str) -> bool:
+    """Leaves a job for each machine that is on and works with the repositories of this ticket: fetch now, and
+    tell what you see. Says whether there is one. A job that still waits there is enough."""
+    ticket = tickets.get(store, project, key)
+    repos = {ticket['repo'], *(tickets.get(store, project, one)['repo'] for one in ticket['covers'])}
+    spaces = {projects.place(store, project, repo)['space'] for repo in repos}
+    asked = False
+    for one in machines(store):
+        for space in spaces & set(one['report'].get('setup') or {}) if one['on'] else ():
+            asked = True
+            waiting = store.all(
+                "SELECT payload FROM jobs WHERE machine = ? AND kind = 'see' AND state = 'waiting'", one['id']
+            )
+            if {'space': space} not in [job['payload'] for job in waiting]:
+                _job(store, one['id'], 'see', '', {'space': space})
+    return asked
 
 
 # Sessions

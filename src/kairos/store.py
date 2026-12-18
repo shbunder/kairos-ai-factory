@@ -100,6 +100,8 @@ GROWN = (
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
     ('tickets', 'repo', "TEXT NOT NULL DEFAULT ''"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
+    # Why it did not close when a session last tried, and as which state: see proven.py.
+    ('tickets', 'unproven', "TEXT NOT NULL DEFAULT '{}'"),
     # Where the agent's own app shows a session, and the name it has there.
     ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
     ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),
@@ -132,7 +134,7 @@ GROWN = (
 
 JSON_FIELDS = {
     'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier', 'entries',
-    'names',
+    'names', 'unproven',
 }  # fmt: skip
 
 
