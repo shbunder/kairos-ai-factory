@@ -15,6 +15,13 @@ from kairos.who import MEMBER, ROLES, Who, one_spelling
 ORCHESTRATOR = 'orchestrator'  # the one lead that hands tickets to the workers, and hears the board
 PRODUCT = 'product'  # the one other lead that changes and moves tickets; the rest add them and comment
 ALWAYS = {ORCHESTRATOR: {'lead': True}}  # whatever the settings say
+# What people go to a lead for: one line on the page. A project can say it in its own words.
+ABOUT = {
+    ORCHESTRATOR: 'Priorities, how things stand',
+    PRODUCT: 'Something new, or a result',
+    'design': 'Screens, flows, wireframes',
+    'architect': 'How it is built, or a review',
+}
 PERSON = '@'  # an assignee that begins with this is a person, so no agent's id looks like one
 OWNER = {'kind': 'person', 'id': '@owner', 'name': 'The owner'}
 
@@ -51,7 +58,8 @@ def agent(settings: Row, id: str) -> Row:
     name."""
     listed = next((one for one in settings['agents'] if one['id'] == id), {'name': id.capitalize()})
     quiet = {'machine': '', 'at_once': 0, 'model': '', 'shown': id == ORCHESTRATOR}  # the others work unseen
-    return {'kind': 'agent', 'id': id, **quiet, 'lead': False, **listed, **ALWAYS.get(id, {})}
+    about = listed.get('about') or ABOUT.get(id, '')
+    return {'kind': 'agent', 'id': id, **quiet, 'lead': False, **listed, 'about': about, **ALWAYS.get(id, {})}
 
 
 def check_worker(settings: Row, id: str) -> None:

@@ -3,6 +3,7 @@ import { html, useState, useEffect, useRef, useCallback } from '../vendor/preact
 import { marked } from '../vendor/marked.js';
 import DOMPurify from '../vendor/purify.js';
 import { ICONS } from '../vendor/icons.js';
+import { keepLead } from './leads.js';
 
 export * from '../vendor/preact-htm.js';
 
@@ -151,15 +152,20 @@ export function useData(path, project = '', topics = []) {
 
 // Addresses
 
-export function go(to, replace = false) {
-  if (to === location.pathname + location.search) return;
+// The conversation that is open stays open beside the next page. Not on a phone, where it would cover that page, and
+// not when `exactly` this address is meant, as to close it.
+export function go(to, replace = false, exactly = false) {
+  const now = location.pathname + location.search;
+  if (!exactly && innerWidth > 760) to = keepLead(to, now);
+  if (to === now) return;
   history[replace ? 'replaceState' : 'pushState'](null, '', to);
   dispatchEvent(new PopStateEvent('popstate'));
 }
 export function useAddress() {
-  const [at, set] = useState(location.pathname);
-  useEffect(() => { const moved = () => set(location.pathname); addEventListener('popstate', moved); return () => removeEventListener('popstate', moved); }, []);
-  return at.split('/').filter(Boolean).map(decodeURIComponent);
+  const [now, set] = useState(location.pathname + location.search);
+  useEffect(() => { const moved = () => set(location.pathname + location.search); addEventListener('popstate', moved); return () => removeEventListener('popstate', moved); }, []);
+  const { pathname, searchParams } = new URL(now, location.origin);
+  return { at: pathname.split('/').filter(Boolean).map(decodeURIComponent), here: now, talking: searchParams.get('lead') };
 }
 addEventListener('click', (event) => {
   const link = event.target.closest?.('a[href^="/"]');

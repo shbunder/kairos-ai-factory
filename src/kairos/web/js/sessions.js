@@ -1,5 +1,6 @@
 // Who works on what, and what they say while they do.
 import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, whyNoLink, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
+import { Face } from './crew.js';
 
 const GROUPS = [['Waits for you', ['waiting']], ['At work', ['working', 'starting', 'queued']], [STATE_WORDS.held, ['held']], ['Quiet', ['idle']], ['Finished', ['ended', 'failed']]];
 
@@ -30,11 +31,11 @@ function Team({ project, sessions, machines }) {
   const live = (one) => sessions.filter((s) => s.who.id === one.id && !OVER.includes(s.state));
   const all = [...project.team, ...others];
   const busy = all.filter((one) => live(one).length);
-  const free = all.filter((one) => !live(one).length);
+  const free = all.filter((one) => !one.lead && !live(one).length); // the leads stand above
   const over = sessions.filter((s) => OVER.includes(s.state));
   return html`<div class="head"><h1>Who is at work</h1><span class="grow"></span>${mayRule(project) && html`<a class="btn quiet" href=${`/p/${project.id}/settings`}><${Icon} name="sliders-horizontal" size=${14} />Change the agents</a>`}</div><div class="scroll"><div class="page">
-    ${!busy.length && html`<div class="empty"><h2>Nobody is at work now</h2><p>Open a ticket and start an agent on it, or ask the orchestrator to hand out work. Claude sessions you open yourself in this repository show here under your name.</p></div>`}
-    ${busy.map((one) => html`<section class="member" key=${one.id}><div class="row"><span class="logo"><${Icon} name=${whoIcon(one)} size=${18} /></span><div class="grow"><h2>${one.name}</h2><${About} one=${one} machines=${machines} /></div></div>
+    ${!busy.length && html`<div class="empty"><h2>Nobody is at work now</h2><p>${mayRule(project) ? 'Open a ticket and start an agent on it, or ask the orchestrator to hand out work. ' : ''}Claude sessions you open yourself in this repository show here under your name.</p></div>`}
+    ${busy.map((one) => html`<section class="member" key=${one.id}><div class="row"><span class="logo"><${Face} who=${one} team=${project.team} size=${18} /></span><div class="grow"><h2>${one.name}</h2><${About} one=${one} machines=${machines} /></div></div>
       ${live(one).map((s) => html`<${Run} key=${s.id} s=${s} project=${project} machines=${machines} />`)}</section>`)}
     ${free.length > 0 && html`<section class="sec"><h2>Free</h2>${free.map((one) => html`<div class="row" style="padding:5px 10px" key=${one.id}><${Icon} name=${whoIcon(one)} size=${15} cls="faint" /><b style="font-weight:500">${one.name}</b><${About} one=${one} machines=${machines} /></div>`)}</section>`}
     ${over.length > 0 && html`<section class="sec"><h2>Finished in the last three days</h2>${over.map((s) => html`<${Run} key=${s.id} s=${s} project=${project} machines=${machines} named />`)}</section>`}
@@ -48,7 +49,7 @@ export function Sessions({ project, part, sessions, overview, asks }) {
   return html`<div class="split open">
     <nav aria-label="Sessions"><a class="item" style="display:flex;align-items:center" href=${base}><${Icon} name="chevron-left" size=${14} cls="dim" /><span class="name">Who is at work</span></a>
       ${GROUPS.map(([title, states]) => { const here = sessions.filter((s) => states.includes(s.state)); return here.length > 0 && html`<h2 class="cap">${title}</h2>${here.map((s) => html`<a key=${s.id} class="item ${open === s.id ? 'on' : ''}" href=${`${base}/${s.id}`}>
-        <div class="row"><${Icon} name=${whoIcon(s.who)} size=${14} cls=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'} /><span class="name cut">${s.who.name}</span><span class="grow"></span><${Doing} s=${s} />${s.role === 'orchestrator' && project.settings.coordinator && html`<span class="chip">coordinator</span>`}</div>
+        <div class="row"><${Face} who=${s.who} team=${project.team} size=${14} state=${s.state} cls=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'} /><span class="name cut">${s.who.name}</span><span class="grow"></span><${Doing} s=${s} />${s.role === 'orchestrator' && project.settings.coordinator && html`<span class="chip">coordinator</span>`}</div>
         ${(s.about || !s.ours) && html`<div class="dim cut">${s.about || s.name}</div>`}<div class="row faint" style="font-size:12px"><${Where} machines=${overview.machines} id=${s.machine} /><span class="grow"></span><span>${states[0] === 'ended' ? ago(s.updated) : lasted(s.started)}</span></div>
         ${s.state === 'working' && html`<div class="meander" style="opacity:.5;margin-top:2px"></div>`}</a>`)}`; })}
     </nav>
