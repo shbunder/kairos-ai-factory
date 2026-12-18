@@ -19,6 +19,9 @@ ON = 60.0  # a machine seen this many seconds ago is on
 # up. When it hears from that person it is `held` until there is a place again.
 AT_WORK = ('queued', 'starting', 'working')
 OVER = ('ended', 'failed')
+# Why a session does not show in its agent's own app: the project does not show sessions of that agent,
+# its machine shows none, or its machine has no window to run it in.
+HIDDEN = ('agent', 'machine', 'window')
 PLAN_FULL = 90  # percent of the Claude plan; above it nothing starts by itself
 RESTARTED = 'The machine restarted while you worked. See where you were, and go on.'
 AGAIN = 30.0  # a job taken this many seconds ago, and not finished, is offered again
@@ -117,6 +120,7 @@ def _kept(told: Row) -> Row:
         'runner',
         'trouble',
         'shows',
+        'hides',
         'setup',
     )
     return {k: told[k] for k in fields if k in told}
@@ -517,9 +521,11 @@ def _tell_ceiling(store: Store, project: str, key: str | None, mark: str, full: 
 
 
 def _add_session(store: Store, id: str, project: str, place: str, role: str, name: str, branch: str) -> None:
+    # What it is to be. Its machine says how it was really started.
+    hidden = '' if crew.agent(projects.get(store, project)['settings'], role)['shown'] else 'agent'
     store.add(
         'sessions', id=id, project=project, machine=place, role=role, name=name, state='queued', ours=1,
-        branch=branch, started=now(), updated=now(),
+        branch=branch, hidden=hidden, started=now(), updated=now(),
     )  # fmt: skip
 
 
@@ -698,6 +704,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
     closing = False
     with store.change():
         one = session(store, id)  # an answer may have come in just now
+        _hear_hidden(store, id, news)
         _hear_address(store, id, news)
         for line in news.get('lines') or []:
             _log(store, id, line['kind'], line['text'])
@@ -728,6 +735,16 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             end(store, id, state, waiting)
     store.tell(one['project'] or '', 'sessions')
     return 'closing' if closing else session(store, id)['state']
+
+
+def _hear_hidden(store: Store, id: str, news: Row) -> None:
+    """Its program starts, and whether it shows in the agent's own app. Hidden, it is no longer where an
+    earlier run was shown."""
+    hidden = news.get('hidden')
+    if hidden in HIDDEN:
+        store.set('sessions', {'id': id}, hidden=hidden, address='', seen_as='')
+    elif hidden == '':
+        store.set('sessions', {'id': id}, hidden='')
 
 
 def _hear_address(store: Store, id: str, news: Row) -> None:

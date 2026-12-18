@@ -30,12 +30,7 @@ export const mayRule = (project) => project.role === 'owner';
 
 // The same conversation, in the Claude app.
 export const Open = ({ s, quiet }) => s.address && html`<a class="btn ${quiet ? 'quiet' : ''}" href=${s.address} target="_blank" rel="noreferrer" title=${s.seen_as ? `In the Claude app it is called ${s.seen_as}` : ''}><${Icon} name="external-link" size=${13} />Open in Claude</a>`;
-export function whyNoLink(s, machines) {
-  const m = machines.find((x) => x.id === s.machine);
-  if (!s.ours) return `Opened by hand, so Kairos does not know its address. With Remote Control on, the Claude app lists it${s.name ? ` as ${s.name}` : ' by its folder'}.`;
-  if (m?.report.shows === false) return 'Not in the Claude app: this machine has no tmux, so its sessions run hidden.';
-  return ['ended', 'failed'].includes(s.state) ? 'It never said where the Claude app shows it.' : 'It has not said yet where the Claude app shows it.';
-}
+export { whyNoLink, whatShows } from './seen.js';
 
 export function ago(at) {
   const s = Math.max(0, Date.now() / 1000 - at);
