@@ -1,5 +1,6 @@
 """The tools a Claude session gets. The same rules as the web page, through the same functions."""
 
+import asyncio
 from typing import Any
 
 from fastmcp import FastMCP
@@ -7,7 +8,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, decisions, docs, floor, projects, screens, sorting, tickets
+from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sorting, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -216,9 +217,12 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return _brief(tickets.edit(store, who(), here(project), key, **fields))
 
     @mcp.tool(annotations=change)
-    def move_ticket(key: str, state: str, why: str = '', project: str = '') -> Row:
-        """Moves a ticket to another state, with one plain sentence on why or how it was proven."""
-        return _brief(tickets.move(store, who(), here(project), key, state, why))
+    async def move_ticket(key: str, state: str, why: str = '', project: str = '') -> Row:
+        """Moves a ticket to another state, with one plain sentence on why or how it was proven. To
+        close one, that sentence is needed and its branch must be on the main branch, as a machine sees it:
+        this may wait some seconds for the machine to look. If they differ, the owner is told."""
+        me, id = who(), here(project)
+        return _brief(await asyncio.to_thread(proven.move, store, me, id, key, state, why))
 
     @mcp.tool(annotations=change)
     def claim_ticket(key: str, session: str = '', project: str = '') -> Row:

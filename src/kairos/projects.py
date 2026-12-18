@@ -314,6 +314,11 @@ def places(project: Row) -> list[Row]:
     ]
 
 
+def shown_as(repo: str, branch: str) -> str:
+    """A branch of a further repository carries that repository's name, so two never look like one."""
+    return f'{repo}:{branch}' if repo else branch
+
+
 def place(store: Store, id: str, name: str) -> Row:
     found = next((one for one in places(get(store, id)) if one['name'] == name), None)
     if found is None:

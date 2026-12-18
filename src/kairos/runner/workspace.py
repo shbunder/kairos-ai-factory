@@ -27,6 +27,8 @@ class Workspaces:
         self._lock = threading.Lock()
         self._counts: dict[tuple[str, str], tuple[int, int]] = {}
         self._changed: dict[tuple[str, str], list[str]] = {}
+        self._adds: dict[tuple[str, str], bool] = {}
+        self._landed: set[str] = set()  # commits whose work was seen on the main branch: it stays there
 
     def _git(self, folder: Path, *words: str, wait: float = 300) -> str:
         own = [
@@ -123,6 +125,7 @@ class Workspaces:
             on_server = ref.startswith('refs/remotes') or found.get(name, {}).get('remote', False)
             found[name] = {
                 'name': name, 'at': int(at), 'subject': subject[:200], 'ahead': ahead, 'behind': behind,
+                'landed': not ahead or self._is_in(main, f'origin/{base}', commit),
                 'files': self._files(main, f'origin/{base}', commit) if ahead else [],
                 'remote': on_server, 'folder': folders.get(name, ''), 'dirty': self._dirty(folders.get(name)),
             }  # fmt: skip
@@ -145,6 +148,17 @@ class Workspaces:
             ).split()
             self._counts[tip, commit] = int(ahead), int(behind)
         return self._counts[tip, commit]
+
+    def _is_in(self, main: Path, base: str, commit: str) -> bool:
+        """Whether the work is there as other commits, as after a squash: merging it would change nothing.
+        Needs git 2.38; an older one says no."""
+        tip = self._git(main, 'rev-parse', base)
+        if commit not in self._landed and (tip, commit) not in self._adds:
+            merged = machine.ask('git', '-C', str(main), 'merge-tree', '--write-tree', tip, commit)
+            self._adds[tip, commit] = merged != self._git(main, 'rev-parse', f'{tip}^{{tree}}')
+            if not self._adds[tip, commit]:
+                self._landed.add(commit)
+        return commit in self._landed
 
     def _files(self, main: Path, base: str, commit: str) -> list[str]:
         """The files it changes, so two branches that will meet in one file are seen before they land."""

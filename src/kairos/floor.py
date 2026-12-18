@@ -204,11 +204,6 @@ def _see_sessions(store: Store, name: str, seen: list[Row]) -> None:
         store.tell(project, 'sessions')
 
 
-def _shown_as(repo: str, branch: str) -> str:
-    """A branch of a further repository carries that repository's name, so two never look like one."""
-    return f'{repo}:{branch}' if repo else branch
-
-
 def _see_branches(store: Store, name: str, space: str, found: list[Row]) -> None:
     """`space`: the project, or the project and one of its further repositories."""
     project, _, repo = space.partition('.')
@@ -216,7 +211,7 @@ def _see_branches(store: Store, name: str, space: str, found: list[Row]) -> None
         return
     here = store.all('SELECT name, data FROM branches WHERE project = ? AND machine = ?', project, name)
     before = {r['name']: r['data'] for r in here if r['name'].rpartition(':')[0] == repo}
-    after = {_shown_as(repo, b['name']): b for b in found}
+    after = {projects.shown_as(repo, b['name']): b for b in found}
     if before == after:
         return
     for gone in before:
@@ -230,7 +225,7 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
     """One line per branch, with every machine it is on and the ticket it is for."""
     who.may_use(project)
     rows = tickets.board(store, who, project)
-    by_branch = {_shown_as(t['repo'], t['branch']): t['key'] for t in rows if t['branch']}
+    by_branch = {projects.shown_as(t['repo'], t['branch']): t['key'] for t in rows if t['branch']}
     out: dict[str, Row] = {}
     for row in store.all('SELECT * FROM branches WHERE project = ? ORDER BY name', project):
         data = row['data']
@@ -1082,7 +1077,10 @@ def _waiting_for_a_worker(store: Store, project: str, settings: Row) -> list[Row
     rows = [
         t
         for t in tickets.board(store, OWNER, project)
-        if _worker(settings, t) and not t['session'] and not t['waits_for']
+        if _worker(settings, t)
+        and not t['session']
+        and not t['waits_for']
+        and not tickets.is_unproven(store, project, t['key'])
     ]
     tried = store.all(
         'SELECT ticket, role, COUNT(*) AS n FROM sessions WHERE project = ? GROUP BY ticket, role', project

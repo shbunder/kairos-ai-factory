@@ -87,6 +87,20 @@ A gate is a ticket of the type `gate` that covers other tickets. It stands on th
 
 Which states a project has, and which role works where, is the project's own setting. What a lander or tester does exactly is the project's own document (`roles/lander`, `roles/tester`): one project tests after every merge, another once a night.
 
+## Finished means proven
+
+A session cannot close a ticket on its word alone. The report, the board and the main branch must agree:
+
+- **It says how the work was proven**, in the same step that moves the ticket to done.
+- **The ticket's branch is on the main branch**, as a machine sees it. Every runner tells the hub each 15 seconds what it sees of each branch; the hub has no code and only compares. Work that came there as one new commit (a squash) counts too, on a machine with git 2.38 or newer. A branch no machine sees, commits that are on one machine only, and changes not committed in the folder do not count.
+- **A gate takes along only what is there.** One ticket under it that is not on the main branch keeps the gate open.
+
+This holds for every closed state, also for work that is given up, and for sessions opened by hand. A ticket without a branch has nothing to compare: there only the sentence is asked. The owner and members close what they want.
+
+When they do not agree, the session waits up to 20 seconds for the machine to look again. If it is still so, the ticket stays where it is and a question for the owner names the difference. Until that is answered, or the ticket moves, Kairos starts nothing on it by itself; the owner or the orchestrator still can.
+
+A runner looks at the repository's server every three minutes. So what landed from another computer may be seen only then.
+
 ## The orchestrator as coordinator
 
 With *The orchestrator coordinates* on, the hub tells the orchestrator what happened on the board since it was last told: a ticket moved, a session stopped and what it said last, a finding came in, the owner answered. The orchestrator then does the next step with its tools: it starts what is free, makes gates, starts a gate whose tickets are all there.
