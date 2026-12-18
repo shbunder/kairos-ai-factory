@@ -18,7 +18,7 @@ export const Helmet = ({ size = 24 }) => html`<svg width=${size} height=${size} 
 </svg>`;
 
 export const MACHINE = { server: 'server', laptop: 'laptop', computer: 'monitor' };
-export const ROLE = { builder: 'hammer', reviewer: 'scan-eye', tester: 'flask-conical', orchestrator: 'compass' };
+export const ROLE = { builder: 'hammer', reviewer: 'scan-eye', tester: 'flask-conical', lander: 'git-merge', orchestrator: 'compass' };
 
 export function ago(at) {
   const s = Math.max(0, Date.now() / 1000 - at);

@@ -29,6 +29,8 @@ class Order:
     model: str = ''
     permission_mode: str = 'auto'
     resume: bool = False
+    project: str = ''
+    show: bool = False  # as a session its owner also sees in the agent's own app, where that can be
 
 
 @dataclass
@@ -61,7 +63,8 @@ class CodingAgent(Protocol):
     def read(self, line: str) -> Heard: ...
 
     def state(self) -> Row:
-        """The machine's sign-in and plan: signed_in_until, plan, version, trouble."""
+        """The machine's sign-in and plan: signed_in_until, plan, version, trouble, and `shows`: whether
+        its sessions can be seen in the agent's own app."""
         ...
 
     def others(self) -> list[Row] | None:

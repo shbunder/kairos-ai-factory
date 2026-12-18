@@ -35,6 +35,8 @@ A session can do on a machine what its user can. If that user also holds things 
 
 On a Mac, run `kairos runner` in a terminal, or from a launch agent.
 
+With `tmux` on the machine (`sudo apt install tmux`, `brew install tmux`), the sessions started there also show in the Claude app. `tmux attach -t kairos-<first eight characters of the session's id>` opens one in a terminal.
+
 ## From outside, through Cloudflare
 
 1. A tunnel with `factory.example.com` to `http://localhost:7450`.

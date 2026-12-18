@@ -33,7 +33,11 @@ DEFAULTS: Row = {
     'models': {},
     # Which role works on a ticket that stands here, and whether sessions start by themselves.
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
+    # The same for a gate: a ticket over other tickets, worked on once they all came as far as it stands.
+    'gate_workers': {'landed': 'tester'},
     'auto': False,
+    # The orchestrator hears what happens on the board and hands out the work itself.
+    'coordinator': False,
 }
 
 
@@ -71,14 +75,14 @@ def _check_kinds(given: Row) -> None:
     numbers = given.get('at_most', {}).values()
     if any(type(number) is not int or number < 0 for number in numbers):
         raise Refused('The setting at_most holds whole numbers.')
-    for name in ('areas', 'models', 'workers'):
+    for name in ('areas', 'models', 'workers', 'gate_workers'):
         if not all(isinstance(value, str) for value in given.get(name, {}).values()):
             raise Refused(f'The setting {name} holds names.')
 
 
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
-    for rule in ('auto', 'permission_mode'):
+    for rule in ('auto', 'coordinator', 'permission_mode'):
         if before[rule] != after[rule]:
             who.only_owner(f'change {rule}')
     if {s['id'] for s in before['states'] if s.get('owner')} != {

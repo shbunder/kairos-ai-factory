@@ -1,12 +1,12 @@
 // The screens a project brought. Kairos draws scores, tables, galleries and text; a page draws itself.
 import { html, useState, Icon, useData, Markdown, day, moment, Problem } from './lib.js';
 
-export const KIND_ICON = { scores: 'gauge', table: 'table-2', gallery: 'images', markdown: 'file-text', page: 'app-window' };
+export const KIND_ICON = { scores: 'gauge', table: 'table-2', gallery: 'images', markdown: 'file-text', page: 'app-window', links: 'link' };
 
 export function Screen({ project, id }) {
   const { data: screen, error } = useData(`projects/${project.id}/screens/${id}`, project.id, ['screens']);
   if (!screen) return html`<${Problem} error=${error} />`;
-  const Kind = { scores: Scores, table: Table, gallery: Gallery, markdown: Text }[screen.kind];
+  const Kind = { scores: Scores, table: Table, gallery: Gallery, markdown: Text, links: Links }[screen.kind];
   return html`<div class="head"><${Icon} name=${screen.settings.icon || KIND_ICON[screen.kind]} cls="dim" /><h1>${screen.title}</h1><span class="faint cut grow">${screen.settings.about}</span>
       ${screen.settings.link && html`<a class="btn quiet" href=${safe(screen.settings.link)} target="_blank" rel="noreferrer">${screen.settings.link_title || 'Open'}<${Icon} name="external-link" size=${13} /></a>`}</div>
     ${Kind ? html`<div class="scroll"><div class="page">${!screen.entries.length && screen.kind !== 'markdown' ? html`<div class="empty"><h2>Nothing here yet</h2><p>A session adds to this screen with the tool post_to_screen.</p></div>` : html`<${Kind} screen=${screen} project=${project} />`}</div></div>`
@@ -35,4 +35,5 @@ function Table({ screen }) {
 }
 
 const Gallery = ({ screen }) => html`<div class="gallery">${[...screen.entries].sort((a, b) => (a.data.order ?? 0) - (b.data.order ?? 0)).map(({ id, data }) => { const inside = html`${data.file && html`<img loading="lazy" src=${`/api/files/${data.file}`} alt=${data.title || ''} />`}<figcaption>${data.title}</figcaption>${data.text && html`<p class="dim">${data.text}</p>`}`; return html`<figure key=${id}>${safe(data.link) ? html`<a href=${data.link} target="_blank" rel="noreferrer">${inside}</a>` : data.file ? html`<a href=${`/api/files/${data.file}`} target="_blank">${inside}</a>` : inside}</figure>`; })}</div>`;
+const Links = ({ screen }) => html`<div style="display:grid;gap:8px;max-width:760px">${[...screen.entries].sort((a, b) => (a.data.order ?? 0) - (b.data.order ?? 0)).map(({ id, data, at }) => html`<a key=${id} class="item" href=${safe(data.link)} target="_blank" rel="noreferrer"><div class="row"><${Icon} name=${data.icon || 'external-link'} size=${14} cls="c-bronze" /><span class="name grow">${data.title || data.link}</span><small>${day(at)}</small></div>${data.text && html`<div class="dim">${data.text}</div>`}</a>`)}</div>`;
 const Text = ({ screen }) => html`<div style="max-width:760px;font-size:14px"><${Markdown} text=${screen.content} /></div>`;

@@ -346,3 +346,7 @@ label.lab > span { color: var(--dim); font-size: 12px; }
 .table.mid td { vertical-align: middle; }
 .tree .item { padding-block: 0; height: 28px; align-items: center; gap: 7px; margin: 0; border-radius: 5px; }
 @media (max-width: 760px) { .tree .item { height: 44px; } }
+
+.msg.told { font-size: 12px; color: var(--faint); }
+.msg.told summary { cursor: pointer; }
+.msg.told div { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--line); }

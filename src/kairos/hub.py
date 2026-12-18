@@ -122,6 +122,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
     while not over.wait(every):
         try:
             floor.dispatch(store)
+            floor.wake(store)
             fresh = {m['id'] for m in floor.machines(store) if m['on']}
             if fresh != on:
                 on = fresh

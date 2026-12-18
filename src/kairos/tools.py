@@ -41,6 +41,9 @@ def _brief(ticket: Row) -> Row:
         'session',
         'branch',
         'waits_for',
+        'covers',
+        'gate',
+        'repo',
     )
     return {k: ticket[k] for k in keep if ticket.get(k)}
 
@@ -135,15 +138,27 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         area: str = '',
         priority: int = 3,
         blocked_by: list[str] | None = None,
+        covers: list[str] | None = None,
+        gate: str = '',
         project: str = '',
     ) -> Row:
-        """Adds a ticket: type story, bug, finding or task; priority 1 (first) to 5. `key` only when the
-        ticket already had one. Without a state it starts in the backlog. `search` first: no doubles."""
+        """Adds a ticket: type story, bug, finding, task or gate; priority 1 (first) to 5. `key` only when
+        the ticket already had one. Without a state it starts in the backlog. `search` first: no doubles.
+
+        A gate is a ticket over the tickets it `covers`: work that is landed and tested as one. It can be
+        worked on once all of them came as far as the gate stands, and when it is done they are done with
+        it. `gate` puts a new ticket under a gate that is there, such as a finding from its test."""
+        me, id = who(), here(project)
         fields = {
             'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone, 'area': area,
-            'priority': priority, 'blocked_by': blocked_by or [],
+            'priority': priority, 'blocked_by': blocked_by or [], 'covers': covers or [],
         }  # fmt: skip
-        return _brief(tickets.add(store, who(), here(project), title, key, state, **fields))
+        with store.change():
+            made = tickets.add(store, me, id, title, key, state, **fields)
+            if gate:
+                over = tickets.get(store, id, gate)
+                tickets.edit(store, me, id, gate, covers=[*over['covers'], made['key']])
+        return _brief(made)
 
     @mcp.tool(annotations=change)
     def add_tickets(new: list[dict[str, Any]], project: str = '') -> Row:
@@ -171,12 +186,13 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         priority: int | None = None,
         blocked_by: list[str] | None = None,
         branch: str | None = None,
+        covers: list[str] | None = None,
         project: str = '',
     ) -> Row:
-        """Changes what a ticket says. Only what you give changes."""
+        """Changes what a ticket says. Only what you give changes. `covers`: all tickets under a gate."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
-            'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch,
+            'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch, 'covers': covers,
         }  # fmt: skip
         return _brief(tickets.edit(store, who(), here(project), key, **fields))
 

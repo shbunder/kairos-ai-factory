@@ -6,12 +6,14 @@ The sign-in is never read, copied or sent anywhere.
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
-from kairos.runner.agents import Heard, Order
+from kairos.runner.agents import Heard, Order, claude_seen
 from kairos.runner.machine import ask
 from kairos.store import Row
 
@@ -38,30 +40,44 @@ class ClaudeCode:
         headers = {**order.headers, 'Authorization': f'Bearer {order.key}'}
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
         tools.write_text(json.dumps({'mcpServers': {'kairos': kairos}}))
+        seen = order.show and self.shows()
+        name = f'Kairos {order.project} {order.name}'.replace('  ', ' ') if seen else order.name
+        hidden = ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json']
         command = [
-            'claude', '--print', '--verbose',
-            '--input-format', 'stream-json', '--output-format', 'stream-json',
-            '--resume' if order.resume else '--session-id', order.session, '--name', order.name,
+            'claude', *(['--remote-control', name] if seen else hidden),
+            '--resume' if order.resume else '--session-id', order.session, '--name', name,
             '--permission-mode', order.permission_mode, '--append-system-prompt', order.role_text,
-            '--setting-sources', 'project', '--settings', json.dumps(self._settings()),
+            '--setting-sources', 'project', '--settings', json.dumps(self._settings(order.notes, seen)),
             '--mcp-config', str(tools), '--strict-mcp-config',
         ]  # fmt: skip
         if order.role == 'orchestrator':
             command += ['--tools', READ_ONLY]
         if order.model:
             command += ['--model', order.model]
-        return command
+        if not seen:
+            return command
+        start = order.notes / 'start.sh'
+        start.touch(mode=0o700)
+        start.write_text(claude_seen.script(self.environment(order), command))
+        window = f'kairos-{order.session[:8]}'
+        return [sys.executable, '-I', '-m', claude_seen.__name__, window, str(order.folder), str(order.notes)]
 
-    def _settings(self) -> Row:
-        approve = {
-            'type': 'command',
-            # -I: a file in the folder it works in must not stand in for one of ours.
-            'command': f'"{sys.executable}" -I -m kairos.runner.approve',
-            'timeout': 43200,
-        }
+    def shows(self) -> bool:
+        """Remote Control needs the ordinary program, and that needs a window to run in."""
+        return shutil.which('tmux') is not None
+
+    def _settings(self, notes: Path, seen: bool) -> Row:
+        # -I: a file in the folder it works in must not stand in for one of ours.
+        python = f'"{sys.executable}" -I -m'
+        approve = {'type': 'command', 'command': f'{python} kairos.runner.approve', 'timeout': 43200}
+        hooks = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
+        if seen:
+            told = shlex.quote(str(notes / 'events.jsonl'))
+            keep = {'type': 'command', 'command': f'{python} {claude_seen.__name__} --note {told}'}
+            hooks |= {event: [{'matcher': '', 'hooks': [keep]}] for event in ('SessionStart', 'Stop')}
         return {
             'permissions': {'allow': ['mcp__kairos'], 'disableBypassPermissionsMode': 'disable'},
-            'hooks': {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]},
+            'hooks': hooks,
         }
 
     def environment(self, order: Order) -> dict[str, str]:
@@ -101,7 +117,7 @@ class ClaudeCode:
 
     def state(self) -> Row:
         env = _clean_environment()
-        out: Row = {'version': ask('claude', '--version', env=env)}
+        out: Row = {'version': ask('claude', '--version', env=env), 'shows': self.shows()}
         login = _json(ask('claude', 'auth', 'status', '--json', env=env)) or {}
         if login.get('loggedIn') is False:
             out['trouble'] = 'Claude Code is signed out on this machine. Run: claude auth login'

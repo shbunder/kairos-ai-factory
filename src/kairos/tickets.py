@@ -8,8 +8,11 @@ from kairos.errors import Refused, missing
 from kairos.store import Row, Store, now
 from kairos.who import Who
 
-TYPES = ('story', 'bug', 'finding', 'task')
-EDITABLE = ('title', 'body', 'done_when', 'type', 'milestone', 'area', 'priority', 'blocked_by', 'branch')
+TYPES = ('story', 'bug', 'finding', 'task', 'gate')
+EDITABLE = (
+    'title', 'body', 'done_when', 'type', 'milestone', 'area', 'priority', 'blocked_by', 'branch', 'covers',
+    'repo',
+)  # fmt: skip
 _KEY = re.compile(r'[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)+')
 
 
@@ -44,11 +47,36 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     projects.get(store, project)
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
-        ' position, version, updated FROM tickets WHERE project = ? ORDER BY position, key',
+        ' covers, repo, position, version, updated FROM tickets WHERE project = ? ORDER BY position, key',
         project,
     )
+    under = gates(store, project)
+    return [
+        {**row, 'waits_for': open_blockers(store, project, row), 'gate': under.get(row['key'], '')}
+        for row in rows
+    ]
+
+
+def gates(store: Store, project: str) -> dict[str, str]:
+    """For each ticket under a gate that is still open: that gate."""
     closed = closed_keys(store, project)
-    return [{**row, 'waits_for': [k for k in row['blocked_by'] if k not in closed]} for row in rows]
+    rows = store.all("SELECT key, covers FROM tickets WHERE project = ? AND type = 'gate'", project)
+    return {key: row['key'] for row in rows if row['key'] not in closed for key in row['covers']}
+
+
+def behind(store: Store, project: str, gate: Row, state: str = '') -> list[str]:
+    """The tickets under a gate that have not come as far as the gate stands, or as `state`. A closed
+    ticket is through. A gate closes when all of them reached the last state before closing."""
+    if not gate.get('covers'):
+        return []
+    states = projects.get(store, project)['settings']['states']
+    last = max(i for i, s in enumerate(states) if s['column'] != 'closed')
+    far = {s['id']: len(states) if s['column'] == 'closed' else i for i, s in enumerate(states)}
+    stands = {
+        r['key']: r['state'] for r in store.all('SELECT key, state FROM tickets WHERE project = ?', project)
+    }
+    wanted = min(far[state or gate['state']], last)
+    return [key for key in gate.get('covers') or [] if far[stands[key]] < wanted]
 
 
 def closed_keys(store: Store, project: str) -> set[str]:
@@ -57,9 +85,11 @@ def closed_keys(store: Store, project: str) -> set[str]:
     return {row['key'] for row in rows if row['state'] in done}
 
 
-def open_blockers(store: Store, project: str, ticket: Row) -> list[str]:
+def open_blockers(store: Store, project: str, ticket: Row, state: str = '') -> list[str]:
+    """What it waits for: the tickets that block it, and for a gate the ones that are not as far yet."""
     closed = closed_keys(store, project)
-    return [key for key in ticket['blocked_by'] if key not in closed]
+    waits = [key for key in ticket['blocked_by'] if key not in closed]
+    return waits + [key for key in behind(store, project, ticket, state) if key not in waits]
 
 
 def ready(store: Store, who: Who, project: str) -> list[Row]:
@@ -84,6 +114,17 @@ def _clean(store: Store, project: str, fields: Row, key: str | None = None) -> R
             raise Refused('A ticket cannot wait for itself.')
         get(store, project, blocker)
     return fields
+
+
+def _check_covers(store: Store, project: str, key: str, type: str, covers: list[str]) -> None:
+    if covers and type != 'gate':
+        raise Refused('Only a gate covers other tickets.')
+    under = gates(store, project)
+    for one in covers:
+        if one == key or get(store, project, one)['type'] == 'gate':
+            raise Refused('A gate covers tickets that are not gates.')
+        if under.get(one, key) != key:
+            raise Refused(f'{one} is already under the gate {under[one]}.', 409)
 
 
 def _next_key(store: Store, project: str, prefix: str) -> str:
@@ -120,6 +161,7 @@ def add(
         if store.one('SELECT key FROM tickets WHERE project = ? AND key = ?', project, key):
             raise Refused(f'There already is a ticket {key}.', 409)
         chosen = _clean(store, project, {**chosen, 'title': title}, key)
+        _check_covers(store, project, key, chosen.get('type', 'story'), chosen.get('covers') or [])
         last = store.one('SELECT MAX(position) AS p FROM tickets WHERE project = ?', project)
         store.add(
             'tickets',
@@ -161,6 +203,8 @@ def edit(
         chosen = {k: v for k, v in fields.items() if k in EDITABLE and v is not None and v != ticket[k]}
         if chosen:
             _clean(store, project, chosen, key)
+            after = {**ticket, **chosen}
+            _check_covers(store, project, key, after['type'], after['covers'])
             if 'branch' in chosen and _works_on_one(store, who):
                 raise Refused('A session stays on the branch it was given.', 403)
             store.set(
@@ -189,6 +233,11 @@ def _own_ticket_only(store: Store, who: Who, project: str, key: str) -> None:
     """A builder moves its own ticket. Only the orchestrator and people move others."""
     session = _works_on_one(store, who)
     if session and session['ticket'] not in (None, key):
+        own = store.one(
+            'SELECT covers FROM tickets WHERE project = ? AND key = ?', project, session['ticket']
+        )
+        if own and key in own['covers']:
+            return  # whoever works on a gate lands and moves what is under it
         raise Refused(
             f'This session works on {session["ticket"]}. Report what you found as a new ticket.', 403
         )
@@ -220,11 +269,21 @@ def move(store: Store, who: Who, project: str, key: str, state: str, why: str = 
             return ticket
         if target.get('owner'):
             who.only_owner(f'move a ticket to {target["title"]}')
-        if target['column'] == 'active':
-            if waits := open_blockers(store, project, ticket):
+        if target['column'] == 'active' or (target['column'] == 'closed' and ticket['type'] == 'gate'):
+            given_up = target['column'] == 'closed' and state != _passed(settings)
+            if (waits := open_blockers(store, project, ticket, state)) and not given_up:
                 raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
+        if target['column'] == 'active':
             _room(store, project, settings, state, key)
+        if target['column'] == 'closed' and not who.owner and (gate := gates(store, project).get(key)):
+            raise Refused(f'{key} is under the gate {gate} and closes with it.', 409)
         session = ticket['session'] if target['column'] == 'active' else None
+        if session is None:  # a session somebody opened by hand no longer shows it as its own
+            store.run(
+                'UPDATE sessions SET ticket = NULL WHERE project = ? AND ticket = ? AND ours = 0',
+                project,
+                key,
+            )
         store.set(
             'tickets',
             {'project': project, 'key': key},
@@ -234,8 +293,26 @@ def move(store: Store, who: Who, project: str, key: str, state: str, why: str = 
             updated=now(),
         )
         note(store, project, key, 'move', f'{target["title"]}{": " + why if why else ""}', who.name)
+        if ticket['type'] == 'gate' and state == _passed(settings):
+            _pass(store, project, ticket, target)
     store.tell(project, 'tickets')
     return get(store, project, key)
+
+
+def _passed(settings: Row) -> str:
+    """The state of work that is done: the first closed one. Any later one is for what was given up."""
+    return next(s['id'] for s in settings['states'] if s['column'] == 'closed')
+
+
+def _pass(store: Store, project: str, gate: Row, target: Row) -> None:
+    """A gate that passes takes everything under it along."""
+    closed = closed_keys(store, project)
+    for key in gate['covers']:
+        if key not in closed:
+            where = {'project': project, 'key': key}
+            store.run('UPDATE tickets SET version = version + 1 WHERE project = ? AND key = ?', project, key)
+            store.set('tickets', where, state=target['id'], session=None, updated=now())
+            note(store, project, key, 'move', f'{target["title"]}: its gate {gate["key"]} passed', 'Kairos')
 
 
 def claim(store: Store, who: Who, project: str, key: str, session: str) -> Row:
@@ -259,6 +336,10 @@ def claim(store: Store, who: Who, project: str, key: str, session: str) -> Row:
             first = next(s['id'] for s in settings['states'] if s['column'] == 'active')
             move(store, who, project, key, first)
         store.set('tickets', {'project': project, 'key': key}, session=session, updated=now())
+        store.run(
+            'UPDATE sessions SET ticket = NULL WHERE project = ? AND ticket = ? AND ours = 0 AND id != ?',
+            project, key, session,
+        )  # fmt: skip
         store.run('UPDATE sessions SET ticket = ?, project = ? WHERE id = ?', key, project, session)
     store.tell(project, 'tickets')
     store.tell(project, 'sessions')

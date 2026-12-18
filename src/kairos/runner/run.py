@@ -156,7 +156,7 @@ class Runner:
             session=job['session'], name=job['name'], role=job['role'], role_text=job['role_text'],
             folder=folder, notes=notes, hub=self.config.address, key=key['key'], headers=self.config.headers,
             environment=self.config.environment, model=job['model'], permission_mode=job['permission_mode'],
-            resume=begun.exists(),
+            resume=begun.exists(), project=job['project'], show=self.config.show,
         )  # fmt: skip
         self.tell(job['session'], {'state': 'starting', 'folder': str(folder)})
         running = Running(agent, order, self.tell)

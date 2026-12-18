@@ -12,6 +12,7 @@ KINDS = {
     'scores': 'A result over time. Entries: label, passed, total, and items (name, passed, text).',
     'table': 'Rows and columns. Settings: columns (a list of names). Entries: one row each, by column name.',
     'gallery': 'Pictures. Entries: title, file (the id of an uploaded picture), link, text.',
+    'links': 'Pages kept elsewhere, such as a Claude artifact. Entries: title, link, text.',
     'markdown': 'One page of text. The text is its content.',
     'page': "The project's own HTML in a sealed frame. It can show anything and reach nothing.",
 }

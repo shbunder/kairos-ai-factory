@@ -77,11 +77,20 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE TABLE IF NOT EXISTS keys (
   id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, name TEXT NOT NULL, project TEXT,
   session TEXT, created REAL NOT NULL, used REAL, revoked INTEGER NOT NULL DEFAULT 0, expires REAL);
+CREATE TABLE IF NOT EXISTS marks (
+  project TEXT NOT NULL, name TEXT NOT NULL, value REAL NOT NULL, PRIMARY KEY (project, name));
 CREATE VIRTUAL TABLE IF NOT EXISTS search
   USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
 """
 
-JSON_FIELDS = {'settings', 'blocked_by', 'options', 'data', 'report', 'payload'}
+# What a newer version added to tables that an older one already made.
+GROWN = (
+    ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
+    ('tickets', 'repo', "TEXT NOT NULL DEFAULT ''"),
+    ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),
+)
+
+JSON_FIELDS = {'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos'}
 
 
 def now() -> float:
@@ -115,6 +124,9 @@ class Store:
         self._db.execute('PRAGMA journal_mode=WAL')
         self._db.execute('PRAGMA synchronous=NORMAL')
         self._db.executescript(SCHEMA)
+        for table, column, kind in GROWN:
+            if column not in {row['name'] for row in self._db.execute(f'PRAGMA table_info({table})')}:
+                self._db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {kind}')
         self._changed = threading.Condition()
         self._news: list[tuple[int, str, str]] = []
         self._count = 0

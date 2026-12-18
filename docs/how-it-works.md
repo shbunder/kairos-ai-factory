@@ -49,6 +49,27 @@ You press *Start a session* on a ticket, the orchestrator uses its tool `start_s
 
 A model never keeps the rules. It can only ask the hub, and the hub can say no.
 
+## Gates: work that is landed and tested as one
+
+A gate is a ticket of the type `gate` that covers other tickets. It stands on the board like any ticket.
+
+- A gate can be worked on once every ticket under it came as far as the gate stands. Until then it waits, and the board shows for which tickets.
+- Who works on a gate follows from where it stands: the project's setting *Who works on a gate*. The usual two: a `lander` puts the reviewed branches on the main branch together, and a `tester` then tests what landed.
+- A ticket under a gate closes only with its gate. When the gate is done, everything under it is done.
+- A test that finds something adds the finding under the same gate and moves the gate back. The gate waits until the finding is built, and is then landed and tested again. That is the loop.
+
+Which states a project has, and which role works where, is the project's own setting. What a lander or tester does exactly is the project's own document (`roles/lander`, `roles/tester`): one project tests after every merge, another once a night.
+
+## The orchestrator as coordinator
+
+With *The orchestrator coordinates* on, the hub tells the orchestrator what happened on the board since it was last told: a ticket moved, a session stopped and what it said last, a finding came in, the owner answered. The orchestrator then does the next step with its tools: it starts what is free, makes gates, starts a gate whose tickets are all there.
+
+It is told at most once every 45 seconds and 20 times an hour, never while it is still at work, and not when the Claude plan is nearly used up. What it does itself is not news to it. Every limit stays with the hub: the orchestrator can only ask.
+
+## Sessions you also see in the Claude app
+
+On a machine with `tmux`, the runner starts Claude Code as the ordinary program in a tmux window, with Remote Control on. The session then shows in the Claude app under the name `Kairos <project> <role>`, and you can read along and write to it there as well as on the Kairos page. Without tmux, or with `show = false` in `runner.toml`, sessions run hidden, as before. The permission checks are the same in both.
+
 ## The interfaces
 
 Four, each small and replaceable:

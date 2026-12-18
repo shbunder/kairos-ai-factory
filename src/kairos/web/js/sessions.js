@@ -14,7 +14,7 @@ export function Sessions({ project, part, sessions, overview, asks }) {
     <nav aria-label="Sessions">
       ${!sessions.length && html`<div class="empty" style="padding:18px 8px"><h2>No sessions yet</h2><p>Open a ticket and start one, or ask the orchestrator to hand out work. Claude sessions you open yourself in this repository show up here too.</p></div>`}
       ${GROUPS.map(([title, states]) => { const here = sessions.filter((s) => states.includes(s.state)); return here.length > 0 && html`<h2 class="cap">${title}</h2>${here.map((s) => html`<a key=${s.id} class="item ${open === s.id ? 'on' : ''}" href=${`${base}/${s.id}`}>
-        <div class="row"><${Icon} name=${ROLE[s.role] || 'terminal'} size=${14} cls=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'} /><span class="name cut grow">${s.name || 'Session without a name'}</span></div>
+        <div class="row"><${Icon} name=${ROLE[s.role] || 'terminal'} size=${14} cls=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'} /><span class="name cut grow">${s.role === 'orchestrator' ? `Orchestrator of ${project.name}` : s.name || 'Session without a name'}</span>${s.role === 'orchestrator' && project.settings.coordinator && html`<span class="chip">coordinator</span>`}</div>
         ${s.about && html`<div class="dim cut">${s.about}</div>`}<div class="row faint" style="font-size:12px"><${Where} machines=${overview.machines} id=${s.machine} /><span class="grow"></span><span>${states[0] === 'ended' ? ago(s.updated) : lasted(s.started)}</span></div>
         ${s.state === 'working' && html`<div class="meander" style="opacity:.5;margin-top:2px"></div>`}</a>`)}`; })}
     </nav>

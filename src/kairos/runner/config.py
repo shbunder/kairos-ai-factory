@@ -27,6 +27,7 @@ class Config:
     kind: str = ''
     root: Path = Path('~/kairos')
     room: int = 3
+    show: bool = True  # sessions started here are also seen in the coding agent's own app
     headers: dict[str, str] = field(default_factory=dict)
     environment: dict[str, str] = field(default_factory=dict)
 
