@@ -73,12 +73,21 @@ export async function act(method, path, body) {
 
 // What changed, from the hub. The page then fetches what it shows.
 export function listen(onLive) {
-  const source = new EventSource('/api/news');
   const tell = (topics) => listeners.forEach((one) => one(topics));
-  source.addEventListener('open', () => { onLive(true); tell([['*', '*']]); });
-  source.onmessage = (event) => tell(JSON.parse(event.data));
-  source.onerror = () => onLive(false);
-  return () => source.close();
+  let source = null, again = null, pause = 2000, over = false;
+  const open = () => {
+    clearTimeout(again);
+    source?.close();
+    source = new EventSource('/api/news');
+    source.addEventListener('open', () => { pause = 2000; onLive(true); tell([['*', '*']]); });
+    source.onmessage = (event) => tell(JSON.parse(event.data));
+    // A browser gives up for good when the hub answers with an error, as while it restarts. Then ask again.
+    source.onerror = () => { onLive(false); if (!over && source.readyState === EventSource.CLOSED) { again = setTimeout(open, pause); pause = Math.min(pause * 2, 30000); } };
+  };
+  const back = () => { if (!document.hidden && source.readyState === EventSource.CLOSED) open(); };
+  open();
+  document.addEventListener('visibilitychange', back);
+  return () => { over = true; clearTimeout(again); document.removeEventListener('visibilitychange', back); source.close(); };
 }
 
 // Data from `path`, fetched again when one of `topics` changes in `project`.
