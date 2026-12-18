@@ -52,6 +52,12 @@ def get(store: Store, project: str, key: str) -> Row:
     return row
 
 
+def of_session(store: Store, project: str, session: str | None) -> str | None:
+    """The ticket in this project that a session works on, or worked on last."""
+    one = store.one('SELECT ticket FROM sessions WHERE id = ? AND project = ?', session, project)
+    return one['ticket'] if one else None
+
+
 def full(store: Store, who: Who, project: str, key: str) -> Row:
     who.may_use(project)
     ticket = get(store, project, key)
