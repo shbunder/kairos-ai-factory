@@ -13,6 +13,7 @@ from kairos.errors import Refused
 from kairos.projects import repo_key
 from kairos.runner import machine
 from kairos.runner.agents import CodingAgent, Order, agents
+from kairos.runner.checks import Checks
 from kairos.runner.config import Config
 from kairos.runner.session import Running, end_left_behind
 from kairos.runner.workspace import Workspaces
@@ -382,7 +383,8 @@ class Runner:
                 self.over.wait(pause)
                 pause = min(pause * 2, 60)
         say(f'{self.about()["name"]} is at work for {self.config.address}')
-        for loop in (self.watch, self.work):
+        checks = Checks(self.post, lambda: self._projects)
+        for loop in (self.watch, self.work, lambda: checks.watch(self.over)):
             threading.Thread(target=loop, daemon=True).start()
         self.over.wait()
         stopping = list(self.running.values())

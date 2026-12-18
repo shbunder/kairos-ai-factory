@@ -39,15 +39,16 @@ def note(
     words: str = '',
     ask: str | None = None,
     **names: str,
-) -> None:
+) -> int:
     """`text`: as people read it. The orchestrator is told the parts instead: `words`, what `who` typed
     themselves, and `names`, what somebody may have chosen, by its label in spoken.py. `ask`: the question
-    this is, or answers."""
-    store.add(
+    this is, or answers. Answers the id of the line."""
+    id = store.add(
         'activity', project=project, ticket=ticket, kind=kind, text=text, by=who.name, speaker=who.kind,
         invited=who.roles.get(project, ''), words=words, ask=ask, names=names, at=now(),
     )  # fmt: skip
     store.tell(project, 'activity')
+    return id
 
 
 def is_key(key: str | None) -> bool:

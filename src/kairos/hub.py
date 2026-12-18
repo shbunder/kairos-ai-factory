@@ -24,6 +24,7 @@ from kairos import (
     asks,
     bring,
     byhand,
+    checks,
     crew,
     decisions,
     docs,
@@ -116,6 +117,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _agent_routes(hub, store, door)
     _floor_routes(hub, store, door)
     _runner_routes(hub, store, door)
+    _check_routes(hub, store, door)
     _hook_routes(hub, store, door)
     hub.mount('/mcp', tools)
     # Any version gets the files there are: a page that is still loading while Kairos restarts stays whole.
@@ -170,6 +172,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             floor.tell_ceilings,
             floor.tell_overturned,
             floor.tell_answers,
+            checks.tell,
             byhand.tidy,
         )
         for step in steps:
@@ -310,6 +313,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'role': who.roles.get(p['id'], 'owner'),
                     'kinds': sorting.every(p['settings']),
                     'week': decisions.week(store, p['id']),
+                    'unread': checks.unread(store, p),
                 }
                 for p in projects.overview(store, who)
             ],
@@ -637,6 +641,13 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return {'key': floor.new_key(store, name, id)}
 
 
+def _check_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    @hub.post('/api/runner/checks')
+    def hear(told: Json, name: str = _runner(door)) -> Row:
+        checks.hear(store, name, told)
+        return {'ok': True}
+
+
 def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.post('/api/hook/permission')
     def ask(told: Json, request: Request) -> Row:
@@ -680,7 +691,13 @@ def _repos(store: Store) -> list[Row]:
                 if t['key'] in done and t['repo'] == its['name'] and not t['session']
             ]
             out.append(
-                {'id': its['space'], 'repo': its['address'], 'branch': its['branch'], 'closed': closed}
+                {
+                    'id': its['space'],
+                    'repo': its['address'],
+                    'branch': its['branch'],
+                    'closed': closed,
+                    **({'checks': asked} if (asked := checks.wanted(store, project, its)) else {}),
+                }
             )
     return out
 
