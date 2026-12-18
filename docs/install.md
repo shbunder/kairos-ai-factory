@@ -45,7 +45,7 @@ A machine that reaches GitHub with an SSH key, while the project gives an `https
 "https://github.com/" = "git@github.com:"
 ```
 
-With `tmux` on the machine (`sudo apt install tmux`, `brew install tmux`), the sessions started there can also show in the Claude app. Only those of agents that are set to it in the project's settings do; as it comes, that is the orchestrator. `tmux attach -t kairos-<first eight characters of the session's id>` opens one that shows there in a terminal.
+With `tmux` on the machine (`sudo apt install tmux`, `brew install tmux`), the sessions started there can also show in the Claude app. Only those of agents that are set to it in the project's settings do; as it comes, those are the leads. They stay open there to answer, about 150 MB each, in at most a tenth of the machine's memory. `tmux attach -t kairos-<first eight characters of the session's id>` opens one that shows there in a terminal.
 
 ## A key to read the checks at GitHub
 

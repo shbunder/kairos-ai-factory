@@ -279,8 +279,9 @@ class Runner:
             session=job['session'], name=job.get('called') or job['name'], role=job['role'],
             role_text=job['role_text'], folder=folder, notes=notes, hub=self.config.address, key=key['key'],
             headers=self.config.headers, environment=self.config.environment, model=job['model'],
-            permission_mode=job['permission_mode'], resume=begun.exists(), first=first or kept.get('first', ''),
-            show=not hidden, lead=job.get('lead', job['role'] == 'orchestrator'),
+            permission_mode=job['permission_mode'], resume=begun.exists(),
+            first=first or kept.get('first', ''), show=not hidden,
+            lead=job.get('lead', job['role'] == 'orchestrator'),
         )  # fmt: skip
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
             old.stop()  # two programs never follow the same work, nor are the same lead

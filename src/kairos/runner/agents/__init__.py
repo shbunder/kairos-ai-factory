@@ -39,7 +39,8 @@ class Order:
 class Heard:
     """What one line of the agent's output means."""
 
-    lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble, text}
+    lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble | typed, text}
+    # `typed`: a person said this to it in the agent's own app.
     turn_over: bool = False
     read: list[str] = field(default_factory=list)  # the agent read these messages just now, by their ids
     took: bool = False  # the agent itself did or said this, with all that it had read before

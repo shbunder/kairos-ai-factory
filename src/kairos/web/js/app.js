@@ -9,6 +9,8 @@ import { Docs } from './docs.js';
 import { Decisions } from './decisions.js';
 import { Screen, KIND_ICON } from './screens.js';
 import { Chat } from './chat.js';
+import { Crew } from './crew.js';
+import { withLead } from './leads.js';
 import { Settings, ProjectSettings } from './settings.js';
 import { isNewer } from './version.js';
 import { useNew } from './told.js';
@@ -79,7 +81,7 @@ function Asks({ asks }) {
 const Newer = () => html`<div class="newer" role="status"><${Icon} name="refresh-cw" size=${15} /><span class="grow">There is a newer version of this page.</span><button class="btn" onClick=${() => location.reload()}>Load it</button></div>`;
 
 function App() {
-  const at = useAddress();
+  const { at, here, talking } = useAddress();
   const [live, setLive] = useState(true);
   const [newer, setNewer] = useState(false);
   const [look, setLook] = remembered('look', { theme: 'dark', right: false, notify: false });
@@ -93,12 +95,19 @@ function App() {
   const project = overview?.projects.find((p) => p.id === id);
   const leads = (project?.team || []).filter((one) => one.lead);
   const lead = leads.find((one) => one.id === talksWith) || leads.find((one) => one.id === 'orchestrator');
+  const inProject = at[0] === 'p';
+  const rules = inProject && project && mayRule(project);
+  const talk = (id) => go(withLead(here, id));
+  const stopTalking = () => { setChat(false); go(withLead(here, ''), false, true); };
   const screens = useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens']).data || [];
 
   useEffect(() => listen(setLive, (version) => setNewer(isNewer(version))), []);
   useEffect(() => { document.documentElement.dataset.theme = look.theme; }, [look.theme]);
   useEffect(() => { if (at[0] === 'p' && at[1] !== last) setLast(at[1]); }, [at[1]]);
-  useEffect(() => { const key = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); setFinding((on) => !on); } if ((e.metaKey || e.ctrlKey) && e.key === 'j') { e.preventDefault(); setChat(!chat); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [chat]);
+  useEffect(() => { const key = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); setFinding((on) => !on); } if ((e.metaKey || e.ctrlKey) && e.key === 'j') { e.preventDefault(); if (talking) stopTalking(); else if (rules) talk(lead.id); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [here, rules, lead?.id]);
+  // The address says whose conversation is open. A wide page opens the last one again, in each project you come to.
+  useEffect(() => { if (rules && chat && !talking && innerWidth > 1180) go(withLead(here, lead.id), true); }, [rules && project.id]);
+  useEffect(() => { if (rules && leads.some((one) => one.id === talking)) { setWith(talking); setChat(true); } }, [rules, talking]);
   const waiting = (overview?.asks || []).filter((a) => a.yours);
   useEffect(() => { document.title = `${waiting.length ? `(${waiting.length}) ` : ''}${project?.name ? `${project.name} · ` : ''}Kairos`; }, [waiting.length, project?.name]);
   useNew(overview ? waiting : null, (a) => {
@@ -116,20 +125,20 @@ function App() {
   const off = overview.machines.some((m) => !m.on);
   const part = at.slice(3);
   const shared = { project, overview, part, sessions: mine, asks };
-  const inProject = at[0] === 'p';
   const page = !inProject ? (at[0] === 'settings' ? html`<${Settings} overview=${overview} look=${look} setLook=${setLook} />` : html`<${Home} overview=${overview} />`)
     : !project ? html`<${Problem} error=${new Error(`There is no project ${id}.`)} />`
     : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, decisions: html`<${Decisions} key=${id} project=${project} />`, activity: html`<${Activity} project=${project} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
+  const crew = inProject && project && ((at[2] || 'board') === 'board' || (at[2] === 'sessions' && !part[0])) && html`<${Crew} project=${project} sessions=${mine} asks=${asks} me=${overview.me.id} machines=${overview.machines} here=${here} open=${talking} aside=${!!part[0]} />`;
   const plan = overview.machines.filter((m) => m.on).flatMap((m) => m.report.plan || []).sort((a, b) => b.percent - a.percent)[0];
   const working = sessions.filter(atWork).length;
 
   return html`<div class="frame ${look.right ? 'right' : ''}">
     <header class="top"><div class="who"><a class="mark ${waiting.length ? 'wants' : off ? 'trouble' : ''}" href="/" aria-label="Kairos, all projects"><${Helmet} size=${25} /></a><${Picker} projects=${overview.projects} project=${inProject ? project : null} asks=${waiting} /></div>
       <button class="find wide-only" onClick=${() => setFinding(true)}><${Icon} name="search" size=${14} /><span class="grow cut">Search tickets, documents and pages</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '}K</kbd></button>
-      <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button>${project && html`<button class="tool" aria-pressed=${String(chat)} title=${`The conversation with ${lead.name}`} aria-label=${`The conversation with ${lead.name}`} onClick=${() => setChat(!chat)}><${Icon} name="message-square" size=${17} /><span class="wide-only">${lead.name}</span></button>`}</div></header>
+      <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button>${rules && html`<button class="tool" aria-pressed=${String(!!talking)} title=${`The conversation with ${lead.name}`} aria-label=${`The conversation with ${lead.name}`} onClick=${() => (talking ? stopTalking() : talk(lead.id))}><${Icon} name="message-square" size=${17} /><span class="wide-only">${lead.name}</span></button>`}</div></header>
     <${Bar} project=${project} at=${at} screens=${screens} asks=${waiting} sessions=${mine} tip=${(text, el) => setTip(text && matchMedia('(min-width: 761px)').matches ? { text, box: el.getBoundingClientRect() } : null)} />
-    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asks=${asks} />`}${page}</main>
-    ${chat && project && html`<${Chat} key=${`${project.id} ${lead.id}`} project=${project} overview=${overview} leads=${leads} lead=${lead} choose=${setWith} close=${() => setChat(false)} />`}
+    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asks=${asks} />`}${crew}${page}</main>
+    ${talking && inProject && project && html`<${Chat} key=${`${project.id} ${talking}`} project=${project} overview=${overview} sessions=${mine} asks=${asks} leads=${leads} id=${talking} choose=${talk} close=${stopTalking} />`}
     <footer class="status">${!live && html`<span class="c-trouble"><${Icon} name="wifi-off" size=${13} />Not connected, trying again</span>`}
       ${overview.machines.map((m) => html`<a key=${m.id} href="/settings" title=${m.on ? 'On' : 'Off'}><${Icon} name=${MACHINE[m.kind] || 'server'} size=${13} />${m.name}<span class="dot ${m.on ? 'on' : 'off'}"></span></a>`)}<span class="grow"></span>
       ${working > 0 && html`<span class="c-alive">${working} at work<i class="meander" style="width:36px"></i></span>`}${plan && html`<span class=${plan.percent >= 90 ? 'c-trouble' : plan.percent >= 75 ? 'c-bronze' : ''} title=${`${plan.title}${plan.resets ? `, starts again ${plan.resets}` : ''}`}><${Icon} name="gauge" size=${13} />Plan ${plan.percent}% used</span>`}</footer>

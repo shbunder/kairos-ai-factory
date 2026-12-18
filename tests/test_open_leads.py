@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import signal
 from collections.abc import Callable
 from dataclasses import replace
@@ -9,11 +10,12 @@ from pathlib import Path
 
 import pytest
 from conftest import Floor, until
-from test_leads import BOX, does, now_there
+from test_leads import BOX, does, now_there, said
 
 from kairos import crew, floor, projects, tickets
+from kairos.hub import WEB
 from kairos.runner import machine, run
-from kairos.runner.agents import Order
+from kairos.runner.agents import Order, claude_seen
 from kairos.runner.agents.claude_code import COLOURS, ClaudeCode
 from kairos.store import Row, Store, now
 from kairos.who import OWNER
@@ -97,7 +99,63 @@ def test_a_lead_starts_in_its_colour_and_a_worker_without(tmp_path: Path, monkey
     assert start().endswith(" -- '/color purple'\n")
     for other in ({'lead': False}, {'role': 'writer'}):
         assert '/color' not in start(**other)
-    assert len(set(COLOURS.values())) == len(COLOURS) == 4
+    known = re.search(r'KNOWN = {(.*)}', (WEB / 'js' / 'leads.js').read_text())
+    assert known and re.findall(r'(\w+):', known[1]) == list(COLOURS)  # those with a colour of their own
+
+
+# What is typed in the app
+
+
+def line(text: str, **more: object) -> str:
+    return json.dumps({'type': 'user', 'origin': {'kind': 'human'}, 'message': {'content': text}, **more})
+
+
+def typed(asked: claude_seen.Asked, one: str) -> list[str]:
+    return [part['text'] for told in asked.read(one) for part in ClaudeCode().read(told).lines]
+
+
+def test_what_a_person_typed_in_the_app_is_told_and_what_we_pasted_is_not() -> None:
+    asked = claude_seen.Asked()
+    ours = 'Kairos | the owner wrote to you\n\nPaint it'
+    asked.add(ours, '1')
+    pasted = line(f'\n\n<pasted_content id="8f52">\n{ours}\n</pasted_content id="8f52">\n')
+    assert [ClaudeCode().read(told).read for told in asked.read(pasted)] == [['1']]  # known as ours, and read
+    assert asked.waits == []
+    assert typed(asked, pasted) == []  # nor the second time
+    assert typed(asked, line('Make it blue.\n\nAnd round.')) == ['Make it blue.\n\nAnd round.']
+    queued = {'type': 'queued_command', 'prompt': 'At work', 'origin': {'kind': 'human'}}
+    assert typed(asked, json.dumps({'type': 'attachment', 'attachment': queued})) == ['At work']
+
+
+def test_what_no_person_typed_is_not_told_as_theirs() -> None:
+    asked = claude_seen.Asked()
+    asked.add('Paint the door', '1')  # for a worker our words bear no mark
+    for other in (
+        line('Two at once: Paint the door'),
+        line('A task ended', origin={'kind': 'task-notification'}),
+        line('<command-name>/color</command-name>', origin=None),
+        line('A part', isSidechain=True),
+        line('A note', isMeta=True),
+        line('Member "bob" | wrote'),
+        line(' '),
+    ):
+        assert typed(asked, other) == []
+
+
+def test_what_is_typed_in_the_app_stands_on_the_page(store: Store, project: str) -> None:
+    floor.hello(store, 'box', BOX)
+    (id,) = quiet(store, 'product')
+    lines = [{'kind': 'typed', 'text': 'From my phone'}, {'kind': 'said', 'text': 'Heard'}]
+    floor.heard(store, 'box', id, {'lines': lines})
+    assert said(store, 'product')[-2:] == [('you', 'From my phone'), ('product', 'Heard')]
+    assert [(one['kind'], one['by'], one['text']) for one in floor.log(store, OWNER, id)][-2:] == [
+        ('you', OWNER.name, 'From my phone'),
+        ('said', '', 'Heard'),
+    ]
+    floor.end(store, id, 'ended')
+    floor.talk(store, OWNER, project, 'Go on', 'product')
+    told = does(store)['product']
+    assert 'From my phone' in told.partition("=== The owner's own words")[2]  # a fresh one knows whose it was
 
 
 # What the hub says
@@ -146,6 +204,18 @@ def test_one_that_gets_words_is_opened_by_those(store: Store, project: str) -> N
     floor.talk(store, OWNER, project, 'Are you there?', 'product')  # while its machine is off
     floor.hello(store, 'box', OPENS)
     assert [(job['kind'], job['session']) for job in floor.take(store, 'box')] == [('say', id)]
+
+
+def test_what_is_said_to_a_lead_whose_machine_is_off_is_kept(store: Store, project: str) -> None:
+    floor.hello(store, 'box', OPENS)
+    (id,) = quiet(store, 'product')
+    with store.change():
+        store.run('UPDATE machines SET seen = ?', now() - 3600)
+    floor.talk(store, OWNER, project, 'For later', 'product')
+    assert now_there(store, 'product')['id'] == id
+    floor.hello(store, 'box', OPENS)
+    (job,) = floor.take(store, 'box')
+    assert (job['kind'], job['session']) == ('say', id) and 'For later' in job['text']
 
 
 def test_open_leads_take_no_place(store: Store, project: str) -> None:
@@ -227,15 +297,19 @@ def test_a_machine_opens_no_more_than_it_bears(
     assert [is_open(it, id) for id in ids] == [False, True, True]
 
 
-def test_after_a_restart_each_lead_comes_back_once(go: Callable[..., Floor], shows: None) -> None:
+def test_after_a_restart_each_lead_comes_back_once(
+    go: Callable[..., Floor], shows: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The runner that stops still asks for work, and may take a job that it then does not do.
+    monkeypatch.setattr(floor, 'AGAIN', 0.5)
     it = go(show=True)
     ids = [lead(it), lead(it, 'design')]
     it.runner.over.set()
     until(lambda: not any(is_open(it, id) for id in ids))
     change(it.store, 'design', name='Looks')
     again = go(show=True)
-    until(lambda: all(is_open(again, id) for id in ids))
-    back = it.started()[2:]
+    until(lambda: it.store.tell('', 'jobs') or all(is_open(again, id) for id in ids))
+    back = until(lambda: len(it.started()) == 4 and it.started()[2:])
     assert sorted(args[args.index('--resume') + 1] for args in (one['args'] for one in back)) == sorted(ids)
     names = {args[args.index('--name') + 1] for args in (one['args'] for one in back)}
     assert names == {'Thing - Product', 'Thing - Looks'}

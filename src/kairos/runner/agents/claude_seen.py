@@ -9,6 +9,7 @@ what Claude says is read from the conversation file Claude keeps; a hook tells w
 import contextlib
 import hashlib
 import json
+import re
 import shlex
 import signal
 import subprocess
@@ -22,6 +23,7 @@ from typing import Any
 NOTED = 'events.jsonl'  # what the hooks note, in the session's notes
 TRUST = 'Yes, I trust this folder'
 PLACE = 'kairos-place'  # a line of our own: where the Claude app shows this session
+TYPED = 'kairos-typed'  # and one: the words somebody typed to it there
 HERE = 'kairos-here'  # and one: somebody spoke to it, answered it or stopped it there
 EVENTS = ('SessionStart', 'UserPromptSubmit', 'SubagentStop', 'Stop')
 RAN = ('PostToolUse', 'PostToolUseFailure')  # after every tool, so these run beside the session
@@ -33,6 +35,10 @@ STEADY = 3.0  # seconds the list must say the same: it runs a moment behind
 READY = 60.0
 LOOK = 0.4
 THERE = 2.0  # seconds between looks whether the window is still there: each one starts a program
+PASTED = re.compile(r'</?pasted_content\b[^>]*>')  # Claude Code puts this around what is pasted into it
+OURS = re.compile(
+    r'(Kairos|You|Unknown|(Session|Member|Guest) ".*?") \| '
+)  # what a lead is told: see spoken.py
 LONG = ('tool_response', 'last_assistant_message', 'prompt')  # nobody reads these here
 
 
@@ -117,7 +123,7 @@ def text_of(one: dict[str, Any]) -> str:
 
 
 def plain(text: str) -> str:
-    return ' '.join(text.split())
+    return ' '.join(PASTED.sub(' ', text).split())
 
 
 def read(id: str) -> str:
@@ -148,7 +154,17 @@ class Asked:
         found = next((run for run in runs if there == ' '.join(text for text, _ in run)), [])
         self.waits = [one for one in self.waits if one not in found]
         self.shows = self.shows or bool(found)
-        return [read(id) for _, id in found]
+        return [read(id) for _, id in found] or self._typed(told, there)
+
+    def _typed(self, told: dict[str, Any], there: str) -> list[str]:
+        """Words that did not come from us: a person typed them, in the app or in this window. What may
+        be ours is left out: it stands on the page already."""
+        origin = told.get('origin') or (told.get('attachment') or {}).get('origin')
+        person = isinstance(origin, dict) and origin.get('kind') == 'human'
+        ours = OURS.match(there) or any(text in there for text, _ in self.waits)
+        if not person or not there or ours or told.get('isMeta'):
+            return []
+        return [json.dumps({'type': TYPED, 'text': PASTED.sub('', text_of(told)).strip()})]
 
 
 class Place:

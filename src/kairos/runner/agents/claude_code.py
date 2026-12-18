@@ -135,6 +135,8 @@ class ClaudeCode:
             return self._result(told)
         if told.get('type') == claude_seen.PLACE:
             return Heard(address=told['address'], seen_as=told['name'])
+        if told.get('type') == claude_seen.TYPED:
+            return Heard(lines=[{'kind': 'typed', 'text': told['text']}])
         if told.get('type') == claude_seen.HERE:
             return Heard(at_work=told['at_work'], settled=told['settled'])
         return Heard()

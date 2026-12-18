@@ -1407,11 +1407,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         _hear_hidden(store, id, news)
         _hear_address(store, id, news)
         for line in news.get('lines') or []:
-            _log(store, id, line['kind'], line['text'])
-            if line['kind'] == 'said':
-                store.set('sessions', {'id': id}, said=line['text'])
-                if is_lead(one):
-                    _keep(store, _talk_of(one), one['role'], line['text'])
+            _hear_line(store, one, line['kind'], line['text'])
         _hear_settled(store, one, news)
         state, waiting = _hear_away(store, one, news), news.get('waiting', '')
         if state == 'turn':
@@ -1434,6 +1430,27 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             _over(store, id, state, waiting)
     store.tell(one['project'] or '', 'sessions')
     return 'closing' if closing else session(store, id)['state']
+
+
+def _hear_line(store: Store, one: Row, kind: str, text: str) -> None:
+    if kind == 'typed':
+        _hear_typed(store, one, text)
+        return
+    _log(store, one['id'], kind, text)
+    if kind == 'said':
+        store.set('sessions', {'id': one['id']}, said=text)
+        if is_lead(one):
+            _keep(store, _talk_of(one), one['role'], text)
+
+
+def _hear_typed(store: Store, one: Row, text: str) -> None:
+    """Somebody said this to it in the agent's own app. Only the person whose account it runs under can, and
+    a lead runs under that of the person it works for. It is the same conversation, so it stands here too."""
+    owners = one['lead_of'] == ''
+    _log(store, one['id'], 'you', text, OWNER.name if owners else '')
+    if is_lead(one):
+        entries = [spoken.by(OWNER, 'wrote', text)] if owners else []
+        _keep(store, _talk_of(one), 'you', text, spoken.kept(entries))
 
 
 def _hear_settled(store: Store, one: Row, news: Row) -> None:

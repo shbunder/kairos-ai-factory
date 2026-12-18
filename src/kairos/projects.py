@@ -54,7 +54,8 @@ DEFAULTS: Row = {
     # `model`: which model it thinks with; none is what the machine uses. `shown`: its sessions are also
     # seen in the coding agent's own app; left out, only those of the leads are. `runs`: the coding
     # agent it works with, if not the project's. `lead`: people talk to it, and it has no tickets; the
-    # orchestrator always is one, and the others are workers unless this says so.
+    # orchestrator always is one, and the others are workers unless this says so. `about`: what people go to
+    # a lead for, in one line; left out, the known leads have one (`crew.ABOUT`).
     'agents': [
         {'id': 'orchestrator', 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
         *LEADS,
@@ -169,6 +170,9 @@ def _check_how_it_works(one: Row) -> None:
         raise Refused('Whether the sessions of an agent are shown is yes or no.')
     if type(one.get('lead', False)) is not bool:
         raise Refused('Whether an agent is a lead is yes or no.')
+    about = one.get('about', '')
+    if not isinstance(about, str) or len(about) > 80 or not about.isprintable():
+        raise Refused('What people go to a lead for is one line of at most 80 characters.')
     if one.get('id') == 'orchestrator' and not one.get('lead', True):
         raise Refused('The orchestrator is always a lead.')
     if one.get('id') == 'you' and one.get('lead'):  # in a conversation that is the person
@@ -185,10 +189,10 @@ def _check_agents(agents: list[Row]) -> None:
     if len(set(ids)) != len(ids) or 'orchestrator' not in ids:
         raise Refused('Each agent has an id of its own, and one of them is the orchestrator.')
     for one in agents:
-        if set(one) - {'id', 'name', 'machine', 'at_once', 'model', 'shown', 'runs', 'lead'}:
+        if set(one) - {'id', 'name', 'machine', 'at_once', 'model', 'shown', 'runs', 'lead', 'about'}:
             raise Refused(
-                'An agent has an id, a name, a machine, how many it does at_once, a model, shown, runs and'
-                ' lead.'
+                'An agent has an id, a name, a machine, how many it does at_once, a model, shown, runs, lead'
+                ' and about.'
             )
         _check_how_it_works(one)
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', one.get('id', '')):
