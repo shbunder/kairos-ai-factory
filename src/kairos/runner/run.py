@@ -30,7 +30,8 @@ def say(text: str) -> None:
 class Runner:
     def __init__(self, config: Config, known: dict[str, CodingAgent] | None = None) -> None:
         self.config = config
-        self.agents = {k: a for k, a in (agents() if known is None else known).items() if a.there()}
+        known = agents() if known is None else known
+        self.agents = {k: a for k, a in known.items() if k in config.agents and a.there()}
         self.spaces = Workspaces(config.root, config.rewrite)
         self.running: dict[str, Running] = {}
         self._kinds = {
@@ -126,6 +127,8 @@ class Runner:
     def _stop(self, job: Row) -> None:
         if running := self.running.pop(job['session'], None):
             running.stop()
+            if told := running.agent.stop(running.order):
+                self.tell(job['session'], {'lines': [{'kind': 'trouble', 'text': told}]})
         self.tell(job['session'], {'state': 'ended'})
 
     def _changes(self, job: Row) -> None:
@@ -201,8 +204,10 @@ class Runner:
             threading.Thread(target=self._look_at_plan, daemon=True).start()
 
     def _look_at_plan(self) -> None:
+        state: Row = {}
         for agent in self.agents.values():
-            self._state = agent.state()
+            state |= agent.state()
+        self._state = state
 
     def _others(self) -> list[Row] | None:
         out = []

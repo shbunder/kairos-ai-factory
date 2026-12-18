@@ -279,7 +279,7 @@ def _may_hand_out(store: Store, who: Who, project: str) -> None:
 
 def _pick_machine(store: Store, settings: Row, area: str, wish: str, role: str) -> str:
     """The one asked for, else the one for this area, the agent's own, the project's, or any that is on."""
-    agent = settings['agent']
+    agent = crew.program(settings, role)
     on = [m['id'] for m in machines(store) if m['on'] and agent in m['report'].get('agents', [])]
     own = crew.agent(settings, role)['machine']
     if role == crew.LEAD:  # its place was an area before agents had one
@@ -714,7 +714,7 @@ def _details(store: Store, one: Row) -> Row:
         'branch': one['branch'],
         'model': crew.agent(settings, one['role'])['model'] or settings['models'].get(one['role'], ''),
         'show': crew.agent(settings, one['role'])['shown'],
-        'agent': settings['agent'],
+        'agent': crew.program(settings, one['role']),
         'permission_mode': settings['permission_mode'],
     }
 

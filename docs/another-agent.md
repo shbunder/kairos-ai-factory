@@ -1,6 +1,6 @@
 # Another coding agent than Claude Code
 
-The hub does not know which agent does the work. It only says `claude-code`, or another name, in a project's settings (`agent`), and picks a machine that has it.
+The hub does not know which agent does the work. It only says `claude-code`, or another name, in a project's settings (`agent`, or `runs` for one of its agents), and picks a machine that has it.
 
 An agent is one class with the methods of `CodingAgent` in [`src/kairos/runner/agents/__init__.py`](../src/kairos/runner/agents/__init__.py):
 
@@ -10,7 +10,10 @@ An agent is one class with the methods of `CodingAgent` in [`src/kairos/runner/a
 | `command`, `environment` | How to start it, from an `Order`: role, folder, key, model, go on or begin |
 | `message` | How a person's words go to its input |
 | `read` | What a line of its output means: words, a tool, the end of a turn, the cost, and the address and name its own app shows the session under |
+| `stop` | For work that goes on elsewhere when its program here has ended: ends that too, and says what the owner should know |
 | `state` | The machine's sign-in and how full the plan is |
 | `others` | Sessions somebody opened by hand; `None` when it cannot tell now |
 
-Add the class in a module beside `claude_code.py` and name it in `agents()`. It gets the factory's tools over MCP, at the address and with the key in the `Order`. `tests/fake_claude.py` shows how to test it without a model.
+`claude_cloud.py` is a second one: Claude Code in Claude's cloud.
+
+Add the class in a module beside `claude_code.py` and name it in `agents()`. A machine offers it once its `runner.toml` names it under `agents`. It gets the factory's tools over MCP, at the address and with the key in the `Order`. `tests/fake_claude.py` shows how to test it without a model.

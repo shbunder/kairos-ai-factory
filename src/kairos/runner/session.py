@@ -22,6 +22,7 @@ class Running:
     def __init__(self, agent: CodingAgent, order: Order, tell: Tell) -> None:
         self.id = order.session
         self.agent = agent
+        self.order = order
         self.tell = tell
         self.trouble: str | None = None  # '' after a good turn; None before any
         self.quiet_since: float | None = None

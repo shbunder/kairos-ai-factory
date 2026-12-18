@@ -64,6 +64,11 @@ class CodingAgent(Protocol):
 
     def read(self, line: str) -> Heard: ...
 
+    def stop(self, order: Order) -> str:
+        """For work that goes on elsewhere when its program here has ended: ends that too. Answers what
+        the owner should know about it, or nothing."""
+        ...
+
     def state(self) -> Row:
         """The machine's sign-in and plan: signed_in_until, plan, version, trouble, and `shows`: whether
         its sessions can be seen in the agent's own app."""
@@ -76,6 +81,7 @@ class CodingAgent(Protocol):
 
 
 def agents() -> dict[str, CodingAgent]:
+    from kairos.runner.agents.claude_cloud import ClaudeCloud
     from kairos.runner.agents.claude_code import ClaudeCode
 
-    return {agent.id: agent for agent in (ClaudeCode(),)}
+    return {agent.id: agent for agent in (ClaudeCode(), ClaudeCloud())}

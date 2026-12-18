@@ -97,6 +97,22 @@ It is told at most once every 45 seconds and 20 times an hour, never while it is
 
 On a machine with `tmux`, the runner starts Claude Code as the ordinary program in a tmux window, with Remote Control on. The session then shows in the Claude app under the name `Kairos <project> <role>`, and you can read along and write to it there as well as on the Kairos page. Claude Code writes the session's address there into its conversation file; the runner passes it on, and Kairos shows it as *Open in Claude*, with the name the app has for it. A session opened by hand has no such link: Kairos only knows its name. Without tmux, or with `show = false` in `runner.toml`, sessions run hidden, as before. The permission checks are the same in both.
 
+## Sessions in Claude's cloud
+
+An agent of a project can work in Claude's cloud instead of on a machine: choose `claude-cloud` under *Works with* in the project's settings. Only a machine whose owner put `"claude-cloud"` under `agents` in its `runner.toml` starts such sessions. It needs `tmux`, and the Claude GitHub App must have access to the repository.
+
+1. The runner brings the ticket's branch to GitHub and starts the session with `claude --cloud`. It counts on the Claude plan of the person at that machine, and takes a place on that machine.
+2. Every 45 seconds the runner reads what was said, from a copy of the conversation, and passes it on to the page. The session also shows in the Claude app, whatever *In the Claude app* says.
+3. When the turn is over, the runner fetches the branch into the folder on the machine and says on the page what arrived.
+
+What is different there:
+
+- **It has none of the factory's tools**, because no key of the hub goes to the cloud. Its ticket is in its first message. It cannot move the ticket or ask a question by itself: it says so in its last words, and you or the orchestrator do it. So the orchestrator itself cannot run there.
+- **It cannot ask for permission.** It works only with the permission modes `auto`, `acceptEdits` and `plan`.
+- **Stop is a request.** The session is told to stop and does so at its next step. Nothing can force it from here; the Kairos page gives its address, where you can stop it yourself.
+- What you write to it on the Kairos page reaches it as a message from a script, not as words of your own.
+- It reaches only the internet addresses that your cloud environment at claude.ai allows.
+
 ## The interfaces
 
 Four, each small and replaceable:

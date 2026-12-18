@@ -117,6 +117,9 @@ class ClaudeCode:
                 heard.trouble = 'Claude Code is signed out on this machine. Run: claude auth login'
         return heard
 
+    def stop(self, order: Order) -> str:
+        return ''  # it ends with its program
+
     def state(self) -> Row:
         env = _clean_environment()
         out: Row = {'version': ask('claude', '--version', env=env), 'shows': self.shows()}

@@ -3,6 +3,9 @@
 What it does follows from words in the message: `please crash`, `please ask`, `please sign out`,
 `please take long`, `please show` (where the app shows it), `please take along` (the next message, in
 the same turn).
+
+It also stands in for Claude's cloud: `--cloud` starts a session there, which commits and pushes to the
+branch it finds; `-p --cloud <id>` sends it words; `--teleport` shows a copy and saves it when left.
 """
 
 import json
@@ -49,6 +52,69 @@ def answer(text: str, turn: int) -> None:
     tell(type='result', is_error=False, total_cost_usd=turn * 0.5)
 
 
+def cloud_file() -> Path:
+    return Path(os.environ['FAKE_LOG']).with_name('cloud.jsonl')
+
+
+def cloud_turn(text: str) -> None:
+    """What the far side keeps of one turn. The first look at it comes in the middle."""
+    turn = len(cloud_file().read_text().splitlines()) if cloud_file().exists() else 0
+    said = [{'type': 'text', 'text': f'cloud heard: {text}'}]
+    lines = [
+        {'type': 'user', 'uuid': f'u{turn}', 'message': {'content': text}},
+        {
+            'type': 'assistant',
+            'uuid': f'a{turn}',
+            'message': {'content': [{'type': 'text', 'text': 'I begin'}], 'stop_reason': 'tool_use'},
+        },
+        {'type': 'assistant', 'uuid': f'b{turn}', 'message': {'content': said, 'stop_reason': 'end_turn'}},
+    ]
+    with cloud_file().open('a') as file:
+        file.writelines(json.dumps(line) + '\n' for line in lines)
+
+
+def cloud_start(text: str) -> None:
+    if 'please refuse' in text:
+        sys.exit('Error: the cloud has no access to this repository')
+
+    def git(*words: str) -> str:
+        who = ['-c', 'user.name=Cloud', '-c', 'user.email=cloud@example.com']
+        return subprocess.run(['git', *who, *words], capture_output=True, text=True, check=True).stdout
+
+    branch = git('branch', '--show-current').strip()
+    far = cloud_file().with_name('far')
+    git('clone', '-q', '-b', branch, git('remote', 'get-url', 'origin').strip(), str(far))
+    (far / 'cloud.txt').write_text('from the cloud\n')
+    git('-C', str(far), 'add', 'cloud.txt')
+    git('-C', str(far), 'commit', '-qm', 'From the cloud')
+    git('-C', str(far), 'push', '-q', 'origin', branch)
+    cloud_turn(text)
+    print('Created cloud session: Make it blue')
+    print('View: https://claude.ai/code/session_01Fake?from=cli&m=0')
+
+
+def cloud_copy() -> None:
+    """The ordinary program with a copy of the conversation. Saved once it was told something."""
+    looked = cloud_file().with_name('looked')
+    lines = cloud_file().read_text().splitlines()
+    if not looked.exists():
+        looked.touch()
+        made_up = {'content': [{'type': 'text', 'text': 'No response requested.'}]}
+        made_up |= {'model': '<synthetic>', 'stop_reason': 'stop_sequence'}
+        lines[-1] = json.dumps({'type': 'assistant', 'uuid': 'made-up', 'message': made_up})
+    id = '11111111-2222-3333-4444-555555555555'
+    print('plan mode on')
+    for line in sys.stdin:
+        if line.startswith('/export'):
+            saved = Path.home() / '.claude/projects/look' / f'{id}.jsonl'
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            saved.write_text('\n'.join(lines) + '\n')
+            print('Conversation exported to there')
+        elif line.startswith('/exit'):
+            print(f'claude --resume {id}')
+            return
+
+
 def main() -> None:
     if '--version' in sys.argv:
         print('9.9.9 (Claude Code)')
@@ -58,6 +124,16 @@ def main() -> None:
         print('Current week (all models): 78% used · resets Dec 18, 2am (UTC)')
     elif sys.argv[1:2] == ['agents']:
         print(os.environ.get('FAKE_AGENTS', '[]'))
+    elif '--teleport' in sys.argv:
+        cloud_copy()
+    elif '--cloud' in sys.argv:
+        with Path(os.environ['FAKE_LOG']).open('a') as file:
+            file.write(json.dumps({'args': sys.argv[1:], 'env': sorted(os.environ)}) + '\n')
+        if '-p' in sys.argv:
+            cloud_turn(sys.stdin.read())
+            print(json.dumps({'ok': True}))
+        else:
+            cloud_start(option('--cloud'))
     else:
         log = Path(os.environ['FAKE_LOG'])
         seen = {'args': sys.argv[1:], 'folder': str(Path.cwd()), 'env': sorted(os.environ)}
