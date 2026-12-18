@@ -3,6 +3,8 @@ import { html, useState, useEffect, useRef, useCallback } from '../vendor/preact
 import { marked } from '../vendor/marked.js';
 import DOMPurify from '../vendor/purify.js';
 import { ICONS } from '../vendor/icons.js';
+import { keepLead } from './leads.js';
+import { typed, type, send, onTyped } from './typed.js';
 
 export * from '../vendor/preact-htm.js';
 
@@ -151,15 +153,20 @@ export function useData(path, project = '', topics = []) {
 
 // Addresses
 
-export function go(to, replace = false) {
-  if (to === location.pathname + location.search) return;
+// The conversation that is open stays open beside the next page. Not on a phone, where it would cover that page, and
+// not when `exactly` this address is meant, as to close it.
+export function go(to, replace = false, exactly = false) {
+  const now = location.pathname + location.search;
+  if (!exactly && innerWidth > 760) to = keepLead(to, now);
+  if (to === now) return;
   history[replace ? 'replaceState' : 'pushState'](null, '', to);
   dispatchEvent(new PopStateEvent('popstate'));
 }
 export function useAddress() {
-  const [at, set] = useState(location.pathname);
-  useEffect(() => { const moved = () => set(location.pathname); addEventListener('popstate', moved); return () => removeEventListener('popstate', moved); }, []);
-  return at.split('/').filter(Boolean).map(decodeURIComponent);
+  const [now, set] = useState(location.pathname + location.search);
+  useEffect(() => { const moved = () => set(location.pathname + location.search); addEventListener('popstate', moved); return () => removeEventListener('popstate', moved); }, []);
+  const { pathname, searchParams } = new URL(now, location.origin);
+  return { at: pathname.split('/').filter(Boolean).map(decodeURIComponent), here: now, talking: searchParams.get('lead') };
 }
 addEventListener('click', (event) => {
   const link = event.target.closest?.('a[href^="/"]');
@@ -182,15 +189,18 @@ export const STATE_WORDS = { queued: 'Waiting for the machine', starting: 'Start
 export const atWork = (s) => ['queued', 'starting', 'working'].includes(s.state);
 export const Switch = ({ on, set, label }) => html`<button class="switch" type="button" role="switch" aria-checked=${String(!!on)} aria-label=${label} onClick=${() => set(!on)}></button>`;
 
-export function Say({ onSay, hint, busy }) {
-  const [text, set] = useState('');
+// `where`: which conversation this box is of. What is typed stays with it.
+export function Say({ where, onSay, hint, busy }) {
+  const [, again] = useState(0);
   const box = useRef(null);
-  const send = async () => { const said = text.trim(); if (!said || busy) return; set(''); if (box.current) box.current.style.height = 'auto'; if (!(await onSay(said))) set(said); };
+  const text = typed(where);
+  useEffect(() => onTyped(() => again((n) => n + 1)), []);
+  useEffect(() => { box.current.style.height = 'auto'; box.current.style.height = `${box.current.scrollHeight}px`; }, [text]);
+  const post = () => { if (!busy) send(where, onSay); };
   return html`<div class="say">
-    <textarea ref=${box} rows="1" aria-label=${hint} placeholder=${hint} value=${text}
-      onInput=${(e) => { set(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${e.target.scrollHeight}px`; }}
-      onKeyDown=${(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }}></textarea>
-    <button aria-label="Send" disabled=${!text.trim() || busy} onClick=${send}><${Icon} name="arrow-up" size=${18} width=${2} /></button>
+    <textarea ref=${box} rows="1" aria-label=${hint} placeholder=${hint} value=${text} onInput=${(e) => type(where, e.target.value)}
+      onKeyDown=${(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); post(); } }}></textarea>
+    <button aria-label="Send" disabled=${!text.trim() || busy} onClick=${post}><${Icon} name="arrow-up" size=${18} width=${2} /></button>
   </div>`;
 }
 

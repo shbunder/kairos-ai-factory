@@ -307,7 +307,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.get('/api/overview')
     def overview(who: Who = person) -> Row:
         return {
-            'me': {'owner': who.owner, 'name': who.name},
+            'me': {'owner': who.owner, 'name': who.name, 'id': who.people[0] if who.people else ''},
             'projects': [
                 {
                     **p,

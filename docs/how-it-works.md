@@ -59,6 +59,8 @@ Which leads a project has, and what they are told, is the same for everybody in 
 - **A runner reports the same every fifteen seconds**, from Claude Code's own list of sessions. That sets right what a hook could not tell. Where no runner is, a session that told its state and then fell silent for a day counts as over.
 - Each question stands by itself: an answer closes only the one it answers, also when one is from the session and another from a subagent it started. The session waits for you until the last one is answered. When Kairos cannot know which one you answered in the window, they stay open until the tool ran or that part of the session stopped. A question that a session takes back closes too, such as that of a subagent it stopped, also when the session runs hidden. Another part of it may go on meanwhile.
 
+**Whom you talk to stands at the top** of the board and of *Who is at work*: your own leads, each with its name, one line on what to go there for, and whether it is at work or waits for you. They are there before you ever spoke to them. Each has the helmet in a colour of its own, which goes with its id; one the project added has one too. The line for such a lead is yours to write, in the project's settings. The workers stand below, small and grey, and can be folded away. A click on a lead opens the conversation, and the address of the page then ends in `?lead=` and its id, so you can keep a link to it. A member or guest, who cannot start a lead yet, sees no leads there but what they can do now.
+
 The page *Who is at work* shows who is at work on what, since when, and where to open it in the Claude app, or why it is not there.
 
 ## Where the leads run
