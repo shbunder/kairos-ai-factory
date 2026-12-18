@@ -52,7 +52,7 @@ With `tmux` on the machine (`sudo apt install tmux`, `brew install tmux`), the s
 For *Watch the checks on the main branch*. A public repository shows without a key that a check fails, and in which job; GitHub shows the log, and so the test that failed, only with one. A private repository needs a key for all of it.
 
 1. At GitHub: *Settings*, *Developer settings*, *Personal access tokens*, *Fine-grained tokens*, *Generate new token*. Under *Repository access* choose only that repository. Under *Permissions* give *Actions*: *Read-only*, and nothing else. For a repository of an organisation, choose that organisation as the owner of the token.
-2. On one machine that works on the repository, as the user of its runner:
+2. On a machine that works on the repository, as the user of its runner. One is enough, best one that is always on: what another machine saw first without a key, this one completes:
 
    ```sh
    kairos read-key github.com/me/thing

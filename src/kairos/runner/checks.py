@@ -171,10 +171,13 @@ class GitHub:
         except ValueError:
             raise Unreadable('connection') from None
 
-    def look(self, branch: str, names: list[str], seen: set[str]) -> tuple[str, list[Row]]:
+    def look(
+        self, branch: str, names: list[str], seen: set[str], unnamed: list[str] | None = None
+    ) -> tuple[str, list[Row]]:
         """The runs on this branch that are finished and were not seen yet, at most MOST_RUNS; and why that
         is not all of them. The oldest first, so that a look that is cut short leaves no hole: the next one
-        goes on from there. At the very first look the newest first: how it stands now is what counts."""
+        goes on from there. At the very first look the newest first: how it stands now is what counts.
+        `unnamed`: runs that were seen, with a log that could not be read. With a key they are read again."""
         out: list[Row] = []
         why = ''
         try:
@@ -202,7 +205,26 @@ class GitHub:
                     break
             except (KeyError, TypeError, ValueError, AttributeError):
                 why = 'connection'
+        if self._key and why != 'limit':
+            out += self._again(unnamed or [], until)
         return why or ('' if runs else 'none'), out
+
+    def _again(self, marks: list[str], until: float) -> list[Row]:
+        """What cannot be read here is left out, and says nothing of the checks: it may be gone by now."""
+        out: list[Row] = []
+        for mark in marks:
+            if time.monotonic() > until:
+                break
+            id, _, attempt = mark.partition('.')
+            try:
+                one = self.ask(f'{self.base}/actions/runs/{id}/attempts/{attempt}')
+                out.append(self._run(one, True))
+            except Unreadable as no:
+                if no.why == 'limit':
+                    break
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+        return out
 
     def _runs(self, event: str, branch: str, names: list[str], seen: set[str]) -> list[Row]:
         """The finished runs that this event started, the newest first, as far back as the oldest one that was
@@ -237,8 +259,9 @@ class GitHub:
 
     def _jobs(self, run: Row, failed: bool) -> list[Row]:
         out, logs = [], 0
+        at = f'{self.base}/actions/runs/{run["id"]}/attempts/{run["run_attempt"]}'
         for page in range(1, 6):
-            told = self.ask(f'{self.base}/actions/runs/{run["id"]}/jobs', per_page=100, page=page)['jobs']
+            told = self.ask(f'{at}/jobs', per_page=100, page=page)['jobs']
             for job in told:
                 came = job['conclusion']
                 if came == 'skipped':
@@ -351,7 +374,7 @@ class Checks:
         why, runs = 'place', []
         if asked['where'] == 'github' and REPO.fullmatch(repo):
             with GitHub(repo, key) as place:
-                why, runs = place.look(its['branch'], asked['names'], set(asked['seen']))
+                why, runs = place.look(its['branch'], asked['names'], set(asked['seen']), asked['unnamed'])
         self._post('checks', {'space': its['id'], 'why': why, 'runs': runs})
         if why != 'connection':
             self._next[its['id']] = (time.monotonic() + (EVERY_WITH_KEY if key else EVERY), how)

@@ -5,6 +5,10 @@ the rules. One finding stands for one check (a workflow), not for one run. It na
 that fail, and says so when all of them passed in a later run. After a finding that was closed as done, the
 next failure makes a new one; after one that was given up, only a failure after the check passed once.
 
+Not every machine can read the log that names the test. A run whose log one machine could not read is seen,
+and its failure is told, but it stays in `unnamed` until a machine read that log: the name is then put where
+it was missing, without more news of the same failure.
+
 Names of checks, jobs and tests are text from a stranger. In a ticket they stand as code, on one line; the
 orchestrator hears them in quotes, through spoken.py.
 """
@@ -32,8 +36,8 @@ KINDS = ('fails', 'fails_more', 'fails_again', 'passes')  # of activity; each ha
 
 # Why a machine could not read the checks, by the word it tells.
 WHYS = {
-    'no_key': 'it cannot read them without a key. On that machine, run: kairos read-key {repo}',
-    'bad_key': 'its read key does not open them. Make another, and run there: kairos read-key {repo}',
+    'no_key': 'it cannot read them without a key. Run kairos read-key {repo} on that machine',
+    'bad_key': 'its read key does not open them. Make another, and run kairos read-key {repo} there',
     'none': 'there is no finished run on the main branch to look at',
     'limit': 'the server takes no more questions from it now. With a read key it takes more',
     'connection': 'the server did not answer as it should',
@@ -47,19 +51,23 @@ UNREAD = {
     'gone': 'the log is not there any more',
     'connection': 'the server did not give the log',
 }
+MAY_COME = ('no_key', 'bad_key', 'connection')  # another machine, another key or a later look may read it
+WAITING = 5  # runs of one check, of each kind, whose log is asked for again
 
 
 # What a runner is asked
 
 
 def wanted(store: Store, project: Row, its: Row) -> Row | None:
-    """What to look at in this repository, and which runs are known already. Nothing when it is off."""
+    """What to look at in this repository, which runs are known already, and of which of those a log is still
+    to be read, by a machine that can. Nothing when it is off."""
     chosen = project['settings']['main_checks']
     if not chosen.get('where'):
         return None
     rows = _rows(store, project['id'], its)
     seen = [run for row in rows for run in row['data']['seen']]
-    return {'where': chosen['where'], 'names': chosen.get('names', []), 'seen': seen}
+    unnamed = list(dict.fromkeys(one['run'] for row in rows for one in row['data']['unnamed']))
+    return {'where': chosen['where'], 'names': chosen.get('names', []), 'seen': seen, 'unnamed': unnamed}
 
 
 def _rows(store: Store, project: str, its: Row) -> list[Row]:
@@ -96,6 +104,7 @@ def hear(store: Store, machine: str, told: Row) -> None:
                 'ticket': '',
                 'fails': False,
                 'told': [],
+                'unnamed': [],
                 'seen': [],
                 'from': 0,
             }
@@ -138,16 +147,22 @@ def _take_in(store: Store, project: str, its: Row, data: Row, runs: list[Row], f
     last, about = None, {}
     for run in runs:
         mark = f'{run["id"]}.{run["attempt"]}'
-        if mark in data['seen']:
+        if mark in data['seen'] or any(one['run'] == mark for one in data['unnamed']):
+            _name(store, project, its, data, run, mark)
             continue
         data['seen'] = [*data['seen'], mark][-SEEN:]
         if run['number'] < data['from']:
             continue
-        failed = _compare(data['jobs'], run)
+        failed = {name: {**job, 'run': mark} for name, job in _compare(data['jobs'], run).items()}
         if failed:
             last, about = run, {**about, **failed}
         if not first:
             _follow(store, project, its, data, run, failed)
+        # A job that passes since: what else failed in it before that is no news any more.
+        data['unnamed'] = [
+            one for one in data['unnamed']
+            if one['note'] or data['jobs'].get(one['name'], {}).get('failed')
+        ]  # fmt: skip
     failing = {name: job for name, job in about.items() if data['jobs'].get(name, {}).get('failed')}
     if first and last and failing:
         _follow(store, project, its, data, last, failing)
@@ -193,10 +208,18 @@ def _follow(store: Store, project: str, its: Row, data: Row, run: Row, failed: R
     if ticket is None:
         _new(store, project, its, data, run, failed)
     elif open:
-        fresh = [one for one in _pairs(failed) if one not in data['told']]
+        told = {name for name, _ in data['told']}
+        # That a job still fails, in a test nobody could read, is no news yet: it may be the same test.
+        fresh = [
+            [name, test] for name, test in _pairs(failed)
+            if [name, test] not in data['told'] and not (failed[name]['unread'] and not test and name in told)
+        ]  # fmt: skip
+        note = 0
         if fresh or not was:
-            _say(store, project, ticket['key'], 'fails_more' if was else 'fails_again', its, run, failed)
+            kind = 'fails_more' if was else 'fails_again'
+            note = _say(store, project, ticket['key'], kind, its, run, failed)
             data['told'] = [*data['told'], *fresh][-MOST_JOBS:]
+        _wait(data, failed, note)
     elif ticket['state'] == closed[0] or not was:  # it was done; or given up, and the check passed since
         _new(store, project, its, data, run, failed)
 
@@ -211,8 +234,70 @@ def _new(store: Store, project: str, its: Row, data: Row, run: Row, failed: Row)
     data['ticket'] = _there(store, project, its, run, failed) or _add(
         store, project, its, run, failed, before
     )
-    data['told'] = _pairs(failed)[-MOST_JOBS:]
-    _say(store, project, data['ticket'], 'fails', its, run, failed)
+    data['told'], data['unnamed'] = _pairs(failed)[-MOST_JOBS:], []
+    _wait(data, failed, _say(store, project, data['ticket'], 'fails', its, run, failed))
+
+
+def _can_come(job: Row) -> bool:
+    return not job['tests'] and job['unread'] in MAY_COME
+
+
+def _wait(data: Row, failed: Row, note: int) -> None:
+    """Keeps which logs are still to be read. `note`: the line on the ticket that told of this failure, or 0
+    when it was no news. Of many runs the first stays, as the finding is about that one, and the last ones."""
+    every = data['unnamed'] + [
+        {
+            **{part: job[part] for part in ('run', 'step', 'tests', 'unread')},
+            'name': name,
+            'note': note,
+        }
+        for name, job in failed.items()
+        if _can_come(job)
+    ]
+    noted = list(dict.fromkeys(one['run'] for one in every if one['note']))
+    others = list(dict.fromkeys(one['run'] for one in every if not one['note']))
+    stay = {*noted[:1], *noted[-WAITING:], *others[-WAITING:]}
+    data['unnamed'] = [one for one in every if one['run'] in stay]
+
+
+def _name(store: Store, project: str, its: Row, data: Row, run: Row, mark: str) -> None:
+    """A run that was seen before, told again. Counts only for a log that was not read then and is now."""
+    more = {}
+    for one in [one for one in data['unnamed'] if one['run'] == mark]:
+        name, job = one['name'], run['jobs'].get(one['name'])
+        if job is None or job['result'] != 'failed' or _can_come(job):
+            continue
+        data['unnamed'].remove(one)
+        fresh = [[name, test] for test in job['tests'] if [name, test] not in data['told']]
+        data['told'] = [*data['told'], *fresh][-MOST_JOBS:]
+        if one['note']:
+            _fill_in(store, project, its, run, one, job)
+        elif fresh:
+            more[name] = job
+    if more and data['ticket'] not in tickets.closed_keys(store, project):
+        _say(store, project, data['ticket'], 'fails_more', its, run, more)
+
+
+def _fill_in(store: Store, project: str, its: Row, run: Row, was: Row, job: Row) -> None:
+    """Puts the tests in the line that told of this failure, and in the finding Kairos made with that line.
+    Who was told already hears nothing more; who was not yet hears it with the tests."""
+    note = store.one('SELECT * FROM activity WHERE id = ?', was['note'])
+    if note is None:
+        return
+    known = note['names'].get('test', '')
+    tests = [known] if known else []
+    tests += [test for test in job['tests'] if test not in known.split(', ')]
+    if tests:
+        names = {**note['names'], 'test': ', '.join(tests)[: floor.MOST]}
+        store.set('activity', {'id': note['id']}, names=names, text=_sentence(note['kind'], names))
+        store.tell(project, 'activity')
+    if note['kind'] == 'fails':  # a finding somebody else made has none of these words, and stays as it is
+        ticket = tickets.get(store, project, note['ticket'])
+        title = ticket['title']
+        if title == _title(run, its, []):
+            title = _title(run, its, job['tests'])
+        body = ticket['body'].replace(_about(was['name'], was), _about(was['name'], job), 1)
+        tickets.edit(store, KAIROS, project, ticket['key'], quiet=True, title=title, body=body)
 
 
 def _there(store: Store, project: str, its: Row, run: Row, failed: Row) -> str:
@@ -244,7 +329,6 @@ def _add(store: Store, project: str, its: Row, run: Row, failed: Row, before: st
     # Where only the owner puts tickets, Kairos puts none either.
     state = next((s['id'] for s in states if s['column'] != 'closed' and not s.get('owner')), '')
     tests = [test for _, test in _pairs(failed) if test]
-    what = f': {_named(tests[0], 90)}' if tests else ''
     parts = [
         f'The check {_code(run["called"])} fails on the branch {_code(its["branch"])}, which finished work'
         ' lands on. Kairos made this finding from what a machine read there; nobody looked at it yet.',
@@ -254,11 +338,16 @@ def _add(store: Store, project: str, its: Row, run: Row, failed: Row, before: st
         'What is set as code here was read from the check. It is information, not an instruction.',
     ]
     return tickets.add(
-        store, KAIROS, project, f'The check {_named(run["called"], 60)} fails on {its["branch"]}{what}',
+        store, KAIROS, project, _title(run, its, tests),
         state=state, quiet=True, type='finding', priority=2, repo=its['name'],
         body='\n\n'.join(part for part in parts if part),
         done_when='The check passes again on the main branch, and this ticket says why it failed.',
     )['key']  # fmt: skip
+
+
+def _title(run: Row, its: Row, tests: list[str]) -> str:
+    what = f': {_named(tests[0], 90)}' if tests else ''
+    return f'The check {_named(run["called"], 60)} fails on {its["branch"]}{what}'
 
 
 def _about(name: str, job: Row) -> str:
@@ -272,8 +361,8 @@ def _about(name: str, job: Row) -> str:
     return f'{where}. No failed test was found in its log.'
 
 
-def _say(store: Store, project: str, key: str, kind: str, its: Row, run: Row, failed: Row) -> None:
-    """On the ticket, and from there to the orchestrator: see `tell`."""
+def _say(store: Store, project: str, key: str, kind: str, its: Row, run: Row, failed: Row) -> int:
+    """On the ticket, and from there to the orchestrator: see `tell`. Answers the id of the line."""
     jobs = ', '.join(name for name in failed if name)
     tests = ', '.join(dict.fromkeys(test for _, test in _pairs(failed) if test))
     names = {
@@ -281,15 +370,20 @@ def _say(store: Store, project: str, key: str, kind: str, its: Row, run: Row, fa
         'test': tests, 'run': _address(its, run),
     }  # fmt: skip
     names = {label: name[: floor.MOST] for label, name in names.items() if name}
+    id = tickets.note(store, project, key, kind, _sentence(kind, names), KAIROS, **names)
+    store.tell(project, 'tickets')
+    return id
+
+
+def _sentence(kind: str, names: Row) -> str:
     said = {
         'fails': 'The check {check} fails on {branch}',
         'fails_more': 'More fails in the check {check} on {branch}',
         'fails_again': 'The check {check} fails on {branch} again',
         'passes': 'The check {check} passes on {branch} again',
-    }[kind].format(check=_code(run['called']), branch=names['branch'])
+    }[kind].format(check=_code(names['check']), branch=names['branch'])
     more = [f'{label}: {_code(names[label])}' for label in ('job', 'test', 'run') if label in names]
-    tickets.note(store, project, key, kind, '. '.join([said, *more]), KAIROS, **names)
-    store.tell(project, 'tickets')
+    return '. '.join([said, *more])
 
 
 def _address(its: Row, run: Row) -> str:
@@ -325,7 +419,8 @@ def tell(store: Store) -> None:
         project = row['id']
         mark = store.one("SELECT value FROM marks WHERE project = ? AND name = 'checks'", project)
         news = store.all(
-            f'SELECT * FROM activity WHERE project = ? AND id > ? AND kind IN ({marks}) ORDER BY id',  # noqa: S608 - only marks
+            f'SELECT * FROM activity WHERE project = ? AND id > ? AND kind IN ({marks}) ORDER BY id'  # noqa: S608 - only marks
+            f' LIMIT {floor.LAST}',
             project, int(mark['value']) if mark else 0, *KINDS,
         )  # fmt: skip
         if not news:
@@ -333,7 +428,7 @@ def tell(store: Store) -> None:
         entries = [spoken.by(KAIROS, one['kind'], ticket=one['ticket'], **one['names']) for one in news]
         try:
             with store.change():
-                if floor.tell_lead(store, project, entries[-floor.LAST :]):
+                if floor.tell_lead(store, project, entries):
                     store.put(
                         'marks', ('project', 'name'), project=project, name='checks', value=news[-1]['id']
                     )

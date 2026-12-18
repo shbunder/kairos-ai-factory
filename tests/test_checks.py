@@ -16,11 +16,12 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse,
 from test_boundaries import as_session, work
 from test_connect import run as command
 
-from kairos import checks, floor, projects, spoken, tickets
+from kairos import checks, docs, floor, projects, spoken, tickets
 from kairos.errors import Refused
+from kairos.hub import _repos, _tick
 from kairos.runner import checks as looking
 from kairos.store import Row, Store, now
-from kairos.who import OWNER
+from kairos.who import OWNER, make_key
 
 BOX = {'name': 'Big Box', 'agents': ['claude-code'], 'room': 5}
 KEY = 'github_pat_Qw8Zx3Lk7Vb2Nm5Rt9Yp'
@@ -214,7 +215,7 @@ def test_off_until_a_project_switches_it_on(hub: Hub, project: str) -> None:
     assert asked() is None
     assert hub.web.post('/api/runner/checks', json=told, headers=key).status_code == 404
     projects.update(hub.store, OWNER, project, settings={'main_checks': ON})
-    assert asked() == {**ON, 'seen': []}
+    assert asked() == {**ON, 'seen': [], 'unnamed': []}
     assert hub.web.post('/api/runner/checks', json=told, headers=hub.key('agent')).status_code == 403
     assert hub.web.post('/api/runner/checks', json=told, headers=key).status_code == 200
     assert asked()['seen'] == ['101.1'] and len(findings(hub.store)) == 1
@@ -329,7 +330,8 @@ class GitHub:
         self.app = FastAPI()
         base = '/repos/someone/thing'
         self.app.get(base + '/actions/runs')(self._runs)
-        self.app.get(base + '/actions/runs/{id}/jobs')(self._jobs)
+        self.app.get(base + '/actions/runs/{id}/attempts/{attempt}')(self._one)
+        self.app.get(base + '/actions/runs/{id}/attempts/{attempt}/jobs')(self._jobs)
         self.app.get(base + '/actions/jobs/{id}/logs')(self._to_log)
         self.app.get(base + '/check-runs/{id}/annotations')(lambda id: JSONResponse(self.notes))
         self.logs.get('/log')(self._log)
@@ -349,6 +351,13 @@ class GitHub:
         size = min(int(asks.get('per_page', 30)), 100)
         start = (int(asks.get('page', 1)) - 1) * size
         return JSONResponse({'total_count': len(runs), 'workflow_runs': runs[start : start + size]})
+
+    def _one(self, id: int, attempt: int) -> Response:
+        self.asked.append((f'run {id}.{attempt}', ''))
+        for one in self.runs:
+            if (one['id'], one['run_attempt']) == (id, attempt):
+                return JSONResponse(one)
+        return JSONResponse({'message': 'Not Found'}, 404)
 
     def _jobs(self, id: int) -> Response:
         if id in self.no_jobs:
@@ -397,7 +406,7 @@ def github(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[GitHub]
 
 def look(key: str = '', **more: Any) -> tuple[str, list[Row]]:
     with looking.GitHub('github.com/someone/thing', key) as place:
-        return place.look('main', more.get('names', []), more.get('seen', set()))
+        return place.look('main', more.get('names', []), more.get('seen', set()), more.get('unnamed'))
 
 
 def test_with_a_key_the_failed_test_is_named_and_the_key_goes_nowhere_else(github: GitHub) -> None:
@@ -585,7 +594,7 @@ def test_the_usual_programs_name_their_failed_tests(line: str, name: str | None)
 def test_a_look_is_not_repeated_before_its_time_unless_the_key_changes(github: GitHub) -> None:
     told: list[Row] = []
     one = looking.Checks(lambda _, what: told.append(what), lambda: [])
-    its = {'id': 'thing', 'repo': REPO, 'branch': 'main', 'checks': {**ON, 'seen': []}}
+    its = {'id': 'thing', 'repo': REPO, 'branch': 'main', 'checks': {**ON, 'seen': [], 'unnamed': []}}
     one.look(its)
     one.look(its)
     assert len(told) == 1
@@ -653,6 +662,214 @@ def test_the_whole_way(
     assert KEY not in kept
 
 
+# Several machines, and not all of them have a key
+
+
+class Machines:
+    """Machines that look at the stand-in, each with a key or without one, and tell a hub that listens."""
+
+    def __init__(self, hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.hub, self.patch = hub, monkeypatch
+        self.keys: dict[str, str] = {}
+
+    def look(self, name: str, asked: Row | None = None) -> None:
+        """`asked`: what the hub said before, when this machine heard nothing newer."""
+        key = {'Authorization': f'Bearer {make_key(self.hub.store, "machine", name)}'}
+        mine = {'github.com/someone/thing': self.keys[name]} if name in self.keys else {}
+        self.patch.setattr(looking, 'keys', lambda: mine)
+
+        def post(what: str, told: Row) -> None:
+            self.hub.web.post(f'/api/runner/{what}', json=told, headers=key).raise_for_status()
+
+        looking.Checks(post, list).look(asked or self.asked())
+
+    def asked(self) -> Row:
+        return _repos(self.hub.store)[0]
+
+
+@pytest.fixture
+def machines(hub: Hub, watched: str, github: GitHub, monkeypatch: pytest.MonkeyPatch) -> Machines:
+    floor.hello(hub.store, 'other', BOX)
+    return Machines(hub, monkeypatch)
+
+
+def news(store: Store) -> str:
+    """One round, after a quiet time. All that the orchestrator heard by now."""
+    store.run("UPDATE sessions SET state = 'idle'")
+    store.run('UPDATE messages SET at = at - ?', floor.QUIET + 1)
+    checks.tell(store)
+    return '\n'.join(heard(store))
+
+
+@pytest.mark.parametrize('told_between', [True, False])
+@pytest.mark.parametrize(
+    'order',
+    [
+        ['with', 'without'],
+        ['without', 'with'],
+        ['without', 'without', 'with', 'without', 'with'],  # the one with the key was off
+        ['with', 'with'],  # the one without was off
+        ['both'],  # at the same time: each was asked before the other told
+        ['both the other way'],
+        ['without', 'key', 'without'],  # one machine, and its key comes later
+    ],
+)
+def test_the_failed_test_is_named_whoever_looks_first(
+    machines: Machines, github: GitHub, order: list[str], told_between: bool
+) -> None:
+    store = machines.hub.store
+    machines.keys = {'with': KEY}
+    github.add(1, 'success')
+    machines.look('with')
+    github.add(2)
+    for step in order:
+        if step == 'key':
+            machines.keys['without'] = KEY
+        elif step.startswith('both'):
+            asked = machines.asked()
+            for name in ('without', 'with')[:: -1 if 'other way' in step else 1]:
+                machines.look(name, asked)
+        else:
+            machines.look(step)
+        if told_between:
+            news(store)
+    (one,) = findings(store)
+    assert one['title'] == f'The check "Tests" fails on main: "{TEST}"'
+    assert f'Failed: `{TEST}`' in one['body'] and 'not known' not in one['body']
+    (line,) = [a for a in tickets.full(store, OWNER, 'thing', one['key'])['activity'] if a['kind'] == 'fails']
+    assert f'test: `{TEST}`' in line['text'] and line['names']['test'] == TEST
+    assert docs.search(store, OWNER, 'test_it_is_blue', 'thing')
+    assert said(store) == ['fails'] and news(store).count(spoken.SAYS['fails']) == 1
+    if not told_between:
+        assert f'test: "{TEST}"' in news(store)
+    assert machines.asked()['checks']['unnamed'] == []
+
+
+def test_the_same_failure_seen_without_a_key_is_no_news(machines: Machines, github: GitHub) -> None:
+    store = machines.hub.store
+    machines.keys = {'with': KEY}
+    github.add(1)
+    machines.look('with')
+    github.add(2)
+    machines.look('without')
+    assert said(store) == ['fails']
+    machines.look('with')
+    assert said(store) == ['fails']
+    github.add(3)
+    machines.look('without')
+    github.log = github.log.replace('blue', 'red')
+    machines.look('with')
+    assert said(store) == ['fails', 'fails_more'] and len(findings(store)) == 1
+    assert 'test_it_is_red' in news(store)
+
+
+def test_a_test_that_is_named_after_the_check_passed_is_no_news(store: Store, watched: str) -> None:
+    unnamed = job(tests=(), unread='no_key')
+    tells(store, ran(1, job()))
+    tells(store, ran(2, unnamed), ran(3))
+    tells(store, ran(2, job(tests=('a::other',))))
+    assert said(store) == ['fails', 'passes']
+
+
+def test_a_failure_after_a_pass_gets_its_name_in_its_own_line(store: Store, watched: str) -> None:
+    unnamed = job(tests=(), unread='no_key')
+    tells(store, ran(1, unnamed))
+    tells(store, ran(2), ran(3, unnamed))
+    tells(store, ran(3, job(tests=('a::second',))))
+    assert 'a::second' not in findings(store)[0]['title'] + findings(store)[0]['body']  # it is about run 1
+    tells(store, ran(1, job(tests=('a::first',))))
+    assert 'a::first' in findings(store)[0]['title']
+    lines = store.all("SELECT kind, names FROM activity WHERE kind LIKE 'fails%' ORDER BY id")
+    assert [(one['kind'], one['names']['test']) for one in lines] == [
+        ('fails', 'a::first'), ('fails_again', 'a::second'),
+    ]  # fmt: skip
+    assert said(store) == ['fails', 'passes', 'fails_again']
+
+
+def test_what_somebody_wrote_in_the_finding_stays(store: Store, watched: str) -> None:
+    tells(store, ran(1, job(tests=(), unread='no_key')))
+    key = findings(store)[0]['key']
+    tickets.edit(store, OWNER, 'thing', key, title='Mine', body='My own words')
+    tells(store, ran(1, job()))
+    (one,) = findings(store)
+    assert (one['title'], one['body']) == ('Mine', 'My own words')
+    assert TEST in str(tickets.full(store, OWNER, 'thing', key)['activity'])
+
+
+@pytest.mark.parametrize(
+    ('why', 'again'), [('no_key', True), ('bad_key', True), ('connection', True), ('gone', False)]
+)
+def test_a_log_is_asked_for_as_long_as_it_may_come(store: Store, watched: str, why: str, again: bool) -> None:
+    tells(store, ran(1, job(tests=(), unread=why)))
+    place = projects.place(store, 'thing', '')
+    for _ in range(2):
+        asked = checks.wanted(store, projects.get(store, 'thing'), place)
+        assert asked and asked['unnamed'] == (['101.1'] if again else [])
+        tells(store, ran(1, job(tests=(), unread=why)))
+    tells(store, ran(1, job(tests=(), unread='gone')))
+    asked = checks.wanted(store, projects.get(store, 'thing'), place)
+    assert asked and asked['unnamed'] == [] and said(store) == ['fails']
+    assert checks.UNREAD['gone'] in findings(store)[0]['body']
+
+
+def test_without_any_key_few_runs_wait_and_the_first_is_one_of_them(store: Store, watched: str) -> None:
+    for number in range(1, 40):
+        tells(store, ran(number, job(tests=(), unread='no_key')))
+    asked = checks.wanted(store, projects.get(store, 'thing'), projects.place(store, 'thing', ''))
+    assert asked and asked['unnamed'] == ['101.1', *[f'{n + 100}.1' for n in range(35, 40)]]
+    assert said(store) == ['fails']
+
+
+def test_a_run_that_is_gone_holds_up_no_other_name(github: GitHub) -> None:
+    github.add(1, 'success')
+    github.add(2, run_attempt=3)
+    marks = ['9.1', '2.3']
+    assert look(seen={'1.1', *marks}, unnamed=marks) == ('', [])  # without a key there is nothing to read
+    assert ('run 2.3', '') not in github.asked
+    why, (one,) = look(KEY, seen={'1.1', *marks}, unnamed=marks)
+    assert why == '' and one['jobs'][0]['tests'] == [TEST] and one['attempt'] == 3
+
+
+def test_more_news_than_fits_at_once_is_told_in_the_next_round(store: Store, watched: str) -> None:
+    for number in range(floor.LAST + 2):
+        tells(store, ran(1, job(), id=number, check=f'{number}.yml', called=f'Check {number}.'))
+    assert news(store).count(spoken.SAYS['fails']) == floor.LAST
+    assert all(f'"Check {number}."' in news(store) for number in range(floor.LAST + 2))
+
+
+def test_from_a_failed_run_to_what_the_orchestrator_is_told(
+    go: Callable[..., Floor], github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing is called by hand: a real runner looks, the clock of the hub tells, and a session of the
+    orchestrator starts and says what it heard. So whatever changes in between, this breaks with it."""
+    monkeypatch.setattr(looking, 'PAUSE', 0.1)
+    monkeypatch.setattr(looking, 'EVERY', 0.1)
+    monkeypatch.setattr(looking, 'EVERY_WITH_KEY', 0.1)
+    github.add(1)
+    looking.keep('github.com/someone/thing', KEY)
+    it = go()
+    real = looking.repo_key
+    monkeypatch.setattr(looking, 'repo_key', lambda _: real(REPO))  # the repository itself is a folder here
+    projects.update(it.store, OWNER, 'thing', settings={'main_checks': ON})
+    it.runner.report()
+    over = threading.Event()
+    clock = threading.Thread(target=_tick, args=(it.store, over, 0.1))
+    clock.start()
+    try:
+
+        def answers() -> list[str]:
+            every = floor.thread(it.store, OWNER, 'thing')
+            return [m['text'] for m in every if m['who'] == 'orchestrator']
+
+        (answer,) = until(answers)
+    finally:
+        over.set()
+        clock.join()
+    (one,) = findings(it.store)
+    for part in (spoken.SAYS['fails'], f'ticket: "{one["key"]}"', f'test: "{TEST}"'):
+        assert part in answer
+
+
 def test_one_repository_that_goes_wrong_does_not_stop_the_others(
     github: GitHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -664,7 +881,7 @@ def test_one_repository_that_goes_wrong_does_not_stop_the_others(
         told.append(what['space'])
         over.set()
 
-    base = {'repo': REPO, 'branch': 'main', 'checks': {**ON, 'seen': []}}
+    base = {'repo': REPO, 'branch': 'main', 'checks': {**ON, 'seen': [], 'unnamed': []}}
     started = time.monotonic()
     looking.Checks(post, lambda: [{**base, 'id': 'first'}, {**base, 'id': 'second'}]).watch(over)
     assert told == ['second'] and time.monotonic() - started < 10
