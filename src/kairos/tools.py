@@ -7,7 +7,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, decisions, docs, floor, projects, screens, sorting, tickets
+from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sorting, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -49,6 +49,7 @@ def _brief(ticket: Row) -> Row:
         'branch',
         'waits_for',
         'at_ceiling',
+        'unproven',
         'covers',
         'gate',
         'repo',
@@ -82,7 +83,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         me = who()
         if repo:
             found = projects.by_repo(store, repo)
-            if found is None:
+            if found is None or (me.bound and not me.sees(found['id'])):
                 raise Refused('No project has that repository. It is not onboarded yet.', 404)
             me.may_use(found['id'])
             return found
@@ -223,8 +224,10 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=change)
     def move_ticket(key: str, state: str, why: str = '', project: str = '') -> Row:
-        """Moves a ticket to another state, with one plain sentence on why or how it was proven."""
-        return _brief(tickets.move(store, who(), here(project), key, state, why))
+        """Moves a ticket to another state, with one plain sentence on why or how it was proven. To
+        close one, that sentence is needed and its branch must be on the main branch, as a machine sees it. If
+        not, this says why, and the ticket shows it until that is gone."""
+        return _brief(proven.move(store, who(), here(project), key, state, why))
 
     @mcp.tool(annotations=change)
     def claim_ticket(key: str, session: str = '', project: str = '') -> Row:
@@ -397,7 +400,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=change)
     def message_session(id: str, text: str) -> str:
-        """Says something to a session Kairos runs. One that had stopped goes on."""
+        """Says something to a session Kairos runs. One that had stopped goes on; for the
+        orchestrator, the one that is there now hears it."""
         floor.say(store, who(), id, text)
         return 'On its way.'
 
@@ -410,7 +414,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=look)
     def project_screens(project: str = '') -> Row:
-        """The screens this project brought, and the kinds there are."""
+        """The screens of this project, and the kinds there are. Every project has the screen `links`."""
         return {'screens': screens.every(store, who(), here(project)), 'kinds': screens.KINDS}
 
     @mcp.tool(annotations=change)
@@ -423,13 +427,15 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         project: str = '',
     ) -> str:
         """Adds or changes a screen of the project: scores, table, gallery, markdown or page (its own HTML, in
-        a sealed frame). `settings.about` is one line under the title. See `project_screens` for the kinds."""
+        a sealed frame). `settings.about` is one line under the title. See `project_screens` for the kinds.
+        Not for a list of links: every project has the screen `links` for those."""
         screens.save(store, who(), here(project), id, title, kind, content, settings)
         return f'The screen {title} is there.'
 
     @mcp.tool(annotations=change)
     def post_to_screen(screen: str, data: dict[str, Any], id: str = '', project: str = '') -> str:
-        """Adds one entry to a scores, table or gallery screen. The same id again replaces it."""
+        """Adds one entry to a scores, table, gallery or links screen. The same id again replaces it. A
+        page kept elsewhere, such as a Claude artifact, goes on the screen `links`: title, link, text."""
         return screens.put_entry(store, who(), here(project), screen, data, id)
 
     return mcp

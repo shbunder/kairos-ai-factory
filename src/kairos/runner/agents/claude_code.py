@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,7 @@ class ClaudeCode:
         seen = order.show and self.shows()
         name = f'Kairos {order.project} {order.name}'.replace('  ', ' ') if seen else order.name
         hidden = ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json']
+        hidden += ['--replay-user-messages']  # it repeats each message at the moment it reads it
         command = [
             'claude', *(['--remote-control', name] if seen else hidden),
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
@@ -67,7 +69,7 @@ class ClaudeCode:
         start = order.notes / 'start.sh'
         start.touch(mode=0o700)
         start.write_text(claude_seen.script(self.environment(order), command))
-        window = f'kairos-{order.session[:8]}'
+        window = _window(order.session)
         return [sys.executable, '-I', '-m', claude_seen.__name__, window, str(order.folder), str(order.notes)]
 
     def shows(self) -> bool:
@@ -77,9 +79,8 @@ class ClaudeCode:
     def _settings(self, notes: Path, seen: bool) -> Row:
         # -I: a file in the folder it works in must not stand in for one of ours.
         python = f'"{sys.executable}" -I -m'
-        told = shlex.quote(str(notes / 'events.jsonl'))
-        ask = f'{python} kairos.runner.approve' + (f' {told}' if seen else '')
-        approve = {'type': 'command', 'command': ask, 'timeout': 43200}
+        told = shlex.quote(str(notes / claude_seen.NOTED))
+        approve = {'type': 'command', 'command': f'{python} kairos.runner.approve {told}', 'timeout': 43200}
         hooks: dict[str, list[Row]] = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
         if seen:
             keep = {'type': 'command', 'command': f'{python} {claude_seen.__name__} --note {told}'}
@@ -101,17 +102,28 @@ class ClaudeCode:
             'KAIROS_HEADERS': json.dumps(order.headers),
         }
 
-    def message(self, text: str) -> str:
-        return json.dumps({'type': 'user', 'message': {'role': 'user', 'content': text}})
+    def message(self, text: str, id: str) -> str:
+        return json.dumps({'type': 'user', 'uuid': id, 'message': {'role': 'user', 'content': text}})
+
+    def beside(self, order: Order) -> Callable[[], list[str]]:
+        if order.show and self.shows():
+            return list  # the window reads them itself, with much more
+        return claude_seen.Tail(order.notes / claude_seen.NOTED, from_end=True).lines
 
     def read(self, line: str) -> Heard:
         try:
             told = json.loads(line)
         except ValueError:
             return Heard()
+        if told.get('hook_event_name') == claude_seen.WITHDRAWN:
+            return Heard(settled=[told['ask']])
         if told.get('type') == 'assistant' and not told.get('parent_tool_use_id'):
-            parts = told.get('message', {}).get('content') or []
-            return Heard(lines=[said for part in parts if (said := _line(part))])
+            message = told.get('message', {})
+            lines = [said for part in message.get('content') or [] if (said := _line(part))]
+            # Claude Code says itself that it could not reach the model, in such a message.
+            return Heard(lines=lines, took=message.get('model') != '<synthetic>')
+        if told.get('type') == 'user' and told.get('isReplay') and told.get('uuid'):
+            return Heard(read=[told['uuid']])
         if told.get('type') == 'result':
             return self._result(told)
         if told.get('type') == claude_seen.PLACE:
@@ -121,8 +133,13 @@ class ClaudeCode:
         return Heard()
 
     def _result(self, told: Row) -> Heard:
-        heard = Heard(turn_over=True, cost=float(told.get('total_cost_usd') or 0))
-        if told.get('is_error'):
+        went_wrong = bool(told.get('is_error'))
+        # Such as when a program it left running in the background ends.
+        origin = told.get('origin')
+        own = isinstance(origin, dict) and origin.get('kind') == 'task-notification'
+        cost = float(told.get('total_cost_usd') or 0)
+        heard = Heard(turn_over=True, took=not went_wrong, own=own, cost=cost)
+        if went_wrong:
             why = str(
                 told.get('result') or '; '.join(map(str, told.get('errors') or [])) or told.get('subtype')
             )
@@ -136,6 +153,10 @@ class ClaudeCode:
 
     def farewell(self, owner: bool) -> str:
         return ''
+
+    def clear(self, session: str) -> None:
+        if shutil.which('tmux') is not None:
+            claude_seen.Window(_window(session), Path()).close()
 
     def state(self) -> Row:
         env = _clean_environment()
@@ -180,6 +201,10 @@ class ClaudeCode:
             for one in listed
             if one.get('sessionId')
         ]
+
+
+def _window(session: str) -> str:
+    return f'kairos-{session[:8]}'
 
 
 def _from_elsewhere() -> bool:

@@ -13,7 +13,7 @@ An AI factory for software projects: a hub with tickets and documents, runners t
 
 ## Where things are
 
-`src/kairos/`: `store` (the database), `who` and `door` (keys, sign-in), `given` (what a request may say), `projects` `crew` (agents, people, who has what) `tickets` `docs` `asks` `screens` `bring` (the material), `floor` (machines, sessions, jobs), `hub` (HTTP), `tools` (MCP), `runner/` (what runs on each machine), `web/` (the page: no build step, Preact from `web/vendor`), `roles/` (what each kind of session is told).
+`src/kairos/`: `store` (the database), `who` and `door` (keys, sign-in), `given` (what a request may say), `projects` `crew` (agents, people, who has what) `tickets` `docs` `asks` `screens` `bring` (the material), `floor` (machines, sessions, jobs), `hearing` (the one table of what becomes of a job and the words in it), `older` (what an older version left on its way), `hub` (HTTP), `tools` (MCP), `runner/` (what runs on each machine), `web/` (the page: no build step, Preact from `web/vendor`), `roles/` (what each kind of session is told).
 
 `make check` must pass. Tests use `tests/fake_claude.py` in place of Claude: no model, no cost.
 `make install` puts this version on this machine.

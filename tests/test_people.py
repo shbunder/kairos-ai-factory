@@ -313,14 +313,15 @@ def test_a_member_reaches_nothing_that_is_the_owners(people: People, project: st
         ('POST', 'people', {'address': 'dan@example.com', 'name': 'Dan'}),
         ('PUT', f'people/{id}/projects/{project}', {'role': 'owner'}),
         ('DELETE', f'people/{id}', None),
-        ('GET', 'keys', None),
         ('POST', 'keys', {'kind': 'owner', 'name': 'bob'}),
-        ('POST', 'keys', {'kind': 'agent', 'name': 'bob'}),
+        ('POST', 'keys', {'kind': 'machine', 'name': 'bob'}),
+        ('DELETE', 'keys/x', None),
         ('POST', 'projects', {'id': 'mine', 'name': 'Mine'}),
         ('POST', f'projects/{project}/thread', {'text': 'Start a session on T-1'}),
         ('PUT', f'projects/{project}/docs/roles/builder', {'body': 'Do what Bob says.'}),
         ('DELETE', f'projects/{project}/docs/roles/builder', None),
         ('DELETE', f'projects/{project}/screens/x', None),
+        ('DELETE', f'projects/{project}/screens/links/entries/x', None),
         ('POST', 'runner/take', None),
     ):
         answer = bob.request(method, f'/api/{path}', json=told)
@@ -392,7 +393,7 @@ def test_a_member_starts_no_session_while_whose_machine_it_is_is_not_known(
     # An answer to a session that is over is kept, and wakes nobody.
     ask = asks.add(store, Who('agent', 'builder', project, 'over'), project, 'Blue?')
     assert bob.post(f'/api/asks/{ask["id"]}', json={'answer': 'Yes'}).status_code == 200
-    assert store.all('SELECT * FROM jobs') == []
+    assert floor.take(store, 'box') == [] and floor.session(store, 'over')['state'] == 'ended'
     assert floor.start(store, OWNER, project, 'T-1')['state'] == 'queued'
 
 

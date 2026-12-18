@@ -288,8 +288,11 @@ class Lingers:
     def environment(self, order: object) -> dict[str, str]:
         return {}
 
-    def message(self, text: str) -> str:
+    def message(self, text: str, id: str) -> str:
         return text
+
+    def beside(self, order: object) -> Callable[[], list[str]]:
+        return list
 
     def read(self, line: str) -> Heard:
         if line.strip() == 'turn':

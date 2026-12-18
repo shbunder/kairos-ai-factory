@@ -66,3 +66,41 @@ def test_a_picture_goes_in_and_comes_out_and_nothing_else_does(hub: Hub, project
     assert hub.web.get(f'/api/files/{id}').content == b'picture'
     refused = hub.web.post(send, files={'file': ('a.svg', b'<svg/>', 'image/svg+xml')})
     assert refused.status_code == 400
+
+
+def test_every_project_has_links_and_keeps_them(hub: Hub, project: str) -> None:
+    assert [s['id'] for s in hub.web.get(f'/api/projects/{project}/screens').json()] == ['links']
+    with pytest.raises(Refused, match='already'):
+        screens.save(hub.store, AGENT, project, 'links', 'Mine', 'table')
+    assert hub.web.delete(f'/api/projects/{project}/screens/links').status_code == 400
+
+
+def test_a_link_is_added_by_a_session_or_on_the_page_and_removed_by_the_owner(hub: Hub, project: str) -> None:
+    api = f'/api/projects/{project}/screens/links'
+    screens.put_entry(hub.store, AGENT, project, 'links', {'title': 'A', 'link': 'https://a.example'}, 'a')
+    hub.web.post(f'{api}/entries', json={'title': 'B', 'link': 'https://b.example'}).raise_for_status()
+    assert {e['data']['title'] for e in hub.web.get(api).json()['entries']} == {'A', 'B'}
+    with pytest.raises(Refused, match='Only the owner'):
+        screens.remove_entry(hub.store, AGENT, project, 'links', 'a')
+    hub.web.delete(f'{api}/entries/a').raise_for_status()
+    assert [e['data']['title'] for e in hub.web.get(api).json()['entries']] == ['B']
+    assert hub.web.delete(f'{api}/entries/a').status_code == 404
+
+
+@pytest.mark.parametrize('link', [None, '', 'claude.ai/artifact/x', 'javascript:alert(1)', 'https://a b'])
+def test_a_link_without_a_web_address_is_refused(store: Store, project: str, link: str | None) -> None:
+    with pytest.raises(Refused, match='address'):
+        screens.put_entry(store, AGENT, project, 'links', {'title': 'A', 'link': link})
+
+
+def test_a_screen_a_project_brought_goes_with_all_on_it_and_only_the_owner_removes_it(
+    hub: Hub, project: str
+) -> None:
+    api = f'/api/projects/{project}/screens/old'
+    screens.save(hub.store, AGENT, project, 'old', 'Old', 'table')
+    screens.put_entry(hub.store, AGENT, project, 'old', {'a': 1})
+    with pytest.raises(Refused, match='Only the owner'):
+        screens.remove(hub.store, AGENT, project, 'old')
+    hub.web.delete(api).raise_for_status()
+    assert hub.web.get(api).status_code == 404
+    assert hub.store.all('SELECT id FROM screen_entries WHERE project = ?', project) == []

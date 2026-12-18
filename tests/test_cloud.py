@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import AGENT, Floor, People, git, until
 
-from kairos import floor, projects, spoken, tickets
+from kairos import floor, hearing, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.runner import session as session_module
 from kairos.runner.agents import Order, claude_cloud
@@ -62,6 +62,8 @@ def test_a_ticket_is_built_in_the_cloud(cloud: Floor, repo: Path, tmp_path: Path
     until(lambda: cloud.session(id)['said'] == 'cloud heard: One more coat')
     cloud.reaches(id, 'ended')
     assert cloud.lines(id).count('I begin') == 2  # what was told before is not told again
+    # The copy of the conversation shows that it read both.
+    assert [job['state'] for job in hearing.of_session(cloud.store, id)] == [hearing.HEARD] * 2
 
 
 def begin(cloud: Floor, title: str = 'Paint') -> str:
@@ -127,7 +129,7 @@ def held(cloud: Floor) -> Generator[Path]:
 
 
 def all_passed_on(cloud: Floor) -> bool:
-    return not cloud.store.all("SELECT 1 FROM jobs WHERE state IN ('waiting', 'taken')")
+    return not cloud.store.all("SELECT 1 FROM jobs WHERE state IN ('waiting', 'taken', 'again', 'retaken')")
 
 
 @tmux
@@ -237,7 +239,11 @@ def test_a_runner_that_comes_back_looks_again_and_says_nothing(
     cloud.runner.over.set()
     until(lambda: not any(one.alive for one in cloud.runner.running.values()))
     floor._job(cloud.store, 'box', 'nothing', '', {})  # the old one still asked for work: it gets this
-    until(lambda: not cloud.store.all("SELECT 1 FROM jobs WHERE state != 'done' AND state != 'failed'"))
+    until(
+        lambda: (
+            not cloud.store.all("SELECT 1 FROM jobs WHERE state IN ('waiting', 'taken', 'again', 'retaken')")
+        )
+    )
     again = go()  # this one starts nothing in the cloud any more, but follows what is there
     until(lambda: id in again.runner.running)
     assert holds(cloud, id)

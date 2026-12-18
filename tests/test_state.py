@@ -1,29 +1,34 @@
 """Whether a session works, waits for a person or is quiet: one opened by hand, whose plugin says so, and one
 Kairos started that somebody answers where the app shows it."""
 
+import contextlib
 import json
 import os
+import shutil
+import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable, Generator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
 import pytest
-from conftest import AGENT, Hub, git, until
+from conftest import AGENT, Floor, Hub, People, git, until
+from test_behind import bearer, theirs
 from test_lost_and_late import Lingers
 from test_places import BOX, answer, begin, jobs, may_it, state
 
-from kairos import asks, byhand, floor, tickets
+from kairos import asks, byhand, crew, floor, tickets
 from kairos.runner.agents import Heard, Order, claude_seen
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.session import Running
 from kairos.store import Row, Store, now
-from kairos.who import OWNER, make_key
+from kairos.who import OWNER, make_key, who_has
 
 PLUGIN = Path(__file__).parents[1] / 'plugin'
 REPO = 'github.com/someone/thing'
@@ -121,6 +126,51 @@ def test_without_a_runner_one_that_fell_silent_gives_its_ticket_back(hub: Hub, p
     assert tickets.get(store, project, 'T-1')['session'] is None
 
 
+def test_one_that_never_told_its_state_is_kept_by_its_ticket(people: People, project: str) -> None:
+    """Such as with a plugin from before it did."""
+    store = people.store
+    people.invite('bob', thing='member')
+    for key in ('T-1', 'T-2'):
+        tickets.add(store, OWNER, project, 'Work', key=key)
+    who = who_has(store, theirs(people, 'bob')) or OWNER
+    tickets.claim(store, who, project, 'T-1', 'mine')
+    byhand.tidy(store)
+    assert state(store, 'mine') == 'working'
+    told = {'id': 'mine', 'state': 'working', 'repo': REPO}
+    assert byhand.heard(store, who, told)
+    tickets.move(store, OWNER, project, 'T-1', 'done')
+    assert state(store, 'mine') == 'working'  # it says itself when it is over
+
+
+def test_a_key_of_a_member_tells_only_of_their_own_sessions(people: People, project: str) -> None:
+    store, web = people.store, people.web('nobody')
+    people.invite('bob', thing='member')
+    people.invite('carol', thing='member')
+    people.invite('gus', thing='guest')
+
+    def says(name: str, id: str, what: str = 'waiting') -> bool:
+        told = {'id': id, 'state': what, 'repo': REPO}
+        key = theirs(people, name) if name else make_key(store, 'agent', 'desk')
+        return web.post('/api/agent/session', json=told, headers=bearer(key)).json()['ok']
+
+    assert says('bob', 'his')
+    one = floor.session(store, 'his')
+    assert (one['state'], one['person']) == ('waiting', people.ids['bob'])
+    sees(store, 'working')  # a machine of the owner's tells of this one
+    tickets.add(store, OWNER, project, 'Work', key='T-1')
+    tickets.claim(store, AGENT, project, 'T-1', 'early')  # no machine told about that one
+    assert says('', 'owners', 'working')
+    for name, id in (
+        ('carol', 'his'), ('bob', 'mine'), ('bob', 'early'), ('bob', 'owners'), ('gus', 'hers'),
+    ):  # fmt: skip
+        assert not says(name, id, 'ended' if id != 'hers' else 'working'), (name, id)
+    assert state(store, 'his') == 'waiting'
+    assert {state(store, id) for id in ('mine', 'owners')} == {'working'}
+    crew.let_into(store, OWNER, people.ids['bob'], project, '')
+    assert not says('bob', 'his', 'working')
+    assert state(store, 'his') == 'ended'
+
+
 # Opened by hand: what the plugin sends
 
 
@@ -129,17 +179,21 @@ class Hook:
 
     def __init__(self, folder: Path, address: str, key: str) -> None:
         self.folder, self.list = folder, folder.parent / 'list.json'
+        self.plugin = folder.parent / 'plugin'  # a copy, so that what this one starts is known by its path
+        shutil.copytree(PLUGIN / 'bin', self.plugin)
         bin = folder.parent / 'bin'
         bin.mkdir()
-        (bin / 'claude').write_text(f'#!/bin/sh\necho >> "{self.list}.looks"\ncat "{self.list}"\n')
+        (bin / 'claude').write_text(f'#!/bin/sh\ncat "{self.list}"\necho >> "{self.list}.looks"\n')
         (bin / 'claude').chmod(0o755)
         self.env = {**os.environ, 'PATH': f'{bin}:{os.environ["PATH"]}', 'CLAUDE_CODE_ENTRYPOINT': 'cli'}
         self.env |= {'CLAUDE_PLUGIN_OPTION_ADDRESS': address, 'CLAUDE_PLUGIN_OPTION_KEY': key}
         self.lists('busy')
 
     def lists(self, status: str, waits: str = '') -> None:
+        """`status` empty: it is not in the list."""
         fresh = self.list.with_suffix('.new')
-        fresh.write_text(json.dumps([{'sessionId': 'mine', 'status': status, 'waitingFor': waits}]))
+        one = {'sessionId': 'mine', 'status': status, 'waitingFor': waits}
+        fresh.write_text(json.dumps([one] if status else []))
         fresh.replace(self.list)
 
     def looks(self) -> int:
@@ -148,20 +202,33 @@ class Hook:
 
     def __call__(self, event: str, **more: Any) -> float:
         told = {'session_id': 'mine', 'cwd': str(self.folder), 'hook_event_name': event, **more}
-        command = [sys.executable, str(PLUGIN / 'bin/state.py')]
+        command = [sys.executable, str(self.plugin / 'state.py')]
         began = time.monotonic()
         done = subprocess.run(command, input=json.dumps(told), capture_output=True, text=True, env=self.env)
         assert (done.returncode, done.stdout, done.stderr) == (0, '', '')
         return time.monotonic() - began
 
+    def beside(self) -> list[int]:
+        """The programs it started that are still there."""
+        all = subprocess.run(['ps', '-ww', '-eo', 'pid=,args='], capture_output=True, text=True).stdout
+        return [int(line.split()[0]) for line in all.splitlines() if str(self.plugin) in line]
+
+    def end(self) -> None:
+        for pid in self.beside():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        until(lambda: not self.beside())
+
 
 @pytest.fixture
-def hook(address: str, store: Store, project: str, tmp_path: Path) -> Hook:
+def hook(address: str, store: Store, project: str, tmp_path: Path) -> Generator[Hook]:
     folder = tmp_path / 'checkout'
     folder.mkdir()
     git(folder, 'init', '-q', '-b', 'main')
     git(folder, 'remote', 'add', 'origin', 'git@github.com:Someone/Thing.git')
-    return Hook(folder, address, make_key(store, 'agent', 'laptop'))
+    one = Hook(folder, address, make_key(store, 'agent', 'laptop'))
+    yield one
+    one.end()
 
 
 def is_now(store: Store, what: str) -> Row:
@@ -219,12 +286,12 @@ def test_one_that_is_cut_off_with_a_question_open_is_over(hook: Hook, store: Sto
     hook('PermissionRequest', tool_name='Bash')
     is_now(store, 'waiting')
     until(lambda: hook.looks() > 0)
-    hook.list.write_text('[]')
+    hook.lists('')
     is_now(store, 'ended')
 
 
 def test_one_that_claude_never_lists_keeps_its_question(hook: Hook, store: Store) -> None:
-    hook.list.write_text('[]')
+    hook.lists('')
     hook('PermissionRequest', tool_name='Bash')
     is_now(store, 'waiting')
     until(lambda: hook.looks() > 0)
@@ -274,7 +341,7 @@ def test_no_key_in_the_address_of_a_repository_leaves_the_machine(
         hook.env['CLAUDE_PLUGIN_OPTION_ADDRESS'] = f'http://127.0.0.1:{hub.server_port}'
         hook('SessionStart')
         told = json.dumps({'session_id': 'mine', 'cwd': str(hook.folder)})
-        subprocess.run([sys.executable, str(PLUGIN / 'bin/start.py')], input=told, text=True, env=hook.env)
+        subprocess.run([sys.executable, str(hook.plugin / 'start.py')], input=told, text=True, env=hook.env)
         until(lambda: len(got) == 2)
         hub.shutdown()
     assert all(sent in one and 'KEN' not in one for one in got)
@@ -335,7 +402,7 @@ def test_an_answer_where_the_app_shows_it_gives_the_place_back(hub: Hub, project
     ask, _ = may_it(hub, id)
     assert floor.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]}) == 'working'
     row = store.one('SELECT * FROM asks WHERE id = ?', ask['id']) or {}
-    assert row['answer'] == 'It was answered where the session is shown'
+    assert row['answer'] == asks.ELSEWHERE
     assert floor._room(store, 'box')[1] == 1
     ask, _ = may_it(hub, id)
     begin(store, 'T-2', 'T-3')
@@ -362,11 +429,32 @@ def test_an_answer_in_the_window_closes_only_the_question_it_answers(hub: Hub, p
     assert state(store, id) == 'working'
 
 
-def asking(store: Store, address: str, id: str, notes: Path) -> tuple[subprocess.Popen[str], Row]:
-    """The hook of a session that asks for a permission, and the question as the hub has it."""
+type Asking = Callable[[str, Path], tuple[subprocess.Popen[str], Row]]
+
+
+@pytest.fixture
+def asking(store: Store, address: str) -> Generator[Asking]:
+    """The hook of a session that asks for a permission, and the question as the hub has it. A session has one
+    key as long as its program runs: a new one would end that of a hook that still waits."""
+    keys: dict[str, str] = {}
+    hooks: list[subprocess.Popen[str]] = []
+
+    def ask(id: str, notes: Path) -> tuple[subprocess.Popen[str], Row]:
+        keys[id] = keys.get(id) or floor.new_key(store, 'box', id)
+        one = _asking(store, address, keys[id], notes)
+        hooks.append(one[0])
+        return one
+
+    yield ask
+    for hook in hooks:
+        hook.kill()
+        hook.wait()
+
+
+def _asking(store: Store, address: str, key: str, notes: Path) -> tuple[subprocess.Popen[str], Row]:
     before = {one['id'] for one in asks.waiting(store, OWNER)}
     told = {'hook_event_name': 'PermissionRequest', 'tool_name': 'Bash', 'tool_input': {'command': 'ls'}}
-    env = {**os.environ, 'KAIROS_ADDRESS': address, 'KAIROS_KEY': floor.new_key(store, 'box', id)}
+    env = {**os.environ, 'KAIROS_ADDRESS': address, 'KAIROS_KEY': key}
     hook = subprocess.Popen(
         [sys.executable, '-m', 'kairos.runner.approve', str(notes)], text=True, env=env,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -384,22 +472,22 @@ def noted(notes: Path) -> list[tuple[str, str]]:
 
 
 def test_what_was_answered_in_the_window_is_no_answer_to_claude(
-    store: Store, address: str, project: str, tmp_path: Path
+    store: Store, asking: Asking, project: str, tmp_path: Path
 ) -> None:
     (id,) = begin(store, 'T-1')
-    hook, ask = asking(store, address, id, tmp_path / 'notes')
+    hook, ask = asking(id, tmp_path / 'notes')
     floor.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]})
     assert (hook.communicate(timeout=15)[0], hook.returncode) == ('', 0)
     assert noted(tmp_path / 'notes') == [(claude_seen.ASKED, ask['id'])]
 
 
 def test_each_question_tells_what_became_of_it(
-    hub: Hub, store: Store, address: str, project: str, tmp_path: Path
+    store: Store, asking: Asking, project: str, tmp_path: Path
 ) -> None:
     """Claude ends the hook of a question that somebody said no to in the window."""
     (id,) = begin(store, 'T-1')
-    said_no, first = asking(store, address, id, tmp_path / 'first')
-    allowed, second = asking(store, address, id, tmp_path / 'second')
+    said_no, first = asking(id, tmp_path / 'first')
+    allowed, second = asking(id, tmp_path / 'second')
     said_no.terminate()
     assert (said_no.communicate(timeout=15)[0], said_no.returncode) == ('', 0)
     assert noted(tmp_path / 'first') == [
@@ -412,6 +500,55 @@ def test_each_question_tells_what_became_of_it(
     jobs(store)
     assert '"allow"' in allowed.communicate(timeout=15)[0]
     assert noted(tmp_path / 'second')[1:] == [(claude_seen.ANSWERED, second['id'])]
+
+
+def test_a_question_taken_back_after_the_turn_ends_the_session(hub: Hub, project: str) -> None:
+    store = hub.store
+    (id,) = begin(store, 'T-1')
+    first, _ = may_it(hub, id)
+    second, _ = may_it(hub, id)
+    assert floor.heard(store, 'box', id, {'state': 'turn'}) == 'waiting'
+    assert floor.heard(store, 'box', id, {'state': 'turn', 'settled': [first['id']]}) == 'waiting'
+    assert floor.heard(store, 'box', id, {'state': 'turn', 'settled': [second['id']]}) == 'closing'
+    assert floor.heard(store, 'box', id, {'state': 'idle'}) == 'ended'
+
+
+def test_one_that_was_allowed_just_before_it_was_taken_back(hub: Hub, project: str) -> None:
+    store = hub.store
+    (id,) = begin(store, 'T-1')
+    ask, _ = may_it(hub, id)
+    floor.heard(store, 'box', id, {'state': 'turn'})
+    answer(hub, id, 'Allow')
+    assert floor.heard(store, 'box', id, {'state': 'turn', 'settled': [ask['id']]}) == 'closing'
+
+
+@pytest.mark.parametrize('when', ['', 'at once', 'late'])
+def test_hidden_a_question_of_a_part_that_was_stopped_is_closed(go: Callable[..., Floor], when: str) -> None:
+    here = go()
+    store = here.store
+    tickets.add(store, OWNER, 'thing', f'please stop a part {when}', key='T-1', state='ready')
+    id = floor.start(store, OWNER, 'thing', 'T-1')['id']
+    if when != 'at once':
+        here.reaches(id, 'waiting')
+    here.reaches(id, 'ended')
+    (ask,) = store.all('SELECT answer FROM asks')
+    assert ask['answer'] == asks.ELSEWHERE
+    assert tickets.get(store, 'thing', 'T-1')['session'] is None
+    assert 'stopped a part' in here.lines(id)
+
+
+def test_hidden_the_other_question_stays_open(go: Callable[..., Floor]) -> None:
+    here = go()
+    store = here.store
+    text = 'please stop a part, one of two'
+    tickets.add(store, OWNER, 'thing', text, key='T-1', state='ready')
+    id = floor.start(store, OWNER, 'thing', 'T-1')['id']
+    until(lambda: len(store.all('SELECT 1 FROM asks WHERE answered IS NOT NULL')) == 1)
+    until(lambda: 'stopped a part' in here.lines(id))
+    (ask,) = asks.waiting(store, OWNER)
+    assert (ask['advice'], state(store, id)) == ('rm', 'waiting')
+    asks.answer(store, OWNER, ask['id'], 'Allow')
+    here.reaches(id, 'ended')
 
 
 class Seen:

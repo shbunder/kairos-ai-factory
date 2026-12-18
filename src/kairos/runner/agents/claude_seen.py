@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+NOTED = 'events.jsonl'  # what the hooks note, in the session's notes
 TRUST = 'Yes, I trust this folder'
 PLACE = 'kairos-place'  # a line of our own: where the Claude app shows this session
 HERE = 'kairos-here'  # and one: somebody spoke to it, answered it or stopped it there
@@ -101,6 +102,52 @@ def said(line: str) -> str | None:
     if told.get('type') != 'assistant' or told.get('isSidechain'):
         return None
     return json.dumps({'type': 'assistant', 'message': told.get('message')})
+
+
+def text_of(one: dict[str, Any]) -> str:
+    """The words in a line: of a person, of Claude, or sent while Claude was at work."""
+    queued = one.get('attachment') or {}
+    if queued.get('type') == 'queued_command':
+        return str(queued.get('prompt') or '')
+    content = (one.get('message') or {}).get('content') or ''
+    if isinstance(content, str):
+        return content
+    return ' '.join(part['text'] for part in content if part.get('type') == 'text')
+
+
+def plain(text: str) -> str:
+    return ' '.join(text.split())
+
+
+def read(id: str) -> str:
+    """For the runner: Claude read this message. The same line as the hidden kind says it with."""
+    return json.dumps({'type': 'user', 'isReplay': True, 'uuid': id})
+
+
+class Asked:
+    """What was typed into the window, until the conversation file shows that Claude read it."""
+
+    def __init__(self) -> None:
+        self.waits: list[tuple[str, str]] = []  # the words, and their id
+        self.shows = False  # this Claude Code keeps messages in a way we know
+
+    def add(self, text: str, id: str) -> None:
+        self.waits.append((plain(text), id))
+
+    def read(self, line: str) -> list[str]:
+        """Claude may take what was typed while it was at work as one message, in that order."""
+        try:
+            told = json.loads(line)
+        except ValueError:
+            return []
+        if told.get('isSidechain') or told.get('type') not in ('user', 'attachment'):
+            return []
+        there, waits = plain(text_of(told)), [*self.waits]
+        runs = (waits[i:j] for i in range(len(waits)) for j in range(i + 1, len(waits) + 1))
+        found = next((run for run in runs if there == ' '.join(text for text, _ in run)), [])
+        self.waits = [one for one in self.waits if one not in found]
+        self.shows = self.shows or bool(found)
+        return [read(id) for _, id in found]
 
 
 class Place:
@@ -268,10 +315,11 @@ class Window:
     def __init__(self, name: str, notes: Path) -> None:
         self.name = name
         self.notes = notes
-        self.events = Tail(notes / 'events.jsonl', from_end=True)
+        self.events = Tail(notes / NOTED, from_end=True)
         self.talk: Tail | None = None
         self.place: Place | None = None
         self.turn = Turn()
+        self.asked = Asked()
 
     @property
     def there(self) -> bool:
@@ -326,11 +374,16 @@ class Window:
         if self.place:
             out += self.place.news()
         if self.talk:
-            out += [kept for line in self.talk.lines() if (kept := said(line))]
+            for line in self.talk.lines():
+                out += self.asked.read(line) or [kept for kept in [said(line)] if kept]
         here += self.turn.look()
-        if over and self.turn.on:  # somebody spoke to it again right after
-            return [*out, json.dumps({'type': 'result'}), *here]
-        return [*out, *here, *([json.dumps({'type': 'result'})] if over else [])]
+        if not over:
+            return [*out, *here]
+        # A message that it did not read yet gets a turn of its own.
+        own = self.asked.shows and self.asked.waits
+        result = json.dumps({'type': 'result', 'origin': {'kind': 'task-notification'} if own else None})
+        # Still on: somebody spoke to it again right after.
+        return [*out, result, *here] if self.turn.on else [*out, *here, result]
 
     def close(self) -> None:
         with contextlib.suppress(RuntimeError, subprocess.TimeoutExpired):
@@ -356,7 +409,9 @@ def main(arguments: list[str]) -> int:
     def listen() -> None:
         for line in sys.stdin:
             with contextlib.suppress(ValueError, KeyError, RuntimeError):
-                window.say(json.loads(line)['message']['content'])
+                told = json.loads(line)
+                window.asked.add(told['message']['content'], told['uuid'])
+                window.say(told['message']['content'])
         window.close()  # no more messages will come: the work is over, the conversation is kept
 
     threading.Thread(target=listen, daemon=True).start()

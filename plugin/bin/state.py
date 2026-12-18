@@ -8,6 +8,8 @@ A hook tells when a question comes up, but none tells that it was answered. So w
 at Claude Code's own list of sessions.
 """
 
+from __future__ import annotations  # Python 3.9, which Apple brings, has to load this
+
 import json
 import os
 import shutil

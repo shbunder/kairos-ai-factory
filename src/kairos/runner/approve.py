@@ -1,7 +1,7 @@
 """Run by a coding agent when it wants to do something it may not decide itself. Asks the owner, through
 the hub, and waits. Anything that goes wrong is a no.
 
-With a file as argument it notes there what becomes of this one question. Only this program knows that: the
+In the file that is its argument it notes what becomes of this one question. Only this program knows that: the
 hub's name for it, the owner's answer, and that the agent ends this program when somebody says no, or stops
 it, in the agent's own window."""
 
@@ -36,8 +36,7 @@ class Question:
             raise Gone
 
     def _note(self, what: str, id: str, **more: Any) -> None:
-        if self.notes:
-            claude_seen.keep(self.notes, {**self.told, 'hook_event_name': what, 'ask': id, **more})
+        claude_seen.keep(self.notes, {**self.told, 'hook_event_name': what, 'ask': id, **more})
 
     def answer(self, hub: httpx.Client) -> str | None:
         """None when somebody answered in the agent's own window: then this has no say in it."""
@@ -81,7 +80,7 @@ def main() -> None:
     }
     try:
         with httpx.Client(base_url=os.environ['KAIROS_ADDRESS'], headers=headers, timeout=40) as hub:
-            answer = Question(json.load(sys.stdin), ''.join(sys.argv[1:2])).answer(hub)
+            answer = Question(json.load(sys.stdin), sys.argv[1]).answer(hub)
     except Gone:
         return
     except httpx.HTTPError as problem:
