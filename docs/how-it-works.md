@@ -35,7 +35,7 @@ A project has a few named agents: Orchestrator, Builder, Reviewer, QA and Lander
 - **A ticket can be for somebody**: an agent or a person. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
 - **The orchestrator is the one agent that hands tickets to the others.** The hub refuses that to any other agent's session, and refuses the orchestrator a ticket that is for a person: it cannot start a session on it, wake one up for it, or take it itself. A session that has the ticket already keeps it until it stops, and only a person can give it to an agent.
 
-The page *Who is at work* shows who is at work on what, since when, and where to open it in the Claude app.
+The page *Who is at work* shows who is at work on what, since when, and where to open it in the Claude app, or why it is not there.
 
 ## Where the orchestrator runs
 
@@ -95,7 +95,11 @@ It is told at most once every 45 seconds and 20 times an hour, never while it is
 
 ## Sessions you also see in the Claude app
 
-On a machine with `tmux`, the runner starts Claude Code as the ordinary program in a tmux window, with Remote Control on. The session then shows in the Claude app under the name `Kairos <project> <role>`, and you can read along and write to it there as well as on the Kairos page. Claude Code writes the session's address there into its conversation file; the runner passes it on, and Kairos shows it as *Open in Claude*, with the name the app has for it. A session opened by hand has no such link: Kairos only knows its name. Without tmux, or with `show = false` in `runner.toml`, sessions run hidden, as before. The permission checks are the same in both.
+Only sessions of agents that are set to it show in the Claude app: the column *In the Claude app* in the project's settings. As it comes, that is the orchestrator alone. The others run hidden and are followed on the Kairos page.
+
+On a machine with `tmux`, the runner starts Claude Code for such a session as the ordinary program in a tmux window, with Remote Control on. It then shows in the Claude app under the name `Kairos <project> <role>`, and you can read along and write to it there as well as on the Kairos page. Claude Code writes the session's address there into its conversation file; the runner passes it on, and Kairos shows it as *Open in Claude*, with the name the app has for it. A session opened by hand has no such link: Kairos only knows its name. Without tmux, or with `show = false` in `runner.toml`, all sessions there run hidden.
+
+A session keeps how it was started: without a link, it says why, also after it ended or after the setting was changed. When it is woken up, it starts as the settings say then; hidden, it loses the link of its earlier run. The permission checks are the same, hidden or not.
 
 ## The interfaces
 
