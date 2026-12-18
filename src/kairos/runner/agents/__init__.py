@@ -40,6 +40,9 @@ class Heard:
 
     lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble, text}
     turn_over: bool = False
+    read: list[str] = field(default_factory=list)  # the agent read these messages just now, by their ids
+    took: bool = False  # the agent itself did or said this, with all that it had read before
+    own: bool = False  # with `turn_over`: the agent began that turn by itself, so it answers no message
     cost: float = 0  # what this process has cost so far, in dollars
     address: str = ''  # where the agent's own app shows this session, and the name it has there
     seen_as: str = ''
@@ -67,8 +70,9 @@ class CodingAgent(Protocol):
 
     def environment(self, order: Order) -> dict[str, str]: ...
 
-    def message(self, text: str) -> str:
-        """One message from a person, as a line for its input."""
+    def message(self, text: str, id: str) -> str:
+        """One message from a person, as a line for its input. `id`: a uuid, by which `read` names it once the
+        agent read it. An agent that cannot tell never names it: then its words are told again, marked."""
         ...
 
     def read(self, line: str) -> Heard: ...
@@ -81,6 +85,10 @@ class CodingAgent(Protocol):
     def farewell(self, owner: bool) -> str:
         """A line for its input while it is `away`: the work there is to stop, and the program ends once it
         sees that it did. `owner`: the owner asks, who may know what cannot be seen from here."""
+        ...
+
+    def clear(self, session: str) -> None:
+        """Closes what a runner that is gone left open of this session on this machine, beside its program."""
         ...
 
     def state(self) -> Row:

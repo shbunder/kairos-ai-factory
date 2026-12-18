@@ -4,6 +4,7 @@ A session asks for an address that works for an hour and only takes things in. T
 straight from the disk, so nothing has to pass through a model word by word.
 """
 
+from dataclasses import replace
 from typing import Any
 
 from kairos import docs, projects, tickets
@@ -23,14 +24,16 @@ def open_for(store: Store, who: Who, project: str) -> str:
     if not who.owner and who.kind != 'agent':  # what comes in there counts as an agent's, not as theirs
         raise Refused('Only the owner and a Claude session bring files in this way.', 403)
     projects.get(store, project)
-    return make_key(store, 'upload', who.name, project, who.session, expires=now() + HOUR)
+    return make_key(
+        store, 'upload', who.name, project, who.session, expires=now() + HOUR, made_with=who.key or None
+    )
 
 
 def who_brings(store: Store, word: str) -> Who:
     found = who_has(store, word)
     if found is None or found.kind != 'upload':
         raise Refused('That address no longer works. Ask for a new one with the tool upload_address.', 401)
-    return Who('agent', found.name, found.project, found.session)
+    return replace(found, kind='agent')
 
 
 def take(store: Store, who: Who, told: Row) -> Row:

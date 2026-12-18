@@ -26,8 +26,11 @@ def add(
     """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with."""
     who.may_change(project)
     projects.get(store, project)
+    ticket = ticket or tickets.of_session(store, project, who.session or session)
     if ticket:
         tickets.get(store, project, ticket)
+    if session and who.bound and store.one('SELECT 1 FROM sessions WHERE id = ? AND ours = 1', session):
+        raise Refused('That session asks its own questions.', 403)  # the answer would go there
     if not question.strip():
         raise Refused('Ask something.')
     id = new_id()
@@ -68,7 +71,9 @@ def owners_alone(store: Store, ask: Row) -> bool:
 
 
 def may_answer(store: Store, who: Who, ask: Row) -> bool:
-    return who.owner or (who.roles.get(ask['project']) == MEMBER and not owners_alone(store, ask))
+    return who.owner or (
+        who.invited and who.roles.get(ask['project']) == MEMBER and not owners_alone(store, ask)
+    )
 
 
 def answer(store: Store, who: Who, id: str, text: str) -> Row:
@@ -86,7 +91,7 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         if ask['kind'] == 'permission' and text == 'Allow' and 'Allow' not in ask['options']:
             raise Refused('This cannot be allowed: there was too much to show you.', 409)
         if not store.run(
-            'UPDATE asks SET answer = ?, answered = ?, answered_by = ?, invited = ?'
+            'UPDATE asks SET answer = ?, answered = ?, answered_by = ?, invited = ?, told = 0'
             ' WHERE id = ? AND answered IS NULL',
             text, now(), who.name, who.roles.get(ask['project'], ''), id,
         ):  # fmt: skip

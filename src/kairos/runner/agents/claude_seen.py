@@ -85,6 +85,52 @@ def said(line: str) -> str | None:
     return json.dumps({'type': 'assistant', 'message': told.get('message')})
 
 
+def text_of(one: dict[str, Any]) -> str:
+    """The words in a line: of a person, of Claude, or sent while Claude was at work."""
+    queued = one.get('attachment') or {}
+    if queued.get('type') == 'queued_command':
+        return str(queued.get('prompt') or '')
+    content = (one.get('message') or {}).get('content') or ''
+    if isinstance(content, str):
+        return content
+    return ' '.join(part['text'] for part in content if part.get('type') == 'text')
+
+
+def plain(text: str) -> str:
+    return ' '.join(text.split())
+
+
+def read(id: str) -> str:
+    """For the runner: Claude read this message. The same line as the hidden kind says it with."""
+    return json.dumps({'type': 'user', 'isReplay': True, 'uuid': id})
+
+
+class Asked:
+    """What was typed into the window, until the conversation file shows that Claude read it."""
+
+    def __init__(self) -> None:
+        self.waits: list[tuple[str, str]] = []  # the words, and their id
+        self.shows = False  # this Claude Code keeps messages in a way we know
+
+    def add(self, text: str, id: str) -> None:
+        self.waits.append((plain(text), id))
+
+    def read(self, line: str) -> list[str]:
+        """Claude may take what was typed while it was at work as one message, in that order."""
+        try:
+            told = json.loads(line)
+        except ValueError:
+            return []
+        if told.get('isSidechain') or told.get('type') not in ('user', 'attachment'):
+            return []
+        there, waits = plain(text_of(told)), [*self.waits]
+        runs = (waits[i:j] for i in range(len(waits)) for j in range(i + 1, len(waits) + 1))
+        found = next((run for run in runs if there == ' '.join(text for text, _ in run)), [])
+        self.waits = [one for one in self.waits if one not in found]
+        self.shows = self.shows or bool(found)
+        return [read(id) for _, id in found]
+
+
 class Place:
     """Reads from the conversation file where the Claude app shows this session, and under which name.
     It reads from the beginning: a session that wakes up may have said so before we looked."""
@@ -116,6 +162,7 @@ class Window:
         self.events = Tail(notes / 'events.jsonl', from_end=True)
         self.talk: Tail | None = None
         self.place: Place | None = None
+        self.asked = Asked()
 
     @property
     def there(self) -> bool:
@@ -169,8 +216,15 @@ class Window:
         if self.place:
             out += self.place.news()
         if self.talk:
-            out += [kept for line in self.talk.lines() if (kept := said(line))]
-        return [*out, json.dumps({'type': 'result'})] if over else out
+            for line in self.talk.lines():
+                out += self.asked.read(line) or [kept for kept in [said(line)] if kept]
+        if over:
+            # A message that it did not read yet gets a turn of its own.
+            own = self.asked.shows and self.asked.waits
+            out.append(
+                json.dumps({'type': 'result', 'origin': {'kind': 'task-notification'} if own else None})
+            )
+        return out
 
     def close(self) -> None:
         with contextlib.suppress(RuntimeError, subprocess.TimeoutExpired):
@@ -196,7 +250,9 @@ def main(arguments: list[str]) -> int:
     def listen() -> None:
         for line in sys.stdin:
             with contextlib.suppress(ValueError, KeyError, RuntimeError):
-                window.say(json.loads(line)['message']['content'])
+                told = json.loads(line)
+                window.asked.add(told['message']['content'], told['uuid'])
+                window.say(told['message']['content'])
         window.close()  # no more messages will come: the work is over, the conversation is kept
 
     threading.Thread(target=listen, daemon=True).start()
