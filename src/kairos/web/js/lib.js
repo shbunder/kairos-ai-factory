@@ -159,7 +159,7 @@ export function remembered(name, start) {
 
 export const Problem = ({ error }) => error && html`<div class="page"><div class="empty"><h2>This cannot be shown</h2><p>${error.message}</p></div></div>`;
 export const Status = ({ state }) => html`<span class="dot ${state}" title=${state}></span>`;
-export const STATE_WORDS = { queued: 'Waiting for the machine', starting: 'Starting', working: 'Working', waiting: 'Waits for you', idle: 'Quiet', ended: 'Finished', failed: 'Failed' };
+export const STATE_WORDS = { queued: 'Waiting for the machine', starting: 'Starting', working: 'Working', waiting: 'Waits for you', held: 'Goes on when there is a place', idle: 'Quiet', ended: 'Finished', failed: 'Failed' };
 export const Switch = ({ on, set, label }) => html`<button class="switch" type="button" role="switch" aria-checked=${String(!!on)} aria-label=${label} onClick=${() => set(!on)}></button>`;
 
 export function Say({ onSay, hint, busy }) {
@@ -205,7 +205,7 @@ export function Ask({ ask, where }) {
       ${ask.ticket && html`<a class="chip mono" href=${`/p/${ask.project}/board/${ask.ticket}`}>${ask.ticket}</a>`}</div>
     <h3>${ask.question}</h3>
     ${ask.advice && (permission ? html`<pre>${ask.advice}</pre>` : html`<p class="advice">${ask.advice}</p>`)}
-    ${!ask.yours ? html`<p class="faint">${permission || ask.by === 'Kairos' ? 'This one is for the owner.' : 'This waits for the owner or a member.'}</p>` : html`<div class="answers">
+    ${!ask.yours ? html`<p class="faint">${ask.owners ? 'This one is for the owner.' : 'This waits for the owner or a member.'}</p>` : html`<div class="answers">
       ${ask.options.map((one, i) => html`<button class="btn ${i === 0 && !permission ? 'main-act' : ''}" disabled=${busy} onClick=${() => answer(one)}>${one}</button>`)}
       ${!permission && html`<form onSubmit=${(e) => { e.preventDefault(); answer(words); }}><input class="field grow" aria-label="Your own answer" placeholder="Or answer in your own words" value=${words} onInput=${(e) => set(e.target.value)} /><button class="btn" disabled=${busy || !words.trim()}>Answer</button></form>`}
     </div>`}</article>`;

@@ -7,7 +7,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, docs, floor, projects, screens, tickets
+from kairos import asks, bring, decisions, docs, floor, projects, screens, sorting, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.store import Row, Store
@@ -101,8 +101,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         check (the command), land (how finished work reaches the main branch, in words), machine, areas
         ({area: machine}; `orchestrator` counts as an area), models ({role: model}), agent,
         permission_mode, workers ({state: agent}), agents (a list of {id, name, machine, at_once}; the id is
-        the role, with its text in the document roles/<id>; only the owner changes them), auto (start
-        sessions by itself)."""
+        the role, with its text in the document roles/<id>; only the owner changes them), decision_kinds
+        (which decisions are the owner's; only the owner changes them), auto (start sessions by itself)."""
         return projects.create(store, who(), id, name, about, repo, settings)
 
     @mcp.tool(annotations=change)
@@ -286,6 +286,52 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return {
             'id': ask['id'],
             'told': 'The owner sees it. Stop here if you cannot go on without the answer.',
+        }
+
+    @mcp.tool(annotations=change)
+    def record_decision(
+        what: str,
+        why: str,
+        kind: str = '',
+        options: list[str] | None = None,
+        ticket: str = '',
+        session: str = '',
+        project: str = '',
+    ) -> Row:
+        """For a choice that others must know of: call this before you act on it. `what`: what you would do,
+        as one statement. `why`: your reason. `options`: what else you could do. `kind`: the id of one of the
+        kinds that `decisions` lists; leave it empty when you are not sure.
+
+        Kairos then says who decides. `decided` true: it is written down as yours, go on. False: it is the
+        owner's, who has the question now. Do not act on it, and do not record it again in other words."""
+        one = decisions.record(store, who(), here(project), what, why, kind, options, ticket, session)
+        if one['state'] == 'waiting':
+            told = (
+                'Not decided. This one is for the owner, who sees it now. Do not act on it before the answer:'
+                ' stop here if you cannot go on without it. The answer comes to a session Kairos started;'
+                ' another one reads it with `answer`.'
+            )
+            return {
+                'id': one['id'],
+                'decided': False,
+                'because': one['sent'],
+                'ask': one['ask'],
+                'told': told,
+            }
+        by = one['decided_by']['name']
+        return {'id': one['id'], 'decided': True, 'told': f'Written down as decided by {by}. Go on.'}
+
+    @mcp.tool(annotations=look, name='decisions')
+    def list_decisions(project: str = '', limit: int = 30) -> Row:
+        """The kinds of decision here, with whether each is the `owner`'s, and the last decisions: what was
+        decided, why, by whom, and what the owner overturned (`instead` then holds)."""
+        me, id = who(), here(project)
+        rows = decisions.every(store, me, id, limit=max(1, min(limit, 200)))
+        keep = ('id', 'state', 'ticket', 'what', 'why', 'kind', 'answer', 'instead', 'decided_by', 'at')
+        kinds = sorting.every(projects.get(store, id)['settings'])
+        return {
+            'kinds': [{k: one[k] for k in ('id', 'name', 'owner')} for one in kinds],
+            'decisions': [{k: row[k] for k in keep if row[k]} for row in rows],
         }
 
     @mcp.tool(annotations=look)

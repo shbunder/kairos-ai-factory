@@ -1,7 +1,8 @@
 """Questions a session asks. The owner answers, or a member of the project; the answer goes back to it.
 
-Some are the owner's alone: whether a session may do what Claude Code does not allow by itself, and what
-Kairos itself tells the owner, such as a limit that was reached.
+Some are the owner's alone: whether a session may do what Claude Code does not allow by itself, a decision
+that came to the owner because it is theirs to make, and what Kairos itself tells the owner, such as a limit
+that was reached.
 """
 
 from kairos import projects
@@ -50,12 +51,14 @@ def waiting(store: Store, who: Who, project: str = '') -> list[Row]:
     return [r for r in rows if (not project or r['project'] == project) and who.sees(r['project'])]
 
 
-def owners_alone(ask: Row) -> bool:
-    return ask['kind'] != 'question' or ask['by'] == KAIROS.name
+def owners_alone(store: Store, ask: Row) -> bool:
+    if ask['kind'] != 'question' or ask['by'] == KAIROS.name:
+        return True
+    return store.one('SELECT 1 FROM decisions WHERE ask = ?', ask['id']) is not None
 
 
-def may_answer(who: Who, ask: Row) -> bool:
-    return who.owner or (who.roles.get(ask['project']) == MEMBER and not owners_alone(ask))
+def may_answer(store: Store, who: Who, ask: Row) -> bool:
+    return who.owner or (who.roles.get(ask['project']) == MEMBER and not owners_alone(store, ask))
 
 
 def answer(store: Store, who: Who, id: str, text: str) -> Row:
@@ -64,7 +67,7 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
             who.only_owner('answer')
         ask = get(store, id)
         who.may_change(ask['project'])
-        if not may_answer(who, ask):
+        if not may_answer(store, who, ask):
             who.only_owner('answer this one')
     if not text.strip():
         raise Refused('An answer needs words.')
@@ -78,9 +81,22 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         ):  # fmt: skip
             raise Refused('That question is already answered.', 409)
         if ask['kind'] == 'question':
-            note(store, ask['project'], ask['ticket'], 'decision', f'{ask["question"]} — {text}', who.name)
+            note(store, ask['project'], ask['ticket'], 'decision', _told(who, ask, text), who.name)
         else:
-            store.run("UPDATE sessions SET state = 'working', waiting = '' WHERE id = ?", ask['session'])
+            # It goes on when its machine has a place: see `let_on` in floor.py.
+            store.run(
+                "UPDATE sessions SET state = 'held', waiting = '', updated = ?"
+                " WHERE id = ? AND state = 'waiting'",
+                now(), ask['session'],
+            )  # fmt: skip
             store.tell(ask['project'], 'sessions')
     store.tell(ask['project'], 'asks')
     return get(store, id)
+
+
+def _told(who: Who, ask: Row, text: str) -> str:
+    """The answer first and whole. Only the question is cut, on the line that says whose it is."""
+    asked = ' '.join(f'{ask["by"]} had asked: {ask["question"]}'.split())
+    if who.invited:  # not the owner's words, and no line of them can look like it
+        return f'{who.name}, a member of this project, answered: {" ".join(text.split())}\n  {asked[:400]}'
+    return f'The owner answered: {text}\n  {asked[:400]}'

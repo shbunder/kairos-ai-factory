@@ -58,9 +58,23 @@ You press *Start a session* on a ticket, the orchestrator uses its tool `start_s
 3. The session works with the factory's tools: it reads the ticket, asks you a question, moves the ticket on.
 4. When its turn is over and it asked nothing, the session is finished, its key is dead, and the ticket is free for the next role. If it did ask something, it waits; your answer goes to it.
 
+A session that waits for you, for an answer or a permission, keeps its folder but gives up its place on the machine, so other work goes on. As many may wait this way as the machine has places; what waits beyond that takes a place again. So a machine with room for 3 has at most 3 at work, and starts nothing new when that would leave more than 6 open. When you answer and every place is taken, the hub keeps your answer, and the session goes on as soon as there is a place, before anything new starts on that machine. The same holds for a session that ended and that you wake up.
+
 Two ceilings hold for all three ways: at most 6 sessions on one ticket, all roles together, and at most 20 in any 24 hours for the project. Only the owner changes these numbers, in the project's settings. Sessions that failed count; sessions you opened by hand do not. A new orchestrator counts for the day too. At a ceiling no session starts, and none that ended wakes up, until you raise the number or, for the day, until older sessions are a day old. The ticket says so on its card, and Kairos puts a message for you on the page. What is at work goes on.
 
 A model never keeps the rules. It can only ask the hub, and the hub can say no.
+
+## Decisions
+
+A session that faces a choice others must know of records it with the tool `record_decision`: what it would do, why, what else it could do, and which kind of decision it is. The hub then says who decides. The session does not.
+
+- **The owner decides** what the project's settings mark as the owner's. To begin with that is: what the product does or looks like for its users, what cannot be undone, and a change to what "done" means. The decision becomes a question on the page, and stands as *waiting* until it is answered.
+- **Always the owner's, in every project:** putting a new version live, spending real money, deleting data, installing a new Kairos. No setting takes these away. There is no cap on money yet, so all spending comes to the owner.
+- **What is unclear is the owner's too:** no kind given, or one the project does not know.
+- **A wrong name does not help.** Most of the owner's kinds have signs: words that give them away. A decision called something small, with such words in it, goes to the owner. A kind without signs is caught only when the session names it. To begin with that is *what the product does or looks like for its users*; a kind added in the settings without signs is another. This compares words and understands nothing: a decision described in other words, or not recorded at all, is not caught.
+- **The rest is written down** as decided by that agent. What a rule of Kairos decided, such as stopping at a ceiling, is there under the name of the rule.
+
+The page *Decisions* lists them all, with who decided. The owner can overturn one that was decided without them and says what holds instead; the orchestrator gets that as a message, as soon as a machine is on. The first page shows for each project how many were sent to the owner in the last seven days and how many were decided without them. A question asked with `ask_owner` is not in this list. Only the owner changes the kinds.
 
 ## Gates: work that is landed and tested as one
 
@@ -103,10 +117,10 @@ There is one owner. The owner invites others by the address they sign in with, g
 | See a project | All | Theirs, and no trace of another | Theirs, and no trace of another |
 | Comment | Yes | Yes | Yes |
 | Write, move and accept tickets; write documents | Yes | Yes, but not into a state marked for the owner, nor the role texts | No |
-| Answer a question of a session | Yes | Yes, but not whether a session may do something, nor what Kairos itself asks the owner | No |
+| Answer a question of a session | Yes | Yes, but not whether a session may do something, a decision that is the owner's, nor what Kairos itself tells the owner | No |
 | Speak to a session at work, stop it | Yes | Yes, but not the orchestrator | No |
 | Start a session, or wake one up | Yes | Not yet: Kairos cannot tell which machines are there for members too | No |
-| Limits, settings, projects, keys, machines, people | Yes | No | No |
+| Limits, settings, which decisions are the owner's, projects, keys, machines, people; overturn a decision | Yes | No | No |
 
 A project that starts sessions by itself does so for a member's ticket too: the owner switched that on. Words of a member reach a session with their name and that they are not the owner's. People have no keys yet, so the tools for Claude Code are not open to them.
 
@@ -115,7 +129,7 @@ A project that starts sessions by itself does so for a member's ticket too: the 
 |---|---|---|
 | Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
-| Agent | Claude Code, opened by you | Tickets, documents, roles, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, or say which states are yours alone |
+| Agent | Claude Code, opened by you | Tickets, documents, roles, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, or change which decisions are yours |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator: every ticket of the project, and sessions |
 
 A session that wants to do something Claude Code does not allow by itself asks you, on the page, and you see all of it. What is too long to show cannot be allowed. No answer is a no. Kairos never starts an agent with its permission checks switched off.

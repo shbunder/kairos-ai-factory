@@ -1,7 +1,7 @@
 // Who works on what, and what they say while they do.
 import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, whyNoLink, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
 
-const GROUPS = [['Waits for you', ['waiting']], ['At work', ['working', 'starting', 'queued']], ['Quiet', ['idle']], ['Finished', ['ended', 'failed']]];
+const GROUPS = [['Waits for you', ['waiting']], ['At work', ['working', 'starting', 'queued', 'held']], ['Quiet', ['idle']], ['Finished', ['ended', 'failed']]];
 
 export const Where = ({ machines, id, size = 13 }) => { const m = machines.find((x) => x.id === id); return html`<span class="row" style="gap:5px" title=${m && !m.on ? 'This machine is off' : ''}><${Icon} name=${MACHINE[m?.kind] || 'server'} size=${size} /><span class="cut">${m?.name || id}${m && !m.on ? ' (off)' : ''}</span></span>`; };
 
