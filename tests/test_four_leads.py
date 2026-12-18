@@ -117,6 +117,19 @@ def test_a_project_that_never_listed_its_agents_gets_no_new_ones_by_itself(
     assert len(crew.missing_leads(settings)) == 3
 
 
+def test_the_orchestrator_can_see_at_any_time_whether_it_coordinates(hub: Hub, project: str) -> None:
+    """Its text sends it to this setting before it starts anything, and the owner may change it meanwhile."""
+    store = hub.store
+    lead(store, 'orchestrator')
+    key = key_of(store, 'orchestrator')
+    for on in (False, True, False):
+        projects.update(store, OWNER, project, settings={'coordinator': on})
+        went, answer = call(hub, 'project', key)
+        assert went and json.loads(answer)['structuredContent']['settings']['coordinator'] is on
+    text = floor.role_text(store, project, 'orchestrator')
+    assert '`coordinator`' in text and 'only when the owner asks for that one' in text
+
+
 # What Product may do
 
 
@@ -194,6 +207,23 @@ def test_product_leaves_a_ticket_alone_that_somebody_is_at_work_on(store: Store,
     ]  # fmt: skip
 
 
+def test_product_leaves_a_ticket_alone_whose_gate_somebody_is_at_work_on(store: Store, project: str) -> None:
+    floor.hello(store, 'box', BOX)
+    product = lead(store, 'product')
+    for key in ('T-1', 'T-2'):
+        tickets.add(store, OWNER, project, 'One', key=key, state='landed', done_when=WHEN)
+    tickets.add(store, OWNER, project, 'Gate', key='T-3', state='landed', type='gate', covers=['T-1'])
+    tester = floor.start(store, OWNER, project, 'T-3')['id']
+    with pytest.raises(Refused, match='at work on T-3'):
+        tickets.edit(store, product, project, 'T-1', title='Else')
+    with pytest.raises(Refused, match='at work on T-3'):
+        tickets.move(store, product, project, 'T-1', 'building')
+    tickets.edit(store, product, project, 'T-2', title='Else')  # not under that gate
+    floor.end(store, tester, 'ended')
+    tickets.edit(store, product, project, 'T-1', title='Else')
+    assert tickets.move(store, product, project, 'T-1', 'building')['state'] == 'building'
+
+
 def test_an_older_ticket_without_done_when_can_still_be_put_in_order(store: Store, project: str) -> None:
     tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
     product = lead(store, 'product')
@@ -230,6 +260,29 @@ def test_every_other_lead_adds_tickets_and_comments_and_no_more(hub: Hub, projec
     assert call(hub, 'add_ticket', key, title='Two', key='T-2', blocked_by=['T-1'])[0]
     assert call(hub, 'comment', key, key='T-1', text='Think of the phone')[0]
     assert state(store, 'T-2') == 'idea'
+
+
+@pytest.mark.parametrize('role', ['product', *OTHERS])
+def test_every_lead_brings_in_tickets_that_wait_for_each_other(hub: Hub, project: str, role: str) -> None:
+    store = hub.store
+    projects.update(store, OWNER, project, settings={'agents': agents(store, WRITER)})
+    tickets.add(store, OWNER, project, 'One', key='T-1')
+    lead(store, role)
+    to = upload(hub, project, key_of(store, role))
+    new = [
+        {'key': 'T-2', 'title': 'Two', 'blocked_by': ['T-3', 'T-1']},  # T-3 comes further on
+        {'key': 'T-3', 'title': 'Three'},
+        {'key': 'T-1', 'title': 'Else', 'blocked_by': ['T-3']},  # is here already, and stays as it is
+    ]
+    hub.web.post(to, json={'tickets': new}).raise_for_status()
+    rows = {one['key']: one for one in tickets.board(store, OWNER, project)}
+    assert {key: one['blocked_by'] for key, one in rows.items()} == {
+        'T-1': [], 'T-2': ['T-3', 'T-1'], 'T-3': [],
+    }  # fmt: skip
+    assert rows['T-1']['title'] == 'One'
+    bad = [{'key': 'T-4', 'title': 'Four', 'blocked_by': ['T-9']}]
+    assert hub.web.post(to, json={'tickets': bad}).status_code == 404
+    assert len(tickets.board(store, OWNER, project)) == 3
 
 
 @pytest.mark.parametrize('role', ['product', *OTHERS])

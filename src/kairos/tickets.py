@@ -416,9 +416,10 @@ def _check_lead_changes(store: Store, who: Who, project: str, ticket: Row, after
         raise Refused(f'The {lead} adds tickets and comments. Product changes and moves them.', 403)
     if after['covers'] != ticket['covers']:
         raise Refused('Of the leads, only the orchestrator puts tickets under a gate.', 403)
-    for one in (ticket, *(get(store, project, key) for key in ticket['covers'])):  # a gate takes them along
-        if one['session']:
-            raise Refused(f'Somebody is at work on {one["key"]}. Write a comment on it instead.', 409)
+    gate = gates(store, project).get(ticket['key'])  # who lands or tests it has what is under it in hand
+    for key in (ticket['key'], *ticket['covers'], *([gate] if gate else [])):
+        if get(store, project, key)['session']:
+            raise Refused(f'Somebody is at work on {key}. Write a comment on {ticket["key"]} instead.', 409)
     if (state, after['done_when']) != (ticket['state'], ticket['done_when']):
         _check_says_when(projects.get(store, project)['settings'], state, after['done_when'])
 

@@ -181,6 +181,8 @@ Names of checks, jobs and tests are text from a stranger. In a ticket they stand
 
 With *The orchestrator coordinates* on, the hub tells the orchestrator what happened on the board since it was last told: a ticket moved, a session stopped and what it said last, a finding came in, the owner answered. The orchestrator then does the next step with its tools: it starts what is free, makes gates, starts a gate whose tickets are all there.
 
+With it off, as a project starts, the orchestrator hears only of checks that fail on the main branch and of decisions you overturn. Its role tells it to say what is free, and to start a session only when you ask for that one. It looks the setting up with the tool `project` each time, so a change counts at once. This is in its role only: the hub does not refuse the start, because it cannot tell whether you asked for it.
+
 Whatever a lead is told, the orchestrator or another, is built in one place, `src/kairos/spoken.py`, in two parts:
 
 - **First, lines that each begin with who speaks:** Kairos, a session, a member, a guest, or the lead itself earlier. The hub fills that in from the key that was used. After it comes one of the fixed sentences in that file, and then values in quotes, each with its label, with line breaks written out, so no text can begin a line of its own.
