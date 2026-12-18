@@ -158,17 +158,27 @@ class Runner:
         notes.mkdir(parents=True, exist_ok=True, mode=0o700)
         begun = notes / 'begun'
         key = self.post(f'sessions/{job["session"]}/key', {})
+        hidden = self._hidden(agent, job)
         order = Order(
             session=job['session'], name=job['name'], role=job['role'], role_text=job['role_text'],
             folder=folder, notes=notes, hub=self.config.address, key=key['key'], headers=self.config.headers,
             environment=self.config.environment, model=job['model'], permission_mode=job['permission_mode'],
-            resume=begun.exists(), project=job['project'], show=self.config.show and job.get('show', True),
+            resume=begun.exists(), project=job['project'], show=not hidden,
         )  # fmt: skip
-        self.tell(job['session'], {'state': 'starting', 'folder': str(folder)})
+        self.tell(job['session'], {'state': 'starting', 'folder': str(folder), 'hidden': hidden})
         running = Running(agent, order, self.tell)
         begun.touch()
         self.running[job['session']] = running
         return running
+
+    def _hidden(self, agent: CodingAgent, job: Row) -> str:
+        """Why this session will not show in the agent's own app; empty when it will. What holds for the
+        whole machine goes first: the project's settings cannot change that."""
+        if not self.config.show:
+            return 'machine'
+        if not agent.shows():
+            return 'window'
+        return '' if job.get('show', True) else 'agent'
 
     # Reports
 
@@ -190,6 +200,7 @@ class Runner:
             'room': self.config.room,
             'agents': sorted(self.agents),
             'setup': self._setup,
+            'hides': not self.config.show,
             **self._state,
         }
 
