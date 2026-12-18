@@ -21,7 +21,7 @@ def heard(store: Store, who: Who, told: Row) -> bool:
     one = {name: v[:LONGEST] if name in SHOWN else v for name, v in only(told, TELLS).items()}
     if not one.get('id') or one.get('state') not in STATES:
         raise Refused(f'Say which session it is, and its state: {", ".join(STATES)}.')
-    at = min(one.get('at', now()), now())
+    at = max(0.0, min(one.get('at', now()), now()))
     with store.change():
         old = store.one('SELECT * FROM sessions WHERE id = ?', one['id'])
         if old and (old['ours'] or not who.sees(old['project']) or at < old['told_at']):

@@ -77,13 +77,16 @@ class ClaudeCode:
     def _settings(self, notes: Path, seen: bool) -> Row:
         # -I: a file in the folder it works in must not stand in for one of ours.
         python = f'"{sys.executable}" -I -m'
-        approve = {'type': 'command', 'command': f'{python} kairos.runner.approve', 'timeout': 43200}
+        told = shlex.quote(str(notes / 'events.jsonl'))
+        ask = f'{python} kairos.runner.approve' + (f' {told}' if seen else '')
+        approve = {'type': 'command', 'command': ask, 'timeout': 43200}
         hooks: dict[str, list[Row]] = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
         if seen:
-            told = shlex.quote(str(notes / 'events.jsonl'))
             keep = {'type': 'command', 'command': f'{python} {claude_seen.__name__} --note {told}'}
             for event in claude_seen.EVENTS:
-                hooks.setdefault(event, []).append({'matcher': '', 'hooks': [keep]})
+                hooks[event] = [{'matcher': '', 'hooks': [keep]}]
+            for event in claude_seen.RAN:
+                hooks[event] = [{'matcher': '', 'hooks': [{**keep, 'async': True}]}]
         return {
             'permissions': {'allow': ['mcp__kairos'], 'disableBypassPermissionsMode': 'disable'},
             'hooks': hooks,

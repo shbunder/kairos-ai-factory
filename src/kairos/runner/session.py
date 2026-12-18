@@ -143,17 +143,17 @@ class Running:
             return {'away': True, 'state': 'waiting', 'waiting': heard.doubt}
         return {'away': True, 'state': 'working'} if self.away else {'away': False}
 
-    def _here(self, at_work: bool, settled: float) -> Row:
+    def _here(self, at_work: bool, settled: list[str]) -> Row:
         """Somebody was at this session where the app shows it: spoke to it, answered it, or stopped it.
-        `settled`: how many seconds ago, as the hub has another clock."""
-        since = {'settled': max(0.0, time.time() - settled)} if settled else {}
+        `settled`: the questions that were closed there."""
+        closed: Row = {'settled': settled} if settled else {}
         if at_work:
             self.quiet_since = None
-            return {'state': 'working', **since}
+            return {'state': 'working', **closed}
         with self._count:
             self._unanswered = 0  # that turn never ends
         self.quiet_since = time.monotonic()
-        return {'state': 'waiting', 'waiting': STOPPED, **since}
+        return {'state': 'waiting', 'waiting': STOPPED, **closed}
 
     def _listen(self) -> None:
         for line in self._process.stdout or ():

@@ -6,16 +6,19 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 from conftest import AGENT, Hub, git, until
 from test_lost_and_late import Lingers
 from test_places import BOX, answer, begin, jobs, may_it, state
 
-from kairos import byhand, floor, tickets
+from kairos import asks, byhand, floor, tickets
 from kairos.runner.agents import Heard, Order, claude_seen
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.session import Running
@@ -83,6 +86,7 @@ def test_older_news_comes_too_late(hub: Hub, project: str) -> None:
     assert state(hub.store, 'mine') == 'working'
     assert tell(hub, 'idle', at=at + 9999)  # a clock that is ahead does not close the way
     assert tell(hub, 'working')
+    assert tell(hub, 'idle', at=int(now()) + 1)  # a whole number is a number too
 
 
 def test_it_says_nothing_of_sessions_the_board_does_not_show(hub: Hub, project: str) -> None:
@@ -127,7 +131,7 @@ class Hook:
         self.folder, self.list = folder, folder.parent / 'list.json'
         bin = folder.parent / 'bin'
         bin.mkdir()
-        (bin / 'claude').write_text(f'#!/bin/sh\ncat "{self.list}"\n')
+        (bin / 'claude').write_text(f'#!/bin/sh\necho >> "{self.list}.looks"\ncat "{self.list}"\n')
         (bin / 'claude').chmod(0o755)
         self.env = {**os.environ, 'PATH': f'{bin}:{os.environ["PATH"]}', 'CLAUDE_CODE_ENTRYPOINT': 'cli'}
         self.env |= {'CLAUDE_PLUGIN_OPTION_ADDRESS': address, 'CLAUDE_PLUGIN_OPTION_KEY': key}
@@ -137,6 +141,10 @@ class Hook:
         fresh = self.list.with_suffix('.new')
         fresh.write_text(json.dumps([{'sessionId': 'mine', 'status': status, 'waitingFor': waits}]))
         fresh.replace(self.list)
+
+    def looks(self) -> int:
+        looked = Path(f'{self.list}.looks')
+        return len(looked.read_text().splitlines()) if looked.exists() else 0
 
     def __call__(self, event: str, **more: Any) -> float:
         told = {'session_id': 'mine', 'cwd': str(self.folder), 'hook_event_name': event, **more}
@@ -195,6 +203,83 @@ def test_a_question_that_is_still_open_stays(hook: Hook, store: Store) -> None:
     is_now(store, 'idle')
 
 
+def test_by_hand_one_of_two_questions_is_answered(hook: Hook, store: Store) -> None:
+    hook.lists('waiting', 'permission prompt')
+    hook('PermissionRequest', tool_name='Bash')
+    hook('PermissionRequest', tool_name='Bash', agent_id='a')
+    is_now(store, 'waiting')
+    hook.lists('busy')  # for a moment, before it shows the next one
+    is_now(store, 'working')
+    hook.lists('waiting', 'permission prompt')
+    is_now(store, 'waiting')
+
+
+def test_one_that_is_cut_off_with_a_question_open_is_over(hook: Hook, store: Store) -> None:
+    hook.lists('waiting', 'permission prompt')
+    hook('PermissionRequest', tool_name='Bash')
+    is_now(store, 'waiting')
+    until(lambda: hook.looks() > 0)
+    hook.list.write_text('[]')
+    is_now(store, 'ended')
+
+
+def test_one_that_claude_never_lists_keeps_its_question(hook: Hook, store: Store) -> None:
+    hook.list.write_text('[]')
+    hook('PermissionRequest', tool_name='Bash')
+    is_now(store, 'waiting')
+    until(lambda: hook.looks() > 0)
+    time.sleep(1.5)
+    assert (state(store, 'mine'), hook.looks()) == ('waiting', 1)
+
+
+def test_nobody_looks_for_a_factory_that_does_not_want_to_hear(hook: Hook, store: Store) -> None:
+    hook.lists('waiting', 'permission prompt')
+    hook.env['CLAUDE_PLUGIN_OPTION_KEY'] = 'wrong'
+    hook('PermissionRequest', tool_name='Bash')
+    time.sleep(2)
+    assert hook.looks() == 0
+
+
+@pytest.mark.parametrize(
+    ('address', 'sent'),
+    [
+        ('https://me:TOKEN@github.com/me/private.git', 'https://github.com/me/private.git'),
+        ('https://TOKEN@github.com/me/private', 'https://github.com/me/private'),
+        ('HTTPS://me:TO@KEN@github.com/me/private', 'HTTPS://github.com/me/private'),
+        ('https://github.com/me/private.git?token=TOKEN', 'https://github.com/me/private.git'),
+        ('git@github.com:me/private.git', 'github.com:me/private.git'),
+        ('ssh://git@github.com/me/pri@vate.git', 'ssh://github.com/me/pri@vate.git'),
+    ],
+)
+def test_no_key_in_the_address_of_a_repository_leaves_the_machine(
+    hook: Hook, monkeypatch: pytest.MonkeyPatch, address: str, sent: str
+) -> None:
+    git(hook.folder, 'remote', 'set-url', 'origin', address)
+    got: list[str] = []
+
+    class Listens(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            length = int(self.headers.get('Content-Length') or 0)
+            got.append(unquote(self.path) + self.rfile.read(length).decode())
+            self.send_response(404)
+            self.end_headers()
+
+        do_POST = do_GET
+
+        def log_message(self, *_: Any) -> None:
+            pass
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Listens) as hub:
+        threading.Thread(target=hub.serve_forever, daemon=True).start()
+        hook.env['CLAUDE_PLUGIN_OPTION_ADDRESS'] = f'http://127.0.0.1:{hub.server_port}'
+        hook('SessionStart')
+        told = json.dumps({'session_id': 'mine', 'cwd': str(hook.folder)})
+        subprocess.run([sys.executable, str(PLUGIN / 'bin/start.py')], input=told, text=True, env=hook.env)
+        until(lambda: len(got) == 2)
+        hub.shutdown()
+    assert all(sent in one and 'KEN' not in one for one in got)
+
+
 def test_the_plugin_never_holds_a_session_up(hook: Hook, store: Store) -> None:
     with socket.socket() as silent:  # takes the call and never answers
         silent.bind(('127.0.0.1', 0))
@@ -248,74 +333,204 @@ def test_an_answer_where_the_app_shows_it_gives_the_place_back(hub: Hub, project
     store = hub.store
     (id,) = begin(store, 'T-1')
     ask, _ = may_it(hub, id)
-    assert floor.heard(store, 'box', id, {'state': 'working', 'settled': 0}) == 'working'
+    assert floor.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]}) == 'working'
     row = store.one('SELECT * FROM asks WHERE id = ?', ask['id']) or {}
     assert row['answer'] == 'It was answered where the session is shown'
     assert floor._room(store, 'box')[1] == 1
-    may_it(hub, id)
+    ask, _ = may_it(hub, id)
     begin(store, 'T-2', 'T-3')
     answer(hub, id, 'Allow')
     assert state(store, id) == 'held'
-    assert floor.heard(store, 'box', id, {'state': 'working', 'settled': 0}) == 'working'
+    assert floor.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]}) == 'working'
 
 
-def test_a_question_asked_meanwhile_stays_open(hub: Hub, project: str) -> None:
-    (id,) = begin(hub.store, 'T-1')
-    may_it(hub, id)
-    assert floor.heard(hub.store, 'box', id, {'state': 'working'}) == 'waiting'  # somebody typed something
-    assert floor.heard(hub.store, 'box', id, {'state': 'working', 'settled': 5}) == 'waiting'
-    assert floor.session(hub.store, id)['waiting'] == 'May builder T-1 use Bash?'
+def test_an_answer_in_the_window_closes_only_the_question_it_answers(hub: Hub, project: str) -> None:
+    store = hub.store
+    (id, other) = begin(store, 'T-1', 'T-2')
+    own, key = may_it(hub, id)
+    side, _ = may_it(hub, id)
+    elsewhere, _ = may_it(hub, other)
+    assert floor.heard(store, 'box', id, {'state': 'working'}) == 'waiting'  # somebody typed something
+    news = {'state': 'working', 'settled': [own['id'], elsewhere['id']]}
+    assert floor.heard(store, 'box', id, news) == 'waiting'
+    assert floor.session(store, id)['waiting'] == 'May builder T-1 use Bash?'
+    assert {one['id'] for one in asks.waiting(store, OWNER)} == {side['id'], elsewhere['id']}
+    answer(hub, id, 'Allow')  # and the one that stayed takes its answer
+    jobs(store)
+    where = f'/api/hook/permission/{side["id"]}'
+    assert hub.web.get(where, headers=key).json() == {'answer': 'Allow'}
+    assert state(store, id) == 'working'
 
 
-def test_what_was_answered_in_the_window_is_no_answer_to_claude(
-    store: Store, address: str, project: str
-) -> None:
-    (id,) = begin(store, 'T-1')
-    told = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'ls'}})
+def asking(store: Store, address: str, id: str, notes: Path) -> tuple[subprocess.Popen[str], Row]:
+    """The hook of a session that asks for a permission, and the question as the hub has it."""
+    before = {one['id'] for one in asks.waiting(store, OWNER)}
+    told = {'hook_event_name': 'PermissionRequest', 'tool_name': 'Bash', 'tool_input': {'command': 'ls'}}
     env = {**os.environ, 'KAIROS_ADDRESS': address, 'KAIROS_KEY': floor.new_key(store, 'box', id)}
     hook = subprocess.Popen(
-        [sys.executable, '-m', 'kairos.runner.approve'], text=True, env=env,
+        [sys.executable, '-m', 'kairos.runner.approve', str(notes)], text=True, env=env,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
     )  # fmt: skip
     assert hook.stdin
-    hook.stdin.write(told)
+    hook.stdin.write(json.dumps(told))
     hook.stdin.close()
     hook.stdin = None
-    until(lambda: state(store, id) == 'waiting')
-    floor.heard(store, 'box', id, {'state': 'working', 'settled': 0})
+    until(lambda: notes.exists())
+    return hook, next(one for one in asks.waiting(store, OWNER) if one['id'] not in before)
+
+
+def noted(notes: Path) -> list[tuple[str, str]]:
+    return [(one['hook_event_name'], one['ask']) for one in map(json.loads, notes.read_text().splitlines())]
+
+
+def test_what_was_answered_in_the_window_is_no_answer_to_claude(
+    store: Store, address: str, project: str, tmp_path: Path
+) -> None:
+    (id,) = begin(store, 'T-1')
+    hook, ask = asking(store, address, id, tmp_path / 'notes')
+    floor.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]})
     assert (hook.communicate(timeout=15)[0], hook.returncode) == ('', 0)
+    assert noted(tmp_path / 'notes') == [(claude_seen.ASKED, ask['id'])]
 
 
-def test_the_window_tells_what_no_hook_does(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    said = {'now': 'busy'}
-    monkeypatch.setattr(claude_seen, 'status', lambda _: said['now'])
-    monkeypatch.setattr(claude_seen, 'LISTED', {True: 0.0, False: 0.0})
-    window = claude_seen.Window('w', tmp_path)
+def test_each_question_tells_what_became_of_it(
+    hub: Hub, store: Store, address: str, project: str, tmp_path: Path
+) -> None:
+    """Claude ends the hook of a question that somebody said no to in the window."""
+    (id,) = begin(store, 'T-1')
+    said_no, first = asking(store, address, id, tmp_path / 'first')
+    allowed, second = asking(store, address, id, tmp_path / 'second')
+    said_no.terminate()
+    assert (said_no.communicate(timeout=15)[0], said_no.returncode) == ('', 0)
+    assert noted(tmp_path / 'first') == [
+        (claude_seen.ASKED, first['id']),
+        (claude_seen.WITHDRAWN, first['id']),
+    ]
+    assert noted(tmp_path / 'second') == [(claude_seen.ASKED, second['id'])]
+    asks.answer(store, OWNER, first['id'], 'Deny')
+    asks.answer(store, OWNER, second['id'], 'Allow')
+    jobs(store)
+    assert '"allow"' in allowed.communicate(timeout=15)[0]
+    assert noted(tmp_path / 'second')[1:] == [(claude_seen.ANSWERED, second['id'])]
 
-    def hears(event: str = '', listed: str = '', **more: Any) -> list[str]:
-        said['now'] = listed or said['now']
+
+class Seen:
+    """A window, what Claude's hooks note for it, and what its own list says."""
+
+    def __init__(self, notes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(claude_seen, 'status', lambda _: self.listed)
+        monkeypatch.setattr(claude_seen, 'LISTED', {True: 0.0, False: 0.0})
+        monkeypatch.setattr(claude_seen, 'STEADY', 0.0)
+        self.file, self.listed = notes / 'events.jsonl', 'busy'
+        self.window = claude_seen.Window('w', notes)
+
+    def __call__(self, event: str = '', listed: str = '', **more: Any) -> list[str]:
+        """What the runner reads after this event, with the questions that were closed."""
+        self.listed = listed or self.listed
         if event:
-            with (tmp_path / 'events.jsonl').open('a') as file:
-                file.write(json.dumps({'hook_event_name': event, 'session_id': 's', **more}) + '\n')
-        out = [ClaudeCode().read(line) for line in window.heard()]
-        return ['over' if one.turn_over else {True: 'works', False: 'stopped'}[one.at_work] for one in out]
+            claude_seen.keep(str(self.file), {'hook_event_name': event, 'session_id': 's', **more})
+        out = [ClaudeCode().read(line) for line in self.window.heard()]
+        words = {True: 'works', False: 'stopped'}
+        return [' '.join(['over' if o.turn_over else words[bool(o.at_work)], *o.settled]) for o in out]
 
-    assert hears('UserPromptSubmit', 'idle') == ['works']  # the list is a moment behind
-    assert hears(listed='busy') == []
-    assert hears('PermissionRequest') == []
-    assert hears(listed='waiting') == []
-    assert hears(listed='busy') == ['works']  # somebody said yes in the window
-    assert hears('PermissionRequest', 'waiting') == []
-    assert hears('UserPromptSubmit') == []  # another part of it was ready; the question is still open
-    assert hears(listed='') == []  # it cannot be told now
-    assert hears('Stop', 'idle') == ['works', 'over']
-    assert hears() == []
-    assert hears('UserPromptSubmit', 'busy') == ['works']
-    assert hears(listed='idle') == []
-    assert hears() == ['stopped']  # with Escape
-    assert hears('UserPromptSubmit', 'busy') == ['works']
-    assert hears('Stop', 'idle', background_tasks=[{'id': 'b'}]) == []
-    assert [*hears(), *hears()] == []
+    def asks(self, ask: str, part: str = '', command: str = 'ls', tool: str = 'Bash') -> list[str]:
+        of = {'agent_id': part} if part else {}
+        return self(claude_seen.ASKED, ask=ask, tool_name=tool, tool_input={'command': command}, **of)
+
+    def ran(self, part: str = '', command: str = 'ls', **more: str) -> list[str]:
+        of = {'agent_id': part} if part else {}
+        return self('PostToolUse', tool_name='Bash', tool_input={'command': command, **more}, **of)
+
+
+@pytest.fixture
+def seen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Seen:
+    return Seen(tmp_path, monkeypatch)
+
+
+def test_the_window_tells_what_no_hook_does(seen: Seen) -> None:
+    assert seen('UserPromptSubmit', 'busy') == ['works']
+    assert seen.asks('q') == []
+    assert seen(listed='waiting') == []
+    assert seen(listed='busy') == []
+    assert seen() == ['works q']  # somebody said yes in the window
+    assert seen.asks('r') == []
+    assert seen(listed='waiting') == []
+    assert seen('UserPromptSubmit') == []  # another part of it was ready; the question is still open
+    assert seen('Stop', 'idle') == ['works r', 'over']
+    assert seen() == []
+    assert seen('UserPromptSubmit', 'busy') == ['works']
+    assert seen(listed='idle') == []
+    assert seen() == ['stopped']  # with Escape
+    assert seen('UserPromptSubmit', 'busy') == ['works']
+    assert seen('Stop', 'idle', background_tasks=[{'id': 'b'}]) == []
+    assert [*seen(), *seen()] == []
+
+
+def both(seen: Seen) -> None:
+    """The session asks, and so does a subagent it started."""
+    seen('UserPromptSubmit', 'busy')
+    assert [*seen.asks('own'), *seen.asks('side', part='a')] == []
+    assert seen(listed='waiting') == []
+
+
+def test_yes_in_the_window_leaves_the_question_of_a_subagent_open(seen: Seen) -> None:
+    both(seen)
+    assert [*seen(listed='busy'), *seen(), *seen()] == []  # one was answered, but the list does not say which
+    assert seen.ran(command='something else') == []
+    assert seen.ran(description='x') == ['works own']
+    assert [*seen(), *seen()] == []
+    assert seen('Stop', background_tasks=[{'id': 'a'}]) == []
+    assert [*seen(listed='waiting'), *seen(listed='busy'), *seen(), *seen()] == []  # its dialog is no sign
+    assert seen.ran(part='a') == ['works side']
+
+
+def test_no_in_the_window_leaves_the_question_of_a_subagent_open(seen: Seen) -> None:
+    both(seen)
+    assert seen(claude_seen.WITHDRAWN, 'busy', ask='own') == ['works own']
+    assert [*seen(), *seen()] == []
+    assert seen('SubagentStop', agent_id='b') == []
+    assert seen('SubagentStop', agent_id='a') == ['works side']
+
+
+def test_a_subagent_that_is_answered_leaves_the_question_of_the_session_open(seen: Seen) -> None:
+    both(seen)
+    assert seen(claude_seen.ANSWERED, ask='side', allowed=True) == []  # on the page: the hub knows
+    assert [*seen.ran(part='a'), *seen('SubagentStop', agent_id='a'), *seen()] == []
+    assert seen(claude_seen.ANSWERED, ask='own', allowed=False) == []
+    assert seen('Stop', 'idle') == ['over']
+
+
+def test_the_turn_of_the_session_ends_and_its_subagent_still_asks(seen: Seen) -> None:
+    both(seen)
+    assert seen('Stop', 'busy', background_tasks=[{'id': 'a'}]) == ['works own']
+    assert [*seen(), *seen()] == []
+
+
+def test_stopped_with_everything_it_had_started(seen: Seen) -> None:
+    both(seen)
+    assert seen(listed='idle') == []
+    assert seen() == ['stopped own side']
+
+
+def test_two_of_the_same_question_stay_open_when_one_of_them_ran(seen: Seen) -> None:
+    seen('UserPromptSubmit')
+    assert [*seen.asks('one'), *seen.asks('two')] == []
+    assert seen.ran() == []  # which one?
+    assert seen(claude_seen.ANSWERED, ask='one', allowed=True) == []
+    assert seen.ran() == []  # that was the one that was allowed on the page
+    assert seen.ran() == ['works two']
+
+
+def test_the_list_runs_behind(seen: Seen, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(claude_seen, 'STEADY', 60.0)
+    seen('UserPromptSubmit')
+    seen.asks('q')
+    assert [*seen(listed='waiting'), *seen(listed='busy'), *seen(), *seen(listed='idle'), *seen()] == []
+
+
+def test_what_was_written_or_run_is_not_kept_a_second_time(seen: Seen) -> None:
+    seen('PostToolUse', tool_name='Bash', tool_input={'command': 'a secret'}, tool_response='a secret')
+    assert 'secret' not in seen.file.read_text()
 
 
 class Window(Lingers):
@@ -327,20 +542,7 @@ class Window(Lingers):
 
     def read(self, line: str) -> Heard:
         here = {'stopped': False, 'spoken to': True}.get(line.strip())
-        return (
-            Heard(at_work=here, settled=0 if here else time.time())
-            if here is not None
-            else super().read(line)
-        )
-
-
-def test_somebody_who_answers_at_once_is_not_missed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(claude_seen, 'status', lambda _: 'waiting')
-    turn = claude_seen.Turn()
-    turn.event({'hook_event_name': 'PermissionRequest'})
-    assert turn.look() == []
-    monkeypatch.setattr(claude_seen, 'status', lambda _: 'busy')
-    assert json.loads(turn.look()[0])['at_work']
+        return Heard(at_work=here, settled=[] if here else ['q']) if here is not None else super().read(line)
 
 
 def test_the_runner_passes_it_on(tmp_path: Path) -> None:
@@ -356,7 +558,7 @@ def test_the_runner_passes_it_on(tmp_path: Path) -> None:
     try:
         until(lambda: told and told[-1].get('state') == 'turn')  # the stopped turn does not count any more
         assert [one['state'] for one in told] == ['working', 'waiting', 'working', 'turn']
-        assert 0 <= told[1]['settled'] < 60
+        assert told[1]['settled'] == ['q']
         assert 'settled' not in told[2]  # words are no answer to what it asks
     finally:
         running.stop()

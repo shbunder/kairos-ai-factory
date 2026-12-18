@@ -773,21 +773,23 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
     store.tell(one['project'] or '', 'asks')
 
 
-def _forget_permissions(store: Store, one: Row, why: str, before: float | None = None) -> None:
-    """Whoever asked is no longer there to hear the answer, or does not need it. `before`: only what was asked
-    until then."""
-    store.run(
-        'UPDATE asks SET answer = ?, answered = ?'
-        " WHERE session = ? AND kind = 'permission' AND answered IS NULL AND at <= ?",
-        why, now(), one['id'], now() if before is None else before,
-    )  # fmt: skip
+def _forget_permissions(store: Store, one: Row, why: str, only: list[str] | None = None) -> None:
+    """Whoever asked is no longer there to hear the answer, or does not need it. `only`: these questions, and
+    no other that stands open."""
+    for ask in store.all(
+        "SELECT id FROM asks WHERE session = ? AND kind = 'permission' AND answered IS NULL", one['id']
+    ):
+        if only is None or ask['id'] in only:
+            store.set('asks', {'id': ask['id']}, answer=why, answered=now())
     store.tell(one['project'] or '', 'asks')
 
 
 def _asks_permission(store: Store, id: str) -> str:
     """The question it cannot go on without. As long as one is open, it waits."""
     ask = store.one(
-        "SELECT question FROM asks WHERE session = ? AND kind = 'permission' AND answered IS NULL", id
+        "SELECT question FROM asks WHERE session = ? AND kind = 'permission' AND answered IS NULL"
+        ' ORDER BY at',
+        id,
     )
     return ask['question'] if ask else ''
 
@@ -844,8 +846,8 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             state = 'working' if closing else state
         elif state == 'idle':
             state, waiting = _after_turn(store, one, news.get('given') or [])
-        if 'settled' in news and one['state'] not in OVER:
-            _forget_permissions(store, one, asks.ELSEWHERE, now() - float(news['settled']))
+        if news.get('settled') and one['state'] not in OVER:
+            _forget_permissions(store, one, asks.ELSEWHERE, news['settled'])
             one['state'] = state  # also when it was held: it is at work already, place or not
         state, waiting = _may_go_on(store, one, state, waiting)
         if state and state not in OVER and one['state'] not in OVER:  # late news wakes nobody

@@ -47,7 +47,7 @@ class Heard:
     away: bool | None = None  # its work goes on, or may go on, outside this machine; None: nothing new
     doubt: str = ''  # with `away`: why that cannot be known now, and what the owner can do
     at_work: bool | None = None  # somebody spoke to it, or answered or stopped it, where the app shows it
-    settled: float = 0  # with `at_work`: what it asked before this moment needs no answer any more
+    settled: list[str] = field(default_factory=list)  # with `at_work`: the questions it needs no answer to
     ended: bool = False  # it was asked to stop, and it did
 
 

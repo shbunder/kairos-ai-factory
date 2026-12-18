@@ -18,9 +18,13 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from origin import git, origin
+
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}  # as Claude Code lists them
 ASKS = 'input needed', 'permission prompt'  # its own words for what it waits for
 TRIES = (0, 2, 10)  # seconds before each try
+GONE = 'ended', ''
+SURE = 3  # looks: with two questions the list says in between that it works
 
 
 def means(told: dict[str, Any]) -> tuple[str, str]:
@@ -34,25 +38,20 @@ def means(told: dict[str, Any]) -> tuple[str, str]:
 
 
 def listed(session: str) -> tuple[str, str] | None:
-    """How Claude Code lists it now; None when it cannot be told."""
+    """How Claude Code lists it now: `GONE` when it is not there, None when it cannot be told."""
     claude = shutil.which('claude') or os.environ.get('CLAUDE_CODE_EXECPATH') or 'claude'
     try:
         done = subprocess.run([claude, 'agents', '--json'], capture_output=True, text=True, timeout=10)
-        one = next(one for one in json.loads(done.stdout) if one.get('sessionId') == session)
+        one = next((one for one in json.loads(done.stdout) if one.get('sessionId') == session), None)
+        if one is None:
+            return GONE
         return STATES[one['status']], str(one.get('waitingFor') or '')
-    except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError):
         return None
 
 
-def git(folder: str, *words: str) -> str:
-    try:
-        done = subprocess.run(['git', '-C', folder, *words], capture_output=True, text=True, timeout=3)
-        return done.stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ''
-
-
-def send(one: dict[str, Any]) -> None:
+def send(one: dict[str, Any]) -> bool:
+    """False when the factory does not want to hear of this session, or of this state: a newer one came."""
     address, key = (os.environ.get(f'CLAUDE_PLUGIN_OPTION_{name}', '') for name in ('ADDRESS', 'KEY'))
     headers = {'Authorization': f'Bearer {key}', 'User-Agent': 'kairos-state'}
     headers['Content-Type'] = 'application/json'
@@ -61,32 +60,37 @@ def send(one: dict[str, Any]) -> None:
     for pause in TRIES:
         time.sleep(pause)
         try:
-            with urllib.request.urlopen(ask, timeout=5):  # noqa: S310
-                return
+            with urllib.request.urlopen(ask, timeout=5) as answer:  # noqa: S310
+                return bool(json.load(answer).get('ok'))
         except urllib.error.HTTPError as no:
             if no.code < 500:
-                return  # such as a factory from before it knew this
-        except OSError:
+                return False  # such as a factory from before it knew this
+        except (OSError, ValueError):
             continue
+    return True
 
 
 def follow(one: dict[str, Any]) -> None:
     """Tells this event, and then how it goes on for as long as a question is open."""
     folder = one['folder']
-    one['repo'] = git(folder, 'remote', 'get-url', 'origin')
+    one['repo'] = origin(folder)
     one['branch'] = git(folder, 'branch', '--show-current')
-    send(one)
-    began = time.monotonic()
-    while one['state'] != 'ended':
+    wanted = send(one)
+    began, calm, known = time.monotonic(), 0, False
+    looks = SURE if one['state'] == 'waiting' else 1
+    while wanted and one['state'] != 'ended' and calm < looks:
         time.sleep(1 if time.monotonic() - began < 60 else 3)
         at, now = time.time(), listed(one['id'])
-        if now is None:
-            return
+        if now is None or (now == GONE and not known):
+            return  # not every session is in that list
+        known, calm = True, calm + 1
+        if now[0] == 'waiting':
+            looks, calm = SURE, 0
+        if now == GONE and calm < looks:
+            continue
         if 'waiting' in (now[0], one['state']) and now[0] != one['state']:
             one |= {'state': now[0], 'waiting': now[1], 'at': at}
-            send(one)
-        if now[0] != 'waiting':
-            return
+            wanted = send(one)
 
 
 def main() -> None:
