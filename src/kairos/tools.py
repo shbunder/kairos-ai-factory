@@ -411,7 +411,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=look)
     def project_screens(project: str = '') -> Row:
-        """The screens this project brought, and the kinds there are."""
+        """The screens of this project, and the kinds there are. Every project has the screen `links`."""
         return {'screens': screens.every(store, who(), here(project)), 'kinds': screens.KINDS}
 
     @mcp.tool(annotations=change)
@@ -424,13 +424,15 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         project: str = '',
     ) -> str:
         """Adds or changes a screen of the project: scores, table, gallery, markdown or page (its own HTML, in
-        a sealed frame). `settings.about` is one line under the title. See `project_screens` for the kinds."""
+        a sealed frame). `settings.about` is one line under the title. See `project_screens` for the kinds.
+        Not for a list of links: every project has the screen `links` for those."""
         screens.save(store, who(), here(project), id, title, kind, content, settings)
         return f'The screen {title} is there.'
 
     @mcp.tool(annotations=change)
     def post_to_screen(screen: str, data: dict[str, Any], id: str = '', project: str = '') -> str:
-        """Adds one entry to a scores, table or gallery screen. The same id again replaces it."""
+        """Adds one entry to a scores, table, gallery or links screen. The same id again replaces it. A
+        page kept elsewhere, such as a Claude artifact, goes on the screen `links`: title, link, text."""
         return screens.put_entry(store, who(), here(project), screen, data, id)
 
     return mcp

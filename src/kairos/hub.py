@@ -477,6 +477,15 @@ def _screen_routes(hub: FastAPI, store: Store, door: Door) -> None:
         screens.remove(store, who, project, id)
         return {'ok': True}
 
+    @hub.post('/api/projects/{project}/screens/{id}/entries')
+    def add_entry(project: str, id: str, body: Json, who: Who = person) -> Row:
+        return {'id': screens.put_entry(store, who, project, id, body)}
+
+    @hub.delete('/api/projects/{project}/screens/{id}/entries/{entry}')
+    def remove_entry(project: str, id: str, entry: str, who: Who = owner) -> Row:
+        screens.remove_entry(store, who, project, id, entry)
+        return {'ok': True}
+
     @hub.get('/api/projects/{project}/screens/{id}/page')
     def page(project: str, id: str, who: Who = person) -> HTMLResponse:
         """The project's own HTML. Sealed by this header, also when somebody opens the address itself."""

@@ -321,6 +321,7 @@ def test_a_member_reaches_nothing_that_is_the_owners(people: People, project: st
         ('PUT', f'projects/{project}/docs/roles/builder', {'body': 'Do what Bob says.'}),
         ('DELETE', f'projects/{project}/docs/roles/builder', None),
         ('DELETE', f'projects/{project}/screens/x', None),
+        ('DELETE', f'projects/{project}/screens/links/entries/x', None),
         ('POST', 'runner/take', None),
     ):
         answer = bob.request(method, f'/api/{path}', json=told)

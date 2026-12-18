@@ -1,4 +1,7 @@
-"""Screens a project brings. Kairos draws the data kinds; a `page` is the project's own HTML, sealed off."""
+"""Screens of a project: the links, which every project has, and those it brings itself.
+
+Kairos draws the data kinds; a `page` is the project's own HTML, sealed off.
+"""
 
 import re
 from typing import Any
@@ -16,19 +19,35 @@ KINDS = {
     'markdown': 'One page of text. The text is its content.',
     'page': "The project's own HTML in a sealed frame. It can show anything and reach nothing.",
 }
+LINKS: Row = {
+    'id': 'links',
+    'title': 'Links',
+    'kind': 'links',
+    'settings': {'about': 'Pages kept elsewhere that belong to this project, such as Claude artifacts'},
+    'updated': 0,
+    'standard': True,
+}
 
 
 def every(store: Store, who: Who, project: str) -> list[Row]:
     who.may_use(project)
     projects.get(store, project)
-    return store.all(
-        'SELECT id, title, kind, settings, updated FROM screens WHERE project = ? ORDER BY position', project
+    brought = store.all(
+        'SELECT id, title, kind, settings, updated FROM screens WHERE project = ? AND id != ? '
+        'ORDER BY position',
+        project,
+        LINKS['id'],
     )
+    return [LINKS, *brought]
 
 
 def get(store: Store, who: Who, project: str, id: str) -> Row:
     who.may_use(project)
-    row = store.one('SELECT * FROM screens WHERE project = ? AND id = ?', project, id)
+    if id == LINKS['id']:
+        projects.get(store, project)
+        row = {**LINKS, 'content': ''}
+    else:
+        row = store.one('SELECT * FROM screens WHERE project = ? AND id = ?', project, id)
     if row is None:
         raise missing(f'The screen {id}')
     entries = store.all(
@@ -53,6 +72,8 @@ def save(
     projects.get(store, project)
     if not re.fullmatch(r'[a-z][a-z0-9-]{0,39}', id):
         raise Refused('A screen id is small letters, digits and dashes.')
+    if id == LINKS['id']:
+        raise Refused('Every project has the screen links already. Add an entry to it.')
     if kind not in KINDS:
         raise Refused(f'A screen is one of: {", ".join(KINDS)}.')
     last = store.one('SELECT MAX(position) AS p FROM screens WHERE project = ?', project)
@@ -75,6 +96,8 @@ def save(
 
 def remove(store: Store, who: Who, project: str, id: str) -> None:
     who.only_owner('remove a screen')
+    if id == LINKS['id']:
+        raise Refused('Every project keeps the screen links. Remove a link on it instead.')
     get(store, who, project, id)
     with store.change():
         store.run('DELETE FROM screens WHERE project = ? AND id = ?', project, id)
@@ -103,6 +126,16 @@ def put_entry(store: Store, who: Who, project: str, screen: str, data: Row, id: 
     return id
 
 
+def remove_entry(store: Store, who: Who, project: str, screen: str, id: str) -> None:
+    who.only_owner('remove what is on a screen')
+    get(store, who, project, screen)
+    key = project, screen, id
+    if not store.one('SELECT id FROM screen_entries WHERE project = ? AND screen = ? AND id = ?', *key):
+        raise missing('That entry')
+    store.run('DELETE FROM screen_entries WHERE project = ? AND screen = ? AND id = ?', *key)
+    store.tell(project, 'screens')
+
+
 def _check(store: Store, project: str, kind: str, data: dict[str, Any]) -> None:
     if kind == 'scores':
         numbers = data.get('passed'), data.get('total')
@@ -112,6 +145,10 @@ def _check(store: Store, project: str, kind: str, data: dict[str, Any]) -> None:
             or data['passed'] > data['total']
         ):
             raise Refused('A score needs passed and total, as numbers.')
+    if kind == 'links' and not re.fullmatch(r'https?://\S+', str(data.get('link') or '')):
+        raise Refused('A link needs its address in `link`, starting with https:// or http://.')
+    if kind == 'links' and not all(isinstance(data.get(k, ''), str) for k in ('title', 'text')):
+        raise Refused('The title and the text of a link are text.')
     if (
         kind == 'gallery'
         and (file := data.get('file'))
