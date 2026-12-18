@@ -94,6 +94,22 @@ def test_a_ticket_taken_before_the_first_report_is_freed_at_the_end(store: Store
     assert tickets.get(store, project, 'T-1')['session'] is None
 
 
+def test_a_session_opened_elsewhere_counts_where_its_ticket_is(store: Store, project: str) -> None:
+    projects.create(store, OWNER, 'other', 'Other', repo='https://github.com/someone/other')
+    tickets.add(store, OWNER, 'other', 'Something', key='O-1')
+    seen = {**BOX, 'sessions': [{'id': 'by-hand', 'state': 'working', 'repo': 'github.com/someone/thing'}]}
+    floor.report(store, 'box', seen)
+    assert floor.session(store, 'by-hand')['project'] == project
+    with pytest.raises(Refused, match='another project'):
+        tickets.claim(store, Who('agent', 'a', 'other'), 'other', 'O-1', 'by-hand')
+    tickets.claim(store, Who('agent', 'a'), 'other', 'O-1', 'by-hand')
+    floor.report(store, 'box', seen)
+    assert floor.session(store, 'by-hand')['project'] == 'other'
+    tickets.move(store, OWNER, 'other', 'O-1', 'done')
+    floor.report(store, 'box', seen)
+    assert floor.session(store, 'by-hand')['project'] == project
+
+
 def test_one_odd_project_does_not_stop_the_others(store: Store, project: str) -> None:
     floor.hello(store, 'box', BOX)
     projects.create(store, OWNER, 'able', 'Able', settings={'auto': True, 'prefix': 'A'})

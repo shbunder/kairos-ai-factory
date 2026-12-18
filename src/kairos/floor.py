@@ -112,7 +112,9 @@ def _see_sessions(store: Store, name: str, seen: list[Row]) -> None:
         old = known.get(one['id']) or store.one('SELECT * FROM sessions WHERE id = ?', one['id'])
         if old and (old['ours'] or old['machine'] != name):
             continue  # it tells its own news, or it is somebody else's
-        project = projects.by_repo(store, one.get('repo') or '')
+        # It belongs where its ticket is; without one, where its folder is.
+        has = store.one('SELECT key, project FROM tickets WHERE session = ?', one['id'])
+        project = {'id': has['project']} if has else projects.by_repo(store, one.get('repo') or '')
         new = {
             'name': one.get('name') or '', 'state': one['state'], 'waiting': one.get('waiting') or '',
             'folder': one.get('folder') or '', 'branch': one.get('branch') or '',
@@ -121,8 +123,7 @@ def _see_sessions(store: Store, name: str, seen: list[Row]) -> None:
         if old is None or any(old[k] != v for k, v in new.items()):
             started = one.get('started') or now()
             if old is None:  # it may have taken a ticket before this machine told about it
-                has = store.one('SELECT key, project FROM tickets WHERE session = ?', one['id'])
-                new |= {'ticket': has['key'], 'project': has['project']} if has else {}
+                new |= {'ticket': has['key']} if has else {}
             store.put('sessions', ('id',), id=one['id'], machine=name, started=started, updated=now(), **new)
             touched.add(new['project'] or '')
     here = {one['id'] for one in seen}

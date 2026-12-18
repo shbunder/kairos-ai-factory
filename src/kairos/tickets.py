@@ -247,8 +247,10 @@ def claim(store: Store, who: Who, project: str, key: str, session: str) -> Row:
         if ticket['session'] not in (None, session):
             raise Refused(f'{key} is taken by the session {ticket["session"][:8]}.', 409)
         settings = projects.get(store, project)['settings']
-        theirs = store.one('SELECT project FROM sessions WHERE id = ?', session)
-        if theirs and theirs['project'] not in (None, project):
+        theirs = store.one('SELECT project, ours FROM sessions WHERE id = ?', session)
+        # One opened by hand may work on another project than its folder's, with a key that reaches both.
+        fixed = theirs and (theirs['ours'] or who.project is not None)
+        if fixed and theirs['project'] not in (None, project):
             raise Refused('That session works on another project.', 403)
         column = {s['id']: s['column'] for s in settings['states']}
         if column[ticket['state']] == 'closed':
