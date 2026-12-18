@@ -359,6 +359,17 @@ def test_a_job_offered_twice_is_the_same_job(store: Store, project: str) -> None
     assert case.told(case.takes(), fresh) == 'new'
 
 
+def test_what_a_session_elsewhere_was_given_is_not_in_doubt_after_a_restart(
+    store: Store, project: str
+) -> None:
+    """What follows it there goes on, so it is not told again."""
+    case = Case(store, 'ticket', 'say')
+    case.does()
+    store.run('UPDATE sessions SET away = 1')
+    restart(case)
+    assert case.job['state'] == hearing.GIVEN and [job['kind'] for job in case.takes()] == ['look']
+
+
 def test_late_news_of_a_job_does_not_take_it_from_the_new_runner(store: Store, project: str) -> None:
     case = Case(store, 'ticket', 'say')
     (job,) = case.takes()
@@ -637,6 +648,8 @@ def test_stop_while_its_program_is_being_opened(
         return open_(self, job, first)
 
     def slow_post(self: Runner, path: str, told: Row) -> object:
+        if path.startswith('jobs/') and told['error']:
+            time.sleep(0.5)  # the stop that comes after it waits for this
         answer = post(self, path, told)
         if path.endswith('/key') and moment == 'with its key':
             slow()
@@ -734,6 +747,23 @@ def test_a_program_that_a_killed_runner_left_is_gone_before_the_next_one_begins(
             if one.poll() is None:
                 os.killpg(one.pid, signal.SIGKILL)
             one.wait()
+
+
+@pytest.mark.parametrize('when', ['before', 'after'])
+def test_a_program_that_removes_its_own_note_just_now_is_no_trouble(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """Before the runner that begins anew read the note, or after."""
+    note = tmp_path / 'program'
+    if when == 'after':
+        note.write_text('123456')
+
+    def gone(*_: str) -> str:
+        note.unlink(missing_ok=True)
+        return ''
+
+    monkeypatch.setattr(session_module, 'ask', gone)
+    assert session_module.end_left_behind(tmp_path) == (when == 'after') and not note.exists()
 
 
 class Says:
@@ -871,3 +901,13 @@ def test_in_a_window_the_conversation_file_shows_what_was_read() -> None:
         '3',
     ]
     assert asked.waits == [] and asked.read('no line of it') == []
+
+
+def test_a_turn_of_its_own_in_a_window_is_not_that_of_a_message_it_did_not_read(tmp_path: Path) -> None:
+    window = claude_seen.Window('none', tmp_path)
+    for waits, own in (([('words', '1')], True), ([], False)):
+        window.asked.shows, window.asked.waits = True, waits
+        with (tmp_path / 'events.jsonl').open('a') as file:
+            file.write('{"hook_event_name": "Stop"}\n')
+        (line,) = window.heard()
+        assert (ClaudeCode().read(line).turn_over, ClaudeCode().read(line).own) == (True, own)
