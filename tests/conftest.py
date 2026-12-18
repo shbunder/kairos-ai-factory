@@ -132,18 +132,17 @@ def people(store: Store, access: tuple[TestClient, Sign, list[int]]) -> People:
 @contextmanager
 def listening(app: Any) -> Generator[str]:
     """The hub on a real port."""
-    with socket.socket() as free:
-        free.bind(('127.0.0.1', 0))
-        port = free.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level='warning', timeout_graceful_shutdown=1))
-    thread = threading.Thread(target=server.run)
-    thread.start()
-    until(lambda: server.started)
-    try:
-        yield f'http://127.0.0.1:{port}'
-    finally:
-        server.should_exit = True
-        thread.join()
+    server = uvicorn.Server(uvicorn.Config(app, log_level='warning', timeout_graceful_shutdown=1))
+    with socket.socket() as ours:  # stays open, so that no other program gets the port before the hub does
+        ours.bind(('127.0.0.1', 0))
+        thread = threading.Thread(target=server.run, args=([ours],))
+        thread.start()
+        try:
+            until(lambda: server.started)
+            yield f'http://127.0.0.1:{ours.getsockname()[1]}'
+        finally:
+            server.should_exit = True
+            thread.join()
 
 
 @pytest.fixture

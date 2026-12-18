@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import until
+from conftest import listening
 from fastapi.testclient import TestClient
 
 from kairos.errors import Refused
@@ -80,28 +80,14 @@ def test_a_program_that_is_down_is_said_to_be_down(store: Store, tmp_path: Path)
 
 
 def test_a_stream_arrives_while_it_is_made(store: Store, tmp_path: Path, behind: int) -> None:
-    import socket
-
-    import uvicorn
-
-    with socket.socket() as free:
-        free.bind(('127.0.0.1', 0))
-        port = free.getsockname()[1]
     told = Settings(data=tmp_path / 'data', front=f'orbit-test.example.com=http://127.0.0.1:{behind}')
-    server = uvicorn.Server(uvicorn.Config(make_hub(told, store), port=port, log_level='warning'))
-    thread = threading.Thread(target=server.run)
-    thread.start()
-    until(lambda: server.started)
-    begun = time.monotonic()
-    with httpx.stream(
-        'GET', f'http://127.0.0.1:{port}/', headers={'host': 'orbit-test.example.com'}
-    ) as answer:
-        parts = answer.iter_raw()
-        assert next(parts) == b'first'
-        assert time.monotonic() - begun < 1.2
-        assert next(parts) == b'last'
-    server.should_exit = True
-    thread.join()
+    with listening(make_hub(told, store)) as address:
+        begun = time.monotonic()
+        with httpx.stream('GET', address, headers={'host': 'orbit-test.example.com'}) as answer:
+            parts = answer.iter_raw()
+            assert next(parts) == b'first'
+            assert time.monotonic() - begun < 1.2
+            assert next(parts) == b'last'
 
 
 @pytest.mark.parametrize(

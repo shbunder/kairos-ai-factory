@@ -6,7 +6,7 @@ the same turn).
 
 It also stands in for Claude's cloud: `--cloud` starts a session there, which commits and pushes to the
 branch it finds; `-p --cloud <id>` sends it words; `--teleport` shows a copy and saves it when left.
-Files beside the log change how it behaves while they are there: `slow` (a start takes two seconds),
+Files beside the log change how it behaves while they are there: `held` (a start does not go on),
 `refuses` (no start), `deaf` (no words arrive), `blind` (no copy is made), `busy` (no turn is over yet).
 """
 
@@ -80,8 +80,8 @@ def cloud_turn(text: str) -> None:
 
 
 def cloud_start(text: str) -> None:
-    if cloud_is('slow'):
-        time.sleep(2)
+    while cloud_is('held'):
+        time.sleep(0.05)
     if cloud_is('refuses'):
         sys.exit('Error: the cloud has no access to this repository')
 
