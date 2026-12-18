@@ -11,7 +11,7 @@ from kairos import asks, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.runner import config
 from kairos.runner.workspace import Workspaces
-from kairos.store import Store
+from kairos.store import Row, Store
 from kairos.who import OWNER, make_key, who_has
 
 
@@ -286,6 +286,24 @@ def test_a_machine_reaches_a_repository_its_own_way(repo: Path, tmp_path: Path) 
     git(folder, 'commit', '-q', '-m', 'Work', '--allow-empty')
     git(folder, 'push', '-q', 'origin', 'story/T-1')  # as a session does, with plain git
     assert 'story/T-1' in git(repo, 'branch', '--list', 'story/T-1')
+
+
+def test_a_machine_that_can_read_but_not_push_says_so(go: Callable[..., Floor], repo: Path) -> None:
+    it = go()
+    it.runner._fetched.clear()
+    it.runner.report()
+    it.runner.report()
+    assert _setup(it)['thing'] == {'fetch': '', 'push': ''}
+    git(it.root / 'thing' / 'main', 'remote', 'set-url', '--push', 'origin', str(repo.parent / 'nowhere.git'))
+    it.runner._fetched.clear()
+    it.runner.report()
+    it.runner.report()
+    assert 'nowhere.git' in _setup(it)['thing']['push'] and not _setup(it)['thing']['fetch']
+    assert not git(repo, 'branch', '--list', 'kairos/try')  # trying sends nothing
+
+
+def _setup(it: Floor) -> Row:
+    return next(m['report']['setup'] for m in floor.machines(it.store) if m['report'].get('setup'))
 
 
 def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floor]) -> None:

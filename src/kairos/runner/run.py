@@ -44,6 +44,7 @@ class Runner:
         self._state: Row = {}
         self._state_at = 0.0
         self._fetched: dict[str, float] = {}
+        self._setup: dict[str, Row] = {}  # per repository: can this machine fetch it, and push to it
         self._projects: list[Row] = []
         self._jobs: dict[str, str | None] = {}  # what came of each; None while it is being done
         self.hub = httpx.Client(
@@ -185,6 +186,7 @@ class Runner:
             'runner': __version__,
             'room': self.config.room,
             'agents': sorted(self.agents),
+            'setup': self._setup,
             **self._state,
         }
 
@@ -223,12 +225,19 @@ class Runner:
             try:
                 if time.monotonic() - self._fetched.get(project['id'], -FETCH) >= FETCH:
                     self._fetched[project['id']] = time.monotonic()
+                    self._setup[project['id']] = {'fetch': 'not tried yet', 'push': ''}
                     self.spaces.refresh(project['id'], project['repo'])
+                    self._setup[project['id']] = {'fetch': '', 'push': self.spaces.cannot_push(project['id'])}
                     for gone in self.spaces.tidy(project['id'], project['branch'], project['closed']):
                         say(f'{project["id"]}: removed the folder of the finished branch {gone}')
                 out[project['id']] = self.spaces.branches(project['id'], project['branch'])
             except Refused as no:
                 say(f'{project["id"]}: {no.said}')
+                if self._setup.get(project['id'], {}).get('fetch'):
+                    self._setup[project['id']] = {'fetch': no.said, 'push': ''}
+        self._setup = {
+            id: found for id, found in self._setup.items() if id in {p['id'] for p in self._projects}
+        }
         return out
 
     def _let_sleep(self) -> None:

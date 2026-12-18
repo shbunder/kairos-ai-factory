@@ -34,6 +34,23 @@ function NewKey({ kind, close }) {
       <div class="row"><span class="grow"></span><button type="button" class="btn main-act" onClick=${close}>Done</button></div>`}<//>`;
 }
 
+// What is set up for this project on each machine, and what is missing, with what to do about it.
+function Setup({ project, machines }) {
+  const places = [{ id: project.id, name: project.repos.length ? 'The first repository' : 'The repository', address: project.repo }, ...project.repos.map((r) => ({ id: `${project.id}.${r.name}`, name: r.name, address: r.address }))].filter((p) => p.address);
+  const line = (m, p) => {
+    const found = (m.report.setup || {})[p.id];
+    if (!m.on) return ['off', 'This machine is off.'];
+    if (!m.report.setup) return ['warn', html`This machine runs an older Kairos, which does not say. On it, run: <span class="mono">uv tool upgrade kairos</span> and start the runner again.`];
+    if (!found) return ['off', html`Not worked on here. To allow it, add <span class="mono">${p.address}</span> to <span class="mono">repos</span> in <span class="mono">~/.config/kairos/runner.toml</span> on this machine and start the runner again.`];
+    if (found.fetch) return ['bad', html`Cannot get the repository: <span class="mono">${found.fetch}</span>`];
+    if (found.push) return ['bad', html`Can read but not push, so work done here would stay here. Give this machine a key for the repository's server, or a <span class="mono">[rewrite]</span> in its runner.toml. Git said: <span class="mono">${found.push}</span>`];
+    return ['good', 'Ready: fetched, and it can push.'];
+  };
+  if (!places.length) return html`<p class="faint">Give the address of the repository; then this page shows which machines can work on it.</p>`;
+  return html`<section><h2 style="font-size:13px;margin-bottom:6px">On each machine</h2>${machines.length ? machines.map((m) => html`<div key=${m.id} style="padding:6px 0"><div class="row"><${Icon} name=${MACHINE[m.kind] || 'server'} size=${14} /><b>${m.name}</b><span class="faint">${m.report.runner ? `Kairos ${m.report.runner}` : ''}${m.on && m.report.shows !== undefined ? (m.report.shows ? ', sessions show in the Claude app' : ', sessions do not show in the Claude app (no tmux)') : ''}</span></div>
+    ${places.map((p) => { const [how, text] = line(m, p); return html`<div key=${p.id} class="row" style="align-items:flex-start;padding:3px 0 3px 22px;font-size:12.5px"><${Icon} name=${{ good: 'check', bad: 'triangle-alert', warn: 'triangle-alert', off: 'x' }[how]} size=${14} cls=${{ good: 'c-alive', bad: 'c-trouble', warn: 'c-bronze', off: 'faint' }[how]} /><span style="min-width:0;overflow-wrap:anywhere">${places.length > 1 ? html`<b>${p.name}: </b>` : ''}${text}</span></div>`; })}</div>`) : html`<p class="faint">No machine has joined yet.</p>`}</section>`;
+}
+
 export function ProjectSettings({ project, overview, refresh }) {
   const [s, set] = useState(project.settings);
   const [about, setAbout] = useState(project.about);
@@ -51,6 +68,7 @@ export function ProjectSettings({ project, overview, refresh }) {
     <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => setAbout(e.target.value)} /></label>
     <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => setRepo(e.target.value)} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
     <label class="lab"><span>More repositories of this project, one on each line: a short name, its address, and its main branch if that differs</span><textarea class="field mono" rows=${Math.max(2, more.split('\n').length)} placeholder="kit https://github.com/me/thing-kit" value=${more} onInput=${(e) => setMore(e.target.value)}></textarea></label>
+    <${Setup} project=${project} machines=${overview.machines} />
     <div class="row" style="padding:10px 0"><span class="grow"><b>Start sessions by itself</b><br /><span class="dim">Kairos gives every ready ticket to the role below, within the limits, as long as the Claude plan has room.</span></span><${Switch} label="Start sessions by itself" on=${s.auto} set=${(auto) => set({ ...s, auto })} /></div>
     <div class="row" style="padding:10px 0"><span class="grow"><b>The orchestrator coordinates</b><br /><span class="dim">Kairos tells the orchestrator what happens on the board. It hands out the work, groups it under gates and starts the tests. Kairos still keeps every limit.</span></span><${Switch} label="The orchestrator coordinates" on=${s.coordinator} set=${(coordinator) => set({ ...s, coordinator })} /></div>
     <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th><th>Who works on a gate</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><input class="field" style="width:130px" aria-label=${`Who works on ${x.title}`} placeholder="Nobody" value=${s.workers[x.id] || ''} onInput=${(e) => worker(x.id, e.target.value.trim())} /></td><td><input class="field" style="width:130px" aria-label=${`Who works on a gate in ${x.title}`} placeholder="Nobody" value=${s.gate_workers[x.id] || ''} onInput=${(e) => { const gate_workers = { ...s.gate_workers }; const role = e.target.value.trim(); if (role) gate_workers[x.id] = role; else delete gate_workers[x.id]; set({ ...s, gate_workers }); }} /></td></tr>`)}</tbody></table></div></section>

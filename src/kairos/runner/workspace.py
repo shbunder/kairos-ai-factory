@@ -61,6 +61,25 @@ class Workspaces:
             self._git(folder, 'fetch', '--quiet', '--prune', 'origin')
         return folder
 
+    def cannot_push(self, project: str) -> str:
+        """Why a session here could not push its work, or nothing. Asks the repository's server and sends
+        nothing."""
+        try:
+            self._git(
+                self.clone(project),
+                'push',
+                '--dry-run',
+                '--quiet',
+                'origin',
+                'HEAD:refs/heads/kairos/try',
+                wait=60,
+            )
+        except Refused as no:
+            return no.said
+        except subprocess.TimeoutExpired:
+            return 'The server of the repository did not answer.'
+        return ''
+
     def for_reading(self, project: str, repo: str, base: str) -> Path:
         """The clone itself, standing on the newest main branch. Nobody builds here."""
         folder = self.refresh(project, repo)

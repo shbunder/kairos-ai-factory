@@ -91,6 +91,7 @@ def _kept(told: Row) -> Row:
         'runner',
         'trouble',
         'shows',
+        'setup',
     )
     return {k: told[k] for k in fields if k in told}
 
