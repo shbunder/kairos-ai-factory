@@ -278,6 +278,16 @@ def test_a_branch_without_shared_history_hides_no_other(repo: Path, tmp_path: Pa
     assert isinstance(spaces.changes('thing', 'main', 'old-start'), str)
 
 
+def test_a_machine_reaches_a_repository_its_own_way(repo: Path, tmp_path: Path) -> None:
+    given = 'https://git.invalid/someone/thing.git'
+    spaces = Workspaces(tmp_path / 'work', {'https://git.invalid/someone/': f'{repo.parent}/'})
+    folder = spaces.for_branch('thing', given.replace('thing.git', repo.name), 'main', 'story/T-1')
+    assert git(folder, 'config', 'remote.origin.url').startswith('https://git.invalid/')
+    git(folder, 'commit', '-q', '-m', 'Work', '--allow-empty')
+    git(folder, 'push', '-q', 'origin', 'story/T-1')  # as a session does, with plain git
+    assert 'story/T-1' in git(repo, 'branch', '--list', 'story/T-1')
+
+
 def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floor]) -> None:
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')

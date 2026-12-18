@@ -21,15 +21,19 @@ _ID = re.compile(r'[a-z][a-z0-9-]*')
 
 
 class Workspaces:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, rewrite: dict[str, str] | None = None) -> None:
         self.root = root
+        self.rewrite = rewrite or {}
         self._lock = threading.Lock()
         self._counts: dict[tuple[str, str], tuple[int, int]] = {}
         self._changed: dict[tuple[str, str], list[str]] = {}
 
     def _git(self, folder: Path, *words: str, wait: float = 300) -> str:
+        own = [
+            part for given, used in self.rewrite.items() for part in ('-c', f'url.{used}.insteadOf={given}')
+        ]
         done = subprocess.run(
-            ['git', '-C', str(folder), *words],
+            ['git', *own, '-C', str(folder), *words],
             capture_output=True,
             text=True,
             timeout=wait,
@@ -52,6 +56,8 @@ class Workspaces:
             if not (folder / '.git').exists():
                 folder.parent.mkdir(parents=True, exist_ok=True)
                 self._git(folder.parent, 'clone', '--quiet', '--', repo, folder.name)
+            for given, used in self.rewrite.items():  # the sessions that work here use git themselves
+                self._git(folder, 'config', f'url.{used}.insteadOf', given)
             self._git(folder, 'fetch', '--quiet', '--prune', 'origin')
         return folder
 

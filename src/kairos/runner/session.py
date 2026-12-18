@@ -27,6 +27,8 @@ class Running:
         self.quiet_since: float | None = None
         self._cost = 0.0
         self._closing = False
+        self._over = False  # the hub has nothing more for it: when the program ends, so does the session
+        self._stopped = False
         self._unanswered = 0  # messages it got and has not finished a turn for
         self._given: list[str] = []
         self._heard = 0
@@ -75,12 +77,12 @@ class Running:
                 self._process.stdin.close()
 
     def closing(self) -> None:
-        """The runner stops: when the program ends now, that is no failure."""
-        self._closing = True
+        """The runner stops: when the program ends now, that is no failure, and the session is not over."""
+        self._closing = self._stopped = True
 
     def stop(self, wait: float = 10) -> None:
         """Ends the agent and every program it started."""
-        self._closing = True
+        self._closing = self._stopped = True
         for how in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(self._process.pid, how)
@@ -99,7 +101,7 @@ class Running:
         with self._count:
             self._unanswered = max(0, self._unanswered - 1)
             if not self._unanswered:
-                return {'state': 'idle', 'given': [*self._given]}
+                return {'state': 'turn', 'given': [*self._given]}
             timer = threading.Timer(NOTHING_FOLLOWS, self._settle, (self._heard, self._unanswered))
         timer.daemon = True
         timer.start()
@@ -111,11 +113,13 @@ class Running:
                 return
             self._unanswered -= unanswered
             over, given = self._unanswered == 0, [*self._given]
-        if (
-            over
-            and self.alive
-            and self.tell(self.id, {'state': 'idle', 'given': given}) in ('ended', 'failed')
-        ):
+        if over and self.alive:
+            self._heed(self.tell(self.id, {'state': 'turn', 'given': given}))
+
+    def _heed(self, state: str) -> None:
+        """What the hub answered. `closing`: nothing more will come, so the program may finish and go."""
+        self._over = self._over or state == 'closing'
+        if state in ('closing', 'ended', 'failed'):
             self.close()
 
     def _listen(self) -> None:
@@ -131,9 +135,11 @@ class Running:
                 self._cost = max(self._cost, heard.cost)
                 self.trouble = heard.trouble
                 self.quiet_since = time.monotonic()
-            if news and self.tell(self.id, news) in ('ended', 'failed'):
-                self.close()
+            if news:
+                self._heed(self.tell(self.id, news))
         code = self._process.wait()
-        if not self._closing:
+        if self._over and not self._stopped:
+            self.tell(self.id, {'state': 'idle', 'given': [*self._given]})
+        elif not self._closing:
             why = self._errors.read_text()[-1500:].strip() or f'The program stopped by itself ({code}).'
             self.tell(self.id, {'state': 'failed', 'waiting': why})

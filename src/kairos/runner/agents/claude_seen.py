@@ -135,7 +135,8 @@ class Window:
                     # What was said before this window opened was told before.
                     self.talk = Tail(Path(event['transcript_path']), from_end=(self.notes / 'told').exists())
                     (self.notes / 'told').touch()
-                over = over or event.get('hook_event_name') == 'Stop'
+                # With something still running in the background, Claude goes on by itself afterwards.
+                over = over or (event.get('hook_event_name') == 'Stop' and not event.get('background_tasks'))
         if over:
             time.sleep(LOOK)  # the last words reach the file a moment after the hook
         if self.talk:

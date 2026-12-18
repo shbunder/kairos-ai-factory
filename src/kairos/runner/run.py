@@ -31,7 +31,7 @@ class Runner:
     def __init__(self, config: Config, known: dict[str, CodingAgent] | None = None) -> None:
         self.config = config
         self.agents = {k: a for k, a in (agents() if known is None else known).items() if a.there()}
-        self.spaces = Workspaces(config.root)
+        self.spaces = Workspaces(config.root, config.rewrite)
         self.running: dict[str, Running] = {}
         self._kinds = {
             'start': self._start,

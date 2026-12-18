@@ -444,6 +444,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
     one = session(store, id)
     if one['machine'] != name:
         raise Refused('That session is on another machine.', 403)
+    closing = False
     with store.change():
         for line in news.get('lines') or []:
             _log(store, id, line['kind'], line['text'])
@@ -455,7 +456,13 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
                     )
                     store.tell(one['project'], 'thread')
         state, waiting = news.get('state', ''), news.get('waiting', '')
-        if state == 'idle':
+        if state == 'turn':
+            # Its turn is over, but its program may still finish something it left running. So the
+            # session is over only when the program is: the runner closes it and says `idle` then.
+            state, waiting = _after_turn(store, one, news.get('given') or [])
+            closing = state == 'ended' and one['state'] not in OVER
+            state = 'working' if closing else state
+        elif state == 'idle':
             state, waiting = _after_turn(store, one, news.get('given') or [])
         if state and state not in OVER and one['state'] not in OVER:  # late news wakes nobody
             store.set('sessions', {'id': id}, state=state, waiting=waiting)
@@ -466,7 +473,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         if state in OVER and one['state'] not in OVER:
             end(store, id, state, waiting)
     store.tell(one['project'] or '', 'sessions')
-    return session(store, id)['state']
+    return 'closing' if closing else session(store, id)['state']
 
 
 def _log(store: Store, id: str, kind: str, text: str) -> None:

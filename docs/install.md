@@ -35,6 +35,13 @@ A session can do on a machine what its user can. If that user also holds things 
 
 On a Mac, run `kairos runner` in a terminal, or from a launch agent.
 
+A machine that reaches GitHub with an SSH key, while the project gives an `https` address, says so in its `runner.toml`:
+
+```toml
+[rewrite]
+"https://github.com/" = "git@github.com:"
+```
+
 With `tmux` on the machine (`sudo apt install tmux`, `brew install tmux`), the sessions started there also show in the Claude app. `tmux attach -t kairos-<first eight characters of the session's id>` opens one in a terminal.
 
 ## From outside, through Cloudflare

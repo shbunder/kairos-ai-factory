@@ -28,6 +28,9 @@ class Config:
     root: Path = Path('~/kairos')
     room: int = 3
     show: bool = True  # sessions started here are also seen in the coding agent's own app
+    # How this machine reaches a repository, when not by the address the project gives. The start of the
+    # address as given, and what to use for it: "https://github.com/" = "git@github.com:"
+    rewrite: dict[str, str] = field(default_factory=dict)
     headers: dict[str, str] = field(default_factory=dict)
     environment: dict[str, str] = field(default_factory=dict)
 

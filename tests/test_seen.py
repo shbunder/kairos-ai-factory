@@ -91,6 +91,10 @@ def test_a_turn_ends_after_everything_said_in_it_and_old_words_are_not_told_twic
     talk.write_text(json.dumps(line) + '\n' + json.dumps(line)[:20])  # the second is still being written
     assert [json.loads(x)['type'] for x in window.heard()] == ['assistant']
     talk.write_text(json.dumps(line) + '\n' + json.dumps(line) + '\n')
+    waits = {'hook_event_name': 'Stop', 'transcript_path': str(talk), 'background_tasks': [{'id': 'b1'}]}
+    subprocess.run(hook, input=json.dumps(waits), text=True, check=True)
+    assert [json.loads(x)['type'] for x in window.heard()] == ['assistant']  # it goes on by itself
+    talk.write_text(talk.read_text() + json.dumps(line) + '\n')
     subprocess.run(
         hook,
         input=json.dumps({'hook_event_name': 'Stop', 'transcript_path': str(talk)}),

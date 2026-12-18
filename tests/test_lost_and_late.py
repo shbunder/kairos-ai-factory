@@ -2,6 +2,7 @@
 
 import socket
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -14,10 +15,11 @@ from kairos import asks, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.front import Front
 from kairos.runner import session as session_module
+from kairos.runner.agents import Heard, Order
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.settings import Settings
-from kairos.store import Store, now
-from kairos.who import OWNER, Who
+from kairos.store import Row, Store, now
+from kairos.who import OWNER, Who, who_has
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
 
@@ -202,3 +204,53 @@ def test_many_open_streams_do_not_close_the_front(tmp_path: Path) -> None:
 def test_the_service_stops_the_runner_first() -> None:
     unit = Path(__file__).parent.parent / 'deploy/kairos-runner.service'
     assert 'KillMode=mixed' in unit.read_text()
+
+
+def test_a_turn_that_ends_does_not_end_a_session_whose_program_still_runs(store: Store, project: str) -> None:
+    id = work(store)
+    finish_all(store)
+    key = floor.new_key(store, 'box', id)
+    assert floor.heard(store, 'box', id, {'state': 'turn'}) == 'closing'
+    assert floor.session(store, id)['state'] == 'working'
+    assert who_has(store, key) is not None  # what it left running may still move its ticket
+    assert tickets.get(store, 'thing', 'T-1')['session'] == id
+    assert floor.heard(store, 'box', id, {'state': 'idle'}) == 'ended'
+    assert who_has(store, key) is None
+
+
+class Lingers:
+    """A stand-in agent whose turn ends while something of it still runs, as with a test in the background."""
+
+    def command(self, order: object) -> list[str]:
+        program = (
+            'import sys\n'
+            'sys.stdin.readline(); print("turn", flush=True)\n'
+            'sys.stdin.read(); print("late", flush=True)\n'
+        )
+        return [sys.executable, '-c', program]
+
+    def environment(self, order: object) -> dict[str, str]:
+        return {}
+
+    def message(self, text: str) -> str:
+        return text
+
+    def read(self, line: str) -> Heard:
+        if line.strip() == 'turn':
+            return Heard(turn_over=True)
+        return Heard(lines=[{'kind': 'said', 'text': line.strip()}])
+
+
+def test_the_runner_says_a_session_is_over_only_when_its_program_is(tmp_path: Path) -> None:
+    told: list[Row] = []
+
+    def tell(_: str, news: Row) -> str:
+        told.append(news)
+        return 'closing' if news.get('state') == 'turn' else ''
+
+    order = Order('s', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {})
+    running = session_module.Running(Lingers(), order, tell)  # type: ignore[arg-type]
+    running.say('Go')
+    until(lambda: told and told[-1].get('state') == 'idle')
+    states = [news.get('state') or news['lines'][0]['text'] for news in told]
+    assert states == ['working', 'turn', 'late', 'idle']
