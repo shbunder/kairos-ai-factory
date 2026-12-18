@@ -47,6 +47,10 @@ The orchestrator is a Claude Code session like the others, with another role. Th
 4. It answers. Its words come back through the runner to the page.
 5. It stays open for your next message, is put away after half an hour of quiet, and wakes up with its memory when you write again.
 
+What you say goes to the orchestrator that is there now. One that you stopped, or that failed, does not come back: what you write after that, an answer to a question it asked, or a decision you overturn starts a fresh one. The fresh one starts when the program of the other one has ended, so there are never two at work. It does not wait for a machine that is off; what was still open there is stopped when that machine is back. When no machine is on, a message is refused and you see why; an answer and an overturned decision are kept and told as soon as one is on.
+
+Nothing you said counts as told before a session took it. A message that was still on its way when its session ended is told to the next one, as new. That does not start one by itself: it goes along with the next thing the orchestrator is told.
+
 If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages to read, each with who said it.
 
 ## How more sessions are opened
@@ -57,6 +61,8 @@ You press *Start a session* on a ticket, the orchestrator uses its tool `start_s
 2. The runner makes a folder of its own for the ticket's branch (a git worktree) and starts `claude` there with the ticket, the role and a key for this session only.
 3. The session works with the factory's tools: it reads the ticket, asks you a question, moves the ticket on.
 4. When its turn is over and it asked nothing, the session is finished, its key is dead, and the ticket is free for the next role. If it did ask something, it waits; your answer goes to it.
+
+What you say about a ticket reaches the session that has it now. A question a session asks, and its answer, stand on its ticket, also when the session did not name it. When the session that asked was stopped or lost its ticket, the answer goes to the one that has the ticket now, or to the next one on it. A session that is being stopped refuses a message and says why. Messages, answers and the words given at a start that no session took are told to the next session on that ticket.
 
 A session that waits for you, for an answer or a permission, keeps its folder but gives up its place on the machine, so other work goes on. As many may wait this way as the machine has places; what waits beyond that takes a place again. So a machine with room for 3 has at most 3 at work, and starts nothing new when that would leave more than 6 open. When you answer and every place is taken, the hub keeps your answer, and the session goes on as soon as there is a place, before anything new starts on that machine. The same holds for a session that ended and that you wake up.
 

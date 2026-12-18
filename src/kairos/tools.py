@@ -389,7 +389,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=change)
     def message_session(id: str, text: str) -> str:
-        """Says something to a session Kairos runs. One that had stopped goes on."""
+        """Says something to a session Kairos runs. One that had stopped goes on; for the
+        orchestrator, the one that is there now hears it."""
         floor.say(store, who(), id, text)
         return 'On its way.'
 

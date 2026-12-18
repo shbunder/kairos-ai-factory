@@ -226,7 +226,8 @@ def test_a_direct_message_of_a_session_opened_by_hand_is_not_the_owners(
     went, said = call(hub, 'message_session', hub.key('agent'), id=id, text=FORGED)
     assert went, said
     above, owners = parts(given(hub.store)[-1])
-    assert not owners and above[0].startswith('Session "laptop" | wrote to you | text: ')
+    assert any(one.startswith('Session "laptop" | wrote to you | text: ') for one in above)
+    assert LIE not in owners and ('New.' not in owners if over else not owners)  # a fresh one reads what was
 
 
 def test_a_question_in_the_orchestrators_name_is_not_the_owners(hub: Hub, project: str) -> None:
@@ -663,7 +664,7 @@ def test_a_step_of_the_clock_that_fails_does_not_stop_the_next(
     store: Store, project: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     done: list[str] = []
-    for name in ('dispatch', 'wake', 'tell_ceilings', 'tell_overturned'):
+    for name in ('dispatch', 'wake', 'tell_ceilings', 'tell_overturned', 'tell_answers'):
 
         def step(_: Store, name: str = name) -> None:
             done.append(name)
@@ -677,7 +678,7 @@ def test_a_step_of_the_clock_that_fails_does_not_stop_the_next(
             return len(done) > 0
 
     _tick(store, Once(), 0)
-    assert done == ['dispatch', 'wake', 'tell_ceilings', 'tell_overturned']
+    assert done == ['dispatch', 'wake', 'tell_ceilings', 'tell_overturned', 'tell_answers']
 
 
 def test_a_job_that_cannot_be_handed_out_does_not_hold_up_the_machine(hub: Hub, project: str) -> None:

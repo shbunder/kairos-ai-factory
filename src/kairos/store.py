@@ -120,6 +120,14 @@ GROWN = (
     ('asks', 'says', "TEXT NOT NULL DEFAULT 'ask'"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
+    # What somebody said in it, for the session that comes next when none takes this job: entries of
+    # spoken.py for a lead, texts for the others. `passed`: the last job that told it again.
+    ('jobs', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
+    ('jobs', 'passed', "TEXT NOT NULL DEFAULT ''"),
+    # The job that brings it to the orchestrator.
+    ('messages', 'job', "TEXT NOT NULL DEFAULT ''"),
+    # Whether an answer went on its way to a session. What is older than this counts as told.
+    ('asks', 'told', 'INTEGER NOT NULL DEFAULT 1'),
     # Who answered, and who said a line to a session. Empty on what is older than that.
     ('asks', 'answered_by', "TEXT NOT NULL DEFAULT ''"),
     ('session_log', 'by', "TEXT NOT NULL DEFAULT ''"),

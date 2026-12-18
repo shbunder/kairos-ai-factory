@@ -87,7 +87,7 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         if ask['kind'] == 'permission' and text == 'Allow' and 'Allow' not in ask['options']:
             raise Refused('This cannot be allowed: there was too much to show you.', 409)
         if not store.run(
-            'UPDATE asks SET answer = ?, answered = ?, answered_by = ?, invited = ?'
+            'UPDATE asks SET answer = ?, answered = ?, answered_by = ?, invited = ?, told = 0'
             ' WHERE id = ? AND answered IS NULL',
             text, now(), who.name, who.roles.get(ask['project'], ''), id,
         ):  # fmt: skip
