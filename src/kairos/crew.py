@@ -51,6 +51,11 @@ def agent(settings: Row, id: str) -> Row:
     return {'kind': 'agent', 'id': id, **quiet, 'leads': id == LEAD, **listed}
 
 
+def program(settings: Row, id: str) -> str:
+    """The coding agent this agent works with: its own, else the project's."""
+    return agent(settings, id).get('runs') or settings['agent']
+
+
 def agents(settings: Row) -> list[Row]:
     workers = [*settings['workers'].values(), *settings['gate_workers'].values()]
     ids = dict.fromkeys([one['id'] for one in settings['agents']] + [one for one in workers if one])
