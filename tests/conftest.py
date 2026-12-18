@@ -131,9 +131,10 @@ def people(store: Store, access: tuple[TestClient, Sign, list[int]]) -> People:
 
 @contextmanager
 def listening(app: Any) -> Generator[str]:
-    """The hub on a real port."""
+    """The hub, or a stand-in for what is in front of it, on a real port."""
     told = uvicorn.Config(app, log_level='warning', timeout_graceful_shutdown=1)
-    server = Server(told, app.state.store)
+    store = getattr(app.state, 'store', None)
+    server = Server(told, store) if store else uvicorn.Server(told)
     with socket.socket() as ours:  # stays open, so that no other program gets the port before the hub does
         ours.bind(('127.0.0.1', 0))
         thread = threading.Thread(target=server.run, args=([ours],))
