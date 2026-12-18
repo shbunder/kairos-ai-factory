@@ -1,7 +1,7 @@
 // The whole floor: what waits for you, every project, every machine.
 import { Talos } from './talos.js';
 import { Run } from './sessions.js';
-import { html, useState, Icon, MACHINE, act, go, ago, day, Ask, Copy, Dialog } from './lib.js';
+import { html, useState, Icon, MACHINE, act, go, ago, day, Ask, Copy, Dialog, whatShows } from './lib.js';
 
 export function Machine({ m }) {
   const plan = m.report.plan || [];
@@ -11,7 +11,7 @@ export function Machine({ m }) {
     <div class="row" style="gap:12px"><span class="logo"><${Icon} name=${MACHINE[m.kind] || 'server'} size=${22} width=${1.4} /></span><div class="grow"><h3 class="cut">${m.name}</h3><div class="row dim" style="gap:6px;font-size:12px"><span class="dot ${m.on ? 'on' : 'off'}"></span><span class="cut">${m.on ? m.report.system || 'On' : m.seen ? `Off, last seen ${ago(m.seen)}` : 'Never seen'}</span></div></div></div>
     ${plan.map((p) => html`<div class="meter ${p.percent >= 90 ? 'full' : p.percent >= 75 ? 'high' : ''}"><div class="row"><span class="cut grow">${p.title.replace('Current ', '').replace(/^./, (c) => c.toUpperCase())}</span><span>${p.percent}%</span></div><i><b style=${`width:${Math.min(100, p.percent)}%`}></b></i>${p.resets && html`<small>Starts again ${p.resets}</small>`}</div>`)}
     ${m.report.trouble && html`<p class="c-trouble">${m.report.trouble}</p>`}
-    ${m.on && m.report.shows !== undefined && html`<p class="row faint" style="align-items:flex-start;font-size:12px"><${Icon} name="smartphone" size=${14} /><span>${m.report.shows ? 'Sessions started here also show in the Claude app.' : html`Sessions started here do not show in the Claude app. For that, install <span class="mono">tmux</span> on this machine.`}</span></p>`}
+    ${m.on && m.report.shows !== undefined && html`<p class="row faint" style="align-items:flex-start;font-size:12px"><${Icon} name="smartphone" size=${14} /><span>${whatShows(m.report)}</span></p>`}
     ${days < 7 && html`<p class="row ${days < 3 ? 'c-trouble' : 'c-bronze'}" style="align-items:flex-start"><${Icon} name="key-round" size=${14} /><span>The Claude sign-in here ends ${day(ends)}. On this machine, run: <span class="mono">claude auth login</span></span></p>`}
   </article>`;
 }

@@ -97,6 +97,8 @@ GROWN = (
     # Where the agent's own app shows a session, and the name it has there.
     ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
     ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),
+    # Why it does not show there, as it was started: a word of floor.HIDDEN. Empty: it is to show.
+    ('sessions', 'hidden', "TEXT NOT NULL DEFAULT ''"),
     # The tickets a session opened by hand had before, as project/key.
     ('sessions', 'earlier', "TEXT NOT NULL DEFAULT '[]'"),
     ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),

@@ -56,6 +56,10 @@ class CodingAgent(Protocol):
         """The program and its options. It reads messages from its input until that closes."""
         ...
 
+    def shows(self) -> bool:
+        """Can a session here be seen in the agent's own app?"""
+        ...
+
     def environment(self, order: Order) -> dict[str, str]: ...
 
     def message(self, text: str) -> str:
