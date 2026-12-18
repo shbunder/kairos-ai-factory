@@ -424,7 +424,7 @@ def test_only_the_owner_sends_the_work_of_a_project_to_another_program(store: St
     projects.update(store, laptop, project, settings={'workers': {'ready': 'reviewer'}})
 
 
-@pytest.mark.parametrize('more', [{'permission_mode': 'manual'}, {'role': 'orchestrator'}])
+@pytest.mark.parametrize('more', [{'permission_mode': 'manual'}, {'lead': True}])
 def test_what_the_cloud_cannot_do_is_refused_before_it_starts(tmp_path: Path, more: Row) -> None:
     given = {'role': 'builder', **more}
     order = Order('1', 'x', given.pop('role'), 'text', tmp_path, tmp_path, 'http://h', 'k', {}, {}, **given)
