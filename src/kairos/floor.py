@@ -14,7 +14,9 @@ from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, OWNER, Who, make_key, revoke
 
 ON = 60.0  # a machine seen this many seconds ago is on
-BUSY = ('queued', 'starting', 'working', 'waiting')
+# At work, or about to be: it has a place on its machine. One that is `waiting` for a person gave its place
+# up. When it hears from that person it is `held` until there is a place again.
+AT_WORK = ('queued', 'starting', 'working')
 OVER = ('ended', 'failed')
 PLAN_FULL = 90  # percent of the Claude plan; above it nothing starts by itself
 RESTARTED = 'The machine restarted while you worked. See where you were, and go on.'
@@ -56,13 +58,17 @@ def hello(store: Store, name: str, told: Row) -> None:
         store.put('machines', ('id',), id=name, seen=now(), report=_kept(told))
         store.run("UPDATE jobs SET state = 'waiting' WHERE machine = ? AND state = 'taken'", name)
         for cut_off in store.all(
-            "SELECT id, project FROM sessions WHERE machine = ? AND ours = 1 AND (state = 'working' OR id IN"
-            " (SELECT session FROM asks WHERE kind = 'permission' AND answered IS NULL))",
+            "SELECT id, project, state FROM sessions WHERE machine = ? AND ours = 1 AND (state = 'working'"
+            " OR id IN (SELECT session FROM asks WHERE kind = 'permission' AND answered IS NULL)"
+            # It was about to hear that it may, and the program that asked is gone.
+            " OR (state = 'held' AND id NOT IN"
+            " (SELECT session FROM jobs WHERE kind = 'say' AND state = 'waiting')))",
             name,
         ):
             _forget_permissions(store, cut_off, 'The machine restarted')
             _job(store, name, 'say', cut_off['id'], {'text': RESTARTED})
-            store.set('sessions', {'id': cut_off['id']}, state='starting', waiting='', updated=now())
+            state = 'held' if cut_off['state'] in ('waiting', 'held') else 'starting'
+            store.set('sessions', {'id': cut_off['id']}, state=state, waiting='', updated=now())
     store.tell('', 'machines')
 
 
@@ -291,16 +297,51 @@ def _pick_machine(store: Store, settings: Row, area: str, wish: str, role: str) 
     return name
 
 
-def _check_room(store: Store, name: str) -> None:
-    place = one_machine(store, name)
-    room = int(place['report'].get('room') or 3)
-    busy = store.one(
-        "SELECT COUNT(*) AS n FROM sessions WHERE machine = ? AND ours = 1 AND role != 'orchestrator'"
-        " AND state IN ('queued', 'starting', 'working', 'waiting')",
+def _room(store: Store, name: str) -> tuple[int, int, int, int]:
+    """How many places a machine has, and how many sessions are at work there, held, and waiting. The
+    orchestrator needs no place."""
+    rows = store.all(
+        "SELECT state, COUNT(*) AS n FROM sessions WHERE machine = ? AND ours = 1 AND role != 'orchestrator'"
+        ' GROUP BY state',
         name,
     )
-    if (busy or {})['n'] >= room:
-        raise Refused(f'{place["name"]} is full: {room} sessions at once.', 409)
+    count = {row['state']: row['n'] for row in rows}
+    room = int(one_machine(store, name)['report'].get('room') or 3)
+    return room, sum(count.get(s, 0) for s in AT_WORK), count.get('held', 0), count.get('waiting', 0)
+
+
+def _check_room(store: Store, name: str) -> None:
+    """For a new session. One that waits for a person takes no place, but only as many as the machine has
+    places wait for free: so it never has more than twice its number open. One that is held goes first."""
+    room, at_work, held, waiting = _room(store, name)
+    if at_work + held + max(0, waiting - room) >= room:
+        called = one_machine(store, name)['name']
+        raise Refused(
+            f'{called} is full: {room} sessions at once. {at_work} at work, {held} held until there is a'
+            f' place, {waiting} waiting for a person.',
+            409,
+        )
+
+
+def let_on(store: Store, name: str) -> None:
+    """Held sessions go on, the longest held first, as far as there are places. Until then their messages
+    stay here, and a permission they were given is not passed on."""
+    with store.change():
+        held = store.all(
+            "SELECT id, project, role FROM sessions WHERE machine = ? AND state = 'held'"
+            ' ORDER BY updated, rowid',
+            name,
+        )
+        for one in held:
+            room, at_work, _, _ = _room(store, name)
+            if at_work >= room and one['role'] != 'orchestrator':
+                continue
+            hears = store.one(
+                "SELECT 1 FROM jobs WHERE session = ? AND kind = 'say' AND state = 'waiting'", one['id']
+            )
+            # Without a message it is in the middle of its turn, and hears that it may go on.
+            store.set('sessions', {'id': one['id']}, state='starting' if hears else 'working', updated=now())
+            store.tell(one['project'], 'sessions')
 
 
 def _check_agent(store: Store, project: str, role: str) -> None:
@@ -308,7 +349,7 @@ def _check_agent(store: Store, project: str, role: str) -> None:
     one = crew.agent(projects.get(store, project)['settings'], role)
     row = store.one(
         'SELECT COUNT(*) AS n FROM sessions WHERE project = ? AND role = ? AND ours = 1'
-        " AND state IN ('queued', 'starting', 'working', 'waiting')",
+        " AND state IN ('queued', 'starting', 'working', 'waiting', 'held')",
         project,
         role,
     )
@@ -483,13 +524,17 @@ def say(store: Store, who: Who, id: str, text: str) -> None:
 def _say(store: Store, who: Who, one: Row, text: str, by: str) -> None:
     id = one['id']
     with store.change():
+        one = session(store, id)  # its turn may have ended just now
         if one['state'] in OVER:
             _check_ceilings(store, one['project'], one['ticket'])
             _check_agent(store, one['project'], one['role'])
         if one['state'] in OVER and one['ticket']:
             tickets.claim(store, OWNER, one['project'], one['ticket'], id, asked=who)
         _job(store, one['machine'], 'say', id, {'text': text})
-        store.set('sessions', {'id': id}, state='starting', waiting='', updated=now())
+        if one['state'] != 'held':  # else it keeps its turn in the line
+            state = 'starting' if one['state'] in AT_WORK else 'held'
+            store.set('sessions', {'id': id}, state=state, waiting='', updated=now())
+        let_on(store, one['machine'])
         _log(store, id, by, text)
     store.tell(one['project'], 'sessions')
 
@@ -513,6 +558,9 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
     with store.change():
         store.set('sessions', {'id': id}, state=state, waiting=why, updated=now())
         revoke(store, session=id)
+        store.run(
+            "UPDATE jobs SET state = 'dropped' WHERE session = ? AND kind = 'say' AND state = 'waiting'", id
+        )
         _forget_permissions(store, one, 'The session ended')
         if one['project'] and one['ticket']:
             tickets.release(store, one['project'], one['ticket'], id)
@@ -565,6 +613,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         raise Refused('That session is on another machine.', 403)
     closing = False
     with store.change():
+        one = session(store, id)  # an answer may have come in just now
         _hear_address(store, id, news)
         for line in news.get('lines') or []:
             _log(store, id, line['kind'], line['text'])
@@ -584,12 +633,13 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             state = 'working' if closing else state
         elif state == 'idle':
             state, waiting = _after_turn(store, one, news.get('given') or [])
+        if one['state'] == 'held' and state in AT_WORK:
+            state = ''  # only a place lets it on
         if state and state not in OVER and one['state'] not in OVER:  # late news wakes nobody
             store.set('sessions', {'id': id}, state=state, waiting=waiting)
         cost = one['cost'] + float(news.get('cost') or 0)
-        store.set(
-            'sessions', {'id': id}, cost=cost, folder=news.get('folder') or one['folder'], updated=now()
-        )
+        at = one['updated'] if one['state'] == 'held' else now()  # it keeps its turn in the line
+        store.set('sessions', {'id': id}, cost=cost, folder=news.get('folder') or one['folder'], updated=at)
         if state in OVER and one['state'] not in OVER:
             end(store, id, state, waiting)
     store.tell(one['project'] or '', 'sessions')
@@ -620,9 +670,12 @@ def take(store: Store, name: str) -> list[Row]:
     about is offered again: the answer may have got lost on the way. A runner does each job once."""
     out = []
     with store.change():
+        let_on(store, name)
         for job in store.all(
             'SELECT * FROM jobs WHERE machine = ?'
-            " AND (state = 'waiting' OR (state = 'taken' AND taken < ?)) ORDER BY rowid",
+            " AND (state = 'waiting' OR (state = 'taken' AND taken < ?))"
+            " AND NOT (kind = 'say' AND session IN (SELECT id FROM sessions WHERE state = 'held'))"
+            ' ORDER BY rowid',
             name,
             now() - AGAIN,
         ):
