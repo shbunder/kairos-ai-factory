@@ -89,6 +89,7 @@ export function Board({ project, part, sessions, asks, overview }) {
       <span class="grow"></span>
       ${writes && html`<button class="btn main-act" onClick=${() => setAdding(true)} title="New ticket (C)"><${Icon} name="plus" size=${15} width=${2} />New ticket</button>`}
     </div>
+    ${project.unread.map((line) => html`<p key=${line} class="row dim" style="padding:6px 16px;align-items:flex-start;overflow-wrap:anywhere"><${Icon} name="triangle-alert" size=${14} cls="c-bronze" /><span>${line}</span></p>`)}
     <div class="holds">
       ${tickets.length === 0 ? html`<div class="page"><div class="empty"><h2>No tickets yet</h2><p>Add the first one, or tell the orchestrator what you want and let it write them.</p></div></div>` : html`<div class="board">
         ${Object.entries(COLUMNS).map(([id, title]) => { const mine = states.filter((s) => s.column === id); const inside = seen.filter((t) => mine.some((s) => s.id === t.state));
@@ -199,7 +200,7 @@ function Past({ s, project, machines, ticket, free, again }) {
     ${words && html`<div class="dim cut" style="flex:1 0 100%">${words}</div>`}</div>`;
 }
 
-const KIND = { assign: 'user', comment: 'message-square', move: 'circle-dot', start: 'play', stop: 'circle-stop', trouble: 'triangle-alert', unproven: 'triangle-alert', ask: 'hand', decision: 'check', decided: 'scale', overturned: 'history', new: 'plus', edit: 'pencil', doc: 'book-text', project: 'boxes' };
+const KIND = { assign: 'user', comment: 'message-square', move: 'circle-dot', start: 'play', stop: 'circle-stop', trouble: 'triangle-alert', unproven: 'triangle-alert', fails: 'triangle-alert', fails_more: 'triangle-alert', fails_again: 'triangle-alert', passes: 'check', ask: 'hand', decision: 'check', decided: 'scale', overturned: 'history', new: 'plus', edit: 'pencil', doc: 'book-text', project: 'boxes' };
 export const Happened = ({ list, keys, base }) => html`<div style="display:grid;gap:9px">${list.map((a) => html`<div class="row" style="align-items:flex-start"><${Icon} name=${KIND[a.kind] || 'circle-dot'} size=${14} cls=${a.kind === 'trouble' ? 'c-trouble' : a.kind === 'ask' ? 'c-bronze' : 'faint'} /><div class="grow" style="margin-top:-2px;overflow-wrap:anywhere">${keys && a.ticket && html`<a class="mono c-bronze" href=${`${base}/board/${a.ticket}`}>${a.ticket}</a> `}<span style="white-space:pre-wrap">${a.text}</span> <small title=${moment(a.at)}>${a.by}, ${ago(a.at)}</small></div></div>`)}</div>`;
 
 function Start({ ticket, project, machines, close }) {
