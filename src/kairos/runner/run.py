@@ -14,7 +14,7 @@ from kairos.projects import repo_key
 from kairos.runner import machine
 from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import Config
-from kairos.runner.session import Running
+from kairos.runner.session import Running, end_left_behind
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row
 
@@ -121,8 +121,10 @@ class Runner:
                 say(f'{job["kind"]} failed: {error}')
                 if 'session' in job and self._still_away(job['session']):
                     self.tell(job['session'], {'away': True})  # before the error: it is not over
-        self._jobs[job['id']] = error
-        self._finished(job['id'])
+            if error and self.over.is_set() and job['kind'] in ('start', 'say'):
+                return  # cut off by this runner's own end: the next one is offered these words again
+            self._jobs[job['id']] = error
+            self._finished(job['id'])  # before the next job, such as a stop: else the hub hears that first
 
     def _finished(self, id: str) -> None:
         """Tells what came of a job. When this gets lost the hub offers the job again, and hears it then."""
@@ -134,12 +136,20 @@ class Runner:
             say(f'could not report a job: {problem}')
 
     def _start(self, job: Row) -> None:
-        self._open(job, first=job['prompt']).say(job['prompt'])
+        self._give(self._open(job, first=job['prompt']), job['prompt'], job['id'])
 
     def _say(self, job: Row) -> None:
         running = self.running.get(job['session'])
         if running is None or not running.say(job['text'], job['id']):
-            self._open(job).say(job['text'], job['id'])
+            self._give(self._open(job), job['text'], job['id'])
+
+    def _give(self, running: Running, text: str, job: str) -> None:
+        """The first words for a program that starts. When it is gone before it had them, the job fails: so
+        the hub knows that nobody heard them."""
+        if not running.say(text, job):
+            self.running.pop(running.id, None)
+            running.stop()
+            raise Refused(running.why() or 'The program was gone before it heard anything.')
 
     def _stop(self, job: Row) -> None:
         id = job['session']
@@ -151,6 +161,7 @@ class Runner:
             if not self._kept(id) and job.get('away') and not job.get('owner'):
                 raise Refused('This machine no longer has the notes of that session, so it cannot stop it.')
             if not (again := self._still_away(id)):
+                self._clear(id)
                 self.tell(id, {'state': 'ended', 'away': False})
                 return
             running = self.running[id] = Running(*again, self.tell)
@@ -344,8 +355,20 @@ class Runner:
             if not running.alive:
                 self.running.pop(id, None)
 
+    def _sweep(self) -> None:
+        """A runner that was killed may have left programs at work. They end before the hub hears that this
+        one is there: it hands out anew what they were doing."""
+        for notes in (self.config.root / 'sessions').glob('*'):
+            if end_left_behind(notes):
+                self._clear(notes.name)
+
+    def _clear(self, session: str) -> None:
+        if agent := self._known.get(self._kept(session).get('agent', '')):
+            agent.clear(session)
+
     def run(self) -> None:
         """Until `over`. The agents stop with it; the hub lets them go on when the runner is back."""
+        self._sweep()
         pause = 1.0
         while not self.over.is_set():
             try:

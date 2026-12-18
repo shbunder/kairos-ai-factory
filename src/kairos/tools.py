@@ -84,7 +84,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         me = who()
         if repo:
             found = projects.by_repo(store, repo)
-            if found is None:
+            if found is None or (me.bound and not me.sees(found['id'])):
                 raise Refused('No project has that repository. It is not onboarded yet.', 404)
             me.may_use(found['id'])
             return found
@@ -406,7 +406,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=change)
     def message_session(id: str, text: str) -> str:
-        """Says something to a session Kairos runs. One that had stopped goes on."""
+        """Says something to a session Kairos runs. One that had stopped goes on; for the
+        orchestrator, the one that is there now hears it."""
         floor.say(store, who(), id, text)
         return 'On its way.'
 

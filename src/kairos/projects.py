@@ -200,7 +200,7 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
 def create(
     store: Store, who: Who, id: str, name: str, about: str = '', repo: str = '', settings: Row | None = None
 ) -> Row:
-    if who.invited:
+    if who.bound:
         who.only_owner('add a project')
     if who.kind == 'machine' or who.project is not None:
         raise Refused('This key cannot add projects.', 403)
@@ -224,7 +224,7 @@ def create(
 
 def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
     who.may_use(id)
-    if who.invited:  # limits, commands, where work runs: all of it is the owner's
+    if who.bound:  # limits, commands, where work runs: all of it is the owner's
         who.only_owner("change a project's settings")
     if who.session is not None:
         raise Refused('A session does not change the rules it works under. The owner does.', 403)

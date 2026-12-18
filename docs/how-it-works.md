@@ -31,7 +31,7 @@
 A project has a few named agents: Orchestrator, Builder, Reviewer, QA and Lander, unless the owner says otherwise in the project's settings. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and how many sessions it has at once.
 
 - **A session is one run of one agent on one ticket.** It shows under the agent and under the ticket. The orchestrator has no ticket: it is orchestrating.
-- **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took last if it took one; taking a next ticket frees the one before. Until people have keys of their own, that person is the owner.
+- **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took last if it took one; taking a next ticket frees the one before. That person is whoever has the key it took the ticket with; as long as that is not known, the owner. One that no machine of the factory sees, such as on a member's own computer, shows as at work as long as it has a ticket.
 - **A ticket can be for somebody**: an agent, the owner or a member. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
 - **The orchestrator is the one agent that hands tickets to the others.** The hub refuses that to any other agent's session, and refuses the orchestrator a ticket that is for a person: it cannot start a session on it, wake one up for it, or take it itself. A session that has the ticket already keeps it until it stops, and only a person can give it to an agent.
 
@@ -47,6 +47,20 @@ The orchestrator is a Claude Code session like the others, with another role. Th
 4. It answers. Its words come back through the runner to the page.
 5. It stays open for your next message, is put away after half an hour of quiet, and wakes up with its memory when you write again.
 
+What you say goes to the orchestrator that is there now. One that you stopped, or that failed, does not come back: what you write after that, an answer to a question it asked, or a decision you overturn starts a fresh one. The fresh one starts when the program of the other one has ended, so there are never two at work. It does not wait for a machine that is off: the one there counts as over, its key is dead, so it can change nothing any more, and its program is stopped when that machine is back. When no machine is on, a message is refused and you see why; an answer and an overturned decision are kept and told as soon as one is on.
+
+Nothing you said counts as told before a session surely took it: before the agent itself said that it read your words, and then did something or said something. That a machine has them is not enough, nor that the agent is at work: it may be in a turn that it began by itself. That holds for every session, not only for the orchestrator. What becomes of your words stands in one table, in `src/kairos/hearing.py`:
+
+| Your words are | Stop, or the session ends or fails | The runner restarts | The machine could not give them |
+|---|---|---|---|
+| still in the hub | the next session gets them, as new | the same session gets them, as new | does not happen |
+| with the machine, and the agent did not show yet that it read them | the next session gets them, marked | the same session gets them again, marked | the next session gets them, as new |
+| read by the agent, which then did or said something | told | told | does not happen |
+
+*Marked* means: the hub says that they may have been heard and done before, and that the session must look at that first. So nothing is done twice because it was told twice. If the next session does not take them either, they go on to the one after it. Words for the next session do not start one by themselves: they go along with the next thing it is told.
+
+The same table decides what a machine is offered again after its runner restarted, so nothing the agent surely read is offered twice. When Kairos itself is replaced by a newer version, what an older one left on its way is put into this table first, by `src/kairos/older.py`. What nobody can know then, such as whether a session in the middle of its turn had read your last words, is told marked. The same holds for a machine whose runner is older than this: it cannot tell what was read, so all it was given is told to the next session too, marked, until that runner is renewed.
+
 If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages to read, each with who said it.
 
 ## How more sessions are opened
@@ -57,6 +71,8 @@ You press *Start a session* on a ticket, the orchestrator uses its tool `start_s
 2. The runner makes a folder of its own for the ticket's branch (a git worktree) and starts `claude` there with the ticket, the role and a key for this session only.
 3. The session works with the factory's tools: it reads the ticket, asks you a question, moves the ticket on.
 4. When its turn is over and it asked nothing, the session is finished, its key is dead, and the ticket is free for the next role. If it did ask something, it waits; your answer goes to it.
+
+What you say about a ticket reaches the session that has it now. A question a session asks, and its answer, stand on its ticket, also when the session did not name it. When the session that asked was stopped or lost its ticket, the answer goes to the one that has the ticket now, or to the next one on it. A session that is being stopped refuses a message and says why. Messages, answers and the words given at a start that no session surely took are told to the next session on that ticket, by the same table.
 
 A session that waits for you, for an answer or a permission, keeps its folder but gives up its place on the machine, so other work goes on. As many may wait this way as the machine has places; what waits beyond that takes a place again. So a machine with room for 3 has at most 3 at work, and starts nothing new when that would leave more than 6 open. When you answer and every place is taken, the hub keeps your answer, and the session goes on as soon as there is a place, before anything new starts on that machine. The same holds for a session that ended and that you wake up.
 
@@ -185,9 +201,10 @@ There is one owner. The owner invites others by the address they sign in with, g
 | Answer a question of a session | Yes | Yes, but not whether a session may do something, a decision that is the owner's, nor what Kairos itself tells the owner | No |
 | Speak to a session at work, stop it | Yes | Yes, but not the orchestrator | No |
 | Start a session, or wake one up | Yes | Not yet: Kairos cannot tell which machines are there for members too | No |
-| Limits, settings, which decisions are the owner's, projects, keys, machines, people; overturn a decision | Yes | No | No |
+| Make a key for Claude Code, see and end it | Yes, and every key of others | Yes, their own | No, only end one from before |
+| Limits, settings, which decisions are the owner's, projects, machines, people; overturn a decision | Yes | No | No |
 
-A member's ticket is worked on like the owner's. Where the owner switched on that sessions start by themselves or that the orchestrator coordinates, Kairos may start work on it by itself, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. People have no keys yet, so the tools for Claude Code are not open to them.
+A member's ticket is worked on like the owner's. Where the owner switched on that sessions start by themselves or that the orchestrator coordinates, Kairos may start work on it by itself, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. A member can make keys for Claude Code under Settings; the tools then do what the member may. A guest cannot.
 
 Every project has the page *Links*, for pages kept elsewhere, such as Claude artifacts. Sessions add to it too, with `post_to_screen`.
 
@@ -197,10 +214,17 @@ A field of a ticket, a document or a message that is not of the type it must hav
 |---|---|---|
 | Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
-| Agent | Claude Code, opened by you | Tickets, documents, role texts, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
+| Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, role texts, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator: every ticket of the project, and sessions |
 
-**What agents are told is yours.** The documents under `roles/` are changed only by you on the page, and by a session you opened by hand. A session Kairos started is refused, whatever its role, the orchestrator too: it asks you. So are members, guests and machines. This holds for every way in: the tool, the page, and an address for bringing files in, which may do no more than the session that asked for it. The address of a session Kairos started ends with that session; one made by hand works for its whole hour, also when you end the key it was made with.
+**A key belongs to a person, and does no more than that person may.** A member makes and ends keys of their own for Claude Code, on the page. You see every key with whose it is, and can end each. Only you make a key for a machine.
+
+- A key of a member opens only their projects. With it their Claude session can also take a ticket, change a project's screens and write down decisions that are not yours. In a project where they are a guest, also after you made them one, it only reads and comments. Neither answers a question, starts a session, or does anything else that is yours alone. What comes with it carries the name of its person.
+- Behind a session Kairos started stand whoever started it and the owner of its machine. It may do only what each of them may.
+- This is looked up at every request. What you take from somebody is gone from their keys, and from a session that is at work, at the next thing it asks the hub. What its program does on its machine without the hub, it does until it stops. Somebody you let go and invite again starts without keys.
+- The name of a machine stays with the person who had it first. A machine of somebody else than you does not work for the factory yet.
+
+**What agents are told is yours.** The documents under `roles/` are changed only by you on the page, and by a session you opened by hand. A session Kairos started is refused, whatever its role, the orchestrator too: it asks you. So are members, guests and machines. This holds for every way in: the tool, the page, and an address for bringing files in, which may do no more than the session that asked for it. It works for an hour, and ends sooner with the key it was made with: when that session is over, or when you end the key.
 
 **A state marked for you is closed to new tickets too**, however they are made. There is one exception: a session you opened by hand may bring in the tickets of an earlier board through such an address, and those may already stand there.
 

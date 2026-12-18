@@ -61,6 +61,12 @@ def get(store: Store, project: str, key: str) -> Row:
     return row
 
 
+def of_session(store: Store, project: str, session: str | None) -> str | None:
+    """The ticket in this project that a session works on, or worked on last."""
+    one = store.one('SELECT ticket FROM sessions WHERE id = ? AND project = ?', session, project)
+    return one['ticket'] if one else None
+
+
 def full(store: Store, who: Who, project: str, key: str) -> Row:
     who.may_use(project)
     ticket = get(store, project, key)
@@ -482,13 +488,15 @@ def _is_away(store: Store, session: str | None) -> bool:
 def _put_down(store: Store, project: str, key: str, but: str = '') -> None:
     """Sessions opened by hand no longer have this ticket. That they had it is kept."""
     for one in store.all(
-        'SELECT id, earlier FROM sessions WHERE project = ? AND ticket = ? AND ours = 0 AND id != ?',
+        'SELECT id, earlier, machine FROM sessions WHERE project = ? AND ticket = ? AND ours = 0 AND id != ?',
         project,
         key,
         but,
     ):
         earlier = list(dict.fromkeys([*one['earlier'], f'{project}/{key}']))
         store.set('sessions', {'id': one['id']}, ticket=None, earlier=earlier)
+        if not one['machine']:  # no machine sees it, so without a ticket nothing is known of it
+            store.set('sessions', {'id': one['id']}, state='ended', updated=now())
 
 
 def _still_for(settings: Row, ticket: Row) -> str:
@@ -512,6 +520,8 @@ def _pass(store: Store, project: str, gate: Row, target: Row) -> None:
             store.run('UPDATE tickets SET version = version + 1 WHERE project = ? AND key = ?', project, key)
             one = get(store, project, key)['session']
             session = one if _is_away(store, one) else None
+            if session is None:
+                _put_down(store, project, key)
             store.set('tickets', where, state=target['id'], session=session, unproven={}, updated=now())
             text = f'{target["title"]}: its gate {gate["key"]} passed'
             note(store, project, key, 'move', text, KAIROS, state=target['title'], gate=gate['key'])
@@ -528,13 +538,15 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
             raise Refused(f'{key} is taken by the session {ticket["session"][:8]}.', 409)
         check_for_a_person(store, asked or who, project, ticket, session)
         settings = projects.get(store, project)['settings']
-        theirs = store.one('SELECT project, ours FROM sessions WHERE id = ?', session)
+        theirs = store.one('SELECT * FROM sessions WHERE id = ?', session)
         # One opened by hand may work on another project than its folder's, with a key that reaches both.
-        fixed = theirs and (theirs['ours'] or who.project is not None)
-        if fixed and theirs['project'] not in (None, project):
+        elsewhere = theirs and theirs['project'] not in (None, project)
+        if elsewhere and (theirs['ours'] or not who.sees(theirs['project'])):
             raise Refused('That session works on another project.', 403)
+        if who.session is None and who.bound:
+            _check_theirs(store, who, session, theirs)
         left = [] if theirs and theirs['ours'] else _held(store, session, project, key)
-        if who.project is not None and any(one['project'] != project for one in left):
+        if any(not who.sees(one['project']) for one in left):
             raise Refused('That session works on another project.', 403)
         column = {s['id']: s['column'] for s in settings['states']}
         if column[ticket['state']] == 'closed':
@@ -549,10 +561,40 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
         before = store.one('SELECT project, ticket FROM sessions WHERE id = ? AND ours = 0', session)
         if before and before['ticket'] and (before['project'], before['ticket']) != (project, key):
             _put_down(store, before['project'], before['ticket'])
+        if not (theirs and theirs['ours']):
+            _by_hand(store, who, project, session, theirs)
         store.run('UPDATE sessions SET ticket = ?, project = ? WHERE id = ?', key, project, session)
     store.tell(project, 'tickets')
     store.tell(project, 'sessions')
     return get(store, project, key)
+
+
+def _check_theirs(store: Store, who: Who, session: str, known: Row | None) -> None:
+    """A key of somebody invited takes tickets for their own sessions. One that has or had a ticket, and of
+    which is not kept whose it is, is the owner's."""
+    person = known['person'] if known else None
+    if person is None and (
+        (known and (known['ours'] or known['ticket'] or known['earlier']))
+        or store.one('SELECT 1 FROM tickets WHERE session = ?', session)
+    ):
+        person = ''
+    if person is not None and person not in who.people:
+        raise Refused('That session is of somebody else.', 403)
+
+
+def _by_hand(store: Store, who: Who, project: str, session: str, known: Row | None) -> None:
+    """Keeps whose session this is: the key says so. On a computer of a member no machine of the factory may
+    see it, so it is known from here, and is at work as long as it has a ticket."""
+    person = who.people[0] if who.people else ''
+    if known:
+        store.set('sessions', {'id': session}, person=person)
+        if not known['machine']:
+            store.set('sessions', {'id': session}, state='working', updated=now())
+    elif person:
+        store.add(
+            'sessions', id=session, project=project, machine='', name=who.name, state='working',
+            person=person, started=now(), updated=now(),
+        )  # fmt: skip
 
 
 def _held(store: Store, session: str, project: str, but: str) -> list[Row]:
