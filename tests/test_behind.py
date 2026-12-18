@@ -81,7 +81,7 @@ def test_a_key_of_a_member_does_nothing_that_is_the_owners(people: People, tools
     only_the_owner_in_done(store, project)
     floor.hello(store, 'box', BOX)
     tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
-    session(store, project, 'lead', role='orchestrator')
+    session(store, project, 'lead', role='orchestrator', lead_of='')
     session(store, project, 'over', 'ended')
     ask = asks.add(store, Who('agent', 'builder', project, 'over'), project, 'Blue?')
     people.invite('bob', thing='member')

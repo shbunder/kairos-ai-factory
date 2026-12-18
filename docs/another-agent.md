@@ -8,7 +8,7 @@ An agent is one class with the methods of `CodingAgent` in [`src/kairos/runner/a
 |---|---|
 | `there` | Is it installed here? |
 | `shows` | Can a session here be seen in the agent's own app? |
-| `command`, `environment` | How to start it, from an `Order`: role, folder, key, model, go on or begin |
+| `command`, `environment` | How to start it, from an `Order`: role, folder, key, model, go on or begin, and whether it is a `lead`, which only reads: no shell and no editor |
 | `message` | How a person's words go to its input, with an id for them |
 | `read` | What a line of its output means: words, a tool, the end of a turn, which messages the agent read (by their ids), whether the agent itself did this, whether the turn was one it began by itself, the cost, the address and name its own app shows the session under, and that somebody answered, stopped or spoke to it there |
 | `beside` | What its helpers note beside its output, such as that it took a question back: lines for `read` |

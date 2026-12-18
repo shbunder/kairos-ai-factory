@@ -21,7 +21,7 @@ from kairos.runner.config import without
 from kairos.runner.machine import ask
 from kairos.store import Row
 
-# The orchestrator hands out work; it has no hands of its own.
+# A lead talks with people; it has no hands of its own.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
 # Where the plugin comes from, and the name it has once it is there.
 MARKETPLACE = 'shbunder/kairos-ai-factory'
@@ -60,7 +60,7 @@ class ClaudeCode:
             '--setting-sources', 'project', '--settings', json.dumps(self._settings(order.notes, seen)),
             '--mcp-config', str(tools), '--strict-mcp-config',
         ]  # fmt: skip
-        if order.role == 'orchestrator':
+        if order.lead:
             command += ['--tools', READ_ONLY]
         if order.model:
             command += ['--model', order.model]

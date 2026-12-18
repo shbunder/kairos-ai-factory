@@ -18,7 +18,7 @@ def ready(store: Store, *keys: str, **settings: object) -> None:
         tickets.add(store, OWNER, 'thing', f'Work {key}', key=key, state='ready')
     store.add(
         'sessions', id='boss', project='thing', machine='box', role='orchestrator', name='orchestrator',
-        state='idle', ours=1, started=now(), updated=now(),
+        lead_of='', state='idle', ours=1, started=now(), updated=now(),
     )  # fmt: skip
     if settings:
         projects.update(store, OWNER, 'thing', settings=settings)
@@ -216,7 +216,7 @@ def test_a_role_from_before_there_were_agents_still_has_a_name(store: Store, pro
 
 def test_the_page_gets_the_team(hub: Hub, project: str) -> None:
     (one,) = hub.web.get('/api/overview').json()['projects']
-    names = [(m['name'], m['kind'], m['leads']) for m in one['team']]
+    names = [(m['name'], m['kind'], m['lead']) for m in one['team']]
     assert names[0] == ('Orchestrator', 'agent', True)
     assert ('QA', 'agent', False) in names and ('The owner', 'person', False) in names
 

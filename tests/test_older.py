@@ -150,6 +150,19 @@ def test_the_owners_words_stay_the_owners_where_that_was_kept(left: Store) -> No
     assert entry['kind'] == ('owner' if known['entries'] else 'older') and entry['text'] == WORDS
 
 
+def test_the_conversation_of_before_is_the_owners_with_the_orchestrator(left: Store) -> None:
+    """With its messages, and with the orchestrator that is at work."""
+    it = Left(left, 'lead', 'given')
+    before = left.all('SELECT text FROM messages WHERE project = ? ORDER BY id', it.project)
+    assert [m['text'] for m in floor.thread(left, OWNER, it.project)] == [m['text'] for m in before] != []
+    assert (floor.orchestrator(left, it.project) or {})['id'] == it.id
+    floor.hello(left, it.box, BOX)
+    floor.talk(left, OWNER, it.project, 'And the door')
+    assert len(left.all('SELECT id FROM sessions WHERE project = ?', it.project)) == 1
+    others = left.all("SELECT * FROM sessions WHERE role != 'orchestrator' OR ours = 0")
+    assert others and all(one['lead_of'] is None for one in others)
+
+
 @pytest.mark.parametrize('answer', [False, True])
 def test_a_message_that_is_not_in_the_conversation_is_read_from_its_job(
     store: Store, project: str, answer: bool
