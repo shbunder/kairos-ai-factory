@@ -28,6 +28,13 @@ def test_a_session_started_hidden_says_so_and_why() -> None:
     assert 'tmux' in why({'shows': True}, hidden='window')
 
 
+def test_the_reason_is_of_the_last_start_as_it_may_have_been_shown_before() -> None:
+    for reason in ('agent', 'machine', 'window'):
+        said = why({'shows': True}, hidden=reason)
+        assert 'when this session last started' in said
+    assert 'starts or is woken up' in why({'shows': True})
+
+
 def test_one_that_is_to_show_still_says_its_address_is_to_come() -> None:
     assert 'not said yet' in why({'shows': True}, hidden='')
     assert 'never said' in why({'shows': True}, hidden='', state='ended')

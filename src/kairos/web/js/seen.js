@@ -1,10 +1,10 @@
 // Where a session is seen: in plain words, why one has no link to the Claude app. It uses nothing else, so a test can run it.
 
-// How it was started counts, not what the settings say now: they can change while it runs.
+// How it was last started counts, not what the settings say now: they can change while it runs.
 const HIDDEN = {
-  agent: (s) => `Not in the Claude app, but followed here: the project settings said so for ${s.who.name} when this session started. They can be changed, for sessions that start later.`,
-  machine: () => 'Not in the Claude app, but followed here: its machine had show = false in runner.toml when this session started.',
-  window: () => 'Not in the Claude app, but followed here: its machine had no tmux when this session started.',
+  agent: (s) => `Not in the Claude app, but followed here: the project settings said so for ${s.who.name} when this session last started. They can be changed; that counts from the next time a session starts or is woken up.`,
+  machine: () => 'Not in the Claude app, but followed here: its machine had show = false in runner.toml when this session last started.',
+  window: () => 'Not in the Claude app, but followed here: its machine had no tmux when this session last started.',
 };
 
 export function whyNoLink(s, machines) {
