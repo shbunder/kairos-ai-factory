@@ -33,6 +33,12 @@ class Runner:
         self.agents = {k: a for k, a in (agents() if known is None else known).items() if a.there()}
         self.spaces = Workspaces(config.root)
         self.running: dict[str, Running] = {}
+        self._kinds = {
+            'start': self._start,
+            'say': self._say,
+            'stop': self._stop,
+            'changes': self._changes,
+        }
         self.over = threading.Event()
         self._turns: dict[str, threading.Lock] = {}
         self._state: Row = {}
@@ -85,9 +91,9 @@ class Runner:
     def do(self, job: Row) -> None:
         """One job. Jobs for the same session wait for each other."""
         error = ''
-        with self._turns.setdefault(job['session'], threading.Lock()):
+        with self._turns.setdefault(job.get('session', job['id']), threading.Lock()):
             try:
-                {'start': self._start, 'say': self._say, 'stop': self._stop}[job['kind']](job)
+                self._kinds[job['kind']](job)
             except Exception as problem:  # whatever went wrong belongs on the ticket, not in a log here
                 error = problem.said if isinstance(problem, Refused) else repr(problem)
                 say(f'{job["kind"]} failed: {error}')
@@ -108,6 +114,14 @@ class Runner:
         if running := self.running.pop(job['session'], None):
             running.stop()
         self.tell(job['session'], {'state': 'ended'})
+
+    def _changes(self, job: Row) -> None:
+        told = {'project': job['project'], 'branch': job['branch']}
+        try:
+            told['text'] = self.spaces.changes(job['project'], job['base'], job['branch'])
+        except Refused as no:
+            told['error'] = no.said
+        self.post('changes', told)
 
     def _open(self, job: Row) -> Running:
         agent = self.agents.get(job['agent'])
@@ -190,6 +204,8 @@ class Runner:
                 if time.monotonic() - self._fetched.get(project['id'], -FETCH) >= FETCH:
                     self._fetched[project['id']] = time.monotonic()
                     self.spaces.refresh(project['id'], project['repo'])
+                    for gone in self.spaces.tidy(project['id'], project['branch'], project['closed']):
+                        say(f'{project["id"]}: removed the folder of the finished branch {gone}')
                 out[project['id']] = self.spaces.branches(project['id'], project['branch'])
             except Refused as no:
                 say(f'{project["id"]}: {no.said}')

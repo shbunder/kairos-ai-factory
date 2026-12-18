@@ -22,6 +22,7 @@ DEFAULTS: Row = {
     ],
     'at_most': {'building': 4},
     'branch': 'main',
+    'setup': '',
     'check': '',
     'land': '',
     'machine': '',

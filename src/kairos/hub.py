@@ -4,14 +4,16 @@ import asyncio
 import json
 import threading
 import time
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Body, Depends, FastAPI, File, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from kairos import asks, docs, floor, projects, screens, tickets
 from kairos.door import COOKIE, STAYS, Door
@@ -60,16 +62,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     async def _refused(_: Request, no: Refused) -> JSONResponse:
         return JSONResponse({'said': no.said}, no.status)
 
-    @hub.middleware('http')
-    async def _headers(request: Request, call_next: Callable[..., Any]) -> Response:
-        answer = await call_next(request)
-        answer.headers.setdefault('Content-Security-Policy', POLICY)
-        answer.headers.setdefault('X-Content-Type-Options', 'nosniff')
-        answer.headers.setdefault('Referrer-Policy', 'no-referrer')
-        if request.url.path.startswith('/api'):
-            answer.headers.setdefault('Cache-Control', 'no-store')
-        return answer
-
+    hub.add_middleware(_Headers)
     _door_routes(hub, door, settings)
     _project_routes(hub, store, door)
     _ticket_routes(hub, store, door)
@@ -89,6 +82,30 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
         return FileResponse(WEB / 'index.html', headers={'Cache-Control': 'no-cache'})
 
     return hub
+
+
+class _Headers:
+    """Says what a browser may do with an answer. Plain ASGI, so a stream stays a stream."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] != 'http':
+            await self.app(scope, receive, send)
+            return
+
+        async def with_headers(message: Message) -> None:
+            if message['type'] == 'http.response.start':
+                headers = MutableHeaders(scope=message)
+                headers.setdefault('Content-Security-Policy', POLICY)
+                headers.setdefault('X-Content-Type-Options', 'nosniff')
+                headers.setdefault('Referrer-Policy', 'no-referrer')
+                if scope['path'].startswith('/api'):
+                    headers.setdefault('Cache-Control', 'no-store')
+            await send(message)
+
+        await self.app(scope, receive, with_headers)
 
 
 def _tick(store: Store, over: threading.Event, every: float) -> None:
@@ -384,6 +401,10 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def branches(project: str, who: Who = owner) -> list[Row]:
         return floor.branches(store, who, project)
 
+    @hub.get('/api/projects/{project}/changes/{branch:path}')
+    def changes(project: str, branch: str, who: Who = owner) -> Row:
+        return floor.changes(store, who, project, branch)
+
     @hub.get('/api/projects/{project}/thread')
     def thread(project: str, who: Who = owner) -> Row:
         return {'messages': floor.thread(store, who, project), 'session': floor.orchestrator(store, project)}
@@ -405,11 +426,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.post('/api/runner/report')
     def report(told: Json, name: str = machine) -> Row:
         floor.report(store, name, told)
-        return {
-            'repos': [
-                {'id': p['id'], 'repo': p['repo'], 'branch': p['settings']['branch']} for p in _repos(store)
-            ]
-        }
+        return {'repos': _repos(store)}
 
     @hub.post('/api/runner/take')
     async def take(name: str = machine) -> list[Row]:
@@ -430,6 +447,12 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.post('/api/runner/sessions/{id}')
     def heard(id: str, told: Json, name: str = machine) -> Row:
         return {'state': floor.heard(store, name, id, told)}
+
+    @hub.post('/api/runner/changes')
+    def see_changes(told: Json, name: str = machine) -> Row:
+        text, error = str(told.get('text', ''))[:LARGEST], str(told.get('error', ''))
+        floor.see_changes(store, name, str(told['project']), str(told['branch']), text, error)
+        return {'ok': True}
 
     @hub.post('/api/runner/sessions/{id}/key')
     def session_key(id: str, name: str = machine) -> Row:
@@ -461,10 +484,16 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
 
 def _repos(store: Store) -> list[Row]:
-    return [
-        projects.get(store, r['id'])
-        for r in store.all("SELECT id FROM projects WHERE archived = 0 AND repo != ''")
-    ]
+    """What a runner needs to know of each project. `closed`: branches whose ticket is finished."""
+    out = []
+    for row in store.all("SELECT id FROM projects WHERE archived = 0 AND repo != ''"):
+        project = projects.get(store, row['id'])
+        done = tickets.closed_keys(store, row['id'])
+        branches = store.all("SELECT key, branch FROM tickets WHERE project = ? AND branch != ''", row['id'])
+        closed = [t['branch'] for t in branches if t['key'] in done]
+        base = project['settings']['branch']
+        out.append({'id': row['id'], 'repo': project['repo'], 'branch': base, 'closed': closed})
+    return out
 
 
 def _permission_ask(store: Store, who: Who, told: Row) -> Row:

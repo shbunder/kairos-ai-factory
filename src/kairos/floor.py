@@ -145,8 +145,42 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
             {'machine': row['machine'], **{k: data.get(k) for k in ('folder', 'dirty', 'remote')}}
         )
         if data.get('at', 0) >= line['at']:
-            line.update({k: data.get(k) for k in ('ahead', 'behind', 'at', 'subject')})
+            line.update({k: data.get(k) for k in ('ahead', 'behind', 'at', 'subject', 'files')})
     return sorted(out.values(), key=lambda b: -b['at'])
+
+
+def changes(store: Store, who: Who, project: str, branch: str) -> Row:
+    """What a branch changes, as text from git. A machine that has it is asked; the answer is kept until
+    the branch moves."""
+    line = next((b for b in branches(store, who, project) if b['name'] == branch), None)
+    if line is None:
+        raise missing(f'The branch {branch}')
+    kept = store.one('SELECT * FROM changes WHERE project = ? AND branch = ?', project, branch)
+    if kept and kept['commit_at'] == line['at'] and (kept['state'] == 'there' or now() - kept['at'] < 30):
+        return kept
+    on = {m['id'] for m in machines(store) if m['on']}
+    place = next((p['machine'] for p in line['places'] if p['machine'] in on), None)
+    if place is None:
+        raise Refused('No machine that has this branch is on.', 409)
+    told = {'state': 'asked', 'text': '', 'error': '', 'commit_at': line['at'], 'at': now()}
+    with store.change():
+        store.put('changes', ('project', 'branch'), project=project, branch=branch, **told)
+        base = projects.get(store, project)['settings']['branch']
+        _job(store, place, 'changes', '', {'project': project, 'branch': branch, 'base': base})
+    return told
+
+
+def see_changes(store: Store, name: str, project: str, branch: str, text: str, error: str) -> None:
+    asked = store.one(
+        "SELECT id FROM jobs WHERE machine = ? AND kind = 'changes' AND state = 'taken'"
+        " AND json_extract(payload, '$.project') = ? AND json_extract(payload, '$.branch') = ?",
+        name, project, branch,
+    )  # fmt: skip
+    if asked is None:
+        raise Refused('Nobody asked this machine for that.', 403)
+    where = {'project': project, 'branch': branch}
+    store.set('changes', where, state='failed' if error else 'there', text=text, error=error, at=now())
+    store.tell(project, 'changes')
 
 
 # Sessions
@@ -266,6 +300,7 @@ def _ticket_prompt(ticket: Row, settings: Row, words: str) -> str:
         f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
         f'You are on the branch {ticket["branch"]}; the main branch is {settings["branch"]}.',
         f'States a ticket goes through: {states}.',
+        f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
         f"The project's check: {settings['check']}" if settings['check'] else '',
         f'How finished work lands: {settings["land"]}' if settings['land'] else '',
         f'From whoever started you: {words}' if words else '',
@@ -383,6 +418,9 @@ def take(store: Store, name: str) -> list[Row]:
             "SELECT * FROM jobs WHERE machine = ? AND state = 'waiting' ORDER BY rowid", name
         ):
             store.set('jobs', {'id': job['id']}, state='taken', taken=now())
+            if not job['session']:
+                out.append({'id': job['id'], 'kind': job['kind'], **job['payload']})
+                continue
             one = session(store, job['session'])
             details = {} if job['kind'] == 'stop' else _details(store, one)
             out.append(
@@ -424,7 +462,7 @@ def finished(store: Store, name: str, job: str, error: str = '') -> None:
     if row is None:
         raise missing('That job')
     store.set('jobs', {'id': job}, state='failed' if error else 'done', error=error, finished=now())
-    if error:
+    if error and row['session']:
         if row['kind'] == 'start':
             end(store, row['session'], 'failed', error)
         else:

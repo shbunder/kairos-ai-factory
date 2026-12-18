@@ -13,6 +13,7 @@ from kairos.errors import Refused
 from kairos.store import Row
 
 _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
+LONGEST = 2_000_000
 _ID = re.compile(r'[a-z][a-z0-9-]*')
 
 
@@ -21,6 +22,7 @@ class Workspaces:
         self.root = root
         self._lock = threading.Lock()
         self._counts: dict[tuple[str, str], tuple[int, int]] = {}
+        self._changed: dict[tuple[str, str], list[str]] = {}
 
     def _git(self, folder: Path, *words: str, wait: float = 300) -> str:
         done = subprocess.run(
@@ -93,6 +95,7 @@ class Workspaces:
             on_server = ref.startswith('refs/remotes') or found.get(name, {}).get('remote', False)
             found[name] = {
                 'name': name, 'at': int(at), 'subject': subject[:200], 'ahead': ahead, 'behind': behind,
+                'files': self._files(main, f'origin/{base}', commit) if ahead else [],
                 'remote': on_server, 'folder': folders.get(name, ''), 'dirty': self._dirty(folders.get(name)),
             }  # fmt: skip
         return list(found.values())
@@ -114,6 +117,44 @@ class Workspaces:
             ).split()
             self._counts[tip, commit] = int(ahead), int(behind)
         return self._counts[tip, commit]
+
+    def _files(self, main: Path, base: str, commit: str) -> list[str]:
+        """The files it changes, so two branches that will meet in one file are seen before they land."""
+        tip = self._git(main, 'rev-parse', base)
+        if (tip, commit) not in self._changed:
+            names = self._git(main, 'diff', '--name-only', f'{tip}...{commit}')
+            self._changed[tip, commit] = names.splitlines()[:300]
+        return self._changed[tip, commit]
+
+    def changes(self, project: str, base: str, branch: str) -> str:
+        """Everything the branch changes next to the main branch, also what is not committed yet."""
+        main, branch = self.clone(project), _branch(branch)
+        folder = self._folders(main).get(branch)
+        from_ = f'origin/{_branch(base)}'
+        if folder and Path(folder).is_dir():
+            start = self._git(Path(folder), 'merge-base', from_, 'HEAD')
+            text = self._git(Path(folder), '--no-optional-locks', 'diff', '--no-ext-diff', start)
+        else:
+            known = self._git(main, 'for-each-ref', '--format=%(refname)', f'refs/heads/{branch}')
+            tip = branch if known else f'origin/{branch}'
+            text = self._git(main, 'diff', '--no-ext-diff', f'{from_}...{tip}')
+        if len(text) > LONGEST:
+            return text[:LONGEST] + '\n[The rest is left out: this branch changes too much to show.]'
+        return text
+
+    def tidy(self, project: str, base: str, closed: list[str]) -> list[str]:
+        """Removes the folders of finished branches: nothing uncommitted, and everything in the repository."""
+        main = self.clone(project)
+        gone = []
+        with self._lock:
+            for branch, folder in self._folders(main).items():
+                if branch not in closed or self.root not in Path(folder).parents or self._dirty(folder):
+                    continue
+                if self._git(main, 'rev-list', '--max-count=1', branch, '--not', '--remotes=origin'):
+                    continue
+                self._git(main, 'worktree', 'remove', folder)
+                gone.append(branch)
+        return gone
 
     def _dirty(self, folder: str | None) -> bool:
         if not folder or not Path(folder).is_dir():

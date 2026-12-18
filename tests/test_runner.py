@@ -312,3 +312,47 @@ def test_a_key_belongs_to_one_session(store: Store, project: str) -> None:
     who = who_has(store, new)
     assert who is not None
     assert (who.project, who.session) == (project, id)
+
+
+def test_the_owner_sees_what_a_branch_changes(go: Callable[..., Floor], address: str) -> None:
+    it = go()
+    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
+    folder = it.root / 'thing' / 'work' / 'story--T-1'
+    (folder / 'README.md').write_text('# Blue thing\n')
+    git(folder, 'commit', '-q', '-a', '-m', 'Blue')
+    (folder / 'README.md').write_text('# Navy thing\n')
+    it.runner.report()
+    branch = floor.branches(it.store, OWNER, 'thing')[0]
+    assert (branch['name'], branch['ticket'], branch['ahead'], branch['behind']) == ('story/T-1', 'T-1', 1, 0)
+    assert branch['files'] == ['README.md']
+    assert (branch['places'][0]['dirty'], branch['places'][0]['remote']) == (True, False)
+
+    key = {'Authorization': f'Bearer {make_key(it.store, "owner", "owner")}'}
+    see = f'{address}/api/projects/thing/changes/story/T-1'
+    assert httpx.get(see, headers=key).json()['state'] == 'asked'
+    there = until(lambda: (told := httpx.get(see, headers=key).json())['state'] == 'there' and told)
+    assert '-# Thing' in there['text']
+    assert '+# Navy thing' in there['text']
+
+
+def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floor]) -> None:
+    it = go()
+    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
+    folder = it.root / 'thing' / 'work' / 'story--T-1'
+    spaces = it.runner.spaces
+    (folder / 'README.md').write_text('# Blue thing\n')
+    assert spaces.tidy('thing', 'main', ['story/T-1']) == []  # not committed
+    git(folder, 'commit', '-q', '-a', '-m', 'Blue')
+    assert spaces.tidy('thing', 'main', ['story/T-1']) == []  # not in the repository yet
+    git(folder, 'push', '-q', 'origin', 'story/T-1')
+    assert spaces.tidy('thing', 'main', []) == []  # the ticket is still open
+    assert folder.exists()
+    assert spaces.tidy('thing', 'main', ['story/T-1']) == ['story/T-1']
+    assert not folder.exists()
+
+
+def test_a_machine_cannot_send_changes_nobody_asked_for(store: Store, project: str) -> None:
+    with pytest.raises(Refused, match='Nobody asked'):
+        floor.see_changes(store, 'box', project, 'story/T-1', 'diff', '')

@@ -84,7 +84,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         id: str, name: str, about: str, repo: str, settings: dict[str, Any] | None = None
     ) -> Row:
         """Adds a project to the factory. `settings` may hold: prefix (for ticket keys), states (a list of
-        {id, title, column: backlog|active|closed}), at_most ({state: number}), branch, check (the command),
+        {id, title, column: backlog|active|closed}), at_most ({state: number}), branch,
+        setup (makes a fresh copy ready to work in), check (the command),
         land (how finished work reaches the main branch, in words), machine, areas ({area: machine};
         `orchestrator` counts as an area), models ({role: model}), agent, permission_mode, workers
         ({state: role}), auto (start sessions by itself)."""

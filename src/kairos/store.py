@@ -64,6 +64,10 @@ CREATE INDEX IF NOT EXISTS log_by_session ON session_log (session, id);
 CREATE TABLE IF NOT EXISTS branches (
   project TEXT NOT NULL, machine TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, seen REAL NOT NULL,
   PRIMARY KEY (project, machine, name));
+CREATE TABLE IF NOT EXISTS changes (
+  project TEXT NOT NULL, branch TEXT NOT NULL, state TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '', commit_at REAL NOT NULL DEFAULT 0, at REAL NOT NULL,
+  PRIMARY KEY (project, branch));
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, machine TEXT NOT NULL, kind TEXT NOT NULL, session TEXT, payload TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'waiting', error TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
