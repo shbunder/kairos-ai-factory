@@ -128,6 +128,8 @@ GROWN = (
     # `member` or `guest` when somebody the owner invited did this; empty otherwise.
     ('asks', 'invited', "TEXT NOT NULL DEFAULT ''"),
     ('activity', 'invited', "TEXT NOT NULL DEFAULT ''"),
+    # The key an upload address was made with. It ends with that one.
+    ('keys', 'made_with', 'TEXT'),
 )
 
 JSON_FIELDS = {

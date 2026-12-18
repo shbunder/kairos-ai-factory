@@ -27,6 +27,7 @@ class Who:
     project: str | None = None
     session: str | None = None
     id: str = ''
+    key: str = ''  # the id of the key it came with
     roles: dict[str, str] = field(default_factory=dict)  # of somebody invited: member or guest, by project
 
     @property
@@ -89,8 +90,9 @@ def make_key(
     project: str | None = None,
     session: str | None = None,
     expires: float | None = None,
+    made_with: str | None = None,
 ) -> str:
-    """The key itself is shown once and never kept."""
+    """The key itself is shown once and never kept. `made_with`: the id of the key this one ends with."""
     if kind not in KINDS:
         raise Refused(f'A key is for one of: {", ".join(KINDS)}.')
     key = f'kairos_{kind}_{secrets.token_urlsafe(32)}'
@@ -104,6 +106,7 @@ def make_key(
         session=session,
         created=now(),
         expires=expires,
+        made_with=made_with,
     )
     return key
 
@@ -112,9 +115,11 @@ def who_has(store: Store, key: str) -> Who | None:
     row = store.one('SELECT * FROM keys WHERE hash = ? AND revoked = 0', _hash(key))
     if row is None or (row['expires'] and row['expires'] < now()):
         return None
+    if row['made_with'] and not still_good(store, row['made_with']):
+        return None
     if now() - (row['used'] or 0) > 60:
         store.run('UPDATE keys SET used = ? WHERE id = ?', now(), row['id'])
-    return Who(row['kind'], row['name'], row['project'], row['session'])
+    return Who(row['kind'], row['name'], row['project'], row['session'], key=row['id'])
 
 
 def one_spelling(address: str) -> str:

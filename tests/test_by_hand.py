@@ -1,8 +1,12 @@
 """What only the owner may write, and a session the owner opened by hand: what agents are told, and tickets of
 an earlier board that stand where only the owner puts one. Each key, by each way in."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import httpx
 import pytest
-from conftest import Hub, People
+from conftest import Hub, People, until
 from test_boundaries import call, work
 
 from kairos import bring, docs, floor, projects, tickets
@@ -66,6 +70,33 @@ def test_the_upload_address_of_a_session_ends_with_it(hub: Hub, project: str) ->
     to = upload(hub, project, started(hub, project, 'builder'))
     revoke(hub.store, session=hub.store.all('SELECT id FROM sessions')[0]['id'])
     assert hub.web.post(to, json={}).status_code == 401
+
+
+def test_the_upload_address_of_a_key_ends_with_that_key(hub: Hub, project: str) -> None:
+    hand, another = hub.key('agent', 'first'), hub.key('agent', 'second')
+    to, stays = upload(hub, project, hand), upload(hub, project, another)
+    told = {'docs': [{'path': 'roles/builder', 'body': 'x'}]}
+    ended = hub.store.one("SELECT id FROM keys WHERE kind = 'agent' AND name = 'first'") or {}
+    hub.web.delete(f'/api/keys/{ended["id"]}').raise_for_status()
+    assert hub.web.post(to, json=told).status_code == 401
+    picture = {'file': ('a.png', b'x', 'image/png')}
+    assert hub.web.post(f'{to}/picture', files=picture).status_code == 401
+    assert roles(hub.store) == []
+    assert hub.web.post(stays, json=told).json()['documents'] == 1
+
+
+def test_a_key_that_ends_while_it_waits_gets_no_work(store: Store, address: str, project: str) -> None:
+    key = {'Authorization': f'Bearer {make_key(store, "machine", "box")}'}
+    floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
+    tickets.add(store, OWNER, project, 'One', key='T-1')
+    with ThreadPoolExecutor(1) as one:
+        waits = one.submit(httpx.post, f'{address}/api/runner/take', headers=key, timeout=30)
+        until(lambda: (store.one('SELECT used FROM keys') or {})['used'])
+        time.sleep(0.3)  # it found nothing, and waits
+        store.run('UPDATE keys SET revoked = 1')
+        floor.start(store, OWNER, project, 'T-1')
+        assert waits.result().status_code == 401
+    assert store.all("SELECT * FROM jobs WHERE state = 'taken'") == []
 
 
 def test_the_owner_and_a_session_opened_by_hand_write_what_agents_are_told(hub: Hub, project: str) -> None:

@@ -578,11 +578,12 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return {'repos': _repos(store)}
 
     @hub.post('/api/runner/take')
-    async def take(name: str = machine) -> list[Row]:
+    async def take(request: Request, name: str = machine) -> list[Row]:
         """Waits up to twenty seconds for work, so a job starts at once without asking all the time."""
         until = time.monotonic() + 20
         while True:
             after = store.count
+            await asyncio.to_thread(door.who, request)  # its key may have ended while it waited
             jobs = await asyncio.to_thread(floor.take, store, name)
             if jobs or store.over or time.monotonic() > until:
                 return jobs
@@ -620,10 +621,10 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.get('/api/hook/permission/{id}')
     async def answer(id: str, request: Request) -> Row:
         """Waits up to twenty seconds for the owner's answer. The session asks again until there is one."""
-        who = await asyncio.to_thread(door.who, request)
         until = time.monotonic() + 20
         while True:
             after = store.count
+            who = await asyncio.to_thread(door.who, request)  # its key may have ended while it waited
             row = asks.get(store, id)
             if who.session is None or row['session'] != who.session:
                 raise Refused('That is not your question.', 403)
