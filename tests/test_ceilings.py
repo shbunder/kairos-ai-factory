@@ -132,6 +132,6 @@ def test_only_the_owner_changes_a_ceiling(store: Store, project: str) -> None:
     for name in ('sessions_per_ticket', 'sessions_per_day'):
         with pytest.raises(Refused, match=f'Only the owner can change {name}'):
             projects.update(store, AGENT, project, settings={name: 100})
-        for wrong in (0, -1, '6', True):
-            with pytest.raises(Refused, match=name):
+        for wrong in (0, -1, '6', True, '', 2.5):
+            with pytest.raises(Refused, match=rf'{name}\) must be a whole number of 1 or more'):
                 projects.update(store, OWNER, project, settings={name: wrong})

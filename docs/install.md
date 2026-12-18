@@ -71,7 +71,7 @@ The sessions Kairos starts reach the board by themselves. For the ones you open 
 kairos connect
 ```
 
-It asks for the key, tries it at the factory, installs the Kairos plugin, or brings the newest one when it is there already, and gives it the address and the key. Claude Code keeps the key with its own secrets. A session that is open already has to be opened again. `kairos join ... --connect` does both at once, and asks for both keys: first the machine's, then the one for Claude Code.
+It asks for the key, tries it at the factory, installs the Kairos plugin, or brings the newest one when it is there already, and gives it the address and the key. Claude Code keeps the key with its own secrets. A session that is open already has to be opened again. From then on your sessions also say on the board at once when they wait for you. `kairos join ... --connect` does both at once, and asks for both keys: first the machine's, then the one for Claude Code.
 
 On a machine that did not join, give the address too. With uv there, Kairos itself need not be installed:
 

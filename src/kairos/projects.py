@@ -58,6 +58,8 @@ DEFAULTS: Row = {
     # The same for a gate: a ticket over other tickets, worked on once they all came as far as it stands.
     'gate_workers': {'landed': 'tester'},
     'auto': False,
+    # When a ticket is free of the one it waits for: `done`, or `landed`: as soon as that one is on main.
+    'free_when': 'done',
     # The orchestrator hears what happens on the board and hands out the work itself.
     'coordinator': False,
     # The kinds of decision here, and which are the owner's. Those that always are stand in sorting.py.
@@ -65,6 +67,11 @@ DEFAULTS: Row = {
     # The checks on the main branch. `where`: how a machine reads them, such as github; empty is not at all.
     # `names`: only these, by name or file; none is all of them. See checks.py.
     'main_checks': {'where': '', 'names': []},
+}
+
+CEILINGS = {
+    'sessions_per_ticket': 'Most sessions on one ticket',
+    'sessions_per_day': 'Most sessions in 24 hours',
 }
 
 
@@ -102,15 +109,15 @@ def is_plain(repo: str) -> bool:
 
 
 def _check_kinds(given: Row) -> None:
+    for name, called in CEILINGS.items():
+        if type(given.get(name, 1)) is not int or given.get(name, 1) < 1:
+            raise Refused(f'{called} ({name}) must be a whole number of 1 or more.')
     for name, value in given.items():
         if type(value) is not type(DEFAULTS[name]):
             raise Refused(f'The setting {name} is like {DEFAULTS[name]!r}.')
     numbers = given.get('at_most', {}).values()
     if any(type(number) is not int or number < 0 for number in numbers):
         raise Refused('The setting at_most holds whole numbers.')
-    for name in ('sessions_per_ticket', 'sessions_per_day'):
-        if given.get(name, 1) < 1:
-            raise Refused(f'The setting {name} is 1 or more.')
     for name in ('areas', 'models', 'workers', 'gate_workers'):
         if not all(isinstance(value, str) for value in given.get(name, {}).values()):
             raise Refused(f'The setting {name} holds names.')
@@ -176,7 +183,7 @@ def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
         'auto', 'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents',
-        'decision_kinds', 'agent',
+        'decision_kinds', 'agent', 'free_when',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
@@ -204,6 +211,12 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
         raise Refused(
             'permission_mode is auto, acceptEdits, manual, plan or dontAsk. Kairos never skips them all.'
         )
+    if merged['free_when'] not in ('done', 'landed'):
+        raise Refused('free_when is done or landed.')
+    if merged['free_when'] == 'landed' and not any(
+        s['id'] == 'landed' and s['column'] == 'active' for s in merged['states']
+    ):
+        raise Refused('With free_when landed, the project needs a state landed, in progress.')
     _owners_rules(who, before, merged)
     return merged
 
@@ -373,7 +386,7 @@ def overview(store: Store, who: Who) -> list[Row]:
         )
         busy = store.one(
             'SELECT COUNT(*) AS n FROM sessions WHERE project = ?'
-            " AND state IN ('working', 'waiting', 'held')",
+            " AND state IN ('queued', 'starting', 'working')",
             row['id'],
         )
         out.append({**project, 'counts': counts, 'asks': (waiting or {})['n'], 'busy': (busy or {})['n']})
