@@ -107,6 +107,8 @@ GROWN = (
     ('sessions', 'hidden', "TEXT NOT NULL DEFAULT ''"),
     # The tickets a session opened by hand had before, as project/key.
     ('sessions', 'earlier', "TEXT NOT NULL DEFAULT '[]'"),
+    # Its work goes on, or may go on, outside its machine. Only its runner says when that is over.
+    ('sessions', 'away', 'INTEGER NOT NULL DEFAULT 0'),
     ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),
     # The kind of key behind it: a name alone does not say who speaks.
     ('asks', 'speaker', "TEXT NOT NULL DEFAULT ''"),

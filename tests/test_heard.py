@@ -142,6 +142,16 @@ def test_with_the_machine_off_it_is_refused_and_a_decision_is_tried_again(store:
     assert 'Use two' in new(job['prompt']) and job['session'] != old
 
 
+def test_words_still_on_their_way_at_stop_are_for_the_next(store: Store, project: str) -> None:
+    old = ready_lead(store)
+    floor.talk(store, OWNER, project, 'Paint it red')
+    floor.stop(store, OWNER, old)
+    floor.talk(store, OWNER, project, 'And the door')
+    stopped(store, old)
+    (job,) = does_all(store)
+    assert 'Paint it red' in new(job['prompt']) and 'And the door' in new(job['prompt'])
+
+
 def test_a_machine_that_is_off_does_not_hold_up_a_fresh_one_elsewhere(store: Store, project: str) -> None:
     floor.stop(store, OWNER, ready_lead(store))
     store.run('UPDATE machines SET seen = 0')

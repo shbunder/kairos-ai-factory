@@ -1,5 +1,6 @@
 """The runner's two loops: one takes jobs from the hub, one tells the hub what is on this machine."""
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -30,13 +31,16 @@ def say(text: str) -> None:
 class Runner:
     def __init__(self, config: Config, known: dict[str, CodingAgent] | None = None) -> None:
         self.config = config
-        self.agents = {k: a for k, a in (agents() if known is None else known).items() if a.there()}
+        known = agents() if known is None else known
+        self._known = known
+        self.agents = {k: a for k, a in known.items() if k in config.agents and a.there()}
         self.spaces = Workspaces(config.root, config.rewrite)
         self.running: dict[str, Running] = {}
         self._kinds = {
             'start': self._start,
             'say': self._say,
             'stop': self._stop,
+            'look': self._look,
             'changes': self._changes,
         }
         self.over = threading.Event()
@@ -103,6 +107,8 @@ class Runner:
             except Exception as problem:  # whatever went wrong belongs on the ticket, not in a log here
                 error = problem.said if isinstance(problem, Refused) else repr(problem)
                 say(f'{job["kind"]} failed: {error}')
+                if 'session' in job and self._still_away(job['session']):
+                    self.tell(job['session'], {'away': True})  # before the error: it is not over
         self._jobs[job['id']] = error
         self._finished(job['id'])
 
@@ -116,7 +122,7 @@ class Runner:
             say(f'could not report a job: {problem}')
 
     def _start(self, job: Row) -> None:
-        self._open(job).say(job['prompt'])
+        self._open(job, first=job['prompt']).say(job['prompt'])
 
     def _say(self, job: Row) -> None:
         running = self.running.get(job['session'])
@@ -124,9 +130,50 @@ class Runner:
             self._open(job).say(job['text'], job['id'])
 
     def _stop(self, job: Row) -> None:
-        if running := self.running.pop(job['session'], None):
-            running.stop()
-        self.tell(job['session'], {'state': 'ended'})
+        id = job['session']
+        running = self.running.get(id)
+        if running and not (running.alive and running.agent.away(running.order)):
+            self.running.pop(id).stop()
+            running = None
+        if not running:  # only now: its work may have gone elsewhere just before its program ended
+            if not self._kept(id) and job.get('away') and not job.get('owner'):
+                raise Refused('This machine no longer has the notes of that session, so it cannot stop it.')
+            if not (again := self._still_away(id)):
+                self.tell(id, {'state': 'ended', 'away': False})
+                return
+            running = self.running[id] = Running(*again, self.tell)
+        running.bid_farewell(bool(job.get('owner')))
+
+    def _look(self, job: Row) -> None:
+        """This runner was away, and the work of this session went on elsewhere: it is followed again."""
+        id = job['session']
+        if (running := self.running.get(id)) and running.alive:
+            return
+        if not self._kept(id):
+            raise Refused('This machine no longer has the notes of that session.')
+        if again := self._still_away(id):
+            self.running[id] = Running(*again, self.tell)
+        else:
+            self.tell(id, {'state': 'idle', 'away': False})
+
+    def _kept(self, session: str) -> Row:
+        """How a session began here: its coding agent, its folder, and what it was asked first."""
+        begun = self.config.root / 'sessions' / session / 'begun'
+        text = begun.read_text() if begun.exists() else ''
+        return json.loads(text) if text else {}
+
+    def _still_away(self, session: str) -> tuple[CodingAgent, Order] | None:
+        """What follows its work, without the hub: also when this machine may start no such session now."""
+        kept = self._kept(session)
+        if not kept:
+            return None
+        order = Order(
+            session=session, name='', role='', role_text='', folder=Path(kept['folder']),
+            notes=self.config.root / 'sessions' / session, hub='', key='', headers={},
+            environment=self.config.environment, resume=True,
+        )  # fmt: skip
+        agent = self._known[kept['agent']]
+        return (agent, order) if agent.away(order) else None
 
     def _changes(self, job: Row) -> None:
         told = {'project': job['project'], 'branch': job['branch']}
@@ -137,10 +184,17 @@ class Runner:
             told['error'] = no.said
         self.post('changes', told)
 
-    def _open(self, job: Row) -> Running:
-        agent = self.agents.get(job['agent'])
+    def _open(self, job: Row, first: str = '') -> Running:
+        kept = self._kept(job['session'])
+        # It goes on with the agent it began with: that one has its conversation.
+        name = kept.get('agent') or job['agent']
+        agent = self.agents.get(name)
         if agent is None:
-            raise Refused(f'{job["agent"]} is not on this machine.')
+            raise Refused(f'{name} is not on this machine.')
+        if agent.far and name != job['agent'] and not self._still_away(job['session']):
+            raise Refused(
+                f'This session worked with {name}, and the project no longer does. Start a new one.'
+            )
         if not self.config.allows(job['repo']):
             raise Refused(
                 f'This machine may not work on {repo_key(job["repo"])}. Its runner.toml says what it may.'
@@ -160,17 +214,24 @@ class Runner:
             session=job['session'], name=job['name'], role=job['role'], role_text=job['role_text'],
             folder=folder, notes=notes, hub=self.config.address, key=key['key'], headers=self.config.headers,
             environment=self.config.environment, model=job['model'], permission_mode=job['permission_mode'],
-            resume=begun.exists(), project=job['project'], show=not hidden,
+            resume=begun.exists(), first=first or kept.get('first', ''), project=job['project'],
+            show=not hidden,
         )  # fmt: skip
+        if agent.far and (old := self.running.pop(job['session'], None)):
+            old.stop()  # two programs never follow the same work
         self.tell(job['session'], {'state': 'starting', 'folder': str(folder), 'hidden': hidden})
         running = Running(agent, order, self.tell)
-        begun.touch()
+        fresh = begun.with_suffix('.new')
+        fresh.write_text(json.dumps({'agent': agent.id, 'folder': str(folder), 'first': order.first}))
+        fresh.replace(begun)
         self.running[job['session']] = running
         return running
 
     def _hidden(self, agent: CodingAgent, job: Row) -> str:
         """Why this session will not show in the agent's own app; empty when it will. What holds for the
         whole machine goes first: the project's settings cannot change that."""
+        if agent.far:
+            return ''  # it works there, whatever the settings say
         if not self.config.show:
             return 'machine'
         if not agent.shows():
@@ -212,8 +273,10 @@ class Runner:
             threading.Thread(target=self._look_at_plan, daemon=True).start()
 
     def _look_at_plan(self) -> None:
+        state: Row = {}
         for agent in self.agents.values():
-            self._state = agent.state()
+            state |= agent.state()
+        self._state = state
 
     def _others(self) -> list[Row] | None:
         out = []
@@ -255,7 +318,7 @@ class Runner:
         for id, running in list(self.running.items()):
             if running.trouble is not None and running.trouble != self._state.get('trouble', ''):
                 self._state['trouble'] = running.trouble
-            if running.quiet_since and time.monotonic() - running.quiet_since > ASLEEP:
+            if not running.away and running.quiet_since and time.monotonic() - running.quiet_since > ASLEEP:
                 running.close()
             if not running.alive:
                 self.running.pop(id, None)
