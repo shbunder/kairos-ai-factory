@@ -18,6 +18,7 @@ function Card({ ticket, session, column, selected, drag, base }) {
     <div class="title">${ticket.title}</div>
     ${ticket.type === 'gate' && column !== 'closed' && html`<div class="meta"><span>Over ${ticket.covers.length} ${ticket.covers.length === 1 ? 'ticket' : 'tickets'}${ticket.covers.length ? `, ${ticket.covers.filter((k) => !ticket.waits_for.includes(k)).length} of them here or further` : ''}</span></div>`}
     ${column !== 'closed' && (ticket.area || ticket.milestone) && html`<div class="meta">${ticket.milestone && html`<span>${ticket.milestone}</span>`}${ticket.milestone && ticket.area && html`<span>·</span>`}${ticket.area && html`<span>${ticket.area}</span>`}</div>`}
+    ${ticket.at_ceiling > 0 && html`<div class="meta c-trouble"><${Icon} name="triangle-alert" size=${12} /><span>Had ${ticket.at_ceiling} ${ticket.at_ceiling === 1 ? 'session' : 'sessions'}: no more start</span></div>`}
     ${session && html`<div class="live"><${Icon} name=${ROLE[session.role] || 'bot'} size=${13} cls=${session.state === 'waiting' ? 'c-bronze' : 'c-alive'} /><span>${session.role || 'session'}${session.state === 'waiting' ? ' waits for you' : ''}</span><span class="meander ${session.state === 'working' ? '' : session.state === 'waiting' ? 'waiting' : 'still'}"></span></div>`}
   </a>`;
 }
@@ -135,7 +136,7 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
 
   return html`<aside class="drawer" aria-label=${`Ticket ${t.key}`}>
     <div class="head"><${Icon} name=${TYPE[t.type][0]} size=${15} cls="dim" /><span class="mono">${t.key}</span><span class="grow"></span>
-      ${!live && state.column !== 'closed' && !editing && html`<button class="btn main-act" onClick=${() => setStarting(true)}><${Icon} name="play" size=${13} width=${2} />Start a session</button>`}
+      ${!live && !t.at_ceiling && state.column !== 'closed' && !editing && html`<button class="btn main-act" onClick=${() => setStarting(true)}><${Icon} name="play" size=${13} width=${2} />Start a session</button>`}
       ${!editing && html`<button class="tool" title="Edit" aria-label="Edit" onClick=${() => setEditing({ title: t.title, body: t.body, done_when: t.done_when, version: t.version })}><${Icon} name="pencil" size=${15} /></button>`}
       <button class="tool" title="Close (Esc)" aria-label="Close" onClick=${close}><${Icon} name="x" /></button></div>
     <div class="scroll"><div class="inside">
@@ -157,6 +158,7 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
         </div>
         ${under && html`<div class="row dim" style="flex-wrap:wrap"><${Icon} name="git-merge" size=${14} />Under the gate <a class="chip mono" href=${`/p/${project.id}/board/${under}`}>${under}</a> and closes with it</div>`}
         ${t.waits_for.length > 0 && html`<div class="row c-trouble" style="flex-wrap:wrap"><${Icon} name="lock" size=${14} />${t.type === 'gate' ? 'Waits until these come as far as it stands:' : 'Cannot start before these close:'} ${t.waits_for.map((k) => html`<a class="chip mono" href=${`/p/${project.id}/board/${k}`}>${k}</a>`)}</div>`}
+        ${t.at_ceiling > 0 && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} />Had ${t.at_ceiling} ${t.at_ceiling === 1 ? 'session' : 'sessions'}, the most this project allows on one ticket. No more start until you raise the number in the project settings.</div>`}
         ${t.body ? html`<${Markdown} text=${t.body} />` : html`<p class="faint">No text yet.</p>`}
         ${t.done_when && html`<section class="part"><h2><${Icon} name="check" size=${14} cls="c-alive" />Done when</h2><${Markdown} text=${t.done_when} /></section>`}
         ${t.sessions.length > 0 && html`<section class="part"><h2>Sessions</h2>${t.sessions.map((s) => html`<a class="item" href=${`/p/${project.id}/sessions/${s.id}`}><div class="row"><${Status} state=${s.state} /><span class="name">${s.name}</span><small>${STATE_WORDS[s.state]} · ${ago(s.updated)}</small></div></a>`)}</section>`}

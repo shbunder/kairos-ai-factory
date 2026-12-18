@@ -38,6 +38,7 @@ def full(store: Store, who: Who, project: str, key: str) -> Row:
         'SELECT * FROM sessions WHERE project = ? AND ticket = ? ORDER BY started DESC', project, key
     )
     ticket['waits_for'] = open_blockers(store, project, ticket)
+    ticket['at_ceiling'] = at_ceiling(store, project).get(key, 0)
     return ticket
 
 
@@ -50,11 +51,29 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
         ' covers, repo, position, version, updated FROM tickets WHERE project = ? ORDER BY position, key',
         project,
     )
-    under = gates(store, project)
+    under, full = gates(store, project), at_ceiling(store, project)
     return [
-        {**row, 'waits_for': open_blockers(store, project, row), 'gate': under.get(row['key'], '')}
+        {
+            **row,
+            'waits_for': open_blockers(store, project, row),
+            'gate': under.get(row['key'], ''),
+            'at_ceiling': full.get(row['key'], 0),
+        }
         for row in rows
     ]
+
+
+def at_ceiling(store: Store, project: str) -> dict[str, int]:
+    """The open tickets that had as many sessions as the project allows on one, and how many that was."""
+    most = projects.get(store, project)['settings']['sessions_per_ticket']
+    rows = store.all(
+        'SELECT ticket, COUNT(*) AS n FROM sessions WHERE project = ? AND ours = 1 AND ticket IS NOT NULL'
+        ' GROUP BY ticket HAVING n >= ?',
+        project,
+        most,
+    )
+    closed = closed_keys(store, project)
+    return {row['ticket']: row['n'] for row in rows if row['ticket'] not in closed}
 
 
 def gates(store: Store, project: str) -> dict[str, str]:
