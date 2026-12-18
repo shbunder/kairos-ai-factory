@@ -266,3 +266,25 @@ def test_a_key_for_one_project_does_not_read_where_a_session_went_next(store: St
     assert row['id'] == 'mine' and not any(row[k] for k in ('project', 'ticket', 'doing', 'folder', 'branch'))
     (row,) = tickets.full(store, OWNER, project, 'T-1')['sessions']
     assert (row['doing'], row['folder']) == ('O-1', '/other')
+
+
+def test_only_the_orchestrator_is_shown_in_the_app_unless_the_project_says_so(
+    store: Store, project: str
+) -> None:
+    floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
+    tickets.add(store, OWNER, 'thing', 'Something', key='T-1', state='ready')
+    floor.talk(store, OWNER, 'thing', 'Go on.')
+    floor.start(store, OWNER, 'thing', 'T-1', 'builder')
+    shown = {job['role']: (job['show'], job['model']) for job in floor.take(store, 'box')}
+    assert shown == {'orchestrator': (True, ''), 'builder': (False, '')}
+    agents = projects.get(store, 'thing')['settings']['agents']
+    agents = [{**one, 'shown': True, 'model': 'sonnet'} if one['id'] == 'builder' else one for one in agents]
+    projects.update(store, OWNER, 'thing', settings={'agents': agents})
+    tickets.add(store, OWNER, 'thing', 'Another', key='T-2', state='ready')
+    floor.start(store, OWNER, 'thing', 'T-2', 'builder')
+    assert [(job['show'], job['model']) for job in floor.take(store, 'box') if job['ticket'] == 'T-2'] == [
+        (True, 'sonnet')
+    ]
+    for bad in ({'model': 'two words'}, {'shown': 'yes'}):
+        with pytest.raises(Refused):
+            projects.update(store, OWNER, 'thing', settings={'agents': [{**agents[0], **bad}, *agents[1:]]})
