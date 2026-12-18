@@ -28,12 +28,29 @@
 
 ## Agents, people and tickets
 
-A project has a few named agents: Orchestrator, Builder, Reviewer, QA and Lander, unless the owner says otherwise in the project's settings. Some are **leads**: people talk to them. All others are **workers**: they work on tickets. The orchestrator always is a lead; the owner chooses in the project's settings which others are. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and how many sessions it has at once.
+A project has a few named agents. Some are **leads**: people talk to them. All others are **workers**: they work on tickets. A new project starts with the leads Orchestrator, Product, Design and Architect, and the workers Builder, Reviewer, QA and Lander. The owner adds, removes and renames them in the project's settings, and chooses which are leads; the orchestrator always is there, and always is one. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and how many sessions it has at once.
 
 - **A session is one run of one agent on one ticket.** It shows under the agent and under the ticket. A lead has no ticket: the orchestrator is orchestrating, another lead is in conversation. A session stays the lead or the worker it began as, also when the settings change.
 - **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took last if it took one; taking a next ticket frees the one before. That person is whoever has the key it took the ticket with; as long as that is not known, the owner. One that no machine of the factory sees and that does not tell its own state, such as with an older plugin, shows as at work as long as it has a ticket.
 - **A ticket can be for somebody**: an agent, the owner or a member. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
 - **The orchestrator is the one agent that hands tickets to the others.** The hub refuses every other agent's session, also that of another lead, to start, stop or speak to a session and to say which agent a ticket is for. It refuses the orchestrator a ticket that is for a person: it cannot start a session on it, wake one up for it, or take it itself. A session that has the ticket already keeps it until it stops, and only a person can give it to an agent.
+
+**Each lead has one subject**, and keeps it in tickets and documents, because leads do not share a memory. Asked about the subject of another, its role text tells it to name that lead and not to answer for it. What it may do with tickets is a rule of the hub (`tickets.py`):
+
+| Lead | You go there to | With tickets it may |
+|---|---|---|
+| Orchestrator | change priorities, ask how things stand | change and move all of them, put them under gates, hand them out |
+| Product | ask for something new, accept or reject a result | add them, and change and move those nobody is at work on |
+| Design | discuss screens, flows and wireframes | add them in the first state, and comment |
+| Architect | question how it is built, ask for a review | add them in the first state, and comment |
+| One the project added | whatever its role text says | add them in the first state, and comment |
+
+- **Product may put a ticket straight in Ready**, without asking you first: you judge the result. The hub refuses it as long as `done_when` is empty, and every later state in progress too. Ready is the last state of the backlog. The same holds for another lead in a project whose backlog is one state.
+- **A state marked for you stays yours**, for Product too.
+- **These rules go with the id of the lead**, not with its name, so you can rename one.
+- **A project from before keeps the agents it has.** Its settings page offers the leads it misses, with one button for the owner. Its own agents and role texts stay as they are. An agent of its own with the id `product`, `design` or `architect` is not replaced, and that lead is then not offered.
+
+Which leads a project has, and what they are told, is the same for everybody in it. The conversations are each person's own, so two people can hear different advice from the same lead. A choice counts only once it is in a ticket, a document or the list of decisions; the role texts say so.
 
 **What a session says of itself.** *Working*: it is in a turn, or something it started in the background still runs. *Waits for you*: it asks for a permission or asks you something, or you stopped its turn in its window. *Quiet*, for a lead and for one opened by hand, and *Finished*, for a worker Kairos started: its turn is over and nothing runs.
 
@@ -173,6 +190,8 @@ Names of checks, jobs and tests are text from a stranger. In a ticket they stand
 
 With *The orchestrator coordinates* on, the hub tells the orchestrator what happened on the board since it was last told: a ticket moved, a session stopped and what it said last, a finding came in, the owner answered. The orchestrator then does the next step with its tools: it starts what is free, makes gates, starts a gate whose tickets are all there.
 
+With it off, as a project starts, the orchestrator hears only of checks that fail on the main branch and of decisions you overturn. Its role tells it to say what is free, and to start a session only when you ask for that one. It looks the setting up with the tool `project` each time, so a change counts at once. This is in its role only: the hub does not refuse the start, because it cannot tell whether you asked for it.
+
 Whatever a lead is told, the orchestrator or another, is built in one place, `src/kairos/spoken.py`, in two parts:
 
 - **First, lines that each begin with who speaks:** Kairos, a session, a member, a guest, or the lead itself earlier. The hub fills that in from the key that was used. After it comes one of the fixed sentences in that file, and then values in quotes, each with its label, with line breaks written out, so no text can begin a line of its own.
@@ -254,7 +273,7 @@ A field of a ticket, a document or a message that is not of the type it must hav
 | Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets. In a project that watches its checks, what it tells of them makes findings |
 | Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, role texts, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
-| Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. A lead: every ticket of the project, and takes none itself. The orchestrator also: sessions, and which agent a ticket is for |
+| Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. A lead takes no ticket itself. The orchestrator: every ticket of the project, gates, sessions, and which agent a ticket is for. The others: see *Agents, people and tickets* |
 
 **A key belongs to a person, and does no more than that person may.** A member makes and ends keys of their own for Claude Code, on the page. You see every key with whose it is, and can end each. Only you make a key for a machine.
 

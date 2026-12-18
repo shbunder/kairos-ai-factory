@@ -285,6 +285,7 @@ def add(
     if not (history and who.by_hand) and any(s['id'] == state and s.get('owner') for s in settings['states']):
         who.only_owner(f'add a ticket in {state}')
     chosen = {k: v for k, v in fields.items() if k in EDITABLE and v is not None}
+    _check_lead_adds(store, who, settings, state, chosen)
     if chosen.get('assignee'):
         _check_hands_out(store, who, project, {'assignee': ''})
     with store.change():
@@ -341,6 +342,7 @@ def edit(
         if chosen:
             _clean(store, project, chosen, key)
             after = {**ticket, **chosen}
+            _check_lead_changes(store, who, project, ticket, after, ticket['state'])
             _check_covers(store, project, key, after['type'], after['covers'])
             if 'assignee' in chosen:
                 _check_hands_out(store, who, project, ticket)
@@ -384,7 +386,9 @@ def _works_on_one(store: Store, who: Who) -> Row | None:
     if who.session is None:
         return None
     return store.one(
-        'SELECT ticket, role FROM sessions WHERE id = ? AND role != ?', who.session, crew.ORCHESTRATOR
+        'SELECT ticket, role, lead_of FROM sessions WHERE id = ? AND role != ?',
+        who.session,
+        crew.ORCHESTRATOR,
     )
 
 
@@ -399,6 +403,50 @@ def _own_ticket_only(store: Store, who: Who, project: str, key: str) -> None:
             return  # whoever works on a gate lands and moves what is under it
         raise Refused(
             f'This session works on {session["ticket"]}. Report what you found as a new ticket.', 403
+        )
+
+
+def _lead(store: Store, who: Who) -> str:
+    """Which lead is asking; none for anybody else, and for the orchestrator, whose rules stand above."""
+    session = _works_on_one(store, who)
+    return session['role'] if session and session['lead_of'] is not None else ''
+
+
+def _check_lead_adds(store: Store, who: Who, settings: Row, state: str, chosen: Row) -> None:
+    """Every lead adds tickets. Only Product says where one stands; that of another begins at the start."""
+    if not (lead := _lead(store, who)):
+        return
+    if lead != crew.PRODUCT and state != (first := settings['states'][0]['id']):
+        raise Refused(f'The {lead} adds tickets in {first} only. Product moves them on.', 403)
+    if chosen.get('covers'):
+        raise Refused('Of the leads, only the orchestrator puts tickets under a gate.', 403)
+    _check_says_when(settings, state, chosen.get('done_when', ''))
+
+
+def _check_lead_changes(store: Store, who: Who, project: str, ticket: Row, after: Row, state: str) -> None:
+    """Product changes and moves what nobody is at work on; any other lead adds and comments. `after`: what
+    the ticket is to say. `state`: where it is to stand."""
+    if not (lead := _lead(store, who)):
+        return
+    if lead != crew.PRODUCT:
+        raise Refused(f'The {lead} adds tickets and comments. Product changes and moves them.', 403)
+    if after['covers'] != ticket['covers']:
+        raise Refused('Of the leads, only the orchestrator puts tickets under a gate.', 403)
+    gate = gates(store, project).get(ticket['key'])  # who lands or tests it has what is under it in hand
+    for key in (ticket['key'], *ticket['covers'], *([gate] if gate else [])):
+        if get(store, project, key)['session']:
+            raise Refused(f'Somebody is at work on {key}. Write a comment on {ticket["key"]} instead.', 409)
+    if (state, after['done_when']) != (ticket['state'], ticket['done_when']):
+        _check_says_when(projects.get(store, project)['settings'], state, after['done_when'])
+
+
+def _check_says_when(settings: Row, state: str, done_when: str) -> None:
+    """From the last state of the backlog on, work can start without anybody asking further."""
+    waits = [s['id'] for s in settings['states'] if s['column'] == 'backlog'][:-1]
+    closed = [s['id'] for s in settings['states'] if s['column'] == 'closed']
+    if state not in (*waits, *closed) and not done_when.strip():
+        raise Refused(
+            f'Say in `done_when` how it will be shown to be done. Without it, no ticket in {state}.'
         )
 
 
@@ -440,6 +488,7 @@ def move(
             )
         if ticket['state'] == state:
             return ticket
+        _check_lead_changes(store, who, project, ticket, ticket, state)
         if target.get('owner'):
             who.only_owner(f'move a ticket to {target["title"]}')
         if target['column'] == 'active' or (target['column'] == 'closed' and ticket['type'] == 'gate'):

@@ -13,6 +13,7 @@ from kairos.store import Row, Store, new_id, now
 from kairos.who import MEMBER, ROLES, Who, one_spelling
 
 ORCHESTRATOR = 'orchestrator'  # the one lead that hands tickets to the workers, and hears the board
+PRODUCT = 'product'  # the one other lead that changes and moves tickets; the rest add them and comment
 ALWAYS = {ORCHESTRATOR: {'lead': True}}  # whatever the settings say
 PERSON = '@'  # an assignee that begins with this is a person, so no agent's id looks like one
 OWNER = {'kind': 'person', 'id': '@owner', 'name': 'The owner'}
@@ -72,6 +73,23 @@ def agents(settings: Row) -> list[Row]:
     workers = [*settings['workers'].values(), *settings['gate_workers'].values()]
     ids = dict.fromkeys([one['id'] for one in settings['agents']] + [one for one in workers if one])
     return [agent(settings, id) for id in ids]
+
+
+def missing_leads(settings: Row) -> list[Row]:
+    """The leads of a new project that this one does not have. An id that is in use, also by a worker, is
+    the project's own and stays what it is."""
+    here = {one['id'] for one in agents(settings)}
+    return [one for one in projects.LEADS if one['id'] not in here]
+
+
+def add_leads(store: Store, who: Who, project: str) -> Row:
+    """Gives a project from before the leads it misses. Its own agents and role texts stay as they were."""
+    who.only_owner('add leads to a project')
+    with store.change():
+        settings = projects.get(store, project)['settings']
+        if more := missing_leads(settings):
+            projects.update(store, who, project, settings={'agents': [*settings['agents'], *more]})
+    return projects.get(store, project)
 
 
 def team(store: Store, project: Row) -> list[Row]:
