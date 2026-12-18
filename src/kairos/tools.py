@@ -82,7 +82,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         me = who()
         if repo:
             found = projects.by_repo(store, repo)
-            if found is None:
+            if found is None or (me.bound and not me.sees(found['id'])):
                 raise Refused('No project has that repository. It is not onboarded yet.', 404)
             me.may_use(found['id'])
             return found
