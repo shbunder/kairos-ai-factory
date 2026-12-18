@@ -45,7 +45,7 @@ function NewDoc({ base, close }) {
 function Doc({ project, path, base }) {
   const api = `projects/${project.id}/docs/${path}`;
   const { data: doc, error, again } = useData(api, project.id, ['docs']);
-  const fresh = location.search === '?new';
+  const fresh = new URLSearchParams(location.search).has('new');
   const [text, setText] = useState(null);
   const [from, setFrom] = useState(0);
   const [old, setOld] = useState(null);
