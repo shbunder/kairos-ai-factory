@@ -299,7 +299,8 @@ def test_the_log_says_why_the_factory_refuses_what_a_machine_says(
         def heard() -> bool:
             nonlocal said
             said += capsys.readouterr().out
-            return '\n' in said
+            # Not just any line: a job that a runner of an earlier test still had in hand writes here too.
+            return 'the factory does not' in said
 
         until(heard)
     finally:

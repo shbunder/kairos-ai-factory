@@ -144,6 +144,25 @@ def test_a_permission_is_passed_on_when_there_is_a_place(
     assert state(store, second) == 'working'
 
 
+@pytest.mark.parametrize('full', [False, True])
+def test_words_do_not_wake_one_whose_permission_question_is_open(hub: Hub, project: str, full: bool) -> None:
+    store = hub.store
+    (id,) = begin(store, 'T-1')
+    may_it(hub, id)
+    others = begin(store, 'T-2', 'T-3') if full else []
+    floor.say(store, OWNER, id, 'Use blue')
+    one = floor.session(store, id)
+    assert (one['state'], one['waiting']) == ('waiting', 'May builder T-1 use Bash?')
+    assert jobs(store) == [('say', id)]  # it has the words, and hears them once it goes on
+    assert state(store, id) == 'waiting'
+    answer(hub, id, 'Allow')
+    if full:
+        assert state(store, id) == 'held'
+        floor.end(store, others[0], 'ended')
+    assert jobs(store) == []  # told once
+    assert state(store, id) == 'working'
+
+
 def test_a_restart_wakes_one_whose_permission_was_not_passed_on(hub: Hub, project: str) -> None:
     store = hub.store
     first, _ = begin(store, 'T-1', 'T-2')
