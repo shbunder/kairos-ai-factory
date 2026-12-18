@@ -1,0 +1,404 @@
+"""A machine that joined: its Claude Code is connected in one step, and an old runner is seen."""
+
+import getpass
+import io
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import warnings
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import Hub, listening, until
+from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
+
+from kairos import __version__, floor
+from kairos.cli import main
+from kairos.errors import Refused
+from kairos.runner import config
+from kairos.store import Row, Store
+from kairos.version import older
+from kairos.who import make_key
+
+WRONG = 'kairos_agent_Zq7-Xw9_Vt3Kp5Rm8Yb2'
+SECRET = 'Hj4Wn6Qx8Lz2'
+
+
+@pytest.fixture
+def runner_toml(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / 'joined' / 'runner.toml'
+    monkeypatch.setenv('KAIROS_RUNNER', str(path))
+    return path
+
+
+def run(*words: str, given: tuple[str, ...] = ()) -> None:
+    """A command, with these lines as its input."""
+    with pytest.MonkeyPatch.context() as here:
+        here.setattr(sys, 'stdin', io.StringIO(''.join(f'{line}\n' for line in given)))
+        main([*words])
+
+
+def join(store: Store, address: str, *more: str, given: tuple[str, ...] = ()) -> None:
+    key = make_key(store, 'machine', 'mac')
+    run('join', address, '--repo', 'github.com/me/*', *more, given=(key, *given))
+
+
+def shows(text: str, secret: str) -> bool:
+    """Is any part of it there? Four characters in a row are a part."""
+    part = secret.split('_', 2)[-1]
+    return any(part[at : at + 4] in text for at in range(len(part) - 3))
+
+
+def asked(fake: Path) -> list[Row]:
+    return [json.loads(line) for line in fake.read_text().splitlines()] if fake.exists() else []
+
+
+def test_joining_prints_the_one_command_and_changes_nothing_in_claude_code(
+    store: Store, address: str, fake: Path, runner_toml: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    join(store, address)
+    assert '`kairos connect`' in capsys.readouterr().out
+    assert asked(fake) == []
+
+
+@pytest.mark.parametrize('how', ['joined', 'with join', 'not joined'])
+def test_one_command_connects_claude_code(
+    how: str, store: Store, address: str, fake: Path, runner_toml: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    key = make_key(store, 'agent', 'mac')
+    if how == 'with join':
+        join(store, address, '--connect', given=(key,))
+    elif how == 'joined':
+        join(store, address)
+        run('connect', given=(f' {key} ',))
+    else:
+        run('connect', f'{address}/', given=(key,))
+    install, refresh, update, configure = asked(fake)
+    assert install['args'][:3] == ['plugin', 'install', 'kairos']
+    # Install leaves a plugin that is there as it is, so a second time these two bring the newest.
+    assert refresh['args'] == ['plugin', 'marketplace', 'update', 'kairos']
+    assert update['args'] == ['plugin', 'update', 'kairos@kairos']
+    assert configure['args'][:2] == ['plugin', 'configure']
+    assert json.loads(configure['given']) == {'address': address, 'key': key}
+    # The key is in no command line, where every program on the machine could read it, and not printed.
+    assert key not in json.dumps([install, refresh, update, configure['args']])
+    said = capsys.readouterr()
+    assert not shows(said.out + said.err, key)
+    assert not runner_toml.exists() or key not in runner_toml.read_text()
+
+
+@pytest.mark.parametrize(
+    ('kind', 'why'), [('machine', 'key for Claude Code'), ('owner', 'key for Claude Code'), ('', 'not known')]
+)
+def test_a_key_that_is_not_for_claude_code_is_not_put_there(
+    kind: str, why: str, store: Store, address: str, fake: Path, runner_toml: Path
+) -> None:
+    join(store, address)
+    with pytest.raises(SystemExit, match=why):
+        run('connect', given=(make_key(store, kind, 'x') if kind else WRONG,))
+    assert asked(fake) == []
+
+
+def test_connecting_needs_a_machine_that_joined(fake: Path, runner_toml: Path) -> None:
+    with pytest.raises(SystemExit, match='has not joined'):
+        run('connect', given=(WRONG,))
+
+
+def test_a_sign_in_in_front_of_the_factory_is_named(
+    store: Store, address: str, fake: Path, runner_toml: Path
+) -> None:
+    door = FastAPI()
+    door.get('/{path:path}')(lambda path: RedirectResponse('https://door.example.com'))
+    with listening(door) as front:
+        join(store, front)
+        with pytest.raises(SystemExit, match='a sign-in stands in front of it'):
+            run('connect', given=(WRONG,))
+    assert asked(fake) == []
+
+
+def test_what_claude_code_says_is_told_unless_the_key_is_in_it(
+    store: Store, address: str, fake: Path, runner_toml: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    join(store, address)
+    key = make_key(store, 'agent', 'mac')
+    monkeypatch.setenv('FAKE_PLUGIN_FAILS', 'install')
+    with pytest.raises(SystemExit, match='no such thing'):
+        run('connect', given=(key,))
+    for cut in ('', '30', '50'):  # it may repeat the key whole, or a piece of it
+        monkeypatch.setenv('FAKE_PLUGIN_FAILS', 'configure')
+        monkeypatch.setenv('FAKE_PLUGIN_CUTS', cut)
+        with pytest.raises(SystemExit, match='plugin configure') as no:
+            run('connect', given=(key,))
+        assert not shows(str(no.value), key)
+
+
+def test_a_plugin_that_came_from_elsewhere_is_told_with_what_to_do(
+    store: Store, address: str, fake: Path, runner_toml: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = make_key(store, 'agent', 'mac')
+    monkeypatch.setenv('FAKE_PLUGIN_FAILS', 'install')
+    here = {'name': 'kairos', 'source': 'directory', 'path': '/a/folder'}
+    monkeypatch.setenv('FAKE_MARKETPLACES', json.dumps([here]))
+    with pytest.raises(SystemExit, match='`claude plugin marketplace remove kairos`') as no:
+        run('connect', address, given=(key,))
+    assert '`kairos connect` again' in str(no.value)
+    assert 'claude update' not in str(no.value)
+    assert not shows(str(no.value), key)
+    # From the right place, or from a Claude Code that does not list them, it is something else.
+    right = {'name': 'kairos', 'source': 'github', 'repo': 'shbunder/kairos-ai-factory'}
+    for listed in (json.dumps([right]), 'what?'):
+        monkeypatch.setenv('FAKE_MARKETPLACES', listed)
+        with pytest.raises(SystemExit, match='claude update'):
+            run('connect', address, given=(key,))
+
+
+def test_stopping_while_it_connects_is_one_sentence(
+    store: Store, address: str, fake: Path, runner_toml: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = make_key(store, 'agent', 'mac')
+    monkeypatch.setenv('FAKE_PLUGIN_WAITS', 'install')
+    command = [sys.executable, '-m', 'kairos.cli', 'connect', address]
+    pipe = subprocess.PIPE
+    with subprocess.Popen(
+        command, stdin=pipe, stdout=pipe, stderr=pipe, text=True, start_new_session=True
+    ) as one:
+        assert one.stdin
+        one.stdin.write(f'{key}\n')
+        one.stdin.flush()
+        until(lambda: asked(fake))
+        os.killpg(one.pid, signal.SIGINT)  # as Ctrl-C does: to every program in the terminal
+        out, said = one.communicate(timeout=20)
+    assert one.returncode not in (0, None)
+    assert said == 'Stopped before Claude Code was connected: run `kairos connect` again.\n'
+    assert out == ''
+
+
+@pytest.mark.parametrize('command', ['connect', 'join'])
+@pytest.mark.parametrize(
+    'typed',
+    ['', WRONG[7:], f'{WRONG} {WRONG}', f'{WRONG}\x00', f'{WRONG}\xe9', f'"{WRONG}"', f'key: {WRONG}'],
+)
+def test_what_cannot_be_a_key_is_refused_before_it_is_used_and_not_repeated(
+    command: str, typed: str, store: Store, address: str, fake: Path, runner_toml: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    with pytest.raises(SystemExit, match='not a key of Kairos') as no:
+        run(command, address, given=(typed,))
+    said = capsys.readouterr()
+    assert not shows(f'{no.value}{said.out}{said.err}', WRONG)
+    assert not runner_toml.exists()
+    assert asked(fake) == []
+
+
+@pytest.mark.parametrize(
+    'words',
+    [
+        ['connect', '--key', WRONG],
+        ['connect', f'--key={WRONG}'],
+        ['connect', WRONG],
+        ['connect', 'https://factory.example.com', WRONG],
+        ['join', 'https://factory.example.com', '--key', WRONG],
+        ['join', 'https://factory.example.com', '--connect', WRONG],
+        ['join', 'https://factory.example.com', f'--connect={WRONG}'],
+        ['join', 'https://factory.example.com', '--header', f'X-Door={WRONG}'],
+        ['join', 'https://factory.example.com', '--header', f'X-Door: {WRONG}'],
+        ['join', 'https://factory.example.com', '--header', WRONG],
+        ['join', WRONG],
+        [WRONG],
+    ],
+)
+def test_a_key_on_the_command_line_is_refused_and_not_repeated(
+    words: list[str], fake: Path, runner_toml: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as no:
+        run(*words, given=(WRONG, SECRET))
+    said = capsys.readouterr()
+    assert no.value.code not in (0, None)
+    assert not shows(f'{no.value}{said.out}{said.err}', WRONG)
+    assert not runner_toml.exists()
+
+
+def test_at_a_terminal_nothing_shows_while_a_key_is_typed(
+    store: Store, address: str, fake: Path, runner_toml: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    prompts: list[str] = []
+    answers = iter([make_key(store, 'machine', 'mac'), SECRET, make_key(store, 'agent', 'mac')])
+
+    def hidden(prompt: str) -> str:
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr(sys, 'stdin', Terminal())
+    monkeypatch.setattr(getpass, 'getpass', hidden)
+    main(['join', address, '--header', 'X-Door', '--connect'])
+    assert len(prompts) == 3
+    assert config.read(runner_toml).headers == {'X-Door': SECRET}
+
+    def seen(_: str) -> str:
+        warnings.warn('cannot hide it', getpass.GetPassWarning, stacklevel=1)
+        return WRONG
+
+    monkeypatch.setattr(getpass, 'getpass', seen)
+    with pytest.raises(SystemExit, match='would show'):
+        main(['connect'])
+
+
+def test_what_goes_in_a_header_is_asked_and_never_repeated(
+    store: Store, address: str, fake: Path, runner_toml: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    join(store, address, '--header', 'X-Door', '--header', 'X-Id', given=(f'{SECRET} ', 'one'))
+    assert config.read(runner_toml).headers == {'X-Door': SECRET, 'X-Id': 'one'}
+    with pytest.raises(SystemExit, match='X-Door') as no:
+        join(store, address, '--again', '--header', 'X-Door', given=(f'{SECRET}\x00',))
+    said = capsys.readouterr()
+    assert not shows(f'{no.value}{said.out}{said.err}', SECRET)
+
+
+@pytest.mark.parametrize(
+    'lines',
+    [
+        f'key = "{WRONG}\\u0000"',
+        f'key = "{WRONG}\\u00e9"',
+        f'key = {WRONG}',
+        f'key = "{WRONG}"\n{WRONG} = 1',
+        f'key = "{WRONG}"\n[headers]\nX-Door = "{WRONG}\\n"\nX-Other = "{WRONG}\\u0000"',
+        f'key = "{WRONG}"\n[headers]\n"X-Door: {WRONG}" = "1"',
+    ],
+)
+def test_a_wrong_line_in_runner_toml_is_told_before_the_runner_logs_it(lines: str, runner_toml: Path) -> None:
+    runner_toml.parent.mkdir()
+    runner_toml.write_text(f'address = "http://127.0.0.1:1"\n{lines}\n')
+    with pytest.raises(Refused) as no:
+        config.read(runner_toml)
+    assert str(runner_toml) in no.value.said
+    assert not shows(no.value.said, WRONG)
+
+
+@pytest.mark.parametrize(
+    ('lines', 'why'),
+    [
+        ('room = "3"', 'room is a whole number'),
+        ('room = true', 'room is a whole number'),
+        ('show = "no"', 'show is yes or no'),
+        ('root = 3', 'root is text'),
+        ('repos = "github.com/me/*"', 'repos is a list'),
+        ('headers = "X-Test"', 'headers is a set of named values'),
+        ('[headers]\n"X-Test" = 12345', r'X-Test in \[headers\] .* between quotes'),
+        ('[environment]\nROOM = 3', r'\[environment\] .* between quotes'),
+        ('[rewrite]\nthere = 3', r'\[rewrite\] .* between quotes'),
+    ],
+)
+def test_a_line_of_the_wrong_type_in_runner_toml_is_named(lines: str, why: str, runner_toml: Path) -> None:
+    runner_toml.parent.mkdir()
+    runner_toml.write_text(f'address = "http://127.0.0.1:1"\nkey = "{WRONG}"\n{lines}\n')
+    with pytest.raises(SystemExit, match=why) as no:
+        run('connect')  # it reads the same file, and ends by itself if it takes it
+    assert str(runner_toml) in str(no.value)
+    assert not shows(str(no.value), WRONG)
+    assert '12345' not in str(no.value)
+
+
+def test_the_keys_are_not_in_what_a_log_may_show(runner_toml: Path) -> None:
+    config.write(runner_toml, 'http://127.0.0.1:1', WRONG, [], {'X-Door': SECRET})
+    told = config.read(runner_toml)
+    assert not shows(repr(told), WRONG)
+    assert not shows(repr(told), SECRET)
+
+
+def test_every_change_to_the_plugin_is_a_newer_version() -> None:
+    """Claude Code takes a written version as it is, and a plugin that has it already stays old. Without
+    one, in either file, the version is the commit the plugin came from, if it comes from this repository."""
+    top = Path(__file__).parent.parent
+    market = json.loads((top / '.claude-plugin/marketplace.json').read_text())
+    (entry,) = market['plugins']
+    plugin = json.loads((top / entry['source'] / '.claude-plugin/plugin.json').read_text())
+    assert (entry['source'], market['name'], plugin['name']) == ('./plugin', 'kairos', 'kairos')
+    assert 'version' not in plugin, 'a written version keeps every machine on the plugin it has'
+    assert 'version' not in entry, 'a written version keeps every machine on the plugin it has'
+
+
+def test_the_page_and_the_docs_give_the_same_line_for_a_newer_plugin() -> None:
+    top = Path(__file__).parent.parent
+    line = 'claude plugin marketplace update kairos && claude plugin update kairos@kairos'
+    assert f'text="{line}"' in (top / 'src/kairos/web/js/settings.js').read_text()
+    assert f'\n{line}\n' in (top / 'docs/install.md').read_text()
+
+
+def test_nothing_kairos_offers_puts_a_key_on_a_command_line() -> None:
+    top = Path(__file__).parent.parent
+    files = [top / 'README.md', *(top / 'docs').glob('*.md')]
+    files += [*(top / 'plugin').rglob('*.md'), *(top / 'src').rglob('*.md')]
+    files += [*(top / 'src/kairos/web/js').glob('*.js'), *(top / 'deploy').iterdir()]
+    option = re.compile(
+        r'--key\b|key=|--connect[ =]\S*KEY|--header \S+=|send\.py\S* ADDRESS|(echo|printf)\b.*ADDRESS'
+    )
+    found = {
+        str(file): lines
+        for file in files
+        if (lines := [line for line in file.read_text().splitlines() if option.search(line)])
+    }
+    # `key=` is also how the page's own parts tell the items of a list apart.
+    found = {
+        f: [x for x in lines if re.search(option, x.replace('key=${', ''))] for f, lines in found.items()
+    }
+    assert {f: lines for f, lines in found.items() if lines} == {}
+    page = (top / 'src/kairos/web/js/settings.js').read_text()
+    # The page shows the key by itself, and nowhere as part of a command.
+    assert page.count('made.key') == page.count('<${Copy} text=${made.key} />') == 1
+    assert 'text="kairos connect"' in page
+
+
+def test_a_session_of_the_factory_has_no_key_to_hand_on(hub: Hub, store: Store) -> None:
+    row = make_key(store, 'agent', 'builder', 'thing', session='s1')
+    answer = hub.web.get('/api/agent/key', headers={'Authorization': f'Bearer {row}'})
+    assert answer.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ('one', 'than', 'is_older'),
+    [
+        ('0.1.0', '0.2.66', True),
+        ('0.2.9', '0.2.10', True),
+        ('0.2.66', '0.2.66', False),
+        ('0.2.67', '0.2.66', False),
+        ('', '0.2.66', False),  # it said nothing yet
+        ('what', '0.2.66', True),
+    ],
+)
+def test_which_version_is_older(one: str, than: str, is_older: bool) -> None:
+    assert older(one, than) is is_older
+
+
+def test_the_page_hears_which_runner_is_old(hub: Hub, store: Store) -> None:
+    floor.hello(store, 'mac', {'runner': '0.1.0'})
+    floor.hello(store, 'server', {'runner': __version__})
+    told: dict[str, Any] = hub.web.get('/api/overview').json()
+    assert told['version'] == __version__
+    assert {m['id']: (m['report']['runner'], m['old']) for m in told['machines']} == {
+        'mac': ('0.1.0', True),
+        'server': (__version__, False),
+    }
+
+
+def test_the_version_counts_the_commits(tmp_path: Path) -> None:
+    at = Path(__file__).parent.parent
+    count = subprocess.run(
+        ['git', '-C', str(at), 'rev-list', '--count', 'HEAD'], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    ask = 'from build_version import version; print(version())'
+    said = subprocess.run([sys.executable, '-c', ask], cwd=at, capture_output=True, text=True, check=True)
+    assert said.stdout.strip() == f'0.2.{count}'
+    (tmp_path / 'build_version.py').write_text((at / 'build_version.py').read_text())
+    said = subprocess.run(
+        [sys.executable, '-c', ask], cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    assert said.stdout.strip() == '0.2.0'

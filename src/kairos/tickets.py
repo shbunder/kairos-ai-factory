@@ -229,14 +229,15 @@ def add(
     history: bool = False,
     **fields: Any,
 ) -> Row:
-    """`history`: it comes from an earlier board, so it may already stand where only the owner moves one."""
+    """`history`: it comes from an earlier board, so it may already stand where only the owner moves one.
+    That counts for a session the owner opened by hand, not for one Kairos started."""
     who.may_change(project)
     settings = projects.get(store, project)['settings']
     states = [s['id'] for s in settings['states']]
     state = state or states[0]
     if state not in states:
         raise Refused(f'{state} is not a state here. Choose from: {", ".join(states)}.')
-    if not history and any(s['id'] == state and s.get('owner') for s in settings['states']):
+    if not (history and who.by_hand) and any(s['id'] == state and s.get('owner') for s in settings['states']):
         who.only_owner(f'add a ticket in {state}')
     chosen = {k: v for k, v in fields.items() if k in EDITABLE and v is not None}
     if chosen.get('assignee'):

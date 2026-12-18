@@ -23,9 +23,9 @@ class Order:
     folder: Path  # where it works
     notes: Path  # a private folder of its own, outside the code
     hub: str
-    key: str
-    headers: dict[str, str]
-    environment: dict[str, str]
+    key: str = field(repr=False)
+    headers: dict[str, str] = field(repr=False)
+    environment: dict[str, str] = field(repr=False)
     model: str = ''
     permission_mode: str = 'auto'
     resume: bool = False
@@ -40,7 +40,9 @@ class Heard:
 
     lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble, text}
     turn_over: bool = False
-    took: bool = False  # the agent itself did or said this, so it surely has what it was given before
+    read: list[str] = field(default_factory=list)  # the agent read these messages just now, by their ids
+    took: bool = False  # the agent itself did or said this, with all that it had read before
+    own: bool = False  # with `turn_over`: the agent began that turn by itself, so it answers no message
     cost: float = 0  # what this process has cost so far, in dollars
     address: str = ''  # where the agent's own app shows this session, and the name it has there
     seen_as: str = ''
@@ -68,8 +70,9 @@ class CodingAgent(Protocol):
 
     def environment(self, order: Order) -> dict[str, str]: ...
 
-    def message(self, text: str) -> str:
-        """One message from a person, as a line for its input."""
+    def message(self, text: str, id: str) -> str:
+        """One message from a person, as a line for its input. `id`: a uuid, by which `read` names it once the
+        agent read it. An agent that cannot tell never names it: then its words are told again, marked."""
         ...
 
     def read(self, line: str) -> Heard: ...
@@ -91,6 +94,11 @@ class CodingAgent(Protocol):
     def state(self) -> Row:
         """The machine's sign-in and plan: signed_in_until, plan, version, trouble, and `shows`: whether
         its sessions can be seen in the agent's own app."""
+        ...
+
+    def connect(self, address: str, key: str) -> None:
+        """Gives the sessions a person opens on this machine the factory's tools, from now on. The key
+        goes where this agent keeps its secrets, and never on a command line."""
         ...
 
     def others(self) -> list[Row] | None:

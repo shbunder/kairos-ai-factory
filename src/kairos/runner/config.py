@@ -3,16 +3,74 @@
 import fnmatch
 import json
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import httpx
+
 from kairos.errors import Refused
+from kairos.given import only
 from kairos.projects import is_plain, repo_key
+
+KEY = re.compile(r'kairos_(?:owner|machine|agent)_([A-Za-z0-9_-]+)')
+HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+
+# What each line of runner.toml must be. In the last three, every value is text.
+SHAPE = {
+    'address': str, 'key': str, 'repos': [str], 'name': str, 'kind': str, 'root': str, 'room': int,
+    'agents': [str], 'show': bool, 'rewrite': dict, 'headers': dict, 'environment': dict,
+}  # fmt: skip
 
 
 def config_path() -> Path:
     return Path(os.environ.get('KAIROS_RUNNER', '~/.config/kairos/runner.toml')).expanduser()
+
+
+# These look before anything is sent: the error of a library repeats what it could not send. And none of
+# them says what it was given: it may be a key, or a piece of one, in the wrong place.
+
+
+def a_key(text: str) -> str:
+    key = text.strip()
+    if not KEY.fullmatch(key):
+        raise Refused(
+            'That is not a key of Kairos. Copy it whole from the settings page: it starts with kairos_'
+        )
+    return key
+
+
+def an_address(text: str) -> str:
+    try:
+        url = httpx.URL(text)
+    except httpx.InvalidURL:
+        url = httpx.URL('')
+    if url.scheme not in ('http', 'https') or not url.host:
+        raise Refused('The address of the factory must be like https://factory.example.com')
+    return text.rstrip('/')
+
+
+def a_header_name(text: str) -> str:
+    if not HEADER.fullmatch(text) or KEY.fullmatch(text):
+        raise Refused('A header is given by its name only, like X-Door. What goes in it is asked for.')
+    return text
+
+
+def a_header(name: str, value: str) -> str:
+    value = value.strip()
+    if not value or not value.isascii() or not value.isprintable():
+        raise Refused(f'What was given for the header {a_header_name(name)} cannot be sent. Copy it again.')
+    return value
+
+
+def without(text: str, key: str) -> str:
+    """What another program said, unless any piece of the key is in it."""
+    found = KEY.fullmatch(key)
+    part = found[1] if found else key
+    if any(part[at : at + 4] in text for at in range(max(1, len(part) - 3))):
+        return '(not shown here, because the key is in it)'
+    return text
 
 
 @dataclass(frozen=True)
@@ -21,7 +79,7 @@ class Config:
     call, for a door in front of the hub. `environment`: given to the coding agent, like an API key."""
 
     address: str
-    key: str
+    key: str = field(repr=False)
     repos: tuple[str, ...]
     name: str = ''
     kind: str = ''
@@ -32,8 +90,8 @@ class Config:
     # How this machine reaches a repository, when not by the address the project gives. The start of the
     # address as given, and what to use for it: "https://github.com/" = "git@github.com:"
     rewrite: dict[str, str] = field(default_factory=dict)
-    headers: dict[str, str] = field(default_factory=dict)
-    environment: dict[str, str] = field(default_factory=dict)
+    headers: dict[str, str] = field(default_factory=dict, repr=False)
+    environment: dict[str, str] = field(default_factory=dict, repr=False)
 
     def allows(self, repo: str) -> bool:
         key = repo_key(repo)
@@ -45,14 +103,40 @@ class Config:
 def read(path: Path) -> Config:
     if not path.is_file():
         raise Refused(f'This machine has not joined a factory: {path} is not there. Run `kairos join`.')
-    told = tomllib.loads(path.read_text())
+    try:
+        told = tomllib.loads(path.read_text())
+    except tomllib.TOMLDecodeError as problem:
+        where = re.search(r'\(at [a-z0-9, ]+\)$', str(problem))
+        raise Refused(f'{path} cannot be read {where[0] if where else ""}. Is a quote missing?') from None
     unknown = set(told) - set(Config.__dataclass_fields__)
     if unknown or not told.get('address') or not told.get('key'):
         raise Refused(f'{path} needs an address and a key{", and has unknown lines" if unknown else ""}.')
+    try:
+        told = only(told, SHAPE)
+    except Refused as no:
+        raise Refused(
+            f'{path}: write one line another way, text between quotes, and a number, true or false without: '
+            f'{no.said}'
+        ) from None
+    try:
+        for part in ('headers', 'environment', 'rewrite'):
+            for name, value in told.get(part, {}).items():
+                if not isinstance(value, str):  # only the name of a header is known not to be a key
+                    line = (
+                        f'{a_header_name(name)} in [{part}]' if part == 'headers' else f'a line in [{part}]'
+                    )
+                    raise Refused(f'{line} is not text: put what is after the = between quotes.')
+        safe = {
+            'address': an_address(told['address']),
+            'key': a_key(told['key']),
+            'headers': {a_header_name(k): a_header(k, v) for k, v in told.get('headers', {}).items()},
+        }
+    except Refused as no:
+        raise Refused(f'{path}: {no.said}') from None
     return Config(
         **{
             **told,
-            'address': told['address'].rstrip('/'),
+            **safe,
             'repos': tuple(told.get('repos', [])),
             'agents': tuple(told.get('agents', Config.agents)),
             'root': Path(told.get('root', '~/kairos')).expanduser(),

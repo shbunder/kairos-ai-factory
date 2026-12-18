@@ -6,7 +6,7 @@ the same turn).
 
 It also stands in for Claude's cloud: `--cloud` starts a session there, which commits and pushes to the
 branch it finds; `-p --cloud <id>` sends it words; `--teleport` shows a copy and saves it when left.
-Files beside the log change how it behaves while they are there: `slow` (a start takes two seconds),
+Files beside the log change how it behaves while they are there: `held` (a start does not go on),
 `refuses` (no start), `deaf` (no words arrive), `blind` (no copy is made), `busy` (no turn is over yet).
 """
 
@@ -33,6 +33,14 @@ def permission() -> str:
     return json.loads(done.stdout)['hookSpecificOutput']['decision']['behavior']
 
 
+def reads(line: str) -> str:
+    """Says that it read this message, as Claude Code does."""
+    told = json.loads(line)
+    if '--replay-user-messages' in sys.argv:
+        tell(**told, isReplay=True)
+    return told['message']['content']
+
+
 def answer(text: str, turn: int) -> None:
     if 'please crash' in text:
         sys.exit('out of memory')
@@ -41,7 +49,7 @@ def answer(text: str, turn: int) -> None:
     if 'please show' in text:
         tell(type='kairos-place', address='https://app.example/s1', name='Kairos thing builder T-1')
     if 'please take along' in text:
-        text = 'together ' + json.loads(sys.stdin.readline())['message']['content']
+        text = 'together ' + reads(sys.stdin.readline())
         tell(type='assistant', message={'content': [{'type': 'text', 'text': text}]})
         tell(type='result', is_error=False, total_cost_usd=0.5)
         return
@@ -80,8 +88,8 @@ def cloud_turn(text: str) -> None:
 
 
 def cloud_start(text: str) -> None:
-    if cloud_is('slow'):
-        time.sleep(2)
+    while cloud_is('held'):
+        time.sleep(0.05)
     if cloud_is('refuses'):
         sys.exit('Error: the cloud has no access to this repository')
 
@@ -125,6 +133,31 @@ def cloud_copy() -> None:
             return
 
 
+def plugin() -> None:
+    given = sys.stdin.read()
+    with Path(os.environ['FAKE_LOG']).open('a') as file:
+        file.write(json.dumps({'args': sys.argv[1:], 'given': given}) + '\n')
+    if sys.argv[2:4] == ['marketplace', 'list']:
+        print(os.environ.get('FAKE_MARKETPLACES', '[]'))
+    if sys.argv[2] == os.environ.get('FAKE_PLUGIN_WAITS'):
+        time.sleep(60)
+    if sys.argv[2] == os.environ.get('FAKE_PLUGIN_FAILS'):
+        cut = int(os.environ.get('FAKE_PLUGIN_CUTS') or 0)
+        sys.exit(f'no such thing: {given[cut:]}')
+
+
+def cloud() -> None:
+    with Path(os.environ['FAKE_LOG']).open('a') as file:
+        file.write(json.dumps({'args': sys.argv[1:], 'env': sorted(os.environ)}) + '\n')
+    if '-p' in sys.argv:
+        if cloud_is('deaf'):
+            sys.exit('Error: no connection')
+        cloud_turn(sys.stdin.read())
+        print(json.dumps({'ok': True}))
+    else:
+        cloud_start(option('--cloud'))
+
+
 def main() -> None:
     if '--version' in sys.argv:
         print('9.9.9 (Claude Code)')
@@ -134,18 +167,12 @@ def main() -> None:
         print('Current week (all models): 78% used · resets Dec 18, 2am (UTC)')
     elif sys.argv[1:2] == ['agents']:
         print(os.environ.get('FAKE_AGENTS', '[]'))
+    elif sys.argv[1:2] == ['plugin']:
+        plugin()
     elif '--teleport' in sys.argv:
         cloud_copy()
     elif '--cloud' in sys.argv:
-        with Path(os.environ['FAKE_LOG']).open('a') as file:
-            file.write(json.dumps({'args': sys.argv[1:], 'env': sorted(os.environ)}) + '\n')
-        if '-p' in sys.argv:
-            if cloud_is('deaf'):
-                sys.exit('Error: no connection')
-            cloud_turn(sys.stdin.read())
-            print(json.dumps({'ok': True}))
-        else:
-            cloud_start(option('--cloud'))
+        cloud()
     else:
         log = Path(os.environ['FAKE_LOG'])
         seen = {'args': sys.argv[1:], 'folder': str(Path.cwd()), 'env': sorted(os.environ)}
@@ -153,7 +180,7 @@ def main() -> None:
             file.write(json.dumps(seen) + '\n')
         tell(type='system', subtype='init')
         for turn, line in enumerate(sys.stdin, 1):
-            answer(json.loads(line)['message']['content'], turn)
+            answer(reads(line), turn)
 
 
 if __name__ == '__main__':

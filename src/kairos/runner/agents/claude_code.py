@@ -8,17 +8,24 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order, claude_seen
+from kairos.runner.config import without
 from kairos.runner.machine import ask
 from kairos.store import Row
 
 # The orchestrator hands out work; it has no hands of its own.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
+# Where the plugin comes from, and the name it has once it is there.
+MARKETPLACE = 'shbunder/kairos-ai-factory'
+MARKETPLACE_NAME = 'kairos'
+PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
 
@@ -44,6 +51,7 @@ class ClaudeCode:
         seen = order.show and self.shows()
         name = f'Kairos {order.project} {order.name}'.replace('  ', ' ') if seen else order.name
         hidden = ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json']
+        hidden += ['--replay-user-messages']  # it repeats each message at the moment it reads it
         command = [
             'claude', *(['--remote-control', name] if seen else hidden),
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
@@ -90,8 +98,8 @@ class ClaudeCode:
             'KAIROS_HEADERS': json.dumps(order.headers),
         }
 
-    def message(self, text: str) -> str:
-        return json.dumps({'type': 'user', 'message': {'role': 'user', 'content': text}})
+    def message(self, text: str, id: str) -> str:
+        return json.dumps({'type': 'user', 'uuid': id, 'message': {'role': 'user', 'content': text}})
 
     def read(self, line: str) -> Heard:
         try:
@@ -103,6 +111,8 @@ class ClaudeCode:
             lines = [said for part in message.get('content') or [] if (said := _line(part))]
             # Claude Code says itself that it could not reach the model, in such a message.
             return Heard(lines=lines, took=message.get('model') != '<synthetic>')
+        if told.get('type') == 'user' and told.get('isReplay') and told.get('uuid'):
+            return Heard(read=[told['uuid']])
         if told.get('type') == 'result':
             return self._result(told)
         if told.get('type') == claude_seen.PLACE:
@@ -111,7 +121,11 @@ class ClaudeCode:
 
     def _result(self, told: Row) -> Heard:
         went_wrong = bool(told.get('is_error'))
-        heard = Heard(turn_over=True, took=not went_wrong, cost=float(told.get('total_cost_usd') or 0))
+        # Such as when a program it left running in the background ends.
+        origin = told.get('origin')
+        own = isinstance(origin, dict) and origin.get('kind') == 'task-notification'
+        cost = float(told.get('total_cost_usd') or 0)
+        heard = Heard(turn_over=True, took=not went_wrong, own=own, cost=cost)
         if went_wrong:
             why = str(
                 told.get('result') or '; '.join(map(str, told.get('errors') or [])) or told.get('subtype')
@@ -142,6 +156,22 @@ class ClaudeCode:
         out['plan'] = _plan(ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env))
         return out
 
+    def connect(self, address: str, key: str) -> None:
+        """The plugin, for this user. Asked by the person at the machine, so in their own environment."""
+        try:
+            _plugin('install', 'kairos', '--marketplace', MARKETPLACE)
+        except Refused:
+            if _from_elsewhere():
+                raise Refused(
+                    'The Kairos plugin on this machine came from another place, such as a folder: run '
+                    f'`claude plugin marketplace remove {MARKETPLACE_NAME}`, and then `kairos connect` again.'
+                ) from None
+            raise
+        # Install leaves one that is there as it is, and update looks only at what was fetched last.
+        _plugin('marketplace', 'update', MARKETPLACE_NAME)
+        _plugin('update', PLUGIN)
+        _plugin('configure', PLUGIN, '--values-stdin', given=json.dumps({'address': address, 'key': key}))
+
     def others(self) -> list[Row] | None:
         listed = _json(ask('claude', 'agents', '--json', env=_clean_environment()))
         if listed is None:
@@ -162,6 +192,30 @@ class ClaudeCode:
 
 def _window(session: str) -> str:
     return f'kairos-{session[:8]}'
+
+
+def _from_elsewhere() -> bool:
+    """Claude Code adds no second marketplace under a name it has."""
+    listed = _json(ask('claude', 'plugin', 'marketplace', 'list', '--json')) or []
+    return any(one['name'] == MARKETPLACE_NAME and one.get('repo') != MARKETPLACE for one in listed)
+
+
+def _plugin(*words: str, given: str = '') -> None:
+    command = ['claude', 'plugin', *words]
+    try:
+        done = subprocess.run(
+            command, input=given, capture_output=True, text=True, timeout=180, check=False
+        )  # fmt: skip
+        said = '' if done.returncode == 0 else (done.stderr.strip() or done.stdout.strip() or 'nothing')
+    except subprocess.TimeoutExpired:
+        said = 'nothing, for three minutes'
+    if said:
+        if given:  # it may repeat the key it was given
+            said = without(said, json.loads(given)['key'])
+        raise Refused(
+            f'`{" ".join(command)}` did not work. Claude Code said: {said[-500:]}\n'
+            'An old Claude Code may not know this command: run `claude update` and try again.'
+        )
 
 
 def _json(text: str) -> Any:

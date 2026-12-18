@@ -77,9 +77,9 @@ def leads(store: Store) -> list[Row]:
 def ready_lead(store: Store) -> str:
     floor.hello(store, 'box', BOX)
     floor.talk(store, OWNER, 'thing', 'Hello')
-    does_all(store)
+    (job,) = does_all(store)
     (one,) = leads(store)
-    floor.heard(store, 'box', one['id'], {'state': 'idle'})
+    floor.heard(store, 'box', one['id'], {'state': 'turn', 'took': [job['id']]})
     return one['id']
 
 

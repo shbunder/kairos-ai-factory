@@ -49,15 +49,17 @@ The orchestrator is a Claude Code session like the others, with another role. Th
 
 What you say goes to the orchestrator that is there now. One that you stopped, or that failed, does not come back: what you write after that, an answer to a question it asked, or a decision you overturn starts a fresh one. The fresh one starts when the program of the other one has ended, so there are never two at work. It does not wait for a machine that is off: the one there counts as over, its key is dead, so it can change nothing any more, and its program is stopped when that machine is back. When no machine is on, a message is refused and you see why; an answer and an overturned decision are kept and told as soon as one is on.
 
-Nothing you said counts as told before a session surely took it: before the agent did or said something after it got your words, or finished its turn. That holds for every session, not only for the orchestrator. What becomes of your words stands in one table, in `src/kairos/hearing.py`:
+Nothing you said counts as told before a session surely took it: before the agent itself said that it read your words, and then did something or said something. That a machine has them is not enough, nor that the agent is at work: it may be in a turn that it began by itself. That holds for every session, not only for the orchestrator. What becomes of your words stands in one table, in `src/kairos/hearing.py`:
 
 | Your words are | Stop, or the session ends or fails | The runner restarts | The machine could not give them |
 |---|---|---|---|
 | still in the hub | the next session gets them, as new | the same session gets them, as new | does not happen |
-| with the machine, no sign yet that the agent took them | the next session gets them, marked | the same session gets them again, marked | the next session gets them, as new |
-| taken by the agent | told | told | does not happen |
+| with the machine, and the agent did not show yet that it read them | the next session gets them, marked | the same session gets them again, marked | the next session gets them, as new |
+| read by the agent, which then did or said something | told | told | does not happen |
 
 *Marked* means: the hub says that they may have been heard and done before, and that the session must look at that first. So nothing is done twice because it was told twice. If the next session does not take them either, they go on to the one after it. Words for the next session do not start one by themselves: they go along with the next thing it is told.
+
+The same table decides what a machine is offered again after its runner restarted, so nothing the agent surely read is offered twice. When Kairos itself is replaced by a newer version, what an older one left on its way is put into this table first, by `src/kairos/older.py`. What nobody can know then, such as whether a session in the middle of its turn had read your last words, is told marked. The same holds for a machine whose runner is older than this: it cannot tell what was read, so all it was given is told to the next session too, marked, until that runner is renewed.
 
 If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages to read, each with who said it.
 
@@ -179,8 +181,14 @@ A field of a ticket, a document or a message that is not of the type it must hav
 |---|---|---|
 | Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
-| Agent | Claude Code, opened by you | Tickets, documents, roles, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
+| Agent | Claude Code, opened by you | Tickets, documents, role texts, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator: every ticket of the project, and sessions |
+
+**What agents are told is yours.** The documents under `roles/` are changed only by you on the page, and by a session you opened by hand. A session Kairos started is refused, whatever its role, the orchestrator too: it asks you. So are members, guests and machines. This holds for every way in: the tool, the page, and an address for bringing files in, which may do no more than the session that asked for it. The address of a session Kairos started ends with that session; one made by hand works for its whole hour, also when you end the key it was made with.
+
+**A state marked for you is closed to new tickets too**, however they are made. There is one exception: a session you opened by hand may bring in the tickets of an earlier board through such an address, and those may already stand there.
+
+Kairos knows a session opened by hand by its key: one for Claude Code, made under Settings. It does not see who uses that key, so whoever has it counts as you. Keep it off a machine or an account that others use.
 
 A session that wants to do something Claude Code does not allow by itself asks you, on the page, and you see all of it. What is too long to show cannot be allowed. No answer is a no. Kairos never starts an agent with its permission checks switched off.
 

@@ -123,9 +123,8 @@ GROWN = (
     ('asks', 'says', "TEXT NOT NULL DEFAULT 'ask'"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
-    # What somebody said in it, and how far that came: see hearing.py. Empty on what is older than that.
-    ('jobs', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
-    ('jobs', 'words', "TEXT NOT NULL DEFAULT ''"),
+    # What somebody said in it: see hearing.py. `null` is a job of an older version: see older.py.
+    ('jobs', 'entries', "TEXT NOT NULL DEFAULT 'null'"),
     # The job that brings it to the orchestrator.
     ('messages', 'job', "TEXT NOT NULL DEFAULT ''"),
     # Whether an answer went on its way to a session. What is older than this counts as told.
@@ -181,7 +180,7 @@ class Store:
         self._changed = threading.Condition()
         self._news: list[tuple[int, str, str]] = []
         self._count = 0
-        self._over = False
+        self.over = False  # the hub stops: nobody waits for a change any more
 
     @contextmanager
     def change(self) -> Generator[None]:
@@ -267,7 +266,7 @@ class Store:
     def news(self, after: int, wait: float) -> tuple[int, list[tuple[str, str]]]:
         """What changed since `after`; waits for the first change. More than the list holds: ('*', '*')."""
         with self._changed:
-            self._changed.wait_for(lambda: self._over or self._count > after, timeout=wait)
+            self._changed.wait_for(lambda: self.over or self._count > after, timeout=wait)
             fresh = [item for item in self._news if item[0] > after]
             if fresh and fresh[0][0] > after + 1:
                 return self._count, [('*', '*')]
@@ -275,13 +274,13 @@ class Store:
 
     def wait(self, after: int, wait: float) -> int:
         with self._changed:
-            self._changed.wait_for(lambda: self._over or self._count > after, timeout=wait)
+            self._changed.wait_for(lambda: self.over or self._count > after, timeout=wait)
             return self._count
 
     def stop_waiting(self) -> None:
         """The hub stops: whoever waits for a change goes home now."""
         with self._changed:
-            self._over = True
+            self.over = True
             self._changed.notify_all()
 
     def close(self) -> None:

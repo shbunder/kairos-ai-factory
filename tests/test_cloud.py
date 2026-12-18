@@ -2,14 +2,13 @@
 
 import json
 import shutil
-import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 import pytest
 from conftest import AGENT, Floor, People, git, until
 
-from kairos import floor, projects, spoken, tickets
+from kairos import floor, hearing, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.runner import session as session_module
 from kairos.runner.agents import Order, claude_cloud
@@ -63,6 +62,8 @@ def test_a_ticket_is_built_in_the_cloud(cloud: Floor, repo: Path, tmp_path: Path
     until(lambda: cloud.session(id)['said'] == 'cloud heard: One more coat')
     cloud.reaches(id, 'ended')
     assert cloud.lines(id).count('I begin') == 2  # what was told before is not told again
+    # The copy of the conversation shows that it read both.
+    assert [job['state'] for job in hearing.of_session(cloud.store, id)] == [hearing.HEARD] * 2
 
 
 def begin(cloud: Floor, title: str = 'Paint') -> str:
@@ -118,47 +119,54 @@ def test_stop_is_over_only_when_the_cloud_is(cloud: Floor) -> None:
     assert tickets.get(cloud.store, 'thing', 'T-1')['session'] is None
 
 
-def starting(cloud: Floor, id: str) -> bool:
-    kept = cloud.root / 'sessions' / id / 'cloud.json'
-    return kept.exists() and json.loads(kept.read_text())['starting']
+@pytest.fixture
+def held(cloud: Floor) -> Generator[Path]:
+    """A start goes no further than its window until this file is gone."""
+    file = cloud.log.with_name('held')
+    file.touch()
+    yield file
+    file.unlink(missing_ok=True)
+
+
+def all_passed_on(cloud: Floor) -> bool:
+    return not cloud.store.all("SELECT 1 FROM jobs WHERE state IN ('waiting', 'taken', 'again', 'retaken')")
 
 
 @tmux
-def test_stop_during_the_start_reaches_the_session_that_begins(cloud: Floor) -> None:
-    cloud.log.with_name('slow').touch()
+def test_stop_during_the_start_reaches_the_session_that_begins(cloud: Floor, held: Path) -> None:
     id = begin(cloud)
-    until(lambda: starting(cloud, id))
+    until(lambda: begins(cloud))
     floor.stop(cloud.store, OWNER, id)
+    until(lambda: all_passed_on(cloud))
+    held.unlink()
     one = cloud.reaches(id, 'ended')
     assert one['address'] and words(cloud) == [claude_cloud.STOP]
 
 
 @tmux
-def test_a_start_whose_program_was_killed_is_found_again(cloud: Floor) -> None:
-    cloud.log.with_name('slow').touch()
+def test_a_start_whose_program_was_killed_is_found_again(cloud: Floor, held: Path) -> None:
     id = begin(cloud)
-    window = ['tmux', 'has-session', '-t', f'=kairos-{id[:8]}-start']
-    until(lambda: subprocess.run(window, capture_output=True).returncode == 0)
+    until(lambda: begins(cloud))
     cloud.runner.running[id]._process.kill()
     assert 'may go on' in cloud.reaches(id, 'waiting')['waiting'] and holds(cloud, id)
     floor.say(cloud.store, OWNER, id, 'How far are you?')
+    held.unlink()
     cloud.reaches(id, 'ended')
     assert len(begins(cloud)) == 1 and words(cloud) == ['How far are you?']
 
 
 @tmux
-def test_a_start_nobody_knows_of_is_neither_over_nor_made_again(cloud: Floor) -> None:
-    cloud.log.with_name('slow').touch()
+def test_a_start_nobody_knows_of_is_neither_over_nor_made_again(cloud: Floor, held: Path) -> None:
     id = begin(cloud)
-    until(lambda: starting(cloud, id))
+    until(lambda: begins(cloud))  # only now is there a window to close: its notes say so before it opens
     cloud.runner.running[id]._process.kill()
     claude_cloud.Shown(f'kairos-{id[:8]}-start').close()  # as when the machine went down
     cloud.reaches(id, 'waiting')
     floor.say(cloud.store, OWNER, id, 'Go on')
     until(lambda: 'not known whether' in cloud.session(id)['waiting'])
     floor.stop(cloud.store, AGENT, id)
-    until(lambda: not cloud.store.all("SELECT 1 FROM jobs WHERE state IN ('waiting', 'taken')"))
-    assert holds(cloud, id) and len(begins(cloud)) <= 1
+    until(lambda: all_passed_on(cloud))
+    assert holds(cloud, id) and len(begins(cloud)) == 1
     floor.stop(cloud.store, OWNER, id)
     cloud.reaches(id, 'ended')
 
@@ -231,7 +239,11 @@ def test_a_runner_that_comes_back_looks_again_and_says_nothing(
     cloud.runner.over.set()
     until(lambda: not any(one.alive for one in cloud.runner.running.values()))
     floor._job(cloud.store, 'box', 'nothing', '', {})  # the old one still asked for work: it gets this
-    until(lambda: not cloud.store.all("SELECT 1 FROM jobs WHERE state != 'done' AND state != 'failed'"))
+    until(
+        lambda: (
+            not cloud.store.all("SELECT 1 FROM jobs WHERE state IN ('waiting', 'taken', 'again', 'retaken')")
+        )
+    )
     again = go()  # this one starts nothing in the cloud any more, but follows what is there
     until(lambda: id in again.runner.running)
     assert holds(cloud, id)

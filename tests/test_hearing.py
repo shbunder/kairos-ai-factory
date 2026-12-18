@@ -2,8 +2,10 @@
 
 First as the hub keeps it, with a machine played by the test. Then with a runner and programs that run."""
 
+import json
 import os
 import random
+import re
 import signal
 import subprocess
 import sys
@@ -14,10 +16,10 @@ from pathlib import Path
 import pytest
 from conftest import Floor, until
 
-from kairos import asks, floor, hearing, projects, spoken, tickets
+from kairos import asks, floor, hearing, older, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.runner import session as session_module
-from kairos.runner.agents import Heard, Order
+from kairos.runner.agents import Heard, Order, claude_seen
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.run import Runner
 from kairos.store import Row, Store
@@ -63,12 +65,12 @@ class Case:
 
     def sign(self) -> None:
         """The agent did something after all it was given."""
-        given = [job['id'] for job in hearing.of_session(self.store, self.id, 'taken', 'done')]
+        given = [job['id'] for job in hearing.of_session(self.store, self.id)]
         floor.heard(self.store, 'box', self.id, {'lines': [{'kind': 'tool', 'text': 'x'}], 'took': given})
 
     @property
     def job(self) -> Row:
-        return hearing.of_session(self.store, self.id, 'waiting', 'taken', 'done', 'dropped', 'failed')[-1]
+        return hearing.of_session(self.store, self.id)[-1]
 
     def told(self, jobs: list[Row], id: str) -> str:
         """How the words stand in what this session is given: as new, as maybe told before, or not."""
@@ -126,6 +128,23 @@ def heard(case: Case) -> None:
     case.sign()
 
 
+def heard_not_reported(case: Case) -> None:
+    """The report that the job is done got lost."""
+    case.takes()
+    case.sign()
+
+
+def missed(case: Case) -> None:
+    """Its machine could not give it, so that session failed."""
+    case.takes()
+    job_fails(case)
+
+
+def maybe(case: Case) -> None:
+    case.does()
+    dies(case)
+
+
 # What can happen
 
 
@@ -156,7 +175,7 @@ def dies(case: Case) -> None:
 
 
 def job_fails(case: Case) -> None:
-    for job in hearing.of_session(case.store, case.id, 'taken'):
+    for job in hearing.of_session(case.store, case.id, hearing.IN_HAND):
         floor.finished(case.store, 'box', job['id'], 'no network')
 
 
@@ -209,6 +228,19 @@ TABLE: dict[Callable[[Case], None], dict[Callable[[Case], None], tuple[str, str]
         dies: NOTHING, job_fails: NOTHING, stop_then_job_fails: NOTHING, job_lost: NOTHING,
         machine_leaves: NOTHING,
     },
+    heard_not_reported: {
+        nothing: NOTHING, stop: NOTHING, restart: NOTHING, stop_restart: NOTHING, restart_stop: NOTHING,
+        dies: NOTHING, job_fails: NOTHING, stop_then_job_fails: NOTHING, job_lost: NOTHING,
+        machine_leaves: NOTHING,
+    },
+    missed: {
+        nothing: NEW, stop: NEW, restart: NEW, stop_restart: NEW, restart_stop: NEW, dies: NEW,
+        job_fails: NEW, stop_then_job_fails: NEW, job_lost: NEW, machine_leaves: NEW,
+    },
+    maybe: {
+        nothing: MAYBE, stop: MAYBE, restart: MAYBE, stop_restart: MAYBE, restart_stop: MAYBE, dies: MAYBE,
+        job_fails: MAYBE, stop_then_job_fails: MAYBE, job_lost: MAYBE, machine_leaves: MAYBE,
+    },
 }  # fmt: skip
 
 
@@ -249,9 +281,16 @@ def test_each_state_with_each_event(
 
 def test_the_table_knows_every_state_and_event() -> None:
     assert len({frozenset(row) for row in TABLE.values()}) == 1
-    assert {state for row in hearing.AFTER.values() for pair in row.items() for state in pair} == set(
-        hearing.STATES
-    )
+    named = {state for row in hearing.WORDS.values() for pair in row.items() for state in pair}
+    assert named == set(hearing.STATES)
+
+
+def test_only_the_table_changes_the_state_of_a_job() -> None:
+    """And only older.py puts something in a state that another version did not know."""
+    source = Path(hearing.__file__).parent
+    writes = re.compile(r"""set\('jobs'[^)]*\}[^)]*state=|UPDATE jobs SET[^"']*state""")
+    found = [file.name for file in source.rglob('*.py') for _ in writes.findall(file.read_text())]
+    assert found == ['hearing.py', 'older.py'] or found == ['older.py', 'hearing.py']
 
 
 @pytest.mark.parametrize('who', ['lead', 'ticket'])
@@ -312,8 +351,7 @@ def test_a_job_offered_twice_is_the_same_job(store: Store, project: str) -> None
     case = Case.__new__(Case)
     case.store, case.who, case.id = store, 'ticket', old.begin('Next')
     (first,) = case.takes()
-    floor._job(store, 'box', 'say', old.id, {}, hearing.said([WORDS]))
-    hearing.take_back(store, old.id)
+    floor._job(store, 'box', 'kept', old.id, {}, hearing.said([WORDS]), hearing.MISSED)
     job_lost(case)
     assert case.takes() == [first]
     floor.end(store, case.id, 'ended')
@@ -337,11 +375,23 @@ def test_after_a_stop_that_failed_the_session_still_gets_what_waited(store: Stor
     assert case.told(case.takes(), case.id) == 'new'
 
 
-def test_a_turn_counts_for_a_runner_from_before_it_told_of_signs(store: Store, project: str) -> None:
+def test_a_runner_that_does_not_know_what_was_read_leaves_it_in_doubt(store: Store, project: str) -> None:
+    """Its turn may have been one that the agent began by itself."""
     case = Case(store, 'ticket', 'start')
-    case.does()
-    floor.heard(store, 'box', case.id, {'state': 'idle', 'given': []})
-    assert case.job['words'] == hearing.HEARD
+    (job,) = case.does()
+    floor.heard(store, 'box', case.id, {'state': 'idle', 'given': [job['id']]})
+    assert case.job['state'] == hearing.MAYBE
+    fresh = case.begin('And the door')
+    assert case.told(case.does(), fresh) == 'maybe'
+
+
+def test_one_that_was_given_its_words_and_said_nothing_hears_of_a_restart(store: Store, project: str) -> None:
+    case = Case(store, 'lead', 'start')
+    (job,) = case.takes()
+    floor.finished(store, 'box', job['id'])
+    assert floor.session(store, case.id)['state'] == 'queued'
+    restart(case)
+    assert case.told(case.does(), case.id) == 'maybe'
 
 
 def test_an_answer_nobody_waits_for_is_settled_at_once(store: Store, project: str) -> None:
@@ -487,6 +537,14 @@ class Days:
         if one := floor.orchestrator(self.store, 'thing'):
             floor.stop(self.store, OWNER, one['id'])
 
+    def hub_restarts(self) -> None:
+        """The machines go on, and call the new one."""
+        self.store.close()
+        self.store = Store(self.store.folder)
+        older.take_in(self.store)
+        for place in self.places:
+            place.store = self.store
+
     def move(self) -> None:
         place = self.dice.choice(self.places)
         moves = ['take'] * 4 + ['well'] * 4 + ['broken', 'lost', 'sign', 'sign', 'die', 'restart', 'off']
@@ -525,7 +583,9 @@ def test_whatever_happens_nothing_is_lost_and_there_is_one_orchestrator(
     projects.update(store, OWNER, project, settings={'sessions_per_day': 10000})
     days = Days(store, seed)
     for _ in range(150):
-        days.dice.choice([days.talk, days.stop, days.move, days.move, days.move, days.move])()
+        days.dice.choice([days.talk, days.stop, *[days.move] * 4])()
+        if days.dice.random() < 0.05:
+            days.hub_restarts()
         days.one_at_work()
     days.all_goes_well()
 
@@ -539,9 +599,10 @@ def test_whatever_happens_nothing_is_lost_and_there_is_one_orchestrator(
         # And given to no second program without the mark that it may have been told before.
         assert len([part for part in given if word in part and '] New.' in part]) < 2, word
     assert len(days.said) > 5
-    waits = (*hearing.STATES[:3], hearing.MISSED, hearing.MAYBE)
-    left = [job for job in store.all('SELECT words, entries FROM jobs') if job['words'] in waits]
+    ended = (hearing.HEARD, hearing.PASSED)
+    left = [job for job in days.store.all('SELECT state, entries FROM jobs') if job['state'] not in ended]
     assert not [job for job in left if any(not item['here'] for item in job['entries'])]
+    days.store.close()
 
 
 # With a machine that really runs
@@ -609,7 +670,7 @@ def test_a_program_that_dies_at_its_start_heard_nothing(go: Callable[..., Floor]
     fresh = begin(it, 'And the door')
     it.reaches(fresh, 'idle')
     assert re_told(owners(it, fresh), WORDS)
-    assert it.store.all("SELECT 1 FROM jobs WHERE words NOT IN ('heard', 'passed') AND entries != '[]'") == []
+    assert it.store.all("SELECT 1 FROM jobs WHERE state NOT IN ('heard', 'passed') AND entries != '[]'") == []
 
 
 def re_told(heard: str, words: str) -> bool:
@@ -648,64 +709,137 @@ def test_a_program_that_a_killed_runner_left_is_gone_before_the_next_one_begins(
 
 
 class Says:
-    """A stand-in agent that prints the lines it is given, so a test says when the agent shows what."""
+    """A stand-in agent that does what the words of each message say, so a test says what it shows when."""
+
+    program = 'import sys\nfor line in sys.stdin:\n id, words = line.split()\n'
+    program += ' for word in words.split("+"): print(word, id, flush=True)'
 
     def command(self, order: object) -> list[str]:
-        return [sys.executable, '-c', 'import sys\nfor line in sys.stdin: print(line, end="", flush=True)']
+        return [sys.executable, '-c', self.program]
 
     def environment(self, order: object) -> dict[str, str]:
         return {}
 
-    def message(self, text: str) -> str:
-        return text
+    def message(self, text: str, id: str) -> str:
+        return f'{id} {text}'
 
     def read(self, line: str) -> Heard:
+        word, id = line.split()
         kinds = {
             'nothing': Heard(),
+            'read': Heard(read=[id]),
             'trouble': Heard(lines=[{'kind': 'trouble', 'text': 'x'}]),
             'did': Heard(lines=[{'kind': 'tool', 'text': 'x'}], took=True),
             'done': Heard(turn_over=True, took=True),
+            'own': Heard(turn_over=True, took=True, own=True),
             'wrong': Heard(turn_over=True, lines=[{'kind': 'trouble', 'text': 'x'}]),
         }
-        return kinds[line.strip()]
+        return kinds[word]
 
     def clear(self, session: str) -> None: ...
 
+    def away(self, order: object) -> bool:
+        return False
 
-@pytest.mark.parametrize(
-    ('prints', 'closes', 'took'),
-    [
-        (['nothing'], False, []),
-        (['trouble'], False, []),
-        (['did'], False, ['1']),
-        (['wrong'], True, []),  # the model was never reached
-        (['done'], False, ['1']),
-        (['done', 'nothing'], False, ['1']),
-        (['done', 'nothing'], True, ['1', '2']),  # it read all there was, and ended well
-        (['done', 'did'], False, ['1', '2']),
-    ],
-)
-def test_what_is_a_sign_that_the_agent_took_its_words(
-    tmp_path: Path, prints: list[str], closes: bool, took: list[str]
-) -> None:
+
+def says(folder: Path, prints: list[str]) -> tuple[session_module.Running, list[Row]]:
+    """It was given these, and showed all of it."""
     told: list[Row] = []
 
     def tell(_: str, news: Row) -> str:
         told.append(news)
         return ''
 
-    order = Order('s', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {})
+    order = Order('s', 'n', 'builder', 'text', folder, folder, 'http://127.0.0.1:9', 'k', {}, {})
     running = session_module.Running(Says(), order, tell)  # type: ignore[arg-type]
-    for number, line in enumerate(prints, 1):
-        assert running.say(line, str(number))
-        until(lambda number=number: running._heard == number)
+    shown = 0
+    for number, words in enumerate(prints, 1):
+        assert running.say(words, str(number))
+        shown += len(words.split('+'))
+        until(lambda shown=shown: running._heard == shown)
     time.sleep(0.05)
+    return running, told
+
+
+@pytest.mark.parametrize('closes', [False, True])
+@pytest.mark.parametrize(
+    ('prints', 'took'),
+    [
+        (['nothing'], []),
+        (['read'], []),  # it may die before it did anything with it
+        (['did'], []),
+        (['read+trouble'], []),
+        (['read+did'], ['1']),
+        (['read+wrong'], []),  # the model was never reached
+        (['read+done'], ['1']),
+        (['done'], []),  # this agent does not tell what it read
+        (['read+done', 'did'], ['1']),  # in a turn it began by itself, while this message came in
+        (['read+done', 'own'], ['1']),
+        (['read+done', 'own+did'], ['1']),
+        (['read+done', 'own+read+did'], ['1', '2']),
+        (['read+done', 'read+did'], ['1', '2']),
+    ],
+)
+def test_what_is_a_sign_that_the_agent_heard_its_words(
+    tmp_path: Path, prints: list[str], took: list[str], closes: bool
+) -> None:
+    running, told = says(tmp_path, prints)
     running.close() if closes else running.stop()
     running._reader.join(5)
     assert max((news.get('took', []) for news in told), key=len, default=[]) == took
     assert not running.say('done', 'late') and not (tmp_path / 'program').exists()
 
 
+@pytest.mark.parametrize(
+    ('prints', 'over'),
+    [
+        (['read+done'], True),
+        (['done'], True),
+        (['wrong'], True),  # before it could read anything
+        (['read+done', 'own'], False),  # its own turn: the one of the message is still to come
+        (['read+done', 'own+read+done'], True),
+        (['nothing', 'done'], False),  # it does not tell whether it took both along
+    ],
+)
+def test_a_turn_is_over_when_no_message_waits_for_one(tmp_path: Path, prints: list[str], over: bool) -> None:
+    running, told = says(tmp_path, prints)
+    running.stop()
+    states = [news['state'] for news in told if 'state' in news]
+    assert (states[-1] == 'turn') == over
+
+
 def test_claude_codes_own_words_are_no_sign_of_the_model() -> None:
     line = '{"type": "assistant", "message": {"model": "%s", "content": [{"type": "text", "text": "x"}]}}'
     assert ClaudeCode().read(line % 'claude-opus').took and not ClaudeCode().read(line % '<synthetic>').took
+
+
+def test_claude_code_says_which_message_it_read_and_which_turn_is_its_own() -> None:
+    claude = ClaudeCode()
+    given = json.loads(claude.message('Go', 'one'))
+    assert claude.read(json.dumps({**given, 'isReplay': True})).read == ['one']
+    assert claude.read(json.dumps(given)).read == []  # such as what a tool answered
+    assert claude.read('{"type": "result", "origin": {"kind": "task-notification"}}').own
+    assert not claude.read('{"type": "result", "origin": null}').own
+
+
+def test_in_a_window_the_conversation_file_shows_what_was_read() -> None:
+    asked = claude_seen.Asked()
+    for id, text in (('1', 'Paint it\nred'), ('2', 'ok'), ('3', 'And blue')):
+        asked.add(text, id)
+
+    def reads(**line: object) -> list[str]:
+        return [id for one in asked.read(json.dumps(line)) for id in ClaudeCode().read(one).read]
+
+    def says(text: str) -> Row:
+        return {'content': text}
+
+    assert reads(type='user', message=says('This is ok')) == []
+    assert reads(type='assistant', message=says('ok')) == reads(
+        type='user', isSidechain=True, message=says('ok')
+    )
+    assert reads(type='user', message={'content': [{'type': 'text', 'text': 'Paint it red'}]}) == ['1']
+    assert reads(type='attachment', attachment={'type': 'queued_command', 'prompt': 'ok\nAnd blue'}) == [
+        '2',
+        '3',
+    ]
+    assert asked.waits == [] and asked.read('no line of it') == []

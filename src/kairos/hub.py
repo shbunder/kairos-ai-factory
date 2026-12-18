@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import socket
 import threading
 import time
 import unicodedata
@@ -11,13 +12,28 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
+import uvicorn
 from fastapi import Body, Depends, FastAPI, File, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kairos import asks, bring, crew, decisions, docs, floor, page, projects, screens, sorting, tickets
+from kairos import (
+    __version__,
+    asks,
+    bring,
+    crew,
+    decisions,
+    docs,
+    floor,
+    older,
+    page,
+    projects,
+    screens,
+    sorting,
+    tickets,
+)
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.front import Front
@@ -46,8 +62,22 @@ TEXT = {'text': str}
 type Json = Annotated[dict[str, Any], Body()]
 
 
+class Server(uvicorn.Server):
+    """Runners, pages and questions wait here for news. When the hub stops they are answered first: the end
+    of the app comes only after whoever still waits was cut off with an error."""
+
+    def __init__(self, config: uvicorn.Config, store: Store) -> None:
+        super().__init__(config)
+        self.store = store
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        self.store.stop_waiting()
+        await super().shutdown(sockets)
+
+
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
+    older.take_in(store)
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
 
@@ -61,7 +91,6 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
         async with tools.lifespan(app):
             yield
         over.set()
-        store.stop_waiting()
 
     hub = FastAPI(title='Kairos', docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     hub.state.store = store
@@ -283,6 +312,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 for a in asks.waiting(store, who)
             ],
             'machines': floor.machines_for(store, who),
+            'version': __version__,
             'sessions': floor.sessions(store, who),
             'at': now(),
         }
@@ -316,7 +346,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
         async def stream() -> AsyncGenerator[str]:
             after = store.count
             yield f'event: open\ndata: {json.dumps({"version": hub.state.version})}\n\n'
-            while not await request.is_disconnected():
+            while not (store.over or await request.is_disconnected()):
                 after, topics = await asyncio.to_thread(store.news, after, 15.0)
                 try:  # they may have been taken out of a project, or let go, while this page was open
                     now_is = await asyncio.to_thread(door.who, request)
@@ -478,6 +508,15 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
         who.may_use(found['id'])
         return {k: found[k] for k in ('id', 'name', 'about')}
 
+    @hub.get('/api/agent/key')
+    def fits(request: Request) -> Row:
+        """May this key stay on a machine, for the sessions opened there by hand? With the owner's, every
+        session would answer for the owner; one of a session ends with it."""
+        who = door.program(request)
+        if who.kind != 'agent' or who.session:
+            raise Refused('It must be a key for Claude Code, made under Settings, Connect Claude Code.', 403)
+        return {'project': who.project}
+
     @hub.post('/api/agent/bring/{word}')
     def take(word: str, told: Json) -> Row:
         return bring.take(store, bring.who_brings(store, word), told)
@@ -554,7 +593,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
         while True:
             after = store.count
             jobs = await asyncio.to_thread(floor.take, store, name)
-            if jobs or time.monotonic() > until:
+            if jobs or store.over or time.monotonic() > until:
                 return jobs
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
 
@@ -598,7 +637,7 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
             if who.session is None or row['session'] != who.session:
                 raise Refused('That is not your question.', 403)
             held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
-            if (row['answered'] is not None and not held) or time.monotonic() > until:
+            if (row['answered'] is not None and not held) or store.over or time.monotonic() > until:
                 return {'answer': None if held else row['answer']}
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
 

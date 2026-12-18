@@ -6,7 +6,9 @@ import signal
 import subprocess
 import threading
 import time
+import uuid
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from kairos.runner.agents import CodingAgent, Heard, Order
@@ -18,6 +20,17 @@ PATIENCE = 10.0  # for a program to end by itself, before it is killed
 PROGRAM = 'program'  # in its notes while its program runs: the number of that
 
 type Tell = Callable[[str, Row], str]
+
+
+@dataclass
+class Given:
+    """A message on its way to the agent. `job`: the hub's name for it. `id`: the one the agent gets."""
+
+    job: str
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    read: bool = False  # the agent said so
+    took: bool = False  # and then did or said something: only now the hub may count it as heard
+    over: bool = False  # no turn for it is to come any more
 
 
 class Running:
@@ -35,10 +48,7 @@ class Running:
         self._closing = False
         self._over = False  # the hub has nothing more for it: when the program ends, so does the session
         self._stopped = False
-        self._unanswered = 0  # messages it got and has not finished a turn for
-        self._given: list[str] = []
-        self._written = 0  # of those, how many reached its program
-        self._took = 0  # and how many the agent surely took: the first ones, as it reads them in order
+        self._given: list[Given] = []
         self._well = False  # its last turn was no failure
         self._heard = 0
         self._count = threading.Lock()
@@ -69,30 +79,26 @@ class Running:
         if not self.alive or self._process.stdin is None:
             return False
         self.quiet_since = None
+        given = Given(job)
         with self._count:
-            self._unanswered += 1
-            self._given.append(job)
+            self._given.append(given)
         # Before it hears: what it says of itself comes later.
         if self.tell(self.id, {'state': 'working'}) in ('ended', 'failed'):
-            self._not_given()  # over for the hub: these words are for the next one
+            self._not_given(given)  # over for the hub: these words are for the next one
             self.close()
             return False
-        with self._count:
-            self._written += 1
         try:
-            self._process.stdin.write(self.agent.message(text) + '\n')
+            self._process.stdin.write(self.agent.message(text, given.id) + '\n')
             self._process.stdin.flush()
         except (OSError, ValueError):  # its program is gone, or its input was closed just now
-            self._not_given()
+            self._not_given(given)
             return False
         return True
 
-    def _not_given(self) -> None:
-        """The last message did not reach its program after all."""
+    def _not_given(self, given: Given) -> None:
+        """This message did not reach its program after all."""
         with self._count:
-            self._given.pop()
-            self._unanswered = max(0, self._unanswered - 1)
-            self._written = len(self._given)
+            self._given.remove(given)
 
     def why(self) -> str:
         """The last words of its program, for when it ended by itself."""
@@ -130,38 +136,51 @@ class Running:
                 continue
         self._reader.join(wait)
 
-    def _signs(self, heard: Heard) -> list[str]:
-        """The messages the agent surely took, as it shows now. Each turn takes at least one: so what it does
-        is about the first one it did not finish a turn for, and the end of a turn is of that one."""
+    def _signs(self, heard: Heard) -> None:
+        """What this line shows of the messages. Only the agent knows when it read one: it may be in a turn
+        that it began by itself while a message comes in."""
         with self._count:
+            for one in self._given:
+                one.read = one.read or one.id in heard.read
+                one.took = one.took or (one.read and heard.took)
             if heard.turn_over:
                 self._well = heard.took
-            if heard.took:
-                done = len(self._given) - self._unanswered
-                self._took = max(self._took, min(done + (not heard.turn_over), self._written))
-            return self._given[: self._took]
+                self._answered(heard)
+
+    def _answered(self, heard: Heard) -> None:
+        """A turn is over: that of the messages it read. When it read none, that of the first one, if it went
+        wrong before that or if this agent does not tell what it read."""
+        open = [one for one in self._given if not one.over]
+        answered = [one for one in open if one.read] or (open[:1] if not heard.own else [])
+        for one in answered:
+            one.over = True
+
+    def _jobs(self, which: str = '') -> list[str]:
+        return [one.job for one in self._given if not which or getattr(one, which)]
 
     def _turn_over(self) -> Row:
         """`idle`, unless another message came in during the turn: then the next turn is about to start.
-        An agent may also have taken that message along in this turn. So when nothing follows, it is idle."""
+        An agent that does not tell what it read may have taken that message along in this turn. So when
+        nothing follows, it is idle."""
         with self._count:
-            self._unanswered = max(0, self._unanswered - 1)
-            if not self._unanswered:
-                return {'state': 'turn', 'given': [*self._given]}
-            timer = threading.Timer(NOTHING_FOLLOWS, self._settle, (self._heard, self._unanswered))
+            waits = [one for one in self._given if not one.over]
+            if not waits:
+                return {'state': 'turn', 'given': self._jobs()}
+            timer = threading.Timer(NOTHING_FOLLOWS, self._settle, (self._heard, waits))
         timer.daemon = True
         timer.start()
         return {'state': 'working'}
 
-    def _settle(self, heard: int, unanswered: int) -> None:
+    def _settle(self, heard: int, waits: list[Given]) -> None:
         with self._count:
             if self._heard != heard or self.away:
                 return
-            self._unanswered -= unanswered
-            over, given = self._unanswered == 0, [*self._given]
-            took = given[: self._took]
+            for one in waits:
+                one.over = True
+            over = all(one.over for one in self._given)
+            news: Row = {'state': 'turn', 'given': self._jobs(), 'took': self._jobs('took')}
         if over and self.alive:
-            self._heed(self.tell(self.id, {'state': 'turn', 'given': given, 'took': took}))
+            self._heed(self.tell(self.id, news))
 
     def _heed(self, state: str) -> None:
         """What the hub answered. `closing`: nothing more will come, so the program may finish and go."""
@@ -182,8 +201,9 @@ class Running:
             heard = self.agent.read(line)
             if not heard.address:  # where its app shows it is no sign of a next turn
                 self._heard += 1
+            self._signs(heard)
             if news := self._news(heard):
-                self._heed(self.tell(self.id, {**news, 'took': self._signs(heard)}))
+                self._heed(self.tell(self.id, {**news, 'took': self._jobs('took')}))
         self._ended(self._process.wait())
 
     def _news(self, heard: Heard) -> Row:
@@ -205,12 +225,9 @@ class Running:
     def _ended(self, code: int) -> None:
         self._program.unlink(missing_ok=True)
         with self._count:
-            # It read its input to the end, and finished its last turn well.
-            if not code and self._closing and not self._stopped and self._well:
-                self._took = self._written
-            took = self._given[: self._took]
+            given, took = self._jobs(), self._jobs('took')
         if self._over and not self._stopped:
-            self.tell(self.id, {'state': 'idle', 'given': [*self._given], 'took': took})
+            self.tell(self.id, {'state': 'idle', 'given': given, 'took': took})
         elif not self._closing:
             self.agent.clear(self.id)
             why = self.why() or f'The program stopped by itself ({code}).'
@@ -223,9 +240,10 @@ class Running:
 def end_left_behind(notes: Path) -> bool:
     """Ends the program that a runner which is gone left at work for this session. Whether there was one."""
     file = notes / PROGRAM
-    if not file.exists():
+    try:
+        pid = int(file.read_text() or 0)
+    except FileNotFoundError:
         return False
-    pid = int(file.read_text() or 0)
 
     def there() -> bool:  # the number may be of another program by now
         return pid > 0 and notes.name in ask('ps', '-ww', '-o', 'args=', '-p', str(pid))
@@ -237,5 +255,5 @@ def end_left_behind(notes: Path) -> bool:
         until = time.monotonic() + PATIENCE
         while there() and time.monotonic() < until:
             time.sleep(0.1)
-    file.unlink()
+    file.unlink(missing_ok=True)  # that program may just have removed it itself
     return True

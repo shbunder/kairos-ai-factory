@@ -82,3 +82,17 @@ def test_a_page_knows_a_newer_version_from_its_own() -> None:
         ['node', '--input-type=module'], input=ask, capture_output=True, text=True, check=True
     )
     assert done.stdout.split() == ['true', 'false', 'false']
+
+
+def test_every_helmet_has_the_outline_of_the_bust() -> None:
+    """The bust, the corner logo and the tab icon are one drawing: crest, helmet, eyes and eye holes."""
+    bust, corner, tab = ((WEB / name).read_text() for name in ('js/talos.js', 'js/lib.js', 'mark.svg'))
+    crest, helmet, eyes = ('M20 34C22 13', 'M58 16c22', 'M35.500 57.500c5')
+    for start in (crest, helmet, eyes):
+        drawn = [re.findall(rf'd="({re.escape(start)}[^"]*)"', one) for one in (bust, corner, tab)]
+        assert len(drawn[0]) == 1
+        assert drawn[0] == drawn[1] == drawn[2], start
+    holes = re.findall(r'd="(M30 55c5[^"]*?z)M52', bust)
+    assert len(holes) == 1
+    assert f'd="{holes[0]}"' in corner
+    assert f'd="{holes[0]}"' in tab

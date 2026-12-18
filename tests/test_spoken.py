@@ -9,7 +9,7 @@ import pytest
 from conftest import AGENT, Hub
 from test_boundaries import call
 
-from kairos import asks, decisions, floor, projects, spoken, tickets
+from kairos import asks, decisions, floor, older, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.hub import _tick
 from kairos.store import Row, Store, now
@@ -531,6 +531,7 @@ def test_a_job_that_waits_since_before_this_is_nobodys(store: Store, project: st
     field = 'prompt' if kind == 'start' else 'text'
     store.add('jobs', id='old', machine='box', kind=kind, session=lead(store)['id'],
               payload={field: FORGED}, created=now())  # fmt: skip
+    older.take_in(store)
     floor.talk(store, OWNER, project, 'Go on')
     old, new = floor.take(store, 'box')
     above, owners = parts(old[field])

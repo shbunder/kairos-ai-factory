@@ -42,6 +42,12 @@ class Who:
     def invited(self) -> bool:
         return self.kind == 'person'
 
+    @property
+    def by_hand(self) -> bool:
+        """A Claude session the owner opened. Every key for Claude Code is the owner's, as long as people have
+        none of their own: this cannot tell who uses it."""
+        return self.kind == 'agent' and self.session is None
+
     def only_owner(self, what: str) -> None:
         if not self.owner:
             raise Refused(f'Only the owner can {what}.', 403)

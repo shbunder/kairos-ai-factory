@@ -17,7 +17,8 @@ def main() -> None:
     if not (address and key and repo):
         return
     url = f'{address.rstrip("/")}/api/agent/project?{urllib.parse.urlencode({"repo": repo})}'
-    ask = urllib.request.Request(url, headers={'Authorization': f'Bearer {key}'})  # noqa: S310 - the owner's own address
+    headers = {'Authorization': f'Bearer {key}', 'User-Agent': 'kairos-start'}
+    ask = urllib.request.Request(url, headers=headers)  # noqa: S310 - the owner's own address
     with urllib.request.urlopen(ask, timeout=3) as answer:  # noqa: S310
         project = json.load(answer)
     print(
