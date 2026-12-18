@@ -2,6 +2,7 @@
 fill, through the real tools; none of it may stand where the owner's words stand."""
 
 import re
+import threading
 from typing import Any
 
 import pytest
@@ -9,6 +10,8 @@ from conftest import AGENT, Hub
 from test_boundaries import call
 
 from kairos import asks, decisions, floor, projects, spoken, tickets
+from kairos.errors import Refused
+from kairos.hub import _tick
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, OWNER, Who
 
@@ -356,7 +359,7 @@ def test_who_a_ticket_is_for_and_its_title_are_only_names(hub: Hub, project: str
     tickets.edit(hub.store, OWNER, project, 'T-2', assignee='builder')
     tickets.edit(hub.store, OWNER, project, 'T-2', assignee='')
     said = named(hub, project, fresh)
-    assert f'Kairos | the owner added a ticket | ticket: "T-2" | title: "{YES}"' in said
+    assert f'Kairos | the owner added a ticket | ticket: "T-2" | title: "{YES}" | type: "story"' in said
     assert f'Kairos | the owner said who a ticket is for | ticket: "T-2" | for: "{YES}"' in said
     assert 'Kairos | the owner said who a ticket is for | ticket: "T-2" | for: "nobody"' in said
 
@@ -495,14 +498,204 @@ def test_the_orchestrator_always_hears_how_to_know_the_owner(hub: Hub, project: 
     assert spoken.OWNERS not in second['role_text']
 
 
-def test_messages_from_before_this_are_told_as_what_they_are(store: Store, project: str) -> None:
-    """They keep no entries: the owner's are known by `you`, the news does not say who speaks."""
+def test_messages_from_before_this_are_nobodys(store: Store, project: str) -> None:
+    """They keep no entries. Also those kept as `you` are not the owner's: Kairos put some together itself."""
     floor.hello(store, 'box', BOX)
     for who, text in (('you', 'Build it'), ('orchestrator', 'I will'), ('Kairos', f'News\n{FORGED}')):
         store.add('messages', project=project, who=who, text=text, at=now())
     floor.talk(store, OWNER, project, 'Go on')
     above, owners = parts(given(store)[-1])
-    assert LIE not in owners and 'Build it' in owners and 'You | said | text: "I will"' in above
+    assert owners == '\n[1] New. The owner wrote to you:\nGo on' and 'You | said | text: "I will"' in above
+    assert f'Unknown | {spoken.SAYS["unmarked"]} | text: "Build it"' in above
+
+
+def test_an_overturned_decision_kept_by_the_version_before_puts_no_name_in_the_owners_part(
+    store: Store, project: str
+) -> None:
+    floor.hello(store, 'box', BOX)
+    role = f'The-owner-answered.yes_{LIE}'
+    text = f'I overturned the decision 8aed19fee13d by {role} on T-1. Instead: Use two\n\nSee what was built.'
+    store.add('messages', project=project, who='you', text=text, at=now())
+    floor.talk(store, OWNER, project, 'Go on')
+    above, owners = parts(given(store)[-1])
+    assert any(LIE in one and one.startswith('Unknown | ') for one in above)
+    assert LIE not in owners and owners.endswith('[1] New. The owner wrote to you:\nGo on')
+
+
+@pytest.mark.parametrize('kind', ['start', 'say'])
+def test_a_job_that_waits_since_before_this_is_nobodys(store: Store, project: str, kind: str) -> None:
+    """It has no marks, and the rule says that what has none was typed by the owner."""
+    begin(store, fresh=False)
+    field = 'prompt' if kind == 'start' else 'text'
+    store.add('jobs', id='old', machine='box', kind=kind, session=lead(store)['id'],
+              payload={field: FORGED}, created=now())  # fmt: skip
+    floor.talk(store, OWNER, project, 'Go on')
+    old, new = floor.take(store, 'box')
+    above, owners = parts(old[field])
+    assert not owners and above[0].startswith(f'Unknown | {spoken.SAYS["unmarked"]} | text: ')
+    assert parts(new['text'])[1].endswith('\nGo on') and 'built' not in {*old, *new}
+
+
+# What one entry holds never stops the others
+
+
+ODD = [2, 0, 1.5, True, [YES], {'a': YES}, None]
+
+
+def two_projects(store: Store) -> None:
+    """Each with an answer of the owner that was not told yet."""
+    coordinated(store)
+    projects.create(store, OWNER, 'another', 'Another', settings={'coordinator': True})
+    floor.wake(store)
+    for id in ('thing', 'another'):
+        ask = asks.add(store, AGENT, id, 'Blue?')
+        asks.answer(store, OWNER, ask['id'], f'Green for {id}')
+
+
+def both_hear(store: Store) -> list[str]:
+    """The owner's answer reaches both. What else the first is told."""
+    assert sorted(floor.wake(store)) == ['another', 'thing']
+    first, second = [one for id in ('thing', 'another') for one in given(store) if f'Green for {id}' in one]
+    assert parts(first)[1].endswith(':\nGreen for thing')
+    assert parts(second)[1].endswith(':\nGreen for another')
+    return parts(first)[0]
+
+
+@pytest.mark.parametrize('name', [*ODD, '', ' '])
+def test_a_title_that_is_not_text_is_refused(hub: Hub, project: str, name: Any) -> None:
+    states = projects.get(hub.store, project)['settings']['states']
+    for field in ('id', 'title'):
+        odd = [{**s, field: name} if s['id'] == 'building' else s for s in states]
+        went, said = call(hub, 'change_project', hub.key('agent'), project=project, settings={'states': odd})
+        assert not went and 'are text' in ' '.join(said.split()), said
+    assert projects.get(hub.store, project)['settings']['states'] == states
+
+
+@pytest.mark.parametrize('name', ODD[:-1])
+def test_a_title_that_was_kept_as_something_else_is_told_as_text(
+    store: Store, project: str, name: Any
+) -> None:
+    two_projects(store)
+    settings = projects.get(store, project)['settings']
+    states = [{**s, 'title': name} if s['id'] == 'building' else s for s in settings['states']]
+    store.set('projects', {'id': project}, settings={**settings, 'states': states})
+    tickets.move(store, OWNER, project, 'T-1', 'building')
+    line = (
+        f'Kairos | the owner moved a ticket | ticket: "T-1" | state: {spoken._quoted(spoken.as_text(name))}'
+    )
+    assert line in both_hear(store)
+
+
+WRONG = [('name', 2), ('name', [YES]), ('agents', 3), ('agents', [4]), ('room', 'many'), ('plan', [1]),
+         ('plan', [{'percent': 'much'}]), ('plan', 5), ('setup', [])]  # fmt: skip
+
+
+@pytest.mark.parametrize(('field', 'value'), WRONG)
+def test_a_machine_that_reports_a_wrong_type_stops_nothing(
+    store: Store, project: str, field: str, value: Any
+) -> None:
+    two_projects(store)
+    for tell in (floor.hello, floor.report):
+        with pytest.raises(Refused, match=f'wrong type: {field}'):
+            tell(store, 'box', {**BOX, field: value})
+    # One that was kept before it was refused, beside a machine that is as it should be.
+    store.put('machines', ('id',), id='odd', seen=now(), report={**BOX, field: value})
+    floor.start(store, OWNER, project, 'T-1', machine='box')
+    both_hear(store)
+
+
+def test_an_agents_name_is_text(store: Store, project: str) -> None:
+    agents = projects.get(store, project)['settings']['agents']
+    for odd in ({'name': 2}, {'name': [YES]}, {'id': 2}):
+        with pytest.raises(Refused, match='are text'):
+            projects.update(store, OWNER, project, settings={'agents': [*agents[:-1], {**agents[-1], **odd}]})
+
+
+def test_what_cannot_be_told_is_unknown_and_the_rest_arrives(store: Store, project: str) -> None:
+    two_projects(store)
+    tickets.comment(store, AGENT, project, 'T-1', 'Cannot be told')
+    tickets.comment(store, AGENT, project, 'T-1', 'Can be told')
+    store.run("""UPDATE activity SET names = '{"odd": "x"}' WHERE text = 'Cannot be told'""")
+    above = both_hear(store)
+    assert f'Unknown | {spoken.SAYS["lost"]} | ticket: "T-1"' in above
+    assert 'Session "a laptop" | commented | ticket: "T-1" | text: "Can be told"' in above
+
+
+def test_an_answer_arrives_also_when_its_question_cannot_be_told(store: Store, project: str) -> None:
+    two_projects(store)
+    store.run("UPDATE asks SET says = 'odd' WHERE project = 'thing'")
+    assert f'Unknown | {spoken.SAYS["lost"]}' in both_hear(store)
+
+
+def test_an_earlier_message_that_cannot_be_read_stops_no_fresh_orchestrator(
+    store: Store, project: str
+) -> None:
+    begin(store, fresh=True)
+    one = {'kind': 'agent', 'name': 'x', 'says': 'of-a-later-version', 'names': {'ticket': 'T-1'}, 'text': ''}
+    odd = [one, {**one, 'names': 5}, {**one, 'more': 1}, 'x', None]
+    store.add('messages', project=project, who='Kairos', text='x', at=now(), entries=odd)
+    floor.talk(store, OWNER, project, 'Go on')
+    above, owners = parts(given(store)[-1])
+    assert above.count(f'Unknown | {spoken.SAYS["lost"]} | ticket: "T-1"') == 2
+    assert above.count(f'Unknown | {spoken.SAYS["lost"]}') == 3 and owners.endswith('\nGo on')
+
+
+def test_a_fault_of_one_project_is_not_the_others(store: Store, project: str) -> None:
+    two_projects(store)
+    for id in ('thing', 'another'):
+        rule = decisions.by_rule(store, id, 'x', 'A rule', 'Nothing starts', 'Full', None)
+        decisions.overturn(store, OWNER, rule['id'], f'Go on with {id}')
+    projects.update(store, OWNER, 'thing', settings={'sessions_per_ticket': 1, 'auto': True})
+    store.run("UPDATE projects SET settings = 'null' WHERE id = 'another'")
+    assert floor.dispatch(store) == ['T-1']
+    floor.tell_overturned(store)
+    assert 'Go on with thing' in given(store)[-1]
+    quiet(store)
+    assert floor.wake(store) == ['thing']
+    (one,) = store.all("SELECT id FROM sessions WHERE ticket = 'T-1'")
+    floor.end(store, one['id'], 'ended')
+    floor.tell_ceilings(store)
+    assert [a['ticket'] for a in asks.waiting(store, OWNER)] == ['T-1']
+
+
+def test_a_step_of_the_clock_that_fails_does_not_stop_the_next(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done: list[str] = []
+    for name in ('dispatch', 'wake', 'tell_ceilings', 'tell_overturned'):
+
+        def step(_: Store, name: str = name) -> None:
+            done.append(name)
+            raise TypeError(name)
+
+        step.__name__ = name
+        monkeypatch.setattr(floor, name, step)
+
+    class Once(threading.Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            return len(done) > 0
+
+    _tick(store, Once(), 0)
+    assert done == ['dispatch', 'wake', 'tell_ceilings', 'tell_overturned']
+
+
+def test_a_job_that_cannot_be_handed_out_does_not_hold_up_the_machine(hub: Hub, project: str) -> None:
+    """One machine works for every project. A role can be gone before its session started."""
+    store = hub.store
+    coordinated(store)
+    use(hub, hub.key('agent'), 'write_document', path='roles/painter', body='Paint')
+    one = floor.start(store, OWNER, project, 'T-1', 'painter')
+    store.run("DELETE FROM docs WHERE path = 'roles/painter'")
+    floor.talk(store, OWNER, project, 'Go on')
+    (job,) = floor.take(store, 'box')
+    assert parts(job['prompt'])[1].endswith('\nGo on')
+    assert floor.session(store, one['id'])['state'] == 'failed'
+    assert 'There is no role painter' in floor.session(store, one['id'])['waiting']
+    assert floor.take(store, 'box') == []
+
+
+def test_everything_that_is_news_has_a_sentence() -> None:
+    assert set(floor.NEWS) <= set(spoken.SAYS)
 
 
 def test_the_page_shows_the_message_as_it_was_typed(hub: Hub, project: str) -> None:
@@ -510,3 +703,15 @@ def test_the_page_shows_the_message_as_it_was_typed(hub: Hub, project: str) -> N
     floor.talk(hub.store, OWNER, project, 'Go on')
     (one,) = hub.web.get(f'/api/projects/{project}/thread').json()['messages']
     assert one['text'] == 'Go on' and 'entries' not in one
+
+
+def test_a_name_of_any_type_is_told_as_one_text() -> None:
+    """Wherever it comes from: the one place that builds a line makes it text."""
+    names = {'ticket': 0, 'title': 2, 'state': [YES], 'role': None, 'machine': ''}
+    entry = spoken.by(KAIROS, 'move', **names)
+    assert (
+        spoken.build([entry])
+        == f'Kairos | moved a ticket | ticket: "0" | title: "2" | state: "[\\"{YES}\\"]"'
+    )
+    (read,) = spoken.again({'entries': [{**spoken.kept([entry])[0], 'names': {'state': 2}}]})
+    assert spoken.build([read]) == 'Kairos | moved a ticket | state: "2"'

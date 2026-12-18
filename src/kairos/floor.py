@@ -6,7 +6,10 @@ the rules (limits, one session per ticket, who may start what); a model never do
 
 import re
 import uuid
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from kairos import asks, crew, decisions, projects, spoken, tickets
 from kairos.errors import Refused, missing
@@ -38,7 +41,9 @@ ROLES = Path(__file__).parent / 'roles'
 
 
 def machines(store: Store) -> list[Row]:
+    """What a machine reported in a wrong type before that was refused counts as not reported."""
     rows = store.all('SELECT * FROM machines ORDER BY id')
+    rows = [{**row, 'report': _fitting(row['report'])} for row in rows]
     return [
         {
             **row,
@@ -94,23 +99,35 @@ def leave(store: Store, name: str) -> None:
     store.tell('', 'machines')
 
 
-def _kept(told: Row) -> Row:
-    fields = (
-        'name',
-        'kind',
-        'agents',
-        'room',
-        'plan',
-        'signed_in_until',
-        'version',
-        'system',
-        'runner',
-        'trouble',
-        'shows',
-        'hides',
-        'setup',
+def _is_plan(value: Any) -> bool:
+    return type(value) is list and all(
+        type(line) is dict and type(line.get('percent', 0)) in (int, float) for line in value
     )
-    return {k: told[k] for k in fields if k in told}
+
+
+# What a machine says about itself, and what each thing must be. Every project's round reads this.
+_REPORT: dict[str, Callable[[Any], bool]] = {
+    **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner', 'trouble'), lambda v: type(v) is str),
+    'agents': lambda v: type(v) is list and all(type(one) is str for one in v),
+    'room': lambda v: type(v) is int,
+    'plan': _is_plan,
+    'signed_in_until': lambda v: type(v) in (int, float),
+    'shows': lambda v: type(v) is bool,
+    'hides': lambda v: type(v) is bool,
+    'setup': lambda v: type(v) is dict,
+}
+
+
+def _fitting(told: Row) -> Row:
+    return {name: told[name] for name, fits in _REPORT.items() if name in told and fits(told[name])}
+
+
+def _kept(told: Row) -> Row:
+    """A field that is empty (null) counts as not given."""
+    out = _fitting(told)
+    if wrong := [name for name in _REPORT if told.get(name) is not None and name not in out]:
+        raise Refused(f'What this machine says about itself has the wrong type: {", ".join(wrong)}.')
+    return out
 
 
 def report(store: Store, name: str, told: Row) -> None:
@@ -456,13 +473,16 @@ def tell_ceilings(store: Store) -> None:
     the day, and again when the owner raised the number and that one is reached too."""
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         project = row['id']
-        settings = projects.get(store, project)['settings']
-        for key in tickets.at_ceiling(store, project):
-            if tickets.get(store, project, key)['session'] is None:  # else the last one is still at work
-                mark = f'{key} at {settings["sessions_per_ticket"]}'
-                _tell_ceiling(store, project, key, mark, _ticket_full(store, project, key), 0)
-        if full := _day_full(store, project):
-            _tell_ceiling(store, project, None, f'day at {settings["sessions_per_day"]}', full, now() - DAY)
+        with _apart(project):
+            settings = projects.get(store, project)['settings']
+            for key in tickets.at_ceiling(store, project):
+                if tickets.get(store, project, key)['session'] is None:  # else the last one is still at work
+                    mark = f'{key} at {settings["sessions_per_ticket"]}'
+                    _tell_ceiling(store, project, key, mark, _ticket_full(store, project, key), 0)
+            if full := _day_full(store, project):
+                _tell_ceiling(
+                    store, project, None, f'day at {settings["sessions_per_day"]}', full, now() - DAY
+                )
 
 
 def _tell_ceiling(store: Store, project: str, key: str | None, mark: str, full: str, since: float) -> None:
@@ -721,6 +741,8 @@ def _job(store: Store, place: str, kind: str, id: str, payload: Row) -> None:
     if words and not isinstance(words, spoken.Told) and session(store, id)['role'] == crew.LEAD:
         # Whoever adds a way to the orchestrator goes through there too.
         raise TypeError('What the orchestrator is told is built by spoken.build.')
+    if isinstance(words, spoken.Told):
+        payload = {**payload, 'built': True}
     store.add('jobs', id=new_id(), machine=place, kind=kind, session=id, payload=payload, created=now())
     store.tell('', 'jobs')
 
@@ -744,10 +766,23 @@ def take(store: Store, name: str) -> list[Row]:
                 out.append({'id': job['id'], 'kind': job['kind'], **job['payload']})
                 continue
             one = session(store, job['session'])
-            details = {} if job['kind'] == 'stop' else _details(store, one)
-            out.append(
-                {'id': job['id'], 'kind': job['kind'], 'session': one['id'], **details, **job['payload']}
-            )
+            try:
+                details = {} if job['kind'] == 'stop' else _details(store, one)
+            except Exception as problem:  # such as a role that was removed: the other jobs go on
+                finished(store, name, job['id'], f'This could not be handed to its machine: {problem}')
+                continue
+            payload = _marked(one, job['payload'])
+            out.append({'id': job['id'], 'kind': job['kind'], 'session': one['id'], **details, **payload})
+    return out
+
+
+def _marked(one: Row, payload: Row) -> Row:
+    """A message for the orchestrator that waits since before it was kept who speaks says so. Without marks
+    it would count as typed by the owner."""
+    out = {name: value for name, value in payload.items() if name != 'built'}
+    for name in ('prompt', 'text'):
+        if one['role'] == crew.LEAD and not payload.get('built') and out.get(name):
+            out[name] = spoken.build([spoken.unmarked(out[name])])
     return out
 
 
@@ -856,33 +891,43 @@ def tell_overturned(store: Store) -> None:
     """One round: the orchestrator hears which decisions the owner overturned, each one once. When no
     machine is on, or the day is full, the next round tries again."""
     for row in store.all(
-        'SELECT d.id FROM decisions d JOIN projects p ON p.id = d.project'
+        'SELECT d.id, d.project FROM decisions d JOIN projects p ON p.id = d.project'
         ' WHERE d.overturned IS NOT NULL AND d.told = 0 AND p.archived = 0 ORDER BY d.overturned'
     ):
-        one = decisions.get(store, row['id'])
-        where = f' on {one["ticket"]}' if one['ticket'] else ''
-        # Not the words of the decision: an agent wrote those, and the page shows this as the owner's.
-        text = (
-            f'I overturned the decision {one["id"]} by {one["by"]["name"]}{where}.'
-            f' Instead: {one["instead"]}\n\n'
-            'The tool `decisions` shows what it was. See what was built on it, and let the work follow this.'
-        )
-        entries = [
-            spoken.by(
-                KAIROS, 'decided', decision=one['id'], by=one['by']['name'], ticket=_key(one['ticket'])
-            ),
-            spoken.by(OWNER, 'overturned', one['instead'], decision=one['id']),
-            spoken.by(KAIROS, 'look_back', decision=one['id']),
-        ]
-        try:
-            with store.change():
-                if store.run('UPDATE decisions SET told = 1 WHERE id = ? AND told = 0', one['id']):
-                    _to_orchestrator(store, OWNER, one['project'], 'you', text, entries)
-        except Refused:
-            continue
+        with _apart(row['project']):
+            one = decisions.get(store, row['id'])
+            where = f' on {one["ticket"]}' if one['ticket'] else ''
+            # Not the words of the decision: an agent wrote those, and the page shows this as the owner's.
+            text = (
+                f'I overturned the decision {one["id"]} by {one["by"]["name"]}{where}.'
+                f' Instead: {one["instead"]}\n\n'
+                'The tool `decisions` shows what it was. See what was built on it, and let the work follow'
+                ' this.'
+            )
+            ticket = _key(one['ticket'])
+            entries = [
+                spoken.by(KAIROS, 'decided', decision=one['id'], by=one['by']['name'], ticket=ticket),
+                spoken.by(OWNER, 'overturned', one['instead'], decision=one['id']),
+                spoken.by(KAIROS, 'look_back', decision=one['id']),
+            ]
+            try:
+                with store.change():
+                    if store.run('UPDATE decisions SET told = 1 WHERE id = ? AND told = 0', one['id']):
+                        _to_orchestrator(store, OWNER, one['project'], 'you', text, entries)
+            except Refused:
+                continue
 
 
 # Starting by itself
+
+
+@contextmanager
+def _apart(project: str) -> Generator[None]:
+    """Around what a round of the clock does for one project: its fault is not the others'."""
+    try:
+        yield
+    except Exception as problem:
+        print(f'kairos: a round of the clock failed for {project}: {problem!r}', flush=True)
 
 
 def plan_full(place: Row) -> bool:
@@ -893,16 +938,17 @@ def dispatch(store: Store) -> list[str]:
     """One round: for projects that want it, gives each free ticket to the role its state asks for."""
     started = []
     for project in store.all('SELECT id FROM projects WHERE archived = 0'):
-        settings = projects.get(store, project['id'])['settings']
-        if not settings['auto'] or any(plan_full(m) for m in machines(store) if m['on']):
-            continue
-        for ticket in _waiting_for_a_worker(store, project['id'], settings):
-            try:
-                role = _worker(settings, ticket)
-                start(store, KAIROS, project['id'], ticket['key'], role)
-                started.append(ticket['key'])
-            except Refused:
-                continue  # full, at a ceiling, or the machine is off: the next round tries again
+        with _apart(project['id']):
+            settings = projects.get(store, project['id'])['settings']
+            if not settings['auto'] or any(plan_full(m) for m in machines(store) if m['on']):
+                continue
+            for ticket in _waiting_for_a_worker(store, project['id'], settings):
+                try:
+                    role = _worker(settings, ticket)
+                    start(store, KAIROS, project['id'], ticket['key'], role)
+                    started.append(ticket['key'])
+                except Refused:
+                    continue  # full, at a ceiling, or the machine is off: the next round tries again
     return started
 
 
@@ -930,27 +976,29 @@ def wake(store: Store) -> list[str]:
     told = []
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         project = row['id']
-        if not projects.get(store, project)['settings']['coordinator']:
-            store.run("DELETE FROM marks WHERE project = ? AND name = 'told'", project)
-            continue
-        newest = (store.one('SELECT MAX(id) AS n FROM activity WHERE project = ?', project) or {})['n'] or 0
-        mark = store.one("SELECT value FROM marks WHERE project = ? AND name = 'told'", project)
-        if mark is None:  # switched on just now: what was before is not news
-            _mark(store, project, newest)
-            continue
-        news = _news(store, project, int(mark['value']))
-        if news and _may_wake(store, project):
-            try:
+        with _apart(project):
+            if not projects.get(store, project)['settings']['coordinator']:
+                store.run("DELETE FROM marks WHERE project = ? AND name = 'told'", project)
+                continue
+            last = store.one('SELECT MAX(id) AS n FROM activity WHERE project = ?', project)
+            newest = (last or {})['n'] or 0
+            mark = store.one("SELECT value FROM marks WHERE project = ? AND name = 'told'", project)
+            if mark is None:  # switched on just now: what was before is not news
+                _mark(store, project, newest)
+                continue
+            news = _news(store, project, int(mark['value']))
+            if news and _may_wake(store, project):
                 entries = [
                     spoken.by(KAIROS, 'news'),
                     *_news_entries(store, news),
                     spoken.by(KAIROS, 'next'),
                 ]
-                _to_orchestrator(store, KAIROS, project, 'Kairos', spoken.build(entries), entries)
-            except Refused:
-                continue  # no machine is on, or the day is full: the next round tries again
-            _mark(store, project, newest)
-            told.append(project)
+                try:
+                    _to_orchestrator(store, KAIROS, project, 'Kairos', spoken.build(entries), entries)
+                except Refused:
+                    continue  # no machine is on, or the day is full: the next round tries again
+                _mark(store, project, newest)
+                told.append(project)
     return told
 
 
@@ -988,12 +1036,25 @@ def _news_entries(store: Store, news: list[Row]) -> list[spoken.Entry]:
     out = []
     for one in news:
         if one['id'] in last or one['kind'] == 'decision' or (one['speaker'] == 'owner' and one['words']):
-            ask = store.one('SELECT * FROM asks WHERE id = ?', one['ask']) if one['ask'] else None
-            if ask and one['kind'] == 'decision':
-                out += _answer_entries(ask, Who(one['speaker'], one['by']), one['project'])
-            else:
-                out += [_asked(ask, one['project'])] if ask else _entries(one)
+            out += _or_unknown(lambda one=one: _news_entry(store, one), one['ticket'])
     return out
+
+
+def _or_unknown(told: Callable[[], list[spoken.Entry]], ticket: str | None) -> list[spoken.Entry]:
+    """What cannot be told is told as unknown, with its ticket: the rest, and the owner's answers, still
+    arrive."""
+    try:
+        return told()
+    except Exception as problem:
+        print(f'kairos: something on {_key(ticket) or "a project"} cannot be told: {problem!r}', flush=True)
+        return [spoken.instead(_key(ticket))]
+
+
+def _news_entry(store: Store, one: Row) -> list[spoken.Entry]:
+    ask = store.one('SELECT * FROM asks WHERE id = ?', one['ask']) if one['ask'] else None
+    if ask and one['kind'] == 'decision':
+        return _answer_entries(ask, Who(one['speaker'], one['by']), one['project'])
+    return [_asked(ask, one['project'])] if ask else _entries(one)
 
 
 def _entries(one: Row) -> list[spoken.Entry]:
@@ -1003,7 +1064,7 @@ def _entries(one: Row) -> list[spoken.Entry]:
         return [spoken.by(Who('older', ''), one['kind'], text, ticket=ticket)]
     who = Who(one['speaker'], one['by'])
     words = one['words'] if who.owner else one['words'][:MOST]
-    names = {label: name[:MOST] for label, name in one['names'].items()}
+    names = {label: spoken.as_text(name)[:MOST] for label, name in one['names'].items()}
     return [spoken.by(who, one['kind'], words, ticket=ticket, **names)]
 
 
@@ -1022,7 +1083,8 @@ def _asked(ask: Row, project: str) -> spoken.Entry:
 
 def _answer_entries(ask: Row, who: Who, project: str) -> list[spoken.Entry]:
     """The question is whoever asked it. So is the option that was chosen: they wrote it."""
-    asked, id, text = _asked(ask, project), ask['id'], ask['answer']
+    (asked,) = _or_unknown(lambda: [_asked(ask, project)], ask['ticket'])
+    id, text = ask['id'], ask['answer']
     if text not in ask['options']:
         return [asked, spoken.by(who, 'answer', text, question=id)]
     number = str(ask['options'].index(text) + 1)

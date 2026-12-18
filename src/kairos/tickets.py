@@ -260,7 +260,8 @@ def add(
         )
         store.index(project, 'ticket', key, f'{key} {title}', _text(chosen))
         if not quiet:
-            note(store, project, key, 'new', f'New {chosen.get("type", "story")}: {title}', who, title=title)
+            type = chosen.get('type', 'story')
+            note(store, project, key, 'new', f'New {type}: {title}', who, title=title, type=type)
     store.tell(project, 'tickets')
     return get(store, project, key)
 

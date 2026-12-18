@@ -97,6 +97,10 @@ Whatever the orchestrator is told is built in one place, `src/kairos/spoken.py`,
 - **Kairos itself says only those sentences.** A name somebody could have chosen, such as the title of a state, a ticket's key or the name of a machine, stands in quotes after its label: `Kairos | the owner moved a ticket | ticket: "T-1" | state: "Building"`. The hub refuses to let Kairos say any other text.
 - **Last, under a line of their own, the owner's words**, whole and as typed: messages, answers, comments, reasons, and what holds instead of an overturned decision. Only what came with the owner's key is put there. When the owner chose an option, its number stands there; the option itself is the text of the session that asked.
 
+What Kairos does not know the speaker of is told as `Unknown`, never as the owner's. That holds for activity, messages and waiting jobs from a version that did not keep who speaks, also for what the owner typed then. So right after such an update a fresh orchestrator reads the owner's older messages as `Unknown`; say again what still holds.
+
+One entry that cannot be told does not stop the others: it stands there as `Unknown`, with its ticket, and the rest arrives. A fault in one project does not stop the rounds of the hub for the other projects, and a job that cannot be handed to its machine ends only its own session. A title of a state, a name of an agent, or what a machine reports about itself is refused when it is not of the right type.
+
 A fresh orchestrator gets the last messages in the same two parts. How to read this is added below the orchestrator's role, also when the project wrote its own. This says who speaks; what a model makes of it is still up to the model, so the hub keeps the rules that matter.
 
 It is told at most once every 45 seconds and 20 times an hour, never while it is still at work, and not when the Claude plan is nearly used up. What it does itself is not news to it. Every limit stays with the hub: the orchestrator can only ask.

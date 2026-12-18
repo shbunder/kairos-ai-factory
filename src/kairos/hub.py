@@ -125,16 +125,17 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
     """Every few seconds: give out work for projects that want that, and notice machines going off."""
     on: set[str] = set()
     while not over.wait(every):
+        for step in (floor.dispatch, floor.wake, floor.tell_ceilings, floor.tell_overturned):
+            try:
+                step(store)
+            except Exception as problem:  # one bad step ends neither the clock nor the steps after it
+                print(f'kairos: {step.__name__} failed: {problem!r}', flush=True)
         try:
-            floor.dispatch(store)
-            floor.wake(store)
-            floor.tell_ceilings(store)
-            floor.tell_overturned(store)
             fresh = {m['id'] for m in floor.machines(store) if m['on']}
             if fresh != on:
                 on = fresh
                 store.tell('', 'machines')
-        except Exception as problem:  # one bad round must not end the clock
+        except Exception as problem:
             print(f'kairos: a round of the clock failed: {problem!r}', flush=True)
 
 
