@@ -63,7 +63,7 @@ class Runner:
         self._fetched: dict[str, float] = {}
         self._setup: dict[str, Row] = {}  # per repository: can this machine fetch it, and push to it
         self._projects: list[Row] = []
-        self._jobs: dict[str, str | None] = {}  # what came of each; None while it is being done
+        self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
         self.hub = httpx.Client(
             base_url=config.address,
             headers={**config.headers, 'Authorization': f'Bearer {config.key}'},
@@ -113,10 +113,10 @@ class Runner:
 
     def do(self, job: Row) -> None:
         """One job. Jobs for the same session wait for each other."""
-        error = ''
+        error, away = '', False
         with self._turns.setdefault(job.get('session', job['id']), threading.Lock()):
             try:
-                self._kinds[job['kind']](job)
+                away = bool(self._kinds[job['kind']](job))
             except Exception as problem:  # whatever went wrong belongs on the ticket, not in a log here
                 error = problem.said if isinstance(problem, Refused) else repr(problem)
                 say(f'{job["kind"]} failed: {error}')
@@ -124,15 +124,15 @@ class Runner:
                     self.tell(job['session'], {'away': True})  # before the error: it is not over
             if error and self.over.is_set() and job['kind'] in ('start', 'say'):
                 return  # cut off by this runner's own end: the next one is offered these words again
-            self._jobs[job['id']] = error
+            self._jobs[job['id']] = {'error': error, 'away': away}
             self._finished(job['id'])  # before the next job, such as a stop: else the hub hears that first
 
     def _finished(self, id: str) -> None:
         """Tells what came of a job. When this gets lost the hub offers the job again, and hears it then."""
-        if (error := self._jobs[id]) is None:
+        if (came := self._jobs[id]) is None:
             return
         try:
-            self.post(f'jobs/{id}', {'error': error})
+            self.post(f'jobs/{id}', came)
         except (httpx.HTTPError, Refused) as problem:
             say(f'could not report a job: {problem}')
 
@@ -152,7 +152,8 @@ class Runner:
             running.stop()
             raise Refused(running.why() or 'The program was gone before it heard anything.')
 
-    def _stop(self, job: Row) -> None:
+    def _stop(self, job: Row) -> bool:
+        """Whether it was only asked to stop: its work goes on outside this machine until it heard that."""
         id = job['session']
         running = self.running.get(id)
         if running and not (running.alive and running.agent.away(running.order)):
@@ -164,9 +165,10 @@ class Runner:
             if not (again := self._still_away(id)):
                 self._clear(id)
                 self.tell(id, {'state': 'ended', 'away': False})
-                return
+                return False
             running = self.running[id] = Running(*again, self.tell)
         running.bid_farewell(bool(job.get('owner')))
+        return True
 
     def _look(self, job: Row) -> None:
         """This runner was away, and the work of this session went on elsewhere: it is followed again."""

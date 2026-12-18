@@ -450,6 +450,34 @@ def test_a_stop_that_was_done_makes_way_also_when_that_news_got_lost(store: Stor
     assert [job['kind'] for job in case.does()] == ['start']
 
 
+def test_a_stop_that_was_done_frees_the_ticket_also_when_that_news_got_lost(
+    store: Store, project: str
+) -> None:
+    case = Case(store, 'ticket', 'start')
+    case.does()
+    key = floor.new_key(store, 'box', case.id)
+    stop(case)
+    assert tickets.get(store, project, 'T-1')['session'] == case.id  # no machine stopped it yet
+    assert [job['kind'] for job in case.does()] == ['stop']
+    assert floor.session(store, case.id)['state'] == 'ended' and who_has(store, key) is None
+    assert tickets.get(store, project, 'T-1')['session'] is None
+    fresh = case.begin('And the door')
+    assert case.told(case.does(), fresh) == 'maybe'
+
+
+def test_an_old_stop_does_not_end_one_that_was_woken_up_since(store: Store, project: str) -> None:
+    """The news that it was done got lost, so the machine is offered it again and tells it late."""
+    case = Case(store, 'ticket', 'start')
+    case.does()
+    stop(case)
+    (job,) = case.takes()
+    floor.heard(store, 'box', case.id, {'state': 'ended'})
+    case.talk('Go on')
+    floor.finished(store, 'box', job['id'])
+    assert floor.session(store, case.id)['state'] == 'starting'
+    assert tickets.get(store, project, 'T-1')['session'] == case.id
+
+
 def test_no_key_for_one_that_is_being_stopped(store: Store, project: str) -> None:
     case = Case(store, 'ticket', 'start')
     case.takes()

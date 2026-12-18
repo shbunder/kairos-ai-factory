@@ -1562,7 +1562,9 @@ def new_key(store: Store, name: str, id: str) -> str:
         return key
 
 
-def finished(store: Store, name: str, job: str, error: str = '') -> None:
+def finished(store: Store, name: str, job: str, error: str = '', away: bool = False) -> None:
+    """What came of a job, as its machine tells it. `away`: a stop that only asked for it, as the work goes on
+    outside the machine: that session is over when its machine says so."""
     row = store.one('SELECT * FROM jobs WHERE id = ? AND machine = ?', job, name)
     if row is None:
         raise missing('That job')
@@ -1573,14 +1575,15 @@ def finished(store: Store, name: str, job: str, error: str = '') -> None:
         if not row['session']:
             return
         one = session(store, row['session'])
+        leaves = _leaving(store, one['id'])  # else it was woken up since
         if error:
-            stops = row['kind'] != 'look' and _leaving(store, one['id'])  # its end is up to that
+            stops = row['kind'] != 'look' and leaves  # its end is up to that
             if row['kind'] not in ('start', 'say', 'look') or stops:
                 _log(store, one['id'], 'trouble', error)
             elif one['state'] not in OVER:  # else how it ended stays as it is
                 _over(store, one['id'], 'failed', error)
-        elif row['kind'] == 'stop' and is_lead(one) and one['state'] not in OVER:
-            end(store, one['id'], 'ended')  # its program is gone, and that news got lost: a next one waits
+        elif row['kind'] == 'stop' and leaves and not (away or one['away'] or one['state'] in OVER):
+            end(store, one['id'], 'ended')  # its program is gone, and that news got lost
     if error:
         store.tell(one['project'] or '', 'sessions')
 

@@ -6,7 +6,7 @@ from collections.abc import Callable, Generator
 from pathlib import Path
 
 import pytest
-from conftest import AGENT, Floor, People, git, until
+from conftest import AGENT, Floor, Hub, People, git, until
 
 from kairos import floor, hearing, projects, spoken, tickets
 from kairos.errors import Refused
@@ -117,6 +117,20 @@ def test_stop_is_over_only_when_the_cloud_is(cloud: Floor) -> None:
     busy.unlink()
     cloud.reaches(id, 'ended')
     assert tickets.get(cloud.store, 'thing', 'T-1')['session'] is None
+
+
+@tmux
+def test_a_stop_frees_no_ticket_when_the_hub_does_not_know_yet_that_it_works_there(cloud: Floor) -> None:
+    busy = cloud.log.with_name('busy')
+    busy.touch()
+    id = begin(cloud)
+    until(lambda: cloud.session(id)['address'])
+    cloud.store.run('UPDATE sessions SET away = 0')  # as if that news got lost
+    floor.stop(cloud.store, OWNER, id)
+    until(lambda: cloud.store.one("SELECT 1 FROM jobs WHERE kind = 'stop' AND state = 'done'"))
+    assert holds(cloud, id)
+    busy.unlink()
+    cloud.reaches(id, 'ended')
 
 
 @pytest.fixture
@@ -297,6 +311,22 @@ def test_nothing_frees_a_ticket_while_its_work_may_go_on_elsewhere(
         assert one['state'] == 'waiting' and 'cannot see that now' in one['waiting']
     floor.heard(store, 'box', id, {'state': 'ended', 'away': False})
     assert tickets.get(store, project, 'T-1')['session'] is None
+
+
+@pytest.mark.parametrize('known', [True, False])
+def test_a_stop_that_was_done_only_asked_the_work_elsewhere(hub: Hub, project: str, known: bool) -> None:
+    """Also when the hub did not hear yet that its work went elsewhere: the machine says so with the stop."""
+    store, key = hub.store, hub.key('machine', 'box')
+    id = elsewhere(store)
+    floor.finished(store, 'box', floor.take(store, 'box')[0]['id'])
+    if not known:
+        floor.heard(store, 'box', id, {'state': 'working', 'away': False})
+    floor.stop(store, OWNER, id)
+    (job,) = floor.take(store, 'box')
+    told = {'error': ''} if known else {'error': '', 'away': True}
+    hub.web.post(f'/api/runner/jobs/{job["id"]}', json=told, headers=key).raise_for_status()
+    assert floor.session(store, id)['state'] == 'working'
+    assert tickets.get(store, project, 'T-1')['session'] == id
 
 
 def test_when_its_machine_left_only_the_owner_says_it_is_over(store: Store, project: str) -> None:
