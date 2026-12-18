@@ -717,7 +717,8 @@ def _details(store: Store, one: Row) -> Row:
         'name': one['name'],
         'ticket': one['ticket'],
         'branch': one['branch'],
-        'model': settings['models'].get(one['role'], ''),
+        'model': crew.agent(settings, one['role'])['model'] or settings['models'].get(one['role'], ''),
+        'show': crew.agent(settings, one['role'])['shown'],
         'agent': settings['agent'],
         'permission_mode': settings['permission_mode'],
     }
