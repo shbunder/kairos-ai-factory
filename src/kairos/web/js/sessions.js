@@ -1,5 +1,5 @@
 // Who works on what, and what they say while they do.
-import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, whyNoLink, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem } from './lib.js';
+import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, whyNoLink, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
 
 const GROUPS = [['Waits for you', ['waiting']], ['At work', ['working', 'starting', 'queued', 'held']], ['Quiet', ['idle']], ['Finished', ['ended', 'failed']]];
 
@@ -32,7 +32,7 @@ function Team({ project, sessions, machines }) {
   const busy = all.filter((one) => live(one).length);
   const free = all.filter((one) => !live(one).length);
   const over = sessions.filter((s) => OVER.includes(s.state));
-  return html`<div class="head"><h1>Who is at work</h1><span class="grow"></span><a class="btn quiet" href=${`/p/${project.id}/settings`}><${Icon} name="sliders-horizontal" size=${14} />Change the agents</a></div><div class="scroll"><div class="page">
+  return html`<div class="head"><h1>Who is at work</h1><span class="grow"></span>${mayRule(project) && html`<a class="btn quiet" href=${`/p/${project.id}/settings`}><${Icon} name="sliders-horizontal" size=${14} />Change the agents</a>`}</div><div class="scroll"><div class="page">
     ${!busy.length && html`<div class="empty"><h2>Nobody is at work now</h2><p>Open a ticket and start an agent on it, or ask the orchestrator to hand out work. Claude sessions you open yourself in this repository show here under your name.</p></div>`}
     ${busy.map((one) => html`<section class="member" key=${one.id}><div class="row"><span class="logo"><${Icon} name=${whoIcon(one)} size=${18} /></span><div class="grow"><h2>${one.name}</h2><${About} one=${one} machines=${machines} /></div></div>
       ${live(one).map((s) => html`<${Run} key=${s.id} s=${s} project=${project} machines=${machines} />`)}</section>`)}
@@ -61,7 +61,7 @@ function Line({ line }) {
   if (line.kind === 'tool') { const [name, ...rest] = line.text.split(' '); const what = rest.join(' '); const short = name.replace(/^mcp__kairos__/, 'kairos ').replace(/_/g, ' ');
     return what.length > 90 || what.includes('\n') ? html`<details class="tool-line"><summary class="row"><${Icon} name="terminal" size=${13} /><b>${short}</b><span>${what}</span></summary><pre style="white-space:pre-wrap;margin:6px 0 0 22px">${what}</pre></details>` : html`<div class="tool-line"><${Icon} name="terminal" size=${13} /><b>${short}</b><span>${what}</span></div>`; }
   if (line.kind === 'trouble') return html`<div class="trouble-line row" style="align-items:flex-start"><${Icon} name="triangle-alert" /><span>${line.text}</span></div>`;
-  return html`<div class="you">${line.text}</div>`;
+  return html`<div class="you">${line.by && html`<small class="faint">${line.by}</small><br />`}${line.text}</div>`;
 }
 
 function Session({ id, project, overview, ask }) {
@@ -73,12 +73,14 @@ function Session({ id, project, overview, ask }) {
   useEffect(() => setStopping(false), [s?.state]);
   if (!s) return html`<${Problem} error=${error} />`;
   const over = ['ended', 'failed'].includes(s.state);
+  // A member speaks to a session at work; to wake one up, and to the orchestrator, only the owner does.
+  const speaks = s.ours === 1 && (mayRule(project) || (mayChange(project) && s.role !== 'orchestrator'));
   return html`<div class="head">
       <a class="tool phone-only" aria-label="Who is at work" href=${`/p/${project.id}/sessions`}><${Icon} name="chevron-left" size=${18} /></a>
       <${Status} state=${s.state} /><div class="grow"><h1 class="cut">${s.who.name}</h1></div>
       ${!s.ticket && html`<span class="dim">${DOING(s)}</span>`}${s.ticket && html`<a class="chip mono" href=${`/p/${project.id}/board/${s.ticket}`}>${s.ticket}</a>`}
       <${Open} s=${s} />
-      ${s.ours === 1 && !over && html`<button class="btn quiet stop" disabled=${stopping} onClick=${async () => { setStopping(true); if (!(await act('POST', `sessions/${id}/stop`))) setStopping(false); }}><${Icon} name="circle-stop" size=${14} />${stopping ? 'Stopping' : 'Stop'}</button>`}
+      ${speaks && !over && html`<button class="btn quiet stop" disabled=${stopping} onClick=${async () => { setStopping(true); if (!(await act('POST', `sessions/${id}/stop`))) setStopping(false); }}><${Icon} name="circle-stop" size=${14} />${stopping ? 'Stopping' : 'Stop'}</button>`}
     </div>
     <div class="row dim" style="padding:8px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;gap:4px 18px;font-size:12px">
       <span class=${s.state === 'waiting' ? 'c-bronze' : ''}>${STATE_WORDS[s.state]}${s.state === 'waiting' && s.waiting ? `: ${s.waiting}` : ''}</span><${Where} machines=${overview.machines} id=${s.machine} />
@@ -93,5 +95,5 @@ function Session({ id, project, overview, ask }) {
       ${s.state === 'failed' && s.waiting && html`<div class="trouble-line">${s.waiting}</div>`}
       ${s.state === 'working' && html`<div class="meander" style="max-width:96px"></div>`}
     </div>
-    ${s.ours === 1 && html`<${Say} hint=${over ? 'Say something to wake it up again' : 'Say something to this session'} onSay=${async (text) => { atEnd.current = true; const ok = await act('POST', `sessions/${id}/say`, { text }); again(); return ok; }} />`}`;
+    ${speaks && (!over || mayRule(project)) && html`<${Say} hint=${over ? 'Say something to wake it up again' : 'Say something to this session'} onSay=${async (text) => { atEnd.current = true; const ok = await act('POST', `sessions/${id}/say`, { text }); again(); return ok; }} />`}`;
 }

@@ -8,6 +8,7 @@ from typing import Any
 
 from kairos import docs, projects, tickets
 from kairos.errors import Refused, missing
+from kairos.given import only
 from kairos.store import Row, Store, new_id, now
 from kairos.who import Who, make_key, who_has
 
@@ -18,7 +19,7 @@ LARGEST = 12 * 1024 * 1024
 
 def open_for(store: Store, who: Who, project: str) -> str:
     """The word in the address."""
-    who.may_use(project)
+    who.may_change(project)
     projects.get(store, project)
     return make_key(store, 'upload', who.name, project, who.session, expires=now() + HOUR)
 
@@ -34,8 +35,12 @@ def take(store: Store, who: Who, told: Row) -> Row:
     """All or nothing. What is already here stays as it is, so the same files can come twice."""
     project = who.project or ''
     with store.change():
-        new_docs = [one for one in told.get('docs') or [] if _doc(store, who, project, one)]
-        new_tickets = [one for one in told.get('tickets') or [] if _ticket(store, who, project, one)]
+        given = only(told, {'docs': [dict], 'tickets': [dict]})
+        shape = {'path': str, 'title': str, 'body': str}
+        new_docs = [d for one in given.get('docs', []) if _doc(store, who, project, d := only(one, shape))]
+        new_tickets = [
+            t for one in given.get('tickets', []) if _ticket(store, who, project, t := only(one, tickets.NEW))
+        ]
         for one in new_tickets:  # only now: a ticket may wait for one further on in the list
             if one.get('blocked_by'):
                 tickets.edit(store, who, project, one['key'], blocked_by=one['blocked_by'], quiet=True)
@@ -46,10 +51,10 @@ def take(store: Store, who: Who, told: Row) -> Row:
 
 
 def _doc(store: Store, who: Who, project: str, one: dict[str, Any]) -> bool:
-    path = str(one.get('path', ''))
+    path = one.get('path', '')
     if store.one('SELECT path FROM docs WHERE project = ? AND path = ?', project, path):
         return False
-    docs.save(store, who, project, path, str(one.get('body', '')), str(one.get('title', '')), quiet=True)
+    docs.save(store, who, project, path, one.get('body', ''), one.get('title', ''), quiet=True)
     return True
 
 
@@ -74,7 +79,7 @@ def _ticket(store: Store, who: Who, project: str, one: dict[str, Any]) -> bool:
 
 
 def picture(store: Store, who: Who, project: str, name: str, type: str, data: bytes) -> str:
-    who.may_use(project)
+    who.may_change(project)
     projects.get(store, project)
     if type not in PICTURES:
         raise Refused('Only PNG, JPEG, WebP and GIF pictures.')
@@ -88,8 +93,9 @@ def picture(store: Store, who: Who, project: str, name: str, type: str, data: by
     return id
 
 
-def picture_file(store: Store, id: str) -> Row:
+def picture_file(store: Store, who: Who, id: str) -> Row:
     row = store.one('SELECT * FROM files WHERE id = ?', id)
     if row is None:
         raise missing('That file')
+    who.may_use(row['project'])
     return row

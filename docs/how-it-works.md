@@ -31,8 +31,8 @@
 A project has a few named agents: Orchestrator, Builder, Reviewer, QA and Lander, unless the owner says otherwise in the project's settings. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and how many sessions it has at once.
 
 - **A session is one run of one agent on one ticket.** It shows under the agent and under the ticket. The orchestrator has no ticket: it is orchestrating.
-- **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took last if it took one; taking a next ticket frees the one before. Until people have names of their own, that person is the owner.
-- **A ticket can be for somebody**: an agent or a person. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
+- **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took last if it took one; taking a next ticket frees the one before. Until people have keys of their own, that person is the owner.
+- **A ticket can be for somebody**: an agent, the owner or a member. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
 - **The orchestrator is the one agent that hands tickets to the others.** The hub refuses that to any other agent's session, and refuses the orchestrator a ticket that is for a person: it cannot start a session on it, wake one up for it, or take it itself. A session that has the ticket already keeps it until it stops, and only a person can give it to an agent.
 
 The page *Who is at work* shows who is at work on what, since when, and where to open it in the Claude app, or why it is not there.
@@ -93,7 +93,7 @@ With *The orchestrator coordinates* on, the hub tells the orchestrator what happ
 
 Whatever the orchestrator is told is built in one place, `src/kairos/spoken.py`, in two parts:
 
-- **First, lines that each begin with who speaks:** Kairos, a session, a member, or the orchestrator itself earlier. The hub fills that in from the key that was used. After it comes one of the fixed sentences in that file, and then values in quotes, each with its label, with line breaks written out, so no text can begin a line of its own.
+- **First, lines that each begin with who speaks:** Kairos, a session, a member, a guest, or the orchestrator itself earlier. The hub fills that in from the key that was used. After it comes one of the fixed sentences in that file, and then values in quotes, each with its label, with line breaks written out, so no text can begin a line of its own.
 - **Kairos itself says only those sentences.** A name somebody could have chosen, such as the title of a state, a ticket's key or the name of a machine, stands in quotes after its label: `Kairos | the owner moved a ticket | ticket: "T-1" | state: "Building"`. The hub refuses to let Kairos say any other text.
 - **Last, under a line of their own, the owner's words**, whole and as typed: messages, answers, comments, reasons, and what holds instead of an overturned decision. Only what came with the owner's key is put there. When the owner chose an option, its number stands there; the option itself is the text of the session that asked.
 
@@ -103,7 +103,7 @@ One entry that cannot be told does not stop the others: it stands there as `Unkn
 
 A fresh orchestrator gets the last messages in the same two parts. How to read this is added below the orchestrator's role, also when the project wrote its own. This says who speaks; what a model makes of it is still up to the model, so the hub keeps the rules that matter.
 
-It is told at most once every 45 seconds and 20 times an hour, never while it is still at work, and not when the Claude plan is nearly used up. What it does itself is not news to it. Every limit stays with the hub: the orchestrator can only ask.
+It is told at most once every 45 seconds and 20 times an hour, never while it is still at work, and not when the Claude plan is nearly used up. What it does itself is not news to it. What a member did is news like any other, told as a member's. A guest's comment is told only together with other news. Of much news it gets the last 40 lines each of members, of guests and of all others, and also every answer and all the owner's words; what is left out is counted, with the tickets it was on. Every limit stays with the hub: the orchestrator can only ask.
 
 ## Sessions you also see in the Claude app
 
@@ -126,9 +126,25 @@ A project has one repository or several. The owner adds further ones on the sett
 
 ## Who may do what
 
+There is one owner. The owner invites others by the address they sign in with, gives each a name, and adds them to projects as a member or a guest. An address that was not invited gets nothing, and what the owner takes away is gone at once. Everything somebody does carries their name.
+
+| | Owner | Member, in their projects | Guest, in their projects |
+|---|---|---|---|
+| See a project | All | Theirs, and no trace of another | Theirs, and no trace of another |
+| Comment | Yes | Yes | Yes |
+| Write, move and accept tickets; write documents | Yes | Yes, but not into a state marked for the owner, nor the role texts | No |
+| Answer a question of a session | Yes | Yes, but not whether a session may do something, a decision that is the owner's, nor what Kairos itself tells the owner | No |
+| Speak to a session at work, stop it | Yes | Yes, but not the orchestrator | No |
+| Start a session, or wake one up | Yes | Not yet: Kairos cannot tell which machines are there for members too | No |
+| Limits, settings, which decisions are the owner's, projects, keys, machines, people; overturn a decision | Yes | No | No |
+
+A member's ticket is worked on like the owner's. Where the owner switched on that sessions start by themselves or that the orchestrator coordinates, Kairos may start work on it by itself, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. People have no keys yet, so the tools for Claude Code are not open to them.
+
+A field of a ticket, a document or a message that is not of the type it must have is refused, whoever sends it.
+
 | Key | For | May |
 |---|---|---|
-| Owner | You, in the browser | Everything; alone in answering questions |
+| Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
 | Agent | Claude Code, opened by you | Tickets, documents, roles, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, or change which decisions are yours |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator: every ticket of the project, and sessions |

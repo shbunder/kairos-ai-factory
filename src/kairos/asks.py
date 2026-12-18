@@ -1,9 +1,14 @@
-"""Questions for the owner. A session asks, only the owner answers, and the answer goes back to it."""
+"""Questions a session asks. The owner answers, or a member of the project; the answer goes back to it.
+
+Some are the owner's alone: whether a session may do what Claude Code does not allow by itself, a decision
+that came to the owner because it is theirs to make, and what Kairos itself tells the owner, such as a limit
+that was reached.
+"""
 
 from kairos import projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
-from kairos.who import Who
+from kairos.who import KAIROS, MEMBER, Who
 
 
 def add(
@@ -19,7 +24,7 @@ def add(
     says: str = 'ask',
 ) -> Row:
     """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with."""
-    who.may_use(project)
+    who.may_change(project)
     projects.get(store, project)
     if ticket:
         tickets.get(store, project, ticket)
@@ -47,13 +52,33 @@ def get(store: Store, id: str) -> Row:
 
 def waiting(store: Store, who: Who, project: str = '') -> list[Row]:
     rows = store.all('SELECT * FROM asks WHERE answered IS NULL ORDER BY at')
-    return [
-        r for r in rows if (not project or r['project'] == project) and who.project in (None, r['project'])
-    ]
+    return [r for r in rows if (not project or r['project'] == project) and who.sees(r['project'])]
+
+
+def is_kairos(one: Row) -> bool:
+    """Whether Kairos itself asked or did this. By its name only where the kind of key was not kept yet: a key
+    can have that name too."""
+    return (one['speaker'] or one['by']) == (KAIROS.kind if one['speaker'] else KAIROS.name)
+
+
+def owners_alone(store: Store, ask: Row) -> bool:
+    if ask['kind'] != 'question' or is_kairos(ask):
+        return True
+    return store.one('SELECT 1 FROM decisions WHERE ask = ?', ask['id']) is not None
+
+
+def may_answer(store: Store, who: Who, ask: Row) -> bool:
+    return who.owner or (who.roles.get(ask['project']) == MEMBER and not owners_alone(store, ask))
 
 
 def answer(store: Store, who: Who, id: str, text: str) -> Row:
-    who.only_owner('answer')
+    if not who.owner:
+        if not who.invited:
+            who.only_owner('answer')
+        ask = get(store, id)
+        who.may_change(ask['project'])
+        if not may_answer(store, who, ask):
+            who.only_owner('answer this one')
     if not text.strip():
         raise Refused('An answer needs words.')
     with store.change():
@@ -61,11 +86,13 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         if ask['kind'] == 'permission' and text == 'Allow' and 'Allow' not in ask['options']:
             raise Refused('This cannot be allowed: there was too much to show you.', 409)
         if not store.run(
-            'UPDATE asks SET answer = ?, answered = ? WHERE id = ? AND answered IS NULL', text, now(), id
-        ):
+            'UPDATE asks SET answer = ?, answered = ?, answered_by = ?, invited = ?'
+            ' WHERE id = ? AND answered IS NULL',
+            text, now(), who.name, who.roles.get(ask['project'], ''), id,
+        ):  # fmt: skip
             raise Refused('That question is already answered.', 409)
         if ask['kind'] == 'question':
-            told = _told(ask, text)
+            told = _told(who, ask, text)
             tickets.note(store, ask['project'], ask['ticket'], 'decision', told, who, text, id)
         else:
             # It goes on when its machine has a place: see `let_on` in floor.py.
@@ -79,7 +106,15 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
     return get(store, id)
 
 
-def _told(ask: Row, text: str) -> str:
+def by_owner(ask: Row) -> bool:
+    """Whether the owner gave this answer. A permission nobody could answer any more was closed by Kairos."""
+    closed = ask['kind'] == 'permission' and not ask['answered_by']
+    return ask['answered'] is not None and not ask['invited'] and not closed
+
+
+def _told(who: Who, ask: Row, text: str) -> str:
     """The answer first and whole. Only the question is cut, on the line that says whose it is."""
     asked = ' '.join(f'{ask["by"]} had asked: {ask["question"]}'.split())
+    if who.invited:  # not the owner's words, and no line of them can look like it
+        return f'{who.name}, a member of this project, answered: {" ".join(text.split())}\n  {asked[:400]}'
     return f'The owner answered: {text}\n  {asked[:400]}'

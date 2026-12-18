@@ -4,21 +4,16 @@ import asyncio
 import json
 import os
 import subprocess
-import time
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import jwt
 import pytest
-from conftest import AGENT, Hub
-from cryptography.hazmat.primitives.asymmetric import rsa
+from conftest import AGENT, Hub, Sign
 from fastapi.testclient import TestClient
 
 from kairos import asks, docs, floor, projects, tickets
 from kairos.door import Door
 from kairos.errors import Refused
-from kairos.hub import make_hub
 from kairos.runner import workspace
 from kairos.runner.agents import Order
 from kairos.runner.agents.claude_code import ClaudeCode
@@ -294,42 +289,6 @@ def test_the_cookie_and_the_page_keep_other_sites_out(hub: Hub) -> None:
     assert "default-src 'none'" in policy
     assert "script-src 'self';" in policy
     assert "frame-ancestors 'none'" in policy
-
-
-type Sign = Callable[..., str]
-
-
-@pytest.fixture
-def access(
-    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[TestClient, Sign, list[int]]:
-    """A hub behind Cloudflare Access, with a stand-in for Cloudflare's keys."""
-    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    known = {
-        **json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private.public_key())),
-        'kid': 'one',
-        'alg': 'RS256',
-    }
-    fetched: list[int] = []
-
-    def fetch(_: object) -> Row:
-        fetched.append(1)
-        return {'keys': [known]}
-
-    monkeypatch.setattr(jwt.PyJWKClient, 'fetch_data', fetch)
-    told = Settings(
-        data=tmp_path / 'data', address='http://testserver', access_team='team', access_audience='aud',
-        owner_email='ada@example.com',
-    )  # fmt: skip
-
-    def sign(kid: str = 'one', **other: object) -> str:
-        says = {
-            'email': 'Ada@example.com', 'aud': 'aud', 'iss': 'https://team.cloudflareaccess.com',
-            'exp': time.time() + 60, **other,
-        }  # fmt: skip
-        return jwt.encode(says, private, algorithm='RS256', headers={'kid': kid})
-
-    return TestClient(make_hub(told, store, ticks=3600)), sign, fetched
 
 
 def test_a_sign_in_at_access_counts_for_the_owner_only(access: tuple[TestClient, Sign, list[int]]) -> None:

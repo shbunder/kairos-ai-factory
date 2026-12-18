@@ -33,7 +33,7 @@ QUOTED = re.compile(r'"([^"\\]|\\.)*"')
 # What a line above the owner's part looks like with everything in quotes taken out.
 SENTENCE = '|'.join(re.escape(one) for one in spoken.SAYS.values())
 LINE = re.compile(
-    rf'(Kairos \| (the owner )?|(Unknown|You|Session ""|Member "") \| )({SENTENCE})'
+    rf'(Kairos \| (the owner )?|(Unknown|You|Session ""|Member ""|Guest "") \| )({SENTENCE})'
     rf'( \| ({"|".join(spoken.LABELS)}): "")*( \| text: ""| \| see \[\d+\] below)?'
 )
 
@@ -380,6 +380,7 @@ def test_a_full_day_is_told_in_the_words_of_kairos(hub: Hub, project: str) -> No
     begin(hub.store, False)
     projects.update(hub.store, OWNER, project, settings={'sessions_per_day': 1})
     floor.tell_ceilings(hub.store)
+    tickets.comment(hub.store, AGENT, project, 'T-1', 'Hm')  # what Kairos tells the owner wakes nobody
     (ask,) = asks.waiting(hub.store, OWNER)
     line = f'Kairos | {spoken.SAYS["day_full"]} | question: "{ask["id"]}"'
     assert line in named(hub, project, False)

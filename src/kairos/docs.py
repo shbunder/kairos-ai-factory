@@ -53,9 +53,11 @@ def save(
     quiet: bool = False,
 ) -> Row:
     """`version`: the one the change was made on; 0 for a new document."""
-    who.may_use(project)
+    who.may_change(project)
     if who.session is not None and path.startswith('roles/'):
         raise Refused('A session does not rewrite what sessions are told. The owner does.', 403)
+    if who.invited and path.startswith('roles/'):
+        who.only_owner('change what sessions are told')
     projects.get(store, project)
     if not _PATH.fullmatch(path) or '..' in path:
         raise Refused('A document path is like design/how-it-looks: letters, digits, dashes and slashes.')
@@ -107,6 +109,4 @@ def search(store: Store, who: Who, words: str, project: str = '') -> list[Row]:
         ' WHERE search MATCH ? ORDER BY rank LIMIT 60',
         query,
     )
-    return [
-        r for r in rows if (not project or r['project'] == project) and who.project in (None, r['project'])
-    ][:30]
+    return [r for r in rows if (not project or r['project'] == project) and who.sees(r['project'])][:30]

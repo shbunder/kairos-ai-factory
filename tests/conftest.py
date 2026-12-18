@@ -8,21 +8,24 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Generator
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import jwt
 import pytest
 import uvicorn
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from kairos import floor, projects
+from kairos import crew, floor, projects
 from kairos.hub import make_hub
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
 from kairos.settings import Settings
 from kairos.store import Row, Store
-from kairos.who import OWNER, Who, make_key
+from kairos.who import OWNER, Who, make_key, signed_in
 
 REPO = 'https://github.com/someone/thing.git'
 AGENT = Who('agent', 'a laptop')
@@ -60,20 +63,93 @@ def hub(store: Store, tmp_path: Path) -> Generator[Hub]:
         yield Hub(store, web)
 
 
+type Sign = Callable[..., str]
+
+
 @pytest.fixture
-def address(store: Store, tmp_path: Path) -> Generator[str]:
+def access(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[TestClient, Sign, list[int]]:
+    """A hub behind Cloudflare Access, with a stand-in for Cloudflare's keys."""
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    known = {
+        **json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private.public_key())),
+        'kid': 'one',
+        'alg': 'RS256',
+    }
+    fetched: list[int] = []
+
+    def fetch(_: object) -> Row:
+        fetched.append(1)
+        return {'keys': [known]}
+
+    monkeypatch.setattr(jwt.PyJWKClient, 'fetch_data', fetch)
+    told = Settings(
+        data=tmp_path / 'data', address='http://testserver', access_team='team', access_audience='aud',
+        owner_email='ada@example.com',
+    )  # fmt: skip
+
+    def sign(kid: str = 'one', **other: object) -> str:
+        says = {
+            'email': 'Ada@example.com', 'aud': 'aud', 'iss': 'https://team.cloudflareaccess.com',
+            'exp': time.time() + 60, **other,
+        }  # fmt: skip
+        return jwt.encode(says, private, algorithm='RS256', headers={'kid': kid})
+
+    return TestClient(make_hub(told, store, ticks=3600)), sign, fetched
+
+
+@dataclass
+class People:
+    """A hub behind Access, where each browser is signed in with its own address."""
+
+    store: Store
+    app: Any
+    sign: Sign
+    ids: dict[str, str] = field(default_factory=dict)
+
+    def web(self, name: str) -> TestClient:
+        told = {'X-Kairos': '1', 'Cf-Access-Jwt-Assertion': self.sign(email=f'{name}@example.com')}
+        return TestClient(self.app, headers=told)
+
+    def invite(self, name: str, **roles: str) -> TestClient:
+        """`roles`: member or guest, by project."""
+        self.ids[name] = crew.invite(self.store, OWNER, f'{name}@example.com', name.title())['id']
+        for project, role in roles.items():
+            crew.let_into(self.store, OWNER, self.ids[name], project, role)
+        return self.web(name)
+
+    def who(self, name: str) -> Who:
+        return signed_in(self.store, f'{name}@example.com') or pytest.fail(f'{name} was not invited')
+
+
+@pytest.fixture
+def people(store: Store, access: tuple[TestClient, Sign, list[int]]) -> People:
+    """The owner is ada."""
+    return People(store, access[0].app, access[1])
+
+
+@contextmanager
+def listening(app: Any) -> Generator[str]:
     """The hub on a real port."""
     with socket.socket() as free:
         free.bind(('127.0.0.1', 0))
         port = free.getsockname()[1]
-    app = make_hub(Settings(data=tmp_path / 'data'), store, ticks=3600)
     server = uvicorn.Server(uvicorn.Config(app, port=port, log_level='warning', timeout_graceful_shutdown=1))
     thread = threading.Thread(target=server.run)
     thread.start()
     until(lambda: server.started)
-    yield f'http://127.0.0.1:{port}'
-    server.should_exit = True
-    thread.join()
+    try:
+        yield f'http://127.0.0.1:{port}'
+    finally:
+        server.should_exit = True
+        thread.join()
+
+
+@pytest.fixture
+def address(store: Store, tmp_path: Path) -> Generator[str]:
+    with listening(make_hub(Settings(data=tmp_path / 'data'), store, ticks=3600)) as one:
+        yield one
 
 
 def until(true: Callable[[], Any], wait: float = 15) -> Any:
