@@ -108,12 +108,17 @@ GROWN = (
     # What whoever did it typed, apart from the text around it; and the question that was answered.
     ('activity', 'words', "TEXT NOT NULL DEFAULT ''"),
     ('activity', 'ask', 'TEXT'),
+    # The names `text` was put together from, by label. Somebody chose each of them: see spoken.py.
+    ('activity', 'names', "TEXT NOT NULL DEFAULT '{}'"),
+    # Which sentence of spoken.SAYS a question of Kairos itself is.
+    ('asks', 'says', "TEXT NOT NULL DEFAULT 'ask'"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
 )
 
 JSON_FIELDS = {
     'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier', 'entries',
+    'names',
 }  # fmt: skip
 
 

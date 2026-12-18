@@ -40,7 +40,10 @@ def test_the_orchestrator_hears_what_happened_once(store: Store, project: str) -
     coordinated(store)
     tickets.move(store, AGENT, 'thing', 'T-1', 'ready', 'It is clear now')
     assert floor.wake(store) == ['thing']
-    assert 'Session "a laptop" | moved the ticket on T-1: "Ready: It is clear now"' in told(store)[0]
+    assert (
+        'Session "a laptop" | moved a ticket | ticket: "T-1" | state: "Ready" | text: "It is clear now"'
+        in told(store)[0]
+    )
     assert spoken.OWNERS not in told(store)[0]
     one = floor.orchestrator(store, 'thing')
     assert one is not None and one['role'] == 'orchestrator'
@@ -95,7 +98,7 @@ def test_it_hears_that_a_session_stopped_and_what_it_said_last(store: Store, pro
     floor.heard(store, 'box', id, {'state': 'idle'})
     assert floor.wake(store) == ['thing']
     assert (
-        'Session "builder T-1" | stopped on T-1: "The builder stopped: Built, 12 tests pass."'
+        'Session "builder T-1" | stopped | ticket: "T-1" | role: "builder" | text: "Built, 12 tests pass."'
         in told(store)[-1]
     )
 

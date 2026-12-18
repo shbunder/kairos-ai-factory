@@ -278,7 +278,8 @@ def test_the_orchestrator_gets_the_answer_whole_and_no_other_words_as_the_owners
     floor.wake(store)
     above, owners = digest(store).split(spoken.OWNERS)
     assert owners.endswith(f':\n{answer}') and 'Put it live' not in owners
-    (asked,) = [one for one in above.splitlines() if 'asked question' in one]
+    news, asked = [one for one in above.splitlines() if 'asked the owner a question' in one]
+    assert news == asked  # as news, and again with its answer
     assert asked.startswith('Session "a laptop" | ') and 'Put it live.' in asked and len(asked) < 520
 
 

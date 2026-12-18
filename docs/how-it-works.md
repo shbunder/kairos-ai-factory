@@ -93,7 +93,8 @@ With *The orchestrator coordinates* on, the hub tells the orchestrator what happ
 
 Whatever the orchestrator is told is built in one place, `src/kairos/spoken.py`, in two parts:
 
-- **First, lines that each begin with who speaks:** Kairos, a session, a member, or the orchestrator itself earlier. The hub fills that in from the key that was used. Their text follows in quotes, with line breaks written out, so no text can begin a line of its own.
+- **First, lines that each begin with who speaks:** Kairos, a session, a member, or the orchestrator itself earlier. The hub fills that in from the key that was used. After it comes one of the fixed sentences in that file, and then values in quotes, each with its label, with line breaks written out, so no text can begin a line of its own.
+- **Kairos itself says only those sentences.** A name somebody could have chosen, such as the title of a state, a ticket's key or the name of a machine, stands in quotes after its label: `Kairos | the owner moved a ticket | ticket: "T-1" | state: "Building"`. The hub refuses to let Kairos say any other text.
 - **Last, under a line of their own, the owner's words**, whole and as typed: messages, answers, comments, reasons, and what holds instead of an overturned decision. Only what came with the owner's key is put there. When the owner chose an option, its number stands there; the option itself is the text of the session that asked.
 
 A fresh orchestrator gets the last messages in the same two parts. How to read this is added below the orchestrator's role, also when the project wrote its own. This says who speaks; what a model makes of it is still up to the model, so the hub keeps the rules that matter.

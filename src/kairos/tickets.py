@@ -25,12 +25,14 @@ def note(
     who: Who,
     words: str = '',
     ask: str | None = None,
+    **names: str,
 ) -> None:
-    """`words`: what `who` typed themselves, when `text` holds more than that. `ask`: the question this
-    answers."""
+    """`text`: as people read it. The orchestrator is told the parts instead: `words`, what `who` typed
+    themselves, and `names`, what somebody may have chosen, by its label in spoken.py. `ask`: the question
+    this is, or answers."""
     store.add(
         'activity', project=project, ticket=ticket, kind=kind, text=text, by=who.name, speaker=who.kind,
-        words=words, ask=ask, at=now(),
+        words=words, ask=ask, names=names, at=now(),
     )  # fmt: skip
     store.tell(project, 'activity')
 
@@ -258,7 +260,7 @@ def add(
         )
         store.index(project, 'ticket', key, f'{key} {title}', _text(chosen))
         if not quiet:
-            note(store, project, key, 'new', f'New {chosen.get("type", "story")}: {title}', who)
+            note(store, project, key, 'new', f'New {chosen.get("type", "story")}: {title}', who, title=title)
     store.tell(project, 'tickets')
     return get(store, project, key)
 
@@ -310,12 +312,8 @@ def edit(
 def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row) -> None:
     if 'assignee' in chosen:
         settings = projects.get(store, project)['settings']
-        to = (
-            f'Given to {crew.named(settings, chosen["assignee"])}'
-            if chosen['assignee']
-            else 'Given to nobody'
-        )
-        note(store, project, key, 'assign', to, who)
+        to = crew.named(settings, chosen['assignee']) if chosen['assignee'] else 'nobody'
+        note(store, project, key, 'assign', f'Given to {to}', who, **{'for': to})
     if others := [name.replace('_', ' ') for name in chosen if name != 'assignee']:
         note(store, project, key, 'edit', f'Changed {", ".join(others)}', who)
 
@@ -391,7 +389,7 @@ def move(
             updated=now(),
         )
         text = f'{target["title"]}{": " + why if why else ""}'
-        note(store, project, key, 'move', text, asked or who, why)
+        note(store, project, key, 'move', text, asked or who, why, state=target['title'])
         if ticket['type'] == 'gate' and state == _passed(settings):
             _pass(store, project, ticket, target)
     store.tell(project, 'tickets')
@@ -430,7 +428,8 @@ def _pass(store: Store, project: str, gate: Row, target: Row) -> None:
             where = {'project': project, 'key': key}
             store.run('UPDATE tickets SET version = version + 1 WHERE project = ? AND key = ?', project, key)
             store.set('tickets', where, state=target['id'], session=None, updated=now())
-            note(store, project, key, 'move', f'{target["title"]}: its gate {gate["key"]} passed', KAIROS)
+            text = f'{target["title"]}: its gate {gate["key"]} passed'
+            note(store, project, key, 'move', text, KAIROS, state=target['title'], gate=gate['key'])
 
 
 def claim(store: Store, who: Who, project: str, key: str, session: str, asked: Who | None = None) -> Row:

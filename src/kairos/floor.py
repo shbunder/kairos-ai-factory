@@ -28,12 +28,9 @@ TRIES = 3  # sessions of one role on one ticket, started by themselves
 DAY = 86400.0  # the ceiling on sessions per day counts this many seconds back
 QUIET = 45.0  # the orchestrator is told what happened this long after it was last told, not sooner
 TOLD_AN_HOUR = 20  # and not more often than this
-# How the news to the orchestrator names what somebody did.
-SAYS = {
-    'new': 'added a ticket', 'move': 'moved the ticket', 'assign': 'gave the ticket',
-    'start': 'started a session', 'end': 'stopped', 'trouble': 'had trouble', 'comment': 'commented',
-    'ask': 'asks the owner', 'decision': 'was answered',
-}  # fmt: skip
+# The kinds of activity that are news to the orchestrator.
+NEWS = ('new', 'move', 'assign', 'start', 'end', 'trouble', 'comment', 'ask', 'decision')
+MOST = 700  # signs of what others said or chose, in one line of news
 ROLES = Path(__file__).parent / 'roles'
 
 
@@ -76,7 +73,7 @@ def hello(store: Store, name: str, told: Row) -> None:
         ):
             _forget_permissions(store, cut_off, 'The machine restarted')
             lead = cut_off['role'] == crew.LEAD
-            text = spoken.build([spoken.by(KAIROS, 'a message to you', RESTARTED)]) if lead else RESTARTED
+            text = spoken.build([spoken.by(KAIROS, 'restarted')]) if lead else RESTARTED
             _job(store, name, 'say', cut_off['id'], {'text': text})
             state = 'held' if cut_off['state'] in ('waiting', 'held') else 'starting'
             store.set('sessions', {'id': cut_off['id']}, state=state, waiting='', updated=now())
@@ -421,7 +418,9 @@ def start(
         prompt = _ticket_prompt(store, tickets.get(store, project, key), settings, words)
         _job(store, place, 'start', id, {'prompt': prompt, 'branch': branch, 'folder': key})
         called = one_machine(store, place)['name']
-        tickets.note(store, project, key, 'start', f'A {role} starts on {called}', who)
+        tickets.note(
+            store, project, key, 'start', f'A {role} starts on {called}', who, role=role, machine=called
+        )
     store.tell(project, 'sessions')
     return session(store, id)
 
@@ -475,7 +474,7 @@ def _tell_ceiling(store: Store, project: str, key: str | None, mark: str, full: 
         asks.add(
             store, KAIROS, project, f'{full} Nothing more starts {what}.',
             'See what its sessions said before you let it go on. To let it, raise the number in the project'
-            ' settings.', ['Seen'], key,
+            ' settings.', ['Seen'], key, says='ticket_full' if key else 'day_full',
         )  # fmt: skip
         rule, name = (
             ('sessions_per_ticket', 'The ceiling on sessions for one ticket')
@@ -538,9 +537,7 @@ def say(store: Store, who: Who, id: str, text: str) -> None:
     if one['ticket'] and one['state'] == 'waiting':  # its ticket may have been taken from it meanwhile
         ticket = tickets.get(store, one['project'], one['ticket'])
         tickets.check_for_a_person(store, who, one['project'], ticket, id)
-    _say(
-        store, who, one, text, 'you' if who.owner else 'orchestrator', [spoken.by(who, 'wrote to you', text)]
-    )
+    _say(store, who, one, text, 'you' if who.owner else 'orchestrator', [spoken.by(who, 'wrote', text)])
 
 
 def hear_answer(store: Store, who: Who, ask: Row) -> None:
@@ -552,7 +549,7 @@ def hear_answer(store: Store, who: Who, ask: Row) -> None:
         return
     text = f'You asked: {ask["question"]}\nThe owner answers: {ask["answer"]}'
     if one['role'] == crew.LEAD:
-        _say(store, who, one, text, 'you', _answer_entries(ask, who))
+        _say(store, who, one, text, 'you', _answer_entries(ask, who, one['project']))
     else:
         say(store, who, one['id'], text)
 
@@ -606,7 +603,13 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
             itself = Who('agent', one['name'], one['project'], id)
             if state == 'failed':
                 tickets.note(
-                    store, one['project'], one['ticket'], 'trouble', f'The session failed: {why}', itself
+                    store,
+                    one['project'],
+                    one['ticket'],
+                    'trouble',
+                    f'The session failed: {why}',
+                    itself,
+                    why,
                 )
             elif one['ours'] and one['state'] not in OVER:
                 last = f': {one["said"][:600]}' if one['said'] else ''
@@ -617,6 +620,8 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
                     'end',
                     f'The {one["role"]} stopped{last}',
                     itself,
+                    one['said'][:600],
+                    role=one['role'],
                 )
     store.tell(one['project'] or '', 'sessions')
     store.tell(one['project'] or '', 'asks')
@@ -822,7 +827,7 @@ def talk(store: Store, who: Who, project: str, text: str) -> None:
     who.only_owner('talk to the orchestrator')
     if not text.strip():
         raise Refused('Say something.')
-    _to_orchestrator(store, who, project, 'you', text, [spoken.by(who, 'wrote to you', text)])
+    _to_orchestrator(store, who, project, 'you', text, [spoken.by(who, 'wrote', text)])
 
 
 def _to_orchestrator(
@@ -863,11 +868,11 @@ def tell_overturned(store: Store) -> None:
             'The tool `decisions` shows what it was. See what was built on it, and let the work follow this.'
         )
         entries = [
-            spoken.by(KAIROS, f'decision {one["id"]} was made by', one['by']['name'], _on(one['ticket'])),
-            spoken.by(OWNER, f'overturned decision {one["id"]}, and says what holds instead', one['instead']),
             spoken.by(
-                KAIROS, f'the tool `decisions` shows what decision {one["id"]} was. See what was built on it'
+                KAIROS, 'decided', decision=one['id'], by=one['by']['name'], ticket=_key(one['ticket'])
             ),
+            spoken.by(OWNER, 'overturned', one['instead'], decision=one['id']),
+            spoken.by(KAIROS, 'look_back', decision=one['id']),
         ]
         try:
             with store.change():
@@ -937,11 +942,10 @@ def wake(store: Store) -> list[str]:
         if news and _may_wake(store, project):
             try:
                 entries = [
-                    spoken.by(KAIROS, 'what happened on the board since you were last told'),
+                    spoken.by(KAIROS, 'news'),
                     *_news_entries(store, news),
-                    spoken.by(KAIROS, 'now look at the board and the sessions, and do what your role says a'
-                            ' coordinator does. If nothing needs doing, say so in one line'),
-                ]  # fmt: skip
+                    spoken.by(KAIROS, 'next'),
+                ]
                 _to_orchestrator(store, KAIROS, project, 'Kairos', spoken.build(entries), entries)
             except Refused:
                 continue  # no machine is on, or the day is full: the next round tries again
@@ -955,11 +959,11 @@ def _mark(store: Store, project: str, value: float) -> None:
 
 
 def _news(store: Store, project: str, after: int) -> list[Row]:
-    marks = ', '.join('?' * len(SAYS))
+    marks = ', '.join('?' * len(NEWS))
     return store.all(
         f'SELECT * FROM activity WHERE project = ? AND id > ? AND kind IN ({marks})'  # noqa: S608 - only marks
         " AND by != 'orchestrator' ORDER BY id",
-        project, after, *SAYS,
+        project, after, *NEWS,
     )  # fmt: skip
 
 
@@ -985,35 +989,46 @@ def _news_entries(store: Store, news: list[Row]) -> list[spoken.Entry]:
     for one in news:
         if one['id'] in last or one['kind'] == 'decision' or (one['speaker'] == 'owner' and one['words']):
             ask = store.one('SELECT * FROM asks WHERE id = ?', one['ask']) if one['ask'] else None
-            out += _answer_entries(ask, Who(one['speaker'], one['by'])) if ask else _entries(one)
+            if ask and one['kind'] == 'decision':
+                out += _answer_entries(ask, Who(one['speaker'], one['by']), one['project'])
+            else:
+                out += [_asked(ask, one['project'])] if ask else _entries(one)
     return out
 
 
-def _on(ticket: str | None) -> str:
-    """Only a key that looks like one: older questions were kept with any text as their ticket."""
-    return f'on {ticket}' if tickets.is_key(ticket) else 'in the project'
-
-
 def _entries(one: Row) -> list[spoken.Entry]:
-    where = _on(one['ticket'])
-    if one['speaker'] != 'owner':
-        text = one['text'] if one['kind'] == 'decision' else one['text'][:700]
-        return [spoken.by(Who(one['speaker'] or 'older', one['by']), SAYS[one['kind']], text, where)]
-    # What the owner did can hold names that others gave, such as that of a state. Only what the owner
-    # typed is the owner's.
-    if one['kind'] == 'comment':
-        return [spoken.by(OWNER, 'commented', one['words'], where)]
-    did = spoken.by(KAIROS, 'what the owner did', one['text'][:700], where)
-    return [did, spoken.by(OWNER, 'gave a reason for that', one['words'], where)] if one['words'] else [did]
+    ticket = _key(one['ticket'])
+    if not one['speaker']:  # from before that was kept
+        text = one['text'] if one['kind'] == 'decision' else one['text'][:MOST]
+        return [spoken.by(Who('older', ''), one['kind'], text, ticket=ticket)]
+    who = Who(one['speaker'], one['by'])
+    words = one['words'] if who.owner else one['words'][:MOST]
+    names = {label: name[:MOST] for label, name in one['names'].items()}
+    return [spoken.by(who, one['kind'], words, ticket=ticket, **names)]
 
 
-def _answer_entries(ask: Row, who: Who) -> list[spoken.Entry]:
+def _key(ticket: str | None) -> str:
+    """Only a key that looks like one: older questions were kept with any text as their ticket."""
+    return ticket if ticket and tickets.is_key(ticket) else ''
+
+
+def _asked(ask: Row, project: str) -> spoken.Entry:
+    """`project`: of the orchestrator that is told. A question can be about another."""
+    asker = Who(ask['speaker'] or 'older', ask['by'])
+    about = ask['project'] if ask['project'] != project else ''
+    text = '' if asker.kind == 'kairos' else ask['question'][:400]
+    return spoken.by(asker, ask['says'], text, question=ask['id'], ticket=_key(ask['ticket']), project=about)
+
+
+def _answer_entries(ask: Row, who: Who, project: str) -> list[spoken.Entry]:
     """The question is whoever asked it. So is the option that was chosen: they wrote it."""
-    asker, name = Who(ask['speaker'] or 'older', ask['by']), f'question {ask["id"]}'
-    where, text = _on(ask['ticket']), ask['answer']
-    out = [spoken.by(asker, f'asked {name}', ask['question'][:400], where)]
+    asked, id, text = _asked(ask, project), ask['id'], ask['answer']
     if text not in ask['options']:
-        return [*out, spoken.by(who, f'answered {name}', text, where)]
-    number = ask['options'].index(text) + 1
-    out.append(spoken.by(asker, f'gave {name} the option {number}', text))
-    return [*out, spoken.by(who, f'chose option {number} of {name}', '', where)]
+        return [asked, spoken.by(who, 'answer', text, question=id)]
+    number = str(ask['options'].index(text) + 1)
+    asker = Who(asked.kind, asked.name)
+    return [
+        asked,
+        spoken.by(asker, 'option', question=id, option=number, called=text),
+        spoken.by(who, 'chose', question=id, option=number),
+    ]

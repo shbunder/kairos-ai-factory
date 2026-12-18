@@ -16,7 +16,9 @@ def add(
     ticket: str | None = None,
     kind: str = 'question',
     session: str | None = None,
+    says: str = 'ask',
 ) -> Row:
+    """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with."""
     who.may_use(project)
     projects.get(store, project)
     if ticket:
@@ -28,10 +30,10 @@ def add(
         store.add(
             'asks', id=id, project=project, ticket=ticket, session=who.session or session, kind=kind,
             question=question, advice=advice, options=options or [], by=who.name,
-            speaker=who.kind, at=now(),
+            speaker=who.kind, says=says, at=now(),
         )  # fmt: skip
         if kind == 'question':
-            tickets.note(store, project, ticket, 'ask', f'Asks you: {question}', who)
+            tickets.note(store, project, ticket, 'ask', f'Asks you: {question}', who, ask=id)
     store.tell(project, 'asks')
     return get(store, id)
 
