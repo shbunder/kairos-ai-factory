@@ -16,8 +16,10 @@ def nameless(address: str) -> str:
     Empty when nobody can tell which part that is."""
     whole = address.strip()
     plain = re.split(r'[?#]', whole)[0]
-    if re.match(rf'{FOLDER}|{GIT}', plain, re.IGNORECASE):
+    if re.match(FOLDER, plain, re.IGNORECASE):
         return plain
+    if re.match(GIT, plain, re.IGNORECASE):
+        return re.sub('git@', '', plain, count=1, flags=re.IGNORECASE)
     if '@' in whole[len(plain) :]:
         return ''
     before, at, rest = plain.rpartition('@')

@@ -23,8 +23,10 @@ def nameless(address: str) -> str:
     Empty when nobody can tell which part that is."""
     whole = address.strip()
     plain = re.split(r'[?#]', whole)[0]
-    if re.match(rf'{FOLDER}|{GIT}', plain, re.IGNORECASE):
+    if re.match(FOLDER, plain, re.IGNORECASE):
         return plain
+    if re.match(GIT, plain, re.IGNORECASE):
+        return re.sub('git@', '', plain, count=1, flags=re.IGNORECASE)
     if '@' in whole[len(plain) :]:
         return ''
     before, at, rest = plain.rpartition('@')
@@ -53,7 +55,7 @@ def bare(address: str) -> str:
     no secret, and a machine needs it to get there."""
     short = nameless(address)
     name = re.match(r'(?:(?:ssh|git\+ssh|ssh\+git)://)?+([^/:@]+)[:@]', address.strip(), re.IGNORECASE)
-    if '@' not in address or not name or re.match(rf'{FOLDER}|{GIT}', short, re.IGNORECASE):
+    if '@' not in address or not name or re.match(FOLDER, short, re.IGNORECASE):
         return short
     way, rest = re.fullmatch(r'([a-z+]+://)?(.*)', short, re.IGNORECASE | re.DOTALL).groups('')
     over_ssh = 'ssh' in way.lower() if way else ':' in rest.split('/')[0]
