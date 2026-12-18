@@ -1,7 +1,8 @@
 """Stands in for the program `claude`: takes the same options and speaks the same lines, without a model.
 
 What it does follows from words in the message: `please crash`, `please ask`, `please sign out`,
-`please take long`, `please take along` (the next message, in the same turn).
+`please take long`, `please show` (where the app shows it), `please take along` (the next message, in
+the same turn).
 """
 
 import json
@@ -32,6 +33,8 @@ def answer(text: str, turn: int) -> None:
         sys.exit('out of memory')
     if 'please take long' in text:
         time.sleep(60)
+    if 'please show' in text:
+        tell(type='kairos-place', address='https://app.example/s1', name='Kairos thing builder T-1')
     if 'please take along' in text:
         text = 'together ' + json.loads(sys.stdin.readline())['message']['content']
         tell(type='assistant', message={'content': [{'type': 'text', 'text': text}]})

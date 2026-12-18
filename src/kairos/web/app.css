@@ -231,7 +231,7 @@ label.lab > span { color: var(--dim); font-size: 12px; }
 .member { padding: 14px 0; border-top: 1px solid var(--line); } .member:first-child { border: 0; } .member h2 { font-size: 14px; font-weight: 600; }
 .member .logo { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--container); color: var(--alive); }
 .item.run { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .member .run { margin-left: 34px; width: auto; }
-.run .over { position: absolute; inset: 0; border-radius: 7px; } .run .btn { position: relative; } .run > .grow { flex-basis: 160px; }
+.run .over { position: absolute; inset: 0; border-radius: 7px; } .run .btn, .run .nolink { position: relative; } .run > .grow { flex-basis: 160px; }
 
 /* Lists with a detail beside them */
 .split { flex: 1; display: grid; grid-template-columns: 320px minmax(0, 1fr); overflow: hidden; }

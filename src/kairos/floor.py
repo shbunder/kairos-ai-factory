@@ -4,6 +4,7 @@ A machine's runner calls in, takes its jobs and reports. Kairos never calls a ma
 the rules (limits, one session per ticket, who may start what); a model never does.
 """
 
+import re
 import uuid
 from pathlib import Path
 
@@ -563,6 +564,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         raise Refused('That session is on another machine.', 403)
     closing = False
     with store.change():
+        _hear_address(store, id, news)
         for line in news.get('lines') or []:
             _log(store, id, line['kind'], line['text'])
             if line['kind'] == 'said':
@@ -591,6 +593,13 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             end(store, id, state, waiting)
     store.tell(one['project'] or '', 'sessions')
     return 'closing' if closing else session(store, id)['state']
+
+
+def _hear_address(store: Store, id: str, news: Row) -> None:
+    """Where the agent's own app shows this session. The owner clicks on it, so only a web address."""
+    address = str(news.get('address') or '')[:500]
+    if re.fullmatch(r'https://[^\s"<>\\]+', address):
+        store.set('sessions', {'id': id}, address=address, seen_as=str(news.get('seen_as') or '')[:200])
 
 
 def _log(store: Store, id: str, kind: str, text: str) -> None:

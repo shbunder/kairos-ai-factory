@@ -35,7 +35,11 @@ def full(store: Store, who: Who, project: str, key: str) -> Row:
         'SELECT * FROM activity WHERE project = ? AND ticket = ? ORDER BY id DESC LIMIT 100', project, key
     )
     rows = store.all(
-        'SELECT * FROM sessions WHERE project = ? AND ticket = ? ORDER BY started DESC', project, key
+        'SELECT * FROM sessions WHERE (project = ? AND ticket = ?)'
+        ' OR EXISTS (SELECT 1 FROM json_each(earlier) WHERE value = ?) ORDER BY started DESC',
+        project,
+        key,
+        f'{project}/{key}',
     )
     ticket['sessions'] = [crew.shown(store, row) for row in rows]
     live = next((row for row in rows if row['id'] == ticket['session']), None)
@@ -344,11 +348,7 @@ def move(store: Store, who: Who, project: str, key: str, state: str, why: str = 
             raise Refused(f'{key} is under the gate {gate} and closes with it.', 409)
         session = ticket['session'] if target['column'] == 'active' else None
         if session is None:  # a session somebody opened by hand no longer shows it as its own
-            store.run(
-                'UPDATE sessions SET ticket = NULL WHERE project = ? AND ticket = ? AND ours = 0',
-                project,
-                key,
-            )
+            _put_down(store, project, key)
         store.set(
             'tickets',
             {'project': project, 'key': key},
@@ -363,6 +363,18 @@ def move(store: Store, who: Who, project: str, key: str, state: str, why: str = 
             _pass(store, project, ticket, target)
     store.tell(project, 'tickets')
     return get(store, project, key)
+
+
+def _put_down(store: Store, project: str, key: str, but: str = '') -> None:
+    """Sessions opened by hand no longer have this ticket. That they had it is kept."""
+    for one in store.all(
+        'SELECT id, earlier FROM sessions WHERE project = ? AND ticket = ? AND ours = 0 AND id != ?',
+        project,
+        key,
+        but,
+    ):
+        earlier = list(dict.fromkeys([*one['earlier'], f'{project}/{key}']))
+        store.set('sessions', {'id': one['id']}, ticket=None, earlier=earlier)
 
 
 def _still_for(settings: Row, ticket: Row) -> str:
@@ -409,10 +421,10 @@ def claim(store: Store, who: Who, project: str, key: str, session: str) -> Row:
             first = next(s['id'] for s in settings['states'] if s['column'] == 'active')
             move(store, who, project, key, first)
         store.set('tickets', {'project': project, 'key': key}, session=session, updated=now())
-        store.run(
-            'UPDATE sessions SET ticket = NULL WHERE project = ? AND ticket = ? AND ours = 0 AND id != ?',
-            project, key, session,
-        )  # fmt: skip
+        _put_down(store, project, key, but=session)
+        before = store.one('SELECT project, ticket FROM sessions WHERE id = ? AND ours = 0', session)
+        if before and before['ticket'] and (before['project'], before['ticket']) != (project, key):
+            _put_down(store, before['project'], before['ticket'])
         store.run('UPDATE sessions SET ticket = ?, project = ? WHERE id = ?', key, project, session)
     store.tell(project, 'tickets')
     store.tell(project, 'sessions')

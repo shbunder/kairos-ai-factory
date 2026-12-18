@@ -172,3 +172,27 @@ def test_the_owner_reads_and_changes_what_an_agent_is_told(hub: Hub, project: st
     hub.web.put(f'/api/projects/{project}/docs/roles/builder', json={'body': 'Build.', 'version': 0})
     assert hub.web.get(f'{at}/builder').json() == {'text': 'Build.', 'version': 1}
     assert hub.web.get(f'{at}/painter').json() == {'text': '', 'version': 0}
+
+
+def test_a_session_keeps_where_its_app_shows_it(store: Store, project: str) -> None:
+    ready(store)
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    floor.heard(store, 'box', id, {'address': 'https://app.example/s1', 'seen_as': 'Kairos thing'})
+    floor.heard(store, 'box', id, {'state': 'working'})
+    for wrong in ('javascript:alert(1)', 'http://app.example/s', 'https://app.example/a b', 5):
+        floor.heard(store, 'box', id, {'address': wrong, 'seen_as': 'Other'})
+    (row,) = tickets.full(store, OWNER, project, 'T-1')['sessions']
+    assert (row['address'], row['seen_as']) == ('https://app.example/s1', 'Kairos thing')
+
+
+def test_a_ticket_keeps_the_sessions_that_were_opened_by_hand(store: Store, project: str) -> None:
+    ready(store, 'T-1', 'T-2')
+    tickets.claim(store, AGENT, project, 'T-1', 'mine')
+    floor.report(store, 'box', by_hand('mine'))
+    tickets.claim(store, AGENT, project, 'T-2', 'mine')  # it goes on to another ticket
+    tickets.move(store, OWNER, project, 'T-2', 'done')
+    assert floor.session(store, 'mine')['ticket'] is None
+    for key in ('T-1', 'T-2'):
+        assert [s['id'] for s in tickets.full(store, OWNER, project, key)['sessions']] == ['mine']
+    other = tickets.add(store, OWNER, project, 'Never touched', key='T-3')
+    assert tickets.full(store, OWNER, project, other['key'])['sessions'] == []

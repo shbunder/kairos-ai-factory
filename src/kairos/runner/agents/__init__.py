@@ -40,6 +40,8 @@ class Heard:
     lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble, text}
     turn_over: bool = False
     cost: float = 0  # what this process has cost so far, in dollars
+    address: str = ''  # where the agent's own app shows this session, and the name it has there
+    seen_as: str = ''
     trouble: str = ''  # something wrong with the machine's sign-in, for its owner
 
 

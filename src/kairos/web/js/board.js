@@ -1,5 +1,5 @@
 // The board: every ticket in three columns, grouped by state. Drag one to change its state or its place.
-import { html, useState, useMemo, useRef, useEffect, Icon, whoIcon, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Dialog, Problem, toast } from './lib.js';
+import { html, useState, useMemo, useRef, useEffect, Icon, whoIcon, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Open, whyNoLink, Dialog, Problem, toast } from './lib.js';
 
 const COLUMNS = { backlog: 'Backlog', active: 'In progress', closed: 'Closed' };
 const TYPE = { story: ['bookmark', 'Story'], bug: ['bug', 'Bug'], finding: ['lightbulb', 'Finding'], task: ['list-todo', 'Task'], gate: ['git-merge', 'Gate'] };
@@ -169,13 +169,27 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
         ${t.at_ceiling > 0 && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} />Had ${t.at_ceiling} ${t.at_ceiling === 1 ? 'session' : 'sessions'}, the most this project allows on one ticket. No more start until you raise the number in the project settings.</div>`}
         ${t.body ? html`<${Markdown} text=${t.body} />` : html`<p class="faint">No text yet.</p>`}
         ${t.done_when && html`<section class="part"><h2><${Icon} name="check" size=${14} cls="c-alive" />Done when</h2><${Markdown} text=${t.done_when} /></section>`}
-        ${t.sessions.length > 0 && html`<section class="part"><h2>Sessions</h2>${t.sessions.map((s) => html`<a class="item" href=${`/p/${project.id}/sessions/${s.id}`}><div class="row"><${Status} state=${s.state} /><span class="name">${s.who.name}</span><small>${STATE_WORDS[s.state]} · ${ago(s.updated)}</small></div></a>`)}</section>`}
+        ${t.sessions.length > 0 && html`<section class="part"><h2>Sessions</h2>${t.sessions.map((s) => html`<${Past} key=${s.id} s=${s} project=${project} machines=${machines} again=${again} free=${!t.session && !t.at_ceiling && state.column !== 'closed'} ticket=${t.key} />`)}</section>`}
         <section class="part"><h2>What happened</h2>
           <form class="row" style="margin-bottom:12px" onSubmit=${async (e) => { e.preventDefault(); if (comment.trim() && (await act('POST', `${path}/comment`, { text: comment }))) { setComment(''); again(); } }}><input class="field grow" aria-label="Comment" placeholder="Write a comment" value=${comment} onInput=${(e) => setComment(e.target.value)} /><button class="btn" disabled=${!comment.trim()}>Comment</button></form>
           <${Happened} list=${t.activity} /></section>`}
     </div></div>
     ${starting && html`<${Start} ticket=${t} project=${project} machines=${machines} close=${() => setStarting(false)} />`}
   </aside>`;
+}
+
+// One session in the ticket's list: who, what was said last, and what can be done about it.
+function Past({ s, project, machines, ticket, free, again }) {
+  const over = ['ended', 'failed'].includes(s.state);
+  const [busy, setBusy] = useState(false);
+  const does = async (path, body) => { setBusy(true); await act('POST', path, body); setBusy(false); again(); };
+  const words = s.state === 'failed' ? s.waiting : s.said;
+  return html`<div class="item run"><a class="over" href=${`/p/${project.id}/sessions/${s.id}`} aria-label=${`${s.who.name}, ${STATE_WORDS[s.state]}`}></a>
+    <${Status} state=${s.state} /><span class="name">${s.who.name}</span><small class="grow">${s.ours ? '' : 'by hand, '}${STATE_WORDS[s.state].toLowerCase()}, ${over ? ago(s.updated) : `since ${moment(s.started)}`}, on ${machines.find((m) => m.id === s.machine)?.name || s.machine}</small>
+    ${s.address ? html`<${Open} s=${s} quiet />` : html`<small class="nolink" title=${whyNoLink(s, machines)}>${s.ours ? 'No link' : 'By hand'}</small>`}
+    ${s.ours === 1 && !over && html`<button class="btn quiet stop" disabled=${busy} onClick=${() => does(`sessions/${s.id}/stop`)}><${Icon} name="circle-stop" size=${13} />Stop</button>`}
+    ${s.ours === 1 && over && free && html`<button class="btn quiet" disabled=${busy} title=${`Starts ${s.who.name} on ${ticket} once more`} onClick=${() => does(`projects/${project.id}/tickets/${ticket}/start`, { role: s.role })}><${Icon} name="refresh-cw" size=${13} />Try again</button>`}
+    ${words && html`<div class="dim cut" style="flex:1 0 100%">${words}</div>`}</div>`;
 }
 
 const KIND = { assign: 'user', comment: 'message-square', move: 'circle-dot', start: 'play', trouble: 'triangle-alert', ask: 'hand', decision: 'check', new: 'plus', edit: 'pencil', doc: 'book-text', project: 'boxes' };

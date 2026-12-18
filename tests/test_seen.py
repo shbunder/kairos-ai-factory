@@ -105,3 +105,27 @@ def test_a_turn_ends_after_everything_said_in_it_and_old_words_are_not_told_twic
     again = seen.Window('w', tmp_path)  # the window opens again later, for the same conversation
     subprocess.run(hook, input=told, text=True, check=True)
     assert again.heard() == []
+
+
+def test_the_address_in_the_app_is_told_once_and_again_when_it_changes(tmp_path: Path) -> None:
+    talk, events = tmp_path / 'talk.jsonl', tmp_path / 'events.jsonl'
+
+    def status(url: str) -> str:
+        return json.dumps({'type': 'system', 'subtype': 'bridge_status', 'url': url}) + '\n'
+
+    def told(window: seen.Window) -> list[tuple[str, str]]:
+        heard = [ClaudeCode().read(line) for line in window.heard()]
+        return [(h.address, h.seen_as) for h in heard if h.address]
+
+    name = json.dumps({'type': 'custom-title', 'customTitle': 'Kairos thing builder T-1'}) + '\n'
+    talk.write_text(name + status('https://app/one'))
+    window = seen.Window('w', tmp_path)
+    events.write_text(json.dumps({'hook_event_name': 'SessionStart', 'transcript_path': str(talk)}) + '\n')
+    assert told(window) == [('https://app/one', 'Kairos thing builder T-1')]
+    talk.write_text(talk.read_text() + name + status('https://app/one'))
+    assert told(window) == []
+    # It wakes up in a new window. What it said is not told twice, but where it is now is.
+    again = seen.Window('w', tmp_path)
+    talk.write_text(talk.read_text() + status('https://app/two'))
+    events.write_text(events.read_text() * 2)
+    assert told(again) == [('https://app/two', 'Kairos thing builder T-1')]

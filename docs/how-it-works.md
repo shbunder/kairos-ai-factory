@@ -26,6 +26,17 @@
 | **Plugin** for Claude Code | How to reach the hub; how to bring in a project | Work without a key |
 | **Project** | Its code | Know that the factory exists |
 
+## Agents, people and tickets
+
+A project has a few named agents: Orchestrator, Builder, Reviewer, QA and Lander, unless the owner says otherwise in the project's settings. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and how many sessions it has at once.
+
+- **A session is one run of one agent on one ticket.** It shows under the agent and under the ticket. The orchestrator has no ticket: it is orchestrating.
+- **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took if it took one. Until people have names of their own, that person is the owner.
+- **A ticket can be for somebody**: an agent or a person. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
+- **The orchestrator is the one agent that hands tickets to the others.** The hub refuses that to any other agent's session, and refuses the orchestrator a ticket that is for a person.
+
+The page *Who is at work* shows who is at work on what, since when, and where to open it in the Claude app.
+
 ## Where the orchestrator runs
 
 The orchestrator is a Claude Code session like the others, with another role. There is one per project.
@@ -42,7 +53,7 @@ If it is lost altogether, nothing that matters is: tickets and documents are in 
 
 You press *Start a session* on a ticket, the orchestrator uses its tool `start_session`, or the project has *Start sessions by itself* on. All three go the same way:
 
-1. The hub checks: is the ticket free, does nothing block it, is there room in its state and on the machine, is the machine on? In one step the ticket is taken and a job is left for that machine.
+1. The hub checks: is the ticket free, does nothing block it, is there room in its state, for its agent and on the machine, is the machine on? In one step the ticket is taken and a job is left for that machine.
 2. The runner makes a folder of its own for the ticket's branch (a git worktree) and starts `claude` there with the ticket, the role and a key for this session only.
 3. The session works with the factory's tools: it reads the ticket, asks you a question, moves the ticket on.
 4. When its turn is over and it asked nothing, the session is finished, its key is dead, and the ticket is free for the next role. If it did ask something, it waits; your answer goes to it.
@@ -70,7 +81,7 @@ It is told at most once every 45 seconds and 20 times an hour, never while it is
 
 ## Sessions you also see in the Claude app
 
-On a machine with `tmux`, the runner starts Claude Code as the ordinary program in a tmux window, with Remote Control on. The session then shows in the Claude app under the name `Kairos <project> <role>`, and you can read along and write to it there as well as on the Kairos page. Without tmux, or with `show = false` in `runner.toml`, sessions run hidden, as before. The permission checks are the same in both.
+On a machine with `tmux`, the runner starts Claude Code as the ordinary program in a tmux window, with Remote Control on. The session then shows in the Claude app under the name `Kairos <project> <role>`, and you can read along and write to it there as well as on the Kairos page. Claude Code writes the session's address there into its conversation file; the runner passes it on, and Kairos shows it as *Open in Claude*, with the name the app has for it. A session opened by hand has no such link: Kairos only knows its name. Without tmux, or with `show = false` in `runner.toml`, sessions run hidden, as before. The permission checks are the same in both.
 
 ## The interfaces
 

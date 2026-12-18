@@ -88,10 +88,15 @@ GROWN = (
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
     ('tickets', 'repo', "TEXT NOT NULL DEFAULT ''"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
+    # Where the agent's own app shows a session, and the name it has there.
+    ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
+    ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),
+    # The tickets a session opened by hand had before, as project/key.
+    ('sessions', 'earlier', "TEXT NOT NULL DEFAULT '[]'"),
     ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),
 )
 
-JSON_FIELDS = {'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos'}
+JSON_FIELDS = {'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier'}
 
 
 def now() -> float:

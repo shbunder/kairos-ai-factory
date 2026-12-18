@@ -304,7 +304,20 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         """The sessions on this project, the machines with whether they are on, and the branches. `who` has
         the session: an agent, or a person who opened it by hand. `doing`: its ticket, or orchestrating."""
         me, id = who(), here(project)
-        keep = ('id', 'who', 'doing', 'name', 'machine', 'state', 'waiting', 'branch', 'said', 'updated')
+        keep = (
+            'id',
+            'who',
+            'doing',
+            'name',
+            'machine',
+            'state',
+            'waiting',
+            'branch',
+            'said',
+            'updated',
+            'address',
+            'seen_as',
+        )
         places = [
             {'name': m['id'], 'on': m['on'], 'plan': m['report'].get('plan')} for m in floor.machines(store)
         ]

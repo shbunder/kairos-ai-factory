@@ -129,6 +129,8 @@ class Running:
             news: Row = {}
             if heard.lines:
                 news['lines'] = heard.lines
+            if heard.address:
+                news |= {'address': heard.address, 'seen_as': heard.seen_as}
             if heard.turn_over:
                 # The agent counts from the start of its process; the hub adds up.
                 news |= {**self._turn_over(), 'cost': max(0.0, heard.cost - self._cost)}
