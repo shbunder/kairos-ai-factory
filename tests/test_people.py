@@ -8,7 +8,7 @@ import pytest
 from conftest import AGENT, People, listening
 from fastapi.testclient import TestClient
 
-from kairos import asks, bring, crew, docs, floor, projects, screens, tickets
+from kairos import asks, bring, crew, decisions, docs, floor, projects, screens, tickets
 from kairos.errors import Refused
 from kairos.store import Row, Store, now
 from kairos.who import OWNER, Who, signed_in
@@ -332,6 +332,25 @@ def test_a_member_does_not_answer_what_is_for_the_owner(people: People, project:
     for ask, text in ((may, 'Allow'), (may, 'Deny'), (limit, 'Seen')):
         assert bob.post(f'/api/asks/{ask["id"]}', json={'answer': text}).status_code == 403
         assert asks.get(store, ask['id'])['answered'] is None
+
+
+def test_decisions_that_are_the_owners_stay_the_owners(people: People, project: str) -> None:
+    store = people.store
+    session(store, project, 's1')
+    builder = Who('agent', 'builder T-1', project, 's1')
+    hers = decisions.record(store, builder, project, 'Delete every user', 'Tidy.')
+    assert hers['state'] == 'waiting'
+    made = decisions.by_rule(store, project, 'x', 'A rule', 'Nothing starts', 'Full', None)
+    bob = people.invite('bob', thing='member')
+    assert [a['yours'] for a in get(bob, 'overview')['asks']] == [False]
+    assert bob.post(f'/api/asks/{hers["ask"]}', json={'answer': decisions.YES}).status_code == 403
+    assert bob.post(f'/api/decisions/{made["id"]}/overturn', json={'instead': 'Go on'}).status_code == 403
+    with pytest.raises(Refused, match='Only the owner'):
+        decisions.overturn(store, people.who('bob'), made['id'], 'Go on')
+    kinds = {'settings': {'decision_kinds': []}}
+    assert bob.patch(f'/api/projects/{project}', json=kinds).status_code == 403
+    assert {d['id'] for d in get(bob, f'projects/{project}/decisions')} == {hers['id'], made['id']}
+    assert decisions.get(store, hers['id'])['state'] == 'waiting'
 
 
 def test_a_member_starts_no_session_while_whose_machine_it_is_is_not_known(

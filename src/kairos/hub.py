@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kairos import asks, bring, crew, docs, floor, projects, screens, tickets
+from kairos import asks, bring, crew, decisions, docs, floor, projects, screens, sorting, tickets
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.front import Front
@@ -75,6 +75,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _project_routes(hub, store, door)
     _ticket_routes(hub, store, door)
     _ask_routes(hub, store, door)
+    _decision_routes(hub, store, door)
     _document_routes(hub, store, door)
     _screen_routes(hub, store, door)
     _agent_routes(hub, store, door)
@@ -125,6 +126,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             floor.dispatch(store)
             floor.wake(store)
             floor.tell_ceilings(store)
+            floor.tell_overturned(store)
             fresh = {m['id'] for m in floor.machines(store) if m['on']}
             if fresh != on:
                 on = fresh
@@ -247,10 +249,16 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return {
             'me': {'owner': who.owner, 'name': who.name},
             'projects': [
-                {**p, 'team': crew.team(store, p), 'role': who.roles.get(p['id'], 'owner')}
+                {
+                    **p,
+                    'team': crew.team(store, p),
+                    'role': who.roles.get(p['id'], 'owner'),
+                    'kinds': sorting.every(p['settings']),
+                    'week': decisions.week(store, p['id']),
+                }
                 for p in projects.overview(store, who)
             ],
-            'asks': [{**a, 'yours': asks.may_answer(who, a)} for a in asks.waiting(store, who)],
+            'asks': [{**a, 'yours': asks.may_answer(store, who, a)} for a in asks.waiting(store, who)],
             'machines': floor.machines_for(store, who),
             'sessions': floor.sessions(store, who),
             'at': now(),
@@ -355,6 +363,21 @@ def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
         ask = asks.answer(store, who, id, str(told.get('answer', '')))
         floor.hear_answer(store, who, ask)
         return ask
+
+
+def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    owner = _owner(door)
+    person = _person(door)
+
+    @hub.get('/api/projects/{project}/decisions')
+    def every(project: str, who: Who = person, before: float = 0) -> list[Row]:
+        return decisions.every(store, who, project, before)
+
+    @hub.post('/api/decisions/{id}/overturn')
+    def overturn(id: str, told: Json, who: Who = owner) -> Row:
+        one = decisions.overturn(store, who, id, str(told.get('instead', '')))
+        floor.tell_overturned(store)
+        return one
 
 
 def _document_routes(hub: FastAPI, store: Store, door: Door) -> None:
