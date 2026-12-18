@@ -97,3 +97,24 @@ def test_what_failed_can_be_sent_again_at_once(tmp_path: Path) -> None:
         same(sent.length, 2);
         """,  # noqa: E501
     )
+
+
+def test_a_page_whose_invitation_ended_hears_so_when_the_news_stops(tmp_path: Path) -> None:
+    """An EventSource does not say why it stopped, so the page asks the hub once."""
+    page(
+        tmp_path,
+        """
+        const why = [], live = [];
+        onSignedOut((said) => why.push(said));
+        const stop = listen((on) => live.push(on), () => {});
+        globalThis.fetch = async () => { throw new TypeError('the hub restarts'); };
+        source.onerror();
+        await wait(50);
+        same([why, live], [[], [false]]);
+        globalThis.fetch = async () => answer(401, { said: 'This address was not invited.' });
+        source.onerror();
+        await wait(50);
+        same(why, ['This address was not invited.']);
+        stop();
+        """,
+    )

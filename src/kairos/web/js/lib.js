@@ -115,7 +115,8 @@ export function listen(onLive, onVersion) {
     source.addEventListener('open', (event) => { if (event.data) onVersion(JSON.parse(event.data).version); pause = 2000; onLive(true); tell([['*', '*']]); });
     source.onmessage = (event) => tell(JSON.parse(event.data));
     // A browser gives up for good when the hub answers with an error, as while it restarts. Then ask again.
-    source.onerror = () => { onLive(false); if (!over && source.readyState === EventSource.CLOSED) { again = setTimeout(open, pause); pause = Math.min(pause * 2, 30000); } };
+    // It does not say which error. One ordinary request does: when it is that they may not come in, the page closes.
+    source.onerror = () => { onLive(false); if (!over) call('GET', 'overview').catch(() => {}); if (!over && source.readyState === EventSource.CLOSED) { again = setTimeout(open, pause); pause = Math.min(pause * 2, 30000); } };
   };
   const back = () => { if (!document.hidden && source.readyState === EventSource.CLOSED) open(); };
   open();
