@@ -386,8 +386,12 @@ def test_a_guest_reads_and_comments_and_nothing_else(people: People, project: st
         assert answer.status_code == 403, f'{method} {path}: {answer.status_code} {answer.text}'
     assert tried > 25
     assert store.all('SELECT * FROM jobs') == []
+    # One by one too: on the page's way several of these stand behind each other.
+    tickets.add(store, OWNER, project, 'Two', key='T-2', state='building')
     for tool in (
-        lambda who: tickets.claim(store, who, project, 'T-1', 's1'),
+        lambda who: tickets.move(store, who, project, 'T-1', 'building'),
+        lambda who: tickets.place(store, who, project, 'T-1', None),
+        lambda who: tickets.claim(store, who, project, 'T-2', 's1'),
         lambda who: screens.save(store, who, project, 'x', 'X', 'markdown'),
         lambda who: screens.put_entry(store, who, project, 'x', {}),
         lambda who: asks.add(store, who, project, 'Why?'),
