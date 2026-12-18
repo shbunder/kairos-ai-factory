@@ -203,7 +203,7 @@ label.lab > span { color: var(--dim); font-size: 12px; }
 .card .title { font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .card.closed { background: none; padding-block: 7px; }
 .card.closed .title { color: var(--dim); font-weight: 400; -webkit-line-clamp: 2; }
-.card .meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--faint); }
+.card .meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--faint); } .card .meta.c-trouble { color: var(--trouble); }
 .card .live { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); padding-top: 3px; }
 .card .live .meander { flex: 1; opacity: .55; }
 .empty { display: grid; justify-items: start; gap: 8px; color: var(--dim); max-width: 60ch; padding: 28px 4px; }
