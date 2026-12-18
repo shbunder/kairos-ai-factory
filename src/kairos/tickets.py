@@ -402,6 +402,11 @@ def _own_ticket_only(store: Store, who: Who, project: str, key: str) -> None:
         )
 
 
+def _room(store: Store, project: str, settings: Row, state: str, key: str) -> None:
+    if full := state_full(store, project, settings, state, key):
+        raise Refused(full, 409)
+
+
 def state_full(store: Store, project: str, settings: Row, state: str, key: str = '') -> str:
     """Why no more tickets go into this state; nothing when there is room. `key`: one that is not counted."""
     most = settings['at_most'].get(state)
@@ -417,11 +422,6 @@ def state_full(store: Store, project: str, settings: Row, state: str, key: str =
         return f'{title} takes no tickets: its limit in the project settings is {most}.'
     now_in = ', '.join(row['key'] for row in here)
     return f'{title} is full: at most {most}, now {now_in}. One of them has to move on first.'
-
-
-def _check_room(store: Store, project: str, settings: Row, state: str, key: str) -> None:
-    if full := state_full(store, project, settings, state, key):
-        raise Refused(full, 409)
 
 
 def move(
@@ -447,7 +447,7 @@ def move(
             if (waits := open_blockers(store, project, ticket, state)) and not given_up:
                 raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
         if target['column'] == 'active':
-            _check_room(store, project, settings, state, key)
+            _room(store, project, settings, state, key)
         if target['column'] == 'closed':
             _check_closes(store, who, project, ticket, state, why)
         begins = target['column'] == 'active' and any(
