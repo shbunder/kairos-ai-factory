@@ -20,7 +20,7 @@ export function Home({ overview }) {
   const { projects, asks, machines, sessions } = overview;
   const [adding, setAdding] = useState(false);
   const names = Object.fromEntries(projects.map((p) => [p.id, p.name]));
-  const busy = sessions.filter((s) => ['working', 'waiting', 'starting', 'queued'].includes(s.state));
+  const busy = sessions.filter((s) => ['working', 'waiting', 'starting', 'queued', 'held'].includes(s.state));
   const off = machines.filter((m) => !m.on);
   const title = asks.length ? `${asks.length === 1 ? 'One thing waits' : `${asks.length} things wait`} for you` : busy.length ? `${busy.length === 1 ? 'One session is' : `${busy.length} sessions are`} at work` : 'Nothing waits for you';
   return html`<div class="scroll"><div class="page">

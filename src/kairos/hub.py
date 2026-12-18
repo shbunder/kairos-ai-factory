@@ -300,6 +300,8 @@ def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.post('/api/asks/{id}')
     def answer(id: str, told: Json, who: Who = owner) -> Row:
         ask = asks.answer(store, who, id, str(told.get('answer', '')))
+        if ask['kind'] == 'permission':
+            floor.let_on(store, floor.session(store, ask['session'])['machine'])
         if ask['session'] and ask['kind'] == 'question':
             one = store.one('SELECT ours FROM sessions WHERE id = ?', ask['session'])
             if one and one['ours']:
@@ -501,8 +503,9 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
             row = asks.get(store, id)
             if who.session is None or row['session'] != who.session:
                 raise Refused('That is not your question.', 403)
-            if row['answered'] is not None or time.monotonic() > until:
-                return {'answer': row['answer']}
+            held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
+            if (row['answered'] is not None and not held) or time.monotonic() > until:
+                return {'answer': None if held else row['answer']}
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
 
 
@@ -551,6 +554,7 @@ def _permission_ask(store: Store, who: Who, told: Row) -> Row:
             store, who, one['project'], question, detail, options, one['ticket'],
             'permission',
         )  # fmt: skip
-        store.set('sessions', {'id': one['id']}, state='waiting', waiting=question, updated=now())
+        if floor.session(store, one['id'])['state'] != 'held':
+            store.set('sessions', {'id': one['id']}, state='waiting', waiting=question, updated=now())
     store.tell(one['project'], 'sessions')
     return ask

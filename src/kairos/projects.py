@@ -295,7 +295,8 @@ def overview(store: Store, who: Who) -> list[Row]:
             'SELECT COUNT(*) AS n FROM asks WHERE project = ? AND answered IS NULL', row['id']
         )
         busy = store.one(
-            "SELECT COUNT(*) AS n FROM sessions WHERE project = ? AND state IN ('working', 'waiting')",
+            'SELECT COUNT(*) AS n FROM sessions WHERE project = ?'
+            " AND state IN ('working', 'waiting', 'held')",
             row['id'],
         )
         out.append({**project, 'counts': counts, 'asks': (waiting or {})['n'], 'busy': (busy or {})['n']})
