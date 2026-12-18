@@ -162,8 +162,10 @@ class _Headers:
 
 
 def _tick(store: Store, over: threading.Event, every: float) -> None:
-    """Every few seconds: give out work for projects that want that, and notice machines going off or full."""
-    places: list[tuple[Any, ...]] = []
+    """Every few seconds: give out work for projects that want that, and notice machines going off and
+    reasons that changed."""
+    on: set[str] = set()
+    reasons: dict[str, list[Any]] = {}
     while not over.wait(every):
         steps = (
             proven.settle,
@@ -181,9 +183,10 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             except Exception as problem:  # one bad step ends neither the clock nor the steps after it
                 print(f'kairos: {step.__name__} failed: {problem!r}', flush=True)
         try:
-            fresh = floor.places(store)
-            if fresh != places:
-                places = fresh
+            floor.tell_reasons(store, reasons)
+            fresh = {m['id'] for m in floor.machines(store) if m['on']}
+            if fresh != on:
+                on = fresh
                 store.tell('', 'machines')
         except Exception as problem:
             print(f'kairos: a round of the clock failed: {problem!r}', flush=True)

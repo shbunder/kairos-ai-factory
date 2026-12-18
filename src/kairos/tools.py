@@ -129,9 +129,10 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=look)
     def board(project: str = '', state: str = '', include_closed: bool = False) -> Row:
-        """The project's tickets, in short. `why`: the one reason that nobody works on a ticket, and what
-        frees it. `can_start`: those that `start_session` takes now, first one first; for any other it says
-        no, with that same reason. `ready`: what is ready, has nobody on it and waits for nothing."""
+        """The project's tickets, in short. `why`, on one that is ready or that an agent is next on: the one
+        reason that nobody works on it, and what frees it. `can_start`: those of them that `start_session`
+        takes now, first one first; to the others with a `why` it says no, with that same reason. `ready`:
+        what is ready, has nobody on it and waits for nothing."""
         me, id = who(), here(project)
         closed = tickets.closed_keys(store, id)
         every = floor.board(store, me, id)

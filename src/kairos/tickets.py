@@ -104,7 +104,7 @@ class Stands:
     def on_main(self) -> set[str]:
         """The tickets in the state `landed`, or in one in progress after it."""
         ids = [s['id'] for s in self.settings['states'] if s['column'] == 'active']
-        there = ids[ids.index('landed') :]
+        there = ids[ids.index('landed') :] if 'landed' in ids else []
         return {key for key, state in self.state.items() if state in there}
 
 
@@ -166,14 +166,15 @@ def gates(store: Store, project: str) -> dict[str, str]:
 
 def behind(here: Stands, gate: Row, state: str = '') -> list[str]:
     """The tickets under a gate that have not come as far as the gate stands, or as `state`. A closed
-    ticket is through. A gate closes when all of them reached the last state before closing."""
+    ticket is through, and one that is not there, or stands in no known state, came nowhere.
+    A gate closes when all of them reached the last state before closing."""
     if not gate.get('covers'):
         return []
     states = here.settings['states']
     last = max(i for i, s in enumerate(states) if s['column'] != 'closed')
     far = {s['id']: len(states) if s['column'] == 'closed' else i for i, s in enumerate(states)}
-    wanted = min(far[state or gate['state']], last)
-    return [key for key in gate.get('covers') or [] if far[here.state[key]] < wanted]
+    wanted = min(far.get(state or gate['state'], last), last)
+    return [key for key in gate.get('covers') or [] if far.get(here.state.get(key, ''), -1) < wanted]
 
 
 def closed_keys(store: Store, project: str) -> set[str]:

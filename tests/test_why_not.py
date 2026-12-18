@@ -1,13 +1,19 @@
 """Why nobody works on a ticket: the board says the one reason, and starting a session goes by it too."""
 
 import json
+import random
 import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import pytest
-from conftest import Hub, People
+from conftest import Hub, People, listening, until
 
 from kairos import floor, projects, tickets
 from kairos.errors import Refused
+from kairos.hub import make_hub
+from kairos.settings import Settings
 from kairos.store import Row, Store, new_id, now
 from kairos.who import OWNER, Who
 
@@ -141,11 +147,11 @@ def test_no_machine_is_on(store: Store, project: str) -> None:
 
 
 def test_the_machine_does_not_take_this_project(store: Store, project: str) -> None:
-    ready(store, box={**BOX, 'setup': {'other': {}}})
+    ready(store, box={**BOX, 'repos': ['github.com/other/*']})
     holds(store, 'machine', 'Box does not take this project')
-    floor.hello(store, 'two', {**BOX, 'name': 'Two', 'setup': {'other': {}}})
+    floor.hello(store, 'two', {**BOX, 'name': 'Two', 'repos': []})
     holds(store, 'machine', 'No machine that is on takes this project')
-    floor.hello(store, 'two', {**BOX, 'name': 'Two', 'setup': {project: {}}})
+    floor.hello(store, 'two', {**BOX, 'name': 'Two', 'repos': ['github.com/Someone/*']})
     settings(store, machine='')
     assert floor.start(store, OWNER, project, 'T-1')['machine'] == 'two'
 
@@ -232,17 +238,257 @@ def test_others_read_nothing_of_another_project(people: People, project: str) ->
     had(store, 1, None, project='secret', state='working', name='builder SECRET-1')
     assert '1 at work' in why(store)['text']
     (row,) = bob.get('/api/projects/thing/tickets').raise_for_status().json()
-    assert row['why']['text'] == 'Box is full: the ticket starts when a place there is free.'
+    assert row['why']['text'] == 'Box is full: the ticket can start when a place there is free.'
     one = bob.get('/api/projects/thing/tickets/T-1').raise_for_status().json()
     assert one['why'] == row['why']
 
 
-def test_an_open_page_hears_that_a_machine_got_full(store: Store, project: str) -> None:
-    """By work on another project too, of which this page hears nothing."""
-    ready(store, box={**BOX, 'room': 1})
-    before = floor.places(store)
-    had(store, 1, None, project='secret', state='working')
-    assert floor.places(store) != before
+def test_a_new_project_or_repository_starts_at_once(store: Store, project: str) -> None:
+    """A runner names a repository in `setup` only after it heard of it and fetched it. Until then nothing
+    says that the machine does not take it. An older runner does not tell what it allows."""
+    for allowed in ({'repos': ['github.com/someone/*']}, {}):
+        floor.hello(store, 'box', {**BOX, 'setup': {'other': {'fetch': '', 'push': ''}}, **allowed})
+        key = tickets.add(store, OWNER, project, 'Work', state='ready')['key']
+        assert why(store, key)['rule'] == 'by_hand'
+        assert floor.start(store, OWNER, project, key)['machine'] == 'box'
+    projects.update(store, OWNER, project, repos=[{'name': 'kit', 'address': 'https://example.com/kit'}])
+    floor.hello(store, 'box', {**BOX, 'repos': ['github.com/someone/*']})
+    tickets.add(store, OWNER, project, 'Work', key='K-1', state='ready', repo='kit')
+    holds(store, 'machine', 'Box does not take the repository kit', key='K-1')
+
+
+def test_a_real_runner_says_what_it_takes_with_its_first_words(
+    store: Store, go: Callable[..., Any], repo: Path
+) -> None:
+    go(repos=('github.com/someone/*',))
+    said = floor.machines(store)[0]['report']['repos']
+    assert said == ['github.com/someone/*']
+    tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    assert why(store)['rule'] == 'machine'  # the project of this test is a folder
+    projects.create(store, OWNER, 'new', 'New', '', 'https://github.com/someone/new')
+    tickets.add(store, OWNER, 'new', 'Work', key='N-1', state='ready')
+    assert floor.ticket(store, OWNER, 'new', 'N-1')['why']['rule'] == 'by_hand'
+
+
+def test_its_repository_is_gone(store: Store, project: str) -> None:
+    """The owner may take a repository out of a project while tickets still name it."""
+    projects.update(store, OWNER, project, repos=[{'name': 'more', 'address': 'https://example.com/more'}])
+    ready(store, 'T-2')
+    tickets.add(store, OWNER, project, 'Work', key='T-1', state='ready', repo='more')
+    projects.update(store, OWNER, project, repos=[])
+    holds_still(store, 'repo', 'no repository called more')
+    assert floor.dispatch(store) == ['T-2']
+
+
+def test_its_state_is_gone(store: Store, project: str) -> None:
+    ready(store)
+    ticket_is(state='limbo')(store)
+    holds(store, 'strange', 'This project has no state limbo')
+
+
+def test_the_project_has_no_address_yet(store: Store, project: str) -> None:
+    ready(store, box={**BOX, 'repos': ['github.com/other/*']})
+    projects.update(store, OWNER, project, repo='')
+    holds(store, 'repo', 'no repository yet')
+
+
+def test_nothing_starts_by_itself_in_an_archived_project(store: Store, project: str) -> None:
+    ready(store)
+    projects.update(store, OWNER, project, archived=True)
+    left_alone(store, 'archived', 'archived')
+
+
+def holds_still(store: Store, rule: str, *words: str, key: str = 'T-1') -> None:
+    """As `holds`, without a round of starting."""
+    said = why(store, key)
+    assert (said['rule'], said['starts']) == (rule, False), said
+    assert all(word in said['text'] for word in words), said['text']
+    with pytest.raises(Refused) as no:
+        floor.start(store, OWNER, 'thing', key)
+    assert no.value.said == said['text']
+
+
+# What can be gone, empty or strange, written past every check, as an older version or a fault may have
+# left it. Each with the one ticket T-1; T-2 has nothing to do with it.
+def ticket_is(**fields: object) -> Callable[[Store], None]:
+    return lambda store: store.set('tickets', {'project': 'thing', 'key': 'T-1'}, **fields)
+
+
+def setting_is(**fields: object) -> Callable[[Store], None]:
+    def put(store: Store) -> None:
+        now_is = projects.get(store, 'thing')['settings']
+        store.set('projects', {'id': 'thing'}, settings={**now_is, **fields})
+
+    return put
+
+
+def another(**told: object) -> Callable[[Store], None]:
+    """One more machine, that comes first. What it says is kept as it is, past the check of what it says."""
+    return lambda store: store.put('machines', ('id',), id='a-box', seen=now(), report=told)
+
+
+AGENTS = projects.DEFAULTS['agents']
+STRANGE: dict[str, Callable[[Store], None]] = {
+    'a repository that is gone': ticket_is(repo='more'),
+    'a state that is gone': ticket_is(state='limbo'),
+    'no state': ticket_is(state=''),
+    'an agent that is gone': ticket_is(assignee='painter'),
+    'an agent with a strange id': ticket_is(assignee='../x y'),
+    'a lead': ticket_is(assignee='product'),
+    'a person who is gone': ticket_is(assignee='@nobody'),
+    'nobody in particular': ticket_is(assignee='@'),
+    'waits for one that is gone': ticket_is(blocked_by=['T-99']),
+    'waits for itself': ticket_is(blocked_by=['T-1']),
+    'a gate over one that is gone': ticket_is(type='gate', covers=['T-99']),
+    'a gate over itself': ticket_is(type='gate', covers=['T-1']),
+    'a gate in a state that is gone': ticket_is(type='gate', covers=['T-2'], state='limbo'),
+    'a type that is gone': ticket_is(type='riddle'),
+    'an area that is gone': ticket_is(area='cellar'),
+    'a session that is gone': ticket_is(session='nowhere'),
+    'a branch that cannot be': ticket_is(branch='..'),
+    'an area on a machine that is gone': setting_is(areas={'cellar': 'gone'}),
+    'an agent on a machine that is gone': setting_is(
+        agents=[*AGENTS, {'id': 'painter', 'name': 'Painter', 'machine': 'gone'}]
+    ),
+    'an agent with no name': setting_is(agents=[*AGENTS, {'id': 'painter'}]),
+    'workers in a state that is gone': setting_is(workers={'limbo': 'painter', 'ready': 'builder'}),
+    'an empty worker': setting_is(workers={'building': '', 'ready': 'builder'}),
+    'limits on a state that is gone': setting_is(at_most={'limbo': 0}),
+    'free when landed, with no such state': setting_is(
+        free_when='landed', states=[s for s in projects.DEFAULTS['states'] if s['id'] != 'landed']
+    ),
+    'a machine that says nothing': another(),
+    'a machine that says all of it wrong': another(
+        name=3, agents='claude-code', room='many', plan=[None], setup=[], repos='all', runner=1
+    ),
+    'a machine with strange words in it': another(
+        name='', agents=[''], room=-4, plan=[{}, {'title': None}], setup={}, repos=['', '[', '*/../*'],
+        runner='x',
+    ),
+}  # fmt: skip
+
+
+def stands_up(store: Store) -> None:
+    """The whole board is shown, every ticket has somebody or a reason, starting hears the same reason, and
+    T-2, which has nothing to do with it, starts."""
+    rows = board(store)
+    assert {'T-1', 'T-2'} <= set(rows)
+    for key, row in rows.items():
+        assert row['session'] or row['why'], key
+        assert floor.ticket(store, OWNER, 'thing', key)['why'] == row['why']
+    assert rows['T-2']['why']['rule'] == 'soon', rows['T-2']['why']
+    floor.tell_reasons(store, {})
+    one = rows['T-1']
+    started = floor.dispatch(store)
+    assert 'T-2' in started
+    if not one['session'] and not one['why']['starts']:
+        assert 'T-1' not in started
+        now_says = board(store)['T-1']['why']['text']
+        with pytest.raises(Refused) as no:
+            floor.start(store, boss(store), 'thing', 'T-1')
+        assert no.value.said == now_says
+
+
+@pytest.mark.parametrize('what', STRANGE)
+def test_one_strange_thing_takes_down_no_board(store: Store, project: str, what: str) -> None:
+    ready(store, 'T-1', 'T-2')
+    if 'area' in what or 'agent on' in what:
+        ticket_is(area='cellar', assignee='painter' if 'agent on' in what else '')(store)
+    STRANGE[what](store)
+    stands_up(store)
+
+
+def test_many_strange_things_together_take_down_no_board(store: Store, project: str) -> None:
+    """Boards with several strange tickets, beside strange settings and machines."""
+    ready(store, 'T-1', 'T-2')
+    clean = store.one("SELECT * FROM tickets WHERE key = 'T-1'") or {}
+    was = projects.get(store, project)['settings']
+    for seed in range(60):
+        chance = random.Random(seed)  # noqa: S311 - to try many, the same each time
+        store.run('DELETE FROM sessions')
+        store.run("DELETE FROM machines WHERE id = 'a-box'")
+        store.run("UPDATE tickets SET session = NULL, state = 'ready'")
+        store.set('tickets', {'project': project, 'key': 'T-1'}, **clean)
+        store.set('projects', {'id': project}, settings=was)
+        for what in chance.sample(list(STRANGE), 5):
+            STRANGE[what](store)
+        stands_up(store)
+
+
+def test_a_fault_in_a_rule_is_the_reason_of_that_ticket_alone(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also one that nobody thought of."""
+
+    def breaks(here: floor.Scene, wish: floor.Wish) -> None:
+        if wish.ticket['key'] == 'T-1':
+            raise KeyError('what')
+
+    ready(store, 'T-1', 'T-2')
+    monkeypatch.setattr(floor, 'STOPS', (breaks, *floor.STOPS))
+    holds_still(store, 'strange', 'cannot tell whether T-1 can start')
+    assert floor.dispatch(store) == ['T-2']
+
+
+def test_a_start_that_breaks_stops_no_other(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = tickets.claim
+
+    def breaks(*given: Any, **more: Any) -> Row:
+        if given[3] == 'T-1':
+            raise KeyError('what')
+        return real(*given, **more)
+
+    ready(store, 'T-1', 'T-2')
+    monkeypatch.setattr(tickets, 'claim', breaks)
+    assert floor.dispatch(store) == ['T-2']
+
+
+def test_an_open_page_hears_of_every_reason_that_changed(store: Store, project: str) -> None:
+    """Also of what nothing else tells: time that passes, a machine, its plan, work on another project."""
+    ready(store, box={**BOX, 'room': 1}, sessions_per_day=2)
+    told: dict[str, list[Any]] = {}
+    floor.tell_reasons(store, told)
+    seen = why(store)['text']
+    plan = {'title': 'Week', 'percent': 91}
+
+    def says(**more: object) -> Callable[[], None]:
+        return lambda: store.set('machines', {'id': 'box'}, seen=now(), report={**BOX, 'room': 1, **more})
+
+    changes: list[tuple[str, Callable[[], object]]] = [
+        ('takes it no more', says(repos=[])),
+        ('takes it again', says()),
+        ('has no such agent', says(agents=[])),
+        ('its plan is full', says(plan=[plan])),
+        ('its plan is fuller', says(plan=[{**plan, 'percent': 97}])),
+        ('is full', lambda: had(store, 1, None, project='secret', state='working')),
+        ('has a place again', lambda: store.run('DELETE FROM sessions')),
+        ('is off', lambda: store.run('UPDATE machines SET seen = seen - 120')),
+        ('is on again', says()),
+        ('the day is full', lambda: had(store, 2, None, role='product')),
+        ('the day is over', lambda: store.run('UPDATE sessions SET started = started - ?', floor.DAY)),
+    ]
+    for what, change in changes:
+        change()
+        assert why(store)['text'] != seen, what
+        seen = why(store)['text']
+        before = store.count
+        floor.tell_reasons(store, told)
+        assert store.news(before, 0)[1] == [(project, 'tickets')], what
+        before = store.count
+        floor.tell_reasons(store, told)
+        assert store.count == before, f'{what}: told twice'
+
+
+def test_the_clock_of_the_hub_tells_it(store: Store, project: str, tmp_path: Path) -> None:
+    ready(store, box={**BOX, 'room': 1}, auto=False)
+    with listening(make_hub(Settings(data=tmp_path / 'data'), store, ticks=0.05)):
+        until(lambda: store.news(0, 0)[1])
+        time.sleep(0.3)
+        before = store.count
+        had(store, 1, None, project='secret', state='working')
+        until(lambda: (project, 'tickets') in store.news(before, 0)[1])
 
 
 def test_the_tool_board_says_why_and_what_can_start(hub: Hub, project: str) -> None:

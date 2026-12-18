@@ -112,10 +112,12 @@ A model never keeps the rules. It can only ask the hub, and the hub can say no.
 
 Every ticket that is ready, or that an agent is next on, shows who works on it or the one reason that nobody does, with what frees it. One function decides that, `why_not` in `src/kairos/floor.py`. Starting a session goes by it too, so what the board says and what the hub does are the same. The first of these that holds is the reason:
 
-1. **What stops everybody:** it waits for another ticket; it is for a person; no role works on it there; it had as many sessions as a ticket gets; no machine with the right agent is on, takes the project and has a place; the project had its sessions of the day; its agent is busy with as many as it does at once; the state it goes to is full.
-2. **What only keeps it from starting by itself:** no agent is set to work in its state; the same agent tried it three times; the Claude plan is 90% used; the project does not start work by itself. Whoever may hand out work can start it all the same.
+1. **What stops everybody:** it waits for another ticket; it is for a person; no role works on it there; its repository is not in the project any more; it had as many sessions as a ticket gets; no machine with the right agent is on, takes the project and has a place; the project had its sessions of the day; its agent is busy with as many as it does at once; the state it goes to is full.
+2. **What only keeps it from starting by itself:** the project is archived; no agent is set to work in its state; the same agent tried it three times; the Claude plan is 90% used; the project does not start work by itself. Whoever may hand out work can start it all the same.
 
 The tool `board` gives the same sentence as `why`, and in `can_start` the tickets that `start_session` takes now. Members and guests read that a machine is full, and nothing of what fills it.
+
+Each runner tells the hub what its `runner.toml` allows, so the hub knows at once whether a machine takes a new project. A runner older than that does not tell; it gets the work, and refuses it itself when it may not do it. Something strange about one ticket, such as a repository that was taken out of the project, is the reason of that ticket and leaves the others alone. An open page follows within a few seconds when a reason changes, also when only time or work on another project changed it.
 
 ## What a ticket waits for
 

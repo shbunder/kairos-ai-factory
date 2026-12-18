@@ -1,6 +1,8 @@
 """Projects: what the factory works on. The codebase itself holds nothing about the factory."""
 
 import re
+from collections.abc import Iterable
+from fnmatch import fnmatchcase
 from typing import Any
 
 from kairos import sorting
@@ -116,6 +118,13 @@ def check_address(repo: str) -> None:
 
 def is_plain(repo: str) -> bool:
     return not re.search(r'\.\.|[?#%\\\s\x00-\x1f]', repo)
+
+
+def allowed(repo: str, patterns: Iterable[str]) -> bool:
+    """Whether a machine that may work on these, like github.com/me/*, may work on this repository. Its
+    runner keeps to it, and the hub tells by it beforehand."""
+    key = repo_key(repo)
+    return bool(key) and is_plain(repo) and any(fnmatchcase(key, one.lower()) for one in patterns)
 
 
 def _check_kinds(given: Row) -> None:
