@@ -3,17 +3,17 @@ it says nothing: a factory that is away never stands in the way."""
 
 import json
 import os
-import subprocess
 import sys
 import urllib.parse
 import urllib.request
+
+from origin import origin
 
 
 def main() -> None:
     told = json.load(sys.stdin)
     address, key = (os.environ.get(f'CLAUDE_PLUGIN_OPTION_{name}', '') for name in ('ADDRESS', 'KEY'))
-    git = ['git', '-C', told.get('cwd') or '.', 'remote', 'get-url', 'origin']
-    repo = subprocess.run(git, capture_output=True, text=True, timeout=3, check=False).stdout.strip()
+    repo = origin(told.get('cwd') or '.')
     if not (address and key and repo):
         return
     url = f'{address.rstrip("/")}/api/agent/project?{urllib.parse.urlencode({"repo": repo})}'
@@ -31,5 +31,5 @@ def main() -> None:
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError):
         sys.exit(0)
