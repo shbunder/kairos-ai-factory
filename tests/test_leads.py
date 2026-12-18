@@ -472,6 +472,38 @@ def test_two_people_have_the_same_lead_at_work_at_once_and_each_only_one(
     assert floor.session(store, ids[1])['state'] == 'working'
 
 
+def test_a_question_and_a_state_are_of_one_lead_of_one_person(people: People, leads: str, bob: Who) -> None:
+    store = people.store
+    whose = [(OWNER, 'product'), (OWNER, 'design'), (bob, 'product')]
+    ids = [tells(store, who, lead, 'Hello') for who, lead in whose]
+    told_to(store)
+
+    def asks_for(id: str, tool: str) -> str:
+        me = who_has(store, make_key(store, 'agent', 'x', leads, id)) or pytest.fail('no key')
+        ask = asks.add(store, me, leads, f'May it use {tool}?', options=['Allow', 'Deny'], kind='permission')
+        floor.heard(store, 'box', id, {'state': 'working'})
+        return ask['id']
+
+    def there() -> list[tuple[str, str]]:
+        shown = [floor.conversation(store, who, leads, lead)['session'] for who, lead in whose]
+        assert [one['id'] for one in shown] == ids
+        return [(one['state'], one['waiting']) for one in shown]
+
+    first = asks_for(ids[0], 'A')
+    assert there() == [('waiting', 'May it use A?'), ('working', ''), ('working', '')]
+    second, third = asks_for(ids[1], 'B'), asks_for(ids[2], 'C')
+    # One lead took its question back, and names those of the others too: only its own closes.
+    line = {'kind': 'said', 'text': 'Done without it'}
+    floor.heard(store, 'box', ids[0], {'lines': [line], 'state': 'idle', 'settled': [first, second, third]})
+    assert there() == [('idle', ''), ('waiting', 'May it use B?'), ('waiting', 'May it use C?')]
+    assert [a['id'] for a in asks.waiting(store, OWNER, leads)] == [second, third]
+    talks = [[m['text'] for m in floor.thread(store, who, leads, lead)] for who, lead in whose]
+    assert talks == [['Hello', 'Done without it'], ['Hello'], ['Hello']]
+    asks.answer(store, OWNER, second, 'Allow')
+    floor.let_on(store, 'box')
+    assert there() == [('idle', ''), ('working', ''), ('waiting', 'May it use C?')]
+
+
 def test_only_the_person_of_a_lead_speaks_to_it(people: People, leads: str, bob: Who) -> None:
     store = people.store
     mine, bobs = tells(store, OWNER, 'orchestrator', 'Hello'), tells(store, bob, 'orchestrator', 'Hello')
