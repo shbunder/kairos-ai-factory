@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
 from kairos import crew, floor, projects
-from kairos.hub import make_hub
+from kairos.hub import Server, make_hub
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
 from kairos.settings import Settings
@@ -132,7 +132,8 @@ def people(store: Store, access: tuple[TestClient, Sign, list[int]]) -> People:
 @contextmanager
 def listening(app: Any) -> Generator[str]:
     """The hub on a real port."""
-    server = uvicorn.Server(uvicorn.Config(app, log_level='warning', timeout_graceful_shutdown=1))
+    told = uvicorn.Config(app, log_level='warning', timeout_graceful_shutdown=1)
+    server = Server(told, app.state.store)
     with socket.socket() as ours:  # stays open, so that no other program gets the port before the hub does
         ours.bind(('127.0.0.1', 0))
         thread = threading.Thread(target=server.run, args=([ours],))

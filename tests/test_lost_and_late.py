@@ -8,18 +8,20 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+import httpx
 import pytest
-from conftest import Floor, until
+from conftest import Floor, listening, until
 
 from kairos import asks, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.front import Front
+from kairos.hub import make_hub
 from kairos.runner import session as session_module
 from kairos.runner.agents import Heard, Order
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.settings import Settings
 from kairos.store import Row, Store, now
-from kairos.who import OWNER, Who, who_has
+from kairos.who import OWNER, Who, make_key, who_has
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
 
@@ -179,6 +181,38 @@ def test_two_messages_are_two_turns_or_one(
     floor.say(it.store, OWNER, id, 'And blue')
     it.reaches(id, 'ended')
     assert any('And blue' in line for line in it.lines(id) if line.startswith('together'))
+
+
+# The hub stops
+
+
+def test_a_hub_that_stops_lets_go_of_whoever_waits(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = {'Authorization': f'Bearer {make_key(store, "machine", "box")}'}
+    asks = {'Authorization': f'Bearer {make_key(store, "owner", "owner")}', 'X-Kairos': '1'}
+    waits: list[str] = []
+    for name in ('wait', 'news'):
+        real = getattr(store, name)
+        monkeypatch.setattr(store, name, lambda *a, n=name, real=real: waits.append(n) or real(*a))
+    came: dict[str, object] = {}
+
+    def take(address: str) -> None:
+        answer = httpx.post(f'{address}/api/runner/take', json={}, headers=key, timeout=30)
+        came['take'] = (answer.status_code, answer.text)
+
+    def look(address: str) -> None:
+        with httpx.stream('GET', f'{address}/api/news', headers=asks, timeout=30) as page:
+            came['page'] = b''.join(page.iter_raw()).startswith(b'event: open')  # else it was cut off
+
+    with listening(make_hub(Settings(data=store.folder), store, ticks=3600)) as address:
+        threads = [threading.Thread(target=one, args=(address,)) for one in (take, look)]
+        for thread in threads:
+            thread.start()
+        until(lambda: {'wait', 'news'} <= set(waits))
+    for thread in threads:
+        thread.join()
+    assert came == {'take': (200, '[]'), 'page': True}
 
 
 # The front
