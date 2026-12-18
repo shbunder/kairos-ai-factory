@@ -11,11 +11,19 @@ export const Icon = ({ name, size = 16, width = 1.6, cls = '' }) =>
     stroke-width=${width} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
     dangerouslySetInnerHTML=${{ __html: ICONS[name] || ICONS['app-window'] }} />`;
 
-// A Corinthian helmet that is also the face of a robot. Its eyes tell how the factory is.
-export const Helmet = ({ size = 24 }) => html`<svg width=${size} height=${size} viewBox="0 0 32 32" aria-hidden="true">
-  <path fill="currentColor" fill-rule="evenodd" d="M14.6 2.2h2.800v2.100C23 4.900 26.600 9 26.600 15v7.200c0 2.600-2.400 5-6.600 7l-2.400.6V19.400h-3.200v10.400l-2.400-.6c-4.200-2-6.600-4.400-6.600-7V15C5.400 9 9 4.900 14.600 4.300zM8 14.600c.4 3 2.200 4.500 6.400 4.500v-2.200C13 14.600 10.600 13.700 8 14.600zm16 0c-2.600-.9-5 0-6.400 2.300v2.200c4.200 0 6-1.500 6.400-4.500z" />
-  <path class="eye" d="M9.600 15.600c1.500-.2 2.800.5 3.500 1.700-1.800-.1-3-.6-3.500-1.700zm12.800 0c-1.500-.2-2.800.5-3.500 1.700 1.800-.1 3-.6 3.500-1.700z" />
-</svg>`;
+// The helmet of Talos (talos.js), small: the same outline. The mark in its crest and its eyes tell how the factory is.
+// The mask cuts the eye holes and the gap around the mark. Its id counts for the whole page, so each helmet has its own.
+let helmets = 0;
+export const Helmet = ({ size = 24, colour = 'currentColor' }) => {
+  const [id] = useState(() => `helmet-${++helmets}`);
+  return html`<svg width=${size} height=${size} viewBox="0 0 32 32" aria-hidden="true">
+    <defs><mask id=${id} maskUnits="userSpaceOnUse" x="-20" y="-20" width="160" height="170"><rect x="-20" y="-20" width="160" height="170" fill="#fff" /><path fill="#000" d="M30 55c5-5.500 17-4.500 22.500 4.500V68C39 69 32 64 30 55zm56 0c-5-5.500-17-4.500-22.500 4.500V68C77 69 84 64 86 55z" /><path fill="#000" d="M54 0H62V15H54z" /></mask></defs>
+    <g transform="translate(1 .941) scale(.2586)">
+      <g mask="url(#${id})" fill=${colour}><path d="M20 34C22 13 38 3 58 3s36 10 38 31l-9-3C83 19 72 13.500 58 13.500S33 19 29 31z" /><path d="M58 16c22 0 35 14 35 37v31c0 10-8 19-22 26l-6 2.500V70H51v42.500L45 110c-14-7-22-16-22-26V53c0-23 13-37 35-37z" /></g>
+      <g class="eye"><path d="M35.500 57.500c5-1.800 10.500.2 13.500 5-6.500.6-11.500-.8-13.500-5zm45 0c-5-1.800-10.500.2-13.500 5 6.500.6 11.500-.8 13.500-5z" /><rect x="55.5" y="-1" width="5" height="15.5" rx="2.5" /></g>
+    </g>
+  </svg>`;
+};
 
 export const MACHINE = { server: 'server', laptop: 'laptop', computer: 'monitor' };
 export const ROLE = { builder: 'hammer', reviewer: 'scan-eye', tester: 'flask-conical', lander: 'git-merge', orchestrator: 'compass' };
