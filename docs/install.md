@@ -47,7 +47,7 @@ With `tmux` on the machine (`sudo apt install tmux`, `brew install tmux`), the s
 ## From outside, through Cloudflare
 
 1. A tunnel with `factory.example.com` to `http://localhost:7450`.
-2. Cloudflare Access in front: an application for the whole host name that lets in only your own address.
+2. Cloudflare Access in front: an application for the whole host name that lets in only your own address, and later the ones you invite.
 3. A way through for programs. For **runners**, a service token: make one in Access, add a policy with the action *Service Auth* for it to the application, and join with it. Nothing opens to the world:
 
    ```sh
@@ -76,6 +76,8 @@ KAIROS_FRONT="orbit-test.example.com=http://127.0.0.1:7421"
 Kairos passes such a name on as it is, streams included (not websockets). **Whoever knows that name reaches that program**: it needs its own sign-in, or its own Access application.
 
 With the Access lines, a sign-in at Cloudflare with your address is also your sign-in here. Without them, your key is.
+
+**To let somebody else in**, do both: add their address to the Access application, and invite the same address under *Settings*, *People*, where you also say which projects they are in. Access alone opens nothing: an address you did not invite is refused. Others sign in only through Access, so without those lines nobody but you gets in. A browser that holds the cookie of your key is you, whoever signed in at Cloudflare: do not use your key on somebody else's computer.
 
 ## Copies
 

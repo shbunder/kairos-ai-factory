@@ -1,8 +1,8 @@
 // What was decided in a project, why, and by whom. The owner overturns here what was decided without them.
-import { html, useState, useEffect, Icon, whoIcon, useData, call, act, ago, moment, toast, Dialog, Problem } from './lib.js';
+import { html, useState, useEffect, Icon, whoIcon, useData, call, act, ago, moment, toast, Dialog, Problem, mayRule } from './lib.js';
 
 const PAGE = 200; // as many as the hub gives at once
-const SHOW = [['all', 'All', () => true], ['alone', 'Decided without you', (d) => !d.sent && d.by.kind !== 'person'], ['sent', 'Sent to you', (d) => d.sent]];
+const SHOW = (owner) => [['all', 'All', () => true], ['alone', owner ? 'Decided without you' : 'Decided without the owner', (d) => !d.sent && d.by.kind !== 'person'], ['sent', owner ? 'Sent to you' : 'Sent to the owner', (d) => d.sent]];
 const makerIcon = (who) => (who.kind === 'rule' ? 'shield' : whoIcon(who));
 
 function Overturn({ d, close, again }) {
@@ -16,20 +16,23 @@ function Overturn({ d, close, again }) {
 }
 
 function Decision({ d, project, overturn }) {
-  const free = d.state === 'decided' && d.decided_by.kind !== 'person';
+  const owner = mayRule(project);
+  const free = owner && d.state === 'decided' && d.decided_by.kind !== 'person';
   return html`<article class="decision">
     <div class="row"><h3 class="grow">${d.what}</h3>${free && html`<button class="btn quiet" onClick=${() => overturn(d)}>Overturn</button>`}</div>
     <p class="dim">${d.why}</p>
     ${d.options.length > 0 && html`<p class="faint">Other options: ${d.options.join('; ')}</p>`}
-    ${d.answer && html`<p><b>Your answer:</b> ${d.answer}</p>`}
-    ${d.state === 'overturned' && html`<p><b>You overturned this ${ago(d.overturned)}. Instead:</b> ${d.instead}</p>`}
-    <div class="row meta">${d.decided_by ? html`<span class="row"><${Icon} name=${makerIcon(d.decided_by)} size=${14} />Decided by <b>${d.decided_by.name}</b></span>` : html`<span class="chip bronze">Waits for your answer</span>`}
+    ${d.answer && html`<p><b>${owner ? 'Your answer' : 'The owner answered'}:</b> ${d.answer}</p>`}
+    ${d.state === 'overturned' && html`<p><b>${owner ? 'You' : 'The owner'} overturned this ${ago(d.overturned)}. Instead:</b> ${d.instead}</p>`}
+    <div class="row meta">${d.decided_by ? html`<span class="row"><${Icon} name=${makerIcon(d.decided_by)} size=${14} />Decided by <b>${d.decided_by.name}</b></span>` : html`<span class="chip bronze">Waits for ${owner ? 'your answer' : 'the owner'}</span>`}
       ${(!d.decided_by || d.decided_by.name !== d.by.name) && html`<span>${d.state === 'overturned' ? 'First decided' : 'Brought'} by ${d.by.name}</span>`}
       ${d.ticket && html`<a class="chip mono" href=${`/p/${project.id}/board/${d.ticket}`}>${d.ticket}</a>`}${d.kind && html`<span>${d.kind}</span>`}<span title=${moment(d.at)}>${ago(d.at)}</span></div>
-    ${d.sent && html`<p class="faint">Why it came to you. ${d.sent}</p>`}</article>`;
+    ${d.sent && html`<p class="faint">Why it came to ${owner ? 'you' : 'the owner'}. ${d.sent}</p>`}</article>`;
 }
 
 export function Decisions({ project }) {
+  const owner = mayRule(project);
+  const lists = SHOW(owner);
   const path = `projects/${project.id}/decisions`;
   const { data, error, again } = useData(path, project.id, ['decisions', 'asks']);
   const [older, setOlder] = useState([]);
@@ -41,12 +44,12 @@ export function Decisions({ project }) {
   if (!data) return html`<${Problem} error=${error} />`;
   const rows = [...data, ...older];
   const next = async () => { try { const found = await call('GET', `${path}?before=${rows.at(-1).at}`); setOlder([...older, ...found]); setMore(found.length === PAGE); } catch (problem) { toast.say(problem.message, 'trouble'); } };
-  const shown = rows.filter(SHOW.find(([id]) => id === show)[2]);
-  return html`<div class="head"><h1>Decisions</h1><span class="grow"></span><a class="btn quiet" href=${`/p/${project.id}/settings`}><${Icon} name="sliders-horizontal" size=${14} />Change which are yours</a></div><div class="scroll"><div class="page" style="max-width:820px">
-    <p class="dim">In the last seven days: ${project.week.sent} sent to you, ${project.week.alone} decided without you.</p>
-    ${rows.length > 0 && html`<div class="row" role="group" aria-label="Which decisions" style="margin:14px 0 4px;flex-wrap:wrap">${SHOW.map(([id, title]) => html`<button class="btn ${show === id ? '' : 'quiet'}" aria-pressed=${String(show === id)} onClick=${() => setShow(id)}>${title}</button>`)}</div>`}
+  const shown = rows.filter(lists.find(([id]) => id === show)[2]);
+  return html`<div class="head"><h1>Decisions</h1><span class="grow"></span>${owner && html`<a class="btn quiet" href=${`/p/${project.id}/settings`}><${Icon} name="sliders-horizontal" size=${14} />Change which are yours</a>`}</div><div class="scroll"><div class="page" style="max-width:820px">
+    <p class="dim">In the last seven days: ${project.week.sent} sent to ${owner ? 'you' : 'the owner'}, ${project.week.alone} decided without ${owner ? 'you' : 'the owner'}.</p>
+    ${rows.length > 0 && html`<div class="row" role="group" aria-label="Which decisions" style="margin:14px 0 4px;flex-wrap:wrap">${lists.map(([id, title]) => html`<button class="btn ${show === id ? '' : 'quiet'}" aria-pressed=${String(show === id)} onClick=${() => setShow(id)}>${title}</button>`)}</div>`}
     ${shown.map((d) => html`<${Decision} key=${d.id} d=${d} project=${project} overturn=${setOpen} />`)}
-    ${!shown.length && html`<div class="empty"><h2>${rows.length ? 'None of these' : 'No decisions yet'}</h2><p>${rows.length ? 'Choose another list above.' : 'When an agent faces a choice, it writes down here what it decided and why. What is yours to decide comes to you as a question first.'}</p></div>`}
+    ${!shown.length && html`<div class="empty"><h2>${rows.length ? 'None of these' : 'No decisions yet'}</h2><p>${rows.length ? 'Choose another list above.' : 'When an agent faces a choice, it writes down here what it decided and why. What is the owner\'s to decide goes to the owner as a question first.'}</p></div>`}
     ${data.length === PAGE && more && html`<button class="btn" style="margin-top:14px" onClick=${next}>Show older ones</button>`}
   </div></div>${open && html`<${Overturn} d=${open} close=${() => setOpen(null)} again=${again} />`}`;
 }

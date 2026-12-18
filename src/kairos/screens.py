@@ -49,7 +49,7 @@ def save(
     content: str = '',
     settings: Row | None = None,
 ) -> Row:
-    who.may_use(project)
+    who.may_change(project)
     projects.get(store, project)
     if not re.fullmatch(r'[a-z][a-z0-9-]{0,39}', id):
         raise Refused('A screen id is small letters, digits and dashes.')
@@ -84,6 +84,7 @@ def remove(store: Store, who: Who, project: str, id: str) -> None:
 
 def put_entry(store: Store, who: Who, project: str, screen: str, data: Row, id: str = '') -> str:
     """The same id again replaces the entry."""
+    who.may_change(project)
     kind = get(store, who, project, screen)['kind']
     if kind in ('markdown', 'page'):
         raise Refused(f'A {kind} screen has content, not entries. Save the screen itself.')

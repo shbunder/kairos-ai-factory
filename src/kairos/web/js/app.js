@@ -1,5 +1,5 @@
 // The frame: the bar with pages, the conversation, the palette, and which page shows.
-import { html, render, useState, useEffect, useMemo, useRef, Icon, Helmet, MACHINE, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Ask, Problem } from './lib.js';
+import { html, render, useState, useEffect, useMemo, useRef, Icon, Helmet, MACHINE, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Ask, Problem, mayRule } from './lib.js';
 import { Home } from './home.js';
 import { Talos } from './talos.js';
 import { Board, Happened } from './board.js';
@@ -13,11 +13,12 @@ import { Settings, ProjectSettings } from './settings.js';
 
 const PAGES = [['board', 'square-kanban', 'Board'], ['sessions', 'users-round', 'Who is at work'], ['branches', 'git-branch', 'Branches'], ['docs', 'book-text', 'Documents'], ['decisions', 'scale', 'Decisions'], ['activity', 'activity', 'What happened']];
 
-function Door({ enter }) {
+function Door({ enter, why }) {
   const [key, set] = useState('');
   const [said, setSaid] = useState('');
   return html`<div class="door"><form onSubmit=${async (e) => { e.preventDefault(); try { await call('POST', 'sign-in', { key }); enter(); } catch (problem) { setSaid(problem.message); } }}>
-    <${Talos} mood="calm" /><h1>ΚΑΙΡΟΣ</h1><p class="dim">The right moment to build. Sign in with your key: it is in the file owner.key, in the folder where the factory keeps its data.</p>
+    <${Talos} mood="calm" /><h1>ΚΑΙΡΟΣ</h1><p class="dim">The right moment to build. The owner signs in with a key: it is in the file owner.key, in the folder where the factory keeps its data.</p>
+    ${why && why !== 'Sign in first.' && html`<p class="c-trouble" role="alert">${why}</p>`}
     <input class="field" type="password" autocomplete="current-password" aria-label="Your key" placeholder="kairos_owner_…" value=${key} onInput=${(e) => set(e.target.value)} />${said && html`<p class="c-trouble" role="alert">${said}</p>`}<button class="btn main-act" disabled=${!key}>Sign in</button></form></div>`;
 }
 
@@ -29,7 +30,7 @@ function Bar({ project, at, screens, asks, sessions, tip }) {
     ${link('/', 'boxes', 'All projects', at[0] === undefined, asks.length > 0 && html`<span class="badge">${asks.length}</span>`)}
     ${project && html`<hr />${PAGES.map(([id, icon, title]) => link(`${base}/${id}`, icon, title, at[0] === 'p' && at[2] === id, id === 'sessions' && busy > 0 && html`<span class="badge live">${busy}</span>`))}
       ${screens.length > 0 && html`<hr />${screens.map((s) => link(`${base}/screens/${s.id}`, s.settings.icon || KIND_ICON[s.kind], s.title, at[2] === 'screens' && at[3] === s.id))}`}`}
-    <span class="gap"></span>${project && link(`${base}/settings`, 'sliders-horizontal', `${project.name} settings`, at[2] === 'settings')}${link('/settings', 'settings', 'Settings', at[0] === 'settings')}</nav>`;
+    <span class="gap"></span>${project && mayRule(project) && link(`${base}/settings`, 'sliders-horizontal', `${project.name} settings`, at[2] === 'settings')}${link('/settings', 'settings', 'Settings', at[0] === 'settings')}</nav>`;
 }
 
 function Picker({ projects, project, asks }) {
@@ -81,7 +82,7 @@ function App() {
   const [last, setLast] = remembered('project', null);
   const [finding, setFinding] = useState(false);
   const [tip, setTip] = useState(null);
-  const { data: overview, error, again } = useData('overview', '', ['projects', 'tickets', 'asks', 'machines', 'sessions', 'decisions']);
+  const { data: overview, error, again } = useData('overview', '', ['projects', 'people', 'tickets', 'asks', 'machines', 'sessions', 'decisions']);
   const id = at[0] === 'p' ? at[1] : at.length ? last : null;
   const project = overview?.projects.find((p) => p.id === id);
   const screens = useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens']).data || [];
@@ -90,7 +91,7 @@ function App() {
   useEffect(() => { document.documentElement.dataset.theme = look.theme; }, [look.theme]);
   useEffect(() => { if (at[0] === 'p' && at[1] !== last) setLast(at[1]); }, [at[1]]);
   useEffect(() => { const key = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); setFinding((on) => !on); } if ((e.metaKey || e.ctrlKey) && e.key === 'j') { e.preventDefault(); setChat(!chat); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [chat]);
-  const waiting = overview?.asks || [];
+  const waiting = (overview?.asks || []).filter((a) => a.yours);
   const told = useRef(null);
   useEffect(() => {
     document.title = `${waiting.length ? `(${waiting.length}) ` : ''}${project?.name ? `${project.name} · ` : ''}Kairos`;
@@ -104,13 +105,14 @@ function App() {
   const sessions = overview.sessions;
   const mine = project ? sessions.filter((s) => s.project === project.id) : [];
   const asks = project ? waiting.filter((a) => a.project === project.id) : [];
+  const open = project ? overview.asks.filter((a) => a.project === project.id) : [];
   const off = overview.machines.some((m) => !m.on);
   const part = at.slice(3);
   const shared = { project, overview, part, sessions: mine, asks };
   const inProject = at[0] === 'p';
   const page = !inProject ? (at[0] === 'settings' ? html`<${Settings} overview=${overview} look=${look} setLook=${setLook} />` : html`<${Home} overview=${overview} />`)
     : !project ? html`<${Problem} error=${new Error(`There is no project ${id}.`)} />`
-    : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, decisions: html`<${Decisions} key=${id} project=${project} />`, activity: html`<${Activity} project=${project} />`, settings: html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
+    : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, decisions: html`<${Decisions} key=${id} project=${project} />`, activity: html`<${Activity} project=${project} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
   const plan = overview.machines.filter((m) => m.on).flatMap((m) => m.report.plan || []).sort((a, b) => b.percent - a.percent)[0];
   const working = sessions.filter((s) => s.state === 'working').length;
 
@@ -131,8 +133,9 @@ function App() {
 
 function Root() {
   const [inside, set] = useState(null);
-  onSignedOut(() => set(false));
-  useEffect(() => { call('GET', 'overview').then(() => set(true), (problem) => set(problem.status !== 401)); }, []);
-  return inside === null ? null : inside ? html`<${App} />` : html`<${Door} enter=${() => set(true)} />`;
+  const [why, setWhy] = useState('');
+  onSignedOut((said) => { setWhy(said); set(false); });
+  useEffect(() => { call('GET', 'overview').then(() => set(true), (problem) => problem.status !== 401 && set(true)); }, []);
+  return inside === null ? null : inside ? html`<${App} />` : html`<${Door} why=${why} enter=${() => set(true)} />`;
 }
 render(html`<${Root} />`, document.getElementById('app'));

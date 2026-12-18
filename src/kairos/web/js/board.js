@@ -1,5 +1,5 @@
 // The board: every ticket in three columns, grouped by state. Drag one to change its state or its place.
-import { html, useState, useMemo, useRef, useEffect, Icon, whoIcon, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Open, whyNoLink, Dialog, Problem, toast } from './lib.js';
+import { html, useState, useMemo, useRef, useEffect, Icon, whoIcon, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Open, whyNoLink, Dialog, Problem, toast, mayChange, mayRule } from './lib.js';
 
 const COLUMNS = { backlog: 'Backlog', active: 'In progress', closed: 'Closed' };
 const TYPE = { story: ['bookmark', 'Story'], bug: ['bug', 'Bug'], finding: ['lightbulb', 'Finding'], task: ['list-todo', 'Task'], gate: ['git-merge', 'Gate'] };
@@ -18,7 +18,7 @@ function Has({ has, session, column }) {
 function Card({ ticket, session, column, selected, drag, base }) {
   const [icon, word] = TYPE[ticket.type];
   return html`<a class="card ${column} ${selected ? 'sel' : ''} ${drag.key === ticket.key ? 'drag' : ''} ${drag.before === ticket.key ? 'above' : ''}" href=${`${base}/${ticket.key}`}
-    draggable="true" data-key=${ticket.key}
+    draggable=${drag.able ? 'true' : 'false'} data-key=${ticket.key}
     onDragStart=${(e) => { e.dataTransfer.setData('text/plain', ticket.key); e.dataTransfer.effectAllowed = 'move'; drag.begin(ticket.key); }} onDragEnd=${drag.end}>
     <div class="meta">${ticket.type !== 'story' && html`<span title=${word}><${Icon} name=${icon} size=${13} /></span>`}<span class="mono dim">${ticket.key}</span>${ticket.repo && html`<span class="faint">${ticket.repo}</span>`}${ticket.gate && html`<span class="row faint" style="gap:3px" title=${`Under the gate ${ticket.gate}: it is landed and tested with it, and closes with it`}><${Icon} name="git-merge" size=${12} />${ticket.gate}</span>`}<span class="grow"></span>
       ${ticket.waits_for.length > 0 && html`<span class="row c-trouble" style="gap:4px" title=${`Waits for ${ticket.waits_for.join(', ')}`}><${Icon} name="lock" size=${12} />${ticket.waits_for.length === 1 ? ticket.waits_for[0] : ticket.waits_for.length}</span>`}<${Priority} n=${ticket.priority} /></div>
@@ -57,7 +57,7 @@ export function Board({ project, part, sessions, asks, overview }) {
   const { states, at_most } = project.settings;
 
   useEffect(() => {
-    const key = (e) => { if (e.key === 'c' && !e.metaKey && !e.ctrlKey && !e.target.closest('input, textarea, select, [role=dialog]')) { e.preventDefault(); setAdding(true); } };
+    const key = (e) => { if (e.key === 'c' && mayChange(project) && !e.metaKey && !e.ctrlKey && !e.target.closest('input, textarea, select, [role=dialog]')) { e.preventDefault(); setAdding(true); } };
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
   }, []);
@@ -67,12 +67,13 @@ export function Board({ project, part, sessions, asks, overview }) {
   const find = words.toLowerCase();
   const seen = tickets.filter((t) => (!find || `${t.key} ${t.title} ${t.area} ${t.milestone}`.toLowerCase().includes(find)) && (!type || t.type === type) && (!area || t.area === area) && (!milestone || t.milestone === milestone));
   const named = (field) => [...new Set(tickets.map((t) => t[field]).filter(Boolean))].sort();
+  const writes = mayChange(project);
   const drag = {
-    ...dragging,
+    ...dragging, able: writes,
     begin: (key) => setDragging({ key, over: null, before: null }),
     end: () => setDragging({ key: null, over: null, before: null }),
     move: (over, before) => (over !== dragging.over || before !== dragging.before) && setDragging({ ...dragging, over, before }),
-    drop: async (state) => { const { key, before } = dragging; setDragging({ key: null, over: null, before: null }); if (key && (await act('POST', `projects/${project.id}/tickets/${key}/move`, { state, before }))) again(); },
+    drop: async (state) => { if (!writes) return; const { key, before } = dragging; setDragging({ key: null, over: null, before: null }); if (key && (await act('POST', `projects/${project.id}/tickets/${key}/move`, { state, before }))) again(); },
   };
   const filtered = find || type || area || milestone;
   const open = part[0];
@@ -85,7 +86,7 @@ export function Board({ project, part, sessions, asks, overview }) {
       ${named('milestone').length > 0 && html`<${Pick} label="Milestone" value=${milestone} set=${setMilestone} options=${named('milestone').map((m) => [m, m])} />`}
       ${filtered && html`<button class="btn quiet" onClick=${() => { setWords(''); setType(''); setArea(''); setMilestone(''); }}>Show all</button>`}
       <span class="grow"></span>
-      <button class="btn main-act" onClick=${() => setAdding(true)} title="New ticket (C)"><${Icon} name="plus" size=${15} width=${2} />New ticket</button>
+      ${writes && html`<button class="btn main-act" onClick=${() => setAdding(true)} title="New ticket (C)"><${Icon} name="plus" size=${15} width=${2} />New ticket</button>`}
     </div>
     <div class="holds">
       ${tickets.length === 0 ? html`<div class="page"><div class="empty"><h2>No tickets yet</h2><p>Add the first one, or tell the orchestrator what you want and let it write them.</p></div></div>` : html`<div class="board">
@@ -133,6 +134,8 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
   if (error && !t) return html`<aside class="drawer"><div class="head"><span class="grow"></span><button class="tool" aria-label="Close" onClick=${close}><${Icon} name="x" /></button></div><${Problem} error=${error} /></aside>`;
   if (!t) return html`<aside class="drawer"></aside>`;
   const { states } = project.settings;
+  const writes = mayChange(project);
+  const starts = mayRule(project); // whose machine it is, Kairos cannot tell yet
   const state = states.find((s) => s.id === t.state);
   const live = sessions.find((s) => s.id === t.session);
   const under = tickets.find((x) => x.key === t.key)?.gate;
@@ -143,8 +146,8 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
 
   return html`<aside class="drawer" aria-label=${`Ticket ${t.key}`}>
     <div class="head"><${Icon} name=${TYPE[t.type][0]} size=${15} cls="dim" /><span class="mono">${t.key}</span><span class="grow"></span>
-      ${!live && !t.at_ceiling && state.column !== 'closed' && !editing && html`<button class="btn main-act" onClick=${() => setStarting(true)}><${Icon} name="play" size=${13} width=${2} />Start an agent</button>`}
-      ${!editing && html`<button class="tool" title="Edit" aria-label="Edit" onClick=${() => setEditing({ title: t.title, body: t.body, done_when: t.done_when, version: t.version })}><${Icon} name="pencil" size=${15} /></button>`}
+      ${starts && !live && !t.at_ceiling && state.column !== 'closed' && !editing && html`<button class="btn main-act" onClick=${() => setStarting(true)}><${Icon} name="play" size=${13} width=${2} />Start an agent</button>`}
+      ${writes && !editing && html`<button class="tool" title="Edit" aria-label="Edit" onClick=${() => setEditing({ title: t.title, body: t.body, done_when: t.done_when, version: t.version })}><${Icon} name="pencil" size=${15} /></button>`}
       <button class="tool" title="Close (Esc)" aria-label="Close" onClick=${close}><${Icon} name="x" /></button></div>
     <div class="scroll"><div class="inside">
       ${editing ? html`<div class="form">
@@ -154,7 +157,7 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
           <div class="row"><button class="btn main-act" onClick=${save}>Save</button><button class="btn quiet" onClick=${() => setEditing(null)}>Cancel</button></div></div>`
       : html`<h1>${t.title}</h1>
         ${live && html`<a class="ask" style="border-color:var(--line-strong);background:var(--container)" href=${`/p/${project.id}/sessions/${live.id}`}><div class="row"><${Icon} name=${whoIcon(t.has)} cls=${live.state === 'waiting' ? 'c-bronze' : 'c-alive'} /><b>${t.has?.name}</b><span class="dim">${STATE_WORDS[live.state]} on ${machines.find((m) => m.id === live.machine)?.name || live.machine}</span><span class="grow"></span><${Icon} name="chevron-right" size=${14} cls="faint" /></div>${live.said && html`<div class="cut dim">${live.said}</div>`}<div class="meander ${live.state === 'working' ? '' : live.state === 'waiting' ? 'waiting' : 'still'}"></div></a>`}
-        <div class="facts">
+        <fieldset class="facts" disabled=${!writes}>
           <label class="lab"><span>For</span><select class="field" value=${t.assignee} onChange=${async (e) => { if (!(await act('PATCH', path, { assignee: e.target.value }))) e.target.value = t.assignee; again(); }}><option value="">${t.has?.how === 'next' ? `${t.has.name}, who is next` : 'Whoever is next'}</option>${project.team.filter((one) => !one.leads).map((one) => html`<option value=${one.id}>${one.name}</option>`)}</select></label>
           <label class="lab"><span>State</span><select class="field" value=${t.state} onChange=${async (e) => { if (!(await act('POST', `${path}/move`, { state: e.target.value }))) e.target.value = t.state; again(); }}>${Object.entries(COLUMNS).map(([c, title]) => html`<optgroup label=${title}>${states.filter((s) => s.column === c).map((s) => html`<option value=${s.id}>${s.title}</option>`)}</optgroup>`)}</select></label>
           <label class="lab"><span>Type</span><select class="field" value=${t.type} onChange=${(e) => change({ type: e.target.value })}>${Object.entries(TYPE).map(([k, [, word]]) => html`<option value=${k}>${word}</option>`)}</select></label>
@@ -163,10 +166,10 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
           <label class="lab"><span>Waits for</span><input class="field mono" value=${t.blocked_by.join(', ')} placeholder="Nothing" onChange=${(e) => change({ blocked_by: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>
           ${project.repos.length > 0 && html`<label class="lab"><span>Repository</span><select class="field" value=${t.repo} onChange=${(e) => change({ repo: e.target.value })}><option value="">The first</option>${project.repos.map((r) => html`<option value=${r.name}>${r.name}</option>`)}</select></label>`}
           ${t.type === 'gate' && html`<label class="lab" style="grid-column:1/-1"><span>Covers: the tickets that are landed and tested together</span><input class="field mono" value=${t.covers.join(', ')} placeholder="None yet" onChange=${(e) => change({ covers: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>`}
-        </div>
+        </fieldset>
         ${under && html`<div class="row dim" style="flex-wrap:wrap"><${Icon} name="git-merge" size=${14} />Under the gate <a class="chip mono" href=${`/p/${project.id}/board/${under}`}>${under}</a> and closes with it</div>`}
         ${t.waits_for.length > 0 && html`<div class="row c-trouble" style="flex-wrap:wrap"><${Icon} name="lock" size=${14} />${t.type === 'gate' ? 'Waits until these come as far as it stands:' : 'Cannot start before these close:'} ${t.waits_for.map((k) => html`<a class="chip mono" href=${`/p/${project.id}/board/${k}`}>${k}</a>`)}</div>`}
-        ${t.at_ceiling > 0 && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} />Had ${t.at_ceiling} ${t.at_ceiling === 1 ? 'session' : 'sessions'}, the most this project allows on one ticket. No more start until you raise the number in the project settings.</div>`}
+        ${t.at_ceiling > 0 && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} />Had ${t.at_ceiling} ${t.at_ceiling === 1 ? 'session' : 'sessions'}, the most this project allows on one ticket. No more start until ${starts ? 'you raise' : 'the owner raises'} the number in the project settings.</div>`}
         ${t.body ? html`<${Markdown} text=${t.body} />` : html`<p class="faint">No text yet.</p>`}
         ${t.done_when && html`<section class="part"><h2><${Icon} name="check" size=${14} cls="c-alive" />Done when</h2><${Markdown} text=${t.done_when} /></section>`}
         ${t.sessions.length > 0 && html`<section class="part"><h2>Sessions</h2>${t.sessions.map((s) => html`<${Past} key=${s.id} s=${s} project=${project} machines=${machines} again=${again} free=${!t.session && !t.at_ceiling && state.column !== 'closed'} ticket=${t.key} />`)}</section>`}
@@ -187,12 +190,12 @@ function Past({ s, project, machines, ticket, free, again }) {
   return html`<div class="item run"><a class="over" href=${`/p/${project.id}/sessions/${s.id}`} aria-label=${`${s.who.name}, ${STATE_WORDS[s.state]}`}></a>
     <${Status} state=${s.state} /><span class="name">${s.who.name}</span><small class="grow">${s.ours ? '' : 'by hand, '}${STATE_WORDS[s.state].toLowerCase()}, ${over ? ago(s.updated) : `since ${moment(s.started)}`}, on ${machines.find((m) => m.id === s.machine)?.name || s.machine}</small>
     ${s.address ? html`<${Open} s=${s} quiet />` : html`<small class="nolink" title=${whyNoLink(s, machines)}>${s.ours ? 'No link' : 'By hand'}</small>`}
-    ${s.ours === 1 && !over && html`<button class="btn quiet stop" disabled=${busy} onClick=${() => does(`sessions/${s.id}/stop`)}><${Icon} name="circle-stop" size=${13} />Stop</button>`}
-    ${s.ours === 1 && over && free && html`<button class="btn quiet" disabled=${busy} title=${`Starts ${s.who.name} on ${ticket} once more`} onClick=${() => does(`projects/${project.id}/tickets/${ticket}/start`, { role: s.role })}><${Icon} name="refresh-cw" size=${13} />Try again</button>`}
+    ${s.ours === 1 && !over && mayChange(project) && html`<button class="btn quiet stop" disabled=${busy} onClick=${() => does(`sessions/${s.id}/stop`)}><${Icon} name="circle-stop" size=${13} />Stop</button>`}
+    ${s.ours === 1 && over && free && mayRule(project) && html`<button class="btn quiet" disabled=${busy} title=${`Starts ${s.who.name} on ${ticket} once more`} onClick=${() => does(`projects/${project.id}/tickets/${ticket}/start`, { role: s.role })}><${Icon} name="refresh-cw" size=${13} />Try again</button>`}
     ${words && html`<div class="dim cut" style="flex:1 0 100%">${words}</div>`}</div>`;
 }
 
-const KIND = { assign: 'user', comment: 'message-square', move: 'circle-dot', start: 'play', trouble: 'triangle-alert', ask: 'hand', decision: 'check', decided: 'scale', overturned: 'history', new: 'plus', edit: 'pencil', doc: 'book-text', project: 'boxes' };
+const KIND = { assign: 'user', comment: 'message-square', move: 'circle-dot', start: 'play', stop: 'circle-stop', trouble: 'triangle-alert', ask: 'hand', decision: 'check', decided: 'scale', overturned: 'history', new: 'plus', edit: 'pencil', doc: 'book-text', project: 'boxes' };
 export const Happened = ({ list, keys, base }) => html`<div style="display:grid;gap:9px">${list.map((a) => html`<div class="row" style="align-items:flex-start"><${Icon} name=${KIND[a.kind] || 'circle-dot'} size=${14} cls=${a.kind === 'trouble' ? 'c-trouble' : a.kind === 'ask' ? 'c-bronze' : 'faint'} /><div class="grow" style="margin-top:-2px;overflow-wrap:anywhere">${keys && a.ticket && html`<a class="mono c-bronze" href=${`${base}/board/${a.ticket}`}>${a.ticket}</a> `}<span style="white-space:pre-wrap">${a.text}</span> <small title=${moment(a.at)}>${a.by}, ${ago(a.at)}</small></div></div>`)}</div>`;
 
 function Start({ ticket, project, machines, close }) {
