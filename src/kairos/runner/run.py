@@ -119,8 +119,8 @@ class Runner:
                 say(f'{job["kind"]} failed: {error}')
                 if 'session' in job and self._still_away(job['session']):
                     self.tell(job['session'], {'away': True})  # before the error: it is not over
-        self._jobs[job['id']] = error
-        self._finished(job['id'])
+            self._jobs[job['id']] = error
+            self._finished(job['id'])  # before the next job, such as a stop: else the hub hears that first
 
     def _finished(self, id: str) -> None:
         """Tells what came of a job. When this gets lost the hub offers the job again, and hears it then."""

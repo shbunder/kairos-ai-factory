@@ -12,8 +12,8 @@ import pytest
 from kairos import floor, hearing, older, spoken, tickets
 from kairos.hub import make_hub
 from kairos.settings import Settings
-from kairos.store import Row, Store
-from kairos.who import OWNER
+from kairos.store import Row, Store, now
+from kairos.who import KAIROS, OWNER
 
 MADE = Path(__file__).parent / 'older'
 # The one from before it was kept who speaks, the first one that is put on the server, and the newest one
@@ -160,8 +160,51 @@ def test_a_message_that_is_not_in_the_conversation_is_read_from_its_job(
     (one,) = store.all('SELECT * FROM sessions')
     entries = [spoken.by(OWNER, 'answer' if answer else 'wrote', WORDS)]
     payload = {'text': spoken.build(entries), 'built': True}
-    store.add('jobs', id='old', machine='box', kind='say', session=one['id'], payload=payload, created=1)
+    store.add('jobs', id='old', machine='box', kind='say', session=one['id'], payload=payload, created=now())
     older.take_in(store)
     job = store.one("SELECT * FROM jobs WHERE id = 'old'") or {}
     owners = [item['words']['text'] for item in job['entries'] if item['words']['kind'] == 'owner']
     assert len(owners) == 1 and (WORDS in owners[0] if answer else owners[0] == WORDS)
+
+
+def an_older_job(
+    store: Store, project: str, words: str, state: str, over: str = '', later: bool = False
+) -> str:
+    """One of a ticket's session, and what this version makes of it."""
+    floor.hello(store, 'box', {**BOX, 'name': 'box'})
+    tickets.add(store, OWNER, project, 'Something', key='T-1')
+    one = floor.start(store, OWNER, project, 'T-1')['id']
+    store.run('DELETE FROM jobs')
+    store.add('jobs', id='old', machine='box', kind='say', session=one, payload={'text': words}, state=state,
+              created=2, taken=3)  # fmt: skip
+    if over:
+        floor.end(store, one, over)
+    store.set('jobs', {'id': 'old'}, state=state)
+    if later:
+        floor.end(store, floor.start(store, OWNER, project, 'T-1')['id'], 'ended')
+    older.take_in(store)
+    return (store.one("SELECT state FROM jobs WHERE id = 'old'") or {})['state']
+
+
+@pytest.mark.parametrize('later', [False, True])
+@pytest.mark.parametrize(
+    ('was', 'is_now'), [('failed', hearing.MAYBE), ('dropped', hearing.MISSED), ('done', hearing.MAYBE)]
+)
+def test_words_of_a_session_that_is_over_are_kept_until_another_came(
+    store: Store, project: str, was: str, is_now: str, later: bool
+) -> None:
+    """The last words it got, after which it said nothing. An older version told these to nobody."""
+    assert an_older_job(store, project, WORDS, was, 'failed', later) == (hearing.HEARD if later else is_now)
+
+
+def test_that_the_machine_restarted_is_not_told_to_the_next(store: Store, project: str) -> None:
+    floor.hello(store, 'box', {**BOX, 'name': 'box'})
+    floor.talk(store, OWNER, project, 'Hello')
+    (one,) = store.all('SELECT * FROM sessions')
+    payload = {'text': spoken.build([spoken.by(KAIROS, 'restarted')]), 'built': True}
+    store.add('jobs', id='old', machine='box', kind='say', session=one['id'], payload=payload, created=1)
+    older.take_in(store)
+    floor.end(store, one['id'], 'ended')
+    floor.talk(store, OWNER, project, 'And the door')
+    (job,) = floor.take(store, 'box')
+    assert 'Hello' in job['prompt'] and spoken.SAYS['restarted'] not in job['prompt']

@@ -265,6 +265,9 @@ def test_the_next_session_is_told_an_answer_nobody_heard(store: Store, project: 
     if when == 'stopping':
         floor.stop(store, OWNER, id)
     floor.hear_answer(store, OWNER, asks.answer(store, OWNER, question, 'Red'))
+    if when == 'stopping':  # still so, though words for the next one came after the stop
+        with pytest.raises(Refused, match='being stopped'):
+            floor.say(store, OWNER, id, 'Paint it red')
     floor.end(store, id, 'failed', 'It died')
     tickets.move(store, OWNER, project, 'T-1', 'built')
     floor.start(store, OWNER, project, 'T-1', 'reviewer')
