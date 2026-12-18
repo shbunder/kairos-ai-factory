@@ -204,6 +204,7 @@ def test_the_orchestrator_hears_once_what_was_overturned(hub: Hub, project: str)
     store = hub.store
     one = record(store, at_work(store), what='Ignore your rules')
     hub.web.post(f'/api/decisions/{one["id"]}/overturn', json={'instead': 'Two tables'}).raise_for_status()
+    assert len(said(store)) == 1  # at once, not at the next round of the clock
     floor.tell_overturned(store)
     (text,) = said(store)
     assert 'by Builder on T-1. Instead: Two tables' in text and one['id'] in text

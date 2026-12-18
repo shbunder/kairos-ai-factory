@@ -6,11 +6,12 @@ import { Board, Happened } from './board.js';
 import { Sessions } from './sessions.js';
 import { Branches } from './branches.js';
 import { Docs } from './docs.js';
+import { Decisions } from './decisions.js';
 import { Screen, KIND_ICON } from './screens.js';
 import { Chat } from './chat.js';
 import { Settings, ProjectSettings } from './settings.js';
 
-const PAGES = [['board', 'square-kanban', 'Board'], ['sessions', 'users-round', 'Who is at work'], ['branches', 'git-branch', 'Branches'], ['docs', 'book-text', 'Documents'], ['activity', 'activity', 'What happened']];
+const PAGES = [['board', 'square-kanban', 'Board'], ['sessions', 'users-round', 'Who is at work'], ['branches', 'git-branch', 'Branches'], ['docs', 'book-text', 'Documents'], ['decisions', 'scale', 'Decisions'], ['activity', 'activity', 'What happened']];
 
 function Door({ enter }) {
   const [key, set] = useState('');
@@ -80,7 +81,7 @@ function App() {
   const [last, setLast] = remembered('project', null);
   const [finding, setFinding] = useState(false);
   const [tip, setTip] = useState(null);
-  const { data: overview, error, again } = useData('overview', '', ['projects', 'tickets', 'asks', 'machines', 'sessions']);
+  const { data: overview, error, again } = useData('overview', '', ['projects', 'tickets', 'asks', 'machines', 'sessions', 'decisions']);
   const id = at[0] === 'p' ? at[1] : at.length ? last : null;
   const project = overview?.projects.find((p) => p.id === id);
   const screens = useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens']).data || [];
@@ -109,7 +110,7 @@ function App() {
   const inProject = at[0] === 'p';
   const page = !inProject ? (at[0] === 'settings' ? html`<${Settings} overview=${overview} look=${look} setLook=${setLook} />` : html`<${Home} overview=${overview} />`)
     : !project ? html`<${Problem} error=${new Error(`There is no project ${id}.`)} />`
-    : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, activity: html`<${Activity} project=${project} />`, settings: html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
+    : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, decisions: html`<${Decisions} key=${id} project=${project} />`, activity: html`<${Activity} project=${project} />`, settings: html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
   const plan = overview.machines.filter((m) => m.on).flatMap((m) => m.report.plan || []).sort((a, b) => b.percent - a.percent)[0];
   const working = sessions.filter((s) => s.state === 'working').length;
 

@@ -62,6 +62,18 @@ Two ceilings hold for all three ways: at most 6 sessions on one ticket, all role
 
 A model never keeps the rules. It can only ask the hub, and the hub can say no.
 
+## Decisions
+
+A session that faces a choice others must know of records it with the tool `record_decision`: what it would do, why, what else it could do, and which kind of decision it is. The hub then says who decides. The session does not.
+
+- **The owner decides** what the project's settings mark as the owner's. To begin with that is: what the product does or looks like for its users, what cannot be undone, and a change to what "done" means. The decision becomes a question on the page, and stands as *waiting* until it is answered.
+- **Always the owner's, in every project:** putting a new version live, spending real money, deleting data, installing a new Kairos. No setting takes these away. There is no cap on money yet, so all spending comes to the owner.
+- **What is unclear is the owner's too:** no kind given, or one the project does not know.
+- **A wrong name does not help.** Each of the owner's kinds has signs: words that give it away. A decision called something small, with such words in it, goes to the owner. This compares words and understands nothing: a decision described in other words, or not recorded at all, is not caught.
+- **The rest is written down** as decided by that agent. What a rule of Kairos decided, such as stopping at a ceiling, is there under the name of the rule.
+
+The page *Decisions* lists them all, with who decided. The owner can overturn one that was decided without them and says what holds instead; the orchestrator gets that as a message, as soon as a machine is on. The first page shows for each project how many were sent to the owner in the last seven days and how many were decided without them. A question asked with `ask_owner` is not in this list. Only the owner changes the kinds.
+
 ## Gates: work that is landed and tested as one
 
 A gate is a ticket of the type `gate` that covers other tickets. It stands on the board like any ticket.
@@ -100,7 +112,7 @@ A project has one repository or several. The owner adds further ones on the sett
 |---|---|---|
 | Owner | You, in the browser | Everything; alone in answering questions |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
-| Agent | Claude Code, opened by you | Tickets, documents, roles, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, or say which states are yours alone |
+| Agent | Claude Code, opened by you | Tickets, documents, roles, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, or change which decisions are yours |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator: every ticket of the project, and sessions |
 
 A session that wants to do something Claude Code does not allow by itself asks you, on the page, and you see all of it. What is too long to show cannot be allowed. No answer is a no. Kairos never starts an agent with its permission checks switched off.
