@@ -659,6 +659,34 @@ def test_stop_while_its_program_is_being_opened(
     assert it.session(old)['state'] == 'ended' and list(it.runner.running) == [fresh]
 
 
+def test_a_runner_that_stops_while_it_hands_over_words_fails_nothing(
+    go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next one is offered them again."""
+    it, gives = go(), session_module.Running.say
+    said: list[bool] = []
+
+    def cut_off(self: session_module.Running, text: str, job: str = '') -> bool:
+        if not said:
+            it.runner.over.set()
+            until(lambda: self._process.poll() is not None)
+        said.append(gives(self, text, job))
+        return said[-1]
+
+    monkeypatch.setattr(session_module.Running, 'say', cut_off)
+    id = begin(it, WORDS)
+    until(lambda: said and not it.runner._turns[id].locked())
+    (job,) = hearing.of_session(it.store, id)
+    assert (said, job['state'], it.session(id)['state']) == ([False], hearing.TAKEN, 'starting')
+    it = go()
+    # In one process the old runner's open question may still take it. Then it is offered after a while.
+    until(lambda: hearing.of_session(it.store, id, hearing.IN_HAND) or it.session(id)['state'] == 'idle')
+    it.store.run('UPDATE jobs SET taken = taken - 60')
+    it.store.tell('', 'jobs')
+    it.reaches(id, 'idle')
+    assert re_told(owners(it, id), WORDS)
+
+
 def test_a_program_that_dies_at_its_start_heard_nothing(go: Callable[..., Floor], tmp_path: Path) -> None:
     it = go()
     program = tmp_path / 'bin' / 'claude'
