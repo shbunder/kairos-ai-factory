@@ -8,16 +8,19 @@ from pathlib import Path
 from kairos.hub import WEB
 
 PROGRAM = """
-import { html, render } from './vendor/preact-htm.js';
+import { html, render, useEffect } from './vendor/preact-htm.js';
 import { useNew } from './js/told.js';
 const told = [], page = { childNodes: [] };
+let after;
 const Page = ({ waiting }) => {
   useNew(waiting && waiting.map((id) => ({ id })), (a) => told.push(a.id));
+  useEffect(() => after()); // Preact runs the effects of one drawing in their order: this one is the last
   return null;
 };
 for (const waiting of JSON.parse(process.argv[2])) {
+  const over = new Promise((done) => { after = done; });
   render(html`<${Page} waiting=${waiting} />`, page);
-  await new Promise((done) => setTimeout(done, 150)); // Preact runs effects a moment after it draws
+  await over; // Preact runs effects a moment after it draws, on a busy machine a longer one
 }
 console.log(JSON.stringify(told));
 """
