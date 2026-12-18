@@ -1,0 +1,72 @@
+# How it works
+
+```
+   you, in a browser                       a Claude session you opened yourself
+          |                                          |  plugin: tools and skills
+          v                                          v
+   +-------------------------- the hub -------------------------------+
+   |  tickets, documents, questions, screens, the rules, the web page |
+   |  no code, no Claude, no sign-in of yours                         |
+   +------------------------------------------------------------------+
+          ^                                          ^
+          |  the runner calls in, asks for work      |
+   +------+-------------+                     +------+-------------+
+   | runner on a server |                     | runner on a laptop |
+   | claude, claude ... |                     | claude ...         |
+   +--------------------+                     +--------------------+
+```
+
+## The parts
+
+| Part | Knows | Never does |
+|---|---|---|
+| **Hub** | Projects, tickets, documents, questions, which session has which ticket. Keeps the rules. | Run code, hold a checkout, call a model, call a machine |
+| **Runner**, one per machine | Which repositories its owner allows, folders and branches, how to start a coding agent | Decide what is worked on, take a repository its own settings do not allow |
+| **Coding agent** (Claude Code) | Its ticket, its role, the code in its own folder | Answer for the owner, change the rules it works under |
+| **Plugin** for Claude Code | How to reach the hub; how to bring in a project | Work without a key |
+| **Project** | Its code | Know that the factory exists |
+
+## Where the orchestrator runs
+
+The orchestrator is a Claude Code session like the others, with another role. There is one per project.
+
+1. You write something in the conversation on the web page.
+2. The hub picks a machine that is on: the one in the project's settings, or any. It leaves a job for it.
+3. The runner there takes the job within a second and starts `claude` in its own clone of the project, with the orchestrator's role and the factory's tools. It can read the code, not change it: it has no shell and no editor.
+4. It answers. Its words come back through the runner to the page.
+5. It stays open for your next message, is put away after half an hour of quiet, and wakes up with its memory when you write again.
+
+If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages to read.
+
+## How more sessions are opened
+
+You press *Start a session* on a ticket, the orchestrator uses its tool `start_session`, or the project has *Start sessions by itself* on. All three go the same way:
+
+1. The hub checks: is the ticket free, does nothing block it, is there room in its state and on the machine, is the machine on? In one step the ticket is taken and a job is left for that machine.
+2. The runner makes a folder of its own for the ticket's branch (a git worktree) and starts `claude` there with the ticket, the role and a key for this session only.
+3. The session works with the factory's tools: it reads the ticket, asks you a question, moves the ticket on.
+4. When its turn is over and it asked nothing, the session is finished, its key is dead, and the ticket is free for the next role. If it did ask something, it waits; your answer goes to it.
+
+A model never keeps the rules. It can only ask the hub, and the hub can say no.
+
+## The interfaces
+
+Four, each small and replaceable:
+
+1. **Runner to hub**, HTTPS, always started by the runner: `/api/runner/hello`, `report`, `take`, `jobs/{id}`, `sessions/{id}`. No machine needs an open port.
+2. **Any coding agent to hub**, [MCP](https://modelcontextprotocol.io) at `/mcp`. Whatever speaks MCP can work with tickets and documents, also without a runner.
+3. **Runner to coding agent**, the class `CodingAgent` in `src/kairos/runner/agents`. Claude Code is the first: see [another agent](another-agent.md).
+4. **Project to hub**: only the address of its repository. A project's own rules, roles (`roles/builder` and so on) and screens are documents and data in the hub.
+
+## Who may do what
+
+| Key | For | May |
+|---|---|---|
+| Owner | You, in the browser | Everything; alone in answering questions |
+| Machine | A runner | Take its own jobs and report on them; read no tickets |
+| Agent | Claude Code, opened by you | Tickets, documents, screens, sessions |
+| Session | One session the runner started | The same, for its own project, its own ticket and its own lifetime |
+
+A session that wants to do something Claude Code does not allow by itself asks you, on the page. No answer is a no. Kairos never starts an agent with its permission checks switched off.
+
+A project's own HTML page is shown in a sealed frame: it can draw anything and reach nothing.

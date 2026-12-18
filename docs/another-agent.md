@@ -1,0 +1,16 @@
+# Another coding agent than Claude Code
+
+The hub does not know which agent does the work. It only says `claude-code`, or another name, in a project's settings (`agent`), and picks a machine that has it.
+
+An agent is one class with the methods of `CodingAgent` in [`src/kairos/runner/agents/__init__.py`](../src/kairos/runner/agents/__init__.py):
+
+| Method | Answers |
+|---|---|
+| `there` | Is it installed here? |
+| `command`, `environment` | How to start it, from an `Order`: role, folder, key, model, go on or begin |
+| `message` | How a person's words go to its input |
+| `read` | What a line of its output means: words, a tool, the end of a turn, the cost |
+| `state` | The machine's sign-in and how full the plan is |
+| `others` | Sessions somebody opened by hand |
+
+Add the class in a module beside `claude_code.py` and name it in `agents()`. It gets the factory's tools over MCP, at the address and with the key in the `Order`. `tests/fake_claude.py` shows how to test it without a model.

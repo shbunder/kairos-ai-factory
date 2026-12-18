@@ -1,0 +1,21 @@
+# Kairos
+
+An AI factory for software projects: a hub with tickets and documents, runners that start coding agents, a web page, and a plugin for Claude Code. Read `docs/how-it-works.md` first; the boundaries in it are the design.
+
+## Rules
+
+- **The hub knows no project and no agent.** Nothing about one project, or about Claude Code, outside `runner/agents/claude_code.py`, `plugin/` and the text on the settings page.
+- **The hub keeps the rules, in plain code.** A model may only ask. New rule: in `tickets.py` or `floor.py`, with a test that fails without it.
+- **The hub never runs code and never calls a machine.** Runners call in.
+- **Never** start an agent with its permission checks off, and never read or copy its sign-in.
+- **This repository is public.** No addresses, names, keys or project material in it.
+- Text people read is in plain words and says what holds today.
+
+## Where things are
+
+`src/kairos/`: `store` (the database), `who` and `door` (keys, sign-in), `projects` `tickets` `docs` `asks` `screens` `bring` (the material), `floor` (machines, sessions, jobs), `hub` (HTTP), `tools` (MCP), `runner/` (what runs on each machine), `web/` (the page: no build step, Preact from `web/vendor`), `roles/` (what each kind of session is told).
+
+`make check` must pass. Tests use `tests/fake_claude.py` in place of Claude: no model, no cost.
+`make install` puts this version on this machine.
+
+Work on Kairos is itself on the board of Kairos, project `kairos`.

@@ -50,7 +50,7 @@ class Hub:
 
 @pytest.fixture
 def hub(store: Store, tmp_path: Path) -> Generator[Hub]:
-    app = make_hub(Settings(data=tmp_path / 'data'), store, ticks=3600)
+    app = make_hub(Settings(data=tmp_path / 'data', address='http://testserver'), store, ticks=3600)
     with TestClient(app, headers={'X-Kairos': '1'}) as web:
         web.post('/api/sign-in', json={'key': make_key(store, 'owner', 'owner')}).raise_for_status()
         yield Hub(store, web)

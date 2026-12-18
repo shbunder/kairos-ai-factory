@@ -18,6 +18,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from kairos import asks, bring, docs, floor, projects, screens, tickets
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
+from kairos.front import Front
 from kairos.settings import Settings
 from kairos.store import Row, Store, now
 from kairos.tools import make_tools
@@ -41,9 +42,7 @@ type Json = Annotated[dict[str, Any], Body()]
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
     door = Door(store, settings)
-    tools = make_tools(store, door, settings.address).http_app(
-        path='/', stateless_http=True, host_origin_protection=False
-    )
+    tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
 
     @asynccontextmanager
     async def life(app: FastAPI) -> AsyncGenerator[None]:
@@ -64,6 +63,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
         return JSONResponse({'said': no.said}, no.status)
 
     hub.add_middleware(_Headers)
+    hub.add_middleware(Front, settings=settings)
     _door_routes(hub, door, settings)
     _project_routes(hub, store, door)
     _ticket_routes(hub, store, door)

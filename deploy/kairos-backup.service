@@ -1,0 +1,7 @@
+[Unit]
+Description=Copy what the Kairos hub keeps
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/kairos/hub.env
+ExecStart=%h/.local/bin/kairos backup %h/kairos-backups

@@ -14,6 +14,7 @@ class Settings:
     access_team: str = ''
     access_audience: str = ''
     owner_email: str = ''
+    front: str = ''
 
     @classmethod
     def from_environment(cls) -> 'Settings':
@@ -23,6 +24,7 @@ class Settings:
             address=get('KAIROS_ADDRESS', '').rstrip('/'),
             access_team=get('KAIROS_ACCESS_TEAM', ''),
             access_audience=get('KAIROS_ACCESS_AUDIENCE', ''),
+            front=get('KAIROS_FRONT', ''),
             owner_email=get('KAIROS_OWNER_EMAIL', '').lower(),
         )
 

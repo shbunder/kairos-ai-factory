@@ -45,7 +45,7 @@ def _brief(ticket: Row) -> Row:
     return {k: ticket[k] for k in keep if ticket.get(k)}
 
 
-def make_tools(store: Store, door: Door, address: str = '') -> FastMCP:  # noqa: C901 - one flat list of tools, not a branching function
+def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat list of tools, not a branching function
     mcp = FastMCP('kairos', instructions=INSTRUCTIONS, middleware=[_PlainRefusals()])
     look = {'readOnlyHint': True, 'openWorldHint': False}
     change = {'readOnlyHint': False, 'destructiveHint': False, 'openWorldHint': False}
@@ -221,7 +221,7 @@ def make_tools(store: Store, door: Door, address: str = '') -> FastMCP:  # noqa:
         add_ticket, each with a key]} to it; what is already there is left alone. A picture goes to the same
         address with /picture behind it, as the form field `file`, and gives an id for a gallery entry."""
         word = bring.open_for(store, who(), here(project))
-        base = address or str(get_http_request().base_url).rstrip('/').removesuffix('/mcp')
+        base = str(get_http_request().base_url).rstrip('/').removesuffix('/mcp')
         return {'address': f'{base}/api/agent/bring/{word}', 'works_for': 'one hour'}
 
     @mcp.tool(annotations=look)

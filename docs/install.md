@@ -1,0 +1,74 @@
+# Install it for good
+
+## The hub and a runner, as services
+
+On Linux with systemd, as your own user:
+
+```sh
+uv tool install git+https://github.com/shbunder/kairos-ai-factory
+git clone https://github.com/shbunder/kairos-ai-factory && cd kairos-ai-factory
+mkdir -p ~/.config/systemd/user && cp deploy/* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now kairos-hub kairos-backup.timer
+loginctl enable-linger      # keep going when you are not logged in
+```
+
+Sign in at http://127.0.0.1:7450 with the key in `~/.kairos/owner.key`. Then **Settings**, *Let a machine join*, and:
+
+```sh
+kairos join http://127.0.0.1:7450 --key KEY --repo 'github.com/me/*'
+systemctl --user enable --now kairos-runner
+```
+
+`~/.config/kairos/runner.toml` is the machine's own say, and only you change it:
+
+| Line | Meaning |
+|---|---|
+| `repos` | Which repositories may be worked on here |
+| `room` | How many sessions at once |
+| `root` | Where the clones and folders go, `~/kairos` unless you say otherwise |
+| `name`, `kind` | Another name for the machine; `server`, `laptop` or `computer` |
+| `[headers]` | Sent with every call, for a door in front of the hub |
+| `[environment]` | Given to the coding agent, like `ANTHROPIC_API_KEY` to use an API key instead of a Claude plan |
+
+A session can do on a machine what its user can. If that user also holds things a session should never reach, make a user of its own for the runner.
+
+On a Mac, run `kairos runner` in a terminal, or from a launch agent.
+
+## From outside, through Cloudflare
+
+1. A tunnel with `factory.example.com` to `http://localhost:7450`.
+2. Cloudflare Access in front: an application for the whole host name that lets in only your own address.
+3. A second Access application with the policy *Bypass* for the paths `/mcp`, `/api/runner`, `/api/agent` and `/api/hook`. Programs go there, with a Kairos key of their own; without one they get nothing.
+4. `~/.config/kairos/hub.env`, then `systemctl --user restart kairos-hub`:
+
+```sh
+KAIROS_ADDRESS=https://factory.example.com
+KAIROS_ACCESS_TEAM=my-team
+KAIROS_ACCESS_AUDIENCE=the application's audience tag
+KAIROS_OWNER_EMAIL=me@example.com
+```
+
+The hub answers only to the name in `KAIROS_ADDRESS` and to this machine's own. So a tunnel may bring `*.example.com` here.
+
+A project's test version on the same machine can have a name there too, without another tunnel. One more line, and nobody can add one from the web page:
+
+```sh
+KAIROS_FRONT="orbit-test.example.com=http://127.0.0.1:7421"
+```
+
+Kairos passes such a name on as it is, streams included (not websockets). **Whoever knows that name reaches that program**: it needs its own sign-in, or its own Access application.
+
+With the Access lines, a sign-in at Cloudflare with your address is also your sign-in here. Without them, your key is.
+
+## Copies
+
+`kairos backup FOLDER` copies everything the hub keeps into one file while it runs, and keeps the newest fourteen. The timer does it every night into `~/kairos-backups`. Put that folder on another disk too. To go back: stop the hub, unpack a copy into `~/.kairos`, start the hub.
+
+## A newer version
+
+```sh
+uv tool upgrade kairos && systemctl --user restart kairos-hub kairos-runner
+```
+
+Sessions at work stop with the runner and go on where they were when it is back.

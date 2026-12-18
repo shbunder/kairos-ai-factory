@@ -1,0 +1,9 @@
+[Unit]
+Description=Copy what the Kairos hub keeps, every night
+
+[Timer]
+OnCalendar=*-*-* 03:20:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -4,9 +4,11 @@ import argparse
 import signal
 import sys
 import threading
+from pathlib import Path
 
 import uvicorn
 
+from kairos.backup import copy_to
 from kairos.errors import Refused
 from kairos.hub import make_hub
 from kairos.runner import config
@@ -62,6 +64,10 @@ def runner(_: argparse.Namespace) -> None:
         main.join(0.5)
 
 
+def backup(args: argparse.Namespace) -> None:
+    print(copy_to(Settings.from_environment().data, args.folder, args.keep))
+
+
 def build() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog='kairos', description='An AI factory for software projects.')
     commands = top.add_subparsers(required=True)
@@ -76,6 +82,11 @@ def build() -> argparse.ArgumentParser:
     one.add_argument('name', help='what it is for; for a machine: a short id for it')
     one.add_argument('--project', help='an agent key for one project only')
     one.set_defaults(do=key)
+
+    one = commands.add_parser('backup', help='copy everything the hub keeps, while it runs')
+    one.add_argument('folder', type=Path)
+    one.add_argument('--keep', type=int, default=14, help='how many copies to keep')
+    one.set_defaults(do=backup)
 
     one = commands.add_parser('join', help='let this machine work for a factory')
     one.add_argument('address', help='where the factory is, like https://factory.example.com')
