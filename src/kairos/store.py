@@ -100,6 +100,8 @@ GROWN = (
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
     ('tickets', 'repo', "TEXT NOT NULL DEFAULT ''"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
+    # Why it did not close when a session last tried, and as which state: see proven.py.
+    ('tickets', 'unproven', "TEXT NOT NULL DEFAULT '{}'"),
     # Where the agent's own app shows a session, and the name it has there.
     ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
     ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),
@@ -120,8 +122,6 @@ GROWN = (
     ('activity', 'names', "TEXT NOT NULL DEFAULT '{}'"),
     # Which sentence of spoken.SAYS a question of Kairos itself is.
     ('asks', 'says', "TEXT NOT NULL DEFAULT 'ask'"),
-    # And which kinds of difference between a ticket and the main branch it is about: see landed.py.
-    ('asks', 'differs', "TEXT NOT NULL DEFAULT '[]'"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
     # Who answered, and who said a line to a session. Empty on what is older than that.
@@ -134,7 +134,7 @@ GROWN = (
 
 JSON_FIELDS = {
     'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier', 'entries',
-    'names', 'differs',
+    'names', 'unproven',
 }  # fmt: skip
 
 

@@ -92,17 +92,17 @@ Which states a project has, and which role works where, is the project's own set
 A session cannot close a ticket on its word alone. The report, the board and the main branch must agree:
 
 - **It says how the work was proven**, in the same step that moves the ticket to done.
-- **The ticket's branch is on the main branch**, as a machine sees it. Every runner tells the hub each 15 seconds what it sees of each branch; the hub has no code and only compares. Work that came there as one new commit (a squash) counts too, on a machine with git 2.38 or newer. A branch no machine sees, commits that are on one machine only, and changes not committed in the folder do not count. Nor does a branch that stands at another commit on a machine than on the server, also when both commits are on the main branch. A branch that was deleted counts when a machine saw all of it on the main branch before.
+- **The ticket's branch is on the main branch**, as a machine sees it. Every runner tells the hub each 15 seconds what it sees of each branch; the hub has no code and only compares. Every commit of the branch that a machine sees counts, its own and the server's: that the two differ is fine, as long as both are on the main branch. Work that came there as one new commit (a squash) counts too, on a machine with git 2.38 or newer. A branch no machine sees, commits that are on one machine only, and changes not committed in the folder do not count. A branch that was deleted counts when a machine saw all of it on the main branch before.
 - **A gate takes along only what is there.** One ticket under it that is not on the main branch keeps the gate open.
 
 This holds for every closed state, also for work that is given up, and for sessions opened by hand. A ticket without a branch has nothing to compare: there only the sentence is asked. A ticket whose branch is the main branch itself is refused: that does not show which work it was. The history says when a ticket got another branch, and when the project got another main branch. The owner and members close what they want.
 
-When they do not agree, the ticket stays where it is and the hub leaves a request for the machines that are on and work with that repository: fetch now, and say what you see. The session waits up to 20 seconds for that.
+When they do not agree, the ticket stays open where it stands:
 
-- **No machine looked yet:** the session is told to try again, and nobody is asked.
-- **A machine looked, and the difference is still there:** a question for the owner names it. Until that is answered, or the ticket moves, or the difference is gone, Kairos starts nothing on the ticket by itself; the owner or the orchestrator still can.
-- **The difference is gone:** the question goes by itself.
-- **Asked once:** what the owner answered is not asked again for the same ticket and the same kind of difference.
+- **The session hears why at once**, from what the machines told last, also when a machine is slow or off.
+- **The ticket shows the reason**, on the board and on its page. It follows what the machines see, and goes by itself when the difference is gone or the ticket is closed.
+- **The orchestrator hears it as news**, and looks after it. The owner is asked nothing, and nothing is held up: sessions start on the ticket as before.
+- **The machines are asked to look again.** The hub leaves a request for those that are on and work with that repository: fetch now, and say what you see. So after landing from another computer, the first try may be refused and one half a minute later accepted.
 
 Without such a request a runner looks at the repository's server every three minutes. So a commit pushed from another computer in the last minutes may not be seen yet when a ticket closes.
 

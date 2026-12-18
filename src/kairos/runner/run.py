@@ -202,8 +202,7 @@ class Runner:
         if its is None:
             raise Refused(f'This machine does not work on {job["space"]}.')
         self.spaces.refresh(its['id'], its['repo'])
-        if its['id'] not in self.report():
-            raise Refused(f'This machine could not read the branches of {its["id"]}.')
+        self.report()
 
     def _open(self, job: Row, first: str = '') -> Running:
         kept = self._kept(job['session'])
@@ -283,11 +282,9 @@ class Runner:
             **self._state,
         }
 
-    def report(self) -> Row:
-        """Gives the branches it told about."""
+    def report(self) -> None:
         with self._reports:
-            branches = self._branches()
-            told = {**self.about(), 'branches': branches}
+            told = {**self.about(), 'branches': self._branches()}
             if (others := self._others()) is not None:
                 told['sessions'] = others
             told = self.post('report', told)
@@ -295,7 +292,6 @@ class Runner:
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
             threading.Thread(target=self._look_at_plan, daemon=True).start()
-        return branches
 
     def _look_at_plan(self) -> None:
         state: Row = {}

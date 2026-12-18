@@ -116,20 +116,26 @@ class Workspaces:
         parts = '%(refname)%09%(objectname)%09%(committerdate:unix)%09%(contents:subject)'
         lines = self._git(main, 'for-each-ref', f'--format={parts}', 'refs/heads', 'refs/remotes/origin')
         found: dict[str, Row] = {}
-        there: dict[str, str] = {}  # the commit each branch has on the server
+        server: dict[str, Row] = {}  # the commit each branch has there
         for line in sorted(lines.splitlines(), reverse=True):  # remotes first, then what is here wins
             ref, commit, at, subject = line.split('\t', 3)
             name = re.sub(r'^refs/(heads|remotes/origin)/', '', ref)
             if name in ('HEAD', base):
                 continue
             ahead, behind = self._distance(main, f'origin/{base}', commit)
-            if ref.startswith('refs/remotes'):
-                there[name] = commit
-            found[name] = {
-                'name': name, 'at': int(at), 'subject': subject[:200], 'ahead': ahead, 'behind': behind,
+            one = {
+                'commit': commit, 'at': int(at), 'ahead': ahead,
                 'landed': not ahead or self._is_in(main, f'origin/{base}', commit),
+            }  # fmt: skip
+            if ref.startswith('refs/remotes'):
+                server[name] = one
+            there = server.get(name)
+            found[name] = {
+                'name': name, **one, 'subject': subject[:200], 'behind': behind,
                 'files': self._files(main, f'origin/{base}', commit) if ahead else [],
-                'remote': name in there, 'apart': there.get(name, commit) != commit,
+                'remote': there is not None,
+                'pushed': there is not None and not self._distance(main, there['commit'], commit)[0],
+                'there': there if there != one else None,
                 'folder': folders.get(name, ''), 'dirty': self._dirty(folders.get(name)),
             }  # fmt: skip
         return list(found.values())

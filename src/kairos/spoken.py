@@ -35,14 +35,14 @@ SAYS = {
     'end': 'stopped',
     'trouble': 'had trouble, and its session failed',
     'comment': 'commented',
+    'unproven': 'wanted to close a ticket, and Kairos said no: its work is not on the main branch as the'
+    ' machines see it',
     'ask': 'asked the owner a question',
     'decision': 'was answered by the owner',  # only from before it was kept who speaks
     # questions and answers
     'ticket_full': 'told the owner: this ticket had all the sessions it may have. Nothing more starts on it',
     'day_full': 'told the owner: this project had all the sessions it may have in 24 hours. Nothing more'
     ' starts until older ones are a day old',
-    'unproven': 'told the owner: a session wants to close this ticket, and its work is not proven to'
-    ' be on the main branch. Nothing starts on it by itself until the owner answers or that changed',
     'option': 'gave that question this option',
     'answer': 'answered a question',
     'chose': 'chose an option of a question',
@@ -68,7 +68,7 @@ SAYS = {
 IDS = ('question', 'option', 'decision')
 LABELS = (
     *IDS, 'ticket', 'title', 'type', 'state', 'gate', 'for', 'role', 'machine', 'called', 'by', 'project',
-    'number', 'tickets',
+    'number', 'tickets', 'reason',
 )  # fmt: skip
 
 # Stands below the role, also below one the project wrote itself.

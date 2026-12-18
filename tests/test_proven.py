@@ -1,7 +1,6 @@
 """Finished means proven: a session closes a ticket only when report, board and main branch agree."""
 
 import threading
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -10,7 +9,7 @@ from conftest import AGENT, Floor, git, until
 from test_agents_door import use as use_at
 from test_gates import BOX, session_on
 
-from kairos import asks, floor, projects, proven, tickets
+from kairos import asks, floor, projects, proven, spoken, tickets
 from kairos.errors import Refused
 from kairos.hub import _tick
 from kairos.runner.workspace import Workspaces
@@ -37,38 +36,20 @@ def builder(store: Store, project: str) -> Who:
     return session_on(store, 'T-1')
 
 
-class Box:
-    """A machine that works on the project. `sees`: what it finds each time it is asked to look again."""
-
-    def __init__(self, store: Store) -> None:
-        self.store = store
-        self.sees: Row = {}
-        self.error = ''
-        self.looked = 0
-
-    def look(self, after: int = 0, wait: float = 0) -> int:
-        """In the place of `store.wait`: the machine does what was asked while the session waits."""
-        for job in floor.take(self.store, 'box'):
-            if job['kind'] == 'see':
-                assert job['space'] == 'thing'
-                self.looked += 1
-                if not self.error:
-                    sees(self.store, **self.sees)
-                floor.finished(self.store, 'box', job['id'], self.error)
-        return self.store.count
-
-
-@pytest.fixture
-def box(store: Store, builder: Who, monkeypatch: pytest.MonkeyPatch) -> Box:
-    one = Box(store)
-    sees(store)
-    monkeypatch.setattr(store, 'wait', one.look)
-    return one
-
-
 def refused(store: Store, who: Who, says: str) -> None:
     with pytest.raises(Refused, match=says):
         proven.move(store, who, 'thing', 'T-1', 'done', HOW)
+
+
+def shown(store: Store, key: str = 'T-1') -> str:
+    """The reason on the ticket, the same on the board and on its own page."""
+    (card,) = [t for t in tickets.board(store, OWNER, 'thing') if t['key'] == key]
+    assert card['unproven'] == tickets.full(store, OWNER, 'thing', key)['unproven']
+    return card['unproven'].get('why', '')
+
+
+def looks(store: Store) -> list[Row]:
+    return store.all("SELECT machine, payload FROM jobs WHERE kind = 'see' ORDER BY machine")
 
 
 @pytest.mark.parametrize('closed', ['done', 'dropped'])
@@ -191,10 +172,48 @@ def test_a_ticket_is_not_proven_by_calling_the_main_branch_its_branch(store: Sto
     assert said == {'text': 'The main branch is now story/T-1. It was main', 'by': AGENT.name}
 
 
-def test_a_branch_that_is_elsewhere_at_another_commit_is_not_proven(store: Store, builder: Who) -> None:
-    sees(store, 'laptop', at=2, ahead=0, landed=True)
-    sees(store, 'box', at=1, ahead=0, landed=True, apart=True)
-    with pytest.raises(Refused, match='at another commit on Box than on the server'):
+IN = {'landed': True, 'ahead': 0}
+
+
+@pytest.mark.parametrize(
+    ('own', 'server', 'closes'),
+    [
+        ({'at': 2, **IN}, {'at': 1, **IN}, True),  # only main was pushed from here
+        ({'at': 1, **IN}, {'at': 2, **IN}, True),  # an old copy here
+        ({'at': 1, **IN}, {'at': 2, 'ahead': 1, 'landed': False}, False),  # more was pushed from elsewhere
+        ({'at': 3, **IN}, {'at': 2, 'ahead': 1, 'landed': False}, False),  # also when that is the older one
+    ],
+)
+def test_the_commit_on_the_server_counts_too(
+    store: Store, builder: Who, own: Row, server: Row, closes: bool
+) -> None:
+    ids = {'commit': 'a', 'there': {'commit': 'b', **server}}
+    sees(store, pushed=False, **own, **ids)
+    if closes:
+        tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
+    else:
+        with pytest.raises(Refused, match='1 commit of story/T-1 on the server not on main, as Box'):
+            tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
+
+
+def test_two_commits_of_the_same_second_are_two(store: Store, builder: Who) -> None:
+    sees(store, 'laptop', commit='a', **IN)
+    sees(store, 'box', commit='b', landed=False)
+    with pytest.raises(Refused, match='as Box sees it'):
+        tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
+
+
+def test_a_machine_that_is_off_with_an_older_copy_holds_nothing_up(store: Store, builder: Who) -> None:
+    sees(store, 'laptop', commit='a', at=1, pushed=True, landed=False)
+    sees(store, 'box', commit='c', at=3, ahead=0, landed=True, there={'commit': 'b', 'at': 2, **IN})
+    assert tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
+
+
+def test_what_is_only_on_one_machine_counts_however_old(store: Store, builder: Who) -> None:
+    there = {'commit': 'b', 'at': 2, **IN}
+    sees(store, 'laptop', commit='a', at=1, pushed=False, landed=False, there=there)
+    sees(store, 'box', commit='b', at=2, pushed=True, **IN)
+    with pytest.raises(Refused, match='as Laptop sees it'):
         tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
 
 
@@ -206,7 +225,9 @@ def test_a_branch_deleted_after_it_landed_still_counts(store: Store, builder: Wh
     assert tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
 
 
-@pytest.mark.parametrize('last', [{}, {'landed': True, 'dirty': True}, {'landed': True, 'apart': True}])
+@pytest.mark.parametrize(
+    'last', [{}, {'landed': True, 'dirty': True}, {'landed': True, 'there': {'ahead': 1, 'landed': False}}]
+)
 def test_a_branch_deleted_before_it_landed_does_not(store: Store, builder: Who, last: Row) -> None:
     sees(store, **last)
     floor.report(store, 'box', {**BOX, 'branches': {'thing': []}})
@@ -214,109 +235,104 @@ def test_a_branch_deleted_before_it_landed_does_not(store: Store, builder: Who, 
         tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
 
 
-def test_a_difference_waits_for_the_owner_and_nothing_starts_meanwhile(
-    store: Store, builder: Who, box: Box
-) -> None:
+def test_a_refusal_is_on_the_ticket_and_the_owner_is_asked_nothing(store: Store, builder: Who) -> None:
     projects.update(store, OWNER, 'thing', settings={'auto': True})
+    sees(store)
     for _ in range(2):
-        refused(store, builder, 'not on main.*the owner was asked')
-    (ask,) = asks.waiting(store, OWNER)  # once, however often it tries
-    assert ask['ticket'] == 'T-1' and '2 commits of story/T-1 not on main, as Box sees it' in ask['question']
+        refused(store, builder, 'T-1 does not close: 2 commits of story/T-1 not on main, as Box sees it')
+    assert shown(store) == '2 commits of story/T-1 not on main, as Box sees it.'
+    assert state(store) == 'building' and asks.waiting(store, OWNER) == []
+    told = [a for a in tickets.full(store, OWNER, 'thing', 'T-1')['activity'] if a['kind'] == 'unproven']
+    assert [a['by'] for a in told] == [builder.name]  # once, however often it tries
     floor.end(store, builder.session or '', 'ended')
+    assert floor.dispatch(store) == ['T-1']  # nothing is held up
+
+
+def test_the_reason_follows_what_the_machines_see_and_goes(store: Store, builder: Who) -> None:
+    sees(store)
+    refused(store, builder, '2 commits')
+    tickets.move(store, builder, 'thing', 'T-1', 'built')
+    sees(store, ahead=0, dirty=True)  # another difference is still one
     proven.settle(store)
-    assert floor.dispatch(store) == []
-    asks.answer(store, OWNER, ask['id'], 'Seen')
-    assert floor.dispatch(store) == ['T-1']
-
-
-def test_the_question_and_the_hold_go_when_the_difference_is_gone(
-    store: Store, builder: Who, box: Box
-) -> None:
-    projects.update(store, OWNER, 'thing', settings={'auto': True})
-    refused(store, builder, 'the owner was asked')
-    floor.end(store, builder.session or '', 'ended')
+    assert shown(store) == 'The folder of story/T-1 on Box has changes that are not committed.'
     sees(store, ahead=0)
     proven.settle(store)
-    assert asks.waiting(store, OWNER) == []
-    assert floor.dispatch(store) == ['T-1']
+    assert shown(store) == '' and state(store) == 'built'
 
 
-def test_the_clock_of_the_hub_takes_the_question_away(store: Store, builder: Who, box: Box) -> None:
-    refused(store, builder, 'the owner was asked')
+def test_the_clock_of_the_hub_takes_the_reason_away(store: Store, builder: Who) -> None:
+    sees(store)
+    refused(store, builder, '2 commits')
     sees(store, ahead=0)
     over = threading.Event()
     clock = threading.Thread(target=_tick, args=(store, over, 0.01))
     clock.start()
     try:
-        until(lambda: asks.waiting(store, OWNER) == [])
+        until(lambda: shown(store) == '')
     finally:
         over.set()
         clock.join()
 
 
-def test_the_question_goes_when_the_ticket_moves(store: Store, builder: Who, box: Box) -> None:
-    refused(store, builder, 'the owner was asked')
-    tickets.move(store, builder, 'thing', 'T-1', 'built')
-    assert asks.waiting(store, OWNER) == []
+def test_the_reason_goes_when_the_owner_closes_it(store: Store, builder: Who) -> None:
+    sees(store)
+    refused(store, builder, '2 commits')
+    tickets.move(store, OWNER, 'thing', 'T-1', 'done')
+    assert shown(store) == ''
 
 
-def test_what_the_owner_answered_is_not_asked_again(store: Store, builder: Who, box: Box) -> None:
-    refused(store, builder, 'the owner was asked')
-    asks.answer(store, OWNER, asks.waiting(store, OWNER)[0]['id'], 'Seen')
-    box.sees = {'ahead': 3, 'at': 2}  # one more commit is the same kind of difference
-    refused(store, builder, '3 commits.*the owner answered about this before')
-    assert asks.waiting(store, OWNER) == []
-    box.sees = {'ahead': 3, 'at': 2, 'dirty': True}  # this is another kind
-    refused(store, builder, 'the owner was asked')
-    assert 'not committed' in asks.waiting(store, OWNER)[0]['question']
+def test_a_gate_shows_what_is_missing_under_it(store: Store, builder: Who) -> None:
+    tickets.add(store, OWNER, 'thing', 'Both', key='G-1', type='gate', covers=['T-1'])
+    for key in ('T-1', 'G-1'):
+        tickets.move(store, OWNER, 'thing', key, 'landed')
+    sees(store)
+    with pytest.raises(Refused, match='G-1 does not close'):
+        proven.move(store, AGENT, 'thing', 'G-1', 'done', HOW)
+    proven.settle(store)
+    assert shown(store, 'G-1') == 'T-1: 2 commits of story/T-1 not on main, as Box sees it.'
+    sees(store, ahead=0)
+    proven.settle(store)
+    assert shown(store, 'G-1') == ''
 
 
-def test_a_session_that_just_landed_waits_for_the_machine_to_look(
-    store: Store, builder: Who, box: Box
-) -> None:
-    box.sees = {'ahead': 0}
-    assert proven.move(store, builder, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
-    assert box.looked == 1 and asks.waiting(store, OWNER) == []
+def test_the_orchestrator_hears_it_as_news(store: Store, builder: Who) -> None:
+    projects.update(store, OWNER, 'thing', settings={'coordinator': True})
+    sees(store)
+    floor.wake(store)  # from here on it is news
+    refused(store, builder, '2 commits')
+    assert floor.wake(store) == ['thing']
+    (said,) = store.all("SELECT text FROM messages WHERE who = 'Kairos'")
+    reason = '2 commits of story/T-1 not on main, as Box sees it.'
+    says = f'{spoken.SAYS["unproven"]} | ticket: "T-1" | reason: "{reason}"'
+    assert f'Session "{builder.name}" | {says}' in said['text']
 
 
-def test_nobody_is_asked_before_a_machine_looked(
-    store: Store, builder: Who, box: Box, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(proven, 'LOOK', 0)  # the machine is slow
-    for _ in range(2):
-        refused(store, builder, 'No machine looked again yet. Try again')
-    assert asks.waiting(store, OWNER) == []
-    monkeypatch.setattr(proven, 'LOOK', 20)
-    refused(store, builder, 'the owner was asked')
-    assert box.looked == 1  # the request that was open is not left again
+def test_the_machines_that_are_on_are_asked_to_look_again(store: Store, builder: Who) -> None:
+    for name in ('box', 'laptop'):
+        sees(store, name)
+    sees(store, 'other', project='elsewhere')
+    store.run("UPDATE machines SET seen = 0 WHERE id = 'laptop'")
+    for _ in range(2):  # one that still waits there is enough
+        refused(store, builder, 'asked to look again: .*try again in half a minute')
+    assert looks(store) == [{'machine': 'box', 'payload': {'space': 'thing'}}]
+    floor.take(store, 'box')  # it may have looked before this try
+    refused(store, builder, 'asked to look again')
+    assert len(looks(store)) == 2
 
 
-def test_a_machine_that_could_not_fetch_did_not_look(store: Store, builder: Who, box: Box) -> None:
-    box.error = 'git fetch: no such repository'
-    refused(store, builder, 'No machine looked again yet. Try again')
-    assert box.looked == 1 and asks.waiting(store, OWNER) == []
-
-
-def test_no_machine_that_is_on_is_no_question(store: Store, builder: Who) -> None:
+def test_with_every_machine_off_the_session_hears_at_once_what_is_known(store: Store, builder: Who) -> None:
     sees(store)
     store.run('UPDATE machines SET seen = 0')
-    refused(store, builder, 'No machine looked again yet. Try again')
-    assert asks.waiting(store, OWNER) == [] and store.all("SELECT * FROM jobs WHERE kind = 'see'") == []
+    refused(store, builder, '2 commits of story/T-1 not on main.*No machine that is on works with')
+    assert shown(store).startswith('2 commits') and looks(store) == []
 
 
-def test_a_hub_that_stops_lets_a_waiting_session_go(store: Store, builder: Who) -> None:
+def test_the_tool_keeps_the_rule(store: Store, address: str, builder: Who) -> None:
     sees(store)
-    threading.Timer(0.2, store.stop_waiting).start()
-    started = time.monotonic()
-    refused(store, builder, 'No machine looked again yet')
-    assert time.monotonic() - started < 5 and asks.waiting(store, OWNER) == []
-
-
-def test_the_tool_keeps_the_rule(store: Store, address: str, builder: Who, box: Box) -> None:
     key = make_key(store, 'agent', 'laptop')
     with pytest.raises(Exception, match='not on main'):
         use_at(address, key, 'move_ticket', project='thing', key='T-1', state='done', why=HOW)
-    assert len(asks.waiting(store, OWNER)) == 1
+    assert shown(store).startswith('2 commits')
 
 
 def test_what_landed_from_another_computer_is_seen_at_once(go: Callable[..., Floor], repo: Path) -> None:
@@ -329,28 +345,44 @@ def test_what_landed_from_another_computer_is_seen_at_once(go: Callable[..., Flo
     (first / 'README.md').write_text('# Blue thing\n')
     git(first, 'commit', '-q', '-a', '-m', 'Work')
     git(first, 'push', '-q', str(repo), 'story/T-1')
-    with pytest.raises(Refused, match=r'1 commit of story/T-1 not on main, as Big Box sees it.*was asked'):
-        proven.move(it.store, AGENT, 'thing', 'T-1', 'done', HOW)
+
+    def closes() -> bool:
+        try:
+            return proven.move(it.store, AGENT, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
+        except Refused:
+            return False
+
+    assert not closes()
+    until(
+        lambda: not closes() and shown(it.store).startswith('1 commit of story/T-1 not on main, as Big Box')
+    )
     git(first, 'push', '-q', str(repo), 'story/T-1:main')
-    assert proven.move(it.store, AGENT, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
-    assert asks.waiting(it.store, OWNER) == []
+    until(closes)  # long before the three minutes of its own round
 
 
-def test_a_runner_sees_that_the_server_has_another_commit(repo: Path, tmp_path: Path) -> None:
+def test_a_runner_tells_of_the_commit_on_the_server(repo: Path, tmp_path: Path) -> None:
     first, spaces = tmp_path / 'first', Workspaces(tmp_path / 'work')
-    spaces.for_branch('thing', str(repo), 'main', 'story/T-1')
+    folder = spaces.for_branch('thing', str(repo), 'main', 'story/T-1')
 
-    def apart() -> tuple[bool, bool]:
+    def seen() -> tuple[bool, bool, bool | None]:
+        """Its own commit: on main, on the server. And whether the server's is on main, when it is another."""
         spaces.refresh('thing', str(repo))
         (one,) = spaces.branches('thing', 'main')
-        return one['remote'], one['apart']
+        return one['landed'], one['pushed'], one['there'] and one['there']['landed']
 
-    assert apart() == (False, False)  # only here
+    def more(where: Path, to: str) -> None:
+        (where / f'{to[-3:]}.txt').write_text('More\n')
+        git(where, 'add', '.')
+        git(where, 'commit', '-q', '-m', 'More')
+        git(where, 'push', '-q', str(repo), f'HEAD:refs/heads/{to}')
+
+    assert seen() == (True, False, None)  # only here
     git(first, 'push', '-q', str(repo), 'main:refs/heads/story/T-1')
-    assert apart() == (True, False)
-    git(first, 'commit', '-q', '-m', 'More', '--allow-empty')
-    git(first, 'push', '-q', str(repo), 'main:refs/heads/story/T-1')
-    assert apart() == (True, True)
+    assert seen() == (True, True, None)
+    more(folder, 'main')  # landed from here; the branch on the server stays behind
+    assert seen() == (True, False, True)
+    more(first, 'story/T-1')  # and then somebody else pushed to it
+    assert seen() == (True, False, False)
 
 
 def test_a_runner_sees_work_that_was_squashed(repo: Path, tmp_path: Path) -> None:

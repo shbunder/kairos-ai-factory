@@ -38,7 +38,7 @@ DAY = 86400.0  # the ceiling on sessions per day counts this many seconds back
 QUIET = 45.0  # the orchestrator is told what happened this long after it was last told, not sooner
 TOLD_AN_HOUR = 20  # and not more often than this
 # The kinds of activity that are news to the orchestrator. Each has a sentence in spoken.SAYS.
-NEWS = ('new', 'move', 'assign', 'start', 'stop', 'end', 'trouble', 'comment', 'ask', 'decision')
+NEWS = ('new', 'move', 'assign', 'start', 'stop', 'end', 'trouble', 'comment', 'unproven', 'ask', 'decision')
 MOST = 700  # signs of what others said or chose, in one line of news
 LAST = 40  # lines of news of each side: members, guests, and all others
 ROLES = Path(__file__).parent / 'roles'
@@ -294,37 +294,22 @@ def see_changes(store: Store, name: str, project: str, branch: str, text: str, e
     store.tell(project, 'changes')
 
 
-def ask_to_look(store: Store, project: str, key: str) -> list[str]:
-    """Leaves a job for each machine that is on and works with the repositories of this ticket: fetch, and
-    tell what you see. One that is not done yet, for the same ticket, is not left twice."""
+def ask_to_look(store: Store, project: str, key: str) -> bool:
+    """Leaves a job for each machine that is on and works with the repositories of this ticket: fetch now, and
+    tell what you see. Says whether there is one. A job that still waits there is enough."""
     ticket = tickets.get(store, project, key)
     repos = {ticket['repo'], *(tickets.get(store, project, one)['repo'] for one in ticket['covers'])}
-    out = []
-    with store.change():
-        for name in sorted(repos):
-            told = {'space': projects.place(store, project, name)['space'], 'for': f'{project}/{key}'}
-            for one in machines(store):
-                if not one['on'] or told['space'] not in (one['report'].get('setup') or {}):
-                    continue
-                open = store.all(
-                    "SELECT id, payload FROM jobs WHERE machine = ? AND kind = 'see'"
-                    " AND state IN ('waiting', 'taken')",
-                    one['id'],
-                )
-                if not (same := [job['id'] for job in open if job['payload'] == told]):
-                    same = [_job(store, one['id'], 'see', '', told)]
-                out += same
-    return out
-
-
-def looked(store: Store, looks: list[str]) -> bool | None:
-    """Whether a machine looked again, once all are through; None as long as one is still at it. One that went
-    off is not waited for."""
-    on = {one['id'] for one in machines(store) if one['on']}
-    jobs = [job for id in looks if (job := store.one('SELECT machine, state FROM jobs WHERE id = ?', id))]
-    if any(job['state'] in ('waiting', 'taken') and job['machine'] in on for job in jobs):
-        return None
-    return any(job['state'] == 'done' for job in jobs)
+    spaces = {projects.place(store, project, repo)['space'] for repo in repos}
+    asked = False
+    for one in machines(store):
+        for space in spaces & set(one['report'].get('setup') or {}) if one['on'] else ():
+            asked = True
+            waiting = store.all(
+                "SELECT payload FROM jobs WHERE machine = ? AND kind = 'see' AND state = 'waiting'", one['id']
+            )
+            if {'space': space} not in [job['payload'] for job in waiting]:
+                _job(store, one['id'], 'see', '', {'space': space})
+    return asked
 
 
 # Sessions
@@ -561,7 +546,7 @@ def tell_ceilings(store: Store) -> None:
     the day, and again when the owner raised the number and that one is reached too."""
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         project = row['id']
-        with apart(project):
+        with _apart(project):
             settings = projects.get(store, project)['settings']
             for key in tickets.at_ceiling(store, project):
                 if tickets.get(store, project, key)['session'] is None:  # else the last one is still at work
@@ -894,17 +879,15 @@ def _log(store: Store, id: str, kind: str, text: str, by: str = '') -> None:
 # Jobs
 
 
-def _job(store: Store, place: str, kind: str, id: str, payload: Row) -> str:
+def _job(store: Store, place: str, kind: str, id: str, payload: Row) -> None:
     words = payload.get('prompt', payload.get('text'))
     if words and not isinstance(words, spoken.Told) and session(store, id)['role'] == crew.LEAD:
         # Whoever adds a way to the orchestrator goes through there too.
         raise TypeError('What the orchestrator is told is built by spoken.build.')
     if isinstance(words, spoken.Told):
         payload = {**payload, 'built': True}
-    job = new_id()
-    store.add('jobs', id=job, machine=place, kind=kind, session=id, payload=payload, created=now())
+    store.add('jobs', id=new_id(), machine=place, kind=kind, session=id, payload=payload, created=now())
     store.tell('', 'jobs')
-    return job
 
 
 def take(store: Store, name: str) -> list[Row]:
@@ -988,7 +971,6 @@ def finished(store: Store, name: str, job: str, error: str = '') -> None:
     if row['state'] in ('done', 'failed'):
         return
     store.set('jobs', {'id': job}, state='failed' if error else 'done', error=error, finished=now())
-    store.tell('', 'jobs')
     if error and row['session']:
         if row['kind'] in ('start', 'say', 'look'):
             _over(store, row['session'], 'failed', error)
@@ -1055,7 +1037,7 @@ def tell_overturned(store: Store) -> None:
         'SELECT d.id, d.project FROM decisions d JOIN projects p ON p.id = d.project'
         ' WHERE d.overturned IS NOT NULL AND d.told = 0 AND p.archived = 0 ORDER BY d.overturned'
     ):
-        with apart(row['project']):
+        with _apart(row['project']):
             one = decisions.get(store, row['id'])
             where = f' on {one["ticket"]}' if one['ticket'] else ''
             # Not the words of the decision: an agent wrote those, and the page shows this as the owner's.
@@ -1083,7 +1065,7 @@ def tell_overturned(store: Store) -> None:
 
 
 @contextmanager
-def apart(project: str) -> Generator[None]:
+def _apart(project: str) -> Generator[None]:
     """Around what a round of the clock does for one project: its fault is not the others'."""
     try:
         yield
@@ -1099,7 +1081,7 @@ def dispatch(store: Store) -> list[str]:
     """One round: for projects that want it, gives each free ticket to the role its state asks for."""
     started = []
     for project in store.all('SELECT id FROM projects WHERE archived = 0'):
-        with apart(project['id']):
+        with _apart(project['id']):
             settings = projects.get(store, project['id'])['settings']
             if not settings['auto'] or any(plan_full(m) for m in machines(store) if m['on']):
                 continue
@@ -1117,10 +1099,7 @@ def _waiting_for_a_worker(store: Store, project: str, settings: Row) -> list[Row
     rows = [
         t
         for t in tickets.board(store, OWNER, project)
-        if _worker(settings, t)
-        and not t['session']
-        and not t['waits_for']
-        and not tickets.is_unproven(store, project, t['key'])
+        if _worker(settings, t) and not t['session'] and not t['waits_for']
     ]
     tried = store.all(
         'SELECT ticket, role, COUNT(*) AS n FROM sessions WHERE project = ? GROUP BY ticket, role', project
@@ -1140,7 +1119,7 @@ def wake(store: Store) -> list[str]:
     told = []
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         project = row['id']
-        with apart(project):
+        with _apart(project):
             if not projects.get(store, project)['settings']['coordinator']:
                 store.run("DELETE FROM marks WHERE project = ? AND name = 'told'", project)
                 continue
