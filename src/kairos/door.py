@@ -4,10 +4,14 @@ A program sends its key in `Authorization: Bearer`. The owner's browser holds a 
 owner's key. Behind Cloudflare Access every request says who signed in there: the owner's address is the
 owner, an address the owner invited is that person, and any other is nobody. A browser's changes must also
 carry the header X-Kairos, which no other site can make it send.
+
+Nobody gets in unless it is sure who they are. 401: they may not come in, and an open page closes. 503: this
+cannot be checked just now, so they get nothing, but the page stays open and asks again.
 """
 
 import hashlib
 import hmac
+import http.client
 import secrets
 import threading
 import time
@@ -23,6 +27,9 @@ from kairos.who import OWNER, Who, key_id, one_spelling, signed_in, still_good, 
 
 COOKIE = 'kairos'
 STAYS = 30 * 86400
+CANNOT_CHECK = (
+    'Kairos cannot check who you are just now: it does not reach Cloudflare. It tries again by itself.'
+)
 SAFE = ('GET', 'HEAD', 'OPTIONS')
 
 
@@ -38,6 +45,7 @@ class Door:
         self._wrong: list[float] = []
         self._access_keys: dict[str, Any] = {}
         self._fetched = 0.0
+        self._came = True  # what it fetched last
         self._fetching = threading.Lock()
 
     def cookie(self, key: str) -> str:
@@ -70,15 +78,21 @@ class Door:
         """Cloudflare's key with that name. A made-up name does not keep the hub fetching."""
         with self._fetching:
             if name not in self._access_keys and time.time() - self._fetched > 60:
-                self._fetched = time.time()
-                known = jwt.PyJWKClient(f'{team}/cdn-cgi/access/certs', timeout=5).get_signing_keys()
-                self._access_keys = {str(one.key_id): one.key for one in known}
+                self._fetched, self._came = time.time(), False
+                try:
+                    known = jwt.PyJWKClient(f'{team}/cdn-cgi/access/certs', timeout=5).get_signing_keys()
+                except (jwt.PyJWTError, http.client.HTTPException, OSError, ValueError) as problem:
+                    raise Refused(CANNOT_CHECK, 503) from problem
+                self._access_keys, self._came = {str(one.key_id): one.key for one in known}, True
             if name not in self._access_keys:
+                if not self._came:
+                    raise Refused(CANNOT_CHECK, 503)
                 raise jwt.InvalidKeyError(name)
             return self._access_keys[name]
 
     def _through_access(self, token: str) -> str:
-        """The address that signed in there; nothing when Cloudflare did not say this."""
+        """The address that signed in there; nothing when Cloudflare did not say this. Refuses when that
+        cannot be checked."""
         team = f'https://{self.settings.access_team}.cloudflareaccess.com'
         try:
             key = self._access_key(team, str(jwt.get_unverified_header(token).get('kid')))

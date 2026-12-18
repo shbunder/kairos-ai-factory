@@ -111,6 +111,10 @@ def test_a_page_whose_invitation_ended_hears_so_when_the_news_stops(tmp_path: Pa
         source.onerror();
         await wait(50);
         same([why, live], [[], [false]]);
+        globalThis.fetch = async () => answer(503, { said: 'Kairos cannot check who you are just now.' });
+        source.onerror();
+        await wait(50);
+        same(why, []);
         globalThis.fetch = async () => answer(401, { said: 'This address was not invited.' });
         source.onerror();
         await wait(50);
