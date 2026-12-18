@@ -1,10 +1,10 @@
 // Small things every page uses: icons, words for time, Markdown, data that keeps itself fresh.
-import { html, useState, useEffect, useRef, useCallback } from '/web/vendor/preact-htm.js';
-import { marked } from '/web/vendor/marked.js';
-import DOMPurify from '/web/vendor/purify.js';
-import { ICONS } from '/web/vendor/icons.js';
+import { html, useState, useEffect, useRef, useCallback } from '../vendor/preact-htm.js';
+import { marked } from '../vendor/marked.js';
+import DOMPurify from '../vendor/purify.js';
+import { ICONS } from '../vendor/icons.js';
 
-export * from '/web/vendor/preact-htm.js';
+export * from '../vendor/preact-htm.js';
 
 export const Icon = ({ name, size = 16, width = 1.6, cls = '' }) =>
   html`<svg class=${cls} width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -84,14 +84,14 @@ export async function act(method, path, body) {
 }
 
 // What changed, from the hub. The page then fetches what it shows.
-export function listen(onLive) {
+export function listen(onLive, onVersion) {
   const tell = (topics) => listeners.forEach((one) => one(topics));
   let source = null, again = null, pause = 2000, over = false;
   const open = () => {
     clearTimeout(again);
     source?.close();
     source = new EventSource('/api/news');
-    source.addEventListener('open', () => { pause = 2000; onLive(true); tell([['*', '*']]); });
+    source.addEventListener('open', (event) => { if (event.data) onVersion(JSON.parse(event.data).version); pause = 2000; onLive(true); tell([['*', '*']]); });
     source.onmessage = (event) => tell(JSON.parse(event.data));
     // A browser gives up for good when the hub answers with an error, as while it restarts. Then ask again.
     source.onerror = () => { onLive(false); if (!over && source.readyState === EventSource.CLOSED) { again = setTimeout(open, pause); pause = Math.min(pause * 2, 30000); } };

@@ -1,0 +1,84 @@
+"""After an install the browser gets the new page: its files have addresses that change with them."""
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from urllib.parse import urljoin
+
+import httpx
+from conftest import Hub
+
+from kairos import page
+from kairos.hub import WEB
+from kairos.store import Store
+from kairos.who import make_key
+
+NAMED = {
+    '.js': re.compile(r"""(?:from|import|new URL\()\s*['"]([./][^'"]+)['"]"""),
+    '.css': re.compile(r'url\(([^)"]+)\)'),
+    '.webmanifest': re.compile(r'"src":\s*"([^"]+)"'),
+}
+
+
+def test_the_version_changes_with_any_file_of_the_page(tmp_path: Path) -> None:
+    folder = tmp_path / 'web'
+    shutil.copytree(WEB, folder)
+    before = page.version(folder)
+    assert before == page.version(WEB)
+    deep = folder / 'js' / 'talos.js'
+    deep.write_text(deep.read_text() + '\n// changed')
+    changed = page.version(folder)
+    deep.rename(folder / 'js' / 'other.js')
+    assert len({before, changed, page.version(folder)}) == 3
+
+
+def test_everything_the_page_loads_has_the_version_in_its_address(hub: Hub) -> None:
+    base = f'/web/at/{page.version(WEB)}/'
+    first = hub.web.get('/p/thing/board').text
+    todo = re.findall(r'(?:href|src)="([^"]+)"', first)
+    seen: set[str] = set()
+    while todo:
+        address = todo.pop()
+        if address in seen:
+            continue
+        seen.add(address)
+        assert address.startswith(base), address
+        answer = hub.web.get(address)
+        assert answer.status_code == 200, address
+        if named := NAMED.get(Path(address).suffix):
+            assert answer.headers['cache-control'] == 'no-cache', address
+            todo += [urljoin(address, one) for one in named.findall(answer.text)]
+    here = {f'{base}{one.relative_to(WEB).as_posix()}' for one in WEB.rglob('*.js')}
+    assert here <= seen
+    assert f'{base}mark.svg' in seen
+
+
+def test_no_file_of_the_page_names_another_without_the_version(hub: Hub) -> None:
+    said = {'index.html': hub.web.get('/').text}
+    for file in WEB.rglob('*'):
+        if file.is_file() and file.name != 'index.html' and file.suffix != '.woff2':
+            said[file.relative_to(WEB).as_posix()] = file.read_text('utf-8')
+    bare = re.compile(r'\bweb/(?!at/)[^\s"\'`)]*')
+    assert {name: found for name, text in said.items() if (found := bare.findall(text))} == {}
+
+
+def test_an_open_page_hears_which_version_is_here(address: str, store: Store) -> None:
+    with httpx.Client(base_url=address, headers={'X-Kairos': '1'}) as web:
+        web.post('/api/sign-in', json={'key': make_key(store, 'owner', 'owner')}).raise_for_status()
+        with web.stream('GET', '/api/news') as news:
+            lines = news.iter_lines()
+            assert next(lines) == 'event: open'
+            assert json.loads(next(lines).removeprefix('data: ')) == {'version': page.version(WEB)}
+
+
+def test_a_page_knows_a_newer_version_from_its_own() -> None:
+    ask = (WEB / 'js' / 'version.js').read_text() + (
+        "const here = 'https://h/web/at/aaa/js/version.js';"
+        "console.log(isNewer('bbb', here), isNewer('aaa', here), isNewer(undefined, here))"
+    )
+    done = subprocess.run(
+        ['node', '--input-type=module'], input=ask, capture_output=True, text=True, check=True
+    )
+    assert done.stdout.split() == ['true', 'false', 'false']

@@ -90,3 +90,5 @@ uv tool upgrade kairos && systemctl --user restart kairos-hub kairos-runner
 ```
 
 Sessions at work stop with the runner and go on where they were when it is back.
+
+The page in your browser is the new one when you next load it, also behind a door that keeps files. A page that was left open says that there is a newer version, with a button that loads it.

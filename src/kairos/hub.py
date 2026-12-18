@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kairos import asks, bring, crew, decisions, docs, floor, projects, screens, sorting, tickets
+from kairos import asks, bring, crew, decisions, docs, floor, page, projects, screens, sorting, tickets
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.front import Front
@@ -66,6 +66,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     hub = FastAPI(title='Kairos', docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     hub.state.store = store
     hub.state.door = door
+    hub.state.version = page.version(WEB)
 
     @hub.exception_handler(Refused)
     async def _refused(_: Request, no: Refused) -> JSONResponse:
@@ -86,13 +87,15 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _runner_routes(hub, store, door)
     _hook_routes(hub, store, door)
     hub.mount('/mcp', tools)
+    # Any version gets the files there are: a page that is still loading while Kairos restarts stays whole.
+    hub.mount('/web/at/{version}', StaticFiles(directory=WEB))
     hub.mount('/web', StaticFiles(directory=WEB))
 
     @hub.get('/{path:path}', include_in_schema=False)
-    def page(path: str) -> FileResponse:
+    def first_page(path: str) -> HTMLResponse:
         if path.startswith(('api/', 'mcp')):
             raise missing('That address')
-        return FileResponse(WEB / 'index.html', headers={'Cache-Control': 'no-cache'})
+        return HTMLResponse(page.first(WEB, hub.state.version), headers={'Cache-Control': 'no-cache'})
 
     return hub
 
@@ -301,11 +304,11 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/news')
     async def news(request: Request, who: Who = person) -> StreamingResponse:
-        """Tells an open page what to fetch again. Never the data itself."""
+        """Tells an open page which version is here, and what to fetch again. Never the data itself."""
 
         async def stream() -> AsyncGenerator[str]:
             after = store.count
-            yield 'event: open\ndata: {}\n\n'
+            yield f'event: open\ndata: {json.dumps({"version": hub.state.version})}\n\n'
             while not await request.is_disconnected():
                 after, topics = await asyncio.to_thread(store.news, after, 15.0)
                 try:  # they may have been taken out of a project, or let go, while this page was open
