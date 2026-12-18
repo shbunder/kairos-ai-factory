@@ -119,6 +119,10 @@ class _Headers:
                 headers.setdefault('Referrer-Policy', 'no-referrer')
                 if scope['path'].startswith('/api'):
                     headers.setdefault('Cache-Control', 'no-store')
+                elif scope['path'].startswith('/web/') and '/fonts/' not in scope['path']:
+                    # The page's own files: a browser asks each time whether they changed, so that a new
+                    # version of Kairos is not shown with the scripts of the one before.
+                    headers.setdefault('Cache-Control', 'no-cache')
             await send(message)
 
         await self.app(scope, receive, with_headers)
