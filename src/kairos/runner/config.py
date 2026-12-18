@@ -10,9 +10,10 @@ from pathlib import Path
 
 import httpx
 
+from kairos.address import is_plain
 from kairos.errors import Refused
 from kairos.given import only
-from kairos.projects import is_plain, repo_key
+from kairos.projects import repo_key
 
 KEY = re.compile(r'kairos_(?:owner|machine|agent)_([A-Za-z0-9_-]+)')
 HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")

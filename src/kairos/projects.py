@@ -4,7 +4,7 @@ import re
 from typing import Any
 
 from kairos import sorting
-from kairos.address import bare, nameless
+from kairos.address import TOOK, bare, had_sign_in, is_plain, nameless
 from kairos.errors import Refused, missing
 from kairos.given import Shape
 from kairos.store import Row, Store, now
@@ -75,7 +75,10 @@ CEILINGS = {
 
 def repo_key(url: str) -> str:
     """One spelling for a repository's address: git@github.com:a/b.git and https://github.com/a/b are one."""
-    short = re.sub(r'^(https?|ssh|git)://', '', nameless(url), flags=re.IGNORECASE).replace(':', '/', 1)
+    short = re.sub(
+        r'^((https?|ssh|git|git\+ssh|ssh\+git)://)?(git@)?', '', nameless(url), flags=re.IGNORECASE
+    )
+    short = short.replace(':', '/', 1)
     return re.sub(r'(\.git)?/*$', '', short).lower()
 
 
@@ -97,16 +100,21 @@ def check_states(states: Any) -> None:
 
 
 def an_address(repo: str) -> str:
-    """As Kairos keeps it. Only a plain address: no other one can hide in it, and git reads it the way
-    `repo_key` does. And no password or token: a machine has its own sign-in."""
+    """As Kairos keeps it: without a password or token, because a machine has its own sign-in."""
     if not is_plain(repo):
-        raise Refused('A repository address has no .., ?, #, %, backslash or space, and no @ after host:')
+        raise Refused(
+            'Write the repository address plainly: https://host/path, git@host:path, ssh://git@host/path or a'
+            ' folder. It has no .., ?, #, %, backslash or space, a port is a number, and no password or token'
+            ' stands in it.'
+        )
     return bare(repo)
 
 
-def is_plain(repo: str) -> bool:
-    """Git goes to `evil.com` for evil.com:x@github.com/me/thing, whatever stands after the @."""
-    return not re.search(r'\.\.|[?#%\\\s\x00-\x1f]|^[^/:]+:[^/]*@', repo)
+def _note_sign_ins(store: Store, id: str, repo: str, repos: list[Row]) -> None:
+    """Beside the change itself, so the owner surely hears it: see asks.tell_sign_ins."""
+    for name, given in [('', repo)] + [(one['name'], one['address']) for one in repos]:
+        if had_sign_in(given):
+            store.put('marks', ('project', 'name'), project=id, name=TOOK + name, value=now())
 
 
 def _check_kinds(given: Row) -> None:
@@ -217,13 +225,14 @@ def create(
         raise Refused('A project id is 2 to 40 small letters, digits and dashes, and starts with a letter.')
     if store.one('SELECT id FROM projects WHERE id = ?', id):
         raise Refused(f'There already is a project {id}.', 409)
-    repo = an_address(repo)
+    given, repo = repo, an_address(repo)
     if repo and (other := by_repo(store, repo)):
         raise Refused(f'That repository already belongs to the project {other["id"]}.', 409)
     prefix = re.sub(r'[^A-Z]', '', name.upper())[:4] or id[:3].upper()
     chosen = _settings(who, settings or {}, {**DEFAULTS, 'prefix': prefix})
     with store.change():
         store.add('projects', id=id, name=name, about=about, repo=repo, settings=chosen, created=now())
+        _note_sign_ins(store, id, given, [])
         store.add(
             'activity', project=id, kind='project', text=f'{name} joined the factory', by=who.name, at=now()
         )
@@ -262,6 +271,7 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
     if fields:
         with store.change():
             store.set('projects', {'id': id}, **fields)
+            _note_sign_ins(store, id, changes.get('repo') or '', changes.get('repos') or [])
             _note_main(store, who, id, project['settings'], fields.get('settings', project['settings']))
         store.tell('', 'projects')
     return get(store, id)

@@ -6,6 +6,7 @@ that was reached.
 """
 
 from kairos import projects, tickets
+from kairos.address import TOOK
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, MEMBER, Who
@@ -48,6 +49,25 @@ def add(
             tickets.note(store, project, ticket, 'ask', f'Asks you: {question}', who, ask=id)
     store.tell(project, 'asks')
     return get(store, id)
+
+
+def tell_sign_ins(store: Store) -> None:
+    """Tells the owner where an address held a password or token. Once: the mark goes with the telling."""
+    for mark in store.all('SELECT * FROM marks WHERE substr(name, 1, ?) = ?', len(TOOK), TOOK):
+        project = projects.get(store, mark['project'])
+        which = mark['name'][len(TOOK) :]
+        with store.change():
+            if not store.run('DELETE FROM marks WHERE project = ? AND name = ?', project['id'], mark['name']):
+                continue
+            add(
+                store, KAIROS, project['id'],
+                f'A sign-in stood in the address of the repository{which and f" {which}"}'
+                f' of {project["name"]}. Kairos took it out. Others may have seen it: end that password or'
+                " token at the repository's server.",
+                'Until you end it there, it still works for whoever has it, also from an older copy of the'
+                " data. See in the project's settings that the address is still right.",
+                ['Seen'], says='sign_in',
+            )  # fmt: skip
 
 
 def get(store: Store, id: str) -> Row:

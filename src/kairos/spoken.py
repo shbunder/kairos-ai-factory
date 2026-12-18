@@ -44,6 +44,8 @@ SAYS = {
     'ticket_full': 'told the owner: this ticket had all the sessions it may have. Nothing more starts on it',
     'day_full': 'told the owner: this project had all the sessions it may have in 24 hours. Nothing more'
     ' starts until older ones are a day old',
+    'sign_in': 'told the owner: a sign-in stood in the address of a repository, and was taken out. The owner'
+    " ends it at the repository's server",
     'option': 'gave that question this option',
     'answer': 'answered a question',
     'chose': 'chose an option of a question',
