@@ -30,7 +30,7 @@ JOB: Shape = {'name': str, 'result': str, 'step': str, 'tests': [str], 'unread':
 RESULTS = ('passed', 'failed', 'skipped')
 MOST_RUNS, MOST_JOBS, MOST_TESTS = 100, 500, 20
 LONGEST = 300  # signs of one name from outside
-SEEN = 300  # runs of one check that are kept as seen: as many as a machine may find on the pages it reads
+SEEN = 300  # runs of one check that are kept as seen: more than one page has
 FRESH = 1800.0  # a look longer ago than this says nothing about now
 KINDS = ('fails', 'fails_more', 'fails_again', 'passes')  # of activity; each has a sentence in spoken.SAYS
 
@@ -50,6 +50,7 @@ UNREAD = {
     'bad_key': 'the key of the machine does not open the log',
     'gone': 'the log is not there any more',
     'connection': 'the server did not give the log',
+    'many': 'of a run with many failed jobs Kairos reads only the first logs, and not this one',
 }
 MAY_COME = ('no_key', 'bad_key', 'connection')  # another machine, another key or a later look may read it
 WAITING = 5  # runs of one check, of each kind, whose log is asked for again
@@ -97,7 +98,6 @@ def hear(store: Store, machine: str, told: Row) -> None:
     with store.change():
         _looked(store, id, repo, machine, why)
         rows = {row['name']: row['data'] for row in _rows(store, id, its)}
-        first = not rows
         for check in dict.fromkeys(one['check'] for one in runs):
             data = rows.get(check) or {
                 'jobs': {},
@@ -111,7 +111,7 @@ def hear(store: Store, machine: str, told: Row) -> None:
             mine = sorted(
                 (one for one in runs if one['check'] == check), key=lambda one: (one['at'], *_order(one))
             )
-            _take_in(store, id, its, data, mine, first)
+            _take_in(store, id, its, data, mine, check not in rows)
             store.put(
                 'main_checks', ('project', 'repo', 'name'), project=id, repo=repo, name=check, data=data
             )
@@ -140,7 +140,7 @@ def _order(run: Row) -> list[int]:
 
 
 def _take_in(store: Store, project: str, its: Row, data: Row, runs: list[Row], first: bool) -> None:
-    """The runs of one check, the oldest first. At the very first look only how it stands now counts: what
+    """The runs of one check, the oldest first. At the first look at it only how it stands now counts: what
     was mended before anybody looked is no news."""
     if first:
         data['from'] = min(one['number'] for one in runs)

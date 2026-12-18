@@ -25,7 +25,9 @@ EVERY, EVERY_WITH_KEY = 600.0, 300.0  # without a key GitHub answers sixty quest
 # Only what those who may write to the repository start, or its clock. GitHub files runs under the main branch
 # that anybody can start too: for an issue, a comment, a star, or after somebody's pull request.
 EVENTS = ('push', 'schedule', 'workflow_dispatch')
-PAGE, PAGES = 100, 3  # of one event: how many runs are on a page, and how many pages are read at most
+# Of one event: how many runs are on a page; how many pages are read at most, which is as far as GitHub goes;
+# and how many at most to find the newest runs of a check that is rare.
+PAGE, PAGES, RARE = 100, 10, 3
 FIRST, FIRST_WITH_KEY = 10, 30  # of one event: how many are looked at in any case
 LOOK = 240.0  # seconds for the runs of one repository; the next look goes on with the rest
 TRIES, BREATH = 2, 1.0  # for one log, and the seconds between them
@@ -129,6 +131,7 @@ class GitHub:
         if not found:
             raise Unreadable('place')
         self.base, self._key = f'/repos/{found[1]}', key
+        self.whole = 0  # after a look that left out nothing: the id of the newest run it saw, chosen or not
         headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'}
         if key:
             headers['Authorization'] = f'Bearer {key}'
@@ -172,23 +175,30 @@ class GitHub:
             raise Unreadable('connection') from None
 
     def look(
-        self, branch: str, names: list[str], seen: set[str], unnamed: list[str] | None = None
+        self,
+        branch: str,
+        names: list[str],
+        seen: set[str],
+        unnamed: list[str] | None = None,
+        upto: int = 0,
     ) -> tuple[str, list[Row]]:
         """The runs on this branch that are finished and were not seen yet, at most MOST_RUNS; and why that
         is not all of them. The oldest first, so that a look that is cut short leaves no hole: the next one
         goes on from there. At the very first look the newest first: how it stands now is what counts.
-        `unnamed`: runs that were seen, with a log that could not be read. With a key they are read again."""
+        `unnamed`: runs that were seen, with a log that could not be read. With a key they are read again.
+        `upto`: what `whole` was after an earlier look for the same."""
         out: list[Row] = []
         why = ''
         try:
-            runs = [one for event in EVENTS for one in self._runs(event, branch, names, seen)]
+            found = [self._runs(event, branch, names, seen, upto) for event in EVENTS]
+            runs = [one for chosen, _ in found for one in chosen]
             new = [
                 one
                 for one in runs
                 if f'{one["id"]}.{one["run_attempt"]}' not in seen
                 and (one['conclusion'] in FAILED or one['conclusion'] == 'success')
             ]
-            new.sort(key=lambda one: one['run_started_at'], reverse=not seen)
+            new.sort(key=lambda one: one['id'], reverse=not seen)  # a younger run has a higher one
         except Unreadable as no:
             return no.why, out
         except (KeyError, TypeError, ValueError, AttributeError):  # not the answer it should be
@@ -205,6 +215,8 @@ class GitHub:
                     break
             except (KeyError, TypeError, ValueError, AttributeError):
                 why = 'connection'
+        if len(out) == len(new):
+            self.whole = max(last for _, last in found)
         if self._key and why != 'limit':
             out += self._again(unnamed or [], until)
         return why or ('' if runs else 'none'), out
@@ -226,25 +238,32 @@ class GitHub:
                 continue
         return out
 
-    def _runs(self, event: str, branch: str, names: list[str], seen: set[str]) -> list[Row]:
-        """The finished runs that this event started, the newest first, as far back as the oldest one that was
-        seen, and the newest few in any case: a slow run can end after a younger one was seen. GitHub is
-        asked for one event at a time, so no run of another kind takes the place of these."""
+    def _runs(
+        self, event: str, branch: str, names: list[str], seen: set[str], upto: int
+    ) -> tuple[list[Row], int]:
+        """The finished runs that this event started, the newest first, as far back as the newest one that was
+        seen of any event, or `upto`; and the newest few in any case: a slow run can end after a younger one
+        was seen. Also the id of the newest run there is, chosen or not. GitHub is asked for one event at a
+        time, so no run of another kind takes the place of these."""
         few = FIRST_WITH_KEY if self._key else FIRST
-        known = {mark.partition('.')[0] for mark in seen}
+        known = {int(mark.partition('.')[0]) for mark in seen}
+        since = max(upto, *known, 0)
         out: list[Row] = []
+        newest = 0
         for page in range(1, PAGES + 1):
             told = self.ask(
                 f'{self.base}/actions/runs', event=event, branch=branch, status='completed',
                 per_page=PAGE, page=page, exclude_pull_requests='true',
             )['workflow_runs']  # fmt: skip
             out += [one for one in told if _is_on(one, branch) and _is_chosen(one, names)]
-            met = [at for at, one in enumerate(out) if str(one['id']) in known]
-            if met:
-                return out[: max(met[-1] + 1, few)]
+            newest = max([newest, *(one['id'] for one in told)])
             if len(told) < PAGE:
                 break
-        return out[:few]
+            # Who did not look for these checks before goes on for the newest few, as they can be rare.
+            if (not since or told[-1]['id'] <= since) and (upto or len(out) >= few or page >= RARE):
+                break
+        fresh = [at for at, one in enumerate(out) if one['id'] in known or (since and one['id'] > since)]
+        return out[: max(fresh[-1] + 1 if fresh else 0, few)], newest
 
     def _run(self, one: Row, failed: bool) -> Row:
         jobs = self._jobs(one, failed)
@@ -268,7 +287,7 @@ class GitHub:
                     out.append({'name': job['name'], 'result': 'skipped'})
                 elif failed and came in FAILED:
                     steps = [s['name'] for s in job.get('steps') or [] if s.get('conclusion') in FAILED]
-                    tests, unread = self._tests(job['id']) if logs < LOGS else ([], '')
+                    tests, unread = self._tests(job['id']) if logs < LOGS else ([], 'many')
                     logs += 1
                     out.append(
                         {'name': job['name'], 'result': 'failed', 'step': (steps or [''])[0], 'tests': tests,
@@ -348,6 +367,7 @@ class Checks:
     def __init__(self, post: Callable[[str, Row], Any], repos: Callable[[], list[Row]]) -> None:
         self._post, self._repos = post, repos
         self._next: dict[str, tuple[float, object]] = {}
+        self._whole: dict[str, tuple[object, int]] = {}  # how it was looked at, and `GitHub.whole` after it
 
     def watch(self, over: threading.Event) -> None:
         while not over.is_set():
@@ -372,9 +392,15 @@ class Checks:
             return
         self._next[its['id']] = (time.monotonic() + AGAIN, how)
         why, runs = 'place', []
+        looked, upto = self._whole.get(its['id'], (None, 0))
+        upto = upto if looked == how else 0
         if asked['where'] == 'github' and REPO.fullmatch(repo):
             with GitHub(repo, key) as place:
-                why, runs = place.look(its['branch'], asked['names'], set(asked['seen']), asked['unnamed'])
+                why, runs = place.look(
+                    its['branch'], asked['names'], set(asked['seen']), asked['unnamed'], upto
+                )
+                upto = max(upto, place.whole)
         self._post('checks', {'space': its['id'], 'why': why, 'runs': runs})
-        if why != 'connection':
+        self._whole[its['id']] = (how, upto)  # only now: what the hub did not hear was not told
+        if why != 'connection' or not key:  # without a key the server answers too few questions to hurry
             self._next[its['id']] = (time.monotonic() + (EVERY_WITH_KEY if key else EVERY), how)

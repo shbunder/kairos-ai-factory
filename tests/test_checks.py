@@ -110,6 +110,18 @@ def test_the_first_look_finds_only_what_fails_now(store: Store, watched: str) ->
     assert said(store) == ['fails']
 
 
+def test_the_first_look_at_a_check_that_was_chosen_later_finds_only_what_fails_now(
+    store: Store, watched: str
+) -> None:
+    tells(store, ran(1))
+    night = {'check': 'night.yml', 'called': 'Night'}
+    tells(store, *(ran(n, *([job()] if n % 2 else []), id=900 + n, **night) for n in range(1, 5)))
+    assert said(store) == [] and findings(store) == []
+    late = {'check': 'late.yml', 'called': 'Late'}
+    tells(store, *(ran(n, *([] if n % 2 else [job()]), id=950 + n, **late) for n in range(1, 5)))
+    assert said(store) == ['fails'] and '"Late"' in findings(store)[0]['title']
+
+
 def test_a_run_that_skipped_the_job_does_not_show_that_it_is_mended(store: Store, watched: str) -> None:
     tells(store, ran(1, job('night (3.12)'), job('quick', 'passed')))
     tells(store, ran(2, job('night', 'skipped'), job('quick', 'passed')))
@@ -501,6 +513,93 @@ def test_a_busy_main_hides_no_failure_between_two_looks(
     assert '"Rare"' in one['title'] and said(store) == ['fails']
 
 
+@pytest.mark.parametrize('key', ['', KEY])
+def test_a_machine_that_was_off_for_long_misses_no_failure(
+    store: Store, watched: str, github: GitHub, key: str
+) -> None:
+    """More new runs than the pages of a usual look have."""
+
+    def a_look() -> int:
+        asked = checks.wanted(store, projects.get(store, 'thing'), projects.place(store, 'thing', ''))
+        assert asked
+        why, runs = look(key, seen=set(asked['seen']))
+        tells(store, *runs, why=why)
+        return len(runs)
+
+    github.add(1, 'success')
+    a_look()
+    for number in range(2, 322):
+        rare = {'path': 'rare.yml', 'name': 'Rare'} if number == 160 else {}
+        github.add(number, 'failure' if rare else 'success', **rare)
+    assert [a_look() for _ in range(5)] == [100, 100, 100, 20, 0]
+    assert '"Rare"' in findings(store)[0]['title'] and said(store) == ['fails']
+
+
+def test_a_look_asks_no_more_than_it_needs(github: GitHub) -> None:
+    """Without a key GitHub answers sixty questions an hour."""
+    told: list[Row] = []
+    one = looking.Checks(lambda _, what: told.append(what), lambda: [])
+    asks = {**ON, 'seen': [], 'unnamed': []}
+    its = {'id': 'thing', 'repo': REPO, 'branch': 'main', 'checks': asks}
+
+    def questions(**chosen: object) -> int:
+        before = len(github.asked)
+        one._next.clear()
+        one.look({**its, 'checks': {**asks, **chosen}})
+        return len(github.asked) - before
+
+    github.add(1, name='Rare', path='rare.yml')
+    for number in range(2, 252):
+        for event in looking.EVENTS:
+            github.add(number * 3 + looking.EVENTS.index(event), 'success', event=event)
+    assert questions() == 3
+    assert questions(names=['Rare']) == 9  # once, to find how it stands now
+    assert [run['id'] for run in told[-1]['runs']] == [1]
+    assert questions(names=['Rare'], seen=['1.1']) == 3
+    github.add(1000, name='Rare', path='rare.yml')
+    assert questions(names=['Rare'], seen=['1.1']) == 3
+    assert [run['id'] for run in told[-1]['runs']] == [1000]
+
+
+def test_what_was_not_told_is_looked_for_again(github: GitHub) -> None:
+    """The hub did not answer, or a run could not be read: the next look goes back as far as this one."""
+    told: list[Row] = []
+    fails = [True]
+
+    def post(_: str, what: Row) -> None:
+        if fails[0]:
+            raise httpx.ConnectError('no')
+        told.append(what)
+
+    one = looking.Checks(post, lambda: [])
+    asks = {'where': 'github', 'names': ['Rare'], 'seen': [], 'unnamed': []}
+    its = {'id': 'thing', 'repo': REPO, 'branch': 'main', 'checks': asks}
+    github.add(1, name='Rare', path='rare.yml')
+    for number in range(2, 152):
+        github.add(number, 'success')
+    with pytest.raises(httpx.ConnectError):
+        one.look(its)
+    fails[0], github.no_jobs = False, {1}
+    for _ in range(2):
+        one._next.clear()
+        one.look(its)
+        github.no_jobs = set()
+    assert [run['id'] for run in told[-1]['runs']] == [1]
+
+
+@pytest.mark.parametrize(('key', 'soon'), [('', False), (KEY, True)])
+def test_without_a_key_a_look_that_went_wrong_is_not_repeated_soon(
+    github: GitHub, monkeypatch: pytest.MonkeyPatch, key: str, soon: bool
+) -> None:
+    github.add(1)
+    github.no_jobs = {1}
+    if key:
+        looking.keep('github.com/someone/thing', key)
+    one = looking.Checks(lambda _, what: None, lambda: [])
+    one.look({'id': 'thing', 'repo': REPO, 'branch': 'main', 'checks': {**ON, 'seen': [], 'unnamed': []}})
+    assert (one._next['thing'][0] - time.monotonic() <= looking.AGAIN) is soon
+
+
 def test_a_second_try_of_the_oldest_run_is_seen(github: GitHub) -> None:
     github.add(1, 'success', run_attempt=2)
     github.add(2, 'success')
@@ -550,6 +649,20 @@ def test_a_run_whose_jobs_cannot_be_read_holds_up_no_other(github: GitHub) -> No
     github.no_jobs = {2}
     why, runs = look(KEY)
     assert why == 'connection' and [one['id'] for one in runs] == [3, 1]
+
+
+def test_of_many_failed_jobs_the_finding_says_which_logs_were_not_read(
+    store: Store, watched: str, github: GitHub
+) -> None:
+    github.add(1)
+    github.jobs[1] = [{**github.jobs[1][0], 'id': n, 'name': f'job {n}'} for n in range(1, looking.LOGS + 2)]
+    why, runs = look(KEY)
+    tells(store, *runs, why=why)
+    *read, last = [line for line in findings(store)[0]['body'].splitlines() if line.startswith('- Job')]
+    assert all(f'Failed: `{TEST}`' in line for line in read) and len(read) == looking.LOGS
+    assert checks.UNREAD['many'] in last and 'No failed test was found' not in last
+    asked = checks.wanted(store, projects.get(store, 'thing'), projects.place(store, 'thing', ''))
+    assert asked and asked['unnamed'] == []  # nobody reads it later either
 
 
 def test_a_run_that_fails_without_a_job_is_seen(github: GitHub) -> None:
@@ -797,7 +910,8 @@ def test_what_somebody_wrote_in_the_finding_stays(store: Store, watched: str) ->
 
 
 @pytest.mark.parametrize(
-    ('why', 'again'), [('no_key', True), ('bad_key', True), ('connection', True), ('gone', False)]
+    ('why', 'again'),
+    [('no_key', True), ('bad_key', True), ('connection', True), ('gone', False)],
 )
 def test_a_log_is_asked_for_as_long_as_it_may_come(store: Store, watched: str, why: str, again: bool) -> None:
     tells(store, ran(1, job(tests=(), unread=why)))
