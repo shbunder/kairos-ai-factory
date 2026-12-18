@@ -18,7 +18,7 @@ class Order:
     """Everything one session needs, the same for every coding agent."""
 
     session: str
-    name: str
+    name: str  # as people call it, also in the agent's own app
     role: str
     role_text: str
     folder: Path  # where it works
@@ -31,7 +31,6 @@ class Order:
     permission_mode: str = 'auto'
     resume: bool = False
     first: str = ''  # what it was asked when it began
-    project: str = ''
     lead: bool = False  # people talk to it, and it only reads: no shell, no editor
     show: bool = False  # as a session its owner also sees in the agent's own app, where that can be
 
@@ -59,6 +58,7 @@ class Heard:
 class CodingAgent(Protocol):
     id: str
     far: bool  # it works outside this machine, and goes on there when its program here ends
+    weighs: int  # how much memory one that is open and quiet takes here, in MB
 
     def there(self) -> bool:
         """Is it installed on this machine?"""

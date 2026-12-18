@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from kairos.runner.agents import Order
@@ -20,7 +21,7 @@ def test_a_shown_session_is_the_ordinary_program_with_the_same_guards(tmp_path: 
     monkeypatch.setenv('CLAUDE_CODE_SOMETHING', 'left behind')
     agent = ClaudeCode()
     monkeypatch.setattr(agent, 'shows', lambda: True)
-    given = agent.command(order(tmp_path, project='thing', show=True))
+    given = agent.command(replace(order(tmp_path, show=True), name='Thing - Builder - T-1'))
     assert given[1:] == [
         '-I',
         '-m',
@@ -30,7 +31,7 @@ def test_a_shown_session_is_the_ordinary_program_with_the_same_guards(tmp_path: 
         str(tmp_path),
     ]
     start = (tmp_path / 'start.sh').read_text()
-    assert "--remote-control 'Kairos thing builder T-1'" in start and '--print' not in start
+    assert "--remote-control 'Thing - Builder - T-1'" in start and '--print' not in start
     assert '"disableBypassPermissionsMode": "disable"' in start and 'dangerously' not in start
     assert 'kairos.runner.approve' in start and 'export CLAUDE_CODE_SOMETHING' not in start
     assert (tmp_path / 'start.sh').stat().st_mode & 0o077 == 0  # it holds the session's key
@@ -117,15 +118,15 @@ def test_the_address_in_the_app_is_told_once_and_again_when_it_changes(tmp_path:
         heard = [ClaudeCode().read(line) for line in window.heard()]
         return [(h.address, h.seen_as) for h in heard if h.address]
 
-    name = json.dumps({'type': 'custom-title', 'customTitle': 'Kairos thing builder T-1'}) + '\n'
+    name = json.dumps({'type': 'custom-title', 'customTitle': 'Thing - Builder - T-1'}) + '\n'
     talk.write_text(name + status('https://app/one'))
     window = seen.Window('w', tmp_path)
     events.write_text(json.dumps({'hook_event_name': 'SessionStart', 'transcript_path': str(talk)}) + '\n')
-    assert told(window) == [('https://app/one', 'Kairos thing builder T-1')]
+    assert told(window) == [('https://app/one', 'Thing - Builder - T-1')]
     talk.write_text(talk.read_text() + name + status('https://app/one'))
     assert told(window) == []
     # It wakes up in a new window. What it said is not told twice, but where it is now is.
     again = seen.Window('w', tmp_path)
     talk.write_text(talk.read_text() + status('https://app/two'))
     events.write_text(events.read_text() * 2)
-    assert told(again) == [('https://app/two', 'Kairos thing builder T-1')]
+    assert told(again) == [('https://app/two', 'Thing - Builder - T-1')]

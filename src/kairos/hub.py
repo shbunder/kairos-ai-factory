@@ -610,7 +610,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.post('/api/runner/report')
     def report(told: Json, name: str = machine) -> Row:
         floor.report(store, name, told)
-        return {'repos': _repos(store)}
+        return {'repos': _repos(store), 'stay': floor.staying(store, name)}
 
     @hub.post('/api/runner/take')
     async def take(request: Request, name: str = machine) -> list[Row]:

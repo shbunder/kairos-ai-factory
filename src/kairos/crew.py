@@ -50,7 +50,9 @@ def agent(settings: Row, id: str) -> Row:
     """One that is not in the project's list, such as a role from before there were agents, still has a
     name."""
     listed = next((one for one in settings['agents'] if one['id'] == id), {})
-    quiet = {'machine': '', 'at_once': 0, 'model': '', 'shown': id == ORCHESTRATOR}  # the others work unseen
+    fixed = ALWAYS.get(id, {})
+    lead = {**listed, **fixed}.get('lead', False)
+    quiet = {'machine': '', 'at_once': 0, 'model': '', 'shown': lead}  # workers work unseen
     return {
         'kind': 'agent',
         'id': id,
@@ -58,8 +60,15 @@ def agent(settings: Row, id: str) -> Row:
         **quiet,
         'lead': False,
         **listed,
-        **ALWAYS.get(id, {}),
+        **fixed,
     }
+
+
+def called(project: Row, session: Row) -> str:
+    """The name of a session, on the page and in its agent's own app: the project, the agent and its ticket,
+    by the names the settings give them now."""
+    name = agent(project['settings'], session['role'])['name']
+    return ' - '.join(part for part in (project['name'], name, session['ticket']) if part)
 
 
 def check_worker(settings: Row, id: str) -> None:
@@ -130,12 +139,15 @@ def who_is(store: Store, settings: Row, session: Row | None) -> Row:
 
 def shown(store: Store, session: Row) -> Row:
     """A session with whose it is, and what it does: its ticket, `orchestrating` or `in
-    conversation` for a lead, or nothing."""
-    settings = projects.get(store, session['project'])['settings'] if session['ours'] else {}
+    conversation` for a lead, or nothing. `called`: its name as the agent's own app has it from its next
+    start on."""
+    project = projects.get(store, session['project']) if session['ours'] else {}
+    settings = project.get('settings', {})
     doing = session['ticket'] or ''
     if session['lead_of'] is not None:
         doing = 'orchestrating' if session['role'] == ORCHESTRATOR else 'in conversation'
-    return {**session, 'who': who_is(store, settings, session), 'doing': doing}
+    name = called(project, session) if project else session['name']
+    return {**session, 'who': who_is(store, settings, session), 'doing': doing, 'called': name}
 
 
 def as_seen(who: Who, session: Row) -> Row:

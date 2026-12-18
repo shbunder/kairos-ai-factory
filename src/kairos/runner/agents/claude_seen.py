@@ -32,6 +32,7 @@ FRESH = 10.0  # seconds in which a question is looked at all the time: somebody 
 STEADY = 3.0  # seconds the list must say the same: it runs a moment behind
 READY = 60.0
 LOOK = 0.4
+THERE = 2.0  # seconds between looks whether the window is still there: each one starts a program
 LONG = ('tool_response', 'last_assistant_message', 'prompt')  # nobody reads these here
 
 
@@ -416,9 +417,11 @@ def main(arguments: list[str]) -> int:
 
     threading.Thread(target=listen, daemon=True).start()
     while window.there:
-        for line in window.heard():
-            print(line, flush=True)
-        time.sleep(LOOK)
+        until = time.monotonic() + THERE
+        while time.monotonic() < until:
+            for line in window.heard():
+                print(line, flush=True)
+            time.sleep(LOOK)
     for line in window.heard():
         print(line, flush=True)
     return 0

@@ -30,6 +30,9 @@ PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
 
+# The colour of a lead on the page (web/js/leads.js), where `/color` has one like it. By the id of the lead.
+COLOURS = {'orchestrator': 'blue', 'product': 'purple', 'design': 'pink', 'architect': 'green'}
+
 
 def _clean_environment() -> dict[str, str]:
     """Without what a surrounding Claude session or a forgotten key would leave behind."""
@@ -39,6 +42,7 @@ def _clean_environment() -> dict[str, str]:
 class ClaudeCode:
     id = 'claude-code'
     far = False
+    weighs = 150  # measured after hours of quiet: 120 for Claude Code, 25 for what stands beside it
 
     def there(self) -> bool:
         return shutil.which('claude') is not None
@@ -50,7 +54,8 @@ class ClaudeCode:
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
         tools.write_text(json.dumps({'mcpServers': {'kairos': kairos}}))
         seen = order.show and self.shows()
-        name = f'Kairos {order.project} {order.name}'.replace('  ', ' ') if seen else order.name
+        # A name somebody chose: at the start of an option's value, a dash would make it another option.
+        name = ' '.join(order.name.split()).lstrip('- ') or order.role
         hidden = ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json']
         hidden += ['--replay-user-messages']  # it repeats each message at the moment it reads it
         command = [
@@ -66,6 +71,8 @@ class ClaudeCode:
             command += ['--model', order.model]
         if not seen:
             return command
+        if order.lead and (colour := COLOURS.get(order.role)):
+            command += ['--', f'/color {colour}']  # no words for the model: the program does this itself
         start = order.notes / 'start.sh'
         start.touch(mode=0o700)
         start.write_text(claude_seen.script(self.environment(order), command))

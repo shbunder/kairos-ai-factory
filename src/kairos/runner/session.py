@@ -36,15 +36,17 @@ class Given:
 
 
 class Running:
-    """`tell` reports to the hub and answers the state the session is in now."""
+    """`tell` reports to the hub and answers the state the session is in now. `quiet`: it is opened without
+    words, to be there when somebody says something."""
 
-    def __init__(self, agent: CodingAgent, order: Order, tell: Tell) -> None:
+    def __init__(self, agent: CodingAgent, order: Order, tell: Tell, quiet: bool = False) -> None:
         self.id = order.session
         self.agent = agent
         self.order = order
         self.tell = tell
         self.trouble: str | None = None  # '' after a good turn; None before any
-        self.quiet_since: float | None = None
+        self.quiet_since: float | None = time.monotonic() if quiet else None
+        self.up = threading.Event()  # its app shows it, or its program is gone
         self.away = False  # its work goes on outside this machine
         self._cost = 0.0
         self._closing = False
@@ -79,6 +81,10 @@ class Running:
     @property
     def alive(self) -> bool:
         return self._process.poll() is None and not self._closing
+
+    @property
+    def gone(self) -> bool:
+        return self._process.poll() is not None
 
     def say(self, text: str, job: str = '') -> bool:
         """False when it is no longer there to hear it. `job`: the hub's name for this message."""
@@ -223,13 +229,16 @@ class Running:
     def _listen(self) -> None:
         for line in self._process.stdout or ():
             heard = self.agent.read(line)
-            if not heard.address:  # where its app shows it is no sign of a next turn
+            if heard.address:
+                self.up.set()
+            else:  # where its app shows it is no sign of a next turn
                 self._heard += 1
             self._signs(heard)
             with self._telling:
                 if news := self._news(heard):
                     self._heed(self.tell(self.id, {**news, 'took': self._jobs('took')}))
         code = self._process.wait()
+        self.up.set()
         self._hear_beside()
         self._ended(code)
 
@@ -275,6 +284,11 @@ class Running:
         elif not self._closing:
             self.agent.clear(self.id)
             why = self.why() or f'The program stopped by itself ({code}).'
+            if self.order.lead and self.quiet_since is not None and not self._in_turn:
+                # Nothing is lost: it opens again with its conversation.
+                lines = [{'kind': 'trouble', 'text': f'It was quiet, and its program ended. {why}'}]
+                self.tell(self.id, {'lines': lines, 'took': took})
+                return
             away = self.agent.away(self.order)
             self.tell(self.id, {'state': 'failed', 'waiting': why, 'away': away, 'took': took})
         elif took and not self._stopped:

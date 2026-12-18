@@ -47,6 +47,7 @@ AWAY = (
 RESTARTED = 'The machine restarted while you worked. See where you were, and go on.'
 BEFORE = 30.0  # a runner that does not say when it looked did so at most this many seconds ago
 LAGS = 2.0  # an agent's own list of sessions may be this many seconds behind
+REOPEN = 1800.0  # a lead that should stay open and is not, is opened again at most this often
 AGAIN = 30.0  # a job taken this many seconds ago, and not finished, is offered again
 TRIES = 3  # sessions of one role on one ticket, started by themselves
 DAY = 86400.0  # the ceiling on sessions per day counts this many seconds back
@@ -133,6 +134,7 @@ def hello(store: Store, name: str, told: Row) -> None:
             name,
         ):
             _job(store, name, 'look', one['id'], {})
+        _bring_back(store, name, told, anew=True)
     store.tell('', 'machines')
 
 
@@ -156,18 +158,24 @@ def _is_plan(value: Any) -> bool:
     )
 
 
+def _is_names(value: Any) -> bool:
+    return type(value) is list and all(type(one) is str for one in value)
+
+
 # What a machine says about itself, and what each thing must be. Every project's round reads this.
 _REPORT: dict[str, Callable[[Any], bool]] = {
     **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner', 'trouble'), lambda v: type(v) is str),
-    'agents': lambda v: type(v) is list and all(type(one) is str for one in v),
+    'agents': _is_names,
     'room': lambda v: type(v) is int,
     'plan': _is_plan,
     'signed_in_until': lambda v: type(v) in (int, float),
     'shows': lambda v: type(v) is bool,
     'hides': lambda v: type(v) is bool,
     'leads': lambda v: type(v) is bool,
+    'open': _is_names,
+    'bears': lambda v: type(v) is int,
     'setup': lambda v: type(v) is dict,
-    'repos': lambda v: type(v) is list and all(type(one) is str for one in v),
+    'repos': _is_names,
 }
 
 
@@ -185,7 +193,8 @@ def _kept(told: Row) -> Row:
 
 def report(store: Store, name: str, told: Row) -> None:
     """What a machine sees: its own sessions, others on it, branches, and how full the Claude plan is."""
-    was_on = any(m['id'] == name and m['on'] for m in machines(store))
+    before = next((m for m in machines(store) if m['id'] == name), None)
+    was_on, had_open = (before['on'], before['report'].get('open')) if before else (False, None)
     with store.change():
         store.put('machines', ('id',), id=name, seen=now(), report=_kept(told))
         if 'sessions' in told:
@@ -194,8 +203,46 @@ def report(store: Store, name: str, told: Row) -> None:
             _see_sessions(store, name, told['sessions'], looked)
         for project, found in (told.get('branches') or {}).items():
             _see_branches(store, name, project, found)
-    if not was_on:
+        _bring_back(store, name, told)
+    if not was_on or told.get('open') != had_open:
         store.tell('', 'machines')
+
+
+def staying(store: Store, name: str) -> list[str]:
+    """The leads on this machine that stay open, the one last spoken with first: those their project shows in
+    the agent's own app. What somebody says there cannot wake one whose program was closed."""
+    rows = store.all(
+        'SELECT s.* FROM sessions s JOIN projects p ON p.id = s.project'
+        ' WHERE s.machine = ? AND s.ours = 1 AND s.lead_of IS NOT NULL AND p.archived = 0'
+        " AND s.state NOT IN ('ended', 'failed') ORDER BY (SELECT MAX(m.id) FROM messages m"
+        ' WHERE m.project = s.project AND m.lead = s.role AND m.person = s.lead_of) DESC',
+        name,
+    )
+    return [one['id'] for one in rows if _stays(store, one)]
+
+
+def _stays(store: Store, one: Row) -> bool:
+    agent = crew.agent(projects.get(store, one['project'])['settings'], one['role'])
+    return agent['lead'] and agent['shown'] and not _leaving(store, one['id'])
+
+
+def _bring_back(store: Store, name: str, told: Row, anew: bool = False) -> None:
+    """Has the runner open each lead that should stay open and is not. `anew`: the runner just started, so it
+    has none open. Else the runner put it away, to spare memory, or its program ended: then not again and
+    again. The runner opens none that is open already, nor more than its machine bears. One that is at work,
+    or gets words, opens by those."""
+    if 'open' not in told or told.get('hides') or told.get('shows') is False:
+        return  # `open`: a runner from before this does not know this job
+    for id in staying(store, name):
+        if id in told['open'] or session(store, id)['state'] not in ('idle', 'waiting'):
+            continue
+        last = store.one(
+            "SELECT state, created FROM jobs WHERE session = ? AND kind = 'open' ORDER BY rowid DESC LIMIT 1",
+            id,
+        )
+        soon = last and (last['state'] in hearing.OFFERED or (not anew and now() - last['created'] < REOPEN))
+        if not soon and not hearing.waits(store, id):
+            _job(store, name, 'open', id, {})
 
 
 def _see_sessions(store: Store, name: str, seen: list[Row], looked: float) -> None:
@@ -1475,6 +1522,10 @@ def take(store: Store, name: str) -> list[Row]:
                 out.append({'id': job['id'], 'kind': job['kind'], **job['payload']})
                 continue
             one = session(store, job['session'])
+            if job['kind'] == 'open' and (one['state'] in OVER or not _stays(store, one)):
+                hearing.happens(store, 'take', [job], taken=now())
+                finished(store, name, job['id'])  # it was stopped or switched off meanwhile
+                continue
             try:
                 details = {} if job['kind'] == 'stop' else _details(store, one)
                 payload = _given(store, one, job)
@@ -1534,6 +1585,7 @@ def _details(store: Store, one: Row) -> Row:
         'role_text': role_text(store, project['id'], one['role'])
         + (f'\n\n{spoken.RULE}' if is_lead(one) else ''),
         'name': one['name'],
+        'called': crew.called(project, one),
         'ticket': one['ticket'],
         'branch': one['branch'],
         'model': crew.agent(settings, one['role'])['model'] or settings['models'].get(one['role'], ''),
