@@ -2,9 +2,12 @@
 
 import asyncio
 import json
+import time
+from http.client import IncompleteRead
 from typing import Any
 
 import httpx
+import jwt
 import pytest
 from conftest import AGENT, People, listening
 from fastapi.testclient import TestClient
@@ -33,6 +36,47 @@ def test_an_address_that_was_not_invited_gets_nothing(people: People, project: s
             answer = eve.request(method, path.replace('{project}', project), json={})
             assert answer.status_code in (401, 422), f'{method} {path} let a stranger in'
     assert 'eve@example.com was not invited' in eve.get('/api/overview').json()['said']
+
+
+@pytest.mark.parametrize(
+    'broken',
+    [
+        jwt.PyJWKClientConnectionError('no way there'),
+        ConnectionResetError('cut off'),
+        IncompleteRead(b'{'),
+        json.JSONDecodeError('not what Cloudflare says', '<html>', 0),
+    ],
+)
+def test_when_it_cannot_be_checked_who_somebody_is_the_hub_says_that_and_lets_nobody_in(
+    people: People, project: str, monkeypatch: pytest.MonkeyPatch, broken: Exception
+) -> None:
+    """401 is for who may not come in: an open page closes on it. This is another answer."""
+    bob, eve, ada = people.invite('bob', thing='member'), people.web('eve'), people.web('ada')
+
+    def fails(_: object) -> None:
+        raise broken
+
+    with monkeypatch.context() as away:
+        away.setattr(jwt.PyJWKClient, 'fetch_data', fails)
+        for _ in range(2):  # the second does not ask Cloudflare again, and must not say otherwise
+            for web in (bob, eve, ada):
+                answer = web.get('/api/overview')
+                assert answer.status_code == 503
+                assert list(answer.json()) == ['said']
+                assert 'cannot check who you are' in answer.json()['said']
+        for method, path in ways(people):
+            if path not in FRONT_DOOR and '/bring/' not in path:  # that address has a key in it
+                answer = bob.request(method, path.replace('{project}', project), json={})
+                assert answer.status_code in (503, 422), f'{method} {path} did something unchecked'
+        # What needs no check at Cloudflare says what it said before.
+        assert TestClient(people.app).get('/api/overview').status_code == 401
+        wrong = {'Authorization': 'Bearer kairos_agent_x'}
+        assert bob.get('/api/agent/project', params={'repo': 'x'}, headers=wrong).status_code == 401
+    later = time.time() + 61
+    monkeypatch.setattr(time, 'time', lambda: later)
+    bob, eve = (people.web(name) for name in ('bob', 'eve'))
+    assert bob.get('/api/overview').status_code == 200
+    assert eve.get('/api/overview').status_code == 401
 
 
 def test_the_owner_still_is_the_owner(people: People, project: str) -> None:

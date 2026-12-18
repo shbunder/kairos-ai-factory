@@ -1,5 +1,5 @@
 // The frame: the bar with pages, the conversation, the palette, and which page shows.
-import { html, render, useState, useEffect, useMemo, useRef, Icon, Helmet, MACHINE, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Ask, Problem, mayRule } from './lib.js';
+import { html, render, useState, useEffect, useMemo, useRef, Icon, Helmet, MACHINE, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Ask, Problem, mayRule, atWork } from './lib.js';
 import { Home } from './home.js';
 import { Talos } from './talos.js';
 import { Board, Happened } from './board.js';
@@ -27,7 +27,7 @@ function Door({ enter, why }) {
 function Bar({ project, at, screens, asks, sessions, tip }) {
   const link = (to, icon, title, on, badge) => html`<a key=${to} href=${to} class=${on ? 'on' : ''} aria-label=${title} aria-current=${on ? 'page' : undefined} onMouseEnter=${(e) => tip(title, e.currentTarget)} onMouseLeave=${() => tip(null)} onFocus=${(e) => tip(title, e.currentTarget)} onBlur=${() => tip(null)} onClick=${() => tip(null)}><${Icon} name=${icon} size=${22} width=${1.5} />${badge}</a>`;
   const base = project && `/p/${project.id}`;
-  const busy = sessions.filter((s) => ['working', 'starting'].includes(s.state)).length;
+  const busy = sessions.filter(atWork).length;
   return html`<nav class="bar" aria-label="Pages">
     ${link('/', 'boxes', 'All projects', at[0] === undefined, asks.length > 0 && html`<span class="badge">${asks.length}</span>`)}
     ${project && html`<hr />${PAGES.map(([id, icon, title]) => link(`${base}/${id}`, icon, title, at[0] === 'p' && at[2] === id, id === 'sessions' && busy > 0 && html`<span class="badge live">${busy}</span>`))}
@@ -118,7 +118,7 @@ function App() {
     : !project ? html`<${Problem} error=${new Error(`There is no project ${id}.`)} />`
     : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, decisions: html`<${Decisions} key=${id} project=${project} />`, activity: html`<${Activity} project=${project} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
   const plan = overview.machines.filter((m) => m.on).flatMap((m) => m.report.plan || []).sort((a, b) => b.percent - a.percent)[0];
-  const working = sessions.filter((s) => s.state === 'working').length;
+  const working = sessions.filter(atWork).length;
 
   return html`<div class="frame ${look.right ? 'right' : ''}">
     <header class="top"><div class="who"><a class="mark ${waiting.length ? 'wants' : off ? 'trouble' : ''}" href="/" aria-label="Kairos, all projects"><${Helmet} size=${25} /></a><${Picker} projects=${overview.projects} project=${inProject ? project : null} asks=${waiting} /></div>
