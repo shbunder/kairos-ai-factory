@@ -573,8 +573,7 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/projects/{project}/thread')
     def thread(project: str, lead: str = crew.ORCHESTRATOR, who: Who = person) -> Row:
-        said = floor.thread(store, who, project, lead)
-        return {'messages': said, 'session': floor.lead_now(store, floor.Talk(project, lead))}
+        return floor.conversation(store, who, project, lead)
 
     @hub.post('/api/projects/{project}/thread')
     def talk(project: str, told: Json, lead: str = crew.ORCHESTRATOR, who: Who = owner) -> Row:

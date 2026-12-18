@@ -28,28 +28,32 @@
 
 ## Agents, people and tickets
 
-A project has a few named agents: Orchestrator, Builder, Reviewer, QA and Lander, unless the owner says otherwise in the project's settings. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and how many sessions it has at once.
+A project has a few named agents: Orchestrator, Builder, Reviewer, QA and Lander, unless the owner says otherwise in the project's settings. Some are **leads**: people talk to them. All others are **workers**: they work on tickets. The orchestrator always is a lead; the owner chooses in the project's settings which others are. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and how many sessions it has at once.
 
-- **A session is one run of one agent on one ticket.** It shows under the agent and under the ticket. The orchestrator has no ticket: it is orchestrating.
+- **A session is one run of one agent on one ticket.** It shows under the agent and under the ticket. A lead has no ticket: the orchestrator is orchestrating, another lead is in conversation. A session stays the lead or the worker it began as, also when the settings change.
 - **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took last if it took one; taking a next ticket frees the one before. That person is whoever has the key it took the ticket with; as long as that is not known, the owner. One that no machine of the factory sees, such as on a member's own computer, shows as at work as long as it has a ticket.
 - **A ticket can be for somebody**: an agent, the owner or a member. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
-- **The orchestrator is the one agent that hands tickets to the others.** The hub refuses that to any other agent's session, and refuses the orchestrator a ticket that is for a person: it cannot start a session on it, wake one up for it, or take it itself. A session that has the ticket already keeps it until it stops, and only a person can give it to an agent.
+- **The orchestrator is the one agent that hands tickets to the others.** The hub refuses every other agent's session, also that of another lead, to start, stop or speak to a session and to say which agent a ticket is for. It refuses the orchestrator a ticket that is for a person: it cannot start a session on it, wake one up for it, or take it itself. A session that has the ticket already keeps it until it stops, and only a person can give it to an agent.
 
 The page *Who is at work* shows who is at work on what, since when, and where to open it in the Claude app, or why it is not there.
 
-## Where the orchestrator runs
+## Where the leads run
 
-The orchestrator is a Claude Code session like the others, with another role. There is one per project.
+A lead is a Claude Code session like the others, with another role.
 
-1. You write something in the conversation on the web page.
-2. The hub picks a machine that is on: the one in the project's settings, or any. It leaves a job for it.
-3. The runner there takes the job within a second and starts `claude` in its own clone of the project, with the orchestrator's role and the factory's tools. It can read the code, not change it: it has no shell and no editor.
+**There is one conversation for each person, with each lead, in each project**, kept apart from all others. No lead is told what was said in another conversation, and the page gives a conversation only to the person whose it is, also when the owner of the hub asks. For now only the owner can start a lead, because Kairos does not know yet which machines are there for members. The conversation from before there were several leads is the owner's with the orchestrator. There are still other ways to read along: the page of a session shows everybody in the project what a lead said.
+
+1. You choose a lead and write something in the conversation on the web page.
+2. The hub picks a machine that is on: the one of that agent or of the project in the settings, or any. It leaves a job for it.
+3. The runner there takes the job within a second and starts `claude` in its own clone of the project, with the lead's role and the factory's tools. It can read the code, not change it: it has no shell and no editor. A machine whose runner is older than this knows only the orchestrator, and gets no other lead until it is renewed.
 4. It answers. Its words come back through the runner to the page.
 5. It stays open for your next message, is put away after half an hour of quiet, and wakes up with its memory when you write again.
 
-What you say goes to the orchestrator that is there now. One that you stopped, or that failed, does not come back: what you write after that, an answer to a question it asked, or a decision you overturn starts a fresh one. The fresh one starts when the program of the other one has ended, so there are never two at work. It does not wait for a machine that is off: the one there counts as over, its key is dead, so it can change nothing any more, and its program is stopped when that machine is back. When no machine is on, a message is refused and you see why; an answer and an overturned decision are kept and told as soon as one is on.
+A lead takes no place on its machine. A new one counts for the sessions of the day. What only the orchestrator does stands under *The orchestrator as coordinator*: no other lead hears what happens on the board, or hands out work. The orchestrator does not speak to another lead and does not stop one.
 
-Nothing you said counts as told before a session surely took it: before the agent itself said that it read your words, and then did something or said something. That a machine has them is not enough, nor that the agent is at work: it may be in a turn that it began by itself. That holds for every session, not only for the orchestrator. What becomes of your words stands in one table, in `src/kairos/hearing.py`:
+What you say goes to the lead that is there now in that conversation. One that you stopped, or that failed, does not come back: what you write after that, an answer to a question it asked, or, for the orchestrator, a decision you overturn starts a fresh one. The fresh one starts when the program of the other one has ended, so there are never two at work in one conversation. It does not wait for a machine that is off: the one there counts as over, its key is dead, so it can change nothing any more, and its program is stopped when that machine is back. When no machine is on, a message is refused and you see why; an answer and an overturned decision are kept and told as soon as one is on.
+
+Nothing you said counts as told before a session surely took it: before the agent itself said that it read your words, and then did something or said something. That a machine has them is not enough, nor that the agent is at work: it may be in a turn that it began by itself. That holds for every session, not only for a lead. What becomes of your words stands in one table, in `src/kairos/hearing.py`:
 
 | Your words are | Stop, or the session ends or fails | The runner restarts | The machine could not give them |
 |---|---|---|---|
@@ -61,7 +65,7 @@ Nothing you said counts as told before a session surely took it: before the agen
 
 The same table decides what a machine is offered again after its runner restarted, so nothing the agent surely read is offered twice. When Kairos itself is replaced by a newer version, what an older one left on its way is put into this table first, by `src/kairos/older.py`. What nobody can know then, such as whether a session in the middle of its turn had read your last words, is told marked. The same holds for a machine whose runner is older than this: it cannot tell what was read, so all it was given is told to the next session too, marked, until that runner is renewed.
 
-If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages to read, each with who said it.
+If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages of its conversation to read, each with who said it.
 
 ## How more sessions are opened
 
@@ -76,7 +80,7 @@ What you say about a ticket reaches the session that has it now. A question a se
 
 A session that waits for you, for an answer or a permission, keeps its folder but gives up its place on the machine, so other work goes on. As many may wait this way as the machine has places; what waits beyond that takes a place again. So a machine with room for 3 has at most 3 at work, and starts nothing new when that would leave more than 6 open. When you answer and every place is taken, the hub keeps your answer, and the session goes on as soon as there is a place, before anything new starts on that machine. The same holds for a session that ended and that you wake up.
 
-Two ceilings hold for all three ways: at most 6 sessions on one ticket, all roles together, and at most 20 in any 24 hours for the project. Only the owner changes these numbers, in the project's settings. Sessions that failed count; sessions you opened by hand do not. A new orchestrator counts for the day too. At a ceiling no session starts, and none that ended wakes up, until you raise the number or, for the day, until older sessions are a day old. The ticket says so on its card, and Kairos puts a message for you on the page. What is at work goes on.
+Two ceilings hold for all three ways: at most 6 sessions on one ticket, all roles together, and at most 20 in any 24 hours for the project. Only the owner changes these numbers, in the project's settings. Sessions that failed count; sessions you opened by hand do not. A new lead counts for the day too. At a ceiling no session starts, and none that ended wakes up, until you raise the number or, for the day, until older sessions are a day old. The ticket says so on its card, and Kairos puts a message for you on the page. What is at work goes on.
 
 A model never keeps the rules. It can only ask the hub, and the hub can say no.
 
@@ -126,17 +130,17 @@ Without such a request a runner looks at the repository's server every three min
 
 With *The orchestrator coordinates* on, the hub tells the orchestrator what happened on the board since it was last told: a ticket moved, a session stopped and what it said last, a finding came in, the owner answered. The orchestrator then does the next step with its tools: it starts what is free, makes gates, starts a gate whose tickets are all there.
 
-Whatever the orchestrator is told is built in one place, `src/kairos/spoken.py`, in two parts:
+Whatever a lead is told, the orchestrator or another, is built in one place, `src/kairos/spoken.py`, in two parts:
 
-- **First, lines that each begin with who speaks:** Kairos, a session, a member, a guest, or the orchestrator itself earlier. The hub fills that in from the key that was used. After it comes one of the fixed sentences in that file, and then values in quotes, each with its label, with line breaks written out, so no text can begin a line of its own.
+- **First, lines that each begin with who speaks:** Kairos, a session, a member, a guest, or the lead itself earlier. The hub fills that in from the key that was used. After it comes one of the fixed sentences in that file, and then values in quotes, each with its label, with line breaks written out, so no text can begin a line of its own.
 - **Kairos itself says only those sentences.** A name somebody could have chosen, such as the title of a state, a ticket's key or the name of a machine, stands in quotes after its label: `Kairos | the owner moved a ticket | ticket: "T-1" | state: "Building"`. The hub refuses to let Kairos say any other text.
 - **Last, under a line of their own, the owner's words**, whole and as typed: messages, answers, comments, reasons, and what holds instead of an overturned decision. Only what came with the owner's key is put there. When the owner chose an option, its number stands there; the option itself is the text of the session that asked.
 
-What Kairos does not know the speaker of is told as `Unknown`, never as the owner's. That holds for activity, messages and waiting jobs from a version that did not keep who speaks, also for what the owner typed then. So right after such an update a fresh orchestrator reads the owner's older messages as `Unknown`; say again what still holds.
+What Kairos does not know the speaker of is told as `Unknown`, never as the owner's. That holds for activity, messages and waiting jobs from a version that did not keep who speaks, also for what the owner typed then. So right after such an update a fresh lead reads the owner's older messages as `Unknown`; say again what still holds.
 
 One entry that cannot be told does not stop the others: it stands there as `Unknown`, with its ticket, and the rest arrives. A fault in one project does not stop the rounds of the hub for the other projects, and a job that cannot be handed to its machine ends only its own session. A title of a state, a name of an agent, or what a machine reports about itself is refused when it is not of the right type.
 
-A fresh orchestrator gets the last messages in the same two parts. How to read this is added below the orchestrator's role, also when the project wrote its own. This says who speaks; what a model makes of it is still up to the model, so the hub keeps the rules that matter.
+A fresh lead gets the last messages of its conversation in the same two parts. How to read this is added below the lead's role, also when the project wrote its own. This says who speaks; what a model makes of it is still up to the model, so the hub keeps the rules that matter.
 
 It is told at most once every 45 seconds and 20 times an hour, never while it is still at work, and not when the Claude plan is nearly used up. What it does itself is not news to it. What a member did is news like any other, told as a member's. A guest's comment is told only together with other news. Of much news it gets the last 40 lines each of members, of guests and of all others, and also every answer and all the owner's words; what is left out is counted, with the tickets it was on. Every limit stays with the hub: the orchestrator can only ask.
 
@@ -158,7 +162,7 @@ An agent of a project can work in Claude's cloud instead of on a machine: choose
 
 What is different there:
 
-- **It has none of the factory's tools**, because no key of the hub goes to the cloud. Its ticket is in its first message. It cannot move the ticket or ask a question by itself: it says so in its last words, and you or the orchestrator do it. So the orchestrator itself cannot run there.
+- **It has none of the factory's tools**, because no key of the hub goes to the cloud. Its ticket is in its first message. It cannot move the ticket or ask a question by itself: it says so in its last words, and you or the orchestrator do it. So a lead cannot run there.
 - **It cannot ask for permission.** It works only with the permission modes `auto`, `acceptEdits` and `plan`.
 - **Stop is a request.** The session hears it at its next step, so a command that is running may finish first. Nothing can force it from here. Kairos shows the session as stopped, and frees its ticket, only when it sees that the work there is over.
 - **When Kairos cannot know whether it still works there, it says so.** This is so when the conversation cannot be read, when nothing new came for two hours (ten minutes after a stop), when a start was cut off halfway, or when its machine left the factory. The session then waits for you, with its address, and keeps its ticket. Look there. Stop tells it to stop; if Kairos still cannot see that it did, your next Stop counts as your word that it is over. Only yours counts, not the orchestrator's or a member's.
@@ -190,7 +194,8 @@ There is one owner. The owner invites others by the address they sign in with, g
 | Add a link to the page *Links* | Yes | Yes | No |
 | Remove a link, or a page the project brought | Yes | No | No |
 | Answer a question of a session | Yes | Yes, but not whether a session may do something, a decision that is the owner's, nor what Kairos itself tells the owner | No |
-| Speak to a session at work, stop it | Yes | Yes, but not the orchestrator | No |
+| Speak to a session at work, stop it | Yes, but not speak to a lead of somebody else | Yes, but not a lead | No |
+| Talk to a lead, and read that conversation | Yes, their own | Not yet | No |
 | Start a session, or wake one up | Yes | Not yet: Kairos cannot tell which machines are there for members too | No |
 | Make a key for Claude Code, see and end it | Yes, and every key of others | Yes, their own | No, only end one from before |
 | Limits, settings, which decisions are the owner's, projects, machines, people; overturn a decision | Yes | No | No |
@@ -206,7 +211,7 @@ A field of a ticket, a document or a message that is not of the type it must hav
 | Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
 | Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, role texts, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
-| Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator: every ticket of the project, and sessions |
+| Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. A lead: every ticket of the project, and takes none itself. The orchestrator also: sessions, and which agent a ticket is for |
 
 **A key belongs to a person, and does no more than that person may.** A member makes and ends keys of their own for Claude Code, on the page. You see every key with whose it is, and can end each. Only you make a key for a machine.
 

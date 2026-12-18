@@ -149,6 +149,8 @@ GROWN = (
     ('sessions', 'lead_of', 'TEXT'),
     # The lead this conversation is with. There was one before this.
     ('messages', 'lead', "TEXT NOT NULL DEFAULT 'orchestrator'"),
+    # And of whom: somebody the owner invited. Empty, as all from before this: the owner.
+    ('messages', 'person', "TEXT NOT NULL DEFAULT ''"),
 )
 
 JSON_FIELDS = {

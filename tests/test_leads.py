@@ -13,7 +13,7 @@ from test_spoken import FORGED, LIE, parts
 from kairos import asks, crew, docs, floor, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.store import Row, Store, now
-from kairos.who import KAIROS, OWNER, Who, make_key
+from kairos.who import KAIROS, OWNER, Who, make_key, who_has
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 1, 'leads': True}
 PRODUCT = {'id': 'product', 'name': 'Product', 'lead': True}
@@ -383,6 +383,160 @@ def test_what_another_lead_does_is_news_to_the_orchestrator(store: Store, leads:
     tickets.add(store, product, leads, 'A dark page')
     assert floor.wake(store) == [leads]
     assert 'Session "product" | added a ticket' in does(store)['orchestrator']
+
+
+# Each person has their own conversation with each lead
+
+
+@pytest.fixture
+def bob(people: People, leads: str, monkeypatch: pytest.MonkeyPatch) -> Who:
+    """A member who already may start a lead, as KAI-22 will let them. The data must be ready for that."""
+    monkeypatch.setattr(floor, '_check_may_start', lambda who, person='': None)
+    people.invite('bob', thing='member')
+    return people.who('bob')
+
+
+def tells(store: Store, who: Who, lead: str, text: str) -> str:
+    """This person says this to their own lead. Answers the session that is to hear it."""
+    talk = floor.Talk('thing', lead, who.id)
+    floor._to_lead(store, who, talk, 'you', text, [spoken.by(who, 'wrote', text)])
+    return (floor.lead_now(store, talk) or {})['id']
+
+
+def told_to(store: Store) -> dict[str, str]:
+    """As `does`, by session: two people have a lead of the same role."""
+    told = {}
+    for job in floor.take(store, 'box'):
+        if job['kind'] in ('start', 'say'):
+            told[job['session']] = job.get('prompt') or job['text']
+            floor.heard(store, 'box', job['session'], {'state': 'working', 'took': [job['id']]})
+        floor.finished(store, 'box', job['id'])
+    return told
+
+
+@pytest.mark.parametrize('lead', ['product', 'orchestrator'])
+def test_nobody_gets_a_line_of_what_another_said_to_the_same_lead(
+    people: People, leads: str, bob: Who, lead: str
+) -> None:
+    store = people.store
+    sides = {'ADAS': OWNER, 'BOBS': bob}
+    first = {mark: tells(store, who, lead, f'{mark} plan') for mark, who in sides.items()}
+    assert first['ADAS'] != first['BOBS']
+    told = [told_to(store)]
+    for mark, id in first.items():
+        line = {'kind': 'said', 'text': f'{mark} answer'}
+        floor.heard(store, 'box', id, {'lines': [line], 'state': 'idle'})
+        tells(store, sides[mark], lead, f'{mark} later')  # still in the hub when it ends
+    floor.hello(store, 'box', BOX)
+    for id in first.values():
+        floor.end(store, id, 'ended')
+    fresh = {mark: tells(store, who, lead, f'{mark} again') for mark, who in sides.items()}
+    told.append(told_to(store))
+    for mark, other in (('ADAS', 'BOBS'), ('BOBS', 'ADAS')):
+        texts = [told[0][first[mark]], told[1][fresh[mark]]]
+        assert all(f'{mark} {one}' in texts[1] for one in ('plan', 'answer', 'later', 'again'))
+        assert not any(other in text for text in texts)
+        rows = floor.thread(store, sides[mark], leads, lead)
+        assert [m['text'].removeprefix(mark) for m in rows] == [' plan', ' answer', ' later', ' again']
+
+
+def test_the_page_shows_everybody_only_their_own_conversation(people: People, leads: str, bob: Who) -> None:
+    store = people.store
+    at = f'/api/projects/{leads}/thread?lead=product'
+    bobs = tells(store, bob, 'product', 'Only for Bob')
+    web = {'bob': people.web('bob'), 'ada': people.web('ada')}
+    # The owner of the hub does not get it either, whatever they ask for.
+    for more in ('', f'&person={bob.id}', '&person='):
+        assert web['ada'].get(at + more).json() == {'messages': [], 'session': None}
+    mine = tells(store, OWNER, 'product', 'Only for Ada')
+    for name, id, words in (('ada', mine, 'Only for Ada'), ('bob', bobs, 'Only for Bob')):
+        got = web[name].get(at).json()
+        assert got['session']['id'] == id and [m['text'] for m in got['messages']] == [words]
+    for nobody in (AGENT, Who('agent', 'builder', leads)):
+        with pytest.raises(Refused, match='only for the person whose it is'):
+            floor.thread(store, nobody, leads, 'product')
+
+
+def test_two_people_have_the_same_lead_at_work_at_once_and_each_only_one(
+    people: People, leads: str, bob: Who
+) -> None:
+    store = people.store
+    ids = [tells(store, who, 'product', 'Hello') for who in (OWNER, bob, OWNER, bob)]
+    assert ids[:2] == ids[2:] and len(set(ids)) == 2
+    assert set(told_to(store)) == set(ids)
+    floor.stop(store, OWNER, ids[0])
+    fresh = tells(store, OWNER, 'product', 'Once more')
+    assert fresh not in told_to(store)  # it waits for the owner's own one
+    floor.heard(store, 'box', ids[0], {'state': 'ended'})
+    assert set(told_to(store)) == {fresh}  # and not for that of Bob
+    assert floor.session(store, ids[1])['state'] == 'working'
+
+
+def test_only_the_person_of_a_lead_speaks_to_it(people: People, leads: str, bob: Who) -> None:
+    store = people.store
+    mine, bobs = tells(store, OWNER, 'orchestrator', 'Hello'), tells(store, bob, 'orchestrator', 'Hello')
+    told_to(store)
+    for who in (OWNER, AGENT, Who('agent', 'orchestrator', leads, mine)):
+        with pytest.raises(Refused, match='of somebody else'):
+            floor.say(store, who, bobs, 'Do this')
+    for who in (bob, Who('agent', 'orchestrator', leads, bobs, roles=bob.roles, people=bob.people)):
+        with pytest.raises(Refused, match='Only the owner can talk to a lead'):
+            floor.say(store, who, mine, 'Do this')
+        with pytest.raises(Refused, match='Only the owner can talk to a lead'):
+            floor.stop(store, who, mine)
+    with pytest.raises(Refused, match='of somebody else'):
+        floor.stop(store, Who('agent', 'orchestrator', leads, mine), bobs)
+    assert told_to(store) == {}
+    floor.stop(store, OWNER, bobs)  # the owner stops whatever is at work, and says nothing to it
+    assert [job['kind'] for job in floor.take(store, 'box')] == ['stop']
+
+
+def test_only_the_owner_starts_a_lead_yet(
+    people: People, leads: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = people.store
+    web = people.invite('bob', thing='member')
+    bob = people.who('bob')
+    assert web.post(f'/api/projects/{leads}/thread?lead=product', json={'text': 'Hi'}).status_code == 403
+    with pytest.raises(Refused, match='which machines a member may use'):
+        tells(store, bob, 'product', 'Hello')
+    with monkeypatch.context() as later:
+        later.setattr(floor, '_check_may_start', lambda who, person='': None)
+        one = tells(store, bob, 'product', 'Hello')
+    ask = asks.add(store, Who('agent', 'product', leads, one), leads, 'Blue?')
+    floor.end(store, one, 'ended')
+    # The answer of the owner does not start the lead of somebody else, on the owner's machine.
+    floor.hear_answer(store, OWNER, asks.answer(store, OWNER, ask['id'], 'Red'))
+    assert store.all("SELECT * FROM sessions WHERE state NOT IN ('ended', 'failed')") == []
+
+
+def test_a_lead_may_do_no_more_than_its_person(people: People, leads: str, bob: Who) -> None:
+    store = people.store
+    id = tells(store, bob, 'product', 'Hello')
+    floor.end(store, id, 'ended')
+    talk = floor.Talk(leads, 'product', bob.id)
+    floor._to_lead(store, KAIROS, talk, 'Kairos', 'x', [spoken.by(KAIROS, 'next')])  # also when Kairos does
+    for one in (id, (floor.lead_now(store, talk) or {})['id']):
+        who = who_has(store, make_key(store, 'agent', 'product', leads, one))
+        assert who and who.people == (bob.id,) and who.roles == {leads: 'member'}
+
+
+def test_what_one_orchestrator_was_told_says_nothing_of_another(people: People, leads: str, bob: Who) -> None:
+    store = people.store
+    projects.update(store, OWNER, leads, settings={'coordinator': True})
+    floor.wake(store)
+    bobs = floor.Talk(leads, person=bob.id)
+    mark = "SELECT value FROM marks WHERE name = 'told'"
+    before = store.one(mark)
+    tickets.add(store, AGENT, leads, 'Found something', type='finding')
+    floor._mark(store, bobs, 1000)  # Bob's was told all of it
+    floor._to_lead(
+        store, KAIROS, bobs, 'Kairos', 'x', [spoken.by(KAIROS, 'next')]
+    )  # just now, and is at work
+    assert store.one(mark) == before
+    assert floor.wake(store) == [leads]
+    mine = (floor.orchestrator(store, leads) or {})['id']
+    assert 'Found something' in told_to(store)[mine]
 
 
 # The page, and a real runner with the stand-in for Claude
