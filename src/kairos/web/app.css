@@ -269,6 +269,7 @@ label.lab > span { color: var(--dim); font-size: 12px; }
 .md blockquote { margin: 0; padding-left: 14px; border-left: 2px solid var(--line-strong); color: var(--dim); }
 .md table, .table { border-collapse: collapse; width: 100%; } .md table { display: block; overflow: auto; }
 .md th, .md td, .table th, .table td { text-align: left; vertical-align: top; padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); }
+.md td, .md th { overflow-wrap: break-word; }
 .md th, .table th { font-size: 12px; font-weight: 600; color: var(--dim); white-space: nowrap; }
 .md hr { border: 0; border-top: 1px solid var(--line); }
 .doc { max-width: 820px; padding: 28px 36px 80px; font-size: 14px; }
