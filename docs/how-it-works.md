@@ -109,7 +109,7 @@ What is different there:
 
 - **It has none of the factory's tools**, because no key of the hub goes to the cloud. Its ticket is in its first message. It cannot move the ticket or ask a question by itself: it says so in its last words, and you or the orchestrator do it. So the orchestrator itself cannot run there.
 - **It cannot ask for permission.** It works only with the permission modes `auto`, `acceptEdits` and `plan`.
-- **Stop is a request.** The session is told to stop and does so at its next step. Nothing can force it from here; the Kairos page gives its address, where you can stop it yourself.
+- **Stop is a request.** The session hears it at its next step, so a command that is running may finish first. Kairos shows it as stopped at once, and does not see what it still does. Nothing can force it from here; the Kairos page gives its address, where you can see it.
 - What you write to it on the Kairos page reaches it as a message from a script, not as words of your own.
 - It reaches only the internet addresses that your cloud environment at claude.ai allows.
 
