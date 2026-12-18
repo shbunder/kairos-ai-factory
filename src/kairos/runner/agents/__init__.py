@@ -23,9 +23,9 @@ class Order:
     folder: Path  # where it works
     notes: Path  # a private folder of its own, outside the code
     hub: str
-    key: str
-    headers: dict[str, str]
-    environment: dict[str, str]
+    key: str = field(repr=False)
+    headers: dict[str, str] = field(repr=False)
+    environment: dict[str, str] = field(repr=False)
     model: str = ''
     permission_mode: str = 'auto'
     resume: bool = False

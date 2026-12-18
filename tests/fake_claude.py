@@ -130,7 +130,8 @@ def plugin() -> None:
     with Path(os.environ['FAKE_LOG']).open('a') as file:
         file.write(json.dumps({'args': sys.argv[1:], 'given': given}) + '\n')
     if sys.argv[2] == os.environ.get('FAKE_PLUGIN_FAILS'):
-        sys.exit(f'no such thing: {given}')
+        cut = int(os.environ.get('FAKE_PLUGIN_CUTS') or 0)
+        sys.exit(f'no such thing: {given[cut:]}')
 
 
 def cloud() -> None:

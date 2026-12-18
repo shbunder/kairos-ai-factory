@@ -16,6 +16,7 @@ from typing import Any
 
 from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order, claude_seen
+from kairos.runner.config import without
 from kairos.runner.machine import ask
 from kairos.store import Row
 
@@ -174,7 +175,7 @@ def _plugin(*words: str, given: str = '') -> None:
         said = 'nothing, for three minutes'
     if said:
         if given:  # it may repeat the key it was given
-            said = said.replace(json.loads(given)['key'], '(the key)')
+            said = without(said, json.loads(given)['key'])
         raise Refused(
             f'`{" ".join(command)}` did not work. Claude Code said: {said[-500:]}\n'
             'An old Claude Code may not know this command: run `claude update` and try again.'

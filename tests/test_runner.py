@@ -273,9 +273,10 @@ def test_sessions_opened_by_hand_are_seen_and_go_again(store: Store) -> None:
 
 def test_joining_writes_a_file_only_its_owner_reads(tmp_path: Path) -> None:
     path = tmp_path / 'deep' / 'runner.toml'
-    config.write(path, 'https://f.example.com/', 'k"ey', ['github.com/Me/*'], {'X-Door': 'open'})
+    key = 'kairos_machine_one'
+    config.write(path, 'https://f.example.com/', key, ['github.com/Me/*'], {'X-Door': 'o"pen'})
     told = config.read(path)
-    assert (told.address, told.key, told.headers) == ('https://f.example.com', 'k"ey', {'X-Door': 'open'})
+    assert (told.address, told.key, told.headers) == ('https://f.example.com', key, {'X-Door': 'o"pen'})
     assert path.stat().st_mode & 0o77 == 0
     assert told.allows('git@github.com:me/thing.git')
     assert not told.allows('https://github.com/you/thing')

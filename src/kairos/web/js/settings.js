@@ -2,7 +2,7 @@
 import { html, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast, whatShows } from './lib.js';
 import { Machine } from './home.js';
 
-const plugin = (address, key) => `claude plugin install kairos --marketplace shbunder/kairos-ai-factory --config address=${address} --config key=${key}`;
+const KAIROS = 'git+https://github.com/shbunder/kairos-ai-factory';
 
 // Who the owner let in, and to which projects.
 const ROLES = [['', 'Not in it'], ['member', 'Member'], ['guest', 'Guest']];
@@ -59,9 +59,9 @@ function NewKey({ kind, close }) {
   const address = made?.address || location.origin;
   return html`<${Dialog} title=${machine ? 'Let a machine join' : 'Connect Claude Code'} close=${close} onSubmit=${async () => { if (!made) setMade(await act('POST', 'keys', { kind, name: machine ? name.toLowerCase().replace(/[^a-z0-9]+/g, '-') : name })); }}>
     ${!made ? html`<label class="lab"><span>${machine ? 'A short name for its key. Kairos shows the name the machine gives itself.' : 'Where this Claude Code runs'}</span><input class="field" placeholder=${machine ? 'home-server' : 'my laptop'} value=${name} onInput=${(e) => set(e.target.value)} /></label><div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!name.trim()}>Make a key</button></div>`
-    : html`<p class="dim">The key is shown only now. ${machine ? 'On that machine, where Claude Code is signed in and git can reach your repositories:' : 'In a terminal where Claude Code runs, one of these two:'}</p><ol class="steps">
-        ${machine ? html`<li>Install Kairos.<${Copy} text="uv tool install git+https://github.com/shbunder/kairos-ai-factory" /></li><li>Join, and say which repositories may be worked on there.<${Copy} text=${`kairos join ${address} --key ${made.key} --repo 'github.com/YOUR-NAME/*'`} /></li><li>Start working.<${Copy} text="kairos runner" /></li><li>To let the sessions you open there yourself reach the factory too, close this and press <b>Connect Claude Code</b>.</li>`
-        : html`<li>On a machine that joined:<${Copy} text=${`kairos connect --key ${made.key}`} />On any other, add the Kairos plugin yourself:<${Copy} text=${plugin(address, made.key)} /></li><li>In a project's folder, start Claude and ask: “Onboard this project to Kairos”.</li>`}</ol>
+    : html`<p class="dim">The key is shown only now. Paste it when the command asks for it, and never type it in a command.</p><${Copy} text=${made.key} /><p class="dim">${machine ? 'On that machine, where Claude Code is signed in and git can reach your repositories:' : 'In a terminal where Claude Code runs:'}</p><ol class="steps">
+        ${machine ? html`<li>Install Kairos.<${Copy} text=${`uv tool install ${KAIROS}`} /></li><li>Join, and say which repositories may be worked on there.<${Copy} text=${`kairos join ${address} --repo 'github.com/YOUR-NAME/*'`} />It asks for the key.</li><li>Start working.<${Copy} text="kairos runner" /></li><li>To let the sessions you open there yourself reach the factory too, close this and press <b>Connect Claude Code</b>.</li>`
+        : html`<li>On a machine that joined:<${Copy} text="kairos connect" />On any other, with uv:<${Copy} text=${`uvx --from ${KAIROS} kairos connect ${address}`} />It asks for the key, and adds the Kairos plugin.</li><li>In a project's folder, start Claude and ask: “Onboard this project to Kairos”.</li>`}</ol>
       <div class="row"><span class="grow"></span><button type="button" class="btn main-act" onClick=${close}>Done</button></div>`}<//>`;
 }
 

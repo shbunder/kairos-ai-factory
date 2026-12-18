@@ -16,9 +16,11 @@ loginctl enable-linger      # keep going when you are not logged in
 Sign in at http://127.0.0.1:7450 with the key in `~/.kairos/owner.key`. Then **Settings**, *Let a machine join*, and:
 
 ```sh
-kairos join http://127.0.0.1:7450 --key KEY --repo 'github.com/me/*'
+kairos join http://127.0.0.1:7450 --repo 'github.com/me/*'
 systemctl --user enable --now kairos-runner
 ```
+
+`kairos join` asks for the key. No command takes a key as an option: it would stay in the shell's history, and other users of the machine could read it. Where a command needs one it asks, and what you paste does not show. A script gives it as the input: `kairos join ... < FILE`, with one answer on each line.
 
 `~/.config/kairos/runner.toml` is the machine's own say, and only you change it:
 
@@ -53,7 +55,13 @@ The sessions Kairos starts reach the board by themselves. For the ones you open 
 kairos connect
 ```
 
-It asks for the key, tries it at the factory, installs the Kairos plugin and gives it the address and the key. Claude Code keeps the key with its own secrets. A session that is open already has to be opened again. `kairos connect --key KEY` does the same without asking, and `kairos join ... --connect KEY` does both at once; a key typed in a command stays in the shell's history.
+It asks for the key, tries it at the factory, installs the Kairos plugin and gives it the address and the key. Claude Code keeps the key with its own secrets. A session that is open already has to be opened again. `kairos join ... --connect` does both at once, and asks for both keys: first the machine's, then the one for Claude Code.
+
+On a machine that did not join, give the address too. With uv there, Kairos itself need not be installed:
+
+```sh
+uvx --from git+https://github.com/shbunder/kairos-ai-factory kairos connect https://factory.example.com
+```
 
 This needs a key for Claude Code. The machine's own key only takes work, and yours would let every session answer for you, so neither is taken. To stop it, end the key under *Settings*, *Keys*.
 
@@ -64,9 +72,11 @@ This needs a key for Claude Code. The machine's own key only takes work, and you
 3. A way through for programs. For **runners**, a service token: make one in Access, add a policy with the action *Service Auth* for it to the application, and join with it. Nothing opens to the world:
 
    ```sh
-   kairos join https://factory.example.com --key KEY --repo 'github.com/me/*' \
-     --header CF-Access-Client-Id=ID --header CF-Access-Client-Secret=SECRET
+   kairos join https://factory.example.com --repo 'github.com/me/*' \
+     --header CF-Access-Client-Id --header CF-Access-Client-Secret
    ```
+
+   It asks for the machine's key, then for the ID and the secret of the token.
 
    The **plugin** on another machine (see `kairos connect` above) cannot send a service token yet. It needs a second Access application with the policy *Bypass* for the paths `/mcp` and `/api/agent`. Programs go there with a Kairos key of their own; without one they get nothing.
 4. `~/.config/kairos/hub.env`, then `systemctl --user restart kairos-hub`:
