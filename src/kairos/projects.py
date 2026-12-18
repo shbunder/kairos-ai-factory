@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from kairos import sorting
+from kairos.address import bare
 from kairos.errors import Refused, missing
 from kairos.given import Shape
 from kairos.store import Row, Store, now
@@ -67,7 +68,7 @@ DEFAULTS: Row = {
 
 def repo_key(url: str) -> str:
     """One spelling for a repository's address: git@github.com:a/b.git and https://github.com/a/b are one."""
-    short = re.sub(r'^(https?://|ssh://|git://)?([^@/]+@)?', '', url.strip()).replace(':', '/', 1)
+    short = re.sub(r'^(https?|ssh|git)://', '', bare(url), flags=re.IGNORECASE).replace(':', '/', 1)
     return re.sub(r'(\.git)?/*$', '', short).lower()
 
 
@@ -88,10 +89,12 @@ def check_states(states: Any) -> None:
         raise Refused('A project needs at least one state in each column: backlog, active and closed.')
 
 
-def check_address(repo: str) -> None:
-    """Only a plain address: no other one can hide in it, and git reads it the way `repo_key` does."""
+def an_address(repo: str) -> str:
+    """As Kairos keeps it. Only a plain address: no other one can hide in it, and git reads it the way
+    `repo_key` does. And no name, password or token: a machine has its own sign-in."""
     if not is_plain(repo):
         raise Refused('A repository address has no .., ?, #, %, backslash or space.')
+    return bare(repo)
 
 
 def is_plain(repo: str) -> bool:
@@ -200,7 +203,7 @@ def create(
         raise Refused('A project id is 2 to 40 small letters, digits and dashes, and starts with a letter.')
     if store.one('SELECT id FROM projects WHERE id = ?', id):
         raise Refused(f'There already is a project {id}.', 409)
-    check_address(repo)
+    repo = an_address(repo)
     if repo and (other := by_repo(store, repo)):
         raise Refused(f'That repository already belongs to the project {other["id"]}.', 409)
     prefix = re.sub(r'[^A-Z]', '', name.upper())[:4] or id[:3].upper()
@@ -232,12 +235,14 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         _agents_in_use(store, id, fields['settings'])
     if 'repo' in fields:
         who.only_owner('move a project to another repository')
-        check_address(fields['repo'])
+        fields['repo'] = an_address(fields['repo'])
     if 'archived' in fields:
         who.only_owner('archive a project')
-    if 'repos' in fields and fields['repos'] != project['repos']:
-        who.only_owner("change a project's repositories")
-        _check_repos(store, id, fields.get('repo', project['repo']), fields['repos'])
+    if 'repos' in fields:
+        fields['repos'] = _each_bare(fields['repos'])
+        if fields['repos'] != project['repos']:
+            who.only_owner("change a project's repositories")
+            _check_repos(store, id, fields.get('repo', project['repo']), fields['repos'])
     if fields.get('repo') and (other := by_repo(store, fields['repo'])) and other['id'] != id:
         raise Refused(f'That repository already belongs to the project {other["id"]}.', 409)
     if fields:
@@ -292,6 +297,18 @@ def _keys(row: Row) -> set[str]:
     return {repo_key(one) for one in [row['repo']] + [r['address'] for r in row['repos']] if one}
 
 
+def _each_bare(more: Any) -> Any:
+    """What is not a list of repositories stays as it is: `_check_repos` refuses it."""
+    if not isinstance(more, list):
+        return more
+    return [
+        {**one, 'address': an_address(one['address'])}
+        if isinstance(one, dict) and isinstance(one.get('address'), str)
+        else one
+        for one in more
+    ]
+
+
 def _check_repos(store: Store, id: str, first: str, more: Any) -> None:
     """More repositories of one project: each with a short name of its own and a plain address."""
     if not isinstance(more, list) or not all(isinstance(one, dict) for one in more):
@@ -300,9 +317,8 @@ def _check_repos(store: Store, id: str, first: str, more: Any) -> None:
     if len(set(names)) != len(names) or not all(re.fullmatch(r'[a-z][a-z0-9-]{0,29}', n) for n in names):
         raise Refused('Each further repository needs a short name of its own: small letters, digits, dashes.')
     for one in more:
-        if set(one) - {'name', 'address', 'branch'} or not one.get('address'):
+        if set(one) - {'name', 'address', 'branch'} or not isinstance(one.get('address') or None, str):
             raise Refused('A further repository has a name, an address, and a main branch if it differs.')
-        check_address(one['address'])
         other = by_repo(store, one['address'])
         if repo_key(one['address']) == repo_key(first) or (other and other['id'] != id):
             raise Refused(f'The repository {one["address"]} is already in use.', 409)

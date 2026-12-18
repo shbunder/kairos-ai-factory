@@ -38,6 +38,8 @@ A session can do on a machine what its user can. If that user also holds things 
 
 On a Mac, run `kairos runner` in a terminal, or from a launch agent.
 
+Kairos keeps no name, password or token with a repository's address: what stands before an `@` is taken off. So each machine has its own sign-in to a repository, in its own git: an SSH key, or a credential helper for `https`. Such an address that an earlier version kept is cleaned when the hub starts. A clone that a machine made with it keeps working there as it did; a new clone needs the machine's own sign-in, and the project's settings say so when it is missing. To an address for SSH a machine goes as `git`, and if that fails with the name its own SSH settings give. If your server wants another name, say it under `[rewrite]`: `"example.com:" = "me@example.com:"`. A token that once was in an address may still be in older copies of the hub's data: end it at the repository's server.
+
 A machine that reaches GitHub with an SSH key, while the project gives an `https` address, says so in its `runner.toml`:
 
 ```toml

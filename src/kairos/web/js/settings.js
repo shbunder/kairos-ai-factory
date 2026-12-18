@@ -147,7 +147,7 @@ export function ProjectSettings({ project, overview, refresh }) {
   const put = (name) => (e) => set({ ...s, [name]: e.target.value });
   const limit = (state, n) => { const at_most = { ...s.at_most }; if (n) at_most[state] = Number(n); else delete at_most[state]; set({ ...s, at_most }); };
   const worker = (state, role) => { const workers = { ...s.workers }; if (role) workers[state] = role; else delete workers[state]; set({ ...s, workers }); };
-  const save = async () => { setBusy(true); if (await act('PATCH', `projects/${project.id}`, { about, repo, repos: more.split('\n').map((l) => l.trim().split(/\s+/)).filter((p) => p[0]).map(([name, address = '', branch]) => (branch ? { name, address, branch } : { name, address })), settings: s })) toast.say('Saved'); refresh(); setBusy(false); };
+  const save = async () => { setBusy(true); const kept = await act('PATCH', `projects/${project.id}`, { about, repo, repos: more.split('\n').map((l) => l.trim().split(/\s+/)).filter((p) => p[0]).map(([name, address = '', branch]) => (branch ? { name, address, branch } : { name, address })), settings: s }); if (kept) { setRepo(kept.repo); setMore(lines(kept.repos)); toast.say('Saved'); } refresh(); setBusy(false); };
   const areas = Object.entries(s.areas);
   return html`<div class="head"><h1>${project.name} settings</h1><span class="grow"></span><button class="btn main-act" disabled=${busy} onClick=${save}>Save</button></div><div class="scroll"><div class="page"><div class="form">
     <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => setAbout(e.target.value)} /></label>

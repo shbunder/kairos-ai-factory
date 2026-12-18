@@ -9,7 +9,7 @@ Kairos keeps what surrounds the code: tickets, decisions, design, research, who 
 
 ## 1. Look
 
-- Is it there already? `project` with the address of `origin`. If so, this is a top-up: bring only what is missing.
+- Is it there already? `project` with the address of `origin`, without what stands before an @ in it: that can be a password or a token, and never leaves the machine. If so, this is a top-up: bring only what is missing.
 - Read what tells how the project works: README, CLAUDE.md or AGENTS.md, the Makefile or package scripts, CI, and the last twenty commits.
 - Find its tickets (a board or todo file, a backlog folder, GitHub issues with `gh issue list`) and its documents (design, decisions, research, how people work).
 - Bring the newest state. If the checkout is behind `origin`, read from `origin` (`git show`, `git archive`) in a temporary folder; do not pull or switch branches in somebody's checkout.
@@ -32,7 +32,7 @@ Tell the person in a few lines: name and id, what you bring (how many tickets an
 
 ## 4. Bring it
 
-1. `create_project`: id, name, one sentence about it, the repository's address, and settings: `prefix`, `states`, `at_most`, `branch`, `setup`, `check`, `land`.
+1. `create_project`: id, name, one sentence about it, the repository's address (again without what stands before an @), and settings: `prefix`, `states`, `at_most`, `branch`, `setup`, `check`, `land`.
 2. Send the documents straight from the disk. Do not write them out in tool calls.
    - See the names first: `python3 "${CLAUDE_PLUGIN_ROOT}/bin/send.py" docs FOLDER --to design --dry`.
    - Make a folder only you can read: `mktemp -d`. Ask for an `upload_address`, and put the address in a file in that folder with the tool Write. The address holds a key, and every user of the machine can read a command line: so never put it in a command, also not with `echo` or a here-document.
