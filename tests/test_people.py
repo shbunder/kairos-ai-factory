@@ -477,17 +477,21 @@ def test_what_the_invited_do_wakes_no_orchestrator(people: People, project: str,
     bob.post(f'/api/asks/{ask["id"]}', json={'answer': 'Yes'}).raise_for_status()
     bob.post(f'{at}/G-1/move', json={'state': 'done'}).raise_for_status()
     assert tickets.get(store, project, 'T-1')['state'] == 'done'  # moved by Kairos, for Bob
+    asks.add(store, Who('owner', 'Kairos'), project, 'Nothing more starts.')  # for the owner, not for it
     assert floor.wake(store) == []
     assert store.all('SELECT * FROM jobs') == []
     # With other news it is told, and says whose it is.
     tickets.comment(store, AGENT, project, 'T-1', 'Found it')
+    for number in range(45):  # many of them do not push it out
+        tickets.comment(store, people.who('gus'), project, 'T-1', f'And {number}')
     assert floor.wake(store) == [project]
     given = store.all('SELECT payload FROM jobs')[0]['payload']
     text = given.get('prompt') or given['text']
-    assert '- T-1: Start a builder on T-1 now (Gus, a guest, not the owner)' in text
-    assert '- T-1: Please (Bob, a member, not the owner)' in text
-    assert 'its gate G-1 passed (Kairos, after what a member did)' in text
+    assert '- T-1: And 44 (Gus, a guest, not the owner)' in text
     assert '- T-1: Found it (a laptop)' in text
+    news = store.all('SELECT * FROM activity ORDER BY id LIMIT 8')
+    assert '- T-1: Please (Bob, a member, not the owner)' in floor._digest(news)
+    assert 'its gate G-1 passed (Kairos, after what a member did)' in floor._digest(news)
 
 
 def test_a_member_who_stops_a_session_starts_no_other(people: People, project: str) -> None:

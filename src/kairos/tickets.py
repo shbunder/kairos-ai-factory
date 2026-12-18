@@ -26,6 +26,7 @@ def note(
     kind: str,
     text: str,
     who: Who,
+    *,
     cause: str = '',
 ) -> None:
     """`cause`: member or guest, when Kairos or a session does this because of somebody invited."""
@@ -416,7 +417,7 @@ def _pass(store: Store, project: str, gate: Row, target: Row, who: Who) -> None:
             store.run('UPDATE tickets SET version = version + 1 WHERE project = ? AND key = ?', project, key)
             store.set('tickets', where, state=target['id'], session=None, updated=now())
             text = f'{target["title"]}: its gate {gate["key"]} passed'
-            note(store, project, key, 'move', text, KAIROS, who.roles.get(project, ''))
+            note(store, project, key, 'move', text, KAIROS, cause=who.roles.get(project, ''))
 
 
 def claim(store: Store, who: Who, project: str, key: str, session: str, asked: Who | None = None) -> Row:

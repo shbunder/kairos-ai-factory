@@ -655,7 +655,7 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
             if state == 'failed':
                 tickets.note(
                     store, one['project'], one['ticket'], 'trouble', f'The session failed: {why}', itself,
-                    one['stopped'],
+                    cause=one['stopped'],
                 )  # fmt: skip
             elif one['ours'] and one['state'] not in OVER:
                 last = f': {one["said"][:600]}' if one['said'] else ''
@@ -666,7 +666,7 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
                     'end',
                     f'The {one["role"]} stopped{last}',
                     itself,
-                    one['stopped'],
+                    cause=one['stopped'],
                 )
     store.tell(one['project'] or '', 'sessions')
     store.tell(one['project'] or '', 'asks')
