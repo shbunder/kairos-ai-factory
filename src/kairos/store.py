@@ -103,6 +103,10 @@ GROWN = (
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
     # Why it did not close when a session last tried, and as which state: see proven.py.
     ('tickets', 'unproven', "TEXT NOT NULL DEFAULT '{}'"),
+    # It waits until the others are done, also where on main is enough. And what it no longer waited for
+    # when its work began: see tickets.open_blockers.
+    ('tickets', 'needs_test', 'INTEGER NOT NULL DEFAULT 0'),
+    ('tickets', 'began_after', "TEXT NOT NULL DEFAULT '[]'"),
     # Where the agent's own app shows a session, and the name it has there.
     ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
     ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),
@@ -150,9 +154,21 @@ GROWN = (
 )
 
 JSON_FIELDS = {
-    'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier', 'entries',
-    'names', 'people', 'unproven',
-}  # fmt: skip
+    'began_after',
+    'blocked_by',
+    'covers',
+    'data',
+    'earlier',
+    'entries',
+    'names',
+    'options',
+    'payload',
+    'people',
+    'report',
+    'repos',
+    'settings',
+    'unproven',
+}
 
 
 def now() -> float:
