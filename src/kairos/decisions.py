@@ -31,7 +31,7 @@ def record(
     if not what.strip() or not why.strip():
         raise Refused('Say what you would do, and why.')
     mine = store.one('SELECT * FROM sessions WHERE id = ?', who.session) if who.session else None
-    ticket = ticket or (mine or {}).get('ticket') or ''
+    ticket = ticket or tickets.of_session(store, project, who.session or session) or ''
     if ticket:
         tickets.get(store, project, ticket)
     options = [one for one in options or [] if one.strip() and one != what]

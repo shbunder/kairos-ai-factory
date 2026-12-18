@@ -10,6 +10,10 @@ from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, MEMBER, Who
 
+# A permission question that was answered in the agent's own window, or that the agent took back. This is no
+# answer to the agent.
+ELSEWHERE = 'It was answered where the session is shown, or the session no longer asks'
+
 
 def add(
     store: Store,
@@ -26,6 +30,7 @@ def add(
     """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with."""
     who.may_change(project)
     projects.get(store, project)
+    ticket = ticket or tickets.of_session(store, project, who.session or session)
     if ticket:
         tickets.get(store, project, ticket)
     if session and who.bound and store.one('SELECT 1 FROM sessions WHERE id = ? AND ours = 1', session):
@@ -90,7 +95,7 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         if ask['kind'] == 'permission' and text == 'Allow' and 'Allow' not in ask['options']:
             raise Refused('This cannot be allowed: there was too much to show you.', 409)
         if not store.run(
-            'UPDATE asks SET answer = ?, answered = ?, answered_by = ?, invited = ?'
+            'UPDATE asks SET answer = ?, answered = ?, answered_by = ?, invited = ?, told = 0'
             ' WHERE id = ? AND answered IS NULL',
             text, now(), who.name, who.roles.get(ask['project'], ''), id,
         ):  # fmt: skip
@@ -99,10 +104,12 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
             told = _told(who, ask, text)
             tickets.note(store, ask['project'], ask['ticket'], 'decision', told, who, text, id)
         else:
-            # It goes on when its machine has a place: see `let_on` in floor.py.
+            # It goes on when its machine has a place: see `let_on` in floor.py. With another such question
+            # open it still waits.
             store.run(
                 "UPDATE sessions SET state = 'held', waiting = '', updated = ?"
-                " WHERE id = ? AND state = 'waiting'",
+                " WHERE id = ? AND state = 'waiting' AND NOT EXISTS (SELECT 1 FROM asks"
+                " WHERE session = sessions.id AND kind = 'permission' AND answered IS NULL)",
                 now(), ask['session'],
             )  # fmt: skip
             store.tell(ask['project'], 'sessions')

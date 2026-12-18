@@ -5,6 +5,7 @@ talk to it and how to read what it says. Another agent (Codex, OpenCode...) is o
 class that has these methods, and one line in `AGENTS`.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -40,12 +41,17 @@ class Heard:
 
     lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble, text}
     turn_over: bool = False
+    read: list[str] = field(default_factory=list)  # the agent read these messages just now, by their ids
+    took: bool = False  # the agent itself did or said this, with all that it had read before
+    own: bool = False  # with `turn_over`: the agent began that turn by itself, so it answers no message
     cost: float = 0  # what this process has cost so far, in dollars
     address: str = ''  # where the agent's own app shows this session, and the name it has there
     seen_as: str = ''
     trouble: str = ''  # something wrong with the machine's sign-in, for its owner
     away: bool | None = None  # its work goes on, or may go on, outside this machine; None: nothing new
     doubt: str = ''  # with `away`: why that cannot be known now, and what the owner can do
+    at_work: bool | None = None  # somebody spoke to it, or answered or stopped it, where the app shows it
+    settled: list[str] = field(default_factory=list)  # the hub's names of questions it needs no answer to
     ended: bool = False  # it was asked to stop, and it did
 
 
@@ -67,11 +73,17 @@ class CodingAgent(Protocol):
 
     def environment(self, order: Order) -> dict[str, str]: ...
 
-    def message(self, text: str) -> str:
-        """One message from a person, as a line for its input."""
+    def message(self, text: str, id: str) -> str:
+        """One message from a person, as a line for its input. `id`: a uuid, by which `read` names it once the
+        agent read it. An agent that cannot tell never names it: then its words are told again, marked."""
         ...
 
     def read(self, line: str) -> Heard: ...
+
+    def beside(self, order: Order) -> Callable[[], list[str]]:
+        """What its helpers note beside its output from now on, such as that it took a question back: each
+        call gives the new lines, for `read`. Asked before the program starts."""
+        ...
 
     def away(self, order: Order) -> bool:
         """May its work still go on outside this machine? Also when its program here has ended. Such a
@@ -81,6 +93,10 @@ class CodingAgent(Protocol):
     def farewell(self, owner: bool) -> str:
         """A line for its input while it is `away`: the work there is to stop, and the program ends once it
         sees that it did. `owner`: the owner asks, who may know what cannot be seen from here."""
+        ...
+
+    def clear(self, session: str) -> None:
+        """Closes what a runner that is gone left open of this session on this machine, beside its program."""
         ...
 
     def state(self) -> Row:

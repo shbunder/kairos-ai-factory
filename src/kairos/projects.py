@@ -58,6 +58,8 @@ DEFAULTS: Row = {
     # The same for a gate: a ticket over other tickets, worked on once they all came as far as it stands.
     'gate_workers': {'landed': 'tester'},
     'auto': False,
+    # When a ticket is free of the one it waits for: `done`, or `landed`: as soon as that one is on main.
+    'free_when': 'done',
     # The orchestrator hears what happens on the board and hands out the work itself.
     'coordinator': False,
     # The kinds of decision here, and which are the owner's. Those that always are stand in sorting.py.
@@ -162,7 +164,7 @@ def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
         'auto', 'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents',
-        'decision_kinds', 'agent',
+        'decision_kinds', 'agent', 'free_when',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
@@ -190,6 +192,12 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
         raise Refused(
             'permission_mode is auto, acceptEdits, manual, plan or dontAsk. Kairos never skips them all.'
         )
+    if merged['free_when'] not in ('done', 'landed'):
+        raise Refused('free_when is done or landed.')
+    if merged['free_when'] == 'landed' and not any(
+        s['id'] == 'landed' and s['column'] == 'active' for s in merged['states']
+    ):
+        raise Refused('With free_when landed, the project needs a state landed, in progress.')
     _owners_rules(who, before, merged)
     return merged
 
@@ -246,9 +254,19 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
     if fields.get('repo') and (other := by_repo(store, fields['repo'])) and other['id'] != id:
         raise Refused(f'That repository already belongs to the project {other["id"]}.', 409)
     if fields:
-        store.set('projects', {'id': id}, **fields)
+        with store.change():
+            store.set('projects', {'id': id}, **fields)
+            _note_main(store, who, id, project['settings'], fields.get('settings', project['settings']))
         store.tell('', 'projects')
     return get(store, id)
+
+
+def _note_main(store: Store, who: Who, id: str, before: Row, after: Row) -> None:
+    """What counts as finished is measured against the main branch, so a change of it is in the history."""
+    if before['branch'] != after['branch']:
+        text = f'The main branch is now {after["branch"]}. It was {before["branch"]}'
+        store.add('activity', project=id, kind='project', text=text, by=who.name, speaker=who.kind, at=now())
+        store.tell(id, 'activity')
 
 
 def _states_in_use(store: Store, id: str, states: list[Row]) -> None:
@@ -317,6 +335,11 @@ def places(project: Row) -> list[Row]:
         }
         for one in project['repos']
     ]
+
+
+def shown_as(repo: str, branch: str) -> str:
+    """A branch of a further repository carries that repository's name, so two never look like one."""
+    return f'{repo}:{branch}' if repo else branch
 
 
 def place(store: Store, id: str, name: str) -> Row:

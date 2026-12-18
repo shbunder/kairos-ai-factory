@@ -21,6 +21,8 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
@@ -28,7 +30,7 @@ from typing import Any, Self
 from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order
 from kairos.runner.agents.claude_code import ClaudeCode, _clean_environment
-from kairos.runner.agents.claude_seen import PLACE, said, script, tmux, trust_step
+from kairos.runner.agents.claude_seen import PLACE, plain, read, said, script, text_of, tmux, trust_step
 from kairos.store import Row
 
 MODES = ('auto', 'acceptEdits', 'plan')  # the cloud has no way to ask the owner
@@ -83,6 +85,9 @@ class ClaudeCloud(ClaudeCode):
         clean = {k: v for k, v in _clean_environment().items() if k not in KEYS}
         return {**clean, **order.environment}
 
+    def beside(self, order: Order) -> Callable[[], list[str]]:
+        return list  # the cloud cannot ask
+
     def read(self, line: str) -> Heard:
         with contextlib.suppress(ValueError):
             told = json.loads(line)
@@ -115,35 +120,20 @@ def turn(lines: list[str], sent: list[str]) -> tuple[list[Row], bool]:
     for line in lines:
         with contextlib.suppress(ValueError):
             entries.append(json.loads(line))
-    cut = [i for i, one in enumerate(entries) if one.get('isMeta') and _text(one).startswith(COPIED)]
+    cut = [i for i, one in enumerate(entries) if one.get('isMeta') and text_of(one).startswith(COPIED)]
     entries = [one for one in entries[: cut[-1] if cut else None] if not _made_up(one)]
     entries = [one for one in entries if not one.get('isSidechain')]
-    last = _plain(sent[-1])
-    places = [i for i, one in enumerate(entries) if _plain(_text(one)) == last]
-    if len(places) < sum(_plain(text) == last for text in sent):
+    last = plain(sent[-1])
+    places = [i for i, one in enumerate(entries) if plain(text_of(one)) == last]
+    if len(places) < sum(plain(text) == last for text in sent):
         return entries, False
     over = False
     for one in entries[places[-1] + 1 :]:
         if one.get('type') == 'assistant':
-            over = bool(_text(one)) and one['message'].get('stop_reason') not in (None, 'tool_use')
-        elif one.get('type') == 'user' or _text(one):
-            over = _text(one).startswith('[Request interrupted')
+            over = bool(text_of(one)) and one['message'].get('stop_reason') not in (None, 'tool_use')
+        elif one.get('type') == 'user' or text_of(one):
+            over = text_of(one).startswith('[Request interrupted')
     return entries, over
-
-
-def _text(one: Row) -> str:
-    """The words in a line: of a person, of Claude, or sent while Claude was at work."""
-    queued = one.get('attachment') or {}
-    if queued.get('type') == 'queued_command':
-        return str(queued.get('prompt') or '')
-    content = (one.get('message') or {}).get('content') or ''
-    if isinstance(content, str):
-        return content
-    return ' '.join(part['text'] for part in content if part.get('type') == 'text')
-
-
-def _plain(text: str) -> str:
-    return ' '.join(text.split())
 
 
 def _made_up(one: Row) -> bool:
@@ -234,6 +224,8 @@ class Cloud:
         self.working: bool = kept.get('working', False)  # its turn was not seen to be over
         self.stopping: bool = kept.get('stopping', False)  # somebody asked it to stop
         self.doubt: str = kept.get('doubt', '')  # why nobody knows now whether it works
+        # By the words as they arrive there: the ids of the messages in them, for each time they are sent.
+        self.ids: dict[str, list[list[str]]] = kept.get('ids', {})
 
     @property
     def away(self) -> bool:
@@ -245,6 +237,7 @@ class Cloud:
 
     def keep(self) -> None:
         names = ('id', 'name', 'sent', 'told', 'more', 'unsent', 'starting', 'working', 'stopping', 'doubt')
+        names = (*names, 'ids')
         kept = {name: getattr(self, name) for name in names}
         fresh = self._kept.with_suffix('.new')
         fresh.write_text(json.dumps(kept))
@@ -278,6 +271,7 @@ class Cloud:
         self.git('push', '--quiet', '--set-upstream', 'origin', f'HEAD:refs/heads/{branch}')
         prompt = '\n\n'.join([order['role'], TOLD.format(branch=branch), order['first'], *self.more])
         self.sent = [prompt]
+        self.ids = {plain(prompt): [[id for times in self.ids.values() for ids in times for id in ids]]}
         command = ['claude', '--cloud', prompt, '--permission-mode', order['mode']]
         return command + (['--model', order['model']] if order['model'] else [])
 
@@ -366,15 +360,24 @@ class Cloud:
         copy = self.copy()
         entries, over = turn(copy, self.sent)
         # Words that seemed not to arrive may have arrived after all.
-        there = [_plain(_text(one)) for one in entries]
-        while self.unsent and there.count(_plain(self.unsent[0])) > sum(
-            _plain(text) == _plain(self.unsent[0]) for text in self.sent
+        there = [plain(text_of(one)) for one in entries]
+        while self.unsent and there.count(plain(self.unsent[0])) > sum(
+            plain(text) == plain(self.unsent[0]) for text in self.sent
         ):
             self.sent.append(self.unsent.pop(0))
             over = turn(copy, self.sent)[1]
         new = [one for one in entries if one.get('uuid') and one['uuid'] not in self.told]
         self.told += [one['uuid'] for one in new]
-        return [line for one in new if (line := said(json.dumps(one)))], over
+        seen: Counter[str] = Counter()
+        lines = []
+        for one in entries:
+            words, fresh = plain(text_of(one)), any(one is other for other in new)
+            ids = [] if one.get('type') == 'assistant' else self.ids.get(words, [])[seen[words] :][:1]
+            seen[words] += bool(ids)
+            if fresh:
+                lines += [read(id) for id in (ids[0] if ids else [])]
+                lines += [line for line in [said(json.dumps(one))] if line]
+        return lines, over
 
     def fetch(self, branch: str) -> None:
         """What the server has of this branch comes into the folder here."""
@@ -494,6 +497,7 @@ class Post:
         elif given.get('stop'):
             self.stop(bool(given.get('owner')))
         else:
+            self.cloud.ids.setdefault(plain(given['message']['content']), []).append([given['uuid']])
             self.pass_on(given['message']['content'])
 
     def pass_on(self, text: str) -> None:

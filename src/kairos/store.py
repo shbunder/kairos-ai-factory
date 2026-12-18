@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, machine TEXT NOT NULL, kind TEXT NOT NULL, session TEXT, payload TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'waiting', error TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
   taken REAL, finished REAL);
+CREATE INDEX IF NOT EXISTS jobs_by_session ON jobs (session);
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY, project TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS keys (
@@ -100,6 +101,12 @@ GROWN = (
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
     ('tickets', 'repo', "TEXT NOT NULL DEFAULT ''"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
+    # Why it did not close when a session last tried, and as which state: see proven.py.
+    ('tickets', 'unproven', "TEXT NOT NULL DEFAULT '{}'"),
+    # It waits until the others are done, also where on main is enough. And what it no longer waited for
+    # when its work began: see tickets.open_blockers.
+    ('tickets', 'needs_test', 'INTEGER NOT NULL DEFAULT 0'),
+    ('tickets', 'began_after', "TEXT NOT NULL DEFAULT '[]'"),
     # Where the agent's own app shows a session, and the name it has there.
     ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
     ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),
@@ -109,6 +116,8 @@ GROWN = (
     ('sessions', 'earlier', "TEXT NOT NULL DEFAULT '[]'"),
     # Its work goes on, or may go on, outside its machine. Only its runner says when that is over.
     ('sessions', 'away', 'INTEGER NOT NULL DEFAULT 0'),
+    # When one opened by hand last told its own state, by the clock of its machine.
+    ('sessions', 'told_at', 'REAL NOT NULL DEFAULT 0'),
     ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),
     # The kind of key behind it: a name alone does not say who speaks.
     ('asks', 'speaker', "TEXT NOT NULL DEFAULT ''"),
@@ -122,6 +131,12 @@ GROWN = (
     ('asks', 'says', "TEXT NOT NULL DEFAULT 'ask'"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
+    # What somebody said in it: see hearing.py. `null` is a job of an older version: see older.py.
+    ('jobs', 'entries', "TEXT NOT NULL DEFAULT 'null'"),
+    # The job that brings it to the orchestrator.
+    ('messages', 'job', "TEXT NOT NULL DEFAULT ''"),
+    # Whether an answer went on its way to a session. What is older than this counts as told.
+    ('asks', 'told', 'INTEGER NOT NULL DEFAULT 1'),
     # Who answered, and who said a line to a session. Empty on what is older than that.
     ('asks', 'answered_by', "TEXT NOT NULL DEFAULT ''"),
     ('session_log', 'by', "TEXT NOT NULL DEFAULT ''"),
@@ -139,9 +154,21 @@ GROWN = (
 )
 
 JSON_FIELDS = {
-    'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier', 'entries',
-    'names', 'people',
-}  # fmt: skip
+    'began_after',
+    'blocked_by',
+    'covers',
+    'data',
+    'earlier',
+    'entries',
+    'names',
+    'options',
+    'payload',
+    'people',
+    'report',
+    'repos',
+    'settings',
+    'unproven',
+}
 
 
 def now() -> float:

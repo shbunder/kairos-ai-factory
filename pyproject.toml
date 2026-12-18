@@ -32,9 +32,10 @@ packages = ["src/kairos"]
 [tool.ruff]
 line-length = 110
 target-version = "py312"
+per-file-target-version = { "plugin/**" = "py39" }  # whatever python3 the machine has
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF", "C90"]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF", "C90", "FA"]
 ignore = ["S603", "S607", "RUF001"]
 mccabe.max-complexity = 10
 
