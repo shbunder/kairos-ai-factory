@@ -10,6 +10,7 @@ import { Decisions } from './decisions.js';
 import { Screen, KIND_ICON } from './screens.js';
 import { Chat } from './chat.js';
 import { Settings, ProjectSettings } from './settings.js';
+import { isNewer } from './version.js';
 
 const PAGES = [['board', 'square-kanban', 'Board'], ['sessions', 'users-round', 'Who is at work'], ['branches', 'git-branch', 'Branches'], ['docs', 'book-text', 'Documents'], ['decisions', 'scale', 'Decisions'], ['activity', 'activity', 'What happened']];
 
@@ -73,9 +74,12 @@ function Asks({ asks }) {
     ${open && html`<div class="asks" style="flex:none;max-height:56vh;overflow:auto;padding:12px 16px;border-bottom:1px solid var(--line)">${asks.map((a) => html`<${Ask} key=${a.id} ask=${a} />`)}</div>`}`;
 }
 
+const Newer = () => html`<div class="newer" role="status"><${Icon} name="refresh-cw" size=${15} /><span class="grow">There is a newer version of this page.</span><button class="btn" onClick=${() => location.reload()}>Load it</button></div>`;
+
 function App() {
   const at = useAddress();
   const [live, setLive] = useState(true);
+  const [newer, setNewer] = useState(false);
   const [look, setLook] = remembered('look', { theme: 'dark', right: false, notify: false });
   const [chat, setChat] = remembered('chat', innerWidth > 1180);
   const [last, setLast] = remembered('project', null);
@@ -86,7 +90,7 @@ function App() {
   const project = overview?.projects.find((p) => p.id === id);
   const screens = useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens']).data || [];
 
-  useEffect(() => listen(setLive), []);
+  useEffect(() => listen(setLive, (version) => setNewer(isNewer(version))), []);
   useEffect(() => { document.documentElement.dataset.theme = look.theme; }, [look.theme]);
   useEffect(() => { if (at[0] === 'p' && at[1] !== last) setLast(at[1]); }, [at[1]]);
   useEffect(() => { const key = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); setFinding((on) => !on); } if ((e.metaKey || e.ctrlKey) && e.key === 'j') { e.preventDefault(); setChat(!chat); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [chat]);
@@ -119,7 +123,7 @@ function App() {
       <button class="find wide-only" onClick=${() => setFinding(true)}><${Icon} name="search" size=${14} /><span class="grow cut">Search tickets, documents and pages</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '}K</kbd></button>
       <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button>${project && html`<button class="tool" aria-pressed=${String(chat)} title="The orchestrator" aria-label="The orchestrator" onClick=${() => setChat(!chat)}><${Icon} name="message-square" size=${17} /><span class="wide-only">Orchestrator</span></button>`}</div></header>
     <${Bar} project=${project} at=${at} screens=${screens} asks=${waiting} sessions=${mine} tip=${(text, el) => setTip(text && matchMedia('(min-width: 761px)').matches ? { text, box: el.getBoundingClientRect() } : null)} />
-    <main class="main">${inProject && project && html`<${Asks} key=${id} asks=${asks} />`}${page}</main>
+    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asks=${asks} />`}${page}</main>
     ${chat && project && html`<${Chat} key=${project.id} project=${project} overview=${overview} close=${() => setChat(false)} />`}
     <footer class="status">${!live && html`<span class="c-trouble"><${Icon} name="wifi-off" size=${13} />Not connected, trying again</span>`}
       ${overview.machines.map((m) => html`<a key=${m.id} href="/settings" title=${m.on ? 'On' : 'Off'}><${Icon} name=${MACHINE[m.kind] || 'server'} size=${13} />${m.name}<span class="dot ${m.on ? 'on' : 'off'}"></span></a>`)}<span class="grow"></span>
