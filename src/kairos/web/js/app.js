@@ -1,6 +1,7 @@
 // The frame: the bar with pages, the conversation, the palette, and which page shows.
 import { html, render, useState, useEffect, useMemo, useRef, Icon, Helmet, MACHINE, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Ask, Problem } from './lib.js';
 import { Home } from './home.js';
+import { Talos } from './talos.js';
 import { Board, Happened } from './board.js';
 import { Sessions } from './sessions.js';
 import { Branches } from './branches.js';
@@ -15,7 +16,7 @@ function Door({ enter }) {
   const [key, set] = useState('');
   const [said, setSaid] = useState('');
   return html`<div class="door"><form onSubmit=${async (e) => { e.preventDefault(); try { await call('POST', 'sign-in', { key }); enter(); } catch (problem) { setSaid(problem.message); } }}>
-    <span class="mark" style="width:auto;height:auto;color:var(--bronze)"><${Helmet} size=${56} /></span><h1>ΚΑΙΡΟΣ</h1><p class="dim">The right moment to build. Sign in with your key: it is in the file owner.key, in the folder where the factory keeps its data.</p>
+    <${Talos} mood="calm" /><h1>ΚΑΙΡΟΣ</h1><p class="dim">The right moment to build. Sign in with your key: it is in the file owner.key, in the folder where the factory keeps its data.</p>
     <input class="field" type="password" autocomplete="current-password" aria-label="Your key" placeholder="kairos_owner_…" value=${key} onInput=${(e) => set(e.target.value)} />${said && html`<p class="c-trouble" role="alert">${said}</p>`}<button class="btn main-act" disabled=${!key}>Sign in</button></form></div>`;
 }
 
