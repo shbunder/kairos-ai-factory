@@ -35,6 +35,7 @@ def _clean_environment() -> dict[str, str]:
 
 class ClaudeCode:
     id = 'claude-code'
+    far = False
 
     def there(self) -> bool:
         return shutil.which('claude') is not None
@@ -121,6 +122,12 @@ class ClaudeCode:
             if SIGNED_OUT.search(why):
                 heard.trouble = 'Claude Code is signed out on this machine. Run: claude auth login'
         return heard
+
+    def away(self, order: Order) -> bool:
+        return False  # it ends with its program
+
+    def farewell(self, owner: bool) -> str:
+        return ''
 
     def state(self) -> Row:
         env = _clean_environment()

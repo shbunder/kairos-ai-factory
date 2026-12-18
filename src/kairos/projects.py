@@ -42,7 +42,8 @@ DEFAULTS: Row = {
     # Who works here. The id is the role: its text is the document roles/<id>, or the factory's own.
     # `machine`: where it runs, if not where the project does. `at_once`: 0 is as many as there is room for.
     # `model`: which model it thinks with; none is what the machine uses. `shown`: its sessions are also
-    # seen in the coding agent's own app; left out, only those of the orchestrator are.
+    # seen in the coding agent's own app; left out, only those of the orchestrator are. `runs`: the coding
+    # agent it works with, if not the project's.
     'agents': [
         {'id': 'orchestrator', 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
         {'id': 'builder', 'name': 'Builder', 'machine': '', 'at_once': 0},
@@ -112,6 +113,17 @@ def _check_kinds(given: Row) -> None:
             raise Refused(f'The setting {name} holds names.')
 
 
+def _check_how_it_works(one: Row) -> None:
+    if not isinstance(one.get('model', ''), str) or not re.fullmatch(
+        r'[\w.:\[\]-]{0,60}', one.get('model', '')
+    ):
+        raise Refused('The model of an agent is one word, or nothing for what the machine uses.')
+    if not isinstance(one.get('runs', ''), str) or not re.fullmatch(r'[a-z0-9-]{0,40}', one.get('runs', '')):
+        raise Refused("What an agent runs is the name of a coding agent, or nothing for the project's.")
+    if type(one.get('shown', False)) is not bool:
+        raise Refused('Whether the sessions of an agent are shown is yes or no.')
+
+
 def _check_agents(agents: list[Row]) -> None:
     if not all(
         isinstance(one, dict) and all(isinstance(one.get(k, ''), str) for k in ('id', 'name'))
@@ -122,16 +134,11 @@ def _check_agents(agents: list[Row]) -> None:
     if len(set(ids)) != len(ids) or 'orchestrator' not in ids:
         raise Refused('Each agent has an id of its own, and one of them is the orchestrator.')
     for one in agents:
-        if set(one) - {'id', 'name', 'machine', 'at_once', 'model', 'shown'}:
+        if set(one) - {'id', 'name', 'machine', 'at_once', 'model', 'shown', 'runs'}:
             raise Refused(
-                'An agent has an id, a name, a machine, how many it does at_once, a model and shown.'
+                'An agent has an id, a name, a machine, how many it does at_once, a model, shown and runs.'
             )
-        if not isinstance(one.get('model', ''), str) or not re.fullmatch(
-            r'[\w.:\[\]-]{0,60}', one.get('model', '')
-        ):
-            raise Refused('The model of an agent is one word, or nothing for what the machine uses.')
-        if type(one.get('shown', False)) is not bool:
-            raise Refused('Whether the sessions of an agent are shown is yes or no.')
+        _check_how_it_works(one)
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', one.get('id', '')):
             raise Refused('The id of an agent is small letters, digits and dashes, and starts with a letter.')
         if not one.get('name', '').strip() or not isinstance(one.get('machine', ''), str):
@@ -140,15 +147,25 @@ def _check_agents(agents: list[Row]) -> None:
             raise Refused('How many an agent does at_once is a whole number; 0 is any.')
 
 
+def _runs(settings: Row, agent: str | None) -> str:
+    """The coding agent that does this agent's work. It also says where that work goes."""
+    own = next((one.get('runs') for one in settings['agents'] if one['id'] == agent), '')
+    return own or settings['agent']
+
+
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
         'auto', 'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents',
-        'decision_kinds',
+        'decision_kinds', 'agent',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
             who.only_owner(f'change {rule}')
+    for name in ('workers', 'gate_workers'):
+        for state in {*before[name], *after[name]}:
+            if _runs(before, before[name].get(state)) != _runs(after, after[name].get(state)):
+                who.only_owner(f'give the work in {state} to an agent that works with another program')
     if {s['id'] for s in before['states'] if s.get('owner')} != {
         s['id'] for s in after['states'] if s.get('owner')
     }:

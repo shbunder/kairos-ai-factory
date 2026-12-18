@@ -25,6 +25,7 @@ systemctl --user enable --now kairos-runner
 | Line | Meaning |
 |---|---|
 | `repos` | Which repositories may be worked on here |
+| `agents` | Which coding agents may work for this machine: `["claude-code"]` unless you say otherwise. Add `"claude-cloud"` to let it start sessions in Claude's cloud |
 | `room` | How many sessions at once. One that waits for you does not count, up to this same number of them |
 | `root` | Where the clones and folders go, `~/kairos` unless you say otherwise |
 | `name`, `kind` | Another name for the machine; `server`, `laptop` or `computer` |

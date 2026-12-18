@@ -374,7 +374,8 @@ def move(
             _room(store, project, settings, state, key)
         if target['column'] == 'closed' and not who.owner and (gate := gates(store, project).get(key)):
             raise Refused(f'{key} is under the gate {gate} and closes with it.', 409)
-        session = ticket['session'] if target['column'] == 'active' else None
+        stays = target['column'] == 'active' or _is_away(store, ticket['session'])
+        session = ticket['session'] if stays else None
         if session is None:  # a session somebody opened by hand no longer shows it as its own
             _put_down(store, project, key)
         store.set(
@@ -392,6 +393,11 @@ def move(
             _pass(store, project, ticket, target)
     store.tell(project, 'tickets')
     return get(store, project, key)
+
+
+def _is_away(store: Store, session: str | None) -> bool:
+    """Its work may go on outside its machine. Until that is known to be over, it keeps its ticket."""
+    return store.one('SELECT 1 FROM sessions WHERE id = ? AND away = 1', session) is not None
 
 
 def _put_down(store: Store, project: str, key: str, but: str = '') -> None:
@@ -425,7 +431,9 @@ def _pass(store: Store, project: str, gate: Row, target: Row) -> None:
         if key not in closed:
             where = {'project': project, 'key': key}
             store.run('UPDATE tickets SET version = version + 1 WHERE project = ? AND key = ?', project, key)
-            store.set('tickets', where, state=target['id'], session=None, updated=now())
+            one = get(store, project, key)['session']
+            session = one if _is_away(store, one) else None
+            store.set('tickets', where, state=target['id'], session=session, updated=now())
             text = f'{target["title"]}: its gate {gate["key"]} passed'
             note(store, project, key, 'move', text, KAIROS, state=target['title'], gate=gate['key'])
 

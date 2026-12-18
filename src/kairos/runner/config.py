@@ -27,6 +27,7 @@ class Config:
     kind: str = ''
     root: Path = Path('~/kairos')
     room: int = 3
+    agents: tuple[str, ...] = ('claude-code',)  # which coding agents may work here
     show: bool = True  # sessions started here are also seen in the coding agent's own app
     # How this machine reaches a repository, when not by the address the project gives. The start of the
     # address as given, and what to use for it: "https://github.com/" = "git@github.com:"
@@ -53,6 +54,7 @@ def read(path: Path) -> Config:
             **told,
             'address': told['address'].rstrip('/'),
             'repos': tuple(told.get('repos', [])),
+            'agents': tuple(told.get('agents', Config.agents)),
             'root': Path(told.get('root', '~/kairos')).expanduser(),
         }
     )
