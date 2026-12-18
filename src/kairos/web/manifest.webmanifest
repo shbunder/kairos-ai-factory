@@ -1,0 +1,1 @@
+{ "name": "Kairos", "short_name": "Kairos", "start_url": "/", "display": "standalone", "background_color": "#0b0e10", "theme_color": "#0b0e10", "icons": [{ "src": "/web/mark.svg", "sizes": "any", "type": "image/svg+xml" }] }

@@ -1,0 +1,182 @@
+// The board: every ticket in three columns, grouped by state. Drag one to change its state or its place.
+import { html, useState, useMemo, useRef, useEffect, Icon, ROLE, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Dialog, Problem, toast } from './lib.js';
+
+const COLUMNS = { backlog: 'Backlog', active: 'In progress', closed: 'Closed' };
+const TYPE = { story: ['square', 'Story'], bug: ['bug', 'Bug'], finding: ['lightbulb', 'Finding'], task: ['list-todo', 'Task'] };
+const FIRST_ROWS = 25;
+
+const PRIORITY = { 1: 'First', 2: 'Soon', 3: 'Normal', 4: 'Later', 5: 'Last' };
+const Priority = ({ n }) => n === 3 ? null : html`<span title=${`Priority: ${PRIORITY[n]}`} class="row" style="gap:2px">${[1, 2, 3].map((i) => html`<i style=${`width:3px;height:${4 + i * 2}px;border-radius:1px;align-self:flex-end;background:${i <= (n === 1 ? 3 : n === 2 ? 2 : n === 4 ? 1 : 0) ? (n === 1 ? 'var(--trouble)' : 'var(--dim)') : 'var(--line-strong)'}`}></i>`)}</span>`;
+
+function Card({ ticket, session, column, selected, drag, base }) {
+  const [icon, word] = TYPE[ticket.type];
+  return html`<a class="card ${column} ${selected ? 'sel' : ''} ${drag.key === ticket.key ? 'drag' : ''} ${drag.before === ticket.key ? 'above' : ''}" href=${`${base}/${ticket.key}`}
+    draggable="true" data-key=${ticket.key}
+    onDragStart=${(e) => { e.dataTransfer.setData('text/plain', ticket.key); e.dataTransfer.effectAllowed = 'move'; drag.begin(ticket.key); }} onDragEnd=${drag.end}>
+    <div class="meta"><span title=${word}><${Icon} name=${icon} size=${13} /></span><span class="mono dim">${ticket.key}</span><span class="grow"></span>
+      ${ticket.waits_for.length > 0 && html`<span class="row c-trouble" style="gap:4px" title=${`Waits for ${ticket.waits_for.join(', ')}`}><${Icon} name="lock" size=${12} />${ticket.waits_for.length === 1 ? ticket.waits_for[0] : ticket.waits_for.length}</span>`}<${Priority} n=${ticket.priority} /></div>
+    <div class="title">${ticket.title}</div>
+    ${column !== 'closed' && (ticket.area || ticket.milestone) && html`<div class="meta">${ticket.milestone && html`<span>${ticket.milestone}</span>`}${ticket.milestone && ticket.area && html`<span>·</span>`}${ticket.area && html`<span>${ticket.area}</span>`}</div>`}
+    ${session && html`<div class="live"><${Icon} name=${ROLE[session.role] || 'bot'} size=${13} cls=${session.state === 'waiting' ? 'c-bronze' : 'c-alive'} /><span>${session.role || 'session'}${session.state === 'waiting' ? ' waits for you' : ''}</span><span class="meander ${session.state === 'working' ? '' : session.state === 'waiting' ? 'waiting' : 'still'}"></span></div>`}
+  </a>`;
+}
+
+function Group({ state, tickets, most, sessions, column, selected, drag, base, project }) {
+  const [shut, setShut] = remembered(`shut.${project}.${state.id}`, false);
+  const [all, setAll] = useState(false);
+  const shown = all ? tickets : tickets.slice(0, FIRST_ROWS);
+  return html`<div class="group ${shut ? 'shut' : ''} ${drag.over === state.id ? 'over' : ''}"
+    onDragOver=${(e) => { e.preventDefault(); const card = e.target.closest('.card'); drag.move(state.id, card && card.dataset.key !== drag.key ? card.dataset.key : null); }}
+    onDrop=${(e) => { e.preventDefault(); drag.drop(state.id); }}>
+    <button aria-expanded=${String(!shut)} onClick=${() => setShut(!shut)}><${Icon} name="chevron-down" size=${14} />${state.title}<span class="faint">${tickets.length}${most ? ` of ${most}` : ''}</span></button>
+    ${!shut && shown.map((t) => html`<${Card} key=${t.key} ticket=${t} column=${column} session=${sessions[t.session]} selected=${selected === t.key} drag=${drag} base=${base} />`)}
+    ${!shut && !tickets.length && html`<div class="none">Nothing here</div>`}
+    ${!shut && shown.length < tickets.length && html`<button class="none" onClick=${() => setAll(true)}>Show ${tickets.length - shown.length} more</button>`}
+  </div>`;
+}
+
+export function Board({ project, part, sessions, asks, overview }) {
+  const base = `/p/${project.id}/board`;
+  const { data: tickets, error, again } = useData(`projects/${project.id}/tickets`, project.id, ['tickets']);
+  const [words, setWords] = useState('');
+  const [type, setType] = remembered(`type.${project.id}`, '');
+  const [area, setArea] = remembered(`area.${project.id}`, '');
+  const [milestone, setMilestone] = remembered(`milestone.${project.id}`, '');
+  const [adding, setAdding] = useState(false);
+  const [dragging, setDragging] = useState({ key: null, over: null, before: null });
+  const byId = useMemo(() => Object.fromEntries(sessions.map((s) => [s.id, s])), [sessions]);
+  const { states, at_most } = project.settings;
+
+  useEffect(() => {
+    const key = (e) => { if (e.key === 'c' && !e.metaKey && !e.ctrlKey && !e.target.closest('input, textarea, select, [role=dialog]')) { e.preventDefault(); setAdding(true); } };
+    addEventListener('keydown', key);
+    return () => removeEventListener('keydown', key);
+  }, []);
+
+  if (error && !tickets) return html`<${Problem} error=${error} />`;
+  if (!tickets) return null;
+  const find = words.toLowerCase();
+  const seen = tickets.filter((t) => (!find || `${t.key} ${t.title} ${t.area} ${t.milestone}`.toLowerCase().includes(find)) && (!type || t.type === type) && (!area || t.area === area) && (!milestone || t.milestone === milestone));
+  const named = (field) => [...new Set(tickets.map((t) => t[field]).filter(Boolean))].sort();
+  const drag = {
+    ...dragging,
+    begin: (key) => setDragging({ key, over: null, before: null }),
+    end: () => setDragging({ key: null, over: null, before: null }),
+    move: (over, before) => (over !== dragging.over || before !== dragging.before) && setDragging({ ...dragging, over, before }),
+    drop: async (state) => { const { key, before } = dragging; setDragging({ key: null, over: null, before: null }); if (key && (await act('POST', `projects/${project.id}/tickets/${key}/move`, { state, before }))) again(); },
+  };
+  const filtered = find || type || area || milestone;
+  const open = part[0];
+
+  return html`<div class="head">
+      <h1>Board</h1>
+      <div class="find" style="max-width:240px"><${Icon} name="filter" size=${14} /><input aria-label="Filter the tickets" placeholder="Filter" value=${words} onInput=${(e) => setWords(e.target.value)} style="background:none;border:0;outline:0;width:100%;color:var(--text)" /></div>
+      <${Pick} label="Type" value=${type} set=${setType} options=${Object.entries(TYPE).map(([id, [, word]]) => [id, word])} />
+      ${named('area').length > 0 && html`<${Pick} label="Area" value=${area} set=${setArea} options=${named('area').map((a) => [a, a])} />`}
+      ${named('milestone').length > 0 && html`<${Pick} label="Milestone" value=${milestone} set=${setMilestone} options=${named('milestone').map((m) => [m, m])} />`}
+      ${filtered && html`<button class="btn quiet" onClick=${() => { setWords(''); setType(''); setArea(''); setMilestone(''); }}>Show all</button>`}
+      <span class="grow"></span>
+      <button class="btn main-act" onClick=${() => setAdding(true)} title="New ticket (C)"><${Icon} name="plus" size=${15} width=${2} />New ticket</button>
+    </div>
+    <div class="holds">
+      ${tickets.length === 0 ? html`<div class="page"><div class="empty"><h2>No tickets yet</h2><p>Add the first one, or tell the orchestrator what you want and let it write them.</p></div></div>` : html`<div class="board">
+        ${Object.entries(COLUMNS).map(([id, title]) => { const mine = states.filter((s) => s.column === id); const inside = seen.filter((t) => mine.some((s) => s.id === t.state));
+          return html`<section class="col" aria-label=${title}><header><h2>${title}</h2><span class="faint">${inside.length}${filtered ? ` of ${tickets.filter((t) => mine.some((s) => s.id === t.state)).length}` : ''}</span></header>
+            <div>${(id === 'backlog' ? [...mine].reverse() : mine).map((state) => html`<${Group} key=${state.id} state=${state} column=${id} project=${project.id} tickets=${order(inside.filter((t) => t.state === state.id), id)} most=${at_most[state.id]} sessions=${byId} selected=${open} drag=${drag} base=${base} />`)}</div></section>`; })}
+      </div>`}
+      ${open && html`<${Ticket} key=${open} project=${project} id=${open} close=${() => go(base)} sessions=${sessions} tickets=${tickets} asks=${asks} machines=${overview.machines} />`}
+    </div>
+    ${adding && html`<${NewTicket} project=${project} tickets=${tickets} close=${() => setAdding(false)} />`}`;
+}
+
+const order = (tickets, column) => (column === 'closed' ? [...tickets].sort((a, b) => b.updated - a.updated) : tickets);
+const Pick = ({ label, value, set, options }) => html`<select class="field" style="width:auto;max-width:180px" aria-label=${label} value=${value} onChange=${(e) => set(e.target.value)}><option value="">${label}: all</option>${options.map(([id, word]) => html`<option value=${id}>${word}</option>`)}</select>`;
+
+function NewTicket({ project, close }) {
+  const [t, set] = useState({ title: '', body: '', done_when: '', type: 'story', area: '', milestone: '', priority: 3 });
+  const put = (name) => (e) => set({ ...t, [name]: name === 'priority' ? Number(e.target.value) : e.target.value });
+  const add = async () => { const made = await act('POST', `projects/${project.id}/tickets`, t); if (made) { close(); go(`/p/${project.id}/board/${made.key}`); } };
+  return html`<${Dialog} title="New ticket" close=${close} onSubmit=${add}>
+    <label class="lab"><span>What must be done</span><input class="field" value=${t.title} onInput=${put('title')} /></label>
+    <label class="lab"><span>More about it</span><textarea class="field" rows="5" value=${t.body} onInput=${put('body')}></textarea></label>
+    <label class="lab"><span>Done when</span><textarea class="field" rows="2" placeholder="How will you see that it works?" value=${t.done_when} onInput=${put('done_when')}></textarea></label>
+    <div class="pair">
+      <label class="lab"><span>Type</span><select class="field" value=${t.type} onChange=${put('type')}>${Object.entries(TYPE).map(([id, [, word]]) => html`<option value=${id}>${word}</option>`)}</select></label>
+      <label class="lab"><span>Priority</span><select class="field" value=${t.priority} onChange=${put('priority')}>${Object.entries(PRIORITY).map(([n, word]) => html`<option value=${n}>${word}</option>`)}</select></label>
+      <label class="lab"><span>Area</span><input class="field" value=${t.area} onInput=${put('area')} /></label>
+      <label class="lab"><span>Milestone</span><input class="field" value=${t.milestone} onInput=${put('milestone')} /></label>
+    </div>
+    <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!t.title.trim()}>Add ticket</button></div>
+  <//>`;
+}
+
+function Ticket({ project, id, close, sessions, tickets, machines }) {
+  const path = `projects/${project.id}/tickets/${id}`;
+  const { data: t, error, again } = useData(path, project.id, ['tickets', 'sessions', 'activity']);
+  const [editing, setEditing] = useState(null);
+  const [comment, setComment] = useState('');
+  const [starting, setStarting] = useState(false);
+  useEffect(() => {
+    const key = (e) => { if (e.key === 'Escape' && !e.target.closest('input, textarea, select, [role=dialog]')) close(); };
+    addEventListener('keydown', key);
+    return () => removeEventListener('keydown', key);
+  }, []);
+  if (error && !t) return html`<aside class="drawer"><div class="head"><span class="grow"></span><button class="tool" aria-label="Close" onClick=${close}><${Icon} name="x" /></button></div><${Problem} error=${error} /></aside>`;
+  if (!t) return html`<aside class="drawer"></aside>`;
+  const { states } = project.settings;
+  const state = states.find((s) => s.id === t.state);
+  const live = sessions.find((s) => s.id === t.session);
+  const change = async (fields) => { if (await act('PATCH', path, { ...fields, version: t.version })) again(); };
+  const save = async () => { try { await call('PATCH', path, { ...editing, version: editing.version }); setEditing(null); again(); } catch (problem) { toast.say(problem.message, 'trouble'); } };
+  const fact = (label, name, list) => html`<label class="lab"><span>${label}</span><input class="field" list=${`known-${name}`} value=${t[name]} placeholder="None" onChange=${(e) => change({ [name]: e.target.value.trim() })} /><datalist id=${`known-${name}`}>${list.map((v) => html`<option value=${v} />`)}</datalist></label>`;
+  const known = (name) => [...new Set(tickets.map((x) => x[name]).filter(Boolean))];
+
+  return html`<aside class="drawer" aria-label=${`Ticket ${t.key}`}>
+    <div class="head"><${Icon} name=${TYPE[t.type][0]} size=${15} cls="dim" /><span class="mono">${t.key}</span><span class="grow"></span>
+      ${!live && state.column !== 'closed' && !editing && html`<button class="btn main-act" onClick=${() => setStarting(true)}><${Icon} name="play" size=${13} width=${2} />Start a session</button>`}
+      ${!editing && html`<button class="tool" title="Edit" aria-label="Edit" onClick=${() => setEditing({ title: t.title, body: t.body, done_when: t.done_when, version: t.version })}><${Icon} name="pencil" size=${15} /></button>`}
+      <button class="tool" title="Close (Esc)" aria-label="Close" onClick=${close}><${Icon} name="x" /></button></div>
+    <div class="scroll"><div class="inside">
+      ${editing ? html`<div class="form">
+          <label class="lab"><span>Title</span><input class="field" value=${editing.title} onInput=${(e) => setEditing({ ...editing, title: e.target.value })} /></label>
+          <label class="lab"><span>Text, in Markdown</span><textarea class="field code" rows="14" value=${editing.body} onInput=${(e) => setEditing({ ...editing, body: e.target.value })}></textarea></label>
+          <label class="lab"><span>Done when</span><textarea class="field code" rows="4" value=${editing.done_when} onInput=${(e) => setEditing({ ...editing, done_when: e.target.value })}></textarea></label>
+          <div class="row"><button class="btn main-act" onClick=${save}>Save</button><button class="btn quiet" onClick=${() => setEditing(null)}>Cancel</button></div></div>`
+      : html`<h1>${t.title}</h1>
+        ${live && html`<a class="ask" style="border-color:var(--line-strong);background:var(--container)" href=${`/p/${project.id}/sessions/${live.id}`}><div class="row"><${Icon} name=${ROLE[live.role] || 'bot'} cls=${live.state === 'waiting' ? 'c-bronze' : 'c-alive'} /><b>${live.name || 'A session'}</b><span class="dim">${STATE_WORDS[live.state]} on ${machines.find((m) => m.id === live.machine)?.name || live.machine}</span><span class="grow"></span><${Icon} name="chevron-right" size=${14} cls="faint" /></div>${live.said && html`<div class="cut dim">${live.said}</div>`}<div class="meander ${live.state === 'working' ? '' : live.state === 'waiting' ? 'waiting' : 'still'}"></div></a>`}
+        <div class="facts">
+          <label class="lab"><span>State</span><select class="field" value=${t.state} onChange=${async (e) => { if (!(await act('POST', `${path}/move`, { state: e.target.value }))) e.target.value = t.state; again(); }}>${Object.entries(COLUMNS).map(([c, title]) => html`<optgroup label=${title}>${states.filter((s) => s.column === c).map((s) => html`<option value=${s.id}>${s.title}</option>`)}</optgroup>`)}</select></label>
+          <label class="lab"><span>Type</span><select class="field" value=${t.type} onChange=${(e) => change({ type: e.target.value })}>${Object.entries(TYPE).map(([k, [, word]]) => html`<option value=${k}>${word}</option>`)}</select></label>
+          <label class="lab"><span>Priority</span><select class="field" value=${t.priority} onChange=${(e) => change({ priority: Number(e.target.value) })}>${Object.entries(PRIORITY).map(([n, word]) => html`<option value=${n}>${word}</option>`)}</select></label>
+          ${fact('Area', 'area', known('area'))}${fact('Milestone', 'milestone', known('milestone'))}
+          <label class="lab"><span>Waits for</span><input class="field mono" value=${t.blocked_by.join(', ')} placeholder="Nothing" onChange=${(e) => change({ blocked_by: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>
+        </div>
+        ${t.waits_for.length > 0 && html`<div class="row c-trouble" style="flex-wrap:wrap"><${Icon} name="lock" size=${14} />Cannot start before ${t.waits_for.map((k) => html`<a class="chip mono" href=${`/p/${project.id}/board/${k}`}>${k}</a>`)} closes</div>`}
+        ${t.body ? html`<${Markdown} text=${t.body} />` : html`<p class="faint">No text yet.</p>`}
+        ${t.done_when && html`<section class="part"><h2><${Icon} name="check" size=${14} cls="c-alive" />Done when</h2><${Markdown} text=${t.done_when} /></section>`}
+        ${t.sessions.length > 0 && html`<section class="part"><h2>Sessions</h2>${t.sessions.map((s) => html`<a class="item" href=${`/p/${project.id}/sessions/${s.id}`}><div class="row"><${Status} state=${s.state} /><span class="name">${s.name}</span><small>${STATE_WORDS[s.state]} · ${ago(s.updated)}</small></div></a>`)}</section>`}
+        <section class="part"><h2>What happened</h2>
+          <form class="row" style="margin-bottom:12px" onSubmit=${async (e) => { e.preventDefault(); if (comment.trim() && (await act('POST', `${path}/comment`, { text: comment }))) { setComment(''); again(); } }}><input class="field grow" aria-label="Comment" placeholder="Write a comment" value=${comment} onInput=${(e) => setComment(e.target.value)} /><button class="btn" disabled=${!comment.trim()}>Comment</button></form>
+          <${Happened} list=${t.activity} /></section>`}
+    </div></div>
+    ${starting && html`<${Start} ticket=${t} project=${project} machines=${machines} close=${() => setStarting(false)} />`}
+  </aside>`;
+}
+
+const KIND = { comment: 'message-square', move: 'circle-dot', start: 'play', trouble: 'triangle-alert', ask: 'hand', decision: 'check', new: 'plus', edit: 'pencil', doc: 'book-text', project: 'boxes' };
+export const Happened = ({ list, keys, base }) => html`<div style="display:grid;gap:9px">${list.map((a) => html`<div class="row" style="align-items:flex-start"><${Icon} name=${KIND[a.kind] || 'circle-dot'} size=${14} cls=${a.kind === 'trouble' ? 'c-trouble' : a.kind === 'ask' ? 'c-bronze' : 'faint'} /><div class="grow" style="margin-top:-2px;overflow-wrap:anywhere">${keys && a.ticket && html`<a class="mono c-bronze" href=${`${base}/board/${a.ticket}`}>${a.ticket}</a> `}<span style="white-space:pre-wrap">${a.text}</span> <small title=${moment(a.at)}>${a.by}, ${ago(a.at)}</small></div></div>`)}</div>`;
+
+function Start({ ticket, project, machines, close }) {
+  const roles = ['builder', 'reviewer', 'tester'];
+  const [role, setRole] = useState(project.settings.workers[ticket.state] || 'builder');
+  const [machine, setMachine] = useState('');
+  const [words, setWords] = useState('');
+  const begin = async () => { const one = await act('POST', `projects/${project.id}/tickets/${ticket.key}/start`, { role, machine, words }); if (one) { close(); go(`/p/${project.id}/sessions/${one.id}`); } };
+  return html`<${Dialog} title=${`Start a session on ${ticket.key}`} close=${close} onSubmit=${begin}>
+    <div class="pair"><label class="lab"><span>Role</span><select class="field" value=${role} onChange=${(e) => setRole(e.target.value)}>${[...new Set([...roles, ...Object.values(project.settings.workers)])].map((r) => html`<option value=${r}>${r[0].toUpperCase() + r.slice(1)}</option>`)}</select></label>
+      <label class="lab"><span>Machine</span><select class="field" value=${machine} onChange=${(e) => setMachine(e.target.value)}><option value="">The project's own choice</option>${machines.map((m) => html`<option value=${m.id} disabled=${!m.on}>${m.name}${m.on ? '' : ' (off)'}</option>`)}</select></label></div>
+    <label class="lab"><span>Anything else it must know</span><textarea class="field" rows="3" value=${words} onInput=${(e) => setWords(e.target.value)}></textarea></label>
+    ${ticket.waits_for.length > 0 && html`<p class="c-trouble">This ticket still waits for ${ticket.waits_for.join(', ')}.</p>`}
+    <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act">Start</button></div>
+  <//>`;
+}
