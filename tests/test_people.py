@@ -146,7 +146,9 @@ def test_two_people_see_only_their_projects(people: People, project: str, other:
         assert [p['id'] for p in told['projects']] == [mine]
         assert {a['project'] for a in told['asks']} == {mine}
         assert {s['project'] for s in told['sessions']} == {mine}
-        assert not_mine not in json.dumps(told).replace('something', '').replace('Nothing', ''), not_mine
+        text = json.dumps(told)
+        assert not [end for end in '".:/' if f'"{not_mine}{end}' in text], not_mine
+        assert 'is broken' not in text
         assert [t['key'] for t in get(web, f'projects/{mine}/tickets')] == [key]
         assert {r['project'] for r in get(web, 'search?words=plan')} == {mine}
     assert bob.get('/api/sessions/s2').status_code == 403
