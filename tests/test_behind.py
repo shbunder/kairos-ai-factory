@@ -326,7 +326,7 @@ def test_a_session_no_machine_sees_is_at_work_as_long_as_it_has_a_ticket(
     tickets.claim(store, who, project, 'T-2', 'unseen')
     one = floor.session(store, 'unseen')
     assert (one['state'], one['ticket'], one['earlier']) == ('working', 'T-2', ['thing/T-1'])
-    tickets.move(store, who, project, 'T-2', 'done')
+    tickets.move(store, who, project, 'T-2', 'done', 'Looked at it.')
     assert floor.session(store, 'unseen')['state'] == 'ended'
     tickets.claim(store, who, project, 'T-1', 'unseen')
     assert floor.session(store, 'unseen')['state'] == 'working'
