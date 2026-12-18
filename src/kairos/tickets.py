@@ -41,20 +41,12 @@ def full(store: Store, who: Who, project: str, key: str) -> Row:
         key,
         f'{project}/{key}',
     )
-    ticket['sessions'] = [crew.shown(store, _as_seen(who, project, row)) for row in rows]
+    ticket['sessions'] = [crew.shown(store, crew.as_seen(who, row)) for row in rows]
     live = next((row for row in rows if row['id'] == ticket['session']), None)
-    ticket['has'] = crew.has(projects.get(store, project)['settings'], ticket, live)
+    ticket['has'] = crew.has(store, projects.get(store, project)['settings'], ticket, live)
     ticket['waits_for'] = open_blockers(store, project, ticket)
     ticket['at_ceiling'] = at_ceiling(store, project).get(key, 0)
     return ticket
-
-
-def _as_seen(who: Who, project: str, session: Row) -> Row:
-    """A session opened by hand may have gone on to another project, which a key for this one cannot read."""
-    if session['project'] == project or who.project is None:
-        return session
-    gone = dict.fromkeys(('folder', 'branch', 'said', 'waiting', 'address', 'seen_as'), '')
-    return {**session, **gone, 'project': None, 'ticket': None, 'earlier': []}
 
 
 def board(store: Store, who: Who, project: str) -> list[Row]:
@@ -80,7 +72,7 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
             'waits_for': open_blockers(store, project, row),
             'gate': under.get(row['key'], ''),
             'at_ceiling': full.get(row['key'], 0),
-            'has': crew.has(settings, row, live.get(row['session'])),
+            'has': crew.has(store, settings, row, live.get(row['session'])),
         }
         for row in rows
     ]
@@ -158,7 +150,7 @@ def _clean(store: Store, project: str, fields: Row, key: str | None = None) -> R
     if fields.get('repo'):
         projects.place(store, project, fields['repo'])
     if fields.get('assignee'):
-        crew.check_assignee(projects.get(store, project)['settings'], fields['assignee'])
+        crew.check_assignee(store, projects.get(store, project), fields['assignee'])
     return fields
 
 
@@ -175,7 +167,7 @@ def check_for_a_person(store: Store, who: Who, project: str, ticket: Row, sessio
     if session and ticket['session'] == session:
         return
     if crew.is_person(ticket['assignee']) and not who.person:
-        name = crew.named(projects.get(store, project)['settings'], ticket['assignee'])
+        name = crew.holder(store, projects.get(store, project)['settings'], ticket['assignee'])['name']
         raise Refused(f'{ticket["key"]} is for {name}, who can give it to somebody else.', 409)
 
 
@@ -208,7 +200,7 @@ def add(
     **fields: Any,
 ) -> Row:
     """`history`: it comes from an earlier board, so it may already stand where only the owner moves one."""
-    who.may_use(project)
+    who.may_change(project)
     settings = projects.get(store, project)['settings']
     states = [s['id'] for s in settings['states']]
     state = state or states[0]
@@ -259,7 +251,7 @@ def edit(
     **fields: Any,
 ) -> Row:
     """`version`: the one the change was made on. Somebody else's change in between is never overwritten."""
-    who.may_use(project)
+    who.may_change(project)
     _own_ticket_only(store, who, project, key)
     with store.change():
         ticket = get(store, project, key)
@@ -293,7 +285,7 @@ def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row) -> N
     if 'assignee' in chosen:
         settings = projects.get(store, project)['settings']
         to = (
-            f'Given to {crew.named(settings, chosen["assignee"])}'
+            f'Given to {crew.holder(store, settings, chosen["assignee"])["name"]}'
             if chosen['assignee']
             else 'Given to nobody'
         )
@@ -335,7 +327,7 @@ def _room(store: Store, project: str, settings: Row, state: str, key: str) -> No
 
 
 def move(store: Store, who: Who, project: str, key: str, state: str, why: str = '') -> Row:
-    who.may_use(project)
+    who.may_change(project)
     _own_ticket_only(store, who, project, key)
     with store.change():
         ticket = get(store, project, key)
@@ -414,7 +406,7 @@ def _pass(store: Store, project: str, gate: Row, target: Row) -> None:
 def claim(store: Store, who: Who, project: str, key: str, session: str, asked: Who | None = None) -> Row:
     """One step, so two sessions never get the same ticket. `asked`: who wants this session to have it, when
     Kairos takes the ticket for it."""
-    who.may_use(project)
+    who.may_change(project)
     _own_ticket_only(store, who, project, key)
     with store.change():
         ticket = get(store, project, key)
@@ -457,7 +449,7 @@ def release(store: Store, project: str, key: str, session: str) -> None:
 
 def place(store: Store, who: Who, project: str, key: str, before: str | None) -> None:
     """Puts a ticket just above another, or last."""
-    who.may_use(project)
+    who.may_change(project)
     get(store, project, key)
     if before:
         here = get(store, project, before)['position']

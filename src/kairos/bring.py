@@ -18,7 +18,7 @@ LARGEST = 12 * 1024 * 1024
 
 def open_for(store: Store, who: Who, project: str) -> str:
     """The word in the address."""
-    who.may_use(project)
+    who.may_change(project)
     projects.get(store, project)
     return make_key(store, 'upload', who.name, project, who.session, expires=now() + HOUR)
 
@@ -74,7 +74,7 @@ def _ticket(store: Store, who: Who, project: str, one: dict[str, Any]) -> bool:
 
 
 def picture(store: Store, who: Who, project: str, name: str, type: str, data: bytes) -> str:
-    who.may_use(project)
+    who.may_change(project)
     projects.get(store, project)
     if type not in PICTURES:
         raise Refused('Only PNG, JPEG, WebP and GIF pictures.')
@@ -88,8 +88,9 @@ def picture(store: Store, who: Who, project: str, name: str, type: str, data: by
     return id
 
 
-def picture_file(store: Store, id: str) -> Row:
+def picture_file(store: Store, who: Who, id: str) -> Row:
     row = store.one('SELECT * FROM files WHERE id = ?', id)
     if row is None:
         raise missing('That file')
+    who.may_use(row['project'])
     return row

@@ -100,6 +100,9 @@ GROWN = (
     # The tickets a session opened by hand had before, as project/key.
     ('sessions', 'earlier', "TEXT NOT NULL DEFAULT '[]'"),
     ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),
+    # Who answered, and who said a line to a session. Empty on what is older than that.
+    ('asks', 'answered_by', "TEXT NOT NULL DEFAULT ''"),
+    ('session_log', 'by', "TEXT NOT NULL DEFAULT ''"),
 )
 
 JSON_FIELDS = {'settings', 'blocked_by', 'options', 'data', 'report', 'payload', 'covers', 'repos', 'earlier'}

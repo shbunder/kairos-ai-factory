@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -128,20 +129,27 @@ def people(store: Store, access: tuple[TestClient, Sign, list[int]]) -> People:
     return People(store, access[0].app, access[1])
 
 
-@pytest.fixture
-def address(store: Store, tmp_path: Path) -> Generator[str]:
+@contextmanager
+def listening(app: Any) -> Generator[str]:
     """The hub on a real port."""
     with socket.socket() as free:
         free.bind(('127.0.0.1', 0))
         port = free.getsockname()[1]
-    app = make_hub(Settings(data=tmp_path / 'data'), store, ticks=3600)
     server = uvicorn.Server(uvicorn.Config(app, port=port, log_level='warning', timeout_graceful_shutdown=1))
     thread = threading.Thread(target=server.run)
     thread.start()
     until(lambda: server.started)
-    yield f'http://127.0.0.1:{port}'
-    server.should_exit = True
-    thread.join()
+    try:
+        yield f'http://127.0.0.1:{port}'
+    finally:
+        server.should_exit = True
+        thread.join()
+
+
+@pytest.fixture
+def address(store: Store, tmp_path: Path) -> Generator[str]:
+    with listening(make_hub(Settings(data=tmp_path / 'data'), store, ticks=3600)) as one:
+        yield one
 
 
 def until(true: Callable[[], Any], wait: float = 15) -> Any:

@@ -157,7 +157,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         worked on once all of them came as far as the gate stands, and when it is done they are done with
         it. `gate` puts a new ticket under a gate that is there, such as a finding from its test. `repo`: for
         a project with several repositories, the name of the one this ticket is for; `project` lists them.
-        `assignee`: who it is for: an agent's id, or `@owner`. Left out, where it stands says who is next."""
+        `assignee`: who it is for: an agent's id, or a person's, such as `@owner`. Left out, where
+        it stands says who is next."""
         me, id = who(), here(project)
         fields = {
             'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone, 'area': area,
@@ -204,7 +205,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     ) -> Row:
         """Changes what a ticket says. Only what you give changes. `covers`: all tickets under a gate.
         `repo`: which of the project's repositories it is for, by name; '' is the first. `assignee`: who it
-        is for: an agent's id, `@owner`, or '' for whoever is next where it stands."""
+        is for: an agent's id, a person's such as `@owner`, or '' for whoever is next where it stands."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
             'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch, 'covers': covers,

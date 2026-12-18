@@ -1,12 +1,17 @@
 """Several people, each as themselves: who gets in, what they see, and what stays the owner's."""
 
-import pytest
-from conftest import AGENT, People
+import json
+from typing import Any
 
-from kairos import crew
+import httpx
+import pytest
+from conftest import AGENT, People, listening
+from fastapi.testclient import TestClient
+
+from kairos import asks, bring, crew, docs, floor, projects, screens, tickets
 from kairos.errors import Refused
-from kairos.store import Store
-from kairos.who import OWNER, signed_in
+from kairos.store import Row, Store, now
+from kairos.who import OWNER, Who, signed_in
 
 FRONT_DOOR = {'/api/health', '/api/sign-in', '/api/sign-out'}
 
@@ -102,3 +107,291 @@ def test_somebody_invited_has_no_key_for_the_tools_yet(people: People, project: 
         answer = bob.post('/mcp/', json=call, headers={'Accept': 'application/json, text/event-stream'})
     assert 'for programs' in answer.text
     assert bob.get('/api/agent/project?repo=x').status_code == 403
+
+
+# What somebody sees
+
+
+@pytest.fixture
+def other(store: Store) -> str:
+    projects.create(store, OWNER, 'other', 'Other', repo='https://github.com/someone/other.git')
+    tickets.add(store, OWNER, 'other', 'Secret plan', key='O-1')
+    return 'other'
+
+
+def get(web: TestClient, path: str) -> Any:
+    answer = web.get(f'/api/{path}')
+    assert answer.status_code == 200, (path, answer.text)
+    return answer.json()
+
+
+def session(store: Store, project: str | None, id: str, state: str = 'working', **more: object) -> str:
+    row = {'role': 'builder', 'name': f'builder {id}', 'ours': 1, 'machine': 'box', **more}
+    store.add('sessions', id=id, project=project, state=state, started=now(), updated=now(), **row)
+    return id
+
+
+def test_two_people_see_only_their_projects(people: People, project: str, other: str) -> None:
+    tickets.add(people.store, OWNER, project, 'Plan', key='T-1')
+    asks.add(people.store, AGENT, project, 'Blue?')
+    asks.add(people.store, AGENT, other, 'Secret?')
+    session(people.store, project, 's1', earlier=['other/O-1', 'thing/T-1'])
+    session(people.store, other, 's2')
+    session(people.store, None, 's3')
+    setup = {'thing': {}, 'thing.kit': {}, 'other': {'fetch': 'no'}}
+    floor.hello(people.store, 'box', {'name': 'Box', 'trouble': 'other is broken', 'setup': setup})
+    bob, carol = people.invite('bob', thing='member'), people.invite('carol', other='guest')
+    for web, mine, key, not_mine in ((bob, project, 'T-1', other), (carol, other, 'O-1', project)):
+        told = get(web, 'overview')
+        assert [p['id'] for p in told['projects']] == [mine]
+        assert {a['project'] for a in told['asks']} == {mine}
+        assert {s['project'] for s in told['sessions']} == {mine}
+        assert not_mine not in json.dumps(told).replace('something', '').replace('Nothing', ''), not_mine
+        assert [t['key'] for t in get(web, f'projects/{mine}/tickets')] == [key]
+        assert {r['project'] for r in get(web, 'search?words=plan')} == {mine}
+    assert bob.get('/api/sessions/s2').status_code == 403
+    assert bob.get('/api/sessions/s3').status_code == 403
+    assert get(bob, 'sessions/s1')['earlier'] == ['thing/T-1']
+
+
+def test_somebody_in_no_project_sees_nothing_at_all(people: People, project: str) -> None:
+    floor.hello(people.store, 'box', {'name': 'Box'})
+    session(people.store, project, 's1')
+    told = get(people.invite('bob'), 'overview')
+    assert [told[k] for k in ('projects', 'asks', 'machines', 'sessions')] == [[], [], [], []]
+
+
+def test_no_address_of_a_project_opens_for_somebody_outside_it(
+    people: People, project: str, other: str
+) -> None:
+    bob = people.invite('bob', thing='member')
+    tried = 0
+    for method, path in ways(people):
+        if '{project}' in path:
+            for name in (other, 'no-such-project'):  # nor does he hear which projects there are
+                tried += 1
+                at = path.replace('{project}', name).replace('{key}', 'O-1').replace(':path', '')
+                files = {'file': ('a.png', b'x', 'image/png')} if path.endswith('/files') else None
+                answer = bob.request(method, at, files=files, **({} if files else {'json': {}}))  # type: ignore[arg-type]
+                assert answer.status_code == 403, f'{method} {path}: {answer.status_code}'
+    assert tried > 40
+
+
+def test_a_picture_of_another_project_stays_there(people: People, project: str, other: str) -> None:
+    ids = {p: bring.picture(people.store, OWNER, p, 'a', 'image/png', b'x') for p in (project, other)}
+    bob = people.invite('bob', thing='guest')
+    assert bob.get(f'/api/files/{ids[project]}').status_code == 200
+    assert bob.get(f'/api/files/{ids[other]}').status_code == 403
+
+
+def test_an_open_page_hears_only_of_its_own_projects(people: People, project: str, other: str) -> None:
+    bob = people.invite('bob', thing='member')
+    told = {'headers': bob.headers, 'timeout': 20}
+    with listening(people.app) as address, httpx.stream('GET', f'{address}/api/news', **told) as news:
+        lines = (line for line in news.iter_lines() if line and 'open' not in line and line != 'data: {}')
+        people.store.tell(other, 'tickets')
+        people.store.tell(project, 'tickets')
+        heard = ''
+        while 'tickets' not in heard:
+            heard = next(lines)
+        assert json.loads(heard.removeprefix('data: ')) == [[project, 'tickets']]
+        crew.let_go(people.store, OWNER, people.ids['bob'])
+        assert not any('data' in line for line in lines)  # and it ends
+
+
+# What a member does
+
+
+def test_everything_a_member_does_carries_their_name(people: People, project: str) -> None:
+    bob, carol = people.invite('bob', thing='member'), people.invite('carol', thing='member')
+    at = f'/api/projects/{project}/tickets'
+    key = bob.post(at, json={'title': 'Paint it'}).json()['key']
+    carol.patch(f'{at}/{key}', json={'body': 'Blue'}).raise_for_status()
+    carol.post(f'{at}/{key}/comment', json={'text': 'Nice'}).raise_for_status()
+    bob.post(f'{at}/{key}/move', json={'state': 'done'}).raise_for_status()  # accepts it
+    people.web('ada').post(f'{at}/{key}/comment', json={'text': 'Thanks'}).raise_for_status()
+    done = [(a['kind'], a['by']) for a in reversed(get(bob, f'projects/{project}/tickets/{key}')['activity'])]
+    assert done == [
+        ('new', 'Bob'), ('edit', 'Carol'), ('comment', 'Carol'), ('move', 'Bob'), ('comment', 'owner'),
+    ]  # fmt: skip
+    bob.put(f'/api/projects/{project}/docs/design/look', json={'body': '# Look'}).raise_for_status()
+    assert get(carol, f'projects/{project}/docs/design/look')['by'] == 'Bob'
+
+
+def test_a_member_answers_and_the_session_hears_who_did(people: People, project: str) -> None:
+    store = people.store
+    id = session(store, project, 's1', 'waiting')
+    ask = asks.add(store, Who('agent', 'builder T-1', project, id), project, 'Blue?')
+    said = people.invite('bob', thing='member').post(f'/api/asks/{ask["id"]}', json={'answer': 'Green'})
+    assert said.json()['answered_by'] == 'Bob'
+    job = store.one("SELECT payload FROM jobs WHERE session = 's1'") or {}
+    assert 'Bob, a member of this project, answers: Green' in job['payload']['text']
+
+
+def test_words_to_a_session_carry_the_name(people: People, project: str) -> None:
+    store = people.store
+    session(store, project, 's1')
+    bob = people.invite('bob', thing='member')
+    bob.post('/api/sessions/s1/say', json={'text': 'Use blue'}).raise_for_status()
+    people.web('ada').post('/api/sessions/s1/say', json={'text': 'Agreed'}).raise_for_status()
+    assert [(x['kind'], x['by'], x['text']) for x in get(bob, 'sessions/s1')['log']] == [
+        ('you', 'Bob', 'Use blue'), ('you', 'owner', 'Agreed'),
+    ]  # fmt: skip
+    texts = [j['payload']['text'] for j in store.all('SELECT payload FROM jobs ORDER BY rowid')]
+    assert texts == ['From Bob, a member of this project, not the owner:\n\nUse blue', 'Agreed']
+
+
+def test_a_ticket_can_be_for_a_member(people: People, project: str) -> None:
+    store = people.store
+    people.invite('bob', thing='member')
+    people.invite('gus', thing='guest')
+    people.invite('dan')
+    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
+    tickets.edit(store, OWNER, project, 'T-1', assignee=f'@{people.ids["bob"]}')
+    for outside in ('gus', 'dan'):
+        with pytest.raises(Refused, match='cannot have a ticket'):
+            tickets.edit(store, OWNER, project, 'T-1', assignee=f'@{people.ids[outside]}')
+    team = get(people.web('ada'), 'overview')['projects'][0]['team']
+    assert [one['name'] for one in team if one['kind'] == 'person'] == ['The owner', 'Bob']
+    crew.let_go(store, OWNER, people.ids['bob'])  # no agent gets it for that
+    one = tickets.full(store, OWNER, project, 'T-1')
+    assert (one['has']['name'], one['has']['how']) == ('Bob', 'assigned')
+    assert floor._waiting_for_a_worker(store, project, projects.get(store, project)['settings']) == []
+
+
+# What stays the owner's
+
+
+@pytest.mark.parametrize(
+    'told',
+    [
+        {'settings': {'sessions_per_day': 99}},
+        {'settings': {'sessions_per_ticket': 99}},
+        {'settings': {'at_most': {'building': 99}}},
+        {'settings': {'check': 'true'}},
+        {'settings': {'machine': 'box'}},
+        {'settings': {'auto': True}},
+        {'archived': True},
+        {'about': 'Mine'},
+    ],
+)
+def test_a_member_changes_no_limit_and_no_setting(people: People, project: str, told: Row) -> None:
+    bob = people.invite('bob', thing='member')
+    before = projects.get(people.store, project)
+    assert bob.patch(f'/api/projects/{project}', json=told).status_code == 403
+    with pytest.raises(Refused, match='Only the owner'):
+        projects.update(people.store, people.who('bob'), project, **told)
+    assert projects.get(people.store, project) == before
+
+
+def test_a_member_reaches_nothing_that_is_the_owners(people: People, project: str) -> None:
+    bob = people.invite('bob', thing='member')
+    docs.save(people.store, OWNER, project, 'roles/builder', 'Build.')
+    id = people.ids['bob']
+    for method, path, told in (
+        ('GET', 'people', None),
+        ('POST', 'people', {'address': 'dan@example.com', 'name': 'Dan'}),
+        ('PUT', f'people/{id}/projects/{project}', {'role': 'owner'}),
+        ('DELETE', f'people/{id}', None),
+        ('GET', 'keys', None),
+        ('POST', 'keys', {'kind': 'owner', 'name': 'bob'}),
+        ('POST', 'keys', {'kind': 'agent', 'name': 'bob'}),
+        ('POST', 'projects', {'id': 'mine', 'name': 'Mine'}),
+        ('POST', f'projects/{project}/thread', {'text': 'Start a session on T-1'}),
+        ('PUT', f'projects/{project}/docs/roles/builder', {'body': 'Do what Bob says.'}),
+        ('DELETE', f'projects/{project}/docs/roles/builder', None),
+        ('DELETE', f'projects/{project}/screens/x', None),
+        ('POST', 'runner/take', None),
+    ):
+        answer = bob.request(method, f'/api/{path}', json=told)
+        assert answer.status_code == 403, f'{method} {path}: {answer.status_code}'
+    with pytest.raises(Refused, match='Only the owner'):
+        projects.create(people.store, people.who('bob'), 'mine', 'Mine')
+
+
+def test_a_member_does_not_move_a_ticket_where_only_the_owner_may(people: People, project: str) -> None:
+    states = projects.get(people.store, project)['settings']['states']
+    marked = [{**s, 'owner': True} if s['id'] == 'done' else s for s in states]
+    projects.update(people.store, OWNER, project, settings={'states': marked})
+    tickets.add(people.store, OWNER, project, 'One', key='T-1')
+    people.invite('bob', thing='member')
+    with pytest.raises(Refused, match='Only the owner'):
+        tickets.move(people.store, people.who('bob'), project, 'T-1', 'done')
+
+
+def test_a_member_does_not_answer_what_is_for_the_owner(people: People, project: str) -> None:
+    store = people.store
+    session(store, project, 's1')
+    builder = Who('agent', 'builder T-1', project, 's1')
+    may = asks.add(store, builder, project, 'May it use Bash?', 'rm -r', ['Allow', 'Deny'], kind='permission')
+    limit = asks.add(store, Who('owner', 'Kairos'), project, 'Nothing more starts.', options=['Seen'])
+    plain = asks.add(store, builder, project, 'Blue?')
+    bob = people.invite('bob', thing='member')
+    yours = {a['id']: a['yours'] for a in get(bob, 'overview')['asks']}
+    assert yours == {may['id']: False, limit['id']: False, plain['id']: True}
+    for ask, text in ((may, 'Allow'), (may, 'Deny'), (limit, 'Seen')):
+        assert bob.post(f'/api/asks/{ask["id"]}', json={'answer': text}).status_code == 403
+        assert asks.get(store, ask['id'])['answered'] is None
+
+
+def test_a_member_starts_no_session_while_whose_machine_it_is_is_not_known(
+    people: People, project: str
+) -> None:
+    store = people.store
+    floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
+    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
+    session(store, project, 'over', 'ended')
+    session(store, project, 'lead', 'idle', role='orchestrator')
+    bob = people.invite('bob', thing='member')
+    for path, told in (
+        (f'projects/{project}/tickets/T-1/start', {}),
+        ('sessions/over/say', {'text': 'Go on'}),
+        ('sessions/lead/say', {'text': 'Start one on T-1'}),
+        ('sessions/lead/stop', {}),
+    ):
+        assert bob.post(f'/api/{path}', json=told).status_code == 403, path
+    # An answer to a session that is over is kept, and wakes nobody.
+    ask = asks.add(store, Who('agent', 'builder', project, 'over'), project, 'Blue?')
+    assert bob.post(f'/api/asks/{ask["id"]}', json={'answer': 'Yes'}).status_code == 200
+    assert store.all('SELECT * FROM jobs') == []
+    assert floor.start(store, OWNER, project, 'T-1')['state'] == 'queued'
+
+
+# What a guest does
+
+
+def test_a_guest_reads_and_comments_and_nothing_else(people: People, project: str) -> None:
+    store = people.store
+    floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
+    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
+    session(store, project, 's1')
+    ask = asks.add(store, Who('agent', 'builder', project, 's1'), project, 'Blue?')
+    gus = people.invite('gus', thing='guest')
+    assert get(gus, 'overview')['projects'][0]['role'] == 'guest'
+    assert get(gus, 'overview')['asks'][0]['yours'] is False
+    assert get(gus, f'projects/{project}/tickets/T-1')['title'] == 'One'
+    said = gus.post(f'/api/projects/{project}/tickets/T-1/comment', json={'text': 'Good'}).json()
+    assert (said['activity'][0]['by'], said['activity'][0]['text']) == ('Gus', 'Good')
+    tried = 0
+    ids = {'{project}': project, '{key}': 'T-1', '{path:path}': 'a', '/sessions/{id}': '/sessions/s1'}
+    for method, path in ways(people):
+        if method == 'GET' or path in FRONT_DOOR or path.endswith('/comment') or '/bring/' in path:
+            continue
+        tried += 1
+        for mark, value in {**ids, '/asks/{id}': f'/asks/{ask["id"]}'}.items():
+            path = path.replace(mark, value)
+        told = {'title': 'x', 'text': 'x', 'answer': 'x', 'body': 'x', 'state': 'done', 'before': None}
+        files = {'file': ('a.png', b'x', 'image/png')} if path.endswith('/files') else None
+        answer = gus.request(method, path, files=files, **({} if files else {'json': told}))  # type: ignore[arg-type]
+        assert answer.status_code == 403, f'{method} {path}: {answer.status_code} {answer.text}'
+    assert tried > 25
+    assert store.all('SELECT * FROM jobs') == []
+    for tool in (
+        lambda who: tickets.claim(store, who, project, 'T-1', 's1'),
+        lambda who: screens.save(store, who, project, 'x', 'X', 'markdown'),
+        lambda who: screens.put_entry(store, who, project, 'x', {}),
+        lambda who: asks.add(store, who, project, 'Why?'),
+        lambda who: bring.open_for(store, who, project),
+    ):
+        with pytest.raises(Refused, match='guest'):
+            tool(people.who('gus'))

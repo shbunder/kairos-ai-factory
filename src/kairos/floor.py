@@ -43,6 +43,23 @@ def machines(store: Store) -> list[Row]:
     ]
 
 
+def machines_for(store: Store, who: Who) -> list[Row]:
+    """What somebody sees of them. The machines are the owner's: others see which are there and on, how full
+    the plan is, and what is set up for their own projects."""
+    every = machines(store)
+    if not who.invited:
+        return every
+    if not who.roles:
+        return []
+    out = []
+    for one in every:
+        report = {k: v for k, v in one['report'].items() if k in ('agents', 'plan', 'shows', 'runner')}
+        setup = one['report'].get('setup') or {}
+        report['setup'] = {k: v for k, v in setup.items() if who.sees(k.partition('.')[0])}
+        out.append({**{k: one[k] for k in ('id', 'name', 'kind', 'on', 'seen')}, 'report': report})
+    return out
+
+
 def one_machine(store: Store, name: str) -> Row:
     found = next((m for m in machines(store) if m['id'] == name), None)
     if found is None:
@@ -243,6 +260,8 @@ def session(store: Store, id: str) -> Row:
 
 
 def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
+    if project:
+        who.may_use(project)
     rows = store.all(
         'SELECT s.*, t.title AS about FROM sessions s'
         ' LEFT JOIN tickets t ON t.project = s.project AND t.key = s.ticket'
@@ -250,14 +269,15 @@ def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
         now() - 3 * 86400,
     )
     return [
-        crew.shown(store, r)
+        crew.shown(store, crew.as_seen(who, r))
         for r in rows
-        if (not project or r['project'] == project) and who.project in (None, r['project'])
+        if (not project or r['project'] == project) and who.sees(r['project'])
     ]
 
 
 def log(store: Store, who: Who, id: str) -> list[Row]:
-    if project := session(store, id)['project']:
+    project = session(store, id)['project']
+    if project or who.invited:
         who.may_use(project)
     return store.all(
         'SELECT * FROM (SELECT * FROM session_log WHERE session = ? ORDER BY id DESC LIMIT 400) ORDER BY id',
@@ -265,8 +285,29 @@ def log(store: Store, who: Who, id: str) -> list[Row]:
     )
 
 
+def one_session(store: Store, who: Who, id: str) -> Row:
+    said = log(store, who, id)  # first: it says no to whoever may not see this session
+    return {**crew.shown(store, crew.as_seen(who, session(store, id))), 'log': said}
+
+
+def _check_may_start(who: Who) -> None:
+    """A session works on somebody's machine, on their Claude plan. Kairos does not know yet which machines
+    are there for the members too, so it refuses. The owner starts it, or the project does by itself."""
+    if who.invited:
+        raise Refused(
+            'Kairos cannot tell yet which machines a member may use. Ask the owner to start this session.',
+            403,
+        )
+
+
+def _check_not_lead(who: Who, one: Row) -> None:
+    """The orchestrator starts sessions for the owner, so nobody else tells it what to do."""
+    if one['role'] == crew.LEAD and who.invited:
+        who.only_owner('talk to the orchestrator')
+
+
 def _may_hand_out(store: Store, who: Who, project: str) -> None:
-    who.may_use(project)
+    who.may_change(project)
     if who.session is not None and session(store, who.session)['role'] != 'orchestrator':
         raise Refused('Only the owner and the orchestrator hand out work.', 403)
 
@@ -344,6 +385,7 @@ def start(
 ) -> Row:
     """Gives a ticket to a new session."""
     _may_hand_out(store, who, project)
+    _check_may_start(who)
     settings = projects.get(store, project)['settings']
     ticket = tickets.get(store, project, key)
     role = role or _worker(settings, ticket) or crew.by_state(settings, ticket)
@@ -472,15 +514,36 @@ def say(store: Store, who: Who, id: str, text: str) -> None:
     if one['project'] is None or not one['ours']:
         raise Refused('Kairos did not start that session, so it cannot send it a message.', 409)
     _may_hand_out(store, who, one['project'])
+    _check_not_lead(who, one)
+    if one['state'] in OVER:
+        _check_may_start(who)
     if not text.strip():
         raise Refused('Say something.')
     if one['ticket'] and one['state'] == 'waiting':  # its ticket may have been taken from it meanwhile
         ticket = tickets.get(store, one['project'], one['ticket'])
         tickets.check_for_a_person(store, who, one['project'], ticket, id)
-    _say(store, who, one, text, 'you' if who.owner else 'orchestrator')
+    told = f'From {who.name}, a member of this project, not the owner:\n\n{text}' if who.invited else ''
+    _say(store, who, one, text, 'you' if who.owner or who.invited else 'orchestrator', told)
 
 
-def _say(store: Store, who: Who, one: Row, text: str, by: str) -> None:
+def hear_answer(store: Store, who: Who, ask: Row) -> None:
+    """The answer goes to the session that asked, when Kairos runs it. A member wakes up none that is over:
+    then the answer stands on the ticket, for the next one."""
+    if ask['kind'] != 'question' or not ask['session']:
+        return
+    one = store.one('SELECT * FROM sessions WHERE id = ? AND ours = 1', ask['session'])
+    if one is None or (who.invited and one['state'] in OVER):
+        return
+    name = f'{who.name}, a member of this project,' if who.invited else 'The owner'
+    text = f'You asked: {ask["question"]}\n{name} answers: {ask["answer"]}'
+    if who.invited:
+        _say(store, who, one, text, 'you')
+    else:
+        say(store, who, one['id'], text)
+
+
+def _say(store: Store, who: Who, one: Row, text: str, by: str, told: str = '') -> None:
+    """`by`: you, the orchestrator or Kairos. `told`: what the session gets, when that is more than `text`."""
     id = one['id']
     with store.change():
         if one['state'] in OVER:
@@ -488,9 +551,9 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str) -> None:
             _check_agent(store, one['project'], one['role'])
         if one['state'] in OVER and one['ticket']:
             tickets.claim(store, OWNER, one['project'], one['ticket'], id, asked=who)
-        _job(store, one['machine'], 'say', id, {'text': text})
+        _job(store, one['machine'], 'say', id, {'text': told or text})
         store.set('sessions', {'id': id}, state='starting', waiting='', updated=now())
-        _log(store, id, by, text)
+        _log(store, id, by, text, who.name)
     store.tell(one['project'], 'sessions')
 
 
@@ -499,6 +562,7 @@ def stop(store: Store, who: Who, id: str) -> None:
     if one['project'] is None or not one['ours']:
         raise Refused('Kairos did not start that session, so it does not stop it.', 409)
     _may_hand_out(store, who, one['project'])
+    _check_not_lead(who, one)
     if one['state'] == 'queued' and store.run(
         "UPDATE jobs SET state = 'dropped' WHERE session = ? AND state = 'waiting'", id
     ):
@@ -603,8 +667,8 @@ def _hear_address(store: Store, id: str, news: Row) -> None:
         store.set('sessions', {'id': id}, address=address, seen_as=str(news.get('seen_as') or '')[:200])
 
 
-def _log(store: Store, id: str, kind: str, text: str) -> None:
-    store.add('session_log', session=id, kind=kind, text=text[:20000], at=now())
+def _log(store: Store, id: str, kind: str, text: str, by: str = '') -> None:
+    store.add('session_log', session=id, kind=kind, text=text[:20000], at=now(), by=by)
 
 
 # Jobs

@@ -1,10 +1,14 @@
-"""Questions for the owner. A session asks, only the owner answers, and the answer goes back to it."""
+"""Questions a session asks. The owner answers, or a member of the project; the answer goes back to it.
+
+Some are the owner's alone: whether a session may do what Claude Code does not allow by itself, and what
+Kairos itself tells the owner, such as a limit that was reached.
+"""
 
 from kairos import projects
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.tickets import note
-from kairos.who import Who
+from kairos.who import KAIROS, MEMBER, Who
 
 
 def add(
@@ -18,7 +22,7 @@ def add(
     kind: str = 'question',
     session: str | None = None,
 ) -> Row:
-    who.may_use(project)
+    who.may_change(project)
     projects.get(store, project)
     if not question.strip():
         raise Refused('Ask something.')
@@ -43,13 +47,25 @@ def get(store: Store, id: str) -> Row:
 
 def waiting(store: Store, who: Who, project: str = '') -> list[Row]:
     rows = store.all('SELECT * FROM asks WHERE answered IS NULL ORDER BY at')
-    return [
-        r for r in rows if (not project or r['project'] == project) and who.project in (None, r['project'])
-    ]
+    return [r for r in rows if (not project or r['project'] == project) and who.sees(r['project'])]
+
+
+def owners_alone(ask: Row) -> bool:
+    return ask['kind'] != 'question' or ask['by'] == KAIROS.name
+
+
+def may_answer(who: Who, ask: Row) -> bool:
+    return who.owner or (who.roles.get(ask['project']) == MEMBER and not owners_alone(ask))
 
 
 def answer(store: Store, who: Who, id: str, text: str) -> Row:
-    who.only_owner('answer')
+    if not who.owner:
+        if not who.invited:
+            who.only_owner('answer')
+        ask = get(store, id)
+        who.may_change(ask['project'])
+        if not may_answer(who, ask):
+            who.only_owner('answer this one')
     if not text.strip():
         raise Refused('An answer needs words.')
     with store.change():
@@ -57,8 +73,9 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         if ask['kind'] == 'permission' and text == 'Allow' and 'Allow' not in ask['options']:
             raise Refused('This cannot be allowed: there was too much to show you.', 409)
         if not store.run(
-            'UPDATE asks SET answer = ?, answered = ? WHERE id = ? AND answered IS NULL', text, now(), id
-        ):
+            'UPDATE asks SET answer = ?, answered = ?, answered_by = ? WHERE id = ? AND answered IS NULL',
+            text, now(), who.name, id,
+        ):  # fmt: skip
             raise Refused('That question is already answered.', 409)
         if ask['kind'] == 'question':
             note(store, ask['project'], ask['ticket'], 'decision', f'{ask["question"]} — {text}', who.name)

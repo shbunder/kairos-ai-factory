@@ -142,6 +142,19 @@ def _owner(door: Door) -> Any:
     return Depends(check)
 
 
+def _person(door: Door) -> Any:
+    """The owner, or somebody invited. What they may do in which project is said where it is done: whatever
+    is opened this way goes through `may_use` or `may_change`."""
+
+    def check(request: Request) -> Who:
+        who = door.who(request)
+        if not who.invited:
+            who.only_owner('do this')
+        return who
+
+    return Depends(check)
+
+
 def _runner(door: Door) -> Any:
     def check(request: Request) -> str:
         who = door.who(request)
@@ -227,13 +240,18 @@ def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -
 
 def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
+    person = _person(door)
 
     @hub.get('/api/overview')
-    def overview(who: Who = owner) -> Row:
+    def overview(who: Who = person) -> Row:
         return {
-            'projects': [{**p, 'team': crew.team(p['settings'])} for p in projects.overview(store, who)],
-            'asks': asks.waiting(store, who),
-            'machines': floor.machines(store),
+            'me': {'owner': who.owner, 'name': who.name},
+            'projects': [
+                {**p, 'team': crew.team(store, p), 'role': who.roles.get(p['id'], 'owner')}
+                for p in projects.overview(store, who)
+            ],
+            'asks': [{**a, 'yours': asks.may_answer(who, a)} for a in asks.waiting(store, who)],
+            'machines': floor.machines_for(store, who),
             'sessions': floor.sessions(store, who),
             'at': now(),
         }
@@ -248,7 +266,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return projects.update(store, who, project, **{k: v for k, v in told.items() if k != 'id'})
 
     @hub.get('/api/projects/{project}/activity')
-    def activity(project: str, who: Who = owner, before: int = 0) -> list[Row]:
+    def activity(project: str, who: Who = person, before: int = 0) -> list[Row]:
         who.may_use(project)
         return store.all(
             'SELECT * FROM activity WHERE project = ? AND (? = 0 OR id < ?) ORDER BY id DESC LIMIT 100',
@@ -258,11 +276,11 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
         )
 
     @hub.get('/api/search')
-    def search(words: str, project: str = '', who: Who = owner) -> list[Row]:
+    def search(words: str, project: str = '', who: Who = person) -> list[Row]:
         return docs.search(store, who, words, project)
 
     @hub.get('/api/news')
-    async def news(request: Request, _: Who = owner) -> StreamingResponse:
+    async def news(request: Request, who: Who = person) -> StreamingResponse:
         """Tells an open page what to fetch again. Never the data itself."""
 
         async def stream() -> AsyncGenerator[str]:
@@ -270,7 +288,12 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
             yield 'event: open\ndata: {}\n\n'
             while not await request.is_disconnected():
                 after, topics = await asyncio.to_thread(store.news, after, 15.0)
-                yield f'data: {json.dumps(topics)}\n\n' if topics else ': still here\n\n'
+                try:  # they may have been taken out of a project, or let go, while this page was open
+                    now_is = await asyncio.to_thread(door.who, request)
+                except Refused:
+                    return
+                theirs = [(project, topic) for project, topic in topics if _may_hear(now_is, project)]
+                yield f'data: {json.dumps(theirs)}\n\n' if theirs else ': still here\n\n'
 
         return StreamingResponse(
             stream(),
@@ -279,28 +302,33 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
         )
 
 
+def _may_hear(who: Who, project: str) -> bool:
+    """'' is the whole factory and '*' is everything: neither names a project."""
+    return project in ('', '*') or who.sees(project)
+
+
 def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
-    owner = _owner(door)
+    person = _person(door)
     base = '/api/projects/{project}/tickets'
 
     @hub.get(base)
-    def board(project: str, who: Who = owner) -> list[Row]:
+    def board(project: str, who: Who = person) -> list[Row]:
         return tickets.board(store, who, project)
 
     @hub.post(base)
-    def add(project: str, told: Json, who: Who = owner) -> Row:
+    def add(project: str, told: Json, who: Who = person) -> Row:
         return tickets.add(store, who, project, **{'title': '', **told})
 
     @hub.get(base + '/{key}')
-    def one(project: str, key: str, who: Who = owner) -> Row:
+    def one(project: str, key: str, who: Who = person) -> Row:
         return tickets.full(store, who, project, key)
 
     @hub.patch(base + '/{key}')
-    def edit(project: str, key: str, told: Json, who: Who = owner) -> Row:
+    def edit(project: str, key: str, told: Json, who: Who = person) -> Row:
         return tickets.edit(store, who, project, key, **told)
 
     @hub.post(base + '/{key}/move')
-    def move(project: str, key: str, told: Json, who: Who = owner) -> Row:
+    def move(project: str, key: str, told: Json, who: Who = person) -> Row:
         with store.change():
             if told.get('state'):
                 tickets.move(store, who, project, key, told['state'], told.get('why', ''))
@@ -309,48 +337,41 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return tickets.full(store, who, project, key)
 
     @hub.post(base + '/{key}/comment')
-    def comment(project: str, key: str, told: Json, who: Who = owner) -> Row:
+    def comment(project: str, key: str, told: Json, who: Who = person) -> Row:
         tickets.comment(store, who, project, key, str(told.get('text', '')))
         return tickets.full(store, who, project, key)
 
     @hub.post(base + '/{key}/start')
-    def start(project: str, key: str, told: Json, who: Who = owner) -> Row:
+    def start(project: str, key: str, told: Json, who: Who = person) -> Row:
         chosen = {k: told[k] for k in ('role', 'machine', 'words') if told.get(k)}
         return floor.start(store, who, project, key, **chosen)
 
 
 def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
-    owner = _owner(door)
+    person = _person(door)
 
     @hub.post('/api/asks/{id}')
-    def answer(id: str, told: Json, who: Who = owner) -> Row:
+    def answer(id: str, told: Json, who: Who = person) -> Row:
         ask = asks.answer(store, who, id, str(told.get('answer', '')))
-        if ask['session'] and ask['kind'] == 'question':
-            one = store.one('SELECT ours FROM sessions WHERE id = ?', ask['session'])
-            if one and one['ours']:
-                floor.say(
-                    store,
-                    who,
-                    ask['session'],
-                    f'You asked: {ask["question"]}\nThe owner answers: {ask["answer"]}',
-                )
+        floor.hear_answer(store, who, ask)
         return ask
 
 
 def _document_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
+    person = _person(door)
     base = '/api/projects/{project}/docs'
 
     @hub.get(base)
-    def tree(project: str, who: Who = owner) -> list[Row]:
+    def tree(project: str, who: Who = person) -> list[Row]:
         return docs.tree(store, who, project)
 
     @hub.get(base + '/{path:path}')
-    def one(project: str, path: str, who: Who = owner) -> Row:
+    def one(project: str, path: str, who: Who = person) -> Row:
         return {**docs.get(store, who, project, path), 'history': docs.history(store, who, project, path)}
 
     @hub.put(base + '/{path:path}')
-    def save(project: str, path: str, told: Json, who: Who = owner) -> Row:
+    def save(project: str, path: str, told: Json, who: Who = person) -> Row:
         return docs.save(
             store, who, project, path, str(told.get('body', '')), told.get('title', ''), told.get('version')
         )
@@ -363,13 +384,14 @@ def _document_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
 def _screen_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
+    person = _person(door)
 
     @hub.get('/api/projects/{project}/screens')
-    def all(project: str, who: Who = owner) -> list[Row]:
+    def all(project: str, who: Who = person) -> list[Row]:
         return screens.every(store, who, project)
 
     @hub.get('/api/projects/{project}/screens/{id}')
-    def one(project: str, id: str, who: Who = owner) -> Row:
+    def one(project: str, id: str, who: Who = person) -> Row:
         return screens.get(store, who, project, id)
 
     @hub.delete('/api/projects/{project}/screens/{id}')
@@ -378,20 +400,20 @@ def _screen_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return {'ok': True}
 
     @hub.get('/api/projects/{project}/screens/{id}/page')
-    def page(project: str, id: str, who: Who = owner) -> HTMLResponse:
+    def page(project: str, id: str, who: Who = person) -> HTMLResponse:
         """The project's own HTML. Sealed by this header, also when somebody opens the address itself."""
         return HTMLResponse(
             screens.get(store, who, project, id)['content'], headers={'Content-Security-Policy': SEALED}
         )
 
     @hub.post('/api/projects/{project}/files')
-    def upload(project: str, file: Annotated[UploadFile, File()], who: Who = owner) -> Row:
+    def upload(project: str, file: Annotated[UploadFile, File()], who: Who = person) -> Row:
         data = file.file.read(bring.LARGEST + 1)
         return {'id': bring.picture(store, who, project, file.filename or '', file.content_type or '', data)}
 
     @hub.get('/api/files/{id}')
-    def download(id: str, _: Who = owner) -> FileResponse:
-        row = bring.picture_file(store, id)
+    def download(id: str, who: Who = person) -> FileResponse:
+        row = bring.picture_file(store, who, id)
         headers = {'Cache-Control': 'private, max-age=86400'}
         return FileResponse(store.files / row['id'], media_type=row['type'], headers=headers)
 
@@ -422,39 +444,40 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
 def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
+    person = _person(door)
 
     @hub.get('/api/projects/{project}/sessions')
-    def all(project: str, who: Who = owner) -> list[Row]:
+    def all(project: str, who: Who = person) -> list[Row]:
         return floor.sessions(store, who, project)
 
     @hub.get('/api/projects/{project}/roles/{id}')
-    def role(project: str, id: str, who: Who = owner) -> Row:
+    def role(project: str, id: str, who: Who = person) -> Row:
         return floor.role(store, who, project, id)
 
     @hub.get('/api/sessions/{id}')
-    def one(id: str, who: Who = owner) -> Row:
-        return {**crew.shown(store, floor.session(store, id)), 'log': floor.log(store, who, id)}
+    def one(id: str, who: Who = person) -> Row:
+        return floor.one_session(store, who, id)
 
     @hub.post('/api/sessions/{id}/say')
-    def say(id: str, told: Json, who: Who = owner) -> Row:
+    def say(id: str, told: Json, who: Who = person) -> Row:
         floor.say(store, who, id, str(told.get('text', '')))
         return {'ok': True}
 
     @hub.post('/api/sessions/{id}/stop')
-    def stop(id: str, who: Who = owner) -> Row:
+    def stop(id: str, who: Who = person) -> Row:
         floor.stop(store, who, id)
         return {'ok': True}
 
     @hub.get('/api/projects/{project}/branches')
-    def branches(project: str, who: Who = owner) -> list[Row]:
+    def branches(project: str, who: Who = person) -> list[Row]:
         return floor.branches(store, who, project)
 
     @hub.get('/api/projects/{project}/changes/{branch:path}')
-    def changes(project: str, branch: str, who: Who = owner) -> Row:
+    def changes(project: str, branch: str, who: Who = person) -> Row:
         return floor.changes(store, who, project, branch)
 
     @hub.get('/api/projects/{project}/thread')
-    def thread(project: str, who: Who = owner) -> Row:
+    def thread(project: str, who: Who = person) -> Row:
         return {'messages': floor.thread(store, who, project), 'session': floor.orchestrator(store, project)}
 
     @hub.post('/api/projects/{project}/thread')
