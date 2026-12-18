@@ -90,7 +90,7 @@ export function Board({ project, part, sessions, asks, overview }) {
       ${writes && html`<button class="btn main-act" onClick=${() => setAdding(true)} title="New ticket (C)"><${Icon} name="plus" size=${15} width=${2} />New ticket</button>`}
     </div>
     <div class="holds">
-      ${tickets.length === 0 ? html`<div class="page"><div class="empty"><h2>No tickets yet</h2><p>Add the first one, or tell the orchestrator what you want and let it write them.</p></div></div>` : html`<div class="board">
+      ${tickets.length === 0 ? html`<div class="page"><div class="empty"><h2>No tickets yet</h2><p>Add the first one, or tell ${project.team.some((one) => one.lead && one.id === 'product') ? 'Product' : 'the orchestrator'} what you want and let it write them.</p></div></div>` : html`<div class="board">
         ${Object.entries(COLUMNS).map(([id, title]) => { const mine = states.filter((s) => s.column === id); const inside = seen.filter((t) => mine.some((s) => s.id === t.state));
           return html`<section class="col" aria-label=${title}><header><h2>${title}</h2><span class="faint">${inside.length}${filtered ? ` of ${tickets.filter((t) => mine.some((s) => s.id === t.state)).length}` : ''}</span></header>
             <div>${(id === 'backlog' ? [...mine].reverse() : mine).map((state) => html`<${Group} key=${state.id} state=${state} column=${id} project=${project.id} tickets=${order(inside.filter((t) => t.state === state.id), id)} most=${at_most[state.id]} sessions=${byId} selected=${open} drag=${drag} base=${base} />`)}</div></section>`; })}

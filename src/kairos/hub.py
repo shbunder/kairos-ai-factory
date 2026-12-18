@@ -279,6 +279,10 @@ def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -
         given = only(told, {'address': str, 'name': str})
         return crew.invite(store, who, given.get('address', ''), given.get('name', ''), settings.owner_email)
 
+    @hub.post('/api/projects/{project}/leads')
+    def add_leads(project: str, who: Who = owner) -> Row:
+        return crew.add_leads(store, who, project)
+
     @hub.put('/api/people/{id}/projects/{project}')
     def let_into(id: str, project: str, told: Json, who: Who = owner) -> Row:
         crew.let_into(store, who, id, project, only(told, {'role': str}).get('role', ''))
@@ -302,6 +306,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 {
                     **p,
                     'team': crew.team(store, p),
+                    'missing_leads': [one['name'] for one in crew.missing_leads(p['settings'])],
                     'role': who.roles.get(p['id'], 'owner'),
                     'kinds': sorting.every(p['settings']),
                     'week': decisions.week(store, p['id']),
