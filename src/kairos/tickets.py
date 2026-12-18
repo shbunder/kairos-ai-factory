@@ -287,7 +287,7 @@ def add(
         who.only_owner(f'add a ticket in {state}')
     chosen = {k: v for k, v in fields.items() if k in EDITABLE and v is not None}
     _check_lead_adds(store, who, settings, state, chosen)
-    _check_scheduled_adds(who, states[0], state, chosen)
+    _check_scheduled_adds(who, states[0], state, {**chosen, 'key': key})
     if chosen.get('assignee'):
         _check_hands_out(store, who, project, {'assignee': ''})
     with store.change():
@@ -434,7 +434,7 @@ def _check_scheduled_adds(who: Who, first: str, state: str, chosen: Row) -> None
         return
     if chosen.get('type') != 'finding' or state != first:
         raise Refused(f'A session on a schedule adds tickets of the type finding only, in {first}.', 403)
-    if given := [name for name in ('assignee', 'branch', 'covers', 'blocked_by') if chosen.get(name)]:
+    if given := [name for name in ('key', 'assignee', 'branch', 'covers', 'blocked_by') if chosen.get(name)]:
         raise Refused(f'A session on a schedule does not say {given[0]} of what it found.', 403)
 
 

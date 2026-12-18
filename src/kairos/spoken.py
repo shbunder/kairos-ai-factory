@@ -45,6 +45,8 @@ SAYS = {
     'fails_more': 'more fails in a check on the main branch than this finding said',
     'fails_again': 'a check fails on the main branch again. It passed since this finding was made',
     'passes': 'a check on the main branch passes again: every job that failed has passed',
+    # to a session on a schedule
+    'known': 'this ticket is open already. Add it no second time',
     # questions and answers
     'ticket_full': 'told the owner: this ticket had all the sessions it may have. Nothing more starts on it',
     'day_full': 'told the owner: this project had all the sessions it may have in 24 hours. Nothing more'

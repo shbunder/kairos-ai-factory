@@ -115,9 +115,10 @@ class Workspaces:
 
     def for_once(self, project: str, repo: str, base: str, session: str) -> Path:
         """A copy of its own for a session on a schedule, on the newest main branch and on no branch. Its
-        commits and branches reach no other folder here. A push is refused twice: to this repository, also
-        when hooks are skipped, and by a hook to any other. That stops a mistake. It does not stop a session
-        that means to: it works as the user of this machine, with that user's git."""
+        commits and branches reach no other folder here. A push is refused twice: by a hook, and, for when
+        hooks are skipped, because git rewrites every address it pushes to into none. That stops a mistake.
+        It does not stop a session that means to: it works as the user of this machine, with that user's
+        git. What gets through stands in docs/how-it-works.md."""
         main = self.refresh(project, repo)
         folder = self.root / project / ONCE / session
         with self._lock:
@@ -130,12 +131,18 @@ class Workspaces:
                 self._git(folder, 'config', f'url.{used}.insteadOf', given)
             self._git(folder, 'remote', 'set-url', 'origin', repo)
             self._git(folder, 'remote', 'set-url', '--push', 'origin', NO_PUSH)
+            # Every address begins with nothing. The longest beginning wins, so this repository is named too:
+            # the machine's own git may rewrite a part of its address.
+            for address in ('', repo.removesuffix('.git')):
+                self._git(folder, 'config', '--add', f'url.{NO_PUSH}/.pushInsteadOf', address)
             tip = self._git(main, 'rev-parse', f'origin/{_branch(base)}')
             self._git(folder, 'update-ref', f'refs/remotes/origin/{base}', tip)
             hook = folder / '.git' / 'hooks' / 'pre-push'
             hook.parent.mkdir(exist_ok=True)
             hook.write_text(NO_PUSH_HOOK)
             hook.chmod(0o755)
+            # The machine's own git may look for hooks elsewhere.
+            self._git(folder, 'config', 'core.hooksPath', str(hook.parent.resolve()))
             self._git(folder, 'checkout', '--quiet', '--detach', tip)
         return folder
 

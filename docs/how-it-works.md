@@ -131,20 +131,28 @@ The regular upkeep of a project: a session that starts at a set time, without a 
 
 **When it starts.** The hub looks every few seconds. What is due goes before tickets that start by themselves. The same limits hold as for a ticket, by the same function `why_not`: a place on the machine, the sessions of the day, how many that agent does at once, a Claude plan that is 90% used. Without room it waits, and the list says why. It also waits as long as the one before it is at work, also when that one waits for you. One that was missed, such as while the hub was off, is done once, however often its time came by. One that started and failed is not tried again before its next time.
 
-**What it may do.** With its key the hub takes two things from it: a new ticket of the type `finding`, in the first state of the board, and a comment. All else that changes something is refused, also what a later version adds: moving or changing a ticket, a document, a role text, a screen, a decision, a question for you, another session. It can only ask you for a permission, as any session.
+**What it may do.** With its key the hub takes two things from it: a new ticket of the type `finding`, in the first state of the board and with the next free key, and a comment. Nothing limits how many it adds but its time. All else that changes something is refused, also what a later version adds: moving or changing a ticket, a document, a role text, a screen, a decision, a question for you, another session. It can only ask you for a permission, as any session.
 
-**No doubles.** It gets the titles of what is open when it starts, the newest 150. The hub refuses a finding whose title has the same words as a ticket that is open or was given up, whatever their order. It compares words and understands nothing: the same finding in other words comes through. What is done and is found again is a new finding.
+**No doubles.** It gets the titles of what is open when it starts, the newest 150, each in quotes on one line and cut to 200 signs: others wrote them, so they are information and no orders. The hub refuses a finding whose title has the same words as a ticket that is open or was given up, whatever their order. It compares words and understands nothing: the same finding in other words comes through. What is done and is found again is a new finding.
 
 **Where it stops.**
 
 - *Minutes.* The hub counts them from the start, also while it waits for a place or for you, and then stops the session. When its machine is off, it is over for the hub and its key is dead; its program is stopped once that machine is back.
-- *Dollars*, when you give them. This is what Claude counts at API prices; a plan is not billed this way. Claude Code stops by itself at that amount. The hub hears what a session used only when a turn is over, and stops it then if it is still there. What a turn used that was cut off is not known.
+- *Dollars*, when you give them. This is what Claude Code reckons the same work would cost at API prices. On a plan nobody pays them, and they do not say how much of the plan is used: rely on the minutes. Claude Code stops by itself once it is over that amount. It looks only after each answer of the model, so it ends somewhat above: one with a limit of $0.01 stopped at $0.036. The hub hears what a session used only when a turn is over, and stops it then if it is still there. What a turn used that was cut off is not known.
 
 One that is over is not woken up.
 
 **What happened** shows when each one started, and when it is over: after how long, which findings it added, what it said last, and whether it failed or reached its limit. The orchestrator is not told of that; it does hear of the findings, as of any other.
 
-**What the hub cannot hold.** The hub rules over its own tickets and documents, and not over a machine. There the runner does what it can: the session works in a copy of the repository of its own, on no branch, which is removed within a minute after it ends. A push from there is refused, to this repository and by a hook to any other. That stops a mistake, and not a session that means to get around it: it has a shell, runs as the user of that machine, and can reach what that user can, such as git with that user's access, other folders and the network. What stands against that is the project's setting on what a session may do without asking, and a key for the repository that may only read. A machine whose runner is older than this gets none, and neither does an agent that works outside its machine, such as in Claude's cloud.
+**What the hub cannot hold.** The hub rules over its own tickets and documents, and not over a machine. There the runner does what it can: the session works in a copy of the repository of its own, on no branch, which is removed within a minute after it ends. A `git push` from that copy is refused twice: by a hook, also when the machine's git looks for hooks elsewhere, and, when hooks are skipped, because the copy's git turns every address it pushes to into one that does not exist.
+
+That stops a mistake, and not a session that means to get around it. It has a shell and runs as the same user as the runner, so it can do what that user can:
+
+- *Push all the same:* change the git settings of its copy, give a remote an address of its own for pushing, use another folder or a clone it makes itself, or a program other than `git push`, such as `gh`. One case needs no change of settings: when the machine's own git has a `pushInsteadOf` for an address, a push there that skips the hook goes through. The address of this repository as the project has it is refused then too.
+- *Take another key of Kairos:* it can read `runner.toml`, with the key of the machine, and the keys of other sessions on that machine. With the machine's key it can get the key of a session there. To the hub it then is that session, and may do what that one may, such as move a ticket. This is so for every session a runner starts, and the hub cannot see it.
+- *Reach the rest:* other folders, the network, and whatever that user is signed in to.
+
+What stands against that is the project's setting on what a session may do without asking, and a key for the repository that may only read. A machine whose runner is older than this gets none, and neither does an agent that works outside its machine, such as in Claude's cloud.
 
 **What it costs.** Each one counts for the sessions of the day and uses your Claude plan. The list says about how many sessions a week it comes to.
 
