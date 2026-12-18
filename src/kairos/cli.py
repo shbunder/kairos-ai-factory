@@ -93,7 +93,11 @@ def _asked(what: str) -> str:
 
 
 def _connect(address: str) -> None:
-    connect_agents(address, _asked('The key for Claude Code, from Settings, Connect Claude Code'), agents())
+    try:
+        key = _asked('The key for Claude Code, from Settings, Connect Claude Code')
+        connect_agents(address, key, agents())
+    except KeyboardInterrupt:
+        raise Refused('Stopped before Claude Code was connected: run `kairos connect` again.') from None
     print(f'Connected to {address}. Every session you open here from now on reaches the factory.')
 
 
