@@ -113,6 +113,41 @@ def test_it_is_for_a_person(store: Store, project: str) -> None:
     assert floor.start(store, OWNER, project, 'T-1')['role'] == 'builder'  # a person may hand it on
 
 
+def only_the_owner_in_building(store: Store) -> None:
+    states = projects.get(store, 'thing')['settings']['states']
+    settings(store, states=[{**s, 'owner': True} if s['id'] == 'building' else s for s in states])
+
+
+def test_only_the_owner_moves_tickets_to_the_state_it_goes_to(store: Store, project: str) -> None:
+    ready(store)
+    only_the_owner_in_building(store)
+    holds(store, 'owner', 'Only the owner can move a ticket to Building', 'the owner starts it')
+    assert tickets.get(store, project, 'T-1')['state'] == 'ready'
+    assert floor.start(store, OWNER, project, 'T-1')['state'] == 'queued'
+    assert tickets.get(store, project, 'T-1')['state'] == 'building'
+
+
+def test_what_the_owner_moved_there_starts_by_itself(store: Store, project: str) -> None:
+    ready(store)
+    only_the_owner_in_building(store)
+    tickets.move(store, OWNER, project, 'T-1', 'building')
+    assert why(store)['rule'] == 'soon' and floor.dispatch(store) == ['T-1']
+
+
+def test_waking_one_up_does_not_move_its_ticket_past_the_owner_either(store: Store, project: str) -> None:
+    ready(store, auto=False)
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    floor.end(store, id, 'ended')
+    tickets.move(store, OWNER, project, 'T-1', 'ready')
+    only_the_owner_in_building(store)
+    with pytest.raises(Refused, match='Only the owner can move a ticket to Building'):
+        floor.say(store, boss(store), id, 'Go on')
+    assert floor.session(store, id)['state'] == 'ended'
+    assert tickets.get(store, project, 'T-1')['state'] == 'ready'
+    floor.say(store, OWNER, id, 'Go on')
+    assert tickets.get(store, project, 'T-1')['state'] == 'building'
+
+
 def test_it_had_as_many_sessions_as_a_ticket_gets(store: Store, project: str) -> None:
     ready(store, sessions_per_ticket=2)
     had(store, 2)

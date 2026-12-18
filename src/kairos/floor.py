@@ -723,6 +723,18 @@ def _for_a_person(here: Scene, wish: Wish) -> Reason | None:
     return None
 
 
+def _owner_moves_it(here: Scene, wish: Wish) -> Reason | None:
+    if here.column[wish.ticket['state']] != 'backlog':
+        return None  # it stays where it is
+    try:
+        tickets.check_owners_state(
+            wish.who, next(s for s in here.settings['states'] if s['id'] == here.first)
+        )
+    except Refused as no:
+        return Reason('owner', f'{no.said} So the owner starts it, or moves it there.')
+    return None
+
+
 def _no_role(here: Scene, wish: Wish) -> Reason | None:
     if not wish.role:
         where = here.title[wish.ticket['state']]
@@ -854,8 +866,8 @@ def _not_by_itself(here: Scene, wish: Wish) -> Reason | None:
 RAISE = 'The owner can raise the number in the project settings.'
 # What stops everybody, in the order it is told.
 STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _stands_nowhere, _waits, _for_a_person, _no_role, _no_repository, _had_its_sessions, _no_machine,
-    _day_is_full, _agent_is_busy, _no_place_in_state,
+    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, _no_role, _no_repository, _had_its_sessions,
+    _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
 )  # fmt: skip
 # What only keeps a ticket from starting by itself.
 HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
