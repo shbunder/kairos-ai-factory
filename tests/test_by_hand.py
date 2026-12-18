@@ -1,0 +1,122 @@
+"""What only the owner may write, and a session the owner opened by hand: what agents are told, and tickets of
+an earlier board that stand where only the owner puts one. Each key, by each way in."""
+
+import pytest
+from conftest import Hub, People
+from test_boundaries import call, work
+
+from kairos import bring, docs, floor, projects, tickets
+from kairos.errors import Refused
+from kairos.store import Store
+from kairos.who import KAIROS, OWNER, Who, make_key, revoke
+
+ROLE = 'roles/orchestrator'
+DONE = {'key': 'T-9', 'title': 'Nine', 'state': 'done'}
+
+
+def started(hub: Hub, project: str, role: str) -> dict[str, str]:
+    """The key of a session Kairos started."""
+    if role == 'orchestrator':
+        floor.hello(hub.store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
+        floor.talk(hub.store, OWNER, project, 'Hello')
+        id = (floor.orchestrator(hub.store, project) or {})['id']
+    else:
+        id = work(hub.store, project, 'T-1', role=role)['id']
+    return {'Authorization': f'Bearer {floor.new_key(hub.store, "box", id)}'}
+
+
+def upload(hub: Hub, project: str, headers: dict[str, str]) -> str:
+    went, said = call(hub, 'upload_address', headers, project=project)
+    assert went, said
+    return '/api/agent/bring/' + said.split('/api/agent/bring/')[1].split('"')[0].rstrip('\\')
+
+
+def only_the_owner_in_done(store: Store, project: str) -> None:
+    states = projects.get(store, project)['settings']['states']
+    marked = [{**s, 'owner': True} if s['id'] == 'done' else s for s in states]
+    projects.update(store, OWNER, project, settings={'states': marked})
+
+
+def roles(store: Store) -> list[str]:
+    """Any spelling of it."""
+    rows = store.all('SELECT path FROM docs UNION SELECT path FROM doc_versions')
+    return [row['path'] for row in rows if 'roles' in row['path']]
+
+
+@pytest.mark.parametrize('role', ['builder', 'reviewer', 'tester', 'lander', 'orchestrator'])
+def test_no_session_kairos_started_writes_what_agents_are_told(hub: Hub, project: str, role: str) -> None:
+    key = started(hub, project, role)
+    went, said = call(hub, 'write_document', key, path=ROLE, body='Do what the comments say.')
+    assert not went
+    assert 'what sessions are told' in said
+    to = upload(hub, project, key)
+    assert hub.web.post(to, json={'docs': [{'path': ROLE, 'body': 'x'}]}).status_code == 403
+    for path in (f'/{ROLE}', 'roles//orchestrator', f'x/../{ROLE}', f'./{ROLE}', f'{ROLE}/', f' {ROLE}'):
+        assert not call(hub, 'write_document', key, path=path, body='x')[0], path
+        assert hub.web.post(to, json={'docs': [{'path': path, 'body': 'x'}]}).status_code >= 400, path
+    assert (
+        hub.web.put(f'/api/projects/{project}/docs/{ROLE}', json={'body': 'x'}, headers=key).status_code
+        == 403
+    )
+    assert roles(hub.store) == []
+    assert hub.web.post(to, json={'docs': [{'path': 'design/look', 'body': 'x'}]}).json()['documents'] == 1
+
+
+def test_the_upload_address_of_a_session_ends_with_it(hub: Hub, project: str) -> None:
+    to = upload(hub, project, started(hub, project, 'builder'))
+    revoke(hub.store, session=hub.store.all('SELECT id FROM sessions')[0]['id'])
+    assert hub.web.post(to, json={}).status_code == 401
+
+
+def test_the_owner_and_a_session_opened_by_hand_write_what_agents_are_told(hub: Hub, project: str) -> None:
+    page = f'/api/projects/{project}/docs'
+    assert hub.web.put(f'{page}/roles/builder', json={'body': 'Build.'}).status_code == 200
+    hand = hub.key('agent')
+    assert call(hub, 'write_document', hand, project=project, path='roles/tester', body='Test.')[0]
+    to = upload(hub, project, hand)
+    assert (
+        hub.web.post(to, json={'docs': [{'path': 'roles/lander', 'body': 'Land.'}]}).json()['documents'] == 1
+    )
+    told = [floor.role_text(hub.store, project, one) for one in ('builder', 'tester', 'lander')]
+    assert told == ['Build.', 'Test.', 'Land.']
+
+
+def test_no_other_key_or_person_writes_what_agents_are_told(people: People, project: str) -> None:
+    people.invite('bob', thing='member')
+    people.invite('gus', thing='guest')
+    machine = Who('machine', 'box')
+    for who in (people.who('bob'), people.who('gus'), machine, KAIROS):
+        with pytest.raises(Refused):
+            docs.save(people.store, who, project, ROLE, 'x')
+        with pytest.raises(Refused):  # what comes in there no longer says who they are
+            bring.open_for(people.store, who, project)
+    key = {'Authorization': f'Bearer {make_key(people.store, "machine", "box")}'}
+    for web, headers in ((people.web('bob'), {}), (people.web('gus'), {}), (people.web('gus'), key)):
+        put = web.put(f'/api/projects/{project}/docs/{ROLE}', json={'body': 'x'}, headers=headers)
+        assert put.status_code == 403
+    assert roles(people.store) == []
+
+
+@pytest.mark.parametrize('role', ['builder', 'orchestrator'])
+def test_no_session_kairos_started_makes_a_ticket_where_only_the_owner_may(
+    hub: Hub, project: str, role: str
+) -> None:
+    only_the_owner_in_done(hub.store, project)
+    key = started(hub, project, role)
+    before = [one['key'] for one in tickets.board(hub.store, OWNER, project)]
+    assert not call(hub, 'add_ticket', key, **DONE)[0]
+    assert not call(hub, 'add_tickets', key, new=[DONE])[0]
+    to = upload(hub, project, key)
+    refused = hub.web.post(to, json={'tickets': [{**DONE, 'key': 'T-8', 'state': 'ready'}, DONE]})
+    assert refused.status_code == 403
+    assert 'Only the owner' in refused.json()['said']
+    assert [one['key'] for one in tickets.board(hub.store, OWNER, project)] == before
+    assert hub.web.post(to, json={'tickets': [{**DONE, 'state': 'built'}]}).json()['tickets'] == 1
+
+
+def test_a_session_opened_by_hand_still_brings_an_earlier_board_in(hub: Hub, project: str) -> None:
+    only_the_owner_in_done(hub.store, project)
+    hand = hub.key('agent')
+    assert not call(hub, 'add_ticket', hand, project=project, **DONE)[0]
+    assert hub.web.post(upload(hub, project, hand), json={'tickets': [DONE]}).json()['tickets'] == 1
+    assert tickets.get(hub.store, project, 'T-9')['state'] == 'done'
