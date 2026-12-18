@@ -3,7 +3,8 @@ import { Talos } from './talos.js';
 import { Run } from './sessions.js';
 import { html, useState, Icon, MACHINE, act, go, ago, day, Ask, Copy, Dialog, whatShows } from './lib.js';
 
-export function Machine({ m }) {
+// `kairos`: the factory's own version. With it, the card also says which version the runner has.
+export function Machine({ m, kairos }) {
   const plan = m.report.plan || [];
   const ends = m.report.signed_in_until;
   const days = ends && (ends - Date.now() / 1000) / 86400;
@@ -13,6 +14,9 @@ export function Machine({ m }) {
     ${m.report.trouble && html`<p class="c-trouble">${m.report.trouble}</p>`}
     ${m.on && m.report.shows !== undefined && html`<p class="row faint" style="align-items:flex-start;font-size:12px"><${Icon} name="smartphone" size=${14} /><span>${whatShows(m.report)}</span></p>`}
     ${days < 7 && html`<p class="row ${days < 3 ? 'c-trouble' : 'c-bronze'}" style="align-items:flex-start"><${Icon} name="key-round" size=${14} /><span>The Claude sign-in here ends ${day(ends)}. On this machine, run: <span class="mono">claude auth login</span></span></p>`}
+    ${kairos && m.report.runner && (m.old
+      ? html`<div class="c-bronze"><p class="row" style="align-items:flex-start"><${Icon} name="triangle-alert" size=${14} /><span>Its runner is old: Kairos ${m.report.runner}. The factory has ${kairos}. On this machine, run this, and then stop its runner and start it again:</span></p><${Copy} text="uv tool upgrade kairos" /></div>`
+      : html`<p class="faint" style="font-size:12px">Kairos ${m.report.runner}</p>`)}
   </article>`;
 }
 

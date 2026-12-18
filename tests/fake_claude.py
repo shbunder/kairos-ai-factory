@@ -58,6 +58,12 @@ def main() -> None:
         print('Current week (all models): 78% used · resets Dec 18, 2am (UTC)')
     elif sys.argv[1:2] == ['agents']:
         print(os.environ.get('FAKE_AGENTS', '[]'))
+    elif sys.argv[1:2] == ['plugin']:
+        given = sys.stdin.read()
+        with Path(os.environ['FAKE_LOG']).open('a') as file:
+            file.write(json.dumps({'args': sys.argv[1:], 'given': given}) + '\n')
+        if sys.argv[2] == os.environ.get('FAKE_PLUGIN_FAILS'):
+            sys.exit(f'no such thing: {given}')
     else:
         log = Path(os.environ['FAKE_LOG'])
         seen = {'args': sys.argv[1:], 'folder': str(Path.cwd()), 'env': sorted(os.environ)}

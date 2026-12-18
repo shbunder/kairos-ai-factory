@@ -73,6 +73,11 @@ class CodingAgent(Protocol):
         its sessions can be seen in the agent's own app."""
         ...
 
+    def connect(self, address: str, key: str) -> None:
+        """Gives the sessions a person opens on this machine the factory's tools, from now on. The key
+        goes where this agent keeps its secrets, and never on a command line."""
+        ...
+
     def others(self) -> list[Row] | None:
         """Sessions a person opened on this machine: id, name, state, waiting, folder, started. None when
         it cannot be told now: then nothing is taken to be over."""

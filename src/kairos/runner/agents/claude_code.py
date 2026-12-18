@@ -8,17 +8,22 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order, claude_seen
 from kairos.runner.machine import ask
 from kairos.store import Row
 
 # The orchestrator hands out work; it has no hands of its own.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
+# Where the plugin comes from, and the name it has once it is there.
+MARKETPLACE = 'shbunder/kairos-ai-factory'
+PLUGIN = 'kairos@kairos'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
 
@@ -128,6 +133,11 @@ class ClaudeCode:
         out['plan'] = _plan(ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env))
         return out
 
+    def connect(self, address: str, key: str) -> None:
+        """The plugin, for this user. Asked by the person at the machine, so in their own environment."""
+        _plugin('install', 'kairos', '--marketplace', MARKETPLACE)
+        _plugin('configure', PLUGIN, '--values-stdin', given=json.dumps({'address': address, 'key': key}))
+
     def others(self) -> list[Row] | None:
         listed = _json(ask('claude', 'agents', '--json', env=_clean_environment()))
         if listed is None:
@@ -144,6 +154,24 @@ class ClaudeCode:
             for one in listed
             if one.get('sessionId')
         ]
+
+
+def _plugin(*words: str, given: str = '') -> None:
+    command = ['claude', 'plugin', *words]
+    try:
+        done = subprocess.run(
+            command, input=given, capture_output=True, text=True, timeout=180, check=False
+        )  # fmt: skip
+        said = '' if done.returncode == 0 else (done.stderr.strip() or done.stdout.strip() or 'nothing')
+    except subprocess.TimeoutExpired:
+        said = 'nothing, for three minutes'
+    if said:
+        if given:  # it may repeat the key it was given
+            said = said.replace(json.loads(given)['key'], '(the key)')
+        raise Refused(
+            f'`{" ".join(command)}` did not work. Claude Code said: {said[-500:]}\n'
+            'An old Claude Code may not know this command: run `claude update` and try again.'
+        )
 
 
 def _json(text: str) -> Any:

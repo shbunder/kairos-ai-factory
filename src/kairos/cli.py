@@ -4,6 +4,7 @@ import argparse
 import signal
 import sys
 import threading
+from getpass import getpass
 from pathlib import Path
 
 import uvicorn
@@ -12,6 +13,8 @@ from kairos.backup import copy_to
 from kairos.errors import Refused
 from kairos.hub import make_hub
 from kairos.runner import config
+from kairos.runner.agents import agents
+from kairos.runner.connect import connect as connect_agents
 from kairos.runner.run import Runner
 from kairos.settings import Settings
 from kairos.store import Store
@@ -52,6 +55,29 @@ def join(args: argparse.Namespace) -> None:
     headers = dict(one.split('=', 1) for one in args.header)
     config.write(path, args.address, secret, args.repo, headers)
     print(f'Written: {path}. Start with `kairos runner`.')
+    if args.connect:
+        _connect(args.address.rstrip('/'), args.connect)
+    else:
+        print(
+            'To let the sessions you open here yourself reach the factory too: make a key under Settings, '
+            'Connect Claude Code, and run `kairos connect`.'
+        )
+
+
+def connect(args: argparse.Namespace) -> None:
+    address = config.read(config.config_path()).address
+    _connect(address, args.key or _asked_key())
+
+
+def _asked_key() -> str:
+    if sys.stdin.isatty():
+        return getpass('The key, from Settings, Connect Claude Code (it does not show): ').strip()
+    return sys.stdin.readline().strip()
+
+
+def _connect(address: str, key: str) -> None:
+    connect_agents(address, key, agents())
+    print(f'Connected to {address}. Every session you open here from now on reaches the factory.')
 
 
 def runner(_: argparse.Namespace) -> None:
@@ -96,7 +122,16 @@ def build() -> argparse.ArgumentParser:
     )
     one.add_argument('--header', action='append', default=[], help='sent with every call: Name=value')
     one.add_argument('--again', action='store_true', help='replace what was there')
+    one.add_argument(
+        '--connect', metavar='KEY', help='also do what `kairos connect` does, with this key for Claude Code'
+    )
     one.set_defaults(do=join)
+
+    one = commands.add_parser(
+        'connect', help='let the sessions you open yourself on this machine reach the factory it joined'
+    )
+    one.add_argument('--key', help='a key for Claude Code, from the settings page; left out, it is asked')
+    one.set_defaults(do=connect)
 
     one = commands.add_parser('runner', help='do the work on this machine')
     one.set_defaults(do=runner)

@@ -44,6 +44,18 @@ A machine that reaches GitHub with an SSH key, while the project gives an `https
 
 With `tmux` on the machine (`sudo apt install tmux`, `brew install tmux`), the sessions started there can also show in the Claude app. Only those of agents that are set to it in the project's settings do; as it comes, that is the orchestrator. `tmux attach -t kairos-<first eight characters of the session's id>` opens one that shows there in a terminal.
 
+## Claude Code on a machine that joined
+
+The sessions Kairos starts reach the board by themselves. For the ones you open yourself, make a key under **Settings**, *Connect Claude Code*, and on that machine run:
+
+```sh
+kairos connect
+```
+
+It asks for the key, tries it at the factory, installs the Kairos plugin and gives it the address and the key. Claude Code keeps the key with its own secrets. A session that is open already has to be opened again. `kairos connect --key KEY` does the same without asking, and `kairos join ... --connect KEY` does both at once; a key typed in a command stays in the shell's history.
+
+This needs a key for Claude Code. The machine's own key only takes work, and yours would let every session answer for you, so neither is taken. To stop it, end the key under *Settings*, *Keys*.
+
 ## From outside, through Cloudflare
 
 1. A tunnel with `factory.example.com` to `http://localhost:7450`.
@@ -55,7 +67,7 @@ With `tmux` on the machine (`sudo apt install tmux`, `brew install tmux`), the s
      --header CF-Access-Client-Id=ID --header CF-Access-Client-Secret=SECRET
    ```
 
-   The **plugin** on another machine cannot send a service token yet. It needs a second Access application with the policy *Bypass* for the paths `/mcp` and `/api/agent`. Programs go there with a Kairos key of their own; without one they get nothing.
+   The **plugin** on another machine (see `kairos connect` above) cannot send a service token yet. It needs a second Access application with the policy *Bypass* for the paths `/mcp` and `/api/agent`. Programs go there with a Kairos key of their own; without one they get nothing.
 4. `~/.config/kairos/hub.env`, then `systemctl --user restart kairos-hub`:
 
 ```sh
@@ -85,9 +97,13 @@ With the Access lines, a sign-in at Cloudflare with your address is also your si
 
 ## A newer version
 
+On the machine of the hub:
+
 ```sh
 uv tool upgrade kairos && systemctl --user restart kairos-hub kairos-runner
 ```
+
+On every other machine, `uv tool upgrade kairos`, and then start its runner again: `systemctl --user restart kairos-runner`, or on a Mac stop it with Ctrl-C and run `kairos runner`. **Settings** shows which version each runner has, and marks one that is older than the hub. The hub never updates a machine: you do. The last number of a version counts the changes up to it.
 
 Sessions at work stop with the runner and go on where they were when it is back.
 
