@@ -20,6 +20,8 @@ LARGEST = 12 * 1024 * 1024
 def open_for(store: Store, who: Who, project: str) -> str:
     """The word in the address."""
     who.may_change(project)
+    if not who.owner and who.kind != 'agent':  # what comes in there counts as an agent's, not as theirs
+        raise Refused('Only the owner and a Claude session bring files in this way.', 403)
     projects.get(store, project)
     return make_key(store, 'upload', who.name, project, who.session, expires=now() + HOUR)
 
