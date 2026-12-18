@@ -34,7 +34,7 @@ QUOTED = re.compile(r'"([^"\\]|\\.)*"')
 SENTENCE = '|'.join(re.escape(one) for one in spoken.SAYS.values())
 LINE = re.compile(
     rf'(Kairos \| (the owner )?|(Unknown|You|Session ""|Member ""|Guest "") \| )({SENTENCE})'
-    rf'( \| ({"|".join(spoken.LABELS)}): "")*( \| text: ""| \| see \[\d+\] below)?'
+    rf'( \| ({"|".join(spoken.LABELS)}): "")*( \| text: ""| \| see \[\d+\] below)?( \| maybe told before)?'
 )
 
 

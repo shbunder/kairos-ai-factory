@@ -7,11 +7,15 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from kairos.runner.agents import CodingAgent, Heard, Order
+from kairos.runner.machine import ask
 from kairos.store import Row
 
 NOTHING_FOLLOWS = 30.0
+PATIENCE = 10.0  # for a program to end by itself, before it is killed
+PROGRAM = 'program'  # in its notes while its program runs: the number of that
 
 type Tell = Callable[[str, Row], str]
 
@@ -33,6 +37,9 @@ class Running:
         self._stopped = False
         self._unanswered = 0  # messages it got and has not finished a turn for
         self._given: list[str] = []
+        self._written = 0  # of those, how many reached its program
+        self._took = 0  # and how many the agent surely took: the first ones, as it reads them in order
+        self._well = False  # its last turn was no failure
         self._heard = 0
         self._count = threading.Lock()
         self._errors = order.notes / 'errors.txt'
@@ -48,6 +55,8 @@ class Running:
                 bufsize=1,
                 start_new_session=True,
             )
+        self._program = order.notes / PROGRAM
+        self._program.write_text(str(self._process.pid))
         self._reader = threading.Thread(target=self._listen, daemon=True)
         self._reader.start()
 
@@ -63,13 +72,31 @@ class Running:
         with self._count:
             self._unanswered += 1
             self._given.append(job)
-        self.tell(self.id, {'state': 'working'})  # before it hears: what it says of itself comes later
+        # Before it hears: what it says of itself comes later.
+        if self.tell(self.id, {'state': 'working'}) in ('ended', 'failed'):
+            self._not_given()  # over for the hub: these words are for the next one
+            self.close()
+            return False
+        with self._count:
+            self._written += 1
         try:
             self._process.stdin.write(self.agent.message(text) + '\n')
             self._process.stdin.flush()
-        except OSError:
+        except (OSError, ValueError):  # its program is gone, or its input was closed just now
+            self._not_given()
             return False
         return True
+
+    def _not_given(self) -> None:
+        """The last message did not reach its program after all."""
+        with self._count:
+            self._given.pop()
+            self._unanswered = max(0, self._unanswered - 1)
+            self._written = len(self._given)
+
+    def why(self) -> str:
+        """The last words of its program, for when it ended by itself."""
+        return self._errors.read_text()[-1500:].strip()
 
     def bid_farewell(self, owner: bool) -> None:
         """Asks work that goes on elsewhere to stop. The program stays until it saw that it did."""
@@ -103,6 +130,17 @@ class Running:
                 continue
         self._reader.join(wait)
 
+    def _signs(self, heard: Heard) -> list[str]:
+        """The messages the agent surely took, as it shows now. Each turn takes at least one: so what it does
+        is about the first one it did not finish a turn for, and the end of a turn is of that one."""
+        with self._count:
+            if heard.turn_over:
+                self._well = heard.took
+            if heard.took:
+                done = len(self._given) - self._unanswered
+                self._took = max(self._took, min(done + (not heard.turn_over), self._written))
+            return self._given[: self._took]
+
     def _turn_over(self) -> Row:
         """`idle`, unless another message came in during the turn: then the next turn is about to start.
         An agent may also have taken that message along in this turn. So when nothing follows, it is idle."""
@@ -121,8 +159,9 @@ class Running:
                 return
             self._unanswered -= unanswered
             over, given = self._unanswered == 0, [*self._given]
+            took = given[: self._took]
         if over and self.alive:
-            self._heed(self.tell(self.id, {'state': 'turn', 'given': given}))
+            self._heed(self.tell(self.id, {'state': 'turn', 'given': given, 'took': took}))
 
     def _heed(self, state: str) -> None:
         """What the hub answered. `closing`: nothing more will come, so the program may finish and go."""
@@ -143,25 +182,60 @@ class Running:
             heard = self.agent.read(line)
             if not heard.address:  # where its app shows it is no sign of a next turn
                 self._heard += 1
-            news: Row = {}
-            if heard.lines:
-                news['lines'] = heard.lines
-            if heard.address:
-                news |= {'address': heard.address, 'seen_as': heard.seen_as}
-            if heard.away is not None:
-                news |= self._elsewhere(heard)
-            if heard.turn_over:
-                # The agent counts from the start of its process; the hub adds up.
-                news |= {**self._turn_over(), 'cost': max(0.0, heard.cost - self._cost)}
-                self._cost = max(self._cost, heard.cost)
-                self.trouble = heard.trouble
-                self.quiet_since = time.monotonic()
-            if news:
-                self._heed(self.tell(self.id, news))
-        code = self._process.wait()
+            if news := self._news(heard):
+                self._heed(self.tell(self.id, {**news, 'took': self._signs(heard)}))
+        self._ended(self._process.wait())
+
+    def _news(self, heard: Heard) -> Row:
+        news: Row = {}
+        if heard.lines:
+            news['lines'] = heard.lines
+        if heard.address:
+            news |= {'address': heard.address, 'seen_as': heard.seen_as}
+        if heard.away is not None:
+            news |= self._elsewhere(heard)
+        if heard.turn_over:
+            # The agent counts from the start of its process; the hub adds up.
+            news |= {**self._turn_over(), 'cost': max(0.0, heard.cost - self._cost)}
+            self._cost = max(self._cost, heard.cost)
+            self.trouble = heard.trouble
+            self.quiet_since = time.monotonic()
+        return news
+
+    def _ended(self, code: int) -> None:
+        self._program.unlink(missing_ok=True)
+        with self._count:
+            # It read its input to the end, and finished its last turn well.
+            if not code and self._closing and not self._stopped and self._well:
+                self._took = self._written
+            took = self._given[: self._took]
         if self._over and not self._stopped:
-            self.tell(self.id, {'state': 'idle', 'given': [*self._given]})
+            self.tell(self.id, {'state': 'idle', 'given': [*self._given], 'took': took})
         elif not self._closing:
-            why = self._errors.read_text()[-1500:].strip() or f'The program stopped by itself ({code}).'
+            self.agent.clear(self.id)
+            why = self.why() or f'The program stopped by itself ({code}).'
             away = self.agent.away(self.order)
-            self.tell(self.id, {'state': 'failed', 'waiting': why, 'away': away})
+            self.tell(self.id, {'state': 'failed', 'waiting': why, 'away': away, 'took': took})
+        elif took and not self._stopped:
+            self.tell(self.id, {'took': took})
+
+
+def end_left_behind(notes: Path) -> bool:
+    """Ends the program that a runner which is gone left at work for this session. Whether there was one."""
+    file = notes / PROGRAM
+    if not file.exists():
+        return False
+    pid = int(file.read_text() or 0)
+
+    def there() -> bool:  # the number may be of another program by now
+        return pid > 0 and notes.name in ask('ps', '-ww', '-o', 'args=', '-p', str(pid))
+
+    for how in (signal.SIGTERM, signal.SIGKILL):
+        with contextlib.suppress(OSError):  # it ended just now
+            if there():
+                os.killpg(pid, how)
+        until = time.monotonic() + PATIENCE
+        while there() and time.monotonic() < until:
+            time.sleep(0.1)
+    file.unlink()
+    return True

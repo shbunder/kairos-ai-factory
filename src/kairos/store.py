@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, machine TEXT NOT NULL, kind TEXT NOT NULL, session TEXT, payload TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'waiting', error TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
   taken REAL, finished REAL);
+CREATE INDEX IF NOT EXISTS jobs_by_session ON jobs (session);
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY, project TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS keys (
@@ -122,10 +123,9 @@ GROWN = (
     ('asks', 'says', "TEXT NOT NULL DEFAULT 'ask'"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
-    # What somebody said in it, for the session that comes next when none takes this job: entries of
-    # spoken.py for a lead, texts for the others. `passed`: the last job that told it again.
+    # What somebody said in it, and how far that came: see hearing.py. Empty on what is older than that.
     ('jobs', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
-    ('jobs', 'passed', "TEXT NOT NULL DEFAULT ''"),
+    ('jobs', 'words', "TEXT NOT NULL DEFAULT ''"),
     # The job that brings it to the orchestrator.
     ('messages', 'job', "TEXT NOT NULL DEFAULT ''"),
     # Whether an answer went on its way to a session. What is older than this counts as told.

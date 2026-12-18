@@ -40,6 +40,7 @@ class Heard:
 
     lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble, text}
     turn_over: bool = False
+    took: bool = False  # the agent itself did or said this, so it surely has what it was given before
     cost: float = 0  # what this process has cost so far, in dollars
     address: str = ''  # where the agent's own app shows this session, and the name it has there
     seen_as: str = ''
@@ -81,6 +82,10 @@ class CodingAgent(Protocol):
     def farewell(self, owner: bool) -> str:
         """A line for its input while it is `away`: the work there is to stop, and the program ends once it
         sees that it did. `owner`: the owner asks, who may know what cannot be seen from here."""
+        ...
+
+    def clear(self, session: str) -> None:
+        """Closes what a runner that is gone left open of this session on this machine, beside its program."""
         ...
 
     def state(self) -> Row:

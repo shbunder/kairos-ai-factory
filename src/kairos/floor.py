@@ -9,10 +9,12 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
+from dataclasses import replace
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
-from kairos import asks, crew, decisions, projects, spoken, tickets
+from kairos import asks, crew, decisions, hearing, projects, spoken, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import GUEST, KAIROS, MEMBER, OWNER, Who, make_key, revoke
@@ -27,6 +29,14 @@ OVER = ('ended', 'failed')
 HIDDEN = ('agent', 'machine', 'window')
 PLAN_FULL = 90  # percent of the Claude plan; above it nothing starts by itself
 UNHEARD = 'Said about this ticket before, and no session heard it yet:'
+MAYBE_HEARD = (
+    'Said about this ticket before. An earlier session may have heard this, and done it. See whether it was'
+    ' done before you do it:'
+)
+TOLD_AGAIN = (
+    'You may have been told this before, and have done it: the machine restarted meanwhile. See where you'
+    ' were before you do it.'
+)
 AWAY = (
     'What it does goes on outside its machine, or may go on, and Kairos cannot see that now. So it keeps its'
     ' ticket. Look at {where}. When you see there that it is over, press Stop.'
@@ -87,9 +97,11 @@ def one_machine(store: Store, name: str) -> Row:
 
 
 def hello(store: Store, name: str, told: Row) -> None:
-    """A runner starts. What it took and never finished is offered again; who was at work goes on."""
+    """A runner starts, and nothing of the one before it runs there any more. What that one took and never
+    finished is offered again; who was at work goes on."""
     with store.change():
         store.put('machines', ('id',), id=name, seen=now(), report=_kept(told))
+        _words_after_restart(store, name)
         store.run("UPDATE jobs SET state = 'waiting' WHERE machine = ? AND state = 'taken'", name)
         for cut_off in store.all(
             'SELECT id, project, state, role FROM sessions WHERE machine = ? AND ours = 1 AND away = 0'
@@ -104,8 +116,9 @@ def hello(store: Store, name: str, told: Row) -> None:
             if _leaving(store, cut_off['id']):
                 continue  # it only has to hear that it stops
             lead = cut_off['role'] == crew.LEAD
-            text = spoken.build([spoken.by(KAIROS, 'restarted')]) if lead else RESTARTED
-            _job(store, name, 'say', cut_off['id'], {'text': text})
+            said = [spoken.by(KAIROS, 'restarted')] if lead else []
+            text = spoken.build(said) if lead else RESTARTED
+            _job(store, name, 'say', cut_off['id'], {'text': text}, _kept_words(said, here=True))
             state = 'held' if cut_off['state'] in ('waiting', 'held') else 'starting'
             store.set('sessions', {'id': cut_off['id']}, state=state, waiting='', updated=now())
         # Work that goes on elsewhere was not cut off: the runner only has to look at it again.
@@ -115,6 +128,25 @@ def hello(store: Store, name: str, told: Row) -> None:
         ):
             _job(store, name, 'look', one['id'], {})
     store.tell('', 'machines')
+
+
+def _words_after_restart(store: Store, name: str) -> None:
+    """What the runner had in hand is offered again, unless its session is over. What it had passed on, and
+    the agent gave no sign of, goes along with what that session is told next."""
+    for one in store.all(
+        "SELECT * FROM sessions WHERE machine = ? AND id IN (SELECT session FROM jobs WHERE state = 'taken'"
+        " OR (state = 'done' AND words IN ('handed', 'again')))",
+        name,
+    ):
+        taken = hearing.of_session(store, one['id'], 'taken')
+        if one['state'] in OVER:
+            hearing.over(store, one['id'])
+            for job in taken:
+                store.set('jobs', {'id': job['id']}, state='dropped')
+            continue
+        hearing.happens(store, 'restart', taken)
+        if not one['away']:  # else what follows it there kept the words it got
+            hearing.happens(store, 'over', hearing.of_session(store, one['id'], 'done'))
 
 
 def leave(store: Store, name: str) -> None:
@@ -633,10 +665,10 @@ def hear_answer(store: Store, who: Who, ask: Row) -> None:
     """The answer goes to the session that asked, when Kairos runs it: to the lead that is there now, or to
     the session that has the ticket now. Where it can reach none, it waits for the next one. A member wakes
     up none that is over."""
-    if ask['kind'] != 'question' or not ask['session']:
+    if ask['kind'] != 'question':
         return
     one = store.one('SELECT * FROM sessions WHERE id = ? AND ours = 1', ask['session'])
-    if one is None:
+    if one is None:  # Kairos asked, or somebody at work by hand: nobody waits for it
         store.set('asks', {'id': ask['id']}, told=1)
         return
     name, words = 'The owner', ask['answer']
@@ -664,7 +696,8 @@ def hear_answer(store: Store, who: Who, ask: Row) -> None:
         return  # no machine is on, or the day is full: the next round tries again
     with store.change():
         if store.run('UPDATE asks SET told = 1 WHERE id = ? AND told = 0', ask['id']):
-            _job(store, one['machine'], 'say', one['id'], {}, _kept_words(entries), state='dropped')
+            _job(store, one['machine'], 'say', one['id'], {}, _kept_words(entries))
+            hearing.take_back(store, one['id'])
 
 
 def tell_answers(store: Store) -> None:
@@ -735,50 +768,56 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str, said: list[Any], 
 
 
 def _tell(store: Store, one: Row, kind: str, text: str, said: list[Any], **more: str) -> str:
-    """The one way in which words reach a session. What was said before and no session took goes along, so
-    nothing counts as told before it was. `text`: for a lead it is built here from `said`. Answers the job."""
-    missed = _unheard(store, one)
+    """The one way in which words reach a session. `text`: for a lead it is built here from `said`. What was
+    said before and no session took goes along when the machine takes this: see `_given`. Answers the job."""
     if _is_lead(one):
-        before = [entry for job in missed for entry in spoken.again(job)]
-        given = spoken.build([*before, *said], _earlier(store, one, missed) if kind == 'start' else [])
-    else:
-        before = dict.fromkeys(words for job in missed for words in job['entries'] if words not in said)
-        given = f'{text}\n\n{UNHEARD}\n\n' + '\n\n'.join(before) if before else text
-    field = 'prompt' if kind == 'start' else 'text'
-    id = _job(store, one['machine'], kind, one['id'], {field: given, **more}, _kept_words(said))
-    for job in missed:
-        store.set('jobs', {'id': job['id']}, passed=id)
-    return id
+        text = spoken.build(said, _earlier(store, one) if kind == 'start' else [])
+    return _job(store, one['machine'], kind, one['id'], {_field(kind): text, **more}, _kept_words(said))
 
 
-def _kept_words(said: list[Any]) -> list[Any]:
-    return [spoken.kept([one])[0] if isinstance(one, spoken.Entry) else one for one in said]
+def _field(kind: str) -> str:
+    return 'prompt' if kind == 'start' else 'text'
 
 
-def _unheard(store: Store, one: Row) -> list[Row]:
-    """The jobs whose words no session took, meant for whoever has this ticket; or, for a lead, for the lead
-    of this role. Not taken: it was dropped, it failed, or its session was over before the machine said how it
-    went; such a one may be told twice, which is better than never. One that was told again counts by how
-    that went."""
-    return store.all(
-        'WITH lost AS (SELECT j.id, j.rowid AS nr, j.entries, j.passed, s.project, s.ticket, s.role'
-        ' FROM jobs j JOIN sessions s ON s.id = j.session'
-        " WHERE j.kind IN ('start', 'say') AND (j.state IN ('dropped', 'failed')"
-        " OR (j.state = 'taken' AND s.state IN ('ended', 'failed'))))"
-        ' SELECT id, entries FROM lost'
-        " WHERE entries != '[]' AND (passed = '' OR passed IN (SELECT id FROM lost))"
-        ' AND project = ? AND ticket IS ? AND (ticket IS NOT NULL OR role = ?) ORDER BY nr',
-        one['project'],
-        one['ticket'],
-        one['role'],
-    )
+def _kept_words(said: list[Any], here: bool = False) -> list[Row]:
+    kept = [spoken.kept([one])[0] if isinstance(one, spoken.Entry) else one for one in said]
+    return hearing.said(kept, here)
 
 
-def _earlier(store: Store, one: Row, missed: list[Row]) -> list[spoken.Entry]:
+def _given(store: Store, one: Row, job: Row) -> Row:
+    """What its machine gets for this job. Put together only now: by now it is known what the session before
+    it did not hear."""
+    payload, lead = job['payload'], _is_lead(one)
+    if job['kind'] not in ('start', 'say') or (lead and not job['entries']):
+        return _marked(one, payload)  # from before words were kept
+    if job['state'] == 'waiting':  # else it has them, from the time before
+        hearing.gather(store, one, job)
+    again = job['words'] == hearing.AGAIN
+    if lead:
+        entries = [
+            replace(entry, again=(again and not item['here']) or item['maybe'])
+            for item in job['entries']
+            for entry in spoken.again({'entries': [item['words']]})
+        ]
+        text = spoken.build(entries, _earlier(store, one) if job['kind'] == 'start' else [])
+        return {**_marked(one, payload), _field(job['kind']): text}
+    parts = [TOLD_AGAIN] if again else []
+    parts.append(payload[_field(job['kind'])])
+    before = [item for item in job['entries'] if item['before']]
+    for maybe, items in groupby(before, key=lambda item: again or item['maybe']):
+        parts += [MAYBE_HEARD if maybe else UNHEARD, *(item['words'] for item in items)]
+    return {**payload, _field(job['kind']): '\n\n'.join(parts)}
+
+
+def _earlier(store: Store, one: Row) -> list[spoken.Entry]:
     """The last messages, for a lead that starts afresh; not those it is told as new."""
-    new = {job['id'] for job in missed}
-    rows = store.all('SELECT * FROM messages WHERE project = ? ORDER BY id DESC LIMIT 12', one['project'])
-    return [entry for row in reversed(rows) if row['job'] not in new for entry in spoken.again(row)]
+    rows = store.all(
+        'SELECT * FROM messages WHERE project = ? AND job NOT IN (SELECT id FROM jobs WHERE session = ?)'
+        ' ORDER BY id DESC LIMIT 12',
+        one['project'],
+        one['id'],
+    )
+    return [entry for row in reversed(rows) for entry in spoken.again(row)]
 
 
 def stop(store: Store, who: Who, id: str) -> None:
@@ -800,24 +839,19 @@ def stop(store: Store, who: Who, id: str) -> None:
                 who,
                 role=one['role'],
             )
-    if one['state'] == 'queued' and store.run(
-        "UPDATE jobs SET state = 'dropped' WHERE session = ? AND state = 'waiting'", id
-    ):
-        end(store, id, 'ended')
-        return
+    with store.change():  # while no machine has its start, there is nothing to stop
+        if session(store, id)['state'] == 'queued' and store.one(
+            "SELECT 1 FROM jobs WHERE session = ? AND kind = 'start' AND state = 'waiting'", id
+        ):
+            end(store, id, 'ended')
+            return
     if gone:
         end(store, id, 'ended')
         return
     # `owner`: when nobody can see whether work elsewhere is over, the owner's word counts, and no other.
     # It counts only once the owner was told that it cannot be seen.
     payload = {'owner': who.owner and one['state'] == 'waiting', 'away': bool(one['away'])}
-    with store.change():  # words it did not take yet are for the next one
-        store.run(
-            "UPDATE jobs SET state = 'dropped' WHERE session = ? AND kind IN ('start', 'say')"
-            " AND state = 'waiting'",
-            id,
-        )
-        _job(store, one['machine'], 'stop', id, payload)
+    _job(store, one['machine'], 'stop', id, payload)
 
 
 def _left(store: Store, machine: str) -> bool:
@@ -846,11 +880,7 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
     with store.change():
         store.set('sessions', {'id': id}, state=state, waiting=why, away=0, updated=now())
         revoke(store, session=id)
-        store.run(
-            "UPDATE jobs SET state = 'dropped' WHERE session = ? AND kind IN ('start', 'say')"
-            " AND state = 'waiting'",
-            id,
-        )
+        hearing.over(store, id)
         _forget_permissions(store, one, 'The session ended')
         if one['project'] and one['ticket']:
             tickets.release(store, one['project'], one['ticket'], id)
@@ -913,6 +943,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
     closing = False
     with store.change():
         one = session(store, id)  # an answer may have come in just now
+        _hear_signs(store, id, news)
         _hear_hidden(store, id, news)
         _hear_address(store, id, news)
         for line in news.get('lines') or []:
@@ -944,6 +975,20 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             _over(store, id, state, waiting)
     store.tell(one['project'] or '', 'sessions')
     return 'closing' if closing else session(store, id)['state']
+
+
+def _hear_signs(store: Store, id: str, news: Row) -> None:
+    """Which words the agent surely took. `took`: the jobs, as its runner saw it. A runner from before that
+    says only that a turn is over: then it took what it had been given."""
+    there = hearing.of_session(store, id, 'taken', 'done')
+    if 'took' in news:
+        there = [job for job in there if job['id'] in news['took']]
+    elif news.get('state') in ('turn', 'idle'):
+        given = news.get('given') or []
+        there = [job for job in there if job['state'] == 'done' or job['id'] in given]
+    else:
+        return
+    hearing.happens(store, 'sign', there)
 
 
 def _hear_away(store: Store, one: Row, news: Row) -> str:
@@ -985,20 +1030,20 @@ def _job(
     kind: str,
     id: str,
     payload: Row,
-    entries: list[Any] | None = None,
+    entries: list[Row] | None = None,
     state: str = 'waiting',
 ) -> str:
     """`entries`: what somebody said in it. Answers its id."""
-    words = payload.get('prompt', payload.get('text'))
-    if words and not isinstance(words, spoken.Told) and session(store, id)['role'] == crew.LEAD:
+    text = payload.get('prompt', payload.get('text'))
+    if text and not isinstance(text, spoken.Told) and session(store, id)['role'] == crew.LEAD:
         # Whoever adds a way to the orchestrator goes through there too.
         raise TypeError('What the orchestrator is told is built by spoken.build.')
-    if isinstance(words, spoken.Told):
+    if isinstance(text, spoken.Told):
         payload = {**payload, 'built': True}
     job = new_id()
     store.add(
         'jobs', id=job, machine=place, kind=kind, session=id, payload=payload, entries=entries or [],
-        state=state, created=now(),
+        words=hearing.WAITS if kind in ('start', 'say') else '', state=state, created=now(),
     )  # fmt: skip
     store.tell('', 'jobs')
     return job
@@ -1009,6 +1054,7 @@ def take(store: Store, name: str) -> list[Row]:
     about is offered again: the answer may have got lost on the way. A runner does each job once."""
     out = []
     with store.change():
+        store.set('machines', {'id': name}, seen=now())  # whoever asks for work is on
         let_on(store, name)
         for job in store.all(
             'SELECT * FROM jobs WHERE machine = ?'
@@ -1018,7 +1064,7 @@ def take(store: Store, name: str) -> list[Row]:
             name,
             now() - AGAIN,
         ):
-            if job['kind'] in ('start', 'say') and _waits_for_another(store, job['session']):
+            if job['kind'] in ('start', 'say') and not _may_hear(store, job['session']):
                 continue
             store.set('jobs', {'id': job['id']}, state='taken', taken=now())
             if not job['session']:
@@ -1027,31 +1073,43 @@ def take(store: Store, name: str) -> list[Row]:
             one = session(store, job['session'])
             try:
                 details = {} if job['kind'] == 'stop' else _details(store, one)
+                payload = _given(store, one, job)
             except Exception as problem:  # such as a role that was removed: the other jobs go on
                 finished(store, name, job['id'], f'This could not be handed to its machine: {problem}')
                 continue
-            payload = _marked(one, job['payload'])
+            hearing.happens(store, 'take', [job])
             out.append({'id': job['id'], 'kind': job['kind'], 'session': one['id'], **details, **payload})
     return out
 
 
-def _waits_for_another(store: Store, id: str) -> bool:
-    """A fresh lead starts only when the one before it is over, so there are never two at work. One on a
-    machine that is off is not waited for: it stops as soon as that machine is back."""
+def _may_hear(store: Store, id: str) -> bool:
+    """Whether words go to this session now. One that is over or has to stop is never opened for them.
+
+    There are never two leads of one role at work: a fresh one starts only when the one before it is over.
+    When that one's machine is off nobody can stop it now, so it is over for the hub: its key is dead, and its
+    program is stopped as soon as that machine is back."""
     one = session(store, id)
+    if one['state'] in OVER or _leaving(store, id):
+        return False
     if not _is_lead(one) or not store.one(
         "SELECT 1 FROM jobs WHERE session = ? AND kind = 'start' AND state = 'waiting'", id
     ):
-        return False
+        return True
     others = store.all(
-        'SELECT machine FROM sessions WHERE project = ? AND role = ? AND id != ? AND ours = 1'
+        'SELECT id, machine FROM sessions WHERE project = ? AND role = ? AND id != ? AND ours = 1'
         " AND state NOT IN ('ended', 'failed')",
         one['project'],
         one['role'],
         id,
     )
     on = {m['id'] for m in machines(store) if m['on']} if others else set()
-    return any(other['machine'] in on for other in others)
+    if any(other['machine'] in on for other in others):
+        return False
+    for other in others:
+        if not _leaving(store, other['id']):
+            _job(store, other['machine'], 'stop', other['id'], {'owner': False, 'away': False})
+        end(store, other['id'], 'ended', 'Its machine was off when a fresh one started.')
+    return True
 
 
 def _marked(one: Row, payload: Row) -> Row:
@@ -1094,6 +1152,8 @@ def new_key(store: Store, name: str, id: str) -> str:
         raise Refused('That session is not on this machine.', 403)
     if one['state'] in OVER:
         raise Refused('That session is over.', 409)
+    if _leaving(store, id) and not one['away']:  # nothing is opened only to be stopped
+        raise Refused('That session is being stopped.', 409)
     with store.change():
         revoke(store, session=id)
         return make_key(store, 'agent', one['name'], one['project'], id)
@@ -1103,16 +1163,24 @@ def finished(store: Store, name: str, job: str, error: str = '') -> None:
     row = store.one('SELECT * FROM jobs WHERE id = ? AND machine = ?', job, name)
     if row is None:
         raise missing('That job')
-    if row['state'] in ('done', 'failed'):
+    if row['state'] != 'taken':  # told already, or taken back when the runner began anew
         return
-    store.set('jobs', {'id': job}, state='failed' if error else 'done', error=error, finished=now())
-    if error and row['session']:
-        if row['kind'] in ('start', 'say', 'look'):
-            if session(store, row['session'])['state'] not in OVER:  # else how it ended stays as it is
-                _over(store, row['session'], 'failed', error)
-        else:
-            _log(store, row['session'], 'trouble', error)
-        store.tell(session(store, row['session'])['project'] or '', 'sessions')
+    with store.change():
+        store.set('jobs', {'id': job}, state='failed' if error else 'done', error=error, finished=now())
+        if not row['session']:
+            return
+        one = session(store, row['session'])
+        if error:
+            hearing.happens(store, 'fail', [row])
+            stops = row['kind'] != 'look' and _leaving(store, one['id'])  # its end is up to that
+            if row['kind'] not in ('start', 'say', 'look') or stops:
+                _log(store, one['id'], 'trouble', error)
+            elif one['state'] not in OVER:  # else how it ended stays as it is
+                _over(store, one['id'], 'failed', error)
+        elif row['kind'] == 'stop' and _is_lead(one) and one['state'] not in OVER:
+            end(store, one['id'], 'ended')  # its program is gone, and that news got lost: a next one waits
+    if error:
+        store.tell(one['project'] or '', 'sessions')
 
 
 # The conversation

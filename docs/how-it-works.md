@@ -47,9 +47,17 @@ The orchestrator is a Claude Code session like the others, with another role. Th
 4. It answers. Its words come back through the runner to the page.
 5. It stays open for your next message, is put away after half an hour of quiet, and wakes up with its memory when you write again.
 
-What you say goes to the orchestrator that is there now. One that you stopped, or that failed, does not come back: what you write after that, an answer to a question it asked, or a decision you overturn starts a fresh one. The fresh one starts when the program of the other one has ended, so there are never two at work. It does not wait for a machine that is off; what was still open there is stopped when that machine is back. When no machine is on, a message is refused and you see why; an answer and an overturned decision are kept and told as soon as one is on.
+What you say goes to the orchestrator that is there now. One that you stopped, or that failed, does not come back: what you write after that, an answer to a question it asked, or a decision you overturn starts a fresh one. The fresh one starts when the program of the other one has ended, so there are never two at work. It does not wait for a machine that is off: the one there counts as over, its key is dead, so it can change nothing any more, and its program is stopped when that machine is back. When no machine is on, a message is refused and you see why; an answer and an overturned decision are kept and told as soon as one is on.
 
-Nothing you said counts as told before a session took it. A message that was still on its way when its session ended is told to the next one, as new. That does not start one by itself: it goes along with the next thing the orchestrator is told.
+Nothing you said counts as told before a session surely took it: before the agent did or said something after it got your words, or finished its turn. That holds for every session, not only for the orchestrator. What becomes of your words stands in one table, in `src/kairos/hearing.py`:
+
+| Your words are | Stop, or the session ends or fails | The runner restarts | The machine could not give them |
+|---|---|---|---|
+| still in the hub | the next session gets them, as new | the same session gets them, as new | does not happen |
+| with the machine, no sign yet that the agent took them | the next session gets them, marked | the same session gets them again, marked | the next session gets them, as new |
+| taken by the agent | told | told | does not happen |
+
+*Marked* means: the hub says that they may have been heard and done before, and that the session must look at that first. So nothing is done twice because it was told twice. If the next session does not take them either, they go on to the one after it. Words for the next session do not start one by themselves: they go along with the next thing it is told.
 
 If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages to read, each with who said it.
 
@@ -62,7 +70,7 @@ You press *Start a session* on a ticket, the orchestrator uses its tool `start_s
 3. The session works with the factory's tools: it reads the ticket, asks you a question, moves the ticket on.
 4. When its turn is over and it asked nothing, the session is finished, its key is dead, and the ticket is free for the next role. If it did ask something, it waits; your answer goes to it.
 
-What you say about a ticket reaches the session that has it now. A question a session asks, and its answer, stand on its ticket, also when the session did not name it. When the session that asked was stopped or lost its ticket, the answer goes to the one that has the ticket now, or to the next one on it. A session that is being stopped refuses a message and says why. Messages, answers and the words given at a start that no session took are told to the next session on that ticket.
+What you say about a ticket reaches the session that has it now. A question a session asks, and its answer, stand on its ticket, also when the session did not name it. When the session that asked was stopped or lost its ticket, the answer goes to the one that has the ticket now, or to the next one on it. A session that is being stopped refuses a message and says why. Messages, answers and the words given at a start that no session surely took are told to the next session on that ticket, by the same table.
 
 A session that waits for you, for an answer or a permission, keeps its folder but gives up its place on the machine, so other work goes on. As many may wait this way as the machine has places; what waits beyond that takes a place again. So a machine with room for 3 has at most 3 at work, and starts nothing new when that would leave more than 6 open. When you answer and every place is taken, the hub keeps your answer, and the session goes on as soon as there is a place, before anything new starts on that machine. The same holds for a session that ended and that you wake up.
 

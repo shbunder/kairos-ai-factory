@@ -170,7 +170,7 @@ def test_a_restart_says_nothing_to_one_that_is_being_stopped(store: Store, proje
 
 @pytest.mark.parametrize('how', ['dropped', 'failed', 'taken'])
 def test_words_no_orchestrator_took_are_new_to_the_next(store: Store, project: str, how: str) -> None:
-    """Also when that next one fails before it took them."""
+    """Also when that next one fails before it took them. What a machine had already is marked."""
     for _ in range(2):
         id = leads(store)[0]['id'] if leads(store) else ready_lead(store)
         if not store.one("SELECT 1 FROM messages WHERE text = 'Paint it red'"):
@@ -183,7 +183,9 @@ def test_words_no_orchestrator_took_are_new_to_the_next(store: Store, project: s
         floor.talk(store, OWNER, project, 'Go on')
     (job,) = does_all(store)
     told = new(job['prompt'])
-    assert told.count('Paint it red') == 1 and told.count('Go on') == 2
+    sure = how != 'taken'
+    assert told.count('Paint it red') == sure and told.count('Go on') == (2 if sure else 1)
+    assert ('Maybe told before' in job['prompt']) == (not sure)
     assert job['prompt'].count('Paint it red') == 1
     floor.talk(store, OWNER, project, 'More')
     assert 'Paint it red' not in does_all(store)[0]['text']  # now one took them
@@ -268,7 +270,9 @@ def test_the_next_session_is_told_an_answer_nobody_heard(store: Store, project: 
     floor.start(store, OWNER, project, 'T-1', 'reviewer')
     starts = [job for job in does_all(store) if job['kind'] == 'start']
     assert 'builder T-1 asked: Which colour?\nThe owner answers: Red' in starts[0]['prompt']
-    floor.end(store, tickets.get(store, project, 'T-1')['session'], 'ended')
+    reviewer = tickets.get(store, project, 'T-1')['session']
+    floor.heard(store, 'box', reviewer, {'state': 'turn', 'took': [starts[0]['id']]})
+    floor.end(store, reviewer, 'ended')
     floor.start(store, OWNER, project, 'T-1', 'reviewer')
     assert 'Which colour?' not in does_all(store)[0]['prompt']  # one took it
 
