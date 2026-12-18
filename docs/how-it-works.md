@@ -47,6 +47,8 @@ You press *Start a session* on a ticket, the orchestrator uses its tool `start_s
 3. The session works with the factory's tools: it reads the ticket, asks you a question, moves the ticket on.
 4. When its turn is over and it asked nothing, the session is finished, its key is dead, and the ticket is free for the next role. If it did ask something, it waits; your answer goes to it.
 
+Two ceilings hold for all three ways: at most 6 sessions on one ticket, all roles together, and at most 20 in any 24 hours for the project. Only the owner changes these numbers, in the project's settings. Sessions that failed count; sessions you opened by hand do not. A new orchestrator counts for the day too. At a ceiling no session starts, and none that ended wakes up, until you raise the number or, for the day, until older sessions are a day old. The ticket says so on its card, and Kairos puts a message for you on the page. What is at work goes on.
+
 A model never keeps the rules. It can only ask the hub, and the hub can say no.
 
 ## Gates: work that is landed and tested as one

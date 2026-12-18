@@ -41,6 +41,7 @@ def _brief(ticket: Row) -> Row:
         'session',
         'branch',
         'waits_for',
+        'at_ceiling',
         'covers',
         'gate',
         'repo',
@@ -93,9 +94,10 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         building, built and landed (active), done and dropped (closed).
 
         `settings` may hold: prefix (for ticket keys), states (a list of {id, title, column: backlog |
-        active | closed}), at_most ({state: number}), branch, setup (makes a fresh copy ready to work
-        in), check (the command), land (how finished work reaches the main branch, in words), machine,
-        areas ({area: machine}; `orchestrator` counts as an area), models ({role: model}), agent,
+        active | closed}), at_most ({state: number}), sessions_per_ticket and sessions_per_day (the most
+        Kairos starts; only the owner changes them), branch, setup (makes a fresh copy ready to work in),
+        check (the command), land (how finished work reaches the main branch, in words), machine, areas
+        ({area: machine}; `orchestrator` counts as an area), models ({role: model}), agent,
         permission_mode, workers ({state: role}), auto (start sessions by itself)."""
         return projects.create(store, who(), id, name, about, repo, settings)
 

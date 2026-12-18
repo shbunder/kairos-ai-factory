@@ -7,7 +7,7 @@ the rules (limits, one session per ticket, who may start what); a model never do
 import uuid
 from pathlib import Path
 
-from kairos import projects, tickets
+from kairos import asks, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import OWNER, Who, make_key, revoke
@@ -19,6 +19,7 @@ PLAN_FULL = 90  # percent of the Claude plan; above it nothing starts by itself
 RESTARTED = 'The machine restarted while you worked. See where you were, and go on.'
 AGAIN = 30.0  # a job taken this many seconds ago, and not finished, is offered again
 TRIES = 3  # sessions of one role on one ticket, started by themselves
+DAY = 86400.0  # the ceiling on sessions per day counts this many seconds back
 QUIET = 45.0  # the orchestrator is told what happened this long after it was last told, not sooner
 TOLD_AN_HOUR = 20  # and not more often than this
 TELLS = ('new', 'move', 'start', 'end', 'trouble', 'comment', 'ask', 'decision')
@@ -327,6 +328,7 @@ def start(
     id = str(uuid.uuid4())
     branch = ticket['branch'] or f'{"gate" if ticket["type"] == "gate" else "story"}/{key}'
     with store.change():
+        _check_ceilings(store, project, key)
         _add_session(store, id, project, place, role, f'{role} {key}', branch)
         tickets.claim(store, OWNER, project, key, id)
         store.set('tickets', {'project': project, 'key': key}, branch=branch)
@@ -336,6 +338,59 @@ def start(
         tickets.note(store, project, key, 'start', f'A {role} starts on {called}', who.name)
     store.tell(project, 'sessions')
     return session(store, id)
+
+
+def _day_full(store: Store, project: str) -> str:
+    """Why nothing more starts in this project today; nothing when there is room."""
+    most = projects.get(store, project)['settings']['sessions_per_day']
+    row = store.one(
+        'SELECT COUNT(*) AS n FROM sessions WHERE project = ? AND ours = 1 AND started > ?',
+        project,
+        now() - DAY,
+    )
+    had = (row or {})['n']
+    if had < most:
+        return ''
+    return f'This project had {had} sessions in the last 24 hours, and at most {most} may start.'
+
+
+def _ticket_full(store: Store, project: str, key: str) -> str:
+    had = tickets.at_ceiling(store, project).get(key)
+    most = projects.get(store, project)['settings']['sessions_per_ticket']
+    return f'{key} had {had} sessions, and at most {most} may start on one ticket.' if had else ''
+
+
+def _check_ceilings(store: Store, project: str, key: str | None) -> None:
+    """Whoever asks, also the owner: past these numbers no session starts, or wakes up after its end."""
+    if full := (key and _ticket_full(store, project, key)) or _day_full(store, project):
+        raise Refused(f'{full} The owner can raise the number in the project settings.', 409)
+
+
+def tell_ceilings(store: Store) -> None:
+    """One round: tells the owner what stands still at a ceiling. Once for a ticket and once a day for
+    the day, and again when the owner raised the number and that one is reached too."""
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        project = row['id']
+        settings = projects.get(store, project)['settings']
+        for key in tickets.at_ceiling(store, project):
+            if tickets.get(store, project, key)['session'] is None:  # else the last one is still at work
+                mark = f'{key} at {settings["sessions_per_ticket"]}'
+                _tell_ceiling(store, project, key, mark, _ticket_full(store, project, key), 0)
+        if full := _day_full(store, project):
+            _tell_ceiling(store, project, None, f'day at {settings["sessions_per_day"]}', full, now() - DAY)
+
+
+def _tell_ceiling(store: Store, project: str, key: str | None, mark: str, full: str, since: float) -> None:
+    if store.one('SELECT 1 FROM marks WHERE project = ? AND name = ? AND value > ?', project, mark, since):
+        return
+    what = 'on this ticket' if key else 'until older ones are a day old'
+    with store.change():
+        store.put('marks', ('project', 'name'), project=project, name=mark, value=now())
+        asks.add(
+            store, Who('owner', 'Kairos'), project, f'{full} Nothing more starts {what}.',
+            'See what its sessions said before you let it go on. To let it, raise the number in the project'
+            ' settings.', ['Seen'], key,
+        )  # fmt: skip
 
 
 def _add_session(store: Store, id: str, project: str, place: str, role: str, name: str, branch: str) -> None:
@@ -389,6 +444,8 @@ def say(store: Store, who: Who, id: str, text: str) -> None:
 def _say(store: Store, one: Row, text: str, by: str) -> None:
     id = one['id']
     with store.change():
+        if one['state'] in OVER:
+            _check_ceilings(store, one['project'], one['ticket'])
         if one['state'] in OVER and one['ticket']:
             tickets.claim(store, OWNER, one['project'], one['ticket'], id)
         _job(store, one['machine'], 'say', id, {'text': text})
@@ -616,6 +673,7 @@ def _to_orchestrator(store: Store, project: str, by: str, text: str) -> None:
         earlier = thread(store, OWNER, project)[-12:]
         store.add('messages', project=project, who=by, text=text, at=now())
         if one is None:
+            _check_ceilings(store, project, None)
             place = _pick_machine(store, settings, 'orchestrator', '')
             id = str(uuid.uuid4())
             _add_session(store, id, project, place, 'orchestrator', 'orchestrator', '')
@@ -660,7 +718,7 @@ def dispatch(store: Store) -> list[str]:
                 start(store, Who('owner', 'Kairos'), project['id'], ticket['key'], role)
                 started.append(ticket['key'])
             except Refused:
-                continue  # full, or the machine is off: the next round tries again
+                continue  # full, at a ceiling, or the machine is off: the next round tries again
     return started
 
 
@@ -701,7 +759,7 @@ def wake(store: Store) -> list[str]:
             try:
                 _to_orchestrator(store, project, 'Kairos', _digest(news))
             except Refused:
-                continue  # no machine is on: the next round tries again
+                continue  # no machine is on, or the day is full: the next round tries again
             _mark(store, project, newest)
             told.append(project)
     return told

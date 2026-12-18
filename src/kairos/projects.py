@@ -21,6 +21,9 @@ DEFAULTS: Row = {
         {'id': 'dropped', 'title': 'Dropped', 'column': 'closed'},
     ],
     'at_most': {'building': 4},
+    # The most sessions Kairos starts: on one ticket, all roles together, and in any 24 hours.
+    'sessions_per_ticket': 6,
+    'sessions_per_day': 20,
     'branch': 'main',
     'setup': '',
     'check': '',
@@ -75,6 +78,9 @@ def _check_kinds(given: Row) -> None:
     numbers = given.get('at_most', {}).values()
     if any(type(number) is not int or number < 0 for number in numbers):
         raise Refused('The setting at_most holds whole numbers.')
+    for name in ('sessions_per_ticket', 'sessions_per_day'):
+        if given.get(name, 1) < 1:
+            raise Refused(f'The setting {name} is 1 or more.')
     for name in ('areas', 'models', 'workers', 'gate_workers'):
         if not all(isinstance(value, str) for value in given.get(name, {}).values()):
             raise Refused(f'The setting {name} holds names.')
@@ -82,7 +88,7 @@ def _check_kinds(given: Row) -> None:
 
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
-    for rule in ('auto', 'coordinator', 'permission_mode'):
+    for rule in ('auto', 'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day'):
         if before[rule] != after[rule]:
             who.only_owner(f'change {rule}')
     if {s['id'] for s in before['states'] if s.get('owner')} != {
