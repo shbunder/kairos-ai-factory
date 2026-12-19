@@ -204,8 +204,8 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 @media (max-width: 760px) {
   body { font-size: 14px; }
   .wide-only { display: none !important; } .phone-only { display: inline-flex !important; }
-  .frame, .frame.right { grid-template: 48px minmax(0, 1fr) calc(58px + env(safe-area-inset-bottom, 0px)) / minmax(0, 1fr); grid-template-areas: 'top' 'main' 'bar'; } .main { padding: 0 6px; }
-  .status { display: none; }
+  .frame, .frame.right { grid-template: 48px minmax(0, 1fr) auto calc(58px + env(safe-area-inset-bottom, 0px)) / minmax(0, 1fr); grid-template-areas: 'top' 'main' 'status' 'bar'; } .main { padding: 0 6px; }
+  .status > :not(.offline) { display: none; }
   .top { grid-template-columns: minmax(0, 1fr) auto; } .who, .mark { height: 48px; }
   .tool { height: 44px; min-width: 44px; } .btn, .field { min-height: 40px; } input.field, textarea, select.field { font-size: 16px; }
   .bar, .right .bar { flex-direction: row; border: 0; padding: 0 4px env(safe-area-inset-bottom, 0px); }

@@ -17,7 +17,9 @@ function Has({ has, session, column }) {
 
 // Why nobody works on this ticket. Red is what stops everybody; the rest only keeps it from starting by itself.
 const WAITS = { waits: 'lock', person: 'user', owner: 'user' };
-const Why = ({ why, size }) => why && html`<div class="why ${why.starts ? '' : 'c-trouble'}"><${Icon} name=${WAITS[why.rule] || (why.starts ? 'play' : 'triangle-alert')} size=${size} /><span>${why.text}</span></div>`;
+// A ceiling is a warning in words too: its sentence takes the warning colour on its own span (KAI-44).
+const CEILINGS = ['ticket_full', 'day_full'];
+const Why = ({ why, size }) => why && html`<div class="why ${why.starts ? '' : 'c-trouble'}"><${Icon} name=${WAITS[why.rule] || (why.starts ? 'play' : 'triangle-alert')} size=${size} /><span class=${CEILINGS.includes(why.rule) ? 'c-trouble' : ''}>${why.text}</span></div>`;
 
 function Card({ ticket, session, column, drag, base }) {
   const [icon, word] = TYPE[ticket.type];
