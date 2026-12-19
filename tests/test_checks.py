@@ -628,12 +628,12 @@ def test_what_was_not_told_is_looked_for_again(github: GitHub) -> None:
     one = looking.Checks(post, lambda: [])
     asks = {'where': 'github', 'names': ['Rare'], 'seen': [], 'unnamed': []}
     its = {'id': 'thing', 'repo': REPO, 'branch': 'main', 'checks': asks}
-    github.add(1, name='Rare', path='rare.yml')
+    github.add(1, 'success', name='Rare', path='rare.yml')
     for number in range(2, 152):
         github.add(number, 'success')
     with pytest.raises(httpx.ConnectError):
         one.look(its)
-    fails[0], github.no_jobs = False, {1}
+    fails[0], github.no_jobs = False, {1}  # it passed, so it waits for its jobs
     for _ in range(2):
         one._next.clear()
         one.look(its)
@@ -645,7 +645,7 @@ def test_what_was_not_told_is_looked_for_again(github: GitHub) -> None:
 def test_without_a_key_a_look_that_went_wrong_is_not_repeated_soon(
     github: GitHub, monkeypatch: pytest.MonkeyPatch, key: str, soon: bool
 ) -> None:
-    github.add(1)
+    github.add(1, 'success')
     github.no_jobs = {1}
     if key:
         looking.keep('github.com/someone/thing', key)
@@ -702,7 +702,20 @@ def test_a_run_whose_jobs_cannot_be_read_holds_up_no_other(github: GitHub) -> No
         github.add(number)
     github.no_jobs = {2}
     why, runs = look(KEY)
-    assert why == 'connection' and [one['id'] for one in runs] == [3, 1]
+    assert why == '' and [one['id'] for one in runs] == [3, 2, 1]
+    assert runs[1]['jobs'] == [{'name': '', 'result': 'failed', 'unread': 'connection'}]
+    github.add(4, 'success')  # what did not fail waits for the next look: it may have skipped a job
+    github.no_jobs = {4}
+    assert look(KEY, seen={'1.1', '2.1', '3.1'}) == ('connection', [])
+
+
+def test_jobs_that_do_not_come_at_once_are_asked_for_again(
+    github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github.add(1)
+    github.no_jobs = {1}
+    monkeypatch.setattr(looking.time, 'sleep', lambda _: github.no_jobs.clear())
+    assert look(KEY)[1][0]['jobs'][0]['tests'] == [TEST]
 
 
 def test_of_many_failed_jobs_the_finding_says_which_logs_were_not_read(
@@ -928,6 +941,55 @@ def test_the_same_failure_seen_without_a_key_is_no_news(machines: Machines, gith
     machines.look('with')
     assert said(store) == ['fails', 'fails_more'] and len(findings(store)) == 1
     assert 'test_it_is_red' in news(store)
+
+
+def test_a_failure_whose_jobs_do_not_come_is_told_and_gets_its_names_later(
+    machines: Machines, github: GitHub
+) -> None:
+    """Also when the check passes in the same look, and a hundred younger runs are there at the next."""
+    store = machines.hub.store
+    machines.keys = {'with': KEY}
+    github.add(1, 'success')
+    machines.look('with')
+    github.add(2)
+    github.add(3, 'success')
+    github.no_jobs = {2}
+    machines.look('with')
+    (one,) = findings(store)
+    assert said(store) == ['fails', 'passes'] and checks.UNREAD['connection'] in one['body']
+    for number in range(4, 124):
+        github.add(number, 'success')
+    github.no_jobs = set()
+    machines.look('with')  # as many as fit in one look
+    machines.look('with')
+    (one,) = findings(store)
+    assert f'- Job `check`, at the step `make check`. Failed: `{TEST}`' in one['body']
+    assert TEST in one['title'] and 'as a whole' not in one['body']
+    (line,) = store.all("SELECT * FROM activity WHERE kind = 'fails'")
+    assert (line['names']['job'], line['names']['test']) == ('check', TEST)
+    assert said(store) == ['fails', 'passes'] and machines.asked()['checks']['unnamed'] == []
+
+
+WHOLE = job('', tests=(), unread='connection')
+
+
+def test_a_run_known_only_as_a_whole_is_no_news_while_the_check_fails(store: Store, watched: str) -> None:
+    tells(store, ran(1, job()))
+    tells(store, ran(2, WHOLE), ran(3, WHOLE))
+    tells(store, ran(2, job()))
+    assert said(store) == ['fails']
+    tells(store, ran(3, job(), job('other', tests=())))  # only now is it known that more failed
+    assert said(store) == ['fails', 'fails_more']
+    assert 'other' in store.all("SELECT * FROM activity WHERE kind = 'fails_more'")[0]['names']['job']
+
+
+def test_jobs_that_come_later_count_as_failed_until_they_pass(store: Store, watched: str) -> None:
+    tells(store, ran(1, WHOLE))
+    tells(store, ran(1, job('night'), job('quick', 'passed')))
+    tells(store, ran(2, job('night', 'skipped'), job('quick', 'passed')))
+    assert said(store) == ['fails']
+    tells(store, ran(3, job('night', 'passed')))
+    assert said(store) == ['fails', 'passes']
 
 
 def test_a_test_that_is_named_after_the_check_passed_is_no_news(store: Store, watched: str) -> None:

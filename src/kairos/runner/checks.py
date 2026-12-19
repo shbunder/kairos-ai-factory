@@ -30,7 +30,7 @@ EVENTS = ('push', 'schedule', 'workflow_dispatch')
 PAGE, PAGES, RARE = 100, 10, 3
 FIRST, FIRST_WITH_KEY = 10, 30  # of one event: how many are looked at in any case
 LOOK = 240.0  # seconds for the runs of one repository; the next look goes on with the rest
-TRIES, BREATH = 2, 1.0  # for one log, and the seconds between them
+TRIES, BREATH = 2, 1.0  # for one log or the jobs of a run, and the seconds between them
 AGAIN = 120.0  # after a look that went wrong
 PAUSE = 20.0
 API = 'https://api.github.com'
@@ -174,6 +174,17 @@ class GitHub:
         except ValueError:
             raise Unreadable('connection') from None
 
+    def _twice[T](self, read: Callable[..., T], path: str, **query: Any) -> T:
+        """A server that did not answer as it should is asked once more, after a breath."""
+        for _ in range(TRIES - 1):
+            try:
+                return read(path, **query)
+            except Unreadable as no:
+                if no.gone or no.why != 'connection':
+                    raise
+                time.sleep(BREATH)
+        return read(path, **query)
+
     def look(
         self,
         branch: str,
@@ -266,7 +277,16 @@ class GitHub:
         return out[: max(fresh[-1] + 1 if fresh else 0, few)], newest
 
     def _run(self, one: Row, failed: bool) -> Row:
-        jobs = self._jobs(one, failed)
+        """A failed one whose jobs do not come is told all the same, as a whole: later it can be too late, as
+        the check may have passed by then. One that did not fail waits: it may have skipped a job."""
+        try:
+            jobs = self._jobs(one, failed)
+        except (Unreadable, KeyError, TypeError, ValueError, AttributeError) as no:
+            why = no.why if isinstance(no, Unreadable) else 'connection'
+            if not failed or why == 'limit':
+                raise
+            gone = isinstance(no, Unreadable) and no.gone
+            jobs = [{'name': '', 'result': 'failed', 'unread': 'gone' if gone else why}]
         if not any(job['result'] == 'failed' for job in jobs):  # the run itself is one too, without a name
             jobs.append({'name': '', 'result': 'failed' if failed else 'passed'})
         return {
@@ -280,7 +300,7 @@ class GitHub:
         out, logs = [], 0
         at = f'{self.base}/actions/runs/{run["id"]}/attempts/{run["run_attempt"]}'
         for page in range(1, 6):
-            told = self.ask(f'{at}/jobs', per_page=100, page=page)['jobs']
+            told = self._twice(self.ask, f'{at}/jobs', per_page=100, page=page)['jobs']
             for job in told:
                 came = job['conclusion']
                 if came == 'skipped':
@@ -319,17 +339,13 @@ class GitHub:
 
     def _log(self, job: int) -> tuple[str, str]:
         """What it says, or why it was not read. Only at the limit does the run wait for the next look."""
-        for left in reversed(range(TRIES)):
-            try:
-                return self._read(f'{self.base}/actions/jobs/{job}/logs').decode('utf-8', 'replace'), ''
-            except Unreadable as no:
-                if no.why == 'limit':
-                    raise
-                if no.gone or no.why == 'bad_key':
-                    return '', 'gone' if no.gone else 'bad_key'
-                if left:
-                    time.sleep(BREATH)
-        return '', 'connection'
+        try:
+            text = self._twice(self._read, f'{self.base}/actions/jobs/{job}/logs')
+        except Unreadable as no:
+            if no.why == 'limit':
+                raise
+            return '', 'gone' if no.gone else no.why
+        return text.decode('utf-8', 'replace'), ''
 
 
 def _is_on(run: Row, branch: str) -> bool:

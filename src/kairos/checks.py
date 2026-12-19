@@ -216,7 +216,7 @@ def _follow(store: Store, project: str, its: Row, data: Row, run: Row, failed: R
         fresh = [
             [name, test]
             for name, test in _fresh(data['told'], failed)
-            if not (failed[name]['unread'] and not test and name in told)
+            if not (failed[name]['unread'] and not test and (name in told or not name))
         ]
         note = 0
         if fresh or not was:
@@ -294,39 +294,53 @@ def _name(store: Store, project: str, its: Row, data: Row, run: Row, mark: str) 
     """A run that was seen before, told again. Counts only for a log that was not read then and is now."""
     more = {}
     for one in [one for one in data['unnamed'] if one['run'] == mark]:
-        name, job = one['name'], run['jobs'].get(one['name'])
-        if job is None or job['result'] != 'failed' or _can_come(job):
+        # Without a name it stands for the run as a whole, whose jobs did not come then.
+        jobs = {
+            name: job for name, job in run['jobs'].items()
+            if job['result'] == 'failed' and one['name'] in ('', name)
+        }  # fmt: skip
+        if not jobs or any(_can_come(job) for job in jobs.values()):
             continue
         data['unnamed'].remove(one)
-        fresh = _fresh(data['told'], {name: job}) if job['tests'] else []
+        whole = data['jobs'].get('', {})
+        if '' not in jobs and whole.get('failed') and whole['order'] == _order(run):
+            del data['jobs']['']  # its jobs stand for it from now on
+            _compare(data['jobs'], run)
+        told = {name for name, _ in data['told']}
+        fresh = [[name, test] for name, test in _fresh(data['told'], jobs) if test or name not in told]
         data['told'] = [*data['told'], *fresh][-MOST_JOBS:]
         if one['note']:
-            _fill_in(store, project, its, run, one, job)
-        elif fresh:
-            more[name] = job
+            _fill_in(store, project, its, run, one, jobs)
+        else:
+            more.update({name: jobs[name] for name, _ in fresh})
     if more and data['ticket'] not in tickets.closed_keys(store, project):
         _say(store, project, data['ticket'], 'fails_more', its, run, more)
 
 
-def _fill_in(store: Store, project: str, its: Row, run: Row, was: Row, job: Row) -> None:
-    """Puts the tests in the line that told of this failure, and in the finding Kairos made with that line.
-    Who was told already hears nothing more; who was not yet hears it with the tests."""
+def _fill_in(store: Store, project: str, its: Row, run: Row, was: Row, jobs: Row) -> None:
+    """Puts the tests, and the jobs where these were not known, in the line that told of this failure, and in
+    the finding Kairos made with that line. Who was told already hears nothing more; who was not yet hears it
+    with them."""
     note = store.one('SELECT * FROM activity WHERE id = ?', was['note'])
     if note is None:
         return
     known = note['names'].get('test', '')
     tests = [known] if known else []
-    tests += [test for test in job['tests'] if test not in known.split(', ')]
-    if tests:
-        names = {**note['names'], 'test': ', '.join(tests)[: floor.MOST]}
+    read = list(dict.fromkeys(test for job in jobs.values() for test in job['tests']))
+    tests += [test for test in read if test not in known.split(', ')]
+    found = {'job': '' if was['name'] else ', '.join(name for name in jobs if name), 'test': ', '.join(tests)}
+    found = {label: text[: floor.MOST] for label, text in found.items() if text}
+    if found:
+        names = {**note['names'], **found}
         store.set('activity', {'id': note['id']}, names=names, text=_sentence(note['kind'], names))
         store.tell(project, 'activity')
     if note['kind'] == 'fails':  # a finding somebody else made has none of these words, and stays as it is
         ticket = tickets.get(store, project, note['ticket'])
         title = ticket['title']
         if title == _title(run, its, []):
-            title = _title(run, its, job['tests'])
-        body = ticket['body'].replace(_about(was['name'], was), _about(was['name'], job), 1)
+            title = _title(run, its, read)
+        lines = '\n'.join(_about(name, job) for name, job in list(jobs.items())[:MOST_TESTS])
+        body = ticket['body'].replace(_about(was['name'], was), lines, 1)
         tickets.edit(store, KAIROS, project, ticket['key'], quiet=True, title=title, body=body)
 
 
