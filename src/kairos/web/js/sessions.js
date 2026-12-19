@@ -1,5 +1,5 @@
 // Who works on what, and what they say while they do.
-import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, whyNoLink, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
+import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, whyNoLink, putAway, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
 import { Face } from './crew.js';
 
 const GROUPS = [['Waits for you', ['waiting']], ['At work', ['working', 'starting', 'queued']], [STATE_WORDS.held, ['held']], ['Quiet', ['idle']], ['Finished', ['ended', 'failed']]];
@@ -78,7 +78,7 @@ function Session({ id, project, overview, ask }) {
   const speaks = s.ours === 1 && (mayRule(project) || (mayChange(project) && s.lead_of === null));
   return html`<div class="head">
       <a class="tool phone-only" aria-label="Who is at work" href=${`/p/${project.id}/sessions`}><${Icon} name="chevron-left" size=${18} /></a>
-      <${Status} state=${s.state} /><div class="grow"><h1 class="cut">${s.who.name}</h1></div>
+      <${Status} state=${s.state} /><div class="grow"><h1 class="cut">${s.called}</h1></div>
       ${!s.ticket && html`<span class="dim">${DOING(s)}</span>`}${s.ticket && html`<a class="chip mono" href=${`/p/${project.id}/board/${s.ticket}`}>${s.ticket}</a>`}
       <${Open} s=${s} />
       ${speaks && !over && html`<button class="btn quiet stop" disabled=${stopping} onClick=${async () => { setStopping(true); if (!(await act('POST', `sessions/${id}/stop`))) setStopping(false); }}><${Icon} name="circle-stop" size=${14} />${stopping ? 'Stopping' : 'Stop'}</button>`}
@@ -88,7 +88,7 @@ function Session({ id, project, overview, ask }) {
       ${s.branch && html`<span class="row mono" style="gap:5px"><${Icon} name="git-branch" size=${13} />${s.branch}</span>`}
       <span title="How long it ran">${lasted(s.started, over ? s.updated : undefined)}</span>${s.cost > 0 && html`<span title="What this would cost at API prices. A Claude plan is not billed this way.">$${s.cost.toFixed(2)} at API prices</span>`}
       ${s.folder && html`<span class="row mono" style="gap:5px;overflow-wrap:anywhere"><${Icon} name="folder" size=${13} />${s.folder}</span>`}
-      <span class="row" style="gap:5px"><${Icon} name="smartphone" size=${13} />${s.address ? html`<span>In the Claude app: <b>${s.seen_as || 'without a name'}</b></span>` : whyNoLink(s, overview.machines)}</span></div>
+      <span class="row" style="gap:5px"><${Icon} name="smartphone" size=${13} />${s.address ? html`<span>In the Claude app: <b>${s.seen_as || 'without a name'}</b></span>` : whyNoLink(s, overview.machines)}</span>${putAway(s, overview.machines) && html`<span>${putAway(s, overview.machines)}</span>`}</div>
     <div class="log" ref=${log} onScroll=${(e) => { atEnd.current = e.target.scrollHeight - e.target.scrollTop - e.target.clientHeight < 60; }}>
       ${!s.ours && html`<div class="empty"><h2>Opened by hand</h2><p>${s.who.name} opened this session ${s.machine ? 'at the machine' : 'on their own computer'}${s.name ? html`, under the name <b>${s.name}</b>` : ''}. ${s.machine ? 'Kairos sees that it is there, what state it is in and which ticket it took, but not what it says.' : s.told_at ? 'It tells Kairos itself what state it is in. Kairos also knows which ticket it took, but not what it says.' : 'No machine of the factory sees it. Kairos knows only which ticket it took, and counts it as at work as long as it has one.'}</p></div>`}
       ${s.log.map((line) => html`<${Line} key=${line.id} line=${line} />`)}

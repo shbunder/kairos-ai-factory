@@ -16,9 +16,17 @@ export function whyNoLink(s, machines) {
   return ['ended', 'failed'].includes(s.state) ? 'It never said where the Claude app shows it.' : 'It has not said yet where the Claude app shows it.';
 }
 
+// A lead whose program was closed: to spare memory, or it ended. Nothing said in the app wakes it. Empty for any other.
+export function putAway(s, machines) {
+  const m = machines.find((x) => x.id === s.machine);
+  if (s.lead_of === null || !s.address || s.state !== 'idle' || !m?.on || !m.report.open || m.report.open.includes(s.id)) return '';
+  return 'Its program is closed for now, so the Claude app does not reach it. Write to it here and it wakes up, with all it knew.';
+}
+
 // What a machine does with the sessions started on it.
 export function whatShows(report) {
   if (report.hides) return 'Sessions started here do not show in the Claude app: runner.toml on this machine says show = false.';
   if (!report.shows) return 'Sessions started here do not show in the Claude app. For that, install tmux on this machine.';
-  return 'Sessions started here show in the Claude app, but only of agents that are set to it in the project settings.';
+  const stay = report.bears ? ` Of the leads, ${report.bears === 1 ? 'one stays' : `up to ${report.bears} stay`} open here to answer there.` : '';
+  return `Sessions started here show in the Claude app, but only of agents that are set to it in the project settings.${stay}`;
 }

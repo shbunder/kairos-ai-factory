@@ -72,6 +72,19 @@ def test_only_your_own_lead_counts_and_an_open_question_of_it_waits_for_you() ->
     assert page(ask, {**mine, 'lead_of': None, 'state': 'working'}) == 'Ready'
 
 
+def test_a_lead_whose_machine_is_off_is_away_and_says_since_when() -> None:
+    machines = "[{ id: 'box', name: 'Box', on: false, seen: 1000 }, { id: 'mac', on: true }]"
+    about = f"{{ sessions: given, asks: [], me: '', on: true, machines: {machines} }}"
+    ask = f"leadNow({{ id: 'design' }}, {about})"
+    mine = {'role': 'design', 'lead_of': '', 'state': 'idle', 'machine': 'box'}
+    away = page(ask, mine)
+    assert isinstance(away, dict)
+    assert away['state'] == 'off' and away['away']['name'] == 'Box'
+    assert re.fullmatch(r'Away since 1 Jan, \d\d:\d\d', away['words'])
+    assert page(f'{ask}.words', {**mine, 'machine': 'mac'}) == 'Ready'
+    assert page(f'{ask}.words', {**mine, 'state': 'ended'}) == 'Ready'  # a fresh one starts elsewhere
+
+
 def test_the_address_says_which_conversation_is_open() -> None:
     assert page("withLead('/p/thing/board/T-1', 'design')") == '/p/thing/board/T-1?lead=design'
     assert page("withLead('/p/thing/board?lead=design', '')") == '/p/thing/board'
@@ -132,7 +145,7 @@ def in_files(files: Path, ask: str) -> str:
     const { Crew } = await import('./crew.js');
     const { Chat } = await import('./chat.js');
     const team = [{ id: 'design', name: 'Design', kind: 'agent', lead: true }];
-    const open = { sessions: [], asks: [], me: '', here: '/', leads: team, id: 'design' };
+    const open = { sessions: [], asks: [], me: '', machines: [], here: '/', leads: team, id: 'design' };
     const given = (role) => ({ project: { id: 'thing', role, team }, ...open });
     """
     node = ['node', '--input-type=module']

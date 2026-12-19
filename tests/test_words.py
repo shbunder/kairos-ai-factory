@@ -45,3 +45,19 @@ def test_a_machine_says_which_of_its_sessions_show() -> None:
     assert 'only of agents' in says('whatShows', {'shows': True, 'hides': False})
     assert 'show = false' in says('whatShows', {'shows': True, 'hides': True})
     assert 'tmux' in says('whatShows', {'shows': False, 'hides': False})
+
+
+def test_a_lead_whose_program_was_closed_says_how_to_wake_it() -> None:
+    lead = {'id': 's', 'machine': 'box', 'lead_of': '', 'state': 'idle', 'address': 'https://app.example/s'}
+
+    def said(open: list[str], **more: object) -> str:
+        return says('putAway', {**lead, **more}, [{'id': 'box', 'on': True, 'report': {'open': open}}])
+
+    assert 'Write to it here' in said([])
+    assert said(['s']) == said([], address='') == said([], lead_of=None) == said([], state='working') == ''
+
+
+def test_a_machine_says_how_many_leads_stay_open() -> None:
+    shows = {'shows': True, 'hides': False}
+    assert 'up to 20 stay open' in says('whatShows', {**shows, 'bears': 20})
+    assert 'one stays open' in says('whatShows', {**shows, 'bears': 1})

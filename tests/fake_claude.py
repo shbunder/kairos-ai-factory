@@ -115,7 +115,7 @@ def answer(text: str, turn: int) -> None:
     if 'please take long' in text:
         time.sleep(60)
     if 'please show' in text:
-        tell(type='kairos-place', address='https://app.example/s1', name='Kairos thing builder T-1')
+        tell(type='kairos-place', address='https://app.example/s1', name='Thing - Builder - T-1')
     if 'please take along' in text:
         text = 'together ' + reads(sys.stdin.readline())
         tell(type='assistant', message={'content': [{'type': 'text', 'text': text}]})

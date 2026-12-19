@@ -118,7 +118,7 @@ def test_where_the_app_shows_a_session_reaches_the_hub(go: Callable[..., Floor])
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'please show', key='T-1')
     one = it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
-    assert (one['address'], one['seen_as']) == ('https://app.example/s1', 'Kairos thing builder T-1')
+    assert (one['address'], one['seen_as']) == ('https://app.example/s1', 'Thing - Builder - T-1')
 
 
 @pytest.mark.parametrize(
