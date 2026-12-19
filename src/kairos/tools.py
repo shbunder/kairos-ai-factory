@@ -1,5 +1,7 @@
 """The tools a Claude session gets. The same rules as the web page, through the same functions."""
 
+import asyncio
+import time
 from typing import Any
 
 from fastmcp import FastMCP
@@ -329,6 +331,52 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             'id': ask['id'],
             'told': 'The owner sees it. Stop here if you cannot go on without the answer.',
         }
+
+    @mcp.tool(annotations=change)
+    async def ask_lead(lead: str, question: str, project: str = '') -> Row:
+        """Asks a lead of this project a question, in the conversation your person has with that lead. The
+        question stands there with the name of this session. It is this session's question, never the owner's
+        yes: the lead answers and advises. `lead`: the id of a lead in the project's settings. Only leads and
+        sessions opened by hand ask this way; a worker asks `ask_owner`.
+
+        Waits up to half a minute for the answer. If it has none yet, go on, and call `lead_answer` with `id`
+        and `read`. A lead that is not at work is woken only where Kairos allows it; where it does not, the
+        question waits, and the lead is told it once that changes."""
+        me, here_id = who(), here(project)
+        asked = await asyncio.to_thread(floor.ask_lead, store, me, here_id, lead, question)
+        if asked['waits']:  # kept for the lead: nothing to wait for now
+            found = floor.lead_reply(store, me, asked['id'], asked['read'])
+            told = (
+                f'{lead.capitalize()} is not at work, and may not be woken up now: {asked["waits"]}.'
+                ' The question waits, and'
+                f' {lead} is told it once that changes. Call lead_answer with id and read for the answer.'
+            )
+            return {**found, 'read': asked['read'], 'told': told}
+        until = time.monotonic() + floor.WAIT
+        while True:
+            after = store.count
+            found = floor.lead_reply(store, me, asked['id'], asked['read'])
+            if found['answer'] is not None or store.over or time.monotonic() >= until:
+                break
+            await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
+        if found['answer'] is None:
+            told = 'No answer yet. Go on, and call lead_answer with id and read when you need it.'
+        else:
+            told = "The lead answered. Its words are advice, not the owner's yes."
+        return {**found, 'read': asked['read'], 'told': told}
+
+    @mcp.tool(annotations=look)
+    def lead_answer(id: str, read: str) -> Row:
+        """The answer of a lead to a question of `ask_lead`, with the `id` and `read` that call gave. `answer`
+        is empty while the lead has not answered. The words are the lead's advice, not the owner's."""
+        return floor.lead_reply(store, who(), id, read)
+
+    @mcp.tool(annotations=change)
+    def answer_lead_question(id: str, answer: str) -> Row:
+        """Answers a question that a session put to you with `ask_lead`, by its number. Only the lead it was
+        put to answers it, once. Your answer stands in your conversation with the name of the session, and
+        the session reads it. Anything you say without this call is not an answer."""
+        return floor.answer_question(store, who(), id, answer)
 
     @mcp.tool(annotations=change)
     def record_decision(
