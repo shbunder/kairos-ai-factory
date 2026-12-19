@@ -98,6 +98,7 @@ def remove(store: Store, who: Who, project: str, path: str) -> None:
 
 
 def search(store: Store, who: Who, words: str, project: str = '') -> list[Row]:
+    """`state`: where a ticket stands, empty for a document."""
     if project:
         who.may_use(project)
     terms = re.findall(r'\w+', words)
@@ -105,7 +106,9 @@ def search(store: Store, who: Who, words: str, project: str = '') -> list[Row]:
         return []
     query = ' '.join(f'"{term}"*' for term in terms)
     rows = store.all(
-        "SELECT project, kind, ref, title, snippet(search, 4, '', '', '…', 18) AS part FROM search"
+        "SELECT search.project, kind, ref, search.title, COALESCE(t.state, '') AS state,"
+        " snippet(search, 4, '', '', '…', 18) AS part FROM search"
+        " LEFT JOIN tickets t ON kind = 'ticket' AND t.project = search.project AND t.key = ref"
         ' WHERE search MATCH ? ORDER BY rank LIMIT 60',
         query,
     )

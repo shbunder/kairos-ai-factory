@@ -13,7 +13,15 @@ from kairos.store import Row, Store, new_id, now
 from kairos.who import MEMBER, ROLES, Who, one_spelling
 
 ORCHESTRATOR = 'orchestrator'  # the one lead that hands tickets to the workers, and hears the board
+PRODUCT = 'product'  # the one other lead that changes and moves tickets; the rest add them and comment
 ALWAYS = {ORCHESTRATOR: {'lead': True}}  # whatever the settings say
+# What people go to a lead for: one line on the page. A project can say it in its own words.
+ABOUT = {
+    ORCHESTRATOR: 'Priorities, how things stand',
+    PRODUCT: 'Something new, or a result',
+    'design': 'Screens, flows, wireframes',
+    'architect': 'How it is built, or a review',
+}
 PERSON = '@'  # an assignee that begins with this is a person, so no agent's id looks like one
 OWNER = {'kind': 'person', 'id': '@owner', 'name': 'The owner'}
 
@@ -48,9 +56,27 @@ def holder(store: Store, settings: Row, assignee: str) -> Row:
 def agent(settings: Row, id: str) -> Row:
     """One that is not in the project's list, such as a role from before there were agents, still has a
     name."""
-    listed = next((one for one in settings['agents'] if one['id'] == id), {'name': id.capitalize()})
-    quiet = {'machine': '', 'at_once': 0, 'model': '', 'shown': id == ORCHESTRATOR}  # the others work unseen
-    return {'kind': 'agent', 'id': id, **quiet, 'lead': False, **listed, **ALWAYS.get(id, {})}
+    listed = next((one for one in settings['agents'] if one['id'] == id), {})
+    fixed = ALWAYS.get(id, {})
+    lead = {**listed, **fixed}.get('lead', False)
+    quiet = {'machine': '', 'at_once': 0, 'model': '', 'shown': lead}  # workers work unseen
+    return {
+        'kind': 'agent',
+        'id': id,
+        'name': id.capitalize(),
+        **quiet,
+        'lead': False,
+        **listed,
+        'about': listed.get('about') or ABOUT.get(id, ''),
+        **fixed,
+    }
+
+
+def called(project: Row, session: Row) -> str:
+    """The name of a session, on the page and in its agent's own app: the project, the agent and its ticket,
+    by the names the settings give them now."""
+    name = agent(project['settings'], session['role'])['name']
+    return ' - '.join(part for part in (project['name'], name, session['ticket']) if part)
 
 
 def check_worker(settings: Row, id: str) -> None:
@@ -72,6 +98,23 @@ def agents(settings: Row) -> list[Row]:
     workers = [*settings['workers'].values(), *settings['gate_workers'].values()]
     ids = dict.fromkeys([one['id'] for one in settings['agents']] + [one for one in workers if one])
     return [agent(settings, id) for id in ids]
+
+
+def missing_leads(settings: Row) -> list[Row]:
+    """The leads of a new project that this one does not have. An id that is in use, also by a worker, is
+    the project's own and stays what it is."""
+    here = {one['id'] for one in agents(settings)}
+    return [one for one in projects.LEADS if one['id'] not in here]
+
+
+def add_leads(store: Store, who: Who, project: str) -> Row:
+    """Gives a project from before the leads it misses. Its own agents and role texts stay as they were."""
+    who.only_owner('add leads to a project')
+    with store.change():
+        settings = projects.get(store, project)['settings']
+        if more := missing_leads(settings):
+            projects.update(store, who, project, settings={'agents': [*settings['agents'], *more]})
+    return projects.get(store, project)
 
 
 def team(store: Store, project: Row) -> list[Row]:
@@ -104,12 +147,18 @@ def who_is(store: Store, settings: Row, session: Row | None) -> Row:
 
 def shown(store: Store, session: Row) -> Row:
     """A session with whose it is, and what it does: its ticket, `orchestrating` or `in
-    conversation` for a lead, or nothing."""
-    settings = projects.get(store, session['project'])['settings'] if session['ours'] else {}
+    conversation` for a lead, its name on the schedule, or nothing. `called`: its name as the agent's own
+    app has it from its next start on. One opened by hand without a name is called after whose it is."""
+    project = projects.get(store, session['project']) if session['ours'] else {}
+    settings = project.get('settings', {})
     doing = session['ticket'] or ''
+    if session['schedule'] is not None:
+        doing = session['name']
     if session['lead_of'] is not None:
         doing = 'orchestrating' if session['role'] == ORCHESTRATOR else 'in conversation'
-    return {**session, 'who': who_is(store, settings, session), 'doing': doing}
+    who = who_is(store, settings, session)
+    name = called(project, session) if project else session['name'] or who['name']
+    return {**session, 'who': who, 'doing': doing, 'called': name}
 
 
 def as_seen(who: Who, session: Row) -> Row:

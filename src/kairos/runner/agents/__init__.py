@@ -18,7 +18,7 @@ class Order:
     """Everything one session needs, the same for every coding agent."""
 
     session: str
-    name: str
+    name: str  # as people call it, also in the agent's own app
     role: str
     role_text: str
     folder: Path  # where it works
@@ -31,8 +31,11 @@ class Order:
     permission_mode: str = 'auto'
     resume: bool = False
     first: str = ''  # what it was asked when it began
-    project: str = ''
     lead: bool = False  # people talk to it, and it only reads: no shell, no editor
+    # How far the hub was told of its conversation: a `mark`. '': nothing yet. None: that is not known.
+    told: str | None = None
+    scheduled: bool = False  # nobody reads along, and nothing of what it does in its folder is kept
+    most_cost: float = 0  # in dollars, as the agent counts it; it stops by itself there. 0: no such limit
     show: bool = False  # as a session its owner also sees in the agent's own app, where that can be
 
 
@@ -40,7 +43,10 @@ class Order:
 class Heard:
     """What one line of the agent's output means."""
 
-    lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble, text}
+    lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble | typed, text}
+    # `typed`: a person said this to it in the agent's own app. With `unread`: and the agent never saw it.
+    mark: str = ''  # what the agent's own record of the conversation knows this line by
+    cut: bool = False  # its program before this one ended while it still had to answer such words
     turn_over: bool = False
     read: list[str] = field(default_factory=list)  # the agent read these messages just now, by their ids
     took: bool = False  # the agent itself did or said this, with all that it had read before
@@ -59,6 +65,7 @@ class Heard:
 class CodingAgent(Protocol):
     id: str
     far: bool  # it works outside this machine, and goes on there when its program here ends
+    weighs: int  # how much memory one that is open and quiet takes here, in MB
 
     def there(self) -> bool:
         """Is it installed on this machine?"""

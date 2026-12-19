@@ -33,6 +33,7 @@ from kairos import (
     page,
     projects,
     proven,
+    schedule,
     screens,
     sorting,
     tickets,
@@ -116,6 +117,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _screen_routes(hub, store, door)
     _agent_routes(hub, store, door)
     _floor_routes(hub, store, door)
+    _schedule_routes(hub, store, door)
     _runner_routes(hub, store, door)
     _check_routes(hub, store, door)
     _hook_routes(hub, store, door)
@@ -162,11 +164,16 @@ class _Headers:
 
 
 def _tick(store: Store, over: threading.Event, every: float) -> None:
-    """Every few seconds: give out work for projects that want that, and notice machines going off."""
+    """Every few seconds: give out work for projects that want that, and notice machines going off and
+    reasons that changed."""
     on: set[str] = set()
+    reasons: dict[str, list[Any]] = {}
+    waits: dict[str, list[tuple[str, str]]] = {}
     while not over.wait(every):
         steps = (
             proven.settle,
+            schedule.hold,
+            schedule.start,  # before the tickets, which would take each place that comes free
             floor.dispatch,
             floor.wake,
             floor.tell_ceilings,
@@ -181,6 +188,8 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             except Exception as problem:  # one bad step ends neither the clock nor the steps after it
                 print(f'kairos: {step.__name__} failed: {problem!r}', flush=True)
         try:
+            floor.tell_reasons(store, reasons)
+            schedule.tell_reasons(store, waits)
             fresh = {m['id'] for m in floor.machines(store) if m['on']}
             if fresh != on:
                 on = fresh
@@ -282,6 +291,10 @@ def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -
         given = only(told, {'address': str, 'name': str})
         return crew.invite(store, who, given.get('address', ''), given.get('name', ''), settings.owner_email)
 
+    @hub.post('/api/projects/{project}/leads')
+    def add_leads(project: str, who: Who = owner) -> Row:
+        return crew.add_leads(store, who, project)
+
     @hub.put('/api/people/{id}/projects/{project}')
     def let_into(id: str, project: str, told: Json, who: Who = owner) -> Row:
         crew.let_into(store, who, id, project, only(told, {'role': str}).get('role', ''))
@@ -300,11 +313,12 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.get('/api/overview')
     def overview(who: Who = person) -> Row:
         return {
-            'me': {'owner': who.owner, 'name': who.name},
+            'me': {'owner': who.owner, 'name': who.name, 'id': who.people[0] if who.people else ''},
             'projects': [
                 {
                     **p,
                     'team': crew.team(store, p),
+                    'missing_leads': [one['name'] for one in crew.missing_leads(p['settings'])],
                     'role': who.roles.get(p['id'], 'owner'),
                     'kinds': sorting.every(p['settings']),
                     'week': decisions.week(store, p['id']),
@@ -378,7 +392,7 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get(base)
     def board(project: str, who: Who = person) -> list[Row]:
-        return tickets.board(store, who, project)
+        return floor.board(store, who, project)
 
     @hub.post(base)
     def add(project: str, told: Json, who: Who = person) -> Row:
@@ -386,7 +400,7 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get(base + '/{key}')
     def one(project: str, key: str, who: Who = person) -> Row:
-        return tickets.full(store, who, project, key)
+        return floor.ticket(store, who, project, key)
 
     @hub.patch(base + '/{key}')
     def edit(project: str, key: str, told: Json, who: Who = person) -> Row:
@@ -400,12 +414,12 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 tickets.move(store, who, project, key, given['state'], given.get('why', ''))
             if 'before' in told:  # null puts it last
                 tickets.place(store, who, project, key, given.get('before'))
-        return tickets.full(store, who, project, key)
+        return floor.ticket(store, who, project, key)
 
     @hub.post(base + '/{key}/comment')
     def comment(project: str, key: str, told: Json, who: Who = person) -> Row:
         tickets.comment(store, who, project, key, only(told, TEXT).get('text', ''))
-        return tickets.full(store, who, project, key)
+        return floor.ticket(store, who, project, key)
 
     @hub.post(base + '/{key}/start')
     def start(project: str, key: str, told: Json, who: Who = person) -> Row:
@@ -591,6 +605,29 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return {'ok': True}
 
 
+def _schedule_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    owner = _owner(door)
+    person = _person(door)
+    base = '/api/projects/{project}/schedule'
+
+    @hub.get(base)
+    def every(project: str, who: Who = person) -> Row:
+        return schedule.every(store, who, project)
+
+    @hub.post(base)
+    def add(project: str, told: Json, who: Who = owner) -> Row:
+        return schedule.add(store, who, project, only(told, schedule.SHAPE))
+
+    @hub.patch(base + '/{id}')
+    def change(project: str, id: str, told: Json, who: Who = owner) -> Row:
+        return schedule.change(store, who, project, id, only(told, schedule.SHAPE))
+
+    @hub.delete(base + '/{id}')
+    def remove(project: str, id: str, who: Who = owner) -> Row:
+        schedule.remove(store, who, project, id)
+        return {'ok': True}
+
+
 def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     machine = _runner(door)
 
@@ -602,7 +639,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.post('/api/runner/report')
     def report(told: Json, name: str = machine) -> Row:
         floor.report(store, name, told)
-        return {'repos': _repos(store)}
+        return {'repos': _repos(store), 'stay': floor.staying(store, name)}
 
     @hub.post('/api/runner/take')
     async def take(request: Request, name: str = machine) -> list[Row]:
@@ -618,7 +655,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/runner/jobs/{id}')
     def finished(id: str, told: Json, name: str = machine) -> Row:
-        floor.finished(store, name, id, str(told.get('error', '')))
+        floor.finished(store, name, id, str(told.get('error', '')), told.get('away') is True)
         return {'ok': True}
 
     @hub.post('/api/runner/sessions/{id}')
@@ -633,7 +670,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/runner/sessions/{id}/key')
     def session_key(id: str, name: str = machine) -> Row:
-        return {'key': floor.new_key(store, name, id)}
+        return {'key': floor.new_key(store, name, id), 'told': floor.told_up_to(store, id)}
 
 
 def _check_routes(hub: FastAPI, store: Store, door: Door) -> None:
@@ -662,7 +699,7 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
             row = asks.get(store, id)
             if who.session is None or row['session'] != who.session:
                 raise Refused('That is not your question.', 403)
-            who.may_change(row['project'])  # nor is it allowed anything once somebody behind it left
+            who.may_add(row['project'])  # nor is it allowed anything once somebody behind it left
             held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
             if (row['answered'] is not None and not held) or store.over or time.monotonic() > until:
                 settled = row['answer'] == asks.ELSEWHERE and not row['answered_by']

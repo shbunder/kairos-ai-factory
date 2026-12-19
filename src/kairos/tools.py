@@ -57,7 +57,8 @@ def _brief(ticket: Row) -> Row:
         'assignee',
         'has',
     )
-    return {k: ticket[k] for k in keep if ticket.get(k)}
+    why = {'why': ticket['why']['text']} if ticket.get('why') else {}
+    return {**{k: ticket[k] for k in keep if ticket.get(k)}, **why}
 
 
 def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat list of tools, not a branching function
@@ -110,9 +111,10 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         check (the command), land (how finished work reaches the main branch, in words), machine, areas
         ({area: machine}; `orchestrator` counts as an area), models ({role: model}), agent
         (the coding agent; only the owner changes it), permission_mode, workers ({state: agent}),
-        agents (a list of {id, name, machine, at_once, lead}; the id is the role, with its text in the
-        document roles/<id>; `lead`: people talk to it, and it gets no tickets; only the owner changes
-        them), decision_kinds (which decisions are the owner's; only the owner changes them), auto (start
+        agents (a list of {id, name, machine, at_once, lead, about}; the id is the role, with its text in the
+        document roles/<id>; `lead`: people talk to it, and it gets no tickets; `about`: what they go to it
+        for, in one line; only the owner changes them; left out, a new project has the standard ones),
+        decision_kinds (which decisions are the owner's; only the owner changes them), auto (start
         sessions by itself)."""
         return projects.create(store, who(), id, name, about, repo, settings)
 
@@ -128,12 +130,21 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=look)
     def board(project: str = '', state: str = '', include_closed: bool = False) -> Row:
-        """The project's tickets, in short. `ready` is what can be picked up now, first one first."""
+        """The project's tickets, in short. `why`, on one that is ready or that an agent is next on: the one
+        reason that nobody works on it, and what frees it. `can_start`: those of them that `start_session`
+        takes now, first one first; to the others with a `why` it says no, with that same reason. `ready`:
+        what is ready, has nobody on it and waits for nothing."""
         me, id = who(), here(project)
         closed = tickets.closed_keys(store, id)
-        rows = [t for t in tickets.board(store, me, id) if include_closed or t['key'] not in closed or state]
+        every = floor.board(store, me, id)
+        rows = [t for t in every if include_closed or t['key'] not in closed or state]
+        free = sorted(
+            (t for t in every if t['why'] and t['why']['starts']),
+            key=lambda t: (t['priority'], t['position']),
+        )
         return {
             'tickets': [_brief(t) for t in rows if not state or t['state'] == state],
+            'can_start': [t['key'] for t in free],
             'ready': [t['key'] for t in tickets.ready(store, me, id)],
             'closed': len(closed),
         }
@@ -141,7 +152,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     @mcp.tool(annotations=look)
     def ticket(key: str, project: str = '') -> Row:
         """One ticket whole: text, how it is shown to be done, what it waits for, and what happened to it."""
-        return tickets.full(store, who(), here(project), key)
+        return floor.ticket(store, who(), here(project), key)
 
     @mcp.tool(annotations=change)
     def add_ticket(
@@ -285,7 +296,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=look)
     def search(words: str, project: str = '') -> list[Row]:
-        """Finds tickets and documents by words."""
+        """Finds tickets and documents by words. `state`: where a ticket stands, so whether it is open."""
         return docs.search(store, who(), words, project or who().project or '')
 
     @mcp.tool(annotations=change)

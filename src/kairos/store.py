@@ -92,6 +92,10 @@ CREATE TABLE IF NOT EXISTS decisions (
   by_id TEXT NOT NULL, by_name TEXT NOT NULL, sent TEXT NOT NULL DEFAULT '', ask TEXT, at REAL NOT NULL,
   overturned REAL, instead TEXT NOT NULL DEFAULT '', told INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS decisions_by_project ON decisions (project, at);
+CREATE TABLE IF NOT EXISTS schedule (
+  project TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, every TEXT NOT NULL,
+  day INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL, machine TEXT NOT NULL, minutes INTEGER NOT NULL,
+  cost REAL NOT NULL, due REAL NOT NULL, made REAL NOT NULL, PRIMARY KEY (project, id));
 CREATE TABLE IF NOT EXISTS main_checks (
   project TEXT NOT NULL, repo TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL,
   PRIMARY KEY (project, repo, name));
@@ -146,6 +150,9 @@ GROWN = (
     # Who answered, and who said a line to a session. Empty on what is older than that.
     ('asks', 'answered_by', "TEXT NOT NULL DEFAULT ''"),
     ('session_log', 'by', "TEXT NOT NULL DEFAULT ''"),
+    # What the agent's own record of the conversation knows this line by. The last one says how far Kairos
+    # was told. Empty on what is older than that, and on what is in no such record.
+    ('session_log', 'mark', "TEXT NOT NULL DEFAULT ''"),
     # `member` or `guest` when somebody the owner invited did this; empty otherwise.
     ('asks', 'invited', "TEXT NOT NULL DEFAULT ''"),
     ('activity', 'invited', "TEXT NOT NULL DEFAULT ''"),
@@ -159,6 +166,12 @@ GROWN = (
     ('sessions', 'person', 'TEXT'),
     # Of a lead: whose conversation this session is; empty is the owner's. NULL: a worker, or opened by hand.
     ('sessions', 'lead_of', 'TEXT'),
+    # Of one on a schedule: which line of that list it is, and what it may use: `minutes`, `cost`, and
+    # `reached` once it used all of one. NULL: it is not on a schedule.
+    ('sessions', 'schedule', 'TEXT'),
+    ('sessions', 'most', "TEXT NOT NULL DEFAULT '{}'"),
+    # The session on a schedule that added it.
+    ('tickets', 'found_by', "TEXT NOT NULL DEFAULT ''"),
     # The lead this conversation is with. There was one before this.
     ('messages', 'lead', "TEXT NOT NULL DEFAULT 'orchestrator'"),
     # And of whom: somebody the owner invited. Empty, as all from before this: the owner.
@@ -172,6 +185,7 @@ JSON_FIELDS = {
     'data',
     'earlier',
     'entries',
+    'most',
     'names',
     'options',
     'payload',

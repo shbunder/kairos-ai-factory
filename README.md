@@ -8,7 +8,7 @@ Kairos is the Greek word for the right moment. K41-R05, if you are a robot.
 
 - **One place for every project.** A board, documents with all their versions, sessions, branches, and screens of the project's own.
 - **Nothing in your repository.** The code stays the code. Kairos finds a project by the address of its repository.
-- **Talk to a few agents, not to all.** Tell the orchestrator what you want. It writes tickets, hands them out, and tells you how things stand. A project can have more such leads, each for one point of view and with a conversation of its own.
+- **Talk to a few agents, not to all.** A project starts with four leads, each with one subject and a conversation of its own. Product turns what you want into tickets, Design sketches screens, the Architect answers for how it is built, and the orchestrator hands out the work and tells you how things stand.
 - **You decide.** What needs you is on top, with advice. Only you can answer.
 - **Your machines, your sign-in.** Work happens where Claude Code is installed and signed in. Kairos never sees that sign-in.
 

@@ -9,6 +9,7 @@ what Claude says is read from the conversation file Claude keeps; a hook tells w
 import contextlib
 import hashlib
 import json
+import re
 import shlex
 import signal
 import subprocess
@@ -16,13 +17,18 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 NOTED = 'events.jsonl'  # what the hooks note, in the session's notes
 TRUST = 'Yes, I trust this folder'
 PLACE = 'kairos-place'  # a line of our own: where the Claude app shows this session
+TYPED = 'kairos-typed'  # and one: the words somebody typed to it there
 HERE = 'kairos-here'  # and one: somebody spoke to it, answered it or stopped it there
+CUT = 'kairos-cut'  # and one: its program before this one ended while it still had to answer such words
+ASKED_BEFORE = 'pasted.json'  # in the session's notes: what was pasted into its window, the last of it
+NOTHING = 'No response requested.'  # Claude Code puts this below words it was cut off from; Claude did not
 EVENTS = ('SessionStart', 'UserPromptSubmit', 'SubagentStop', 'Stop')
 RAN = ('PostToolUse', 'PostToolUseFailure')  # after every tool, so these run beside the session
 # What becomes of one question, as approve.py notes it, with the hub's name for that question.
@@ -32,7 +38,15 @@ FRESH = 10.0  # seconds in which a question is looked at all the time: somebody 
 STEADY = 3.0  # seconds the list must say the same: it runs a moment behind
 READY = 60.0
 LOOK = 0.4
-LONG = ('tool_response', 'last_assistant_message', 'prompt')  # nobody reads these here
+THERE = 2.0  # seconds between looks whether the window is still there: each one starts a program
+PASTED = re.compile(
+    r'<(?:\\?/)?pasted_content\b[^>]*>'
+)  # Claude Code puts this around most of what is pasted
+OURS = re.compile(
+    r'(Kairos|You|Unknown|(Session|Member|Guest) ".*?") \| '
+)  # what a lead is told: see spoken.py
+PASTED_KEPT = 100  # messages: more than can wait between two looks at the conversation
+LONG = ('tool_response', 'last_assistant_message')  # nobody reads these here
 
 
 def keep(file: str, told: dict[str, Any]) -> None:
@@ -40,12 +54,12 @@ def keep(file: str, told: dict[str, Any]) -> None:
     it again, and what was written or run is not kept a second time."""
     kept = {name: value for name, value in told.items() if name not in LONG}
     if isinstance(given := told.get('tool_input'), dict):
-        kept['tool_input'] = {name: _mark(value) for name, value in given.items()}
+        kept['tool_input'] = {name: _hash(value) for name, value in given.items()}
     with Path(file).open('a') as out:
         out.write(json.dumps(kept) + '\n')
 
 
-def _mark(value: Any) -> str:
+def _hash(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -93,15 +107,67 @@ class Tail:
         return whole.decode(errors='replace').splitlines()
 
 
-def said(line: str) -> str | None:
-    """A line of the conversation file that the runner wants: what Claude itself said or did."""
+def said(line: str, began: float = 0) -> str | None:
+    """A line of the conversation file that the runner wants: what Claude itself said or did. `late`: that was
+    in the program before this one, which `began` later."""
     try:
         told = json.loads(line)
     except ValueError:
         return None
-    if told.get('type') != 'assistant' or told.get('isSidechain'):
+    if told.get('type') != 'assistant' or told.get('isSidechain') or _made_up(told):
         return None
-    return json.dumps({'type': 'assistant', 'message': told.get('message')})
+    late = {'late': True} if began and not _since(told, began) else {}
+    return json.dumps({'type': 'assistant', 'uuid': _mark(told), 'message': told.get('message'), **late})
+
+
+def _made_up(told: dict[str, Any]) -> bool:
+    return (told.get('message') or {}).get('model') == '<synthetic>' and text_of(told) == NOTHING
+
+
+def _mark(told: dict[str, Any]) -> str:
+    """What this line of the conversation file is known by, also for a next program. Words that wait until
+    Claude is ready have no name there, only a time."""
+    return str(told.get('uuid') or told.get('timestamp') or '')
+
+
+def _since(told: dict[str, Any], moment: float) -> bool:
+    with contextlib.suppress(ValueError, TypeError, KeyError):
+        return datetime.fromisoformat(told['timestamp']).timestamp() >= moment
+    return False
+
+
+def _parsed(line: str) -> dict[str, Any]:
+    with contextlib.suppress(ValueError):
+        told = json.loads(line)
+        return told if isinstance(told, dict) else {}
+    return {}
+
+
+class Talk:
+    """What is new in the conversation file. `told`: the mark of the last line the hub has; '' when it has
+    none. None: it has some, but does not know which, as from before it kept marks. Then only what came since
+    `began`, when this program started, is new."""
+
+    def __init__(self, file: Path, told: str | None, began: float) -> None:
+        self._file = Tail(file)
+        self._told = told
+        self._began = began
+        self._first = True
+
+    def news(self) -> tuple[list[str], list[dict[str, Any]]]:
+        """The new lines. And once, at the first look, all from before this program, also what was told."""
+        lines = self._file.lines()
+        if not self._first or not lines:
+            return lines, []
+        self._first = False
+        every = [_parsed(line) for line in lines]
+        before = [one for one in every if one and not _since(one, self._began)]
+        if self._told == '':
+            return lines, before
+        marks = [_mark(one) for one in every]
+        if self._told in marks:
+            return lines[len(marks) - marks[::-1].index(self._told) :], before
+        return [line for line, one in zip(lines, every, strict=True) if _since(one, self._began)], before
 
 
 def text_of(one: dict[str, Any]) -> str:
@@ -116,7 +182,7 @@ def text_of(one: dict[str, Any]) -> str:
 
 
 def plain(text: str) -> str:
-    return ' '.join(text.split())
+    return ' '.join(PASTED.sub(' ', text).split())
 
 
 def read(id: str) -> str:
@@ -127,12 +193,25 @@ def read(id: str) -> str:
 class Asked:
     """What was typed into the window, until the conversation file shows that Claude read it."""
 
-    def __init__(self) -> None:
+    def __init__(self, notes: Path | None = None, fresh: bool = False) -> None:
+        """`notes`: where it keeps what was pasted, for the next program. `fresh`: nothing was before this."""
         self.waits: list[tuple[str, str]] = []  # the words, and their id
         self.shows = False  # this Claude Code keeps messages in a way we know
+        self._file = notes / ASKED_BEFORE if notes else None
+        kept = None
+        if self._file and self._file.exists():
+            with contextlib.suppress(ValueError):
+                kept = json.loads(self._file.read_text())
+        self._pasted: list[str] = kept or []
+        self._knows = fresh or kept is not None  # all that was pasted lately
 
     def add(self, text: str, id: str) -> None:
         self.waits.append((plain(text), id))
+        self._pasted = [*self._pasted, plain(text)][-PASTED_KEPT:]
+        if self._file:  # before it is pasted, so that no next program takes it for somebody's words
+            fresh = self._file.with_suffix('.new')
+            fresh.write_text(json.dumps(self._pasted))
+            fresh.replace(self._file)
 
     def read(self, line: str) -> list[str]:
         """Claude may take what was typed while it was at work as one message, in that order."""
@@ -142,12 +221,91 @@ class Asked:
             return []
         if told.get('isSidechain') or told.get('type') not in ('user', 'attachment'):
             return []
-        there, waits = plain(text_of(told)), [*self.waits]
-        runs = (waits[i:j] for i in range(len(waits)) for j in range(i + 1, len(waits) + 1))
-        found = next((run for run in runs if there == ' '.join(text for text, _ in run)), [])
+        waits = [*self.waits]
+        found = waits[_run(plain(text_of(told)), [text for text, _ in waits])]
         self.waits = [one for one in self.waits if one not in found]
         self.shows = self.shows or bool(found)
-        return [read(id) for _, id in found]
+        if found:
+            return [read(id) for _, id in found]
+        return (
+            [json.dumps({'type': TYPED, 'uuid': _mark(told), 'text': text})]
+            if (text := self.typed(told))
+            else []
+        )
+
+    def typed(self, told: dict[str, Any]) -> str:
+        """Words that did not come from us: a person typed them, in the app or in this window. What may
+        be ours is left out: it stands on the page already."""
+        origin = told.get('origin') or (told.get('attachment') or {}).get('origin')
+        if not (isinstance(origin, dict) and origin.get('kind') == 'human') or told.get('isMeta'):
+            return ''
+        text = text_of(told)
+        there = plain(text)
+        # It begins as ours do. Somebody may type that too, but what is pasted is mostly marked as such.
+        like = OURS.match(there) and (not self._knows or PASTED.search(text))
+        if like or _run(there, self._pasted) != slice(0) or any(one in there for one, _ in self.waits):
+            return ''
+        return PASTED.sub('', text).strip()
+
+    def left(self, before: list[dict[str, Any]], noted: list[dict[str, Any]]) -> list[str]:
+        """What somebody typed and the program before this one never answered, as lines for the runner. Words
+        that waited until Claude was ready are gone with that program, so Claude has to be told them. So are
+        those that a hook `noted`, and that Claude had no time to write in its conversation."""
+        waits: list[dict[str, Any]] = []
+        cut = False
+        for told in (one for one in before if not one.get('isSidechain')):
+            if told.get('type') == 'queue-operation':
+                waits = _queue(waits, told)
+            elif told.get('subtype') == 'bridge_status':  # a program that starts: it has none waiting
+                waits = []
+            elif told.get('type') in ('user', 'attachment') and self.typed(told):
+                cut = True
+            elif _answered(told):
+                cut = False
+        ids = {one.get('promptId') for one in before}
+        texts = {plain(text_of(one)) for one in before} | {plain(str(one.get('content'))) for one in waits}
+        for told in noted:
+            if told.get('prompt_id') not in ids and plain(str(told.get('prompt') or '')) not in texts:
+                waits.append({'uuid': told.get('prompt_id'), 'content': told.get('prompt')})
+        out = []
+        for one in waits:
+            said = {'origin': {'kind': 'human'}, 'message': {'content': str(one.get('content') or '')}}
+            # What other programs and sessions tell it is in a mark of their own.
+            if (text := self.typed(said)) and not text.startswith('<'):
+                out.append(json.dumps({'type': TYPED, 'uuid': _mark(one), 'text': text, 'unread': True}))
+        return [*out, json.dumps({'type': CUT})] if cut else out
+
+
+def _run(there: str, texts: list[str]) -> slice:
+    """Which of these texts, one after the other, these words are. An empty slice when they are not."""
+    for first in range(len(texts)):
+        rest = there
+        for last in range(first, len(texts)):
+            if rest == texts[last]:
+                return slice(first, last + 1)
+            if not rest.startswith(f'{texts[last]} '):
+                break
+            rest = rest[len(texts[last]) + 1 :]
+    return slice(0)
+
+
+def _queue(waits: list[dict[str, Any]], told: dict[str, Any]) -> list[dict[str, Any]]:
+    """What waits until Claude is ready, after this."""
+    if told.get('operation') == 'enqueue':
+        return [*waits, told]
+    if told.get('operation') == 'dequeue':
+        return waits[1:]
+    taken = next((one for one in waits if one.get('content') == told.get('content')), None)
+    return [one for one in waits if one is not taken]
+
+
+def _answered(told: dict[str, Any]) -> bool:
+    """The end of a turn, or somebody stopped it."""
+    if told.get('type') == 'user':
+        return text_of(told).startswith('[Request interrupted by user')
+    if told.get('type') != 'assistant' or _made_up(told):
+        return False
+    return bool(text_of(told)) and (told.get('message') or {}).get('stop_reason') not in (None, 'tool_use')
 
 
 class Place:
@@ -312,14 +470,24 @@ def _here(at_work: bool, settled: list[str] | None = None) -> str:
 
 
 class Window:
-    def __init__(self, name: str, notes: Path) -> None:
+    def __init__(self, name: str, notes: Path, told: str | None = None) -> None:
+        """`told`: how far the hub was told of this conversation, see `Talk`."""
         self.name = name
         self.notes = notes
+        self.told = told
+        self.began = time.time()
         self.events = Tail(notes / NOTED, from_end=True)
-        self.talk: Tail | None = None
+        # What was typed to the program before this one, as the hooks noted it.
+        self._noted: list[dict[str, Any]] = []
+        for one in map(_parsed, Tail(notes / NOTED).lines()):
+            if one.get('hook_event_name') == 'SessionStart':
+                self._noted = []
+            elif one.get('hook_event_name') == 'UserPromptSubmit':
+                self._noted.append(one)
+        self.talk: Talk | None = None
         self.place: Place | None = None
         self.turn = Turn()
-        self.asked = Asked()
+        self.asked = Asked(notes, fresh=told == '')
 
     @property
     def there(self) -> bool:
@@ -362,9 +530,7 @@ class Window:
             with contextlib.suppress(ValueError):
                 event = json.loads(line)
                 if self.talk is None and event.get('transcript_path'):
-                    # What was said before this window opened was told before.
-                    self.talk = Tail(Path(event['transcript_path']), from_end=(self.notes / 'told').exists())
-                    (self.notes / 'told').touch()
+                    self.talk = Talk(Path(event['transcript_path']), self.told, self.began)
                     self.place = Place(Path(event['transcript_path']))
                 here += self.turn.event(event)
                 # With something still running in the background, Claude goes on by itself afterwards.
@@ -374,8 +540,11 @@ class Window:
         if self.place:
             out += self.place.news()
         if self.talk:
-            for line in self.talk.lines():
-                out += self.asked.read(line) or [kept for kept in [said(line)] if kept]
+            lines, before = self.talk.news()
+            noted = self._noted if before else []
+            for line in lines:
+                out += self.asked.read(line) or [kept for kept in [said(line, self.began)] if kept]
+            out += self.asked.left(before, noted)
         here += self.turn.look()
         if not over:
             return [*out, *here]
@@ -392,7 +561,8 @@ class Window:
 
 def main(arguments: list[str]) -> int:
     name, folder, notes = arguments[:3]
-    window = Window(name, Path(notes))
+    window = Window(name, Path(notes), arguments[3] if len(arguments) > 3 else None)
+    over = threading.Event()
 
     def stop(*_: Any) -> None:
         window.close()
@@ -414,11 +584,16 @@ def main(arguments: list[str]) -> int:
                 window.say(told['message']['content'])
         window.close()  # no more messages will come: the work is over, the conversation is kept
 
+    # From now on it first tells what was still said.
+    signal.signal(signal.SIGTERM, lambda *_: over.set())
     threading.Thread(target=listen, daemon=True).start()
-    while window.there:
-        for line in window.heard():
-            print(line, flush=True)
-        time.sleep(LOOK)
+    while not over.is_set() and window.there:
+        until = time.monotonic() + THERE
+        while time.monotonic() < until and not over.is_set():
+            for line in window.heard():
+                print(line, flush=True)
+            over.wait(LOOK)
+    window.close()
     for line in window.heard():
         print(line, flush=True)
     return 0

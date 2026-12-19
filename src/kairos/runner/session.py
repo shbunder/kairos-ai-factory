@@ -36,21 +36,24 @@ class Given:
 
 
 class Running:
-    """`tell` reports to the hub and answers the state the session is in now."""
+    """`tell` reports to the hub and answers the state the session is in now. `quiet`: it is opened without
+    words, to be there when somebody says something."""
 
-    def __init__(self, agent: CodingAgent, order: Order, tell: Tell) -> None:
+    def __init__(self, agent: CodingAgent, order: Order, tell: Tell, quiet: bool = False) -> None:
         self.id = order.session
         self.agent = agent
         self.order = order
         self.tell = tell
         self.trouble: str | None = None  # '' after a good turn; None before any
-        self.quiet_since: float | None = None
+        self._quiet: float | None = time.monotonic() if quiet else None
+        self.up = threading.Event()  # its app shows it, or its program is gone
         self.away = False  # its work goes on outside this machine
         self._cost = 0.0
         self._closing = False
         self._over = False  # the hub has nothing more for it: when the program ends, so does the session
         self._stopped = False
         self._given: list[Given] = []
+        self._unsent: list[Row] = []  # lines the hub did not get yet
         self._well = False  # its last turn was no failure
         self._heard = 0
         self._in_turn = False  # the agent did something since its last turn ended
@@ -80,11 +83,21 @@ class Running:
     def alive(self) -> bool:
         return self._process.poll() is None and not self._closing
 
+    @property
+    def gone(self) -> bool:
+        """Its program has ended, so nothing uses its folder any more."""
+        return self._process.poll() is not None
+
+    @property
+    def quiet_since(self) -> float | None:
+        """None while it is in a turn, or a message it was given is still open."""
+        with self._count:
+            return None if any(not one.over for one in self._given) else self._quiet
+
     def say(self, text: str, job: str = '') -> bool:
         """False when it is no longer there to hear it. `job`: the hub's name for this message."""
         if not self.alive or self._process.stdin is None:
             return False
-        self.quiet_since = None
         given = Given(job)
         with self._count:
             self._given.append(given)
@@ -184,6 +197,7 @@ class Running:
                 return
             for one in waits:
                 one.over = True
+            self._quiet = time.monotonic()
             over = all(one.over for one in self._given)
             news: Row = {'state': 'turn', 'given': self._jobs(), 'took': self._jobs('took')}
         if over and self.alive:
@@ -212,26 +226,38 @@ class Running:
         `settled`: the questions that were closed there."""
         closed: Row = {'settled': settled} if settled else {}
         if at_work:
-            self.quiet_since = None
+            self._quiet = None
             return {'state': 'working', **closed}
         with self._count:
             for one in self._given:
                 one.over = True  # that turn never ends
-        self.quiet_since = time.monotonic()
+        self._quiet = time.monotonic()
         return {'state': 'waiting', 'waiting': STOPPED, **closed}
 
     def _listen(self) -> None:
         for line in self._process.stdout or ():
             heard = self.agent.read(line)
-            if not heard.address:  # where its app shows it is no sign of a next turn
+            if heard.address:
+                self.up.set()
+            else:  # where its app shows it is no sign of a next turn
                 self._heard += 1
             self._signs(heard)
             with self._telling:
                 if news := self._news(heard):
-                    self._heed(self.tell(self.id, {**news, 'took': self._jobs('took')}))
+                    self._heed(self._send({**news, 'took': self._jobs('took')}))
         code = self._process.wait()
+        self.up.set()
         self._hear_beside()
         self._ended(code)
+
+    def _send(self, news: Row) -> str:
+        """With the lines that did not arrive before. The hub keeps how far it was told of the
+        conversation, so nothing may be told past what it did not get."""
+        if lines := [*self._unsent, *news.get('lines', [])]:
+            news = {**news, 'lines': lines}
+        state = self.tell(self.id, news)
+        self._unsent = [] if state else [line for line in lines if line.get('mark')]
+        return state
 
     def _watch_beside(self) -> None:
         while self._process.poll() is None:
@@ -254,7 +280,10 @@ class Running:
     def _news(self, heard: Heard) -> Row:
         news: Row = {}
         if heard.lines:
-            news['lines'] = heard.lines
+            mark = {'mark': heard.mark} if heard.mark else {}
+            news['lines'] = [{**line, **mark} for line in heard.lines]
+        if heard.cut:
+            news['cut'] = True
         if heard.address:
             news |= {'address': heard.address, 'seen_as': heard.seen_as}
         news |= self._elsewhere(heard)
@@ -263,22 +292,29 @@ class Running:
             news |= {**self._turn_over(), 'cost': max(0.0, heard.cost - self._cost)}
             self._cost = max(self._cost, heard.cost)
             self.trouble = heard.trouble
-            self.quiet_since = time.monotonic()
+            self._quiet = time.monotonic()
         return news
 
     def _ended(self, code: int) -> None:
         self._program.unlink(missing_ok=True)
         with self._count:
             given, took = self._jobs(), self._jobs('took')
+        # A lead goes on in a next program. What this one surely did not hear is told again then, marked.
+        lost: Row = {'lost': [job for job in given if job and job not in took]} if self.order.lead else {}
         if self._over and not self._stopped:
             self.tell(self.id, {'state': 'idle', 'given': given, 'took': took})
         elif not self._closing:
             self.agent.clear(self.id)
             why = self.why() or f'The program stopped by itself ({code}).'
+            if self.order.lead and self.quiet_since is not None and not self._in_turn:
+                # Nothing is lost: it opens again with its conversation.
+                lines = [{'kind': 'trouble', 'text': f'It was quiet, and its program ended. {why}'}]
+                self.tell(self.id, {'lines': lines, 'took': took, **lost})
+                return
             away = self.agent.away(self.order)
             self.tell(self.id, {'state': 'failed', 'waiting': why, 'away': away, 'took': took})
-        elif took and not self._stopped:
-            self.tell(self.id, {'took': took})
+        elif lost.get('lost') or (took and not self._stopped):
+            self.tell(self.id, {'took': took, **lost})
 
 
 def end_left_behind(notes: Path) -> bool:
