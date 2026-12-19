@@ -77,8 +77,8 @@ def test_only_what_claude_itself_said_goes_to_the_runner() -> None:
 
 def test_a_turn_ends_after_everything_said_in_it_and_old_words_are_not_told_twice(tmp_path: Path) -> None:
     talk = tmp_path / 'talk.jsonl'
-    line = {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'One'}]}}
-    window = seen.Window('w', tmp_path)
+    line = {'type': 'assistant', 'uuid': 'a', 'message': {'content': [{'type': 'text', 'text': 'One'}]}}
+    window = seen.Window('w', tmp_path, told='')
     assert window.heard() == []
     hook = [
         sys.executable,
@@ -103,7 +103,7 @@ def test_a_turn_ends_after_everything_said_in_it_and_old_words_are_not_told_twic
         check=True,
     )
     assert [json.loads(x)['type'] for x in window.heard()] == ['assistant', 'result']
-    again = seen.Window('w', tmp_path)  # the window opens again later, for the same conversation
+    again = seen.Window('w', tmp_path, told='a')  # it opens again later, for the same conversation
     subprocess.run(hook, input=told, text=True, check=True)
     assert again.heard() == []
 

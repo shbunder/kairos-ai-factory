@@ -641,7 +641,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/runner/sessions/{id}/key')
     def session_key(id: str, name: str = machine) -> Row:
-        return {'key': floor.new_key(store, name, id)}
+        return {'key': floor.new_key(store, name, id), 'told': floor.told_up_to(store, id)}
 
 
 def _check_routes(hub: FastAPI, store: Store, door: Door) -> None:

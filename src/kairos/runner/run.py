@@ -281,7 +281,7 @@ class Runner:
             headers=self.config.headers, environment=self.config.environment, model=job['model'],
             permission_mode=job['permission_mode'], resume=begun.exists(),
             first=first or kept.get('first', ''), show=not hidden,
-            lead=job.get('lead', job['role'] == 'orchestrator'),
+            lead=job.get('lead', job['role'] == 'orchestrator'), told=key.get('told'),
         )  # fmt: skip
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
             old.stop()  # two programs never follow the same work, nor are the same lead

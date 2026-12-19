@@ -32,6 +32,9 @@ class Order:
     resume: bool = False
     first: str = ''  # what it was asked when it began
     lead: bool = False  # people talk to it, and it only reads: no shell, no editor
+    told: str | None = (
+        None  # how far the hub was told of its conversation: a `mark`; '': nothing yet; None: not known
+    )
     show: bool = False  # as a session its owner also sees in the agent's own app, where that can be
 
 
@@ -40,7 +43,9 @@ class Heard:
     """What one line of the agent's output means."""
 
     lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble | typed, text}
-    # `typed`: a person said this to it in the agent's own app.
+    # `typed`: a person said this to it in the agent's own app. With `unread`: and the agent never saw it.
+    mark: str = ''  # what the agent's own record of the conversation knows this line by
+    cut: bool = False  # its program before this one ended while it still had to answer such words
     turn_over: bool = False
     read: list[str] = field(default_factory=list)  # the agent read these messages just now, by their ids
     took: bool = False  # the agent itself did or said this, with all that it had read before

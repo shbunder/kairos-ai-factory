@@ -77,7 +77,9 @@ class ClaudeCode:
         start.touch(mode=0o700)
         start.write_text(claude_seen.script(self.environment(order), command))
         window = _window(order.session)
-        return [sys.executable, '-I', '-m', claude_seen.__name__, window, str(order.folder), str(order.notes)]
+        told = [] if order.told is None else [order.told]
+        seen_by = [sys.executable, '-I', '-m', claude_seen.__name__]
+        return [*seen_by, window, str(order.folder), str(order.notes), *told]
 
     def shows(self) -> bool:
         """Remote Control needs the ordinary program, and that needs a window to run in."""
@@ -128,7 +130,9 @@ class ClaudeCode:
             message = told.get('message', {})
             lines = [said for part in message.get('content') or [] if (said := _line(part))]
             # Claude Code says itself that it could not reach the model, in such a message.
-            return Heard(lines=lines, took=message.get('model') != '<synthetic>')
+            mark = str(told.get('uuid') or '')
+            took = message.get('model') != '<synthetic>' and not told.get('late')
+            return Heard(lines=lines, took=took, mark=mark)
         if told.get('type') == 'user' and told.get('isReplay') and told.get('uuid'):
             return Heard(read=[told['uuid']])
         if told.get('type') == 'result':
@@ -136,7 +140,10 @@ class ClaudeCode:
         if told.get('type') == claude_seen.PLACE:
             return Heard(address=told['address'], seen_as=told['name'])
         if told.get('type') == claude_seen.TYPED:
-            return Heard(lines=[{'kind': 'typed', 'text': told['text']}])
+            unread = {'unread': True} if told.get('unread') else {}
+            return Heard(lines=[{'kind': 'typed', 'text': told['text'], **unread}], mark=told['uuid'])
+        if told.get('type') == claude_seen.CUT:
+            return Heard(cut=True)
         if told.get('type') == claude_seen.HERE:
             return Heard(at_work=told['at_work'], settled=told['settled'])
         return Heard()

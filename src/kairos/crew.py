@@ -148,14 +148,15 @@ def who_is(store: Store, settings: Row, session: Row | None) -> Row:
 def shown(store: Store, session: Row) -> Row:
     """A session with whose it is, and what it does: its ticket, `orchestrating` or `in
     conversation` for a lead, or nothing. `called`: its name as the agent's own app has it from its next
-    start on."""
+    start on. One opened by hand without a name is called after whose it is."""
     project = projects.get(store, session['project']) if session['ours'] else {}
     settings = project.get('settings', {})
     doing = session['ticket'] or ''
     if session['lead_of'] is not None:
         doing = 'orchestrating' if session['role'] == ORCHESTRATOR else 'in conversation'
-    name = called(project, session) if project else session['name']
-    return {**session, 'who': who_is(store, settings, session), 'doing': doing, 'called': name}
+    who = who_is(store, settings, session)
+    name = called(project, session) if project else session['name'] or who['name']
+    return {**session, 'who': who, 'doing': doing, 'called': name}
 
 
 def as_seen(who: Who, session: Row) -> Row:
