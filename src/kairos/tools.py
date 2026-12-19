@@ -55,6 +55,7 @@ def _brief(ticket: Row) -> Row:
         'unproven',
         'covers',
         'gate',
+        'no_gate',
         'repo',
         'assignee',
         'has',
@@ -315,10 +316,22 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         session: str = '',
         project: str = '',
     ) -> Row:
-        """Asks the owner to decide something. One question, what you advise and why, and short options. The
-        answer comes back to a session Kairos started; another session reads it with `answer`."""
-        ask = asks.add(
-            store, who(), here(project), question, advice, options, ticket or None, session=session or None
+        """Asks the owner to decide something. They read it on a phone, between other things, and have not
+        opened the ticket or the code. Ask only what you may not or cannot decide yourself.
+
+        `question`: one real question, on one line, at most 200 characters. Name what changes for them, not
+        how it is built; no names from the code. `options`: two to four answers, at most 80 characters each,
+        first the one you advise. Each says what will happen, so that it can be picked without the rest.
+        `advice`: at most 700 characters: what happens now, which answer you advise and why, and what each
+        other answer costs.
+
+        Not: "To decide: a failing check makes no finding when the owner's setting closes every open state",
+        with "Yes, do this". But: "Tests on the main branch fail, and only you may add tickets. How do you
+        want to hear of it?", with "Only a warning above the board" and "Add a ticket all the same".
+
+        The answer comes back to a session Kairos started; another session reads it with `answer`."""
+        ask = asks.ask(
+            store, who(), here(project), question, advice, options, ticket or None, session or None
         )
         return {
             'id': ask['id'],
@@ -334,14 +347,22 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         ticket: str = '',
         session: str = '',
         project: str = '',
+        question: str = '',
+        answers: list[str] | None = None,
     ) -> Row:
         """For a choice that others must know of: call this before you act on it. `what`: what you would do,
         as one statement. `why`: your reason. `options`: what else you could do. `kind`: the id of one of the
-        kinds that `decisions` lists; leave it empty when you are not sure.
+        kinds that `decisions` lists, such as `how` for how something is built behind what users see, and
+        `product` for what they notice. `unclear` only when you looked and none fits.
+
+        `question` and `answers`: only for what is the owner's to decide, also when it is `unclear`. They are
+        what the owner reads, so write them as `ask_owner` says for its `question` and `options`.
 
         Kairos then says who decides. `decided` true: it is written down as yours, go on. False: it is the
         owner's, who has the question now. Do not act on it, and do not record it again in other words."""
-        one = decisions.record(store, who(), here(project), what, why, kind, options, ticket, session)
+        one = decisions.record(
+            store, who(), here(project), what, why, kind, options, ticket, session, question, answers
+        )
         if one['state'] == 'waiting':
             told = (
                 'Not decided. This one is for the owner, who sees it now. Do not act on it before the answer:'
