@@ -204,10 +204,13 @@ def _clean_checks(db: sqlite3.Connection) -> None:
     that key, the checks of both would join, so nothing is kept there."""
     from kairos.projects import repo_key  # projects is made on this module
 
+    tables = [t for t in ('main_checks', 'main_looks') if _has_columns(db, t, 'project', 'repo')]
+    if not tables:  # a database of a newer version, or one that never had them: nothing to clean
+        return
     for id, repo, repos in db.execute('SELECT id, repo, repos FROM projects').fetchall():
         addresses = [repo, *(one['address'] for one in json.loads(repos))]
         listed = Counter(repo_key(bare(address)) for address in addresses)
-        for table in ('main_checks', 'main_looks'):
+        for table in tables:
             query = f'SELECT DISTINCT repo FROM {table} WHERE project = ? AND instr(repo, ?)'  # noqa: S608
             for (key,) in db.execute(query, (id, '@')).fetchall():
                 if key in listed:
@@ -217,9 +220,15 @@ def _clean_checks(db: sqlite3.Connection) -> None:
                 db.execute(f'DELETE FROM {table} WHERE project = ? AND repo = ?', (id, key))  # noqa: S608
 
 
+def _has_columns(db: sqlite3.Connection, table: str, *columns: str) -> bool:
+    """Whether the table has each of the columns: an older or newer version may lack either."""
+    have = {row[1] for row in db.execute(f'PRAGMA table_info({table})').fetchall()}
+    return bool(have) and all(column in have for column in columns)
+
+
 def _ticket_under_clean_key(db: sqlite3.Connection, id: str, key: str, listed: Counter[str]) -> None:
     clean = key.rpartition('@')[2]
-    if listed[clean] != 1:
+    if listed[clean] != 1 or not _has_columns(db, 'main_checks', 'name', 'data'):
         return
     rows = db.execute('SELECT name, data FROM main_checks WHERE project = ? AND repo = ?', (id, key))
     for name, data in rows.fetchall():

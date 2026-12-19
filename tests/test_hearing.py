@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from conftest import Floor, until
 
-from kairos import asks, floor, hearing, older, projects, spoken, tickets
+from kairos import asks, floor, hearing, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.runner import session as session_module
 from kairos.runner.agents import Heard, Order, claude_seen
@@ -287,11 +287,10 @@ def test_the_table_knows_every_state_and_event() -> None:
 
 
 def test_only_the_table_changes_the_state_of_a_job() -> None:
-    """And only older.py puts something in a state that another version did not know."""
     source = Path(hearing.__file__).parent
     writes = re.compile(r"""set\('jobs'[^)]*\}[^)]*state=|UPDATE jobs SET[^"']*state""")
     found = [file.name for file in source.rglob('*.py') for _ in writes.findall(file.read_text())]
-    assert found == ['hearing.py', 'older.py'] or found == ['older.py', 'hearing.py']
+    assert found == ['hearing.py']
 
 
 @pytest.mark.parametrize('who', ['lead', 'ticket'])
@@ -627,7 +626,6 @@ class Days:
         """The machines go on, and call the new one."""
         self.store.close()
         self.store = Store(self.store.folder)
-        older.take_in(self.store)
         for place in self.places:
             place.store = self.store
 

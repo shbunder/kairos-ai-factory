@@ -132,35 +132,6 @@ def test_there_is_one_page_of_links(store: Store, project: str) -> None:
         screens.save(store, AGENT, project, 'mine', 'My pages', 'links')
 
 
-def test_links_on_a_page_of_the_project_itself_go_to_the_one_every_project_has(
-    store: Store, project: str
-) -> None:
-    def put(screen: str, id: str, title: str) -> None:
-        data = {'title': title, 'link': 'https://a.example'}
-        store.add('screen_entries', project=project, screen=screen, id=id, data=data, at=1)
-
-    for at, (id, kind) in enumerate((('old', 'links'), ('rows', 'table'))):  # as an older version kept them
-        store.add(
-            'screens',
-            project=project,
-            id=id,
-            title=id,
-            kind=kind,
-            settings={},
-            content='',
-            position=at,
-            updated=1,
-        )
-    put('links', 'a', 'Was there')
-    put('old', 'a', 'Same id')
-    put('old', 'b', 'Another')
-    for _ in range(2):  # each time the hub starts
-        screens.take_in(store)
-        assert [one['id'] for one in screens.every(store, OWNER, project)] == ['links', 'rows']
-        here = screens.get(store, OWNER, project, 'links')['entries']
-        assert sorted(one['data']['title'] for one in here) == ['Another', 'Same id', 'Was there']
-
-
 @pytest.mark.parametrize('link', [None, '', 'claude.ai/artifact/x', 'javascript:alert(1)', 'https://a b'])
 def test_a_link_without_a_web_address_is_refused(store: Store, project: str, link: str | None) -> None:
     with pytest.raises(Refused, match='address'):

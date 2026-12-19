@@ -270,7 +270,7 @@ def test_git_speaks_only_to_known_kinds_of_servers(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     'wrong',
-    [{'workers': None}, {'at_most': {'building': 'many'}}, {'auto': 'no'}, {'areas': []}, {'land': 3}],
+    [{'workers': None}, {'at_most': {'building': 'many'}}, {'auto': 'no'}, {'land': 3}],
 )
 def test_a_setting_of_the_wrong_kind_is_refused(store: Store, project: str, wrong: Row) -> None:
     with pytest.raises(Refused, match=next(iter(wrong))):

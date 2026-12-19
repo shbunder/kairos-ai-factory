@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import AGENT, Floor, Hub, People, git, until
 
-from kairos import floor, hearing, projects, spoken, tickets
+from kairos import __version__, floor, hearing, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.runner import session as session_module
 from kairos.runner.agents import Order, claude_cloud
@@ -296,7 +296,7 @@ def test_silence_is_not_the_end(tmp_path: Path, capsys: pytest.CaptureFixture[st
 
 
 def elsewhere(store: Store) -> str:
-    box = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
+    box = {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': __version__}
     floor.hello(store, 'box', box)
     tickets.add(store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor.start(store, OWNER, 'thing', 'T-1')['id']

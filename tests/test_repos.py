@@ -102,21 +102,6 @@ def test_branches_of_two_repositories_are_never_taken_for_one(store: Store, proj
     assert [b['name'] for b in floor.branches(store, OWNER, 'thing')] == ['kit:story/x']
 
 
-def test_what_a_branch_changes_is_asked_of_its_own_repository(store: Store, project: str) -> None:
-    two(store)
-    seen = {'name': 'story/x', 'at': 1, 'ahead': 1, 'behind': 0, 'files': []}
-    floor.hello(store, 'box', BOX)
-    floor.report(store, 'box', {**BOX, 'branches': {'thing.kit': [seen]}})
-    floor.changes(store, OWNER, 'thing', 'kit:story/x')
-    job = floor.take(store, 'box')[0]
-    assert (job['space'], job['ref'], job['base'], job['branch']) == (
-        'thing.kit',
-        'story/x',
-        'trunk',
-        'kit:story/x',
-    )
-
-
 def test_each_repository_has_folders_of_its_own_on_a_machine(repo: Path, tmp_path: Path) -> None:
     spaces = Workspaces(tmp_path / 'work')
     first = spaces.for_branch('thing', str(repo), 'main', 'story/T-1')

@@ -116,28 +116,6 @@ def save(
     return get(store, who, project, id)
 
 
-def take_in(store: Store) -> None:
-    """Pages of links that projects brought before each had one by itself. Their links go to that one, and
-    none is lost. The hub does this when it starts."""
-    with store.change():
-        for old in store.all('SELECT project, id FROM screens WHERE kind = ?', LINKS['kind']):
-            here = old['project'], old['id']
-            if old['id'] != LINKS['id']:
-                for entry in store.all(
-                    'SELECT id FROM screen_entries WHERE project = ? AND screen = ?', *here
-                ):
-                    key = old['project'], LINKS['id'], entry['id']
-                    taken = store.one(
-                        'SELECT 1 FROM screen_entries WHERE project = ? AND screen = ? AND id = ?', *key
-                    )
-                    store.run(
-                        'UPDATE screen_entries SET screen = ?, id = ?'
-                        ' WHERE project = ? AND screen = ? AND id = ?',
-                        LINKS['id'], new_id() if taken else entry['id'], *here, entry['id'],
-                    )  # fmt: skip
-            store.run('DELETE FROM screens WHERE project = ? AND id = ?', *here)
-
-
 def _check_keeper(settings: Row, its: Row) -> None:
     """`kept_by`: the agent that keeps this page true. `changes`: when it does, in one line."""
     keeper, changes = its.get('kept_by', ''), its.get('changes', '')

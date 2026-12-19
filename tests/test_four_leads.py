@@ -9,7 +9,7 @@ from test_boundaries import call
 from test_by_hand import upload
 from test_leads import BOX, FOUR, WRITER, agents, key_of
 
-from kairos import crew, docs, floor, older, projects, tickets
+from kairos import crew, docs, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.store import Row, Store, now
 from kairos.who import OWNER, Who
@@ -114,17 +114,6 @@ def test_only_the_owner_adds_the_leads(people: People, project: str) -> None:
         with pytest.raises(Refused, match='Only the owner'):
             crew.add_leads(store, who, project)
     assert projects.get(store, project)['settings']['agents'] == before
-
-
-def test_a_project_that_never_listed_its_agents_gets_no_new_ones_by_itself(
-    store: Store, project: str
-) -> None:
-    kept = {k: v for k, v in projects.get(store, project)['settings'].items() if k != 'agents'}
-    store.set('projects', {'id': project}, settings=kept)
-    older.take_in(store)  # as when the hub starts
-    settings = projects.get(store, project)['settings']
-    assert ids(settings) == ['orchestrator', *WORKERS]
-    assert len(crew.missing_leads(settings)) == 3
 
 
 def test_the_orchestrator_can_see_at_any_time_whether_it_coordinates(hub: Hub, project: str) -> None:

@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from kairos import floor, tickets
+from kairos import __version__, floor, tickets
 from kairos.cli import main
 from kairos.errors import Refused
 from kairos.runner import config
@@ -38,7 +38,7 @@ def test_a_key_the_factory_does_not_know_is_one_line_and_a_failed_exit(
 def test_a_session_stopped_before_it_had_its_key_says_one_plain_sentence(
     store: Store, address: str, project: str, tmp_path: Path
 ) -> None:
-    floor.hello(store, 'box', {'agents': ['claude-code']})
+    floor.hello(store, 'box', {'agents': ['claude-code'], 'runner': __version__})
     tickets.add(store, OWNER, project, 'One', key='T-1')
     id = floor.start(store, OWNER, project, 'T-1')['id']
     assert floor.take(store, 'box')  # the machine has the start, and has not asked for its key yet

@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 from conftest import Hub, git
 from test_agents_door import PLUGIN, use
-from test_checks import BOX, ON, findings, job, ran, tells
 
+import kairos
 from kairos import address as address_
 from kairos import asks, floor, projects, spoken, tickets, tools
 from kairos import hub as hub_
@@ -396,8 +396,53 @@ def leaks(folder: Path, word: str) -> bool:
     return any(word.lower().encode() in one.read_bytes().lower() for one in folder.iterdir() if one.is_file())
 
 
+OLD_CHECKS = (
+    'CREATE TABLE main_checks (project TEXT NOT NULL, repo TEXT NOT NULL, name TEXT NOT NULL,'
+    ' data TEXT NOT NULL, PRIMARY KEY (project, repo, name))',
+    'CREATE TABLE main_looks (project TEXT NOT NULL, repo TEXT NOT NULL, machine TEXT NOT NULL,'
+    ' why TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (project, repo, machine))',
+)
+
+
+def held_old(folder: Path, repo: str = SECRET) -> Store:
+    """A database as 662cc5c left it: the two tables of the checks of main are in it, to hold rows."""
+    old = held(folder, repo)
+    for sql in OLD_CHECKS:
+        old.run(sql)
+    return old
+
+
+@pytest.mark.parametrize(
+    ('kind', 'repo', 'cleaned'),
+    [
+        ('empty', SECRET, None),
+        ('this_version', SECRET, CLEAN),
+        ('662cc5c_with_rows', SLASH, 'https://github.com/me/ee'),
+    ],
+)
+def test_a_database_without_the_checks_of_main_or_with_them_starts_twice_and_loses_the_sign_in(
+    tmp_path: Path, kind: str, repo: str, cleaned: str | None
+) -> None:
+    # This version has no tables of the checks of main: their clean is skipped, so nothing fails on a start.
+    if kind == 'empty':
+        Store(tmp_path / 'data').close()
+    elif kind == 'this_version':
+        held(tmp_path / 'data', repo).close()
+    else:
+        old = held_old(tmp_path / 'data', repo)
+        old.add('main_checks', project='mine', repo=MADE, name='ci.yml', data=known(ticket='T-9'))
+        old.add('main_looks', project='mine', repo=MADE, machine='box', why='', at=1)
+        old.close()
+    for _ in range(2):
+        new = Store(tmp_path / 'data')
+        if cleaned is not None:
+            assert projects.get(new, 'mine')['repo'] == cleaned
+        new.close()
+    assert not leaks(tmp_path / 'data', 'TOKEN') and not leaks(tmp_path / 'data', 'rettok')
+
+
 def test_the_address_changed_before_opening_leaves_no_key_with_the_sign_in(tmp_path: Path) -> None:
-    old = held(tmp_path / 'data', SLASH)
+    old = held_old(tmp_path / 'data', SLASH)
     old.set(
         'projects', {'id': 'mine'}, repo='https://github.com/me/ee'
     )  # the owner changed it, then it opened
@@ -414,7 +459,7 @@ def test_the_address_changed_before_opening_leaves_no_key_with_the_sign_in(tmp_p
 
 
 def test_a_repository_listed_twice_keeps_no_ticket_under_the_key_both_listings_share(tmp_path: Path) -> None:
-    old = held(tmp_path / 'data', SLASH)
+    old = held_old(tmp_path / 'data', SLASH)
     old.set('projects', {'id': 'mine'}, repos=[{'name': 'b', 'address': 'https://github.com/me/ee'}])
     old.add('main_checks', project='mine', repo=MADE, name='ci.yml', data=known(ticket='T-9'))
     old.add('main_looks', project='mine', repo=MADE, machine='box', why='', at=1)
@@ -427,7 +472,7 @@ def test_a_repository_listed_twice_keeps_no_ticket_under_the_key_both_listings_s
 
 
 def test_a_row_under_the_clean_key_stays_as_it_is_and_gets_no_ticket_of_the_old_one(tmp_path: Path) -> None:
-    old = held(tmp_path / 'data', SLASH)
+    old = held_old(tmp_path / 'data', SLASH)
     there = known(seen=['2.1'], ticket='T-5')
     old.add('main_checks', project='mine', repo=MADE, name='ci.yml', data=known(ticket='T-9'))
     old.add('main_checks', project='mine', repo=CLEAN_KEY, name='ci.yml', data=there)
@@ -442,7 +487,7 @@ def test_a_row_under_the_clean_key_stays_as_it_is_and_gets_no_ticket_of_the_old_
 def test_a_row_under_a_key_a_listing_still_has_is_kept_though_it_has_an_at(tmp_path: Path) -> None:
     # An @ in the path is no sign-in, and its key is the key of a listing that is still there: nothing goes.
     odd = 'git@github.com:me/pri@vate.git'
-    old = held(tmp_path / 'data', odd)
+    old = held_old(tmp_path / 'data', odd)
     old.add(
         'main_checks', project='mine', repo='github.com/me/pri@vate', name='ci.yml', data=known(ticket='T-3')
     )
@@ -456,7 +501,7 @@ def test_a_row_under_a_key_a_listing_still_has_is_kept_though_it_has_an_at(tmp_p
 
 
 def test_a_second_start_after_the_rows_are_dropped_writes_nothing_in_those_tables(tmp_path: Path) -> None:
-    old = held(tmp_path / 'data', SLASH)
+    old = held_old(tmp_path / 'data', SLASH)
     old.add('main_checks', project='mine', repo=MADE, name='ci.yml', data=known(ticket='T-9'))
     old.close()
     Store(tmp_path / 'data').close()
@@ -471,7 +516,7 @@ def test_a_second_start_after_the_rows_are_dropped_writes_nothing_in_those_table
 def test_a_start_stopped_half_way_changes_nothing_and_the_next_one_finishes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    old = held(tmp_path / 'data', SLASH)
+    old = held_old(tmp_path / 'data', SLASH)
     old.add('activity', project='mine', kind='end', text=f'Cloned {SLASH}', words='', names={}, by='b', at=1)
     old.add('main_checks', project='mine', repo=MADE, name='ci.yml', data=known(ticket='T-9'))
     old.close()
@@ -497,24 +542,6 @@ def test_a_start_stopped_half_way_changes_nothing_and_the_next_one_finishes(
     assert not leaks(tmp_path / 'data', 'rettok') and not leaks(tmp_path / 'data', 'to/ken')
 
 
-def test_the_next_failure_names_the_finding_that_was_made_before_the_opening(tmp_path: Path) -> None:
-    first = Store(tmp_path / 'data')
-    projects.create(first, OWNER, 'mine', 'Mine', '', CLEAN, {'prefix': 'M'})
-    projects.update(first, OWNER, 'mine', settings={'main_checks': ON})
-    floor.hello(first, 'box', BOX)
-    tells(first, ran(1, job()), space='mine')
-    (made,) = findings(first)
-    first.set('projects', {'id': 'mine'}, repo='https://me:TO/KEN@github.com/me/private.git')
-    first.run("UPDATE main_checks SET repo = 'me/to/ken@github.com/me/private'")  # as main made the key
-    first.run('PRAGMA user_version = 0')
-    first.close()
-    new = Store(tmp_path / 'data')
-    other = job(tests=('tests/test_other.py::test_is_new',))  # not the test the finding names
-    tells(new, ran(2, other), space='mine')
-    assert [one['key'] for one in findings(new)] == [made['key']]
-    new.close()
-
-
 # On a machine
 
 
@@ -538,10 +565,11 @@ def test_a_clone_made_with_such_an_address_goes_on_being_fetched(repo: Path, tmp
         ('ssh://git:TOKEN@example.com/server.git', 'ssh://git@example.com/server.git'),
     ],
 )
-def test_a_runner_of_an_older_version_still_gets_an_address_it_can_clone_over_ssh(
+def test_a_runner_still_gets_an_address_it_can_clone_over_ssh(
     given: str, kept: str, hub: Hub, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """It gives git the address just as the hub says it, and its ssh knows no name of its own."""
+    """It gives git the address just as the hub says it, and its ssh knows no name of its own. A runner must
+    be of the hub's own version, so it says so when it starts."""
     ssh = tmp_path / 'ssh'
     ssh.write_text(
         '#!/bin/sh\ncase "$*" in *git@example.com*) ;; *) echo "who are you" >&2; exit 255;; esac\n'
@@ -553,7 +581,7 @@ def test_a_runner_of_an_older_version_still_gets_an_address_it_can_clone_over_ss
     projects.create(hub.store, OWNER, 'mine', 'Mine', '', given, {'prefix': 'M'})
     tickets.add(hub.store, OWNER, 'mine', 'One', 'M-1', 'ready')
     runner = hub.key('machine', 'box')
-    hello = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
+    hello = {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': kairos.__version__}
     hub.web.post('/api/runner/hello', json=hello, headers=runner).raise_for_status()
     told = hub.web.post('/api/runner/report', json=hello, headers=runner).json()
     floor.start(hub.store, OWNER, 'mine', 'M-1', '')
