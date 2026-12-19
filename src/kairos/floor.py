@@ -2312,33 +2312,41 @@ def wake(store: Store) -> list[str]:
         project = row['id']
         talk = Talk(project)  # the owner's: only the owner has an orchestrator yet
         with apart(project):
-            # Questions of sessions kept for their lead: told whatever the owner's settings say.
-            _tell_waiting(store, project)
-            if not projects.get(store, project)['settings']['coordinator']:
+            if projects.get(store, project)['settings']['coordinator']:
+                if _tell_news(store, project, talk):
+                    told.append(project)
+            else:
                 store.run('DELETE FROM marks WHERE project = ? AND name = ?', project, _told_mark(talk))
-                continue
-            last = store.one('SELECT MAX(id) AS n FROM activity WHERE project = ?', project)
-            newest = (last or {})['n'] or 0
-            mark = store.one(
-                'SELECT value FROM marks WHERE project = ? AND name = ?', project, _told_mark(talk)
-            )
-            if mark is None:  # switched on just now: what was before is not news
-                _mark(store, talk, newest)
-                continue
-            news = _news(store, project, int(mark['value']))
-            if any(_wakes(one) for one in news) and _may_wake(store, talk):
-                entries = [
-                    spoken.by(KAIROS, 'news'),
-                    *_news_entries(store, news),
-                    spoken.by(KAIROS, 'next'),
-                ]
-                try:
-                    _to_lead(store, KAIROS, talk, 'Kairos', spoken.build(entries), entries)
-                except Refused:
-                    continue  # no machine is on, or the day is full: the next round tries again
-                _mark(store, talk, newest)
-                told.append(project)
+        # After the news, so that the news may wake the lead and a waiting question is then told to it in the
+        # same round, at no wake of its own. Told whatever the owner's settings say, also with no news.
+        with apart(project):
+            _tell_waiting(store, project)
     return told
+
+
+def _tell_news(store: Store, project: str, talk: Talk) -> bool:
+    """What happened on the board since the orchestrator was last told, when that is news that wakes it.
+    True when it was told."""
+    last = store.one('SELECT MAX(id) AS n FROM activity WHERE project = ?', project)
+    newest = (last or {})['n'] or 0
+    mark = store.one('SELECT value FROM marks WHERE project = ? AND name = ?', project, _told_mark(talk))
+    if mark is None:  # switched on just now: what was before is not news
+        _mark(store, talk, newest)
+        return False
+    news = _news(store, project, int(mark['value']))
+    if not (any(_wakes(one) for one in news) and _may_wake(store, talk)):
+        return False
+    entries = [
+        spoken.by(KAIROS, 'news'),
+        *_news_entries(store, news),
+        spoken.by(KAIROS, 'next'),
+    ]
+    try:
+        _to_lead(store, KAIROS, talk, 'Kairos', spoken.build(entries), entries)
+    except Refused:
+        return False  # no machine is on, or the day is full: the next round tries again
+    _mark(store, talk, newest)
+    return True
 
 
 def _tell_waiting(store: Store, project: str) -> None:

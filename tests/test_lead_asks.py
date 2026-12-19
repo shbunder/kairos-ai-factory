@@ -10,12 +10,12 @@ import threading
 import time
 
 import pytest
-from conftest import Hub, People
+from conftest import AGENT, Hub, People
 from test_boundaries import call
 from test_leads import BOX, does, says
 from test_spoken import LIE, parts
 
-from kairos import docs, floor, spoken, tickets
+from kairos import docs, floor, projects, spoken, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.settings import Settings
@@ -354,6 +354,43 @@ def test_a_question_that_waits_is_told_once_when_the_lead_is_at_work_for_another
     assert store.one('SELECT woke FROM lead_questions WHERE id = ?', asked['id'])['woke'] == 0
     floor.wake(store)
     assert told_of(store, 'design', 'Waiting?') == 1
+
+
+def test_news_and_a_waiting_question_wake_the_orchestrator_in_one_round(store: Store, leads: str) -> None:
+    projects.update(store, OWNER, leads, settings={'coordinator': True})
+    floor.wake(store)  # from here on it is news
+    floor.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 95}]})
+    asked = floor.ask_lead(store, HAND, leads, 'orchestrator', 'Waiting?')
+    assert 'plan' in asked['waits'] and told_of(store, 'orchestrator', 'Waiting?') == 0
+    tickets.add(store, AGENT, leads, 'Found something', type='finding')
+    floor.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 10}]})
+    assert floor.wake(store) == [
+        leads
+    ]  # the news wakes the orchestrator; the question is told in the same round
+    kept = [m['text'] for m in floor.thread(store, OWNER, leads, 'orchestrator') if m['who'] == 'Kairos']
+    assert any('Found something' in text for text in kept)  # the news was told
+    does(store)
+    assert told_of(store, 'orchestrator', 'Waiting?') == 1
+    assert (
+        store.one('SELECT woke FROM lead_questions WHERE id = ?', asked['id'])['woke'] == 0
+    )  # one wake, not two
+    assert floor.wake(store) == []
+    assert told_of(store, 'orchestrator', 'Waiting?') == 1
+
+
+@pytest.mark.parametrize('coordinator', [True, False])
+def test_a_waiting_question_is_told_with_no_news_whatever_the_coordinator_setting(
+    store: Store, leads: str, coordinator: bool
+) -> None:
+    projects.update(store, OWNER, leads, settings={'coordinator': coordinator})
+    floor.wake(store)
+    floor.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 95}]})
+    floor.ask_lead(store, HAND, leads, 'design', 'Alone?')
+    floor.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 10}]})
+    floor.wake(store)  # no news at all: the question is still told, once
+    assert told_of(store, 'design', 'Alone?') == 1
+    floor.wake(store)
+    assert told_of(store, 'design', 'Alone?') == 1
 
 
 def test_two_question_wakes_are_spaced_by_quiet(
