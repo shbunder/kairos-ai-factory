@@ -526,8 +526,7 @@ def _places_taken(store: Store, name: str) -> str:
     if at_work + held + max(0, waiting - room) < room:
         return ''
     count = ((at_work, 'at work'), (held, 'held until there is a place'), (waiting, 'waiting for a person'))
-    places = '1 place' if room == 1 else f'{room} places'
-    return f'({places}: {", ".join(f"{n} {what}" for n, what in count if n)})'
+    return f'({projects.counted(room, "place")}: {", ".join(f"{n} {what}" for n, what in count if n)})'
 
 
 def let_on(store: Store, name: str) -> None:
@@ -1048,7 +1047,8 @@ def _run_prompt(here: Scene, line: Row) -> str:
         spoken.by(KAIROS, 'known', ticket=one['key'], type=one['type'], title=one['title'][:TITLE])
         for one in open[:KNOWN]
     )
-    more = f'\nAnd {len(open) - KNOWN} older ones: `search` finds them.' if len(open) > KNOWN else ''
+    older_ones = projects.counted(len(open) - KNOWN, 'older one')
+    more = f'\nAnd {older_ones}, to be found with `search`.' if len(open) > KNOWN else ''
     cost = f', and ${line["cost"]:g} at API prices as Claude counts it' if line['cost'] else ''
     parts = [
         f'You are the session on a schedule called {line["name"]}. Nobody wrote a ticket for this and nobody'
@@ -1082,7 +1082,7 @@ start nobody.
 
 
 def _minutes(n: int) -> str:
-    return f'{n} minute{"" if n == 1 else "s"}'
+    return projects.counted(n, 'minute')
 
 
 def used_up(one: Row) -> str:
@@ -1137,13 +1137,16 @@ def _day_full(store: Store, project: str) -> str:
     had = (row or {})['n']
     if had < most:
         return ''
-    return f'This project had {had} sessions in the last 24 hours, and at most {most} may start.'
+    came = projects.counted(had, 'session')
+    return f'This project had {came} in the last 24 hours, and at most {most} may start.'
 
 
 def _ticket_full(store: Store, project: str, key: str) -> str:
     had = tickets.at_ceiling(store, project).get(key)
     most = projects.get(store, project)['settings']['sessions_per_ticket']
-    return f'{key} had {had} sessions, and at most {most} may start on one ticket.' if had else ''
+    if not had:
+        return ''
+    return f'{key} had {projects.counted(had, "session")}, and at most {most} may start on one ticket.'
 
 
 def _check_ceilings(store: Store, project: str, key: str | None) -> None:

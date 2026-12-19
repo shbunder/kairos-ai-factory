@@ -51,7 +51,9 @@ def take(store: Store, who: Who, told: Row) -> Row:
                 # By Kairos, as a part of adding it: not everybody who adds a ticket may change one.
                 tickets.edit(store, KAIROS, project, one['key'], blocked_by=one['blocked_by'], quiet=True)
         if new_docs or new_tickets:
-            text = f'Brought in {len(new_docs)} documents and {len(new_tickets)} tickets'
+            docs_in = projects.counted(len(new_docs), 'document')
+            tickets_in = projects.counted(len(new_tickets), 'ticket')
+            text = f'Brought in {docs_in} and {tickets_in}'
             tickets.note(store, project, None, 'project', text, who)
     return {'documents': len(new_docs), 'tickets': len(new_tickets)}
 

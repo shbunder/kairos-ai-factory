@@ -40,7 +40,7 @@ def differences(store: Store, project: str, ticket: Row) -> list[str]:
             n = one.get('ahead', 0)
             where = ' on the server' if one.get('server') else ''
             out.append(
-                f'{n} commit{"" if n == 1 else "s"} of {branch}{where} not on {its["branch"]},'
+                f'{projects.counted(n, "commit")} of {branch}{where} not on {its["branch"]},'
                 f' as {one["on"]} sees it.'
             )
     return out

@@ -113,6 +113,15 @@ def test_the_owner_is_told_once_that_a_ticket_is_at_its_ceiling(store: Store, pr
     assert 'had 7 sessions' in told(store)[0]['question']
 
 
+def test_one_session_is_not_called_sessions(store: Store, project: str) -> None:
+    ready(store, sessions_per_ticket=1, sessions_per_day=1)
+    had(store, 1)
+    said = [ask['question'] for ask in told(store)]
+    assert len(said) == 2
+    assert any('T-1 had 1 session, and at most 1 may start' in one for one in said)
+    assert any('This project had 1 session in the last 24 hours' in one for one in said)
+
+
 def test_the_owner_is_not_told_about_a_closed_ticket(store: Store, project: str) -> None:
     ready(store)
     had(store, 6)
