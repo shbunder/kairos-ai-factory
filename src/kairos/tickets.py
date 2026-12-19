@@ -603,6 +603,11 @@ def _check_closes(store: Store, who: Who, project: str, ticket: Row, state: str,
     if not who.owner and (gate := gates(store, project).get(ticket['key'])):
         raise Refused(f'{ticket["key"]} is under the gate {gate} and closes with it.', 409)
     passes = state == passed_state(projects.get(store, project)['settings'])
+    if passes and not why.strip() and ticket['key'] in without_gate(store, project):
+        raise Refused(
+            f'{ticket["key"]} is on main under no gate, so no tester will prove it. Say in one sentence'
+            ' why it is done, or put it under a gate first.'
+        )
     if passes and not why.strip() and not _is_somebody(who):
         raise Refused(f'Say in one sentence how {ticket["key"]} was proven.')
     _check_landed(store, who, project, ticket, state)
