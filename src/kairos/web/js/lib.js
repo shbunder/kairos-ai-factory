@@ -200,16 +200,19 @@ export const atWork = (s) => ['queued', 'starting', 'working'].includes(s.state)
 export const Switch = ({ on, set, label }) => html`<button class="switch" type="button" role="switch" aria-checked=${String(!!on)} aria-label=${label} onClick=${() => set(!on)}></button>`;
 
 // `where`: which conversation this box is of. What is typed stays with it.
-export function Say({ where, onSay, hint, busy }) {
+// `first`: the box you came for, so you can type at once. With a finger, Enter is a new line and the button sends.
+const FINGER = !!globalThis.matchMedia?.('(pointer: coarse)').matches;
+export function Say({ where, onSay, hint, busy, first }) {
   const [, again] = useState(0);
   const box = useRef(null);
   const text = typed(where);
   useEffect(() => onTyped(() => again((n) => n + 1)), []);
+  useEffect(() => { if (first && !FINGER) box.current.focus({ preventScroll: true }); }, []);
   useEffect(() => { box.current.style.height = 'auto'; box.current.style.height = `${box.current.scrollHeight}px`; }, [text]);
   const post = () => { if (!busy) send(where, onSay); };
   return html`<div class="say">
     <textarea ref=${box} rows="1" aria-label=${hint} placeholder=${hint} value=${text} onInput=${(e) => type(where, e.target.value)}
-      onKeyDown=${(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); post(); } }}></textarea>
+      onKeyDown=${(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !FINGER) { e.preventDefault(); post(); } }}></textarea>
     <button aria-label="Send" disabled=${!text.trim() || busy} onClick=${post}><${Icon} name="arrow-up" size=${18} width=${2} /></button>
   </div>`;
 }
