@@ -19,7 +19,19 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any
 
-from kairos import __version__, asks, crew, decisions, hearing, landed, projects, screens, spoken, tickets
+from kairos import (
+    __version__,
+    asks,
+    crew,
+    decisions,
+    docs,
+    hearing,
+    landed,
+    projects,
+    screens,
+    spoken,
+    tickets,
+)
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import GUEST, KAIROS, MEMBER, OWNER, Who, machine_of, make_key, revoke, who_has
@@ -1566,6 +1578,8 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
         revoke(store, session=id)
         hearing.over(store, id)
         _forget_permissions(store, one, 'The session ended')
+        if state == 'ended' and one['said'] and (lead := crew.started_by(one['role'])):
+            _tell_findings(store, one, lead)
         if one['schedule'] is not None and one['state'] not in OVER:
             _note_run(store, one, state, why)
         if one['project'] and one['ticket']:
@@ -2091,6 +2105,101 @@ def _start_lead(store: Store, who: Who, talk: Talk, entries: list[spoken.Entry])
     id = str(uuid.uuid4())
     _add_session(store, who, id, project, place, lead, lead, '', lead_of=talk.person)
     return _tell(store, session(store, id), 'start', '', entries, branch='', folder='')
+
+
+# A challenge: a fresh look at a document, by a session that knows nothing of the conversation
+
+
+CHALLENGE_TO = 20000  # characters of the document a challenger is given; more is refused
+
+
+def challenge(store: Store, who: Who, project: str, document: str, question: str) -> Row:
+    """An architect asks for a challenge of a document of the project. The challenger is a session with no
+    ticket and no branch: it is given the document and `question`, and nothing of the conversation. It runs on
+    a machine of the person whose architect asked, under the same places and sessions-per-day limits as any
+    session. It changes nothing (see `who.READ_ONLY`). Its words come back to that architect in `end`."""
+    if who.kind != 'agent' or who.session is None:
+        raise Refused('Only a session of an architect asks for a challenge.', 403)
+    one = session(store, who.session)
+    if not is_lead(one):
+        raise Refused('Only a lead asks for a challenge.', 403)
+    crew.may_start(one['role'], crew.CHALLENGER)
+    if one['project'] != project:
+        raise Refused('That session is of another project.', 403)
+    question = question.strip()
+    if not question:
+        raise Refused('Say what the challenge is to look at.')
+    if len(question) > TO_LEAD:
+        raise Refused(f'The question has {len(question)} characters; {TO_LEAD} is the most.')
+    body = docs.get(store, who, project, document)['body']
+    if len(body) > CHALLENGE_TO:
+        raise Refused(
+            f'The document has {len(body)} characters; {CHALLENGE_TO} is the most a challenge gets.'
+        )
+    role, person = crew.CHALLENGER, _whose(store, who)
+    settings = projects.get(store, project)['settings']
+    id = str(uuid.uuid4())
+    with store.change():
+        _check_agent(store, project, role)
+        _check_ceilings(store, project, None)
+        place = _challenge_place(store, project, settings, person)
+        # The person whose architect asked, and nobody else behind it.
+        _add_session(
+            store, replace(who, people=(person,) if person else ()), id, project, place, role, role, ''
+        )
+        _tell(
+            store,
+            session(store, id),
+            'start',
+            _challenge_prompt(document, body, question),
+            [],
+            branch='',
+            folder='',
+        )
+        called = one_machine(store, place)['name']
+        tickets.note(store, project, None, 'run', f'A challenger starts on {called}, for the architect', who)
+    store.tell(project, 'sessions')
+    return session(store, id)
+
+
+def _challenge_place(store: Store, project: str, settings: Row, person: str) -> str:
+    """The first machine of that person that is on, has the challenger's agent, takes this repository, and has
+    a place. Never a machine of somebody else: nor the owner's when the person is a member."""
+    agent, repo = crew.program(settings, crew.CHALLENGER), projects.get(store, project)['repo']
+    mine = [
+        m for m in machines(store)
+        if machine_of(store, m['id']) == person and m['on'] and agent in m['report'].get('agents', [])
+    ]  # fmt: skip
+    takes = [m for m in mine if _takes(m, repo)] if repo else []
+    if not takes:
+        raise Refused(
+            f'No machine of yours that is on, has {agent} and takes this project. The challenge can start'
+            ' when one does.',
+            409,
+        )
+    for place in takes:
+        if not _places_taken(store, place['id']):
+            return place['id']
+    raise Refused(
+        'Every machine of yours that is on and takes this is full: the challenge starts when one has room.',
+        409,
+    )
+
+
+def _challenge_prompt(document: str, body: str, question: str) -> str:
+    return f'Challenge this. The question: {question}\n\nThe document {document}:\n\n{body}'
+
+
+def _tell_findings(store: Store, one: Row, lead: str) -> None:
+    """What a session of a lead's start says when it is over is that lead's to hear, in the conversation of
+    the person it was for. Kept in the conversation when the lead cannot be told now."""
+    talk = Talk(one['project'], lead, one['people'][0] if one['people'] else '')
+    who = Who('agent', one['name'])
+    entries = [spoken.by(who, 'challenged', one['said'])]
+    try:
+        _to_lead(store, who, talk, one['name'], one['said'], entries)
+    except Refused:  # the lead may not be woken, or nobody has a place: kept for it in the conversation
+        _keep(store, talk, one['name'], one['said'], spoken.kept(entries))
 
 
 # Questions from a session to a lead, and the lead's answer

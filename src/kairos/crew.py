@@ -14,6 +14,9 @@ from kairos.who import MEMBER, ROLES, Who, one_spelling
 
 ORCHESTRATOR = 'orchestrator'  # the one lead that hands tickets to the workers, and hears the board
 PRODUCT = 'product'  # the one other lead that changes and moves tickets; the rest add them and comment
+CHALLENGER = 'challenger'  # gives a fresh look at a document; no ticket, and it changes nothing (see who.py)
+# Which lead may start which kind of session, and no other: the one place for it. Nothing else starts one.
+STARTS = {'architect': (CHALLENGER,)}
 ALWAYS = {ORCHESTRATOR: {'lead': True}}  # whatever the settings say
 # What people go to a lead for: one line on the page. A project can say it in its own words.
 ABOUT = {
@@ -86,6 +89,17 @@ def called(project: Row, session: Row) -> str:
     by the names the settings give them now."""
     name = agent(project['settings'], session['role'])['name']
     return ' - '.join(part for part in (project['name'], name, session['ticket']) if part)
+
+
+def may_start(lead: str, role: str) -> None:
+    """Whether a session of this lead may start a session of that role. Only what STARTS names."""
+    if role not in STARTS.get(lead, ()):
+        raise Refused(f'The {lead} does not start a {role}.', 403)
+
+
+def started_by(role: str) -> str:
+    """The lead whose conversation hears what a session of that role says; '' for one that no lead starts."""
+    return next((lead for lead, roles in STARTS.items() if role in roles), '')
 
 
 def check_worker(settings: Row, id: str) -> None:

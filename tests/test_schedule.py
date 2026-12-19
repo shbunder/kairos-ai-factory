@@ -358,6 +358,7 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
         'content': {'columns': []}, 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
         'new': [{'title': 'x'}],
         'question': 'May I?', 'what': 'x', 'why': 'x', 'lead': 'design', 'answer': 'x',
+        'document': 'design/x',
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     went = set()
@@ -370,7 +371,10 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
             told['id'] = store.all('SELECT id FROM sessions')[0]['id']
         ok, said = call(hub, tool.name, headers, **told)
         went |= {tool.name} if ok else set()
-        no = ('A session on a schedule adds', 'cannot add projects', 'does not change the rules')
+        no = (
+            'A session on a schedule adds', 'cannot add projects', 'does not change the rules',
+            'Only a lead asks for a challenge',
+        )  # fmt: skip
         assert ok or any(one in said for one in no), (tool.name, said)
     assert len(changing) > 15 and went == {'add_ticket', 'comment'}
     assert tickets.get(store, project, 'T-1')['state'] == 'ready'

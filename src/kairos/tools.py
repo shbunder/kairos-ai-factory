@@ -379,6 +379,17 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return floor.answer_question(store, who(), id, answer)
 
     @mcp.tool(annotations=change)
+    def challenge(document: str, question: str, project: str = '') -> Row:
+        """Asks for a fresh look at a document of this project, by a challenger that knows nothing of this
+        conversation. It gets the document and `question`, and nothing else. It looks for what is wrong or
+        missing, changes nothing, and its findings come back to you in your conversation, as its words. Only
+        an architect asks this. `document`: the path of the document, such as decisions/one. Its findings are
+        advice: say to the owner which you agree with, which not, and why.
+        """
+        one = floor.challenge(store, who(), here(project), document, question)
+        return {k: one[k] for k in ('id', 'name', 'machine', 'state')}
+
+    @mcp.tool(annotations=change)
     def record_decision(
         what: str,
         why: str,
