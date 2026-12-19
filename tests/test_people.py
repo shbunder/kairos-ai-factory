@@ -415,12 +415,15 @@ def test_decisions_that_are_the_owners_stay_the_owners(people: People, project: 
     store = people.store
     session(store, project, 's1')
     builder = Who('agent', 'builder T-1', project, 's1')
-    hers = decisions.record(store, builder, project, 'Delete every user', 'Tidy.')
+    hers = decisions.record(
+        store, builder, project, 'Delete every user', 'Tidy.', 'data',
+        question='May every user go?', answers=['Yes', 'No'],
+    )  # fmt: skip
     assert hers['state'] == 'waiting'
     made = decisions.by_rule(store, project, 'x', 'A rule', 'Nothing starts', 'Full', None)
     bob = people.invite('bob', thing='member')
     assert [(a['yours'], a['owners']) for a in get(bob, 'overview')['asks']] == [(False, True)]
-    assert bob.post(f'/api/asks/{hers["ask"]}', json={'answer': decisions.YES}).status_code == 403
+    assert bob.post(f'/api/asks/{hers["ask"]}', json={'answer': 'Yes'}).status_code == 403
     assert bob.post(f'/api/decisions/{made["id"]}/overturn', json={'instead': 'Go on'}).status_code == 403
     with pytest.raises(Refused, match='Only the owner'):
         decisions.overturn(store, people.who('bob'), made['id'], 'Go on')
