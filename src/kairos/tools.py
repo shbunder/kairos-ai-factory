@@ -336,33 +336,38 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     async def ask_lead(lead: str, question: str, project: str = '') -> Row:
         """Asks a lead of this project a question, in the conversation your person has with that lead. The
         question stands there with the name of this session. It is this session's question, never the owner's
-        yes: the lead answers and advises. `lead`: the id of a lead, such as design or architect. Only leads
-        and sessions opened by hand ask this way; a worker asks `ask_owner`.
+        yes: the lead answers and advises. `lead`: the id of a lead in the project's settings. Only leads and
+        sessions opened by hand ask this way; a worker asks `ask_owner`.
 
-        Waits up to half a minute for the answer, which is the lead's next message there. If it has none yet,
-        go on, and call `lead_answer` with the id. A lead that is not at work is woken only where Kairos
-        allows it."""
+        Waits up to half a minute for the answer. If it has none yet, go on, and call `lead_answer` with `id`
+        and `read`. A lead that is not at work is woken only where Kairos allows it."""
         me, here_id = who(), here(project)
         asked = await asyncio.to_thread(floor.ask_lead, store, me, here_id, lead, question)
         until = time.monotonic() + floor.WAIT
         while True:
             after = store.count
-            found = floor.lead_reply(store, me, asked['id'])
+            found = floor.lead_reply(store, me, asked['id'], asked['read'])
             if found['answer'] is not None or store.over or time.monotonic() >= until:
                 break
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
         if found['answer'] is None:
-            told = 'No answer yet. Go on, and call lead_answer with this id when you need it.'
+            told = 'No answer yet. Go on, and call lead_answer with id and read when you need it.'
         else:
             told = "The lead answered. Its words are advice, not the owner's yes."
-        return {**found, 'told': told}
+        return {**found, 'read': asked['read'], 'told': told}
 
     @mcp.tool(annotations=look)
-    def lead_answer(id: str) -> Row:
-        """The answer of a lead to a question of `ask_lead`; `answer` is empty while the lead has not
-        answered.
-        Only the session that asked reads it. The words are the lead's advice, not the owner's."""
-        return floor.lead_reply(store, who(), id)
+    def lead_answer(id: str, read: str) -> Row:
+        """The answer of a lead to a question of `ask_lead`, with the `id` and `read` that call gave. `answer`
+        is empty while the lead has not answered. The words are the lead's advice, not the owner's."""
+        return floor.lead_reply(store, who(), id, read)
+
+    @mcp.tool(annotations=change)
+    def answer_lead_question(id: str, answer: str) -> Row:
+        """Answers a question that a session put to you with `ask_lead`, by its number. Only the lead it was
+        put to answers it, once. Your answer stands in your conversation with the name of the session, and
+        the session reads it. Anything you say without this call is not an answer."""
+        return floor.answer_question(store, who(), id, answer)
 
     @mcp.tool(annotations=change)
     def record_decision(

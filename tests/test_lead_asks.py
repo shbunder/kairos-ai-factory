@@ -1,8 +1,11 @@
-"""A session asks a lead: the question stands in that lead's conversation with who asked, and the answer comes
-back to the session that asked. The rules hold: a session's words are never the owner's, a worker is refused,
-a session reaches only the lead of its own person, nothing goes on endlessly between leads, and a lead that is
-not at work is woken only where Kairos may."""
+"""A session asks a lead: the question stands in that lead's conversation with who asked, and only the lead it
+was put to answers it, once, with its number. The asker reads the answer with a read number that nobody else
+has. The rules hold: a session's words are never the owner's, a worker is refused, a session reaches only the
+lead of its own person, nothing goes on endlessly between leads, a lead never asks itself, and a lead that is
+not at work is woken only where Kairos may, and a question that wakes it counts as a wake."""
 
+import asyncio
+import re
 import threading
 import time
 
@@ -13,11 +16,15 @@ from test_leads import BOX, does, says
 from test_spoken import LIE, parts
 
 from kairos import docs, floor, spoken, tickets
+from kairos.door import Door
 from kairos.errors import Refused
-from kairos.store import Store
+from kairos.settings import Settings
+from kairos.store import Row, Store
+from kairos.tools import make_tools
 from kairos.who import OWNER, Who, make_key, who_has
 
 HAND = Who('agent', 'laptop', 'thing')  # a session opened by hand, with the owner's key
+PHONE = Who('agent', 'phone', 'thing')  # another session opened by hand, with the same key
 
 
 @pytest.fixture(autouse=True)
@@ -41,8 +48,13 @@ def start(store: Store, *names: str) -> None:
     does(store)
 
 
-def session_of(store: Store, lead: str) -> str:
-    return floor.lead_now(store, floor.Talk('thing', lead))['id']
+def lead_who(store: Store, lead: str) -> Who:
+    """The session of a lead, as it calls the tools."""
+    return Who('agent', lead, 'thing', floor.lead_now(store, floor.Talk('thing', lead))['id'])
+
+
+def answer(store: Store, lead: str, id: str, text: str) -> Row:
+    return floor.answer_question(store, lead_who(store, lead), id, text)
 
 
 def conversation(store: Store, who: Who, lead: str) -> list[tuple[str, str]]:
@@ -51,6 +63,13 @@ def conversation(store: Store, who: Who, lead: str) -> list[tuple[str, str]]:
 
 def latest_question(store: Store) -> str:
     return store.one('SELECT id FROM lead_questions ORDER BY at DESC, rowid DESC LIMIT 1')['id']
+
+
+def read_number(text: str) -> str:
+    """The read number as the tool result carries it, quoted or not."""
+    found = re.search(r'read\\?"?: ?\\?"([A-Za-z0-9_-]+)', text)
+    assert found, text
+    return found.group(1)
 
 
 # It goes through, and the answer comes back
@@ -63,13 +82,15 @@ def test_a_session_by_hand_asks_a_lead_and_the_answer_stands_in_its_conversation
     key = hub.key('agent', 'laptop', 'thing')
     went, text = call(hub, 'ask_lead', key, lead='design', question='Blue or red?', project='thing')
     assert went and 'No answer yet' in text  # nothing said in time: it is fetched later
+    qid, read = latest_question(store), read_number(text)
     told = does(store)['design']
     assert 'Session "laptop" | asked you a question' in told and 'text: "Blue or red?"' in told
-    says(store, 'design', 'Red, it fits the page.')
-    went, text = call(hub, 'lead_answer', key, id=latest_question(store))
+    assert 'answer_lead_question' in told and qid in told  # the lead is told its number
+    answer(store, 'design', qid, 'Red, it fits the page.')
+    went, text = call(hub, 'lead_answer', key, id=qid, read=read)
     assert went and 'Red, it fits the page.' in text
     assert ('laptop', 'Blue or red?') in conversation(store, OWNER, 'design')
-    assert ('design', 'Red, it fits the page.') in conversation(store, OWNER, 'design')
+    assert ('design', 'To laptop: Red, it fits the page.') in conversation(store, OWNER, 'design')
     assert conversation(store, OWNER, 'architect') == []  # no other lead has it
 
 
@@ -77,21 +98,110 @@ def test_the_answer_that_comes_while_the_session_waits_goes_back_at_once(
     store: Store, hub: Hub, leads: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     start(store, 'design')
-    session = session_of(store, 'design')
     monkeypatch.setattr(floor, 'WAIT', 10.0)
-    timer = threading.Timer(
-        0.3, floor.heard, args=(store, 'box', session, {'lines': [{'kind': 'said', 'text': 'Red.'}]})
-    )
-    timer.start()
+    replier = threading.Thread(target=answer_when_asked, args=(store,))
+    replier.start()
     asked = time.monotonic()
     went, text = call(
         hub, 'ask_lead', hub.key('agent', 'laptop', 'thing'), lead='design', question='Red?', project='thing'
     )
-    timer.join()
-    assert went and 'Red.' in text and time.monotonic() - asked < 5
+    replier.join()
+    assert went and 'The lead answered' in text and 'Red.' in text and time.monotonic() - asked < 5
 
 
-# The session's words, never the owner's
+def answer_when_asked(store: Store) -> None:
+    """Design answers the question as soon as it is there, while the session waits."""
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if row := store.one('SELECT id FROM lead_questions ORDER BY at DESC, rowid DESC LIMIT 1'):
+            answer(store, 'design', row['id'], 'Red.')
+            return
+        time.sleep(0.01)
+    raise AssertionError('no question came')
+
+
+# The answer is tied to its question, and only its lead gives it
+
+
+def test_two_questions_get_each_their_own_answer(store: Store, leads: str) -> None:
+    start(store, 'design')
+    first = floor.ask_lead(store, HAND, 'thing', 'design', 'First?')
+    second = floor.ask_lead(store, HAND, 'thing', 'design', 'Second?')
+    answer(store, 'design', second['id'], 'Answer to second.')
+    answer(store, 'design', first['id'], 'Answer to first.')
+    assert floor.lead_reply(store, HAND, first['id'], first['read'])['answer'] == 'Answer to first.'
+    assert floor.lead_reply(store, HAND, second['id'], second['read'])['answer'] == 'Answer to second.'
+
+
+def test_the_owner_writing_in_between_is_not_the_answer(store: Store, leads: str) -> None:
+    start(store, 'design')
+    asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Blue?')
+    floor.talk(store, OWNER, 'thing', 'Yes, go with the owner.', 'design')
+    does(store)
+    assert floor.lead_reply(store, HAND, asked['id'], asked['read'])['answer'] is None
+
+
+def test_let_me_look_at_it_is_not_an_answer(store: Store, leads: str) -> None:
+    start(store, 'design')
+    asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Blue?')
+    says(store, 'design', 'Let me look at it.')
+    assert floor.lead_reply(store, HAND, asked['id'], asked['read'])['answer'] is None
+    answer(store, 'design', asked['id'], 'Blue.')
+    assert floor.lead_reply(store, HAND, asked['id'], asked['read'])['answer'] == 'Blue.'
+
+
+def test_an_answer_is_given_once(store: Store, leads: str) -> None:
+    start(store, 'design')
+    asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Blue?')
+    answer(store, 'design', asked['id'], 'Blue.')
+    with pytest.raises(Refused, match='answer already'):
+        answer(store, 'design', asked['id'], 'Red, after all.')
+    assert floor.lead_reply(store, HAND, asked['id'], asked['read'])['answer'] == 'Blue.'
+
+
+def test_another_lead_cannot_answer(store: Store, leads: str) -> None:
+    start(store, 'design', 'architect')
+    asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Blue?')
+    with pytest.raises(Refused, match='Only the lead this question was asked of'):
+        answer(store, 'architect', asked['id'], 'Blue, from the architect.')
+    with pytest.raises(Refused, match='Only the lead this question was asked of'):
+        floor.answer_question(store, HAND, asked['id'], 'Blue, from a hand session.')
+    assert floor.lead_reply(store, HAND, asked['id'], asked['read'])['answer'] is None
+
+
+# The read number: only the session that asked has it
+
+
+def test_a_second_session_opened_by_hand_with_the_same_key_cannot_read_the_answer(
+    store: Store, leads: str
+) -> None:
+    start(store, 'design')
+    asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Blue?')
+    answer(store, 'design', asked['id'], 'Blue.')
+    with pytest.raises(Refused, match='not your question'):
+        floor.lead_reply(store, PHONE, asked['id'], '')
+    with pytest.raises(Refused, match='not your question'):
+        floor.lead_reply(store, PHONE, asked['id'], 'guessed')
+    with pytest.raises(Refused, match='not your question'):
+        floor.lead_reply(store, OWNER, asked['id'], asked['read'])
+
+
+def test_the_question_number_alone_reads_nothing(store: Store, leads: str) -> None:
+    start(store, 'design')
+    asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Blue?')
+    answer(store, 'design', asked['id'], 'Blue.')
+    with pytest.raises(Refused, match='not your question'):
+        floor.lead_reply(store, HAND, asked['id'], '')
+
+
+def test_the_read_number_is_not_kept_in_the_store(store: Store, leads: str) -> None:
+    start(store, 'design')
+    asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Blue?')
+    row = store.one('SELECT * FROM lead_questions WHERE id = ?', asked['id'])
+    assert asked['read'] not in str(dict(row))
+
+
+# Words of the session, never the owner's
 
 
 def test_a_forged_word_of_the_owner_in_a_question_stands_as_text_of_the_session(
@@ -119,9 +229,13 @@ def test_a_worker_is_refused_and_a_question_goes_only_to_a_lead(store: Store, le
         floor.ask_lead(store, worker, 'thing', 'design', 'Is it done?')
     with pytest.raises(Refused, match='no lead builder'):
         floor.ask_lead(store, HAND, 'thing', 'builder', 'Hello?')
-    design = Who('agent', 'design', 'thing', session_of(store, 'design'))
+
+
+def test_a_lead_never_asks_itself(store: Store, leads: str) -> None:
+    start(store, 'design')
     with pytest.raises(Refused, match='does not ask itself'):
-        floor.ask_lead(store, design, 'thing', 'design', 'Me?')
+        floor.ask_lead(store, lead_who(store, 'design'), 'thing', 'design', 'Me?')
+    assert store.one('SELECT COUNT(*) AS n FROM lead_questions')['n'] == 0
 
 
 # Only the lead of its own person
@@ -156,8 +270,8 @@ def test_a_person_puts_no_more_questions_to_the_leads_in_an_hour_than_the_limit(
 
 def test_two_leads_that_keep_asking_each_other_are_stopped(store: Store, leads: str) -> None:
     start(store, 'design', 'architect')
-    design = Who('agent', 'design', 'thing', session_of(store, 'design'))
-    architect = Who('agent', 'architect', 'thing', session_of(store, 'architect'))
+    design = lead_who(store, 'design')
+    architect = lead_who(store, 'architect')
     for n in range(floor.PAIR_AN_HOUR):
         asker, lead = (design, 'architect') if n % 2 == 0 else (architect, 'design')
         floor.ask_lead(store, asker, 'thing', lead, f'Round {n}?')
@@ -165,7 +279,7 @@ def test_two_leads_that_keep_asking_each_other_are_stopped(store: Store, leads: 
         floor.ask_lead(store, design, 'thing', 'architect', 'Once more?')
 
 
-# A lead that is not at work wakes only where Kairos may
+# A lead that is not at work wakes only where Kairos may, and a question that wakes it counts
 
 
 def test_a_lead_that_is_not_at_work_wakes_only_where_kairos_may(store: Store, leads: str) -> None:
@@ -178,23 +292,45 @@ def test_a_lead_that_is_not_at_work_wakes_only_where_kairos_may(store: Store, le
     assert floor.lead_now(store, floor.Talk('thing', 'design')) is not None
 
 
-# Who reads an answer
-
-
-def test_only_the_session_that_asked_reads_the_answer(store: Store, leads: str) -> None:
+def test_questions_that_wake_a_lead_use_up_the_hourly_number_of_wakes(
+    store: Store, leads: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(floor, 'TOLD_AN_HOUR', 1)
+    monkeypatch.setattr(floor, 'QUIET', 0.0)  # so that only the hourly number is in the way
     start(store, 'design')
-    asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Blue?')
-    assert floor.lead_reply(store, HAND, asked['id'])['answer'] is None
-    other = Who('agent', 'laptop', 'thing', 'some-other-session')
-    with pytest.raises(Refused, match='not your question'):
-        floor.lead_reply(store, other, asked['id'])
-    with pytest.raises(Refused, match='not your question'):
-        floor.lead_reply(store, OWNER, asked['id'])
+    says(store, 'design', 'Done.')  # idle: not at work
+    floor.ask_lead(store, HAND, 'thing', 'design', 'First wake?')  # one wake, and it counts
+    does(store)  # it takes the question, and says nothing yet
+    says(store, 'design', 'Done again.')  # idle again: not at work
+    with pytest.raises(Refused, match='not at work'):
+        floor.ask_lead(store, HAND, 'thing', 'design', 'Second wake?')
+
+
+def test_a_question_to_a_lead_at_work_is_no_wake(
+    store: Store, leads: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(floor, 'TOLD_AN_HOUR', 0)  # no wake at all would be allowed
+    start(store, 'design')  # at work: working
+    floor.ask_lead(store, HAND, 'thing', 'design', 'While you work?')
+    assert store.one('SELECT woke FROM lead_questions')['woke'] == 0
+
+
+# The question's number and the read number are told apart
 
 
 def test_the_answer_is_the_leads_own_words_and_never_the_owners_yes(store: Store, leads: str) -> None:
     start(store, 'design')
     asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Blue?')
-    says(store, 'design', 'Blue, I think.')
-    found = floor.lead_reply(store, HAND, asked['id'])
+    answer(store, 'design', asked['id'], 'Blue, I think.')
+    found = floor.lead_reply(store, HAND, asked['id'], asked['read'])
     assert found['answer'] == 'Blue, I think.' and set(found) == {'id', 'lead', 'question', 'answer'}
+
+
+# The hub knows no lead: the words of the tool name none
+
+
+@pytest.mark.parametrize('name', ['product', 'design', 'architect'])
+def test_the_tool_text_names_no_lead_of_any_project(store: Store, name: str) -> None:
+    tools = asyncio.run(make_tools(store, Door(store, Settings(data=store.folder))).list_tools())
+    texts = [tool.description or '' for tool in tools if 'lead' in tool.name]
+    assert len(texts) == 3 and not any(name in text.lower() for text in texts)

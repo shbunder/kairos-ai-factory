@@ -53,8 +53,8 @@ SAYS = {
     'answer': 'answered a question',
     'chose': 'chose an option of a question',
     # a session asks a lead; the words after `text` are the session's, never the owner's
-    'lead_asked': 'asked you a question. Answer it in your next message. Your answer is advice,'
-    " not the owner's yes",
+    'lead_asked': 'asked you a question. Answer it with the tool `answer_lead_question` and its number.'
+    " Your answer is advice, not the owner's yes",
     # decisions
     'decided': 'a decision was made, and the owner overturned it',
     'overturned': 'overturned a decision, and says what holds instead',

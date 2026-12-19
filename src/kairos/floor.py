@@ -4,8 +4,11 @@ A machine's runner calls in, takes its jobs and reports. Kairos never calls a ma
 the rules (limits, one session per ticket, who may start what); a model never does.
 """
 
+import hashlib
+import hmac
 import json
 import re
+import secrets
 import uuid
 from collections import Counter
 from collections.abc import Callable, Generator
@@ -2100,8 +2103,9 @@ WAIT = 30.0  # seconds `ask_lead` waits for the answer; `lead_reply` gives it la
 
 def ask_lead(store: Store, who: Who, project: str, lead: str, question: str) -> Row:
     """A session asks a lead of the project, in the conversation its person has with that lead. The question
-    stands there with who asked, and the lead is told it as that session's words, never as the owner's. Its
-    answer is the lead's next message there: see `lead_reply`. Workers keep `ask_owner`."""
+    stands there with who asked, and the lead is told it as that session's words, never as the owner's, with a
+    number to answer it by: see `answer_question`. The answer is read with `lead_reply`, and the session gets
+    the read number back here: nobody else gets it. Workers keep `ask_owner`."""
     if who.kind != 'agent':
         raise Refused('Only a Claude session asks a lead this way. You talk to a lead in the chat.', 403)
     who.may_change(project)  # also a session on a schedule, which changes nothing but findings and comments
@@ -2121,24 +2125,26 @@ def ask_lead(store: Store, who: Who, project: str, lead: str, question: str) -> 
     with store.change():
         _check_asks(store, project, talk, asker)
         current = lead_now(store, talk)
-        if not (current and current['state'] in AT_WORK) and not _may_wake(store, talk):
+        woke = not (current and current['state'] in AT_WORK)  # a question to a lead not at work wakes it
+        if woke and not _may_wake(store, talk):
             raise Refused(
                 f'{lead.capitalize()} is not at work, and may not be woken up now: the plan is nearly'
                 ' used up,'
                 ' or it was woken too often. Try again later.',
                 409,
             )
-        _to_lead(store, who, talk, who.name, question, [spoken.by(who, 'lead_asked', question)])
-        last = store.one(  # the message just kept: the lead's answer comes after it
-            'SELECT MAX(id) AS n FROM messages WHERE project = ? AND lead = ? AND person = ?',
-            project, lead, talk.person,
-        )  # fmt: skip
-        id = str(uuid.uuid4())
+        id, read = str(uuid.uuid4()), secrets.token_urlsafe(24)
         store.add(
             'lead_questions', id=id, project=project, lead=lead, person=talk.person, asker=who.name,
-            asker_lead=asker, session=who.session or '', question=question, message=last['n'], at=now(),
+            asker_lead=asker, question=question, read_hash=_digest(read), woke=int(woke), at=now(),
         )  # fmt: skip
-    return {'id': id, 'lead': lead}
+        _to_lead(store, who, talk, who.name, question, [spoken.by(who, 'lead_asked', question, number=id)])
+    return {'id': id, 'read': read, 'lead': lead}
+
+
+def _digest(secret: str) -> str:
+    """The read number is kept only as this: the hub never holds it."""
+    return hashlib.sha256(secret.encode()).hexdigest()
 
 
 def _check_asks(store: Store, project: str, talk: Talk, asker: str) -> None:
@@ -2171,29 +2177,58 @@ def _check_asks(store: Store, project: str, talk: Talk, asker: str) -> None:
         )
 
 
-def lead_reply(store: Store, who: Who, id: str) -> Row:
-    """What the lead answered to a question of `ask_lead`: the first thing it says in that conversation after
-    the question. `answer` is None while it says nothing. Only the session that asked reads it, or for one
-    opened by hand, the sessions of the same person that are opened by hand. The answer is the lead's own
-    words, not the owner's."""
+def answer_question(store: Store, who: Who, id: str, answer: str) -> Row:
+    """The lead a question was asked of gives its answer, with the question's number, once. Only that lead, of
+    the person the question was asked for, may. The answer stands in that lead's conversation, with who asked.
+    Its words are advice, not the owner's yes. What the lead says otherwise is never handed to the asker."""
+    who.may_change(who.project or '')  # a session on a schedule changes nothing but findings and comments
+    row = store.one('SELECT * FROM lead_questions WHERE id = ?', id)
+    if row is None:
+        raise missing('That question')
+    who.may_use(row['project'])
+    one = session(store, who.session) if who.kind == 'agent' and who.session else None
+    if (
+        one is None
+        or not is_lead(one)
+        or one['project'] != row['project']
+        or one['role'] != row['lead']
+        or one['lead_of'] != row['person']
+    ):
+        raise Refused('Only the lead this question was asked of answers it.', 403)
+    answer = answer.strip()
+    if not answer:
+        raise Refused('Give an answer.')
+    if len(answer) > TO_LEAD:
+        raise Refused(f'The answer has {len(answer)} characters; {TO_LEAD} is the most.')
+    talk = Talk(row['project'], row['lead'], row['person'])
+    with store.change():
+        if not store.run('UPDATE lead_questions SET answer = ?, answered = ? WHERE id = ? AND answer IS NULL',
+                         answer, now(), id):  # fmt: skip
+            raise Refused('That question has its answer already.', 409)
+        _keep(store, talk, row['lead'], f'To {row["asker"]}: {answer}')
+    return {'id': id, 'answered': True}
+
+
+def lead_reply(store: Store, who: Who, id: str, read: str) -> Row:
+    """What the lead answered to a question of `ask_lead`. `answer` is None while it has not answered with
+    `answer_question`; what it says otherwise is not an answer. Only with the read number that `ask_lead` gave
+    to the session that asked, and the same person, is it read."""
     row = store.one('SELECT * FROM lead_questions WHERE id = ?', id)
     if row is None:
         raise missing('That question')
     who.may_use(row['project'])
     if not (
-        who.kind == 'agent' and (who.session or '') == row['session'] and _whose(store, who) == row['person']
+        who.kind == 'agent'
+        and read
+        and hmac.compare_digest(_digest(read), row['read_hash'])
+        and _whose(store, who) == row['person']
     ):
         raise Refused('That is not your question.', 403)
-    said = store.one(
-        'SELECT text FROM messages WHERE project = ? AND lead = ? AND person = ? AND who = ? AND id > ?'
-        ' ORDER BY id LIMIT 1',
-        row['project'], row['lead'], row['person'], row['lead'], row['message'],
-    )  # fmt: skip
     return {
         'id': id,
         'lead': row['lead'],
         'question': row['question'],
-        'answer': said['text'] if said else None,
+        'answer': row['answer'],
     }
 
 
@@ -2319,14 +2354,14 @@ def _may_wake(store: Store, talk: Talk) -> bool:
         return False
     if any(plan_full(m) for m in machines(store) if m['on']):
         return False
+    # Woken by news, or by a question of a session: both are wakes, and count the same.
     before = store.all(
-        'SELECT at FROM messages WHERE project = ? AND lead = ? AND person = ?'
-        " AND who = 'Kairos' AND at > ? ORDER BY at",
-        talk.project,
-        talk.lead,
-        talk.person,
-        now() - 3600,
-    )
+        "SELECT at FROM messages WHERE project = ? AND lead = ? AND person = ? AND who = 'Kairos' AND at > ?"
+        ' UNION ALL SELECT at FROM lead_questions WHERE project = ? AND lead = ? AND person = ?'
+        ' AND woke = 1 AND at > ? ORDER BY at',
+        talk.project, talk.lead, talk.person, now() - 3600,
+        talk.project, talk.lead, talk.person, now() - 3600,
+    )  # fmt: skip
     return len(before) < TOLD_AN_HOUR and (not before or now() - before[-1]['at'] >= QUIET)
 
 
