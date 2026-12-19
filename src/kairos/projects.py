@@ -1,6 +1,8 @@
 """Projects: what the factory works on. The codebase itself holds nothing about the factory."""
 
 import re
+from collections.abc import Iterable
+from fnmatch import fnmatchcase
 from typing import Any
 
 from kairos import sorting
@@ -16,6 +18,14 @@ CHANGE: Shape = {
     'name': str, 'about': str, 'repo': str, 'repos': [dict], 'archived': bool, 'settings': dict,
 }  # fmt: skip
 COLUMNS = ('backlog', 'active', 'closed')
+
+# The leads a project starts with, beside the orchestrator. One from before gets them when its owner asks:
+# see `crew.add_leads`.
+LEADS: list[Row] = [
+    {'id': 'product', 'name': 'Product', 'machine': '', 'at_once': 0, 'lead': True},
+    {'id': 'design', 'name': 'Design', 'machine': '', 'at_once': 0, 'lead': True},
+    {'id': 'architect', 'name': 'Architect', 'machine': '', 'at_once': 0, 'lead': True},
+]
 
 DEFAULTS: Row = {
     'prefix': '',
@@ -43,11 +53,13 @@ DEFAULTS: Row = {
     # Who works here. The id is the role: its text is the document roles/<id>, or the factory's own.
     # `machine`: where it runs, if not where the project does. `at_once`: 0 is as many as there is room for.
     # `model`: which model it thinks with; none is what the machine uses. `shown`: its sessions are also
-    # seen in the coding agent's own app; left out, only those of the orchestrator are. `runs`: the coding
+    # seen in the coding agent's own app; left out, only those of the leads are. `runs`: the coding
     # agent it works with, if not the project's. `lead`: people talk to it, and it has no tickets; the
-    # orchestrator always is one, and the others are workers unless this says so.
+    # orchestrator always is one, and the others are workers unless this says so. `about`: what people go to
+    # a lead for, in one line; left out, the known leads have one (`crew.ABOUT`).
     'agents': [
         {'id': 'orchestrator', 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
+        *LEADS,
         {'id': 'builder', 'name': 'Builder', 'machine': '', 'at_once': 0},
         {'id': 'reviewer', 'name': 'Reviewer', 'machine': '', 'at_once': 0},
         {'id': 'tester', 'name': 'QA', 'machine': '', 'at_once': 0},
@@ -66,6 +78,9 @@ DEFAULTS: Row = {
     'coordinator': False,
     # The kinds of decision here, and which are the owner's. Those that always are stand in sorting.py.
     'decision_kinds': sorting.KINDS,
+    # The checks on the main branch. `where`: how a machine reads them, such as github; empty is not at all.
+    # `names`: only these, by name or file; none is all of them. See checks.py.
+    'main_checks': {'where': '', 'names': []},
 }
 
 CEILINGS = {
@@ -119,6 +134,13 @@ def _note_sign_ins(store: Store, id: str, repo: str, repos: list[Row]) -> None:
             store.put('marks', ('project', 'name'), project=id, name=TOOK + name, value=now())
 
 
+def allowed(repo: str, patterns: Iterable[str]) -> bool:
+    """Whether a machine that may work on these, like github.com/me/*, may work on this repository. Its
+    runner keeps to it, and the hub tells by it beforehand."""
+    key = repo_key(repo)
+    return bool(key) and is_plain(repo) and any(fnmatchcase(key, one.lower()) for one in patterns)
+
+
 def _check_kinds(given: Row) -> None:
     for name, called in CEILINGS.items():
         if type(given.get(name, 1)) is not int or given.get(name, 1) < 1:
@@ -132,6 +154,22 @@ def _check_kinds(given: Row) -> None:
     for name in ('areas', 'models', 'workers', 'gate_workers'):
         if not all(isinstance(value, str) for value in given.get(name, {}).values()):
             raise Refused(f'The setting {name} holds names.')
+    _check_main_checks(given.get('main_checks', {}))
+
+
+def _check_main_checks(chosen: Row) -> None:
+    names = chosen.get('names', [])
+    if (
+        set(chosen) - {'where', 'names'}
+        or not isinstance(chosen.get('where', ''), str)
+        or not re.fullmatch(r'[a-z0-9-]{0,40}', chosen.get('where', ''))
+        or not isinstance(names, list)
+        or not all(isinstance(one, str) and one.strip() for one in names)
+    ):
+        raise Refused(
+            'The setting main_checks says `where` the checks are read, such as github, or nothing for not at'
+            ' all, and the `names` of the checks, or none for all of them.'
+        )
 
 
 def _check_how_it_works(one: Row) -> None:
@@ -145,6 +183,9 @@ def _check_how_it_works(one: Row) -> None:
         raise Refused('Whether the sessions of an agent are shown is yes or no.')
     if type(one.get('lead', False)) is not bool:
         raise Refused('Whether an agent is a lead is yes or no.')
+    about = one.get('about', '')
+    if not isinstance(about, str) or len(about) > 80 or not about.isprintable():
+        raise Refused('What people go to a lead for is one line of at most 80 characters.')
     if one.get('id') == 'orchestrator' and not one.get('lead', True):
         raise Refused('The orchestrator is always a lead.')
     if one.get('id') == 'you' and one.get('lead'):  # in a conversation that is the person
@@ -161,10 +202,10 @@ def _check_agents(agents: list[Row]) -> None:
     if len(set(ids)) != len(ids) or 'orchestrator' not in ids:
         raise Refused('Each agent has an id of its own, and one of them is the orchestrator.')
     for one in agents:
-        if set(one) - {'id', 'name', 'machine', 'at_once', 'model', 'shown', 'runs', 'lead'}:
+        if set(one) - {'id', 'name', 'machine', 'at_once', 'model', 'shown', 'runs', 'lead', 'about'}:
             raise Refused(
-                'An agent has an id, a name, a machine, how many it does at_once, a model, shown, runs and'
-                ' lead.'
+                'An agent has an id, a name, a machine, how many it does at_once, a model, shown, runs, lead'
+                ' and about.'
             )
         _check_how_it_works(one)
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', one.get('id', '')):
@@ -380,6 +421,11 @@ def places(project: Row) -> list[Row]:
         }
         for one in project['repos']
     ]
+
+
+def counted(n: int, what: str) -> str:
+    """A number of things as people say it: 1 session, 2 sessions."""
+    return f'{n} {what}{"" if n == 1 else "s"}'
 
 
 def shown_as(repo: str, branch: str) -> str:

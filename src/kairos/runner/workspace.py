@@ -5,6 +5,7 @@ Everything stays under the runner's own root. Checkouts the owner uses are never
 
 import os
 import re
+import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -24,6 +25,11 @@ SIGN_IN = (
 _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
 LONGEST = 2_000_000
 _ID = re.compile(r'[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)?')  # a project, or one of its further repositories
+
+ONCE = 'once'  # the folder with the copies that are thrown away
+# Where git is told to push from such a copy: no address, and it says why.
+NO_PUSH = '/a-session-on-a-schedule-does-not-push'
+NO_PUSH_HOOK = '#!/bin/sh\necho "A session on a schedule does not push." >&2\nexit 1\n'
 
 
 class Workspaces:
@@ -115,6 +121,48 @@ class Workspaces:
                 start = f'origin/{branch}' if there else f'origin/{_branch(base)}'
                 self._git(main, 'worktree', 'add', '--quiet', '--no-track', '-b', branch, str(folder), start)
         return folder
+
+    def for_once(self, project: str, repo: str, base: str, session: str) -> Path:
+        """A copy of its own for a session on a schedule, on the newest main branch and on no branch. Its
+        commits and branches reach no other folder here. A push is refused twice: by a hook, and, for when
+        hooks are skipped, because git rewrites every address it pushes to into none. That stops a mistake.
+        It does not stop a session that means to: it works as the user of this machine, with that user's
+        git. What gets through stands in docs/how-it-works.md."""
+        main = self.refresh(project, repo)
+        folder = self.root / project / ONCE / session
+        with self._lock:
+            if (folder / '.git').exists():
+                return folder
+            self.throw_away(folder)  # half of one
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            self._git(folder.parent, 'clone', '--quiet', '--no-checkout', '--', str(main), folder.name)
+            for given, used in self.rewrite.items():
+                self._git(folder, 'config', f'url.{used}.insteadOf', given)
+            self._git(folder, 'remote', 'set-url', 'origin', repo)
+            self._git(folder, 'remote', 'set-url', '--push', 'origin', NO_PUSH)
+            # Every address begins with nothing. The longest beginning wins, so this repository is named too:
+            # the machine's own git may rewrite a part of its address.
+            for address in ('', repo.removesuffix('.git')):
+                self._git(folder, 'config', '--add', f'url.{NO_PUSH}/.pushInsteadOf', address)
+            tip = self._git(main, 'rev-parse', f'origin/{_branch(base)}')
+            self._git(folder, 'update-ref', f'refs/remotes/origin/{base}', tip)
+            hook = folder / '.git' / 'hooks' / 'pre-push'
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text(NO_PUSH_HOOK)
+            hook.chmod(0o755)
+            # The machine's own git may look for hooks elsewhere.
+            self._git(folder, 'config', 'core.hooksPath', str(hook.parent.resolve()))
+            self._git(folder, 'checkout', '--quiet', '--detach', tip)
+        return folder
+
+    def throw_away(self, folder: Path) -> None:
+        if folder.parent.name == ONCE:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def throw_all_away(self) -> None:
+        """What a runner that is gone left. No program works there any more."""
+        for folder in self.root.glob(f'*/{ONCE}/*'):
+            self.throw_away(folder)
 
     def branches(self, project: str, base: str) -> list[Row]:
         """Each branch, here or on the repository's server: how far from the main branch, and where."""

@@ -10,16 +10,19 @@ said anything after it got the words and no other came after it. Then nobody kno
 
 from typing import Any
 
-from kairos import crew, floor, hearing, spoken
+from kairos import crew, floor, hearing, projects, spoken
 from kairos.store import Row, Store
 from kairos.who import KAIROS, OWNER
 
 RECENT = 3600.0  # of what a session got in this time before its machine was last seen, all is in doubt
+# Who worked in a project that never said so, before there were more leads than the orchestrator.
+AGENTS = ('orchestrator', 'builder', 'reviewer', 'tester', 'lander')
 STARTER = '\n\nFrom whoever started you: '
 
 
 def take_in(store: Store) -> None:
     with store.change():
+        _keep_agents(store)
         # There was one lead, the orchestrator, and it was the owner's.
         store.run(
             "UPDATE sessions SET lead_of = '' WHERE ours = 1 AND role = ? AND lead_of IS NULL",
@@ -37,6 +40,15 @@ def take_in(store: Store) -> None:
                 entries = [] if one is None or settled else _words(store, one, job)
                 store.set('jobs', {'id': job['id']}, state=state, kind=kind, entries=entries)
         store.run("UPDATE jobs SET entries = '[]' WHERE entries = 'null'")
+
+
+def _keep_agents(store: Store) -> None:
+    """A project without a list of agents had the standard one. It is written down as it was, so that a newer
+    standard adds nobody: that is for the owner to do."""
+    were = [one for one in projects.DEFAULTS['agents'] if one['id'] in AGENTS]
+    for row in store.all('SELECT id, settings FROM projects'):
+        if 'agents' not in row['settings']:
+            store.set('projects', {'id': row['id']}, settings={**row['settings'], 'agents': were})
 
 
 def _stands(store: Store, one: Row, job: Row, jobs: list[Row]) -> tuple[str, str]:

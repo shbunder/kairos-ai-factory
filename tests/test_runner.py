@@ -118,7 +118,7 @@ def test_where_the_app_shows_a_session_reaches_the_hub(go: Callable[..., Floor])
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'please show', key='T-1')
     one = it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
-    assert (one['address'], one['seen_as']) == ('https://app.example/s1', 'Kairos thing builder T-1')
+    assert (one['address'], one['seen_as']) == ('https://app.example/s1', 'Thing - Builder - T-1')
 
 
 @pytest.mark.parametrize(
@@ -176,7 +176,12 @@ def test_a_crash_is_told_on_the_ticket(go: Callable[..., Floor]) -> None:
 def test_a_machine_works_only_on_what_its_owner_allows(go: Callable[..., Floor]) -> None:
     it = go(repos=('github.com/me/*',))
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    with pytest.raises(Refused, match='Big Box does not take this project'):
+        floor.start(it.store, OWNER, 'thing', 'T-1')
+    with it.store.change():  # the runner keeps to it too, also when the hub does not know what it allows
+        told = {**floor.machines(it.store)[0]['report'], 'repos': None}
+        it.store.set('machines', {'id': 'box'}, report=told)
+        id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
     assert 'may not work on' in it.reaches(id, 'failed')['waiting']
     assert it.started() == []
     assert not (it.root / 'thing').exists()
@@ -299,7 +304,8 @@ def test_the_log_says_why_the_factory_refuses_what_a_machine_says(
         def heard() -> bool:
             nonlocal said
             said += capsys.readouterr().out
-            return '\n' in said
+            # Not just any line: a job that a runner of an earlier test still had in hand writes here too.
+            return 'the factory does not' in said
 
         until(heard)
     finally:

@@ -29,7 +29,8 @@ def add(
     says: str = 'ask',
 ) -> Row:
     """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with."""
-    who.may_change(project)
+    # Also a session on a schedule waits for the owner before it does what it may not decide itself.
+    (who.may_add if kind == 'permission' else who.may_change)(project)
     projects.get(store, project)
     ticket = ticket or tickets.of_session(store, project, who.session or session)
     if ticket:

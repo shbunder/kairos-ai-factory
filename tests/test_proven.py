@@ -43,8 +43,9 @@ def refused(store: Store, who: Who, says: str) -> None:
 
 def shown(store: Store, key: str = 'T-1') -> str:
     """The reason on the ticket, the same on the board and on its own page."""
-    (card,) = [t for t in tickets.board(store, OWNER, 'thing') if t['key'] == key]
-    assert card['unproven'] == tickets.full(store, OWNER, 'thing', key)['unproven']
+    with store.change():  # both at one moment: the clock of the hub may run meanwhile
+        (card,) = [t for t in tickets.board(store, OWNER, 'thing') if t['key'] == key]
+        assert card['unproven'] == tickets.full(store, OWNER, 'thing', key)['unproven']
     return card['unproven'].get('why', '')
 
 

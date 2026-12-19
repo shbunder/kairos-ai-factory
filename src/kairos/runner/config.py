@@ -1,6 +1,5 @@
 """What this machine is allowed to do. Only the person at the machine writes this file; the hub never does."""
 
-import fnmatch
 import json
 import os
 import re
@@ -10,10 +9,9 @@ from pathlib import Path
 
 import httpx
 
-from kairos.address import is_plain
 from kairos.errors import Refused
 from kairos.given import only
-from kairos.projects import repo_key
+from kairos.projects import allowed
 
 KEY = re.compile(r'kairos_(?:owner|machine|agent)_([A-Za-z0-9_-]+)')
 HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
@@ -95,10 +93,7 @@ class Config:
     environment: dict[str, str] = field(default_factory=dict, repr=False)
 
     def allows(self, repo: str) -> bool:
-        key = repo_key(repo)
-        return (
-            bool(key) and is_plain(repo) and any(fnmatch.fnmatchcase(key, one.lower()) for one in self.repos)
-        )
+        return allowed(repo, self.repos)
 
 
 def read(path: Path) -> Config:

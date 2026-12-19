@@ -10,14 +10,14 @@ from test_boundaries import call
 from test_by_hand import upload
 from test_spoken import FORGED, LIE, parts
 
-from kairos import asks, crew, docs, floor, projects, spoken, tickets
+from kairos import asks, checks, crew, docs, floor, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, OWNER, Who, make_key, who_has
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 1, 'leads': True}
-PRODUCT = {'id': 'product', 'name': 'Product', 'lead': True}
-DESIGN = {'id': 'design', 'name': 'Design', 'lead': True}
+WRITER = {'id': 'writer', 'name': 'Writer', 'lead': True}  # one a project adds itself
+FOUR = ['orchestrator', 'product', 'design', 'architect']
 
 
 def agents(store: Store, *more: Row, **changed: Row) -> list[Row]:
@@ -27,14 +27,13 @@ def agents(store: Store, *more: Row, **changed: Row) -> list[Row]:
 
 
 def with_leads(store: Store) -> None:
-    projects.update(store, OWNER, 'thing', settings={'agents': agents(store, PRODUCT, DESIGN)})
     for one in ('product', 'design'):
         docs.save(store, OWNER, 'thing', f'roles/{one}', f'You are {one}.')
 
 
 @pytest.fixture
 def leads(store: Store, project: str) -> str:
-    """A project with three leads, and a machine for one worker."""
+    """A project with its leads, and a machine for one worker."""
     floor.hello(store, 'box', BOX)
     with_leads(store)
     return project
@@ -85,10 +84,10 @@ def test_a_project_says_which_agents_are_leads_and_the_orchestrator_always_is(
     store: Store, project: str
 ) -> None:
     with pytest.raises(Refused, match='Only the owner can change agents'):
-        projects.update(store, AGENT, project, settings={'agents': agents(store, PRODUCT)})
-    with_leads(store)
+        projects.update(store, AGENT, project, settings={'agents': agents(store, WRITER)})
+    projects.update(store, OWNER, project, settings={'agents': agents(store, WRITER)})
     team = crew.team(store, projects.get(store, project))
-    assert [one['id'] for one in team if one['lead']] == ['orchestrator', 'product', 'design']
+    assert [one['id'] for one in team if one['lead']] == [*FOUR, 'writer']
     for wrong in (
         agents(store, orchestrator={'lead': False}),
         agents(store, product={'lead': 'yes'}),
@@ -258,10 +257,10 @@ def test_a_lead_runs_where_it_is_told(store: Store, leads: str) -> None:
 
 def test_a_lead_without_a_role_text_does_not_start(store: Store, project: str) -> None:
     floor.hello(store, 'box', BOX)
-    projects.update(store, OWNER, project, settings={'agents': agents(store, PRODUCT)})
-    with pytest.raises(Refused, match='There is no role product'):
-        floor.talk(store, OWNER, project, 'Hello', 'product')
-    assert store.all('SELECT * FROM sessions') == [] == floor.thread(store, OWNER, project, 'product')
+    projects.update(store, OWNER, project, settings={'agents': agents(store, WRITER)})
+    with pytest.raises(Refused, match='There is no role writer'):
+        floor.talk(store, OWNER, project, 'Hello', 'writer')
+    assert store.all('SELECT * FROM sessions') == [] == floor.thread(store, OWNER, project, 'writer')
 
 
 def test_a_machine_that_does_not_know_leads_gets_none(store: Store, leads: str) -> None:
@@ -551,6 +550,27 @@ def test_a_lead_may_do_no_more_than_its_person(people: People, leads: str, bob: 
     for one in (id, (floor.lead_now(store, talk) or {})['id']):
         who = who_has(store, make_key(store, 'agent', 'product', leads, one))
         assert who and who.people == (bob.id,) and who.roles == {leads: 'member'}
+
+
+def test_only_the_owners_orchestrator_hears_of_a_check_on_main(people: People, leads: str, bob: Who) -> None:
+    """And what Kairos told in other conversations, or a lead that is at work there, does not hold it up."""
+    store = people.store
+    projects.update(store, OWNER, leads, settings={'main_checks': {'where': 'github', 'names': []}})
+    talks = [(OWNER, 'orchestrator'), (OWNER, 'product'), (bob, 'orchestrator'), (bob, 'product')]
+    ids = [tells(store, who, lead, 'Hello') for who, lead in talks]
+    told_to(store)
+    floor.heard(store, 'box', ids[0], {'state': 'idle'})
+    for who, lead in talks[1:]:
+        floor._keep(store, floor.Talk(leads, lead, who.id), KAIROS.name, 'x')
+    job = {'name': 'check', 'result': 'failed', 'tests': ['tests/test_a.py::test_blue']}
+    run = {'id': 1, 'check': 'ci.yml', 'called': 'Tests', 'number': 1, 'attempt': 1, 'jobs': [job]}
+    checks.hear(store, 'box', {'space': leads, 'why': '', 'runs': [run]})
+    checks.tell(store)
+    told = told_to(store)
+    assert list(told) == ids[:1]
+    assert spoken.SAYS['fails'] in told[ids[0]] and 'test: "tests/test_a.py::test_blue"' in told[ids[0]]
+    heard = [[m['text'] for m in floor.thread(store, who, leads, lead)] for who, lead in talks]
+    assert spoken.SAYS['fails'] in heard[0][-1] and heard[1:] == [['Hello', 'x']] * 3
 
 
 def test_what_one_orchestrator_was_told_says_nothing_of_another(people: People, leads: str, bob: Who) -> None:

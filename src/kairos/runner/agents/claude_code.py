@@ -30,6 +30,9 @@ PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
 
+# The colour of a lead on the page (web/js/leads.js), where `/color` has one like it. By the id of the lead.
+COLOURS = {'orchestrator': 'blue', 'product': 'purple', 'design': 'pink', 'architect': 'green'}
+
 
 def _clean_environment() -> dict[str, str]:
     """Without what a surrounding Claude session or a forgotten key would leave behind."""
@@ -39,6 +42,7 @@ def _clean_environment() -> dict[str, str]:
 class ClaudeCode:
     id = 'claude-code'
     far = False
+    weighs = 150  # measured after hours of quiet: 120 for Claude Code, 25 for what stands beside it
 
     def there(self) -> bool:
         return shutil.which('claude') is not None
@@ -50,9 +54,12 @@ class ClaudeCode:
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
         tools.write_text(json.dumps({'mcpServers': {'kairos': kairos}}))
         seen = order.show and self.shows()
-        name = f'Kairos {order.project} {order.name}'.replace('  ', ' ') if seen else order.name
+        # A name somebody chose: at the start of an option's value, a dash would make it another option.
+        name = ' '.join(order.name.split()).lstrip('- ') or order.role
         hidden = ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json']
         hidden += ['--replay-user-messages']  # it repeats each message at the moment it reads it
+        if order.most_cost:
+            hidden += ['--max-budget-usd', f'{order.most_cost:.2f}']  # only the hidden kind keeps to it
         command = [
             'claude', *(['--remote-control', name] if seen else hidden),
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
@@ -66,11 +73,15 @@ class ClaudeCode:
             command += ['--model', order.model]
         if not seen:
             return command
+        if order.lead and (colour := COLOURS.get(order.role)):
+            command += ['--', f'/color {colour}']  # no words for the model: the program does this itself
         start = order.notes / 'start.sh'
         start.touch(mode=0o700)
         start.write_text(claude_seen.script(self.environment(order), command))
         window = _window(order.session)
-        return [sys.executable, '-I', '-m', claude_seen.__name__, window, str(order.folder), str(order.notes)]
+        told = [] if order.told is None else [order.told]
+        seen_by = [sys.executable, '-I', '-m', claude_seen.__name__]
+        return [*seen_by, window, str(order.folder), str(order.notes), *told]
 
     def shows(self) -> bool:
         """Remote Control needs the ordinary program, and that needs a window to run in."""
@@ -121,13 +132,20 @@ class ClaudeCode:
             message = told.get('message', {})
             lines = [said for part in message.get('content') or [] if (said := _line(part))]
             # Claude Code says itself that it could not reach the model, in such a message.
-            return Heard(lines=lines, took=message.get('model') != '<synthetic>')
+            mark = str(told.get('uuid') or '')
+            took = message.get('model') != '<synthetic>' and not told.get('late')
+            return Heard(lines=lines, took=took, mark=mark)
         if told.get('type') == 'user' and told.get('isReplay') and told.get('uuid'):
             return Heard(read=[told['uuid']])
         if told.get('type') == 'result':
             return self._result(told)
         if told.get('type') == claude_seen.PLACE:
             return Heard(address=told['address'], seen_as=told['name'])
+        if told.get('type') == claude_seen.TYPED:
+            unread = {'unread': True} if told.get('unread') else {}
+            return Heard(lines=[{'kind': 'typed', 'text': told['text'], **unread}], mark=told['uuid'])
+        if told.get('type') == claude_seen.CUT:
+            return Heard(cut=True)
         if told.get('type') == claude_seen.HERE:
             return Heard(at_work=told['at_work'], settled=told['settled'])
         return Heard()
