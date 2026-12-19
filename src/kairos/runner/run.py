@@ -622,7 +622,8 @@ class Runner:
     def run(self) -> None:
         """Until `over`. The agents stop with it; the hub lets them go on when the runner is back. The root is
         this runner's from before anything in it is touched, until this returns."""
-        lock = hold(self.config.root)  # a runner that is alive keeps the root: another one refuses
+        # a runner that is alive keeps the root: another one refuses, or waits for this one to end
+        lock = hold(self.config.root, stop=self.over)
         try:
             self._run()
         finally:
