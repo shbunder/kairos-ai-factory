@@ -2,14 +2,14 @@
 
 import pytest
 
-from kairos import floor, projects, tickets
+from kairos import asks, docs, floor, projects, schedule, tickets
 from kairos.errors import Refused
 from kairos.runner.agents.claude_code import _plan, _when, _windows
 from kairos.store import Store, now
 from kairos.who import KAIROS, OWNER, Who
 
 DAY = 86400.0
-BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 9}
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 9, 'scheduled': True}
 # The lines as Claude Code printed them for `/usage` on 2026-12-19. Its stream gave that reset as `resetsAt`.
 USAGE = """You are currently using your subscription to power your Claude Code usage
 
@@ -38,8 +38,17 @@ def test_a_reset_without_a_year_is_the_next_one_once_this_one_is_past() -> None:
 
 def test_only_the_all_models_week_goes_on_to_the_reserve() -> None:
     assert _windows(_plan(USAGE), READ_AT) == [
-        {'window': 'week', 'used': 32, 'resets': RESET_AT, 'seen': int(READ_AT)}
-    ]
+        {
+            'window': 'week', 'label': 'the weekly window', 'length': 7 * DAY, 'used': 32,
+            'resets': RESET_AT, 'seen': int(READ_AT),
+        }
+    ]  # fmt: skip
+
+
+def test_the_five_hour_window_is_sent_with_its_length() -> None:
+    lines = [{'title': 'Current session', 'percent': 40, 'resets': 'Dec 19, 6pm (UTC)'}]
+    (one,) = _windows(lines, READ_AT)
+    assert (one['window'], one['length'], one['used']) == ('five_hour', 5 * 3600.0, 40)
 
 
 def test_a_line_that_is_not_understood_gives_no_window() -> None:
@@ -57,9 +66,12 @@ def reserved(store: Store, project: str) -> str:
 
 
 def window(used: float, left: float, seen_ago: float = 0.0) -> dict:
-    """A week of which `left` seconds remain, read `seen_ago` seconds ago."""
+    """A week of which `left` seconds remain, read `seen_ago` seconds ago, as the runner sends it."""
     at = now()
-    return {'window': 'week', 'used': used, 'resets': int(at + left), 'seen': int(at - seen_ago)}
+    return {
+        'window': 'week', 'label': 'the weekly window', 'length': 7 * DAY, 'used': used,
+        'resets': int(at + left), 'seen': int(at - seen_ago),
+    }  # fmt: skip
 
 
 def machine(store: Store, *windows: dict) -> None:
@@ -153,3 +165,111 @@ def test_a_report_with_text_for_numbers_is_refused(store: Store, project: str) -
         floor.hello(
             store, 'box', {**BOX, 'windows': [{'window': 'week', 'used': 1, 'resets': 'soon', 'seen': 1}]}
         )
+
+
+# What the rule holds on, beyond the board: the orchestrator's words, a schedule, the owner's answers, old
+# readings.
+
+
+def ended_session(store: Store, id: str = 'asker') -> None:
+    store.add(
+        'sessions', id=id, project='thing', machine='box', role='builder', state='ended', ours=1,
+        ticket='T-1', lead_of=None, started=now() - 2 * DAY, updated=now(), name='builder T-1',
+    )  # fmt: skip
+
+
+def test_the_orchestrator_does_not_wake_a_stopped_session_under_the_reserve(
+    store: Store, reserved: str
+) -> None:
+    store.add(
+        'sessions', id='boss', project='thing', machine='box', role='orchestrator', state='working',
+        ours=1, lead_of='', started=now() - 2 * DAY, updated=now(),
+    )  # fmt: skip
+    ended_session(store)
+    machine(store, window(used=95, left=3 * DAY))
+    orchestrator = Who('agent', 'Orchestrator', session='boss')
+    with pytest.raises(Refused, match='has 5% left of the weekly window'):
+        floor.say(store, orchestrator, 'asker', 'Go on with it')
+    assert floor.session(store, 'asker')['state'] == 'ended'
+
+
+def test_the_owners_message_wakes_a_stopped_session_under_the_reserve(store: Store, reserved: str) -> None:
+    ended_session(store)
+    machine(store, window(used=95, left=3 * DAY))
+    floor.say(store, OWNER, 'asker', 'Go on with it')
+    assert floor.session(store, 'asker')['state'] != 'ended'
+
+
+def test_the_owners_answer_reaches_a_stopped_session_when_the_clock_passes_it_on(
+    store: Store, reserved: str
+) -> None:
+    ended_session(store)
+    question = asks.add(store, Who('agent', 'builder T-1', 'thing', 'asker'), 'thing', 'Which colour?')
+    machine(store, window(used=95, left=3 * DAY))
+    floor.hear_answer(store, OWNER, asks.answer(store, OWNER, question['id'], 'Red'))
+    assert store.one('SELECT told FROM asks WHERE id = ?', question['id'])['told'] == 1
+    assert floor.session(store, 'asker')['state'] != 'ended'
+
+
+def test_a_schedule_under_the_reserve_does_not_start(store: Store, reserved: str) -> None:
+    docs.save(store, OWNER, 'thing', 'roles/docs-check', 'See whether the documents hold.')
+    line = schedule.add(store, OWNER, 'thing', {'name': 'Docs check', 'role': 'docs-check'})
+    machine(store, window(used=95, left=3 * DAY))
+    said = floor.why_no_run(store, schedule.get(store, 'thing', line['id']))
+    assert said is not None and said.rule == 'reserve'
+
+
+def test_a_reading_that_was_under_the_reserve_when_read_holds_after_it_ages(
+    store: Store, reserved: str
+) -> None:
+    """The reserve then was 20% of 5 of 7 days left, 14%; now, with a day left, it is 3%. Ten percent left."""
+    at = now()
+    machine(store, {
+        'window': 'week', 'label': 'the weekly window', 'length': 7 * DAY, 'used': 90,
+        'resets': int(at + DAY), 'seen': int(at - 4 * DAY),
+    })  # fmt: skip
+    said = floor.why_not(
+        floor.Scene(store, 'thing'), floor.Wish(tickets.get(store, 'thing', 'T-1'), KAIROS, 'builder')
+    )
+    assert said is not None and said.rule == 'reserve'
+    assert 'the reserve the owner keeps is 14% now' in said.text
+
+
+def test_the_length_the_runner_sends_is_the_one_the_reserve_shrinks_by(store: Store, reserved: str) -> None:
+    """A five-hour window with 3 hours left: the reserve is 20 * 3 / 5 = 12%. Left 10% holds it."""
+    at = now()
+    machine(store, {
+        'window': 'five_hour', 'label': 'the five-hour window', 'length': 5 * 3600.0, 'used': 90,
+        'resets': int(at + 3 * 3600), 'seen': int(at),
+    })  # fmt: skip
+    said = floor.why_not(
+        floor.Scene(store, 'thing'), floor.Wish(tickets.get(store, 'thing', 'T-1'), KAIROS, 'builder')
+    )
+    assert said is not None and 'has 10% left of the five-hour window' in said.text
+
+
+def test_a_line_without_a_length_holds_nothing_and_is_no_error(store: Store, reserved: str) -> None:
+    at = now()
+    floor.hello(store, 'box', {**BOX, 'windows': [
+        {'window': 'week', 'used': 95, 'resets': int(at + 3 * DAY), 'seen': int(at)},
+    ]})  # fmt: skip
+    assert kairos_rule(store) != 'reserve'
+
+
+def test_a_length_that_is_not_a_positive_number_is_refused(store: Store, project: str) -> None:
+    at = now()
+    for length in (0, -5, 'week'):
+        with pytest.raises(Refused):
+            floor.hello(store, 'box', {**BOX, 'windows': [
+                {'window': 'week', 'length': length, 'used': 1, 'resets': int(at), 'seen': int(at)},
+            ]})  # fmt: skip
+
+
+def test_only_the_owner_sets_the_reserve(store: Store, project: str) -> None:
+    """Sessions may change other settings of the project; this one is the owner's to say."""
+    with pytest.raises(Refused, match='Only the owner'):
+        projects.update(
+            store, Who('agent', 'Builder'), project, settings={'reserve': 5, 'check': 'make check'}
+        )
+    assert projects.get(store, project)['settings']['reserve'] == 0
+    assert projects.update(store, OWNER, project, settings={'reserve': 5})['settings']['reserve'] == 5

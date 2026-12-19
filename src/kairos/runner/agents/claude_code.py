@@ -284,9 +284,14 @@ def _plan(text: str) -> list[Row]:
     return out
 
 
-# The plan's windows that the owner's reserve is kept on, by the title Claude Code gives them. The all-models
-# week only: a week for one model is not what the owner's own work runs on.
-WINDOWS = {'Current week (all models)': 'week', 'Current session': 'five_hour'}
+# The plan's windows that the owner's reserve is kept on, by the title Claude Code gives them: the key the hub
+# knows them by, what the board calls them, and how long each lasts in seconds. The all-models week only: a
+# week for one model is not what the owner's own work runs on.
+DAY = 86400.0
+WINDOWS = {
+    'Current week (all models)': ('week', 'the weekly window', 7 * DAY),
+    'Current session': ('five_hour', 'the five-hour window', 5 * 3600.0),
+}
 RESET = re.compile(r'([A-Za-z]{3}) (\d{1,2}), (\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(UTC\))?', re.IGNORECASE)
 
 
@@ -316,11 +321,15 @@ HALF_A_YEAR = 182 * 86400.0
 
 def _windows(lines: list[Row], now: float) -> list[Row]:
     """The windows of the plan as plain numbers: which window, how much is used (percent), when it resets
-    (unix seconds) and when these numbers were read. Nothing else leaves this file."""
+    (unix seconds), when these numbers were read, and how long the window lasts. Nothing else leaves here."""
     out = []
     for line in lines:
-        window = WINDOWS.get(line['title'])
+        known = WINDOWS.get(line['title'])
         resets = _when(line['resets'], now) if line['resets'] else None
-        if window and resets is not None:
-            out.append({'window': window, 'used': line['percent'], 'resets': resets, 'seen': int(now)})
+        if known and resets is not None:
+            window, label, length = known
+            out.append({
+                'window': window, 'label': label, 'length': length, 'used': line['percent'],
+                'resets': resets, 'seen': int(now),
+            })  # fmt: skip
     return out

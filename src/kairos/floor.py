@@ -161,10 +161,14 @@ def _is_plan(value: Any) -> bool:
 
 
 def _is_windows(value: Any) -> bool:
-    """Plain numbers only: which window, percent used, reset and read times in unix seconds."""
+    """Plain numbers and words only: which window and what it is called, how long it lasts in seconds, percent
+    used, and the reset and read times in unix seconds. A line without a length is from an older runner: it
+    holds nothing, and it is no error."""
     return type(value) is list and all(
         type(one) is dict
-        and one.get('window') in WINDOW_LENGTH
+        and type(one.get('window')) is str
+        and type(one.get('label', '')) is str
+        and ('length' not in one or (type(one['length']) in (int, float) and one['length'] > 0))
         and type(one.get('used')) in (int, float)
         and type(one.get('resets')) is int
         and type(one.get('seen')) is int
@@ -995,9 +999,6 @@ def _plan_is_full(here: Scene, wish: Wish) -> Reason | None:
     return None
 
 
-# The length of each window of the Claude plan, as the runner names it. The owner's reserve is kept on these.
-WINDOW_LENGTH = {'week': 7 * DAY, 'five_hour': 5 * 3600.0}
-WINDOW_NAMES = {'week': 'the weekly window', 'five_hour': 'the five-hour window'}
 FRESH = 1200.0  # seconds: a runner reads the plan every ten minutes, so older numbers are old
 
 
@@ -1029,12 +1030,13 @@ def _reserve(here: Scene, wish: Wish) -> Reason | None:
 
 
 def _window_holds(percent: int, machine: str, line: Row, at: float) -> Reason | None:
-    if line['resets'] <= at:
+    """`length` is how long the window lasts, as the runner names it. Without it, nothing holds."""
+    if line['resets'] <= at or not line.get('length'):
         return None
     fresh = at - line['seen'] <= FRESH
     # An old reading is held to what it was when it was read: then it was under the reserve or it was not.
     read = at if fresh else line['seen']
-    reserve = percent * min(1.0, (line['resets'] - read) / WINDOW_LENGTH[line['window']])
+    reserve = percent * min(1.0, (line['resets'] - read) / line['length'])
     left = 100 - line['used']
     if left >= reserve:
         return None
@@ -1042,7 +1044,7 @@ def _window_holds(percent: int, machine: str, line: Row, at: float) -> Reason | 
     old = '' if fresh else f' The reading is {int((at - line["seen"]) // 60)} minutes old.'
     return Reason(
         'reserve',
-        f'The Claude plan on {machine} has {left:.0f}% left of {WINDOW_NAMES[line["window"]]}, and the'
+        f'The Claude plan on {machine} has {left:.0f}% left of {line.get("label", "the window")}, and the'
         f' reserve the owner keeps is {reserve:.0f}% now. Until it resets, on {until}, nothing starts by'
         f' itself or by the orchestrator.{old}',
     )
@@ -1498,6 +1500,10 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str, said: list[Any], 
             _check_may_start(who)
             _check_ceilings(store, one['project'], one['ticket'])
             _check_agent(store, one['project'], one['role'])
+            if _by_the_factory(store, who) and (why := _reserve(
+                Scene(store, one['project']), Wish(NO_TICKET, who, one['role'])
+            )):  # fmt: skip
+                raise Refused(why.text, 409)
         elif leaving(store, id):
             raise Refused('This session is being stopped, so it hears nothing more.', 409)
         if one['state'] in OVER and one['ticket']:
