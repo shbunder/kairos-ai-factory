@@ -307,12 +307,16 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         ticket: str = '',
         session: str = '',
         project: str = '',
+        advised: str = '',
     ) -> Row:
-        """Asks the owner to decide something. One question, what you advise and why, and short options. The
-        answer comes back to a session Kairos started; another session reads it with `answer`."""
+        """Asks the owner to decide something. One question, what you advise and why, and short options.
+        `advised`: the one option you advise, the same text as in `options`. The owner answers with one
+        click, or in their own words. The answer comes back to the session that asked, and only to it;
+        another session reads it with `answer`."""
         ask = asks.add(
-            store, who(), here(project), question, advice, options, ticket or None, session=session or None
-        )
+            store, who(), here(project), question, advice, options, ticket or None, session=session or None,
+            advised=advised,
+        )  # fmt: skip
         return {
             'id': ask['id'],
             'told': 'The owner sees it. Stop here if you cannot go on without the answer.',

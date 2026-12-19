@@ -26,11 +26,15 @@ def add(
     kind: str = 'question',
     session: str | None = None,
     says: str = 'ask',
+    advised: str = '',
 ) -> Row:
-    """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with."""
+    """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with.
+    `advised`: the one of `options` that the asker advises; the card marks it."""
     # Also a session on a schedule waits for the owner before it does what it may not decide itself.
     (who.may_add if kind == 'permission' else who.may_change)(project)
     projects.get(store, project)
+    if advised and advised not in (options or []):
+        raise Refused('The advised option must be one of the options.')
     ticket = ticket or tickets.of_session(store, project, who.session or session)
     if ticket:
         tickets.get(store, project, ticket)
@@ -42,7 +46,7 @@ def add(
     with store.change():
         store.add(
             'asks', id=id, project=project, ticket=ticket, session=who.session or session, kind=kind,
-            question=question, advice=advice, options=options or [], by=who.name,
+            question=question, advice=advice, options=options or [], by=who.name, advised=advised,
             speaker=who.kind, says=says, at=now(),
         )  # fmt: skip
         if kind == 'question':
@@ -96,7 +100,7 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         if ask['kind'] == 'permission' and text == 'Allow' and 'Allow' not in ask['options']:
             raise Refused('This cannot be allowed: there was too much to show you.', 409)
         if not store.run(
-            'UPDATE asks SET answer = ?, answered = ?, answered_by = ?, invited = ?, told = 0'
+            "UPDATE asks SET answer = ?, answered = ?, answered_by = ?, invited = ?, told = 0, refused = ''"
             ' WHERE id = ? AND answered IS NULL',
             text, now(), who.name, who.roles.get(ask['project'], ''), id,
         ):  # fmt: skip
@@ -116,6 +120,14 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
             store.tell(ask['project'], 'sessions')
     store.tell(ask['project'], 'asks')
     return get(store, id)
+
+
+def refuse(store: Store, id: str, why: str) -> None:
+    """The answer could not reach the session that asked, so it was taken back: the card is open again and
+    says why. Called once the answer is rolled back."""
+    ask = get(store, id)
+    store.set('asks', {'id': id}, refused=why)
+    store.tell(ask['project'], 'asks')
 
 
 def by_owner(ask: Row) -> bool:

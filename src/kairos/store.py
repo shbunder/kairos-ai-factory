@@ -139,6 +139,9 @@ GROWN = (
     ('activity', 'names', "TEXT NOT NULL DEFAULT '{}'"),
     # Which sentence of spoken.SAYS a question of Kairos itself is.
     ('asks', 'says', "TEXT NOT NULL DEFAULT 'ask'"),
+    # The option of a question that is advised, and why the last answer was taken back: see asks.py.
+    ('asks', 'advised', "TEXT NOT NULL DEFAULT ''"),
+    ('asks', 'refused', "TEXT NOT NULL DEFAULT ''"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
     # What somebody said in it: see hearing.py. `null` is a job of an older version: see older.py.

@@ -433,10 +433,22 @@ def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/asks/{id}')
     def answer(id: str, told: Json, who: Who = person) -> Row:
-        ask = asks.answer(store, who, id, only(told, {'answer': str}).get('answer', ''))
-        if ask['kind'] == 'permission':
-            floor.let_on(store, floor.session(store, ask['session'])['machine'])
-        floor.hear_answer(store, who, ask)
+        """The first valid answer wins, and it wakes exactly the session that asked. Where that cannot be,
+        the answer is taken back, and the question stays open with the reason."""
+        text = only(told, {'answer': str}).get('answer', '')
+        try:
+            with store.change():
+                ask = asks.answer(store, who, id, text)
+                if ask['kind'] == 'permission':
+                    floor.let_on(store, floor.session(store, ask['session'])['machine'])
+                else:
+                    if why := floor.cannot_wake(store, ask):
+                        raise floor.Taken(why)
+                    decisions.from_answer(store, who, ask)
+                floor.hear_answer(store, who, ask)
+        except floor.Taken as taken:
+            asks.refuse(store, id, str(taken))
+            raise Refused(str(taken), 409) from None
         return ask
 
 

@@ -202,41 +202,47 @@ def test_a_job_that_fails_after_the_end_does_not_change_how_it_ended(store: Stor
 
 
 @pytest.mark.parametrize('there', [False, True])
-@pytest.mark.parametrize('how', ['answer', 'message'])
-def test_a_stopped_orchestrator_stays_stopped(hub: Hub, project: str, there: bool, how: str) -> None:
+def test_a_stopped_orchestrator_stays_stopped(hub: Hub, project: str, there: bool) -> None:
     store = hub.store
     old = ready_lead(store)
-    question = ask(store, old)
     floor.stop(store, OWNER, old)
     stopped(store, old)
     if there:
         floor.talk(store, OWNER, project, 'Are you there?')
         does_all(store)
-    if how == 'answer':
-        hub.web.post(f'/api/asks/{question}', json={'answer': 'Red'}).raise_for_status()
-    else:
-        floor.say(store, OWNER, old, 'Red')
+    floor.say(store, OWNER, old, 'Red')
     (job,) = does_all(store)
     (now,) = leads(store)
     assert job['session'] == now['id'] != old and floor.session(store, old)['state'] == 'ended'
     text = job.get('prompt') or job['text']
-    assert new(text).endswith('\nRed') and ('Which colour?' in text) == (how == 'answer')
+    assert new(text).endswith('\nRed')
 
 
-def test_an_answer_waits_for_a_machine(hub: Hub, project: str) -> None:
+def test_an_answer_to_a_stopped_orchestrator_is_not_sent_to_a_new_one(hub: Hub, project: str) -> None:
     store = hub.store
     old = ready_lead(store)
     question = ask(store, old)
-    floor.end(store, old, 'ended')
+    floor.stop(store, OWNER, old)
+    stopped(store, old)
+    response = hub.web.post(f'/api/asks/{question}', json={'answer': 'Red'})
+    assert response.status_code == 409 and 'has ended' in response.text
+    assert asks.get(store, question)['answered'] is None
+    assert all(one['id'] == old for one in leads(store))
+
+
+def test_an_answer_is_taken_back_while_its_machine_is_off(hub: Hub, project: str) -> None:
+    store = hub.store
+    old = ready_lead(store)
+    question = ask(store, old)
     store.run('UPDATE machines SET seen = 0')
-    assert hub.web.post(f'/api/asks/{question}', json={'answer': 'Red'}).status_code == 200
-    floor.tell_answers(store)
-    assert leads(store) == []
+    response = hub.web.post(f'/api/asks/{question}', json={'answer': 'Red'})
+    assert response.status_code == 409 and 'machine is off' in response.text
+    assert asks.get(store, question)['answered'] is None and asks.waiting(store, OWNER)
     floor.hello(store, 'box', BOX)
-    floor.tell_answers(store)
-    floor.tell_answers(store)
+    assert hub.web.post(f'/api/asks/{question}', json={'answer': 'Red'}).status_code == 200
     (job,) = does_all(store)
-    assert new(job['prompt']).endswith('\nRed')
+    text = job.get('prompt') or job['text']
+    assert new(text).endswith('\nRed')
 
 
 # The session that has the ticket now

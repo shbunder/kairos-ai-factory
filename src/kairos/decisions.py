@@ -54,6 +54,27 @@ def record(
     return get(store, id)
 
 
+def from_answer(store: Store, who: Who, ask: Row) -> Row | None:
+    """The owner's answer to a question is a decision of the owner, and the question's options are what the
+    asker wrote. A member's answer is not the owner's, so it is written down nowhere here."""
+    if not who.owner:
+        return None
+    asker = store.one('SELECT role FROM sessions WHERE id = ?', ask['session']) if ask['session'] else None
+    settings = projects.get(store, ask['project'])['settings']
+    if asks.is_kairos(ask):  # a question of Kairos itself, such as a limit that was reached
+        maker = ('rule', '', ask['by'])
+    elif asker:
+        one = crew.agent(settings, asker['role'])
+        maker = ('agent', one['id'], one['name'])
+    else:  # a session somebody opened by hand: that person asked
+        maker = ('agent', '', ask['by'])
+    id = _add(
+        store, ask['project'], maker, what=ask['question'], why=ask['advice'], options=ask['options'],
+        ask=ask['id'], ticket=ask['ticket'], session=ask['session'],
+    )  # fmt: skip
+    return get(store, id)
+
+
 def by_rule(store: Store, project: str, rule: str, name: str, what: str, why: str, ticket: str | None) -> Row:
     """Something Kairos itself decided, by a rule in its code or a number in the settings."""
     id = _add(store, project, ('rule', rule, name), what=what, why=why, ticket=ticket, options=[])

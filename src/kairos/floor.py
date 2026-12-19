@@ -1315,6 +1315,32 @@ def hear_answer(store: Store, who: Who, ask: Row) -> None:
             _job(store, one['machine'], 'kept', one['id'], {}, _kept_words(entries), hearing.MISSED)
 
 
+class Taken(Exception):
+    """An answer that cannot reach the session that asked. It is taken back, and the question stays open."""
+
+
+def cannot_wake(store: Store, ask: Row) -> str:
+    """Why the answer to this question cannot reach the session that asked, now; '' when it can. Nobody waits
+    for a question of Kairos itself, nor for one asked from a session opened by hand: nothing to wake."""
+    if ask['session'] is None:
+        return ''
+    one = store.one('SELECT * FROM sessions WHERE id = ? AND ours = 1', ask['session'])
+    if one is None:
+        return ''
+    gone = 'so it cannot be woken. The question is open again.'
+    if one['state'] in OVER:
+        return f'The session that asked has ended, {gone}'
+    if leaving(store, one['id']):
+        return f'The session that asked is being stopped, {gone}'
+    if not one['away'] and not any(m['id'] == one['machine'] and m['on'] for m in machines(store)):
+        return f'Its machine is off, {gone}'
+    if not is_lead(one):  # the answer goes to that session only, not to whoever has its ticket now
+        has = _has_now(store, one)
+        if has is not None and has['id'] != one['id']:
+            return f'The session that asked no longer has its ticket, {gone}'
+    return ''
+
+
 def tell_answers(store: Store) -> None:
     """One round: answers that are not on their way yet, such as one for a lead that could not start."""
     for ask in store.all(
