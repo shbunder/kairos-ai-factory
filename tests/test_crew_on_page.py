@@ -164,6 +164,17 @@ def test_the_conversation_stays_open_from_page_to_page(files: Path) -> None:
     assert in_files(files, "innerWidth = 390; go('/p/thing/docs'); console.log(went[0])") == '/p/thing/docs'
 
 
+def test_the_schedule_tells_one_stopped_at_its_limit_apart(files: Path) -> None:
+    ask = "const { cameOf } = await import('./schedule.js'); console.log(cameOf(%s))"
+    for last, said in (
+        ({'state': 'ended', 'reached': ''}, 'Finished'),
+        ({'state': 'ended', 'reached': '1 minute'}, 'Stopped at its limit of 1 minute'),
+        ({'state': 'failed', 'reached': '1 minute'}, 'Stopped at its limit of 1 minute'),
+        ({'state': 'working', 'reached': '1 minute'}, 'Working'),
+    ):
+        assert in_files(files, ask % json.dumps(last)) == said
+
+
 def typing(steps: str) -> object:
     program = f'{(WEB / "js" / "typed.js").read_text()}\n{steps}'
     node = ['node', '--input-type=module']

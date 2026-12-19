@@ -7,6 +7,8 @@ const FRESH = { name: '', role: '', every: 'week', day: 0, at: '06:00', zone: HE
 
 const when = (l) => `${l.every === 'day' ? 'Every day' : l.every === 'week' ? `Every ${DAYS[l.day]}` : `Day ${l.day} of every month`} at ${l.at}${l.zone === HERE ? '' : ` (${l.zone})`}`;
 const aWeek = (n) => (n < 1 ? 'less than one session a week' : `about ${Math.round(n)} session${Math.round(n) === 1 ? '' : 's'} a week`);
+// What became of the last one. One that is still being stopped is at work.
+export const cameOf = (last) => (last.reached && ['ended', 'failed'].includes(last.state) ? `Stopped at its limit of ${last.reached}` : STATE_WORDS[last.state]);
 
 function Line({ line, agents, machines, roles, close, save }) {
   const [l, set] = useState(line);
@@ -41,7 +43,7 @@ export function Schedule({ project, agents, machines, Brief }) {
     <p class="dim" style="margin-bottom:6px">The regular upkeep of the project. Such a session starts at its time without a ticket, adds what it finds as findings, and changes nothing else. It counts for the sessions of the day and takes a place on its machine; without room it waits, and one that was missed is done once. This list is saved as you change it.</p>
     ${data.lines.length > 0 && html`<div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>When</th><th>On</th><th>At most</th><th>Next</th><th>Last</th><th class="wide-only"></th></tr></thead><tbody>${data.lines.map((l) => html`<tr key=${l.id}>
       <td><b>${l.name}</b><br /><span class="mono faint">roles/${l.role}</span><br /><span class="phone-only" style="white-space:nowrap">${acts(l)}</span></td><td>${when(l)}</td><td>${l.machine ? machines.find((m) => m.id === l.machine)?.name || l.machine : 'As the project'}</td><td>${l.minutes} min${l.cost ? html`<br />$${l.cost} at API prices` : ''}</td>
-      <td>${l.why ? html`<span class="c-bronze">It is time. ${l.why}</span>` : moment(l.due)}</td><td>${l.last ? html`<a href=${`/p/${project.id}/sessions/${l.last.id}`}>${STATE_WORDS[l.last.state]}, ${moment(l.last.started)}</a>` : html`<span class="faint">Not yet</span>`}</td>
+      <td>${l.why ? html`<span class="c-bronze">It is time. ${l.why}</span>` : moment(l.due)}</td><td>${l.last ? html`<a href=${`/p/${project.id}/sessions/${l.last.id}`}>${cameOf(l.last)}, ${moment(l.last.started)}</a>` : html`<span class="faint">Not yet</span>`}</td>
       <td class="wide-only" style="white-space:nowrap">${acts(l)}</td></tr>`)}</tbody></table></div>
       <p class="dim" style="margin-top:6px">Together this comes to ${aWeek(data.a_week)}. They use your Claude plan, like every other session.</p>`}
     <div class="row" style="margin-top:8px;flex-wrap:wrap"><button type="button" class="btn" style="flex:none" onClick=${() => setOpen(FRESH)}><${Icon} name="plus" size=${14} />Put a session on the schedule</button><span class="dim">Write its brief first, as the document roles/… with a name such as docs-check.</span></div>

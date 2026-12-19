@@ -296,7 +296,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=look)
     def search(words: str, project: str = '') -> list[Row]:
-        """Finds tickets and documents by words."""
+        """Finds tickets and documents by words. `state`: where a ticket stands, so whether it is open."""
         return docs.search(store, who(), words, project or who().project or '')
 
     @mcp.tool(annotations=change)

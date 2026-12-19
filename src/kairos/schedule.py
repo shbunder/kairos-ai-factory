@@ -18,7 +18,7 @@ from kairos import crew, floor, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.given import Shape
 from kairos.store import Row, Store, new_id, now
-from kairos.who import KAIROS, Who
+from kairos.who import KAIROS, OWNER, Who
 
 # `day`: of the week, 0 is Monday, or of the month. `at`: such as 06:30, in the time zone `zone`. `machine`:
 # empty is where the role or the project runs. `cost`: in dollars, as Claude counts it; 0 is no such limit.
@@ -68,12 +68,16 @@ def _why(store: Store, who: Who, line: Row) -> str:
 
 
 def _last(store: Store, line: Row) -> Row | None:
-    return store.one(
-        'SELECT id, state, started, updated FROM sessions WHERE project = ? AND schedule = ?'
+    """`reached`: the limit it used all of, in words; empty when it did not."""
+    row = store.one(
+        'SELECT id, state, started, updated, most FROM sessions WHERE project = ? AND schedule = ?'
         ' ORDER BY started DESC LIMIT 1',
         line['project'],
         line['id'],
     )
+    if row:
+        row['reached'] = row.pop('most').get('reached', '')
+    return row
 
 
 def get(store: Store, project: str, id: str) -> Row:
@@ -207,6 +211,18 @@ def start(store: Store) -> list[str]:
     for project in {row['project'] for row in store.all('SELECT project FROM schedule') if started}:
         store.tell(project, 'schedule')
     return started
+
+
+def tell_reasons(store: Store, told: dict[str, list[tuple[str, str]]]) -> None:
+    """One round: an open list is read again when a reason on it changed, also when only time passed. `told`:
+    those of the round before, by project."""
+    for row in store.all('SELECT DISTINCT project FROM schedule'):
+        with floor.apart(project := row['project']):
+            lines = store.all('SELECT * FROM schedule WHERE project = ? ORDER BY rowid', project)
+            said = [(line['id'], why) for line in lines if (why := _why(store, OWNER, line))]
+            if said != told.get(project, []):
+                told[project] = said
+                store.tell(project, 'schedule')
 
 
 def hold(store: Store) -> None:

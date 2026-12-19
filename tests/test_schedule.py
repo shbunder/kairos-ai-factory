@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -188,6 +189,36 @@ def test_one_never_starts_while_the_one_before_it_is_at_work(box: Store) -> None
     assert len(schedule.start(box)) == 1
 
 
+def test_an_open_list_hears_why_one_that_is_due_waits(store: Store, project: str, tmp_path: Path) -> None:
+    floor.hello(store, 'box', BOX)
+    _day(store)
+    one = line(store, due=HOUR)
+    with listening(make_hub(Settings(data=tmp_path / 'data'), store, ticks=0.05)):
+        until(lambda: store.news(0, 0)[1])
+        time.sleep(0.3)
+        before = store.count
+        store.set('schedule', {'id': one['id']}, due=now() - 1)  # only its time comes
+        until(lambda: (project, 'schedule') in store.news(before, 0)[1])
+
+
+def test_an_open_list_is_told_once_for_each_change(box: Store) -> None:
+    one, told = line(box, due=HOUR), {}
+    _full(box)
+    schedule.tell_reasons(box, told)
+    for change in (
+        lambda: box.set('schedule', {'id': one['id']}, due=now() - 1),
+        lambda: _off(box),
+        lambda: box.set('schedule', {'id': one['id']}, due=now() + HOUR),
+    ):
+        change()
+        before = box.count
+        schedule.tell_reasons(box, told)
+        assert box.news(before, 0)[1] == [('thing', 'schedule')]
+        before = box.count
+        schedule.tell_reasons(box, told)
+        assert box.count == before
+
+
 # The limits that hold for every session
 
 
@@ -287,6 +318,22 @@ def test_two_at_the_same_moment_do_not_both_take_the_last_place(box: Store) -> N
         one.join()
     assert len(started) == 1
     assert sorted(one['due'] > now() for one in schedule.every(box, OWNER, 'thing')['lines']) == [False, True]
+
+
+def test_two_that_saw_the_same_time_come_start_it_once(box: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Between the look of one and its step, the other starts it, and that session is over already."""
+    line(box)
+    apart, first = floor.apart, []
+
+    def between(project: str) -> Any:
+        monkeypatch.setattr(floor, 'apart', apart)
+        first.extend(schedule.start(box))
+        floor.end(box, first[0], 'ended')
+        return apart(project)
+
+    monkeypatch.setattr(floor, 'apart', between)
+    assert schedule.start(box) == []
+    assert len(first) == 1 and box.one('SELECT COUNT(*) AS n FROM sessions') == {'n': 1}
 
 
 def test_one_line_that_is_broken_does_not_stop_the_others(box: Store) -> None:
@@ -389,6 +436,7 @@ def test_it_is_told_what_is_open_what_it_may_do_and_how_much(box: Store) -> None
     ):
         assert part in job['prompt']
     assert 'T-2' not in job['prompt']
+    assert 'stands in done and is found again is a new finding' in job['prompt']
     assert job['role_text'].startswith('See whether the documents hold.')
     assert job['role_text'].endswith(floor.RUN_RULE)
     assert (job['scheduled'], job['most_cost'], job['branch'], job['show']) == (True, 2.5, '', False)
@@ -440,6 +488,27 @@ def test_one_over_its_time_is_stopped_and_says_so(box: Store) -> None:
         'Docs check was stopped after 30 min: it reached its limit of 30 minutes. It added T-1.'
         ' It said last: I look'
     )
+
+
+def test_the_list_says_that_the_last_one_reached_its_limit(box: Store) -> None:
+    def last() -> Row:
+        return schedule.every(box, OWNER, 'thing')['lines'][0]['last']
+
+    one = run(box, minutes=1)
+    assert 'You may use 1 minute.' in floor.take(box, 'box')[0]['prompt']
+    assert last()['reached'] == ''
+    box.run('UPDATE sessions SET started = started - 60')
+    schedule.hold(box)
+    floor.heard(box, 'box', one['id'], {'state': 'ended'})
+    assert (last()['state'], last()['reached']) == ('ended', '1 minute')
+    assert 'its limit of 1 minute.' in happened(box, 'run_trouble')[0]
+
+
+def test_the_list_says_it_also_of_one_that_stopped_itself_at_its_amount(box: Store) -> None:
+    one = run(box, cost=1.0)
+    floor.take(box, 'box')
+    floor.heard(box, 'box', one['id'], {'state': 'ended', 'cost': 1.2})
+    assert schedule.every(box, OWNER, 'thing')['lines'][0]['last']['reached'] == '$1 at API prices'
 
 
 def test_one_over_its_time_on_a_machine_that_is_off_is_over_and_its_key_dead(box: Store) -> None:
@@ -584,6 +653,19 @@ def test_a_push_from_its_copy_reaches_no_repository(
     assert not pushes(copy, *told, 'HEAD:refs/heads/x')
     for server in (repo, tmp_path / 'other.git', tmp_path / 'near'):
         assert 'refs/heads/x' not in git(server, 'for-each-ref')
+
+
+def test_the_one_push_to_this_repository_that_gets_through(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As docs/how-it-works.md says: the machine's git names exactly this address, and it is typed out."""
+    config = tmp_path / 'gitconfig'
+    config.write_text(f'[url "{repo}"]\n\tpushInsteadOf = {repo}\n')
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(config))
+    copy = Workspaces(tmp_path / 'kairos').for_once('thing', str(repo), 'main', 'x')
+    assert not pushes(copy, str(repo), 'HEAD:refs/heads/x')  # the hook
+    assert not pushes(copy, '--no-verify', 'origin', 'HEAD:refs/heads/x')
+    assert pushes(copy, '--no-verify', str(repo), 'HEAD:refs/heads/x')
 
 
 @pytest.mark.parametrize(
