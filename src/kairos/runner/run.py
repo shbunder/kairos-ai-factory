@@ -5,7 +5,6 @@ import json
 import re
 import socket
 import ssl
-import subprocess
 import sys
 import threading
 import time
@@ -473,16 +472,12 @@ class Runner:
             if its['id'] not in told or 'free' not in its:  # a hub from before this does not say
                 continue
             try:
-                for line in self._tidied(its, told[its['id']], busy):
+                for line in self.spaces.tidy(
+                    its['id'], its['branch'], told[its['id']], its['closed'], its['free'], busy
+                ):
                     say(f'{its["id"]}: {line}')
             except Refused as no:
                 say(f'{its["id"]}: {no.said}')
-
-    def _tidied(self, its: Row, told: list[Row], busy: set[str]) -> list[str]:
-        try:
-            return self.spaces.tidy(its['id'], its['branch'], told, its['closed'], its['free'], busy)
-        except subprocess.TimeoutExpired:
-            return ['The server of the repository did not answer: finished branches stay for now.']
 
     def _look_at_plan(self) -> None:
         state: Row = {}

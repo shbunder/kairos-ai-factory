@@ -3,6 +3,7 @@
 Everything stays under the runner's own root. Checkouts the owner uses are never touched.
 """
 
+import contextlib
 import os
 import re
 import shutil
@@ -23,6 +24,7 @@ _ID = re.compile(r'[a-z][a-z0-9-]*')  # a project
 
 GIVEN = 300.0  # seconds in which a folder that was just handed out is not tidied away
 AGAIN = 3600.0  # after this a finished branch that could not go is tried again
+UNHEARD = 180.0  # so long a server that did not answer is left alone
 AT_ONCE = 10  # finished branches in one round: a session that starts waits for it
 ONCE = 'once'  # the folder with the copies that are thrown away
 # Where git is told to push from such a copy: no address, and it says why.
@@ -40,6 +42,7 @@ class Workspaces:
         self._adds: dict[tuple[str, str], bool] = {}
         self._given: dict[Path, float] = {}  # when each folder was last handed out
         self._kept: dict[tuple[str, str], float] = {}  # finished branches that could not go, and since when
+        self._unheard: dict[str, float] = {}  # projects whose server did not answer, and when
         self._landed: set[str] = set()  # commits whose work was seen on the main branch: it stays there
 
     def _git(self, folder: Path, *words: str, wait: float = 300) -> str:
@@ -113,7 +116,8 @@ class Workspaces:
             new = [] if f'refs/heads/{branch}' in known else ['--no-track', '-b', branch]
             if (folder / '.git').exists():
                 if self._left_it(folder):
-                    self._git(folder, 'checkout', '--quiet', *new, start if new else branch)
+                    with contextlib.suppress(Refused):  # it stands in another folder: this one stays as it is
+                        self._git(folder, 'checkout', '--quiet', *new, start if new else branch)
                 return folder
             self._git(main, 'worktree', 'prune')
             self._git(main, 'worktree', 'add', '--quiet', *new, str(folder), start if new else branch)
@@ -256,11 +260,19 @@ class Workspaces:
         where a program is at work."""
         main, said, off, aside = self.clone(project), [], [], []
         with self._lock:
-            todo = self._finished(project, told, closed, free, busy)
-            if not todo:
+            todo = [
+                one
+                for one in self._finished(project, told, closed, free, busy)
+                if self._as_told(main, base, *one)  # one that may not go takes no place and costs no look
+            ]
+            if not todo or time.monotonic() - self._unheard.get(project, -UNHEARD) < UNHEARD:
                 return []
             # Somebody may have pushed, or taken back what was on the main branch, since the last look.
-            self._git(main, 'fetch', '--quiet', '--prune', 'origin', wait=60)
+            try:
+                self._git(main, 'fetch', '--quiet', '--prune', 'origin', wait=60)
+            except (Refused, subprocess.TimeoutExpired):
+                self._unheard[project] = time.monotonic()
+                return ['finished branches stay for now: the server of the repository does not answer.']
             for one, folder, whole in todo[:AT_ONCE]:
                 name = one['name']
                 try:
@@ -320,6 +332,8 @@ class Workspaces:
 
     def _as_told(self, main: Path, base: str, one: Row, folder: str, whole: bool) -> bool:
         """Whether a branch still stands as the hub heard, and nothing in its folder would be lost."""
+        if folder and Path(folder).exists() and not Path(folder, '.git').exists():
+            return False  # no worktree: whatever it is, it is not ours to judge
         refs = self._refs(main)
         here, there = refs.get(f'refs/heads/{one["name"]}'), refs.get(f'refs/remotes/origin/{one["name"]}')
         on_server = (one['there'] or one)['commit'] if one['remote'] else None
@@ -343,6 +357,10 @@ class Workspaces:
             return aside
         if Path(self._git(folder, 'rev-parse', '--absolute-git-dir'), 'locked').exists():
             raise Refused('its folder is locked.')
+        self._git(main, 'worktree', 'prune')
+        trees = self._git(main, 'worktree', 'list', '--porcelain').splitlines()
+        if any(folder.resolve() in Path(line[9:]).parents for line in trees if line.startswith('worktree ')):
+            raise Refused('another worktree stands in its folder.')
         try:
             aside.parent.mkdir(parents=True, exist_ok=True)
             folder.rename(aside)

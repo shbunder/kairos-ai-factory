@@ -137,6 +137,8 @@ def test_one_that_cannot_go_holds_up_no_other(spaces: Workspaces, repo: Path, tm
     git(spaces.clone('thing'), 'worktree', 'lock', str(tmp_path / 'work' / 'thing' / 'work' / 'story--T-1'))
     said = tidy(spaces, [NAME, 'story/T-2'])
     assert any(line.startswith(f'{NAME} stays here:') for line in said)
+    assert (tmp_path / 'work/thing/work/story--T-1').exists()
+    assert tidy(spaces, [NAME]) == []  # not again at every round
     assert there(repo) == ['main', NAME] and here(spaces)[-1] == NAME
 
 
@@ -273,6 +275,9 @@ def test_a_session_gets_its_branch_back_after_a_landing(spaces: Workspaces, repo
     git(folder, 'checkout', '-q', '--detach', 'origin/main')
     assert git(spaces.for_branch('thing', str(repo), 'main', NAME), 'branch', '--show-current') == NAME
     git(folder, 'checkout', '-q', '--detach', 'origin/main')
+    (folder / 'new').write_text('not committed')
+    assert git(spaces.for_branch('thing', str(repo), 'main', NAME), 'branch', '--show-current') == ''
+    (folder / 'new').unlink()
     git(folder, 'commit', '-q', '--allow-empty', '-m', 'On no branch')
     own = git(folder, 'rev-parse', 'HEAD')
     assert git(spaces.for_branch('thing', str(repo), 'main', NAME), 'rev-parse', 'HEAD') == own
@@ -419,10 +424,68 @@ def test_a_later_session_without_work_does_not_take_the_place_in_the_archive(
     says(store, 'one')
     empty = {**ROW, 'commit': 'b' * 40, 'at': 2}
     says(store, 'one', empty)
-    says(store, 'one', empty)
+    says(store, 'one', {**empty, 'dirty': True})
     says(store, 'one')
     assert floor.branches(store, OWNER, 'thing', finished=True)[0]['commit'] == 'a' * 40
     says(store, 'one', {**empty, 'ahead': 1, 'landed': False})
     says(store, 'one', empty)
     says(store, 'one')
     assert floor.branches(store, OWNER, 'thing', finished=True)[0]['commit'] == 'b' * 40
+
+
+def test_folders_that_may_not_go_hold_up_no_other(
+    spaces: Workspaces, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(workspace, 'AT_ONCE', 1)
+    names = [NAME, 'story/T-2', 'story/T-3', 'story/T-4']
+    folders = [work(spaces, repo, name) for name in names]
+    for folder, name in zip(folders, names, strict=True):
+        land(folder, name)
+    for folder in folders[:3]:
+        git(folder, 'checkout', '-q', '--detach', 'origin/main')
+    (folders[0] / 'new').write_text('not committed')
+    git(folders[1], 'commit', '-q', '--allow-empty', '-m', 'On no branch')
+    git(folders[2], 'checkout', '-q', '-b', 'mine')
+    tidy(spaces, names)
+    assert there(repo) == ['main', *names[:3]]
+    real, asked = spaces._git, []
+    monkeypatch.setattr(spaces, '_git', lambda *a, **k: asked.append(a[1]) or real(*a, **k))
+    assert tidy(spaces, names) == []
+    assert 'fetch' not in asked  # nothing can go, so the server is not asked
+
+
+def test_a_server_that_is_away_is_left_alone_for_a_while(
+    spaces: Workspaces, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = work(spaces, repo)
+    land(folder)
+    repo.rename(repo.with_name('away.git'))
+    assert 'does not answer' in tidy(spaces, [NAME])[0]
+    assert tidy(spaces, [NAME]) == [] and folder.exists()
+    repo.with_name('away.git').rename(repo)
+    assert tidy(spaces, [NAME]) == []
+    monkeypatch.setattr(workspace, 'UNHEARD', 0.0)
+    tidy(spaces, [NAME])
+    assert there(repo) == ['main']
+
+
+def test_a_branch_that_stands_in_another_folder_still_starts(
+    spaces: Workspaces, repo: Path, tmp_path: Path
+) -> None:
+    folder = work(spaces, repo)
+    git(folder, 'checkout', '-q', '--detach', 'origin/main')
+    git(spaces.clone('thing'), 'worktree', 'add', '-q', str(tmp_path / 'mine'), NAME)
+    assert spaces.for_branch('thing', str(repo), 'main', NAME) == folder
+
+
+def test_a_worktree_inside_a_folder_keeps_it(spaces: Workspaces, repo: Path) -> None:
+    folder = work(spaces, repo)
+    (folder / '.gitignore').write_text('.wt\n')
+    git(folder, 'add', '.gitignore')
+    git(folder, 'commit', '-q', '-m', 'Ignore')
+    git(folder, 'push', '-q', 'origin', NAME)
+    land(folder)
+    git(folder, 'worktree', 'add', '-q', '-b', 'helper', '.wt/h')
+    (folder / '.wt' / 'h' / 'new').write_text('not committed')
+    assert tidy(spaces, [NAME]) == [f'{NAME} stays here: another worktree stands in its folder.']
+    assert (folder / '.wt' / 'h' / 'new').exists() and NAME in there(repo)

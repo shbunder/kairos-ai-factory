@@ -267,7 +267,7 @@ def _see_branches(store: Store, name: str, project: str, found: list[Row]) -> No
     after |= {
         n: b.get('was') or {**b, 'gone': True}
         for n, b in before.items()
-        if n not in after and landed.stays_known(b)
+        if n not in after and landed.stays_known(b.get('was') or b)
     }
     if before == after:
         return
