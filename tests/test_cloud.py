@@ -126,11 +126,11 @@ def test_a_stop_frees_no_ticket_when_the_hub_does_not_know_yet_that_it_works_the
 ) -> None:
     post, lost = Runner.post, []
 
-    def loses(self: Runner, path: str, told: Row) -> object:
+    def loses(self: Runner, path: str, told: Row, **more: object) -> object:
         if path.startswith('sessions/') and told.get('away'):
             lost.append(path)
             told = {what: value for what, value in told.items() if what != 'away'}
-        return post(self, path, told)
+        return post(self, path, told, **more)
 
     monkeypatch.setattr(Runner, 'post', loses)
     busy = cloud.log.with_name('busy')

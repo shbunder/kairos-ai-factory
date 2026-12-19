@@ -14,7 +14,7 @@ from kairos.errors import Refused
 from kairos.runner import config
 from kairos.runner.agents import Order
 from kairos.runner.agents.claude_code import ClaudeCode
-from kairos.runner.run import Runner, why
+from kairos.runner.run import Runner, plain
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
 from kairos.who import OWNER, make_key, who_has
@@ -305,7 +305,7 @@ def test_the_log_says_why_the_factory_refuses_what_a_machine_says(
             nonlocal said
             said += capsys.readouterr().out
             # Not just any line: a job that a runner of an earlier test still had in hand writes here too.
-            return 'the factory does not' in said
+            return 'has the wrong type: room.' in said
 
         until(heard)
     finally:
@@ -315,7 +315,7 @@ def test_the_log_says_why_the_factory_refuses_what_a_machine_says(
     assert 'does not answer' not in said
     with pytest.raises(httpx.HTTPStatusError) as no:  # the same for a report later on
         runner.report()
-    assert 'has the wrong type: room.' in why(no.value)
+    assert 'has the wrong type: room.' in plain(no.value)
 
 
 def test_a_key_belongs_to_one_session(store: Store, project: str) -> None:
