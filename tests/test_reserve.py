@@ -2,11 +2,13 @@
 
 import pytest
 
-from kairos import asks, docs, floor, projects, schedule, tickets
+from kairos import asks, docs, floor, projects, schedule, spoken, tickets
 from kairos.errors import Refused
 from kairos.runner.agents.claude_code import _plan, _when, _windows
 from kairos.store import Store, now
 from kairos.who import KAIROS, OWNER, Who
+
+AGENT = Who('agent', 'a laptop')
 
 DAY = 86400.0
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 9, 'scheduled': True}
@@ -253,7 +255,7 @@ def test_a_line_without_a_length_holds_nothing_and_is_no_error(store: Store, res
     floor.hello(store, 'box', {**BOX, 'windows': [
         {'window': 'week', 'used': 95, 'resets': int(at + 3 * DAY), 'seen': int(at)},
     ]})  # fmt: skip
-    assert kairos_rule(store) != 'reserve'
+    assert kairos_rule(store) is None  # not 'strange' either: a line from an older runner is no error
 
 
 def test_a_length_that_is_not_a_positive_number_is_refused(store: Store, project: str) -> None:
@@ -273,3 +275,74 @@ def test_only_the_owner_sets_the_reserve(store: Store, project: str) -> None:
         )
     assert projects.get(store, project)['settings']['reserve'] == 0
     assert projects.update(store, OWNER, project, settings={'reserve': 5})['settings']['reserve'] == 5
+
+
+def test_every_way_that_starts_or_wakes_a_session_for_the_factory_is_held_under_the_reserve(
+    store: Store, reserved: str
+) -> None:
+    """The factory's own starts and words (Kairos and the orchestrator; the list is on KAI-36). Each one is
+    refused, or does nothing, while the reserve holds: no session appears and none changes. The owner's goes on."""
+    projects.update(store, OWNER, 'thing', settings={'coordinator': True})
+    floor.wake(store)  # what was there before is not news
+    tickets.comment(store, AGENT, 'thing', 'T-1', 'Something new')
+    boss = Who('agent', 'Orchestrator', session='boss')
+    store.add(
+        'sessions', id='boss', project='thing', machine='box', role='orchestrator', state='working',
+        ours=1, lead_of='', started=now() - 2 * DAY, updated=now(),
+    )  # fmt: skip
+    ended_session(store)
+    store.add(
+        'sessions', id='idle-one', project='thing', machine='box', role='builder', state='idle', ours=1,
+        ticket='T-1', lead_of=None, started=now() - 2 * DAY, updated=now(), name='builder T-1',
+    )  # fmt: skip
+    docs.save(store, OWNER, 'thing', 'roles/docs-check', 'See whether the documents hold.')
+    line = schedule.add(store, OWNER, 'thing', {'name': 'Docs check', 'role': 'docs-check'})
+    machine(store, window(used=95, left=3 * DAY))
+
+    def sessions() -> list[tuple[str, str]]:
+        return sorted((row['id'], row['state']) for row in store.all('SELECT id, state FROM sessions'))
+
+    attempts = {
+        'the board starts a ticket by itself': lambda: floor.dispatch(store),
+        'the orchestrator starts a ticket': lambda: floor.start(store, boss, 'thing', 'T-1'),
+        'a schedule starts its session': lambda: floor.start_run(store, line),
+        'Kairos wakes the orchestrator with news': lambda: floor.wake(store),
+        'Kairos tells the orchestrator what the checks found': lambda: floor.tell_lead(
+            store, 'thing', [spoken.by(KAIROS, 'news')]
+        ),
+        'Kairos starts the orchestrator with a message': lambda: floor._to_lead(
+            store, KAIROS, floor.Talk('thing'), 'Kairos', 'Hello', [spoken.by(KAIROS, 'news')]
+        ),
+        'the orchestrator says to a stopped session': lambda: floor.say(store, boss, 'asker', 'Go on'),
+        'the orchestrator says to an idle session': lambda: floor.say(store, boss, 'idle-one', 'Go on'),
+    }
+    for name, attempt in attempts.items():
+        before = sessions()
+        try:
+            result = attempt()
+        except Refused as no:
+            assert 'reserve' in str(no), name
+        else:
+            assert not result, name  # nothing started, nothing was told
+        assert sessions() == before, name
+
+    floor.say(store, OWNER, 'asker', 'Go on with it')  # the owner's words are not held
+    assert floor.session(store, 'asker')['state'] != 'ended'
+    tickets.add(store, OWNER, 'thing', 'Other work', key='T-2', state='ready')
+    assert floor.start(store, OWNER, 'thing', 'T-2')['state'] == 'queued'  # the owner's start is not held
+
+
+def test_news_under_the_reserve_is_kept_and_told_once_and_whole(store: Store, reserved: str) -> None:
+    projects.update(store, OWNER, 'thing', settings={'coordinator': True})
+    floor.wake(store)  # what was there before is not news
+    machine(store, window(used=95, left=3 * DAY))
+    tickets.comment(store, AGENT, 'thing', 'T-1', 'First news')
+    assert floor.wake(store) == []
+    tickets.comment(store, AGENT, 'thing', 'T-1', 'Second news')
+    assert floor.wake(store) == []
+    assert floor.orchestrator(store, 'thing') is None  # nothing started, nothing told
+    machine(store, window(used=10, left=3 * DAY))  # the reserve holds nothing now
+    assert floor.wake(store) == ['thing']
+    told = [m['text'] for m in floor.thread(store, OWNER, 'thing') if m['who'] == 'Kairos']
+    assert len(told) == 1 and 'First news' in told[0] and 'Second news' in told[0], told
+    assert floor.wake(store) == []  # told once: nothing is kept any more

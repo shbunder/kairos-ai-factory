@@ -1500,12 +1500,12 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str, said: list[Any], 
             _check_may_start(who)
             _check_ceilings(store, one['project'], one['ticket'])
             _check_agent(store, one['project'], one['role'])
-            if _by_the_factory(store, who) and (why := _reserve(
-                Scene(store, one['project']), Wish(NO_TICKET, who, one['role'])
-            )):  # fmt: skip
-                raise Refused(why.text, 409)
         elif leaving(store, id):
             raise Refused('This session is being stopped, so it hears nothing more.', 409)
+        if one['state'] not in AT_WORK and _by_the_factory(store, who) and (why := _reserve(
+            Scene(store, one['project']), Wish(NO_TICKET, who, one['role'])
+        )):  # fmt: skip
+            raise Refused(why.text, 409)  # words from the factory would start a turn: not under the reserve
         if one['state'] in OVER and one['ticket']:
             tickets.claim(store, OWNER, one['project'], one['ticket'], id, asked=who)
         job = _tell(store, one, 'say', told or text, said)
@@ -2162,6 +2162,10 @@ def _start_lead(store: Store, who: Who, talk: Talk, entries: list[spoken.Entry])
     settings = projects.get(store, project)['settings']
     crew.check_lead(settings, lead)
     _check_may_start(who, talk.person)
+    if _by_the_factory(store, who) and (why := _reserve(
+        Scene(store, project), Wish(NO_TICKET, who, lead)
+    )):  # fmt: skip
+        raise Refused(why.text, 409)  # news of Kairos or the orchestrator starts nothing under the reserve
     role_text(store, project, lead)  # one that nobody wrote yet does not start
     _check_ceilings(store, project, None)
     place = _pick_machine(store, settings, lead if lead == crew.ORCHESTRATOR else '', '', lead)
@@ -2329,11 +2333,15 @@ def _wakes(one: Row) -> bool:
 
 
 def _may_wake(store: Store, talk: Talk) -> bool:
-    """Not while it is at work, not too often, and not when the plan is nearly used up."""
+    """Not while it is at work, not too often, not when the plan is nearly used up, and not under the reserve.
+    Under the reserve the news is kept: `wake` moves its mark only once it is told, so it is told then, whole
+    and once."""
     one = lead_now(store, talk)
     if one and one['state'] in ('queued', 'starting', 'working'):
         return False
     if any(plan_full(m) for m in machines(store) if m['on']):
+        return False
+    if _reserve(Scene(store, talk.project), Wish(NO_TICKET, KAIROS, '')):
         return False
     before = store.all(
         'SELECT at FROM messages WHERE project = ? AND lead = ? AND person = ?'
