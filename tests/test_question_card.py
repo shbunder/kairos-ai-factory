@@ -281,23 +281,23 @@ def test_an_answer_stays_on_the_card_until_the_next_session_hears_it(hub: Hub, p
     assert floor.on_its_way(store, OWNER, project) == []
 
 
-def test_a_kept_answer_stays_kept_and_says_nobody_is_there_when_its_session_goes_on_a_schedule(
+def test_a_kept_answer_is_taken_back_with_its_job_when_its_session_goes_on_a_schedule(
     hub: Hub, project: str
 ) -> None:
     store = hub.store
     one, ask = question(hub, project)
     machine_off(store)
     assert hub.web.post(f'/api/asks/{ask["id"]}', json={'answer': 'No'}).status_code == 200
+    job = words_of(store, one['id'])[-1]
     floor.end(store, one['id'], 'ended')  # it heard nothing: its job is missed
     store.set('sessions', {'id': one['id']}, schedule='morning')  # and its next one is at its time
-    floor.tell_answers(store)  # not taken back: the owner decides that later
+    assert store.one('SELECT state FROM jobs WHERE id = ?', job['id'])['state'] == hearing.MISSED
+    floor.tell_answers(store)
     again = asks.get(store, ask['id'])
-    assert again['answer'] == 'No' and again['answered'] is not None and again['refused'] == ''
-    assert len(decided(store, ask['id'])) == 2  # the decision and its line stay
-    (waiting,) = floor.on_its_way(store, OWNER, project)
-    assert (
-        waiting['waits'] == 'nobody is there to hear it now: the next session on T-1 hears it when it starts'
-    )
+    assert again['answered'] is None and 'its next one comes at its time' in again['refused']
+    assert decided(store, ask['id']) == []
+    assert store.one('SELECT 1 FROM jobs WHERE id = ?', job['id']) is None
+    assert [row['id'] for row in asks.waiting(store, OWNER, project)] == [ask['id']]
 
 
 def test_taking_an_answer_back_removes_its_decision_its_line_and_its_job_in_one_step(

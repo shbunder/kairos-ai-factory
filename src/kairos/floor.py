@@ -1370,9 +1370,12 @@ def answer_card(store: Store, who: Who, id: str, text: str) -> Row:
 
 def _reach(store: Store, who: Who, ask: Row) -> None:
     """Gives an answer to the session that asked, or keeps it for the next one. First whether anybody can ever
-    hear it: if not, `Taken`, and what the caller did in its step is undone with it."""
+    hear it: if not, `Taken`, and what the caller did in its step is undone with it. One that is kept already
+    is only looked at: its job goes on."""
     if why := never_hears(store, ask):
         raise Taken(why)
+    if ask['told']:
+        return
     try:
         hear_answer(store, who, ask)
     except Refused as failed:  # waking it really failed
@@ -1403,14 +1406,14 @@ def _waits(store: Store, ask: Row, job: Row | None) -> str:
     return _why_waits(store, one) if one is not None else 'it waits for its session to take it'
 
 
-# Not yet: a kept answer that its session can no longer hear is still kept, and its card says so (see _waits).
-# Taking such an answer back here is open on KAI-33; `asks.untake` is ready for it.
 def tell_answers(store: Store) -> None:
-    """One round: answers that are not on their way yet, such as one for a lead that could not start. One that
-    nobody can hear after all, or whose waking fails, is taken back in one step, with the reason."""
+    """One round, for answers that no session has heard yet: one not on its way, such as one for a lead that
+    could not start, and one whose job is still waiting. One that nobody can hear after all, or whose waking
+    fails, is taken back in one step, with the reason."""
     for ask in store.all(
-        'SELECT a.* FROM asks a JOIN projects p ON p.id = a.project'
-        " WHERE a.kind = 'question' AND a.answered IS NOT NULL AND a.told = 0 AND p.archived = 0"
+        'SELECT a.* FROM asks a JOIN projects p ON p.id = a.project LEFT JOIN jobs j ON j.id = a.job'
+        " WHERE a.kind = 'question' AND a.answered IS NOT NULL AND p.archived = 0"
+        " AND (a.told = 0 OR (j.id IS NOT NULL AND j.state != 'heard'))"
         ' ORDER BY a.answered'
     ):
         with apart(ask['project']):
