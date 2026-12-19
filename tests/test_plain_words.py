@@ -135,3 +135,24 @@ def test_a_factory_not_reached_at_start_is_said_once_not_at_every_try(
     out = capsys.readouterr().out
     assert len(tries) == 3
     assert out.count('The factory failed') == 1
+
+
+def test_a_hub_that_cannot_be_reached_while_taking_work_is_said_once_in_plain_words(
+    address: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tries: list[int] = []
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        tries.append(1)
+        if len(tries) == 3:
+            runner.over.set()  # the runner stops after three tries
+        raise httpx.ConnectError('[Errno 111] Connection refused', request=request)
+
+    runner = runner_with(address, tmp_path, refuse)
+    runner.work()
+
+    out = capsys.readouterr().out
+    assert len(tries) == 3
+    assert out.count('The factory cannot be reached') == 1
+    assert 'keeps trying' in out
+    assert 'Errno' not in out and 'Connection refused' not in out

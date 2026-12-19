@@ -64,11 +64,9 @@ def plain(problem: BaseException) -> str:
             'between this machine and it.'
         )
     if isinstance(problem, httpx.TimeoutException):
-        return 'The factory did not answer in time: it may be busy, or the network to it is slow.'
+        return 'The factory did not answer in time, so this machine keeps trying.'
     if isinstance(problem, httpx.TransportError):
-        return (
-            'The factory cannot be reached from this machine: check its address and the network between them.'
-        )
+        return 'The factory cannot be reached from this machine, so it keeps trying: check its address.'
     if isinstance(problem, json.JSONDecodeError):
         return (
             "The factory's answer was not understood: look at any proxy between this machine and the factory."
@@ -147,13 +145,18 @@ class Runner:
     # Jobs
 
     def work(self) -> None:
-        pause = 1.0
+        pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:
                 jobs = self.post('take', {})
                 pause = 1.0
+                if failing:
+                    say('the factory answers again.')
+                    failing = False
             except (httpx.HTTPError, Refused) as problem:
-                say(f'no work to be had: {problem}')
+                if not failing:
+                    say(plain(problem))
+                failing = True
                 self.over.wait(pause)
                 pause = min(pause * 2, 60)
                 continue
@@ -188,7 +191,7 @@ class Runner:
         try:
             self.post(f'jobs/{id}', came)
         except (httpx.HTTPError, Refused) as problem:
-            say(f'could not report a job: {problem}')
+            say(f'could not report a job: {plain(problem)}')
 
     def _start(self, job: Row) -> None:
         self._give(self._open(job, first=job['prompt']), job['prompt'], job['id'])
