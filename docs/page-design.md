@@ -11,6 +11,7 @@ For who changes the web page of Kairos. The rules come from Material Design 3, w
 7. **Only what must be answered now interrupts.** A dialog has two actions, named by what they do. What is only news does not get one.
 8. **Tabs are for choosing between things of the same kind**, so there are two or more. One thing has a plain title, and no title at all where the top of the window already says it. When they do not fit they slide, and an edge shows there are more. A panel can be as narrow as its reader wants.
 9. **Colour means something**: bronze waits for you, green is alive, red is trouble. There are always words or a shape with it. The colours of the leads are for the leads alone.
-10. **Text is 40 to 80 characters wide**, and nothing is cut off that has room elsewhere. Something to press is at least 44 pixels high on a phone and 28 with a mouse.
+10. **The bar of pages shows all of them**, with the name when you point at one. Only what does not fit goes under *More*, and never the page that is open.
+11. **Text is 40 to 80 characters wide**, and nothing is cut off that has room elsewhere. Something to press is at least 44 pixels high on a phone and 28 with a mouse.
 
 Look at every change in the dark and the light look, at 1440, 1000 and 390 pixels wide, with nothing in it and with a lot.

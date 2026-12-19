@@ -195,6 +195,19 @@ def test_the_conversation_stays_open_from_page_to_page(files: Path) -> None:
     assert in_files(files, "innerWidth = 390; go('/p/thing/docs'); console.log(went[0])") == '/p/thing/docs'
 
 
+@pytest.mark.parametrize(
+    ('places', 'shown', 'rest'),
+    [(6, 'abcdef', ''), (9, 'abcdef', ''), (5, 'abce', 'df'), (2, 'e', 'abcdf'), (1, '', 'abcdef')],
+)
+def test_pages_fold_only_when_they_do_not_fit_and_the_open_one_stays(
+    files: Path, places: int, shown: str, rest: str
+) -> None:
+    ask = f"""const {{ fold }} = await import('./fold.js');
+    const items = [...'abcdef'].map((id) => ({{ id, on: id === 'e' }}));
+    console.log(fold(items, {places}).map((part) => part.map((one) => one.id).join('')).join())"""
+    assert in_files(files, ask) == f'{shown},{rest}'
+
+
 def test_the_schedule_tells_one_stopped_at_its_limit_apart(files: Path) -> None:
     ask = "const { cameOf } = await import('./schedule.js'); console.log(cameOf(%s))"
     for last, said in (

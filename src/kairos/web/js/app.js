@@ -15,6 +15,7 @@ import { withLead } from './leads.js';
 import { Settings, ProjectSettings } from './settings.js';
 import { isNewer } from './version.js';
 import { useNew } from './told.js';
+import { fold } from './fold.js';
 
 const PAGES = [['board', 'square-kanban', 'Board'], ['sessions', 'users-round', 'Who is at work'], ['branches', 'git-branch', 'Branches'], ['docs', 'book-text', 'Documents'], ['screens/links', 'link', 'Links'], ['decisions', 'scale', 'Decisions'], ['activity', 'activity', 'What happened']];
 
@@ -27,15 +28,28 @@ function Door({ enter, why }) {
     <input class="field" type="password" autocomplete="current-password" aria-label="Your key" placeholder="kairos_owner_…" value=${key} onInput=${(e) => set(e.target.value)} />${said && html`<p class="c-trouble" role="alert">${said}</p>`}<button class="btn main-act" disabled=${!key}>Sign in</button></form></div>`;
 }
 
+const PHONE = '(max-width: 760px)';
 function Bar({ project, at, screens, asks, sessions, tip }) {
-  const link = (to, icon, title, on, badge) => html`<a key=${to} href=${to} class=${on ? 'on' : ''} aria-label=${title} aria-current=${on ? 'page' : undefined} onMouseEnter=${(e) => tip(title, e.currentTarget)} onMouseLeave=${() => tip(null)} onFocus=${(e) => tip(title, e.currentTarget)} onBlur=${() => tip(null)} onClick=${() => tip(null)}><${Icon} name=${icon} size=${22} width=${1.5} />${badge}</a>`;
+  const bar = useRef(null);
+  const [room, setRoom] = useState({ long: Infinity, phone: false });
+  const [more, setMore] = useState(null); // where its list stands, while it is open
+  useEffect(() => { const look = () => { const phone = matchMedia(PHONE).matches; setRoom({ phone, long: phone ? bar.current.clientWidth - 8 : bar.current.clientHeight }); setMore(null); }; const seen = new ResizeObserver(look); seen.observe(bar.current); return () => seen.disconnect(); }, []);
+  useEffect(() => { if (!more) return; document.querySelector('.more a').focus(); const shut = (e) => { if (e.type === 'keydown' ? e.key === 'Escape' : !e.target.closest('.more, .bar')) { setMore(null); if (e.type === 'keydown') bar.current.querySelector('button').focus(); } }; addEventListener('mousedown', shut); addEventListener('keydown', shut); return () => { removeEventListener('mousedown', shut); removeEventListener('keydown', shut); }; }, [!!more]);
+  const tips = (title) => ({ onMouseEnter: (e) => tip(title, e.currentTarget), onMouseLeave: () => tip(null), onFocus: (e) => tip(title, e.currentTarget), onBlur: () => tip(null) });
+  const link = ({ to, icon, title, on, badge }) => html`<a key=${to} href=${to} class=${on ? 'on' : ''} aria-label=${title} aria-current=${on ? 'page' : undefined} ...${tips(title)} onClick=${() => tip(null)}><${Icon} name=${icon} size=${22} width=${1.5} />${badge}</a>`;
   const base = project && `/p/${project.id}`;
   const busy = sessions.filter(atWork).length;
-  return html`<nav class="bar" aria-label="Pages">
-    ${link('/', 'boxes', 'All projects', at[0] === undefined, asks.length > 0 && html`<span class="badge">${asks.length}</span>`)}
-    ${project && html`<hr />${PAGES.map(([id, icon, title]) => link(`${base}/${id}`, icon, title, at[0] === 'p' && at.slice(2, id.includes('/') ? 4 : 3).join('/') === id, id === 'sessions' && busy > 0 && html`<span class="badge live">${busy}</span>`))}
-      ${screens.length > 0 && html`<hr />${screens.map((s) => link(`${base}/screens/${s.id}`, s.settings.icon || KIND_ICON[s.kind], s.title, at[2] === 'screens' && at[3] === s.id))}`}`}
-    <span class="gap"></span>${project && mayRule(project) && link(`${base}/settings`, 'sliders-horizontal', `${project.name} settings`, at[2] === 'settings')}${link('/settings', 'settings', 'Settings', at[0] === 'settings')}</nav>`;
+  const home = { to: '/', icon: 'boxes', title: 'All projects', on: at[0] === undefined, badge: asks.length > 0 && html`<span class="badge">${asks.length}</span>` };
+  const pages = project ? PAGES.map(([id, icon, title]) => ({ to: `${base}/${id}`, icon, title, on: at[0] === 'p' && at.slice(2, id.includes('/') ? 4 : 3).join('/') === id, badge: id === 'sessions' && busy > 0 && html`<span class="badge live">${busy}</span>` })) : [];
+  const own = project ? screens.map((s) => ({ to: `${base}/screens/${s.id}`, own: true, icon: s.settings.icon || KIND_ICON[s.kind], title: s.title, on: at[2] === 'screens' && at[3] === s.id })) : [];
+  const last = [...(project && mayRule(project) ? [{ to: `${base}/settings`, icon: 'sliders-horizontal', title: `${project.name} settings`, on: at[2] === 'settings' }] : []), { to: '/settings', icon: 'settings', title: 'Settings', on: at[0] === 'settings' }];
+  // On a phone the settings fold away too; elsewhere they keep their place at the bottom.
+  const [size, line, stay] = room.phone ? [56, 9, []] : [46, 21, last];
+  const [shown, rest] = fold([...pages, ...own, ...(room.phone ? last : [])], Math.floor((room.long - (pages.length ? line : 0) - (own.length ? line : 0)) / size) - 1 - stay.length);
+  const open = (e) => { const b = e.currentTarget.getBoundingClientRect(); tip(null); setMore(more ? null : room.phone ? `right:6px;bottom:${innerHeight - b.top + 4}px` : `bottom:${Math.max(8, innerHeight - b.bottom)}px;${b.left > innerWidth / 2 ? `right:${innerWidth - b.left + 4}px` : `left:${b.right + 4}px`}`); };
+  return html`<nav class="bar" aria-label="Pages" ref=${bar}>${link(home)}${shown.length > 0 && html`<hr />`}${shown.map((one, i) => html`${one.own && i > 0 && !shown[i - 1].own && html`<hr />`}${link(one)}`)}
+    ${rest.length > 0 && html`<button aria-label="More pages" aria-haspopup="true" aria-expanded=${String(!!more)} ...${tips('More')} onClick=${open}><${Icon} name="ellipsis" size=${22} width=${1.5} /></button>`}<span class="gap"></span>${stay.map(link)}</nav>
+    ${more && rest.length > 0 && html`<nav class="menu more" aria-label="More pages" style=${more}>${rest.map((one) => html`<a key=${one.to} href=${one.to} onClick=${() => setMore(null)}><${Icon} name=${one.icon} size=${16} cls="dim" /><span class="grow cut">${one.title}</span></a>`)}</nav>`}`;
 }
 
 function Picker({ projects, project, asks }) {
