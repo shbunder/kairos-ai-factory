@@ -3,13 +3,14 @@
 import signal
 from pathlib import Path
 
+import httpx
 import pytest
 
 from kairos import floor, tickets
 from kairos.cli import main
 from kairos.errors import Refused
 from kairos.runner import config
-from kairos.runner.run import Runner
+from kairos.runner.run import UNKNOWN, Runner
 from kairos.store import Store
 from kairos.who import OWNER, make_key
 
@@ -51,3 +52,49 @@ def test_a_session_stopped_before_it_had_its_key_says_one_plain_sentence(
 
     assert 'being stopped' in no.value.said
     assert 'HTTP' not in no.value.said and 'http' not in no.value.said
+
+
+@pytest.mark.parametrize(
+    'said',
+    [
+        'That session is not on this machine.',
+        'Somebody behind this session was let go, so it does not start.',
+    ],
+)
+def test_the_hub_refusing_a_session_key_says_its_own_words(address: str, tmp_path: Path, said: str) -> None:
+    told = config.Config(
+        address, 'kairos_machine_' + 'k3y' * 4, ('github.com/someone/*',), root=tmp_path / 'k'
+    )
+    runner = Runner(told, {})
+    runner.hub = httpx.Client(
+        base_url=address, transport=httpx.MockTransport(lambda _: httpx.Response(403, json={'said': said}))
+    )
+
+    with pytest.raises(Refused) as no:
+        runner._key('a-session')
+
+    assert no.value.said == said
+    assert 'does not know' not in no.value.said
+
+
+@pytest.mark.parametrize(
+    'path, status',
+    [('hello', 403), ('take', 401), ('sessions/a-session/key', 401)],
+)
+def test_a_refused_machine_key_is_the_unknown_sentence(
+    address: str, tmp_path: Path, path: str, status: int
+) -> None:
+    told = config.Config(
+        address, 'kairos_machine_' + 'k3y' * 4, ('github.com/someone/*',), root=tmp_path / 'k'
+    )
+    runner = Runner(told, {})
+    runner.hub = httpx.Client(
+        base_url=address,
+        transport=httpx.MockTransport(lambda _: httpx.Response(status, json={'said': 'kairos_machine_k3y'})),
+    )
+
+    with pytest.raises(Refused) as no:
+        runner.post(path, {})
+
+    assert no.value.said == UNKNOWN
+    assert 'k3y' not in no.value.said

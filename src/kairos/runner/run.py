@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -33,6 +34,7 @@ UNKNOWN = (
     "The factory does not know this machine's key: make a new one under Settings, Let a machine join, "
     'and run `kairos join --again` with it.'
 )
+SESSION_KEY = re.compile(r'sessions/[^/]+/key')  # the path the hub asks a session's key on
 
 
 def say(text: str) -> None:
@@ -88,17 +90,19 @@ class Runner:
 
     def post(self, path: str, told: Row) -> Any:
         answer = self.hub.post(f'/api/runner/{path}', json=told)
-        if answer.status_code in (401, 403):  # the hub's own words are not shown: the key may be in them
+        # A refused machine key is one sentence. The hub's own words are not shown for it: the key may be in
+        # them. A session's key is refused for reasons of its own, which the hub says in plain words.
+        if answer.status_code == 401 or (answer.status_code == 403 and not SESSION_KEY.fullmatch(path)):
             raise Refused(UNKNOWN, 403)
         return answer.raise_for_status().json()
 
     def _key(self, session: str) -> Row:
-        """The session's key. When the hub says it is over or being stopped, it was stopped before it began:
-        that is one plain sentence, not the error of the connection."""
+        """The session's key. When the hub refuses it, the session is over, being stopped, or not here: the
+        hub's sentence is shown, not the error of the connection."""
         try:
             return self.post(f'sessions/{session}/key', {})
         except httpx.HTTPStatusError as problem:
-            if problem.response.status_code != 409:
+            if problem.response.status_code not in (403, 409):
                 raise
             raise Refused(why(problem)) from None
 
