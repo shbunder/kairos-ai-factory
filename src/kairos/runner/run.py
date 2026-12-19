@@ -352,11 +352,20 @@ class Runner:
 
     def _stand_open(self, job: Row) -> None:
         """A lead that people also talk to in its agent's own app, opened without words. Never a second one of
-        it: jobs for one session wait for each other, and one that is open stays as it is."""
+        it: jobs for one session wait for each other, and one that is open stays as it is. But a quiet one
+        that has another name or colour now, or is told something else, opens anew, with all it knew."""
         id = job['session']
-        agent = self.agents.get(self._kept(id).get('agent', ''))
-        if agent is None or self._hidden(agent, job) or ((had := self.running.get(id)) and had.alive):
+        agent = self.agents.get(self._kept(id).get('agent') or job['agent'])
+        if agent is None or self._hidden(agent, job):
             return
+        if (had := self.running.get(id)) and had.alive:
+            was = had.order.name, had.order.colour, had.order.model, had.order.role_text
+            if (
+                was == (job['called'], job.get('colour', ''), job['model'], job['role_text'])
+                or not had.quiet_since
+            ):
+                return
+            self.running.pop(id).stop()
         if self.over.is_set():
             raise Refused('This runner stops.')
         if len(self._open_leads()) >= self._bears() or machine.free() < ENOUGH:
@@ -449,7 +458,7 @@ class Runner:
             permission_mode=job['permission_mode'], resume=begun.exists(),
             first=first or kept.get('first', ''), show=not hidden,
             lead=job.get('lead', job['role'] == 'orchestrator'), told=key.get('told'),
-            scheduled=scheduled, most_cost=job.get('most_cost', 0),
+            scheduled=scheduled, most_cost=job.get('most_cost', 0), colour=job.get('colour', ''),
         )  # fmt: skip
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
             old.stop()  # two programs never follow the same work, nor are the same lead

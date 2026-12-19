@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import signal
 from collections.abc import Callable
 from dataclasses import replace
@@ -13,12 +12,18 @@ from conftest import Floor, until
 from test_leads import BOX, does, now_there, said
 
 from kairos import crew, floor, projects, tickets
-from kairos.hub import WEB
 from kairos.runner import machine, run
 from kairos.runner.agents import Order, claude_seen
-from kairos.runner.agents.claude_code import COLOURS, ClaudeCode
+from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.store import Row, Store, now
 from kairos.who import OWNER
+
+
+@pytest.fixture(autouse=True)
+def there_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No lead is opened before it was spoken to: that is in test_first_leads.py."""
+    monkeypatch.setattr(floor, '_first_leads', lambda *_: None)
+
 
 OPENS = {**BOX, 'open': []}  # a runner that knows leads that stay open, and has none open
 
@@ -91,16 +96,14 @@ def test_a_lead_starts_in_its_colour_and_a_worker_without(tmp_path: Path, monkey
     monkeypatch.setattr(agent, 'shows', lambda: True)
 
     def start(**more: object) -> str:
-        told = {'role': 'product', 'lead': True, 'show': True, **more}
+        told = {'role': 'product', 'lead': True, 'show': True, 'colour': 'orange', **more}
         role = str(told.pop('role'))
         agent.command(Order('1' * 9, 'n', role, 't', tmp_path, tmp_path, 'http://h', 'k', {}, {}, **told))  # type: ignore[arg-type]
         return (tmp_path / 'start.sh').read_text()
 
-    assert start().endswith(" -- '/color purple'\n")
-    for other in ({'lead': False}, {'role': 'writer'}):
+    assert start().endswith(" -- '/color orange'\n")
+    for other in ({'lead': False}, {'colour': ''}, {'colour': "pink'; rm"}):
         assert '/color' not in start(**other)
-    known = re.search(r'KNOWN = {(.*)}', (WEB / 'js' / 'leads.js').read_text())
-    assert known and re.findall(r'(\w+):', known[1]) == list(COLOURS)  # those with a colour of their own
 
 
 # What is typed in the app

@@ -75,13 +75,23 @@ def test_a_project_from_before_gets_the_leads_with_one_button(hub: Hub, project:
     before = from_before(store, WRITER)
     docs.save(store, OWNER, project, 'roles/design', 'Our own text.')
     shown = hub.web.get('/api/overview').json()['projects'][0]
-    assert shown['missing_leads'] == ['Product', 'Design', 'Architect']
+    assert [one['name'] for one in shown['missing_leads']] == ['Product', 'Design', 'Architect']
+    assert all(one['about'] for one in shown['missing_leads'])
     for _ in range(2):  # pressed twice
         answer = hub.web.post(f'/api/projects/{project}/leads', json={})
         answer.raise_for_status()
         assert answer.json()['settings']['agents'] == [*before, *projects.LEADS]
     assert hub.web.get('/api/overview').json()['projects'][0]['missing_leads'] == []
     assert floor.role_text(store, project, 'design') == 'Our own text.'
+
+
+def test_the_owner_adds_one_of_them_and_not_the_others(hub: Hub, project: str) -> None:
+    before = from_before(hub.store)
+    for _ in range(2):  # pressed twice
+        hub.web.post(f'/api/projects/{project}/leads', json={'lead': 'design'}).raise_for_status()
+        settings = projects.get(hub.store, project)['settings']
+        assert settings['agents'] == [*before, projects.LEADS[1]]
+    assert [one['id'] for one in crew.missing_leads(settings)] == ['product', 'architect']
 
 
 def test_an_agent_of_the_project_with_such_an_id_stays_what_it_is(store: Store, project: str) -> None:

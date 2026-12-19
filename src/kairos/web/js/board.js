@@ -19,9 +19,9 @@ function Has({ has, session, column }) {
 const WAITS = { waits: 'lock', person: 'user', owner: 'user' };
 const Why = ({ why, size }) => why && html`<div class="why ${why.starts ? '' : 'c-trouble'}"><${Icon} name=${WAITS[why.rule] || (why.starts ? 'play' : 'triangle-alert')} size=${size} /><span>${why.text}</span></div>`;
 
-function Card({ ticket, session, column, selected, drag, base }) {
+function Card({ ticket, session, column, drag, base }) {
   const [icon, word] = TYPE[ticket.type];
-  return html`<a class="card ${column} ${selected ? 'sel' : ''} ${drag.key === ticket.key ? 'drag' : ''} ${drag.before === ticket.key ? 'above' : ''}" href=${`${base}/${ticket.key}`}
+  return html`<a class="card ${column} ${drag.key === ticket.key ? 'drag' : ''} ${drag.before === ticket.key ? 'above' : ''}" href=${`${base}/${ticket.key}`}
     draggable=${drag.able ? 'true' : 'false'} data-key=${ticket.key}
     onDragStart=${(e) => { e.dataTransfer.setData('text/plain', ticket.key); e.dataTransfer.effectAllowed = 'move'; drag.begin(ticket.key); }} onDragEnd=${drag.end}>
     <div class="meta">${ticket.type !== 'story' && html`<span title=${word}><${Icon} name=${icon} size=${13} /></span>`}<span class="mono dim">${ticket.key}</span>${ticket.repo && html`<span class="faint">${ticket.repo}</span>`}${ticket.gate && html`<span class="row faint" style="gap:3px" title=${`Under the gate ${ticket.gate}: it is landed and tested with it, and closes with it`}><${Icon} name="git-merge" size=${12} />${ticket.gate}</span>`}<span class="grow"></span>
@@ -37,7 +37,7 @@ function Card({ ticket, session, column, selected, drag, base }) {
   </a>`;
 }
 
-function Group({ state, tickets, most, sessions, column, selected, drag, base, project }) {
+function Group({ state, tickets, most, sessions, column, drag, base, project }) {
   const [shut, setShut] = remembered(`shut.${project}.${state.id}`, false);
   const [all, setAll] = useState(false);
   const shown = all ? tickets : tickets.slice(0, FIRST_ROWS);
@@ -45,8 +45,7 @@ function Group({ state, tickets, most, sessions, column, selected, drag, base, p
     onDragOver=${(e) => { e.preventDefault(); const card = e.target.closest('.card'); drag.move(state.id, card && card.dataset.key !== drag.key ? card.dataset.key : null); }}
     onDrop=${(e) => { e.preventDefault(); drag.drop(state.id); }}>
     <button aria-expanded=${String(!shut)} onClick=${() => setShut(!shut)}><${Icon} name="chevron-down" size=${14} />${state.title}<span class="faint">${tickets.length}${most ? ` of ${most}` : ''}</span></button>
-    ${!shut && shown.map((t) => html`<${Card} key=${t.key} ticket=${t} column=${column} session=${sessions[t.session]} selected=${selected === t.key} drag=${drag} base=${base} />`)}
-    ${!shut && !tickets.length && html`<div class="none">Nothing here</div>`}
+    ${!shut && shown.map((t) => html`<${Card} key=${t.key} ticket=${t} column=${column} session=${sessions[t.session]} drag=${drag} base=${base} />`)}
     ${!shut && shown.length < tickets.length && html`<button class="none" onClick=${() => setAll(true)}>Show ${tickets.length - shown.length} more</button>`}
   </div>`;
 }
@@ -85,7 +84,7 @@ export function Board({ project, part, sessions, asks, overview }) {
   const filtered = find || type || area || milestone;
   const open = part[0];
 
-  return html`<div class="head">
+  return html`${!open && html`<div class="head">
       <h1>Board</h1>
       <div class="find" style="max-width:240px"><${Icon} name="filter" size=${14} /><input aria-label="Filter the tickets" placeholder="Filter" value=${words} onInput=${(e) => setWords(e.target.value)} style="background:none;border:0;outline:0;width:100%;color:var(--text)" /></div>
       <${Pick} label="Type" value=${type} set=${setType} options=${Object.entries(TYPE).map(([id, [, word]]) => [id, word])} />
@@ -94,16 +93,16 @@ export function Board({ project, part, sessions, asks, overview }) {
       ${filtered && html`<button class="btn quiet" onClick=${() => { setWords(''); setType(''); setArea(''); setMilestone(''); }}>Show all</button>`}
       <span class="grow"></span>
       ${writes && html`<button class="btn main-act" onClick=${() => setAdding(true)} title="New ticket (C)"><${Icon} name="plus" size=${15} width=${2} />New ticket</button>`}
-    </div>
-    ${project.unread.map((line) => html`<p key=${line} class="row dim" style="padding:6px 16px;align-items:flex-start;overflow-wrap:anywhere"><${Icon} name="triangle-alert" size=${14} cls="c-bronze" /><span>${line}</span></p>`)}
-    <div class="holds">
+    </div>`}
+    ${!open && project.unread.map((line) => html`<p key=${line} class="row dim" style="padding:6px 16px;align-items:flex-start;overflow-wrap:anywhere"><${Icon} name="triangle-alert" size=${14} cls="c-bronze" /><span>${line}</span></p>`)}
+    <div class="holds" hidden=${!!open}>
       ${tickets.length === 0 ? html`<div class="page"><div class="empty"><h2>No tickets yet</h2><p>${mayRule(project) ? `Add the first one, or tell ${project.team.some((one) => one.lead && one.id === 'product') ? 'Product' : 'the orchestrator'} what you want and let it write them.` : writes ? 'Add the first one.' : 'The owner and the members add them.'}</p></div></div>` : html`<div class="board">
         ${Object.entries(COLUMNS).map(([id, title]) => { const mine = states.filter((s) => s.column === id); const inside = seen.filter((t) => mine.some((s) => s.id === t.state));
           return html`<section class="col" aria-label=${title}><header><h2>${title}</h2><span class="faint">${inside.length}${filtered ? ` of ${tickets.filter((t) => mine.some((s) => s.id === t.state)).length}` : ''}</span></header>
-            <div>${(id === 'backlog' ? [...mine].reverse() : mine).map((state) => html`<${Group} key=${state.id} state=${state} column=${id} project=${project.id} tickets=${order(inside.filter((t) => t.state === state.id), id)} most=${at_most[state.id]} sessions=${byId} selected=${open} drag=${drag} base=${base} />`)}</div></section>`; })}
+            <div>${(id === 'backlog' ? [...mine].reverse() : mine).map((state) => html`<${Group} key=${state.id} state=${state} column=${id} project=${project.id} tickets=${order(inside.filter((t) => t.state === state.id), id)} most=${at_most[state.id]} sessions=${byId} drag=${drag} base=${base} />`)}</div></section>`; })}
       </div>`}
-      ${open && html`<${Ticket} key=${open} project=${project} id=${open} close=${() => go(base)} sessions=${sessions} tickets=${tickets} asks=${asks} machines=${overview.machines} />`}
     </div>
+    ${open && html`<${Ticket} key=${open} project=${project} id=${open} close=${() => go(base)} sessions=${sessions} tickets=${tickets} asks=${asks} machines=${overview.machines} />`}
     ${adding && html`<${NewTicket} project=${project} tickets=${tickets} close=${() => setAdding(false)} />`}`;
 }
 
@@ -128,8 +127,12 @@ function NewTicket({ project, close }) {
   <//>`;
 }
 
+// The board stays a tab: one click, or Escape, and you are back where you were on it.
+const Beside = ({ base, name, icon }) => html`<nav class="tabs" aria-label="Board and ticket"><a class="tab" href=${base}>Board</a><a class="tab on" aria-current="page" href=${`${base}/${name}`}>${icon && html`<${Icon} name=${icon} size=${14} cls="dim" />`}${name}</a></nav>`;
+
 function Ticket({ project, id, close, sessions, tickets, machines }) {
   const path = `projects/${project.id}/tickets/${id}`;
+  const base = `/p/${project.id}/board`;
   const { data: t, error, again } = useData(path, project.id, ['tickets', 'sessions', 'activity', 'projects', 'machines']);
   const [editing, setEditing] = useState(null);
   const [comment, setComment] = useState('');
@@ -139,8 +142,8 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
   }, []);
-  if (error && !t) return html`<aside class="drawer"><div class="head"><span class="grow"></span><button class="tool" aria-label="Close" onClick=${close}><${Icon} name="x" /></button></div><${Problem} error=${error} /></aside>`;
-  if (!t) return html`<aside class="drawer"></aside>`;
+  if (error && !t) return html`<section class="ticket"><div class="head"><${Beside} base=${base} name=${id} /></div><${Problem} error=${error} /></section>`;
+  if (!t) return html`<section class="ticket"></section>`;
   const { states } = project.settings;
   const early = project.settings.free_when === 'landed';
   const writes = mayChange(project);
@@ -151,32 +154,24 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
   const change = async (fields) => { if (await act('PATCH', path, { ...fields, version: t.version })) again(); };
   const save = async () => { try { await call('PATCH', path, { ...editing, version: editing.version }); setEditing(null); again(); } catch (problem) { toast.say(problem.message, 'trouble'); } };
   const fact = (label, name, list) => html`<label class="lab"><span>${label}</span><input class="field" list=${`known-${name}`} value=${t[name]} placeholder="None" onChange=${(e) => change({ [name]: e.target.value.trim() })} /><datalist id=${`known-${name}`}>${list.map((v) => html`<option value=${v} />`)}</datalist></label>`;
+  const each = { project, machines, again, ticket: t.key, free: !t.session && !t.at_ceiling && state.column !== 'closed' };
+  const now = t.sessions.find((s) => s.id === t.session);
+  const before = t.sessions.filter((s) => s !== now);
   const known = (name) => [...new Set(tickets.map((x) => x[name]).filter(Boolean))];
 
-  return html`<aside class="drawer" aria-label=${`Ticket ${t.key}`}>
-    <div class="head"><${Icon} name=${TYPE[t.type][0]} size=${15} cls="dim" /><span class="mono">${t.key}</span><span class="grow"></span>
+  return html`<section class="ticket" aria-label=${`Ticket ${t.key}`}>
+    <div class="head"><${Beside} base=${base} name=${t.key} icon=${TYPE[t.type][0]} />
       ${starts && !live && !t.at_ceiling && state.column !== 'closed' && !editing && html`<button class="btn main-act" onClick=${() => setStarting(true)}><${Icon} name="play" size=${13} width=${2} />Start an agent</button>`}
       ${writes && !editing && html`<button class="tool" title="Edit" aria-label="Edit" onClick=${() => setEditing({ title: t.title, body: t.body, done_when: t.done_when, version: t.version })}><${Icon} name="pencil" size=${15} /></button>`}
-      <button class="tool" title="Close (Esc)" aria-label="Close" onClick=${close}><${Icon} name="x" /></button></div>
-    <div class="scroll"><div class="inside">
+      <button class="tool" title="Back to the board (Esc)" aria-label="Back to the board" onClick=${close}><${Icon} name="x" /></button></div>
+    <div class="scroll"><div class="sheet ${editing ? 'one' : ''}">
       ${editing ? html`<div class="form">
           <label class="lab"><span>Title</span><input class="field" value=${editing.title} onInput=${(e) => setEditing({ ...editing, title: e.target.value })} /></label>
           <label class="lab"><span>Text, in Markdown</span><textarea class="field code" rows="14" value=${editing.body} onInput=${(e) => setEditing({ ...editing, body: e.target.value })}></textarea></label>
           <label class="lab"><span>Done when</span><textarea class="field code" rows="4" value=${editing.done_when} onInput=${(e) => setEditing({ ...editing, done_when: e.target.value })}></textarea></label>
           <div class="row"><button class="btn main-act" onClick=${save}>Save</button><button class="btn quiet" onClick=${() => setEditing(null)}>Cancel</button></div></div>`
-      : html`<h1>${t.title}</h1>
-        ${live && html`<a class="ask" style="border-color:var(--line-strong);background:var(--container)" href=${`/p/${project.id}/sessions/${live.id}`}><div class="row"><${Icon} name=${whoIcon(t.has)} cls=${live.state === 'waiting' ? 'c-bronze' : 'c-alive'} /><b>${t.has?.name}</b><span class="dim">${STATE_WORDS[live.state]} on ${machines.find((m) => m.id === live.machine)?.name || live.machine}</span><span class="grow"></span><${Icon} name="chevron-right" size=${14} cls="faint" /></div>${live.said && html`<div class="cut dim">${live.said}</div>`}<div class="meander ${live.state === 'working' ? '' : live.state === 'waiting' ? 'waiting' : 'still'}"></div></a>`}
-        <fieldset class="facts" disabled=${!writes}>
-          <label class="lab"><span>For</span><select class="field" value=${t.assignee} onChange=${async (e) => { if (!(await act('PATCH', path, { assignee: e.target.value }))) e.target.value = t.assignee; again(); }}><option value="">${t.has?.how === 'next' ? `${t.has.name}, who is next` : 'Whoever is next'}</option>${project.team.filter((one) => !one.lead).map((one) => html`<option value=${one.id}>${one.name}</option>`)}</select></label>
-          <label class="lab"><span>State</span><select class="field" value=${t.state} onChange=${async (e) => { if (!(await act('POST', `${path}/move`, { state: e.target.value }))) e.target.value = t.state; again(); }}>${Object.entries(COLUMNS).map(([c, title]) => html`<optgroup label=${title}>${states.filter((s) => s.column === c).map((s) => html`<option value=${s.id}>${s.title}</option>`)}</optgroup>`)}</select></label>
-          <label class="lab"><span>Type</span><select class="field" value=${t.type} onChange=${(e) => change({ type: e.target.value })}>${Object.entries(TYPE).map(([k, [, word]]) => html`<option value=${k}>${word}</option>`)}</select></label>
-          <label class="lab"><span>Priority</span><select class="field" value=${t.priority} onChange=${(e) => change({ priority: Number(e.target.value) })}>${Object.entries(PRIORITY).map(([n, word]) => html`<option value=${n}>${word}</option>`)}</select></label>
-          ${fact('Area', 'area', known('area'))}${fact('Milestone', 'milestone', known('milestone'))}
-          <label class="lab"><span>Waits for</span><input class="field mono" value=${t.blocked_by.join(', ')} placeholder="Nothing" onChange=${(e) => change({ blocked_by: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>
-          ${early && t.blocked_by.length > 0 && html`<label class="lab"><span>Waits until they are</span><select class="field" value=${t.needs_test ? 'done' : 'landed'} onChange=${(e) => change({ needs_test: e.target.value === 'done' })}><option value="landed">On main</option><option value="done">Tested and done</option></select></label>`}
-          ${project.repos.length > 0 && html`<label class="lab"><span>Repository</span><select class="field" value=${t.repo} onChange=${(e) => change({ repo: e.target.value })}><option value="">The first</option>${project.repos.map((r) => html`<option value=${r.name}>${r.name}</option>`)}</select></label>`}
-          ${t.type === 'gate' && html`<label class="lab" style="grid-column:1/-1"><span>Covers: the tickets that are landed and tested together</span><input class="field mono" value=${t.covers.join(', ')} placeholder="None yet" onChange=${(e) => change({ covers: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>`}
-        </fieldset>
+      : html`<div class="what"><h1>${t.title}</h1>
+        ${now && html`<${Past} s=${now} ...${each} />`}
         ${under && html`<div class="row dim" style="flex-wrap:wrap"><${Icon} name="git-merge" size=${14} />Under the gate <a class="chip mono" href=${`/p/${project.id}/board/${under}`}>${under}</a> and closes with it</div>`}
         ${t.no_gate && html`<${NoGate} ticket=${t} project=${project} tickets=${tickets} path=${path} again=${again} writes=${writes} />`}
         ${!t.waits_for.length && !(t.why?.rule === 'ticket_full') && html`<${Why} why=${t.why} size=${14} />`}
@@ -184,14 +179,25 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
         ${t.at_ceiling > 0 && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} />Had ${t.at_ceiling} ${t.at_ceiling === 1 ? 'session' : 'sessions'}, the most this project allows on one ticket. No more start until ${starts ? 'you raise' : 'the owner raises'} the number in the project settings.</div>`}
         ${t.unproven.why && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} /><span class="grow" style="overflow-wrap:anywhere">A session wanted to close this. ${t.unproven.why} This goes by itself when that is no longer so.</span></div>`}
         ${t.body ? html`<${Markdown} text=${t.body} />` : html`<p class="faint">No text yet.</p>`}
-        ${t.done_when && html`<section class="part"><h2><${Icon} name="check" size=${14} cls="c-alive" />Done when</h2><${Markdown} text=${t.done_when} /></section>`}
-        ${t.sessions.length > 0 && html`<section class="part"><h2>Sessions</h2>${t.sessions.map((s) => html`<${Past} key=${s.id} s=${s} project=${project} machines=${machines} again=${again} free=${!t.session && !t.at_ceiling && state.column !== 'closed'} ticket=${t.key} />`)}</section>`}
+        ${t.done_when && html`<section class="part"><h2><${Icon} name="check" size=${14} cls="c-alive" />Done when</h2><${Markdown} text=${t.done_when} /></section>`}</div>
+        <fieldset class="its" aria-label="About this ticket" disabled=${!writes}>
+          <label class="lab"><span>For</span><select class="field" value=${t.assignee} onChange=${async (e) => { if (!(await act('PATCH', path, { assignee: e.target.value }))) e.target.value = t.assignee; again(); }}><option value="">${t.has?.how === 'next' ? `${t.has.name}, who is next` : 'Whoever is next'}</option>${project.team.filter((one) => !one.lead).map((one) => html`<option value=${one.id}>${one.name}</option>`)}</select></label>
+          <label class="lab"><span>State</span><select class="field" value=${t.state} onChange=${async (e) => { if (!(await act('POST', `${path}/move`, { state: e.target.value }))) e.target.value = t.state; again(); }}>${Object.entries(COLUMNS).map(([c, title]) => html`<optgroup label=${title}>${states.filter((s) => s.column === c).map((s) => html`<option value=${s.id}>${s.title}</option>`)}</optgroup>`)}</select></label>
+          <label class="lab"><span>Type</span><select class="field" value=${t.type} onChange=${(e) => change({ type: e.target.value })}>${Object.entries(TYPE).map(([k, [, word]]) => html`<option value=${k}>${word}</option>`)}</select></label>
+          <label class="lab"><span>Priority</span><select class="field" value=${t.priority} onChange=${(e) => change({ priority: Number(e.target.value) })}>${Object.entries(PRIORITY).map(([n, word]) => html`<option value=${n}>${word}</option>`)}</select></label>
+          ${fact('Area', 'area', known('area'))}${fact('Milestone', 'milestone', known('milestone'))}
+          <label class="lab"><span>Waits for</span><input class="field ${t.blocked_by.length ? 'mono' : ""}" value=${t.blocked_by.join(', ')} placeholder="Nothing" onChange=${(e) => change({ blocked_by: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>
+          ${early && t.blocked_by.length > 0 && html`<label class="lab"><span title="How far the tickets it waits for must be">Until they are</span><select class="field" value=${t.needs_test ? 'done' : 'landed'} onChange=${(e) => change({ needs_test: e.target.value === 'done' })}><option value="landed">On main</option><option value="done">Tested and done</option></select></label>`}
+          ${project.repos.length > 0 && html`<label class="lab"><span>Repository</span><select class="field" value=${t.repo} onChange=${(e) => change({ repo: e.target.value })}><option value="">The first</option>${project.repos.map((r) => html`<option value=${r.name}>${r.name}</option>`)}</select></label>`}
+          ${t.type === 'gate' && html`<label class="lab"><span title="The tickets that are landed and tested together">Covers</span><input class="field ${t.covers.length ? 'mono' : ""}" value=${t.covers.join(', ')} placeholder="None yet" onChange=${(e) => change({ covers: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>`}
+        </fieldset>
+        <div class="rest">${before.length > 0 && html`<section class="part"><h2>${now ? 'Sessions before this one' : 'Sessions'}</h2>${before.map((s) => html`<${Past} key=${s.id} s=${s} ...${each} />`)}</section>`}
         <section class="part"><h2>What happened</h2>
-          <form class="row" style="margin-bottom:12px" onSubmit=${async (e) => { e.preventDefault(); if (comment.trim() && (await act('POST', `${path}/comment`, { text: comment }))) { setComment(''); again(); } }}><input class="field grow" aria-label="Comment" placeholder="Write a comment" value=${comment} onInput=${(e) => setComment(e.target.value)} /><button class="btn" disabled=${!comment.trim()}>Comment</button></form>
-          <${Happened} list=${t.activity} /></section>`}
+          <form class="row" style="margin-bottom:12px" onSubmit=${async (e) => { e.preventDefault(); if (comment.trim() && (await act('POST', `${path}/comment`, { text: comment }))) { setComment(''); again(); } }}><input class="field grow" aria-label="Comment" placeholder="Write a comment" value=${comment} onInput=${(e) => setComment(e.target.value)} />${comment.trim() && html`<button class="btn">Comment</button>`}</form>
+          <${Happened} list=${t.activity} /></section></div>`}
     </div></div>
     ${starting && html`<${Start} ticket=${t} project=${project} machines=${machines} close=${() => setStarting(false)} />`}
-  </aside>`;
+  </section>`;
 }
 
 // On main under no gate, no tester starts on it, so it never reaches done. Whoever may change it puts it under
@@ -226,7 +232,7 @@ function Past({ s, project, machines, ticket, free, again }) {
     ${words && html`<div class="dim cut" style="flex:1 0 100%">${words}</div>`}</div>`;
 }
 
-const KIND = { assign: 'user', comment: 'message-square', move: 'circle-dot', start: 'play', stop: 'circle-stop', trouble: 'triangle-alert', run: 'clock', ran: 'check', run_trouble: 'triangle-alert', unproven: 'triangle-alert', fails: 'triangle-alert', fails_more: 'triangle-alert', fails_again: 'triangle-alert', passes: 'check', ask: 'hand', decision: 'check', decided: 'scale', overturned: 'history', new: 'plus', edit: 'pencil', doc: 'book-text', project: 'boxes' };
+const KIND = { page: 'app-window', assign: 'user', comment: 'message-square', move: 'circle-dot', start: 'play', stop: 'circle-stop', trouble: 'triangle-alert', run: 'clock', ran: 'check', run_trouble: 'triangle-alert', unproven: 'triangle-alert', fails: 'triangle-alert', fails_more: 'triangle-alert', fails_again: 'triangle-alert', passes: 'check', ask: 'hand', decision: 'check', decided: 'scale', overturned: 'history', new: 'plus', edit: 'pencil', doc: 'book-text', project: 'boxes' };
 export const Happened = ({ list, keys, base }) => html`<div style="display:grid;gap:9px">${list.map((a) => html`<div class="row" style="align-items:flex-start"><${Icon} name=${KIND[a.kind] || 'circle-dot'} size=${14} cls=${['trouble', 'run_trouble'].includes(a.kind) ? 'c-trouble' : a.kind === 'ask' ? 'c-bronze' : 'faint'} /><div class="grow" style="margin-top:-2px;overflow-wrap:anywhere">${keys && a.ticket && html`<a class="mono c-bronze" href=${`${base}/board/${a.ticket}`}>${a.ticket}</a> `}<span style="white-space:pre-wrap">${a.text}</span> <small title=${moment(a.at)}>${a.by}, ${ago(a.at)}</small></div></div>`)}</div>`;
 
 function Start({ ticket, project, machines, close }) {
