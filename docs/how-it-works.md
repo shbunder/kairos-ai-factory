@@ -129,7 +129,7 @@ The regular upkeep of a project: a session that starts at a set time, without a 
 
 **The time is by the clock where you are.** The page gives the hub the time zone of your browser when you add a line, so 06:00 stays 06:00 when summer time begins or ends. A time that is skipped that night is done an hour later by the clock; one that comes twice is done once.
 
-**When it starts.** The hub looks every few seconds. What is due goes before tickets that start by themselves. The same limits hold as for a ticket, by the same function `why_not`: a place on the machine, the sessions of the day, how many that agent does at once, a Claude plan that is 90% used. Without room it waits, and the list says why. It also waits as long as the one before it is at work, also when that one waits for you. One that was missed, such as while the hub was off, is done once, however often its time came by. One that started and failed is not tried again before its next time.
+**When it starts.** The hub looks every few seconds. What is due goes before tickets that start by themselves. The same limits hold as for a ticket, by the same function `why_not`: a place on the machine, the sessions of the day, how many that agent does at once, a Claude plan that is 90% used. Without room it waits, and the list says why, also one that was open already. It also waits as long as the one before it is at work, also when that one waits for you. One that was missed, such as while the hub was off, is done once, however often its time came by. One that started and failed is not tried again before its next time.
 
 **What it may do.** With its key the hub takes two things from it: a new ticket of the type `finding`, in the first state of the board and with the next free key, and a comment. Nothing limits how many it adds but its time. All else that changes something is refused, also what a later version adds: moving or changing a ticket, a document, a role text, a screen, a decision, a question for you, another session. It can only ask you for a permission, as any session.
 
@@ -140,7 +140,7 @@ The regular upkeep of a project: a session that starts at a set time, without a 
 - *Minutes.* The hub counts them from the start, also while it waits for a place or for you, and then stops the session. When its machine is off, it is over for the hub and its key is dead; its program is stopped once that machine is back.
 - *Dollars*, when you give them. This is what Claude Code reckons the same work would cost at API prices. On a plan nobody pays them, and they do not say how much of the plan is used: rely on the minutes. Claude Code stops by itself once it is over that amount. It looks only after each answer of the model, so it ends somewhat above: one with a limit of $0.01 stopped at $0.036. The hub hears what a session used only when a turn is over, and stops it then if it is still there. What a turn used that was cut off is not known.
 
-One that is over is not woken up.
+The list then says *Stopped at its limit*, and which. One that is over is not woken up.
 
 **What happened** shows when each one started, and when it is over: after how long, which findings it added, what it said last, and whether it failed or reached its limit. The orchestrator is not told of that; it does hear of the findings, as of any other.
 

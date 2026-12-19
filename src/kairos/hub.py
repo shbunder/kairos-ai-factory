@@ -168,6 +168,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
     reasons that changed."""
     on: set[str] = set()
     reasons: dict[str, list[Any]] = {}
+    waits: dict[str, list[tuple[str, str]]] = {}
     while not over.wait(every):
         steps = (
             proven.settle,
@@ -188,6 +189,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
                 print(f'kairos: {step.__name__} failed: {problem!r}', flush=True)
         try:
             floor.tell_reasons(store, reasons)
+            schedule.tell_reasons(store, waits)
             fresh = {m['id'] for m in floor.machines(store) if m['on']}
             if fresh != on:
                 on = fresh
