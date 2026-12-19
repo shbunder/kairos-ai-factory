@@ -156,6 +156,8 @@ def test_what_is_the_owners_goes_back_until_it_is_a_question(
         ({'question': 'Do we keep `one` list?'}, 'a name from the code'),
         ({'question': 'Do we keep one_list?'}, 'a name from the code'),
         ({'question': 'Is lists.py one list or two?'}, 'a name from the code'),
+        ({'question': 'Is it one() list or two?'}, 'one()'),
+        ({'question': 'x' * 300 + '_y?'}, 'at most 200'),
         ({'options': []}, 'two to four'),
         ({'options': opts('Yes')}, 'two to four'),
         ({'options': opts('Yes', 'yes ')}, 'different'),
@@ -163,7 +165,8 @@ def test_what_is_the_owners_goes_back_until_it_is_a_question(
         ({'options': opts('Yes', ' ')}, 'Each answer'),
         ({'options': opts('Yes', 'No\nNever')}, 'Each answer'),
         ({'options': opts('Yes', 'x' * 41)}, 'at most 40'),
-        ({'options': [*opts('Yes'), {'label': 'No'}]}, 'Each answer has a description'),
+        ({'options': [*opts('Yes'), {'label': 'No'}]}, 'has a `label` and a `description`'),
+        ({'options': [*opts('Yes'), {'description': 'Then not.'}]}, 'has a `label` and a `description`'),
         ({'options': [*opts('Yes'), {'label': 'No', 'description': 'x' * 141}]}, 'at most 140'),
         (
             {'options': [*opts('Yes'), {'label': 'No', 'description': 'It calls stop().'}]},

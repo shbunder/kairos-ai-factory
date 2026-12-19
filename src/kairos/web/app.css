@@ -62,8 +62,10 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .ask pre { margin: 0; padding: 8px 10px; background: var(--lowest); border-radius: 6px; font: 12px/18px var(--mono); overflow: auto; max-height: 180px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The answers stand under each other, numbered, each with what it means: one click picks it. The last is your own words. */
 .ask .answers { display: grid; gap: 2px; max-width: 78ch; margin-top: 2px; }
-.ask .opt { display: flex; gap: 12px; align-items: baseline; width: 100%; padding: 8px 10px; border-radius: 7px; text-align: left; min-height: 40px; }
-.ask button.opt:hover:not(:disabled), .ask form.opt:focus-within { background: color-mix(in srgb, var(--text) 7%, transparent); }
+.ask .opt { display: flex; gap: 12px; align-items: baseline; width: 100%; padding: 8px 10px; border-radius: 7px; text-align: left; min-height: 40px; background: color-mix(in srgb, var(--text) 4%, transparent); }
+.ask .opt > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.ask button.opt:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 10%, transparent); } .ask button.opt:disabled { opacity: .55; cursor: default; }
+.ask form.opt:focus-within { outline: 2px solid var(--bronze); outline-offset: -1px; }
 .ask .opt .num { flex: none; width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; align-self: flex-start; margin-top: 1px; font: 11px/1 var(--mono); color: var(--dim); background: color-mix(in srgb, var(--text) 9%, transparent); }
 .ask .opt b { font-weight: 600; } .ask .opt small { display: block; color: var(--dim); font-size: 12.5px; line-height: 18px; margin-top: 1px; overflow-wrap: anywhere; }
 .ask .advised { margin-left: 8px; font-size: 11px; font-weight: 500; color: var(--bronze); }
@@ -209,7 +211,7 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
   .frame, .frame.right { grid-template: 48px minmax(0, 1fr) auto calc(58px + env(safe-area-inset-bottom, 0px)) / minmax(0, 1fr); grid-template-areas: 'top' 'main' 'status' 'bar'; } .main { padding: 0 6px; }
   .status > :not(.offline) { display: none; }
   .top { grid-template-columns: minmax(0, 1fr) auto; } .who, .mark { height: 48px; }
-  .tool { height: 44px; min-width: 44px; } .btn, .field { min-height: 40px; } input.field, textarea, select.field { font-size: 16px; }
+  .tool { height: 44px; min-width: 44px; } .btn, .field { min-height: 40px; } input.field, textarea, select.field, .ask .opt input { font-size: 16px; } .ask .opt { min-height: 44px; }
   .bar, .right .bar { flex-direction: row; border: 0; padding: 0 4px env(safe-area-inset-bottom, 0px); }
   .menu a, .menu button { min-height: 44px; }
   .bar a, .bar button { width: auto; min-width: 56px; flex: 1 0 56px; height: 57px; } .bar .gap { display: none; } .bar hr { width: 1px; height: 24px; margin: 17px 4px; -webkit-mask: none; mask: none; }

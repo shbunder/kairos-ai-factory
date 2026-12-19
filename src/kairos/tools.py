@@ -321,6 +321,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         answer the owner gives wins. The answer comes back to a session Kairos started; another session reads
         it with `answer`."""
         given = [only(one, asks.OPTION) for one in options or []]
+        if any(set(one) != set(asks.OPTION) for one in given):
+            raise Refused(f'Each of `options` has a `label` and a `description`.{asks.HOW}')
         ask = asks.ask(
             store,
             who(),
@@ -402,7 +404,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         `product` for what they notice. `unclear` only when you looked and none fits.
 
         `question` and `answers`: only for what is the owner's to decide, also when it is `unclear`. They are
-        what the owner reads, so write them as `ask_owner` says for its `question` and `options`.
+        what the owner reads: one question as `ask_owner` says, and two to four answers of one line, at most
+        80 characters each, first the one you advise. `why` is then at most 400 characters.
 
         Kairos then says who decides. `decided` true: it is written down as yours, go on. False: it is the
         owner's, who has the question now. Do not act on it, and do not record it again in other words."""

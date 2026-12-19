@@ -21,7 +21,8 @@ QUESTION, ADVICE, ANSWER = 200, 400, 80
 LABEL, EXPLAINS = 40, 140
 OPTION = {'label': str, 'description': str}  # what the tool takes for one answer
 # Names from the code say nothing to whoever has not opened it: a_name, a call(), a file.py, `anything`.
-CODE = re.compile(r'`|\b[A-Za-z]+_\w+|\w\(\)|\b[\w/-]+\.(?:py|js|md|toml|json|css|html|sh)\b')
+# Looked for only in text that passed its limits, so it is short.
+CODE = re.compile(r'`[^`]*`?|\b[A-Za-z]+_[A-Za-z]\w*|\b\w+\(\)|\b\w+\.(?:py|toml)\b')
 HOW = (
     ' Write for somebody who has not opened the ticket or the code: what happens now, and what each answer'
     ' changes for them.'
@@ -47,10 +48,6 @@ def ask(
     who.may_change(project)
     question, options = question.strip(), [one.strip() for one in options or []]
     explains = [one.strip() for one in explains] if explains is not None else None
-    if code := CODE.search(' '.join([question, *options, *(explains or [])])):
-        raise Refused(
-            f'"{code[0]}" is a name from the code. Say in ordinary words what it is or does for them.{HOW}'
-        )
     if not question.endswith('?') or len(question.splitlines()) != 1 or len(question) > QUESTION:
         raise Refused(
             f'Ask one question, on one line, of at most {QUESTION} characters, that ends with a question'
@@ -73,6 +70,10 @@ def ask(
     if len(advice) > ADVICE:
         raise Refused(
             f'The advice is {len(advice)} characters; {ADVICE} is the most. Keep what decides it.{HOW}'
+        )
+    if code := CODE.search(' '.join([question, *options, *(explains or [])])):
+        raise Refused(
+            f'"{code[0]}" is a name from the code. Say in ordinary words what it is or does for them.{HOW}'
         )
     advice = '\n\n'.join(part for part in (advice.strip(), below) if part)
     return add(
