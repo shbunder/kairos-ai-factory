@@ -183,6 +183,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             floor.tell_overturned,
             floor.tell_answers,
             checks.tell,
+            floor.tell_no_gate,
             byhand.tidy,
         )
         for step in steps:
