@@ -50,8 +50,20 @@ HINT = re.compile(r'\x1b\[2m.*?(?:\x1b\[0m|$)')
 COLOUR = re.compile(r'\x1b\[[\d;]*m')
 ASIDE = 'C-s'  # puts a draft aside; Claude Code puts it back when the next words are sent
 IS_ASIDE = 'draft stashed'  # shown while something is; there is room for one, and the key then brings it back
+FOOTS = (  # the footer under the input line, in lower case: a mode or a hint shows there
+    '? for shortcuts',
+    'esc to interrupt',
+    'mode on',
+    'edits on',
+    'permissions on',
+    'for shell mode',
+)
+OVERLAYS = (  # what a menu, a history search or the transcript says on the screen, in lower case
+    'esc to close', 'esc to cancel', 'esc to exit', 'enter to confirm', '←/→ to switch',
+    'search prompts', 'showing detailed transcript',
+)  # fmt: skip
 PAUSE = 2.0  # seconds without a change: nobody is typing there now
-PATIENT = 15.0  # seconds that a message waits at most for somebody who is
+PATIENT = 15.0  # seconds that a message waits at most for somebody who is typing
 PASTED_KEPT = 100  # messages: more than can wait between two looks at the conversation
 LONG = ('tool_response', 'last_assistant_message')  # nobody reads these here
 
@@ -192,13 +204,26 @@ def plain(text: str) -> str:
     return ' '.join(PASTED.sub(' ', text).split())
 
 
-def box(screen: str) -> str:
-    """What stands in the input line of this window: between the last two rules on it."""
+def box(screen: str) -> str | None:
+    """What stands in the input line of this window: between the last two rules on it, '' when that line is
+    empty. None when the window does not show its input line for certain: a question, a menu, the transcript
+    or a history search. A permission question shows one rule and no input line; a menu or a search keeps the
+    input line, so the words and the footer it shows are looked for too. Then nothing may be sent."""
     rows = [COLOUR.sub('', HINT.sub('', row)).strip() for row in screen.splitlines()]
     rules = [at for at, row in enumerate(rows) if row.startswith('───')]
     if len(rules) < 2:
-        return ''
-    return '\n'.join(rows[rules[-2] + 1 : rules[-1]]).removeprefix('❯').strip()
+        return None
+    line = '\n'.join(rows[rules[-2] + 1 : rules[-1]])
+    foot = ' '.join(rows[rules[-1] + 1 :]).lower()
+    if not any(mark in foot for mark in FOOTS) or any(mark in screen.lower() for mark in OVERLAYS):
+        return None
+    if line.startswith('❯'):
+        return line.removeprefix('❯').strip()
+    if (
+        line.startswith('!') and line[1:].strip()
+    ):  # shell mode: what is typed there is put aside before a message
+        return line
+    return None  # shell mode with nothing typed would run a message as a command: it is not sent into
 
 
 def read(id: str) -> str:
@@ -559,29 +584,33 @@ class Window:
         return ''
 
     def say(self, text: str) -> None:
-        """Somebody may be typing there. What they typed is put aside for a moment, and all of it goes in one
-        command, so that no key of theirs comes in between."""
+        """Nothing is sent while the window does not show its input line: a question, a menu or a search
+        waits to be answered, and the message comes after. Somebody may be typing there. What they typed is
+        put aside for a moment, and all of it goes in one command, so no key of theirs comes in between."""
         there = f'={self.name}:'
         tmux('load-buffer', '-b', self.name, '-', text=text)
-        aside = () if self._after_typing() else ('send-keys', '-t', there, ASIDE, ';')
+        aside = () if self._wait_to_send() else ('send-keys', '-t', there, ASIDE, ';')
         paste = ('paste-buffer', '-p', '-d', '-b', self.name, '-t', there, ';')
         tmux(*aside, *paste, 'send-keys', '-t', there, 'Enter')
         time.sleep(LOOK)  # their words are back before a next message looks for them
 
-    def _after_typing(self) -> bool:
-        """Waits until nothing stands in the input line, or it stays as it is. Answers whether something
-        was put aside there already."""
+    def _wait_to_send(self) -> bool:
+        """Waits until the input line shows, and nothing is typed in it for a moment, or somebody has typed
+        for PATIENT seconds. Waits without an end while no input line shows, and a window that is gone raises.
+        Answers whether a draft was put aside there already."""
         began = since = time.monotonic()
         before = None
         while True:
-            screen = ''
-            with contextlib.suppress(RuntimeError):
-                screen = tmux('capture-pane', '-p', '-e', '-t', f'={self.name}:')
+            screen = tmux('capture-pane', '-p', '-e', '-t', f'={self.name}:')
             words, now = box(screen), time.monotonic()
-            if words != before:
-                before, since = words, now
-            if not words or now - since >= PAUSE or now - began >= PATIENT:
-                return IS_ASIDE in COLOUR.sub('', screen)
+            if words is None:  # not for certain the input line: whatever is shown is answered first
+                began = since = now
+                before = None
+            else:
+                if words != before:
+                    before, since = words, now
+                if not words or now - since >= PAUSE or now - began >= PATIENT:
+                    return IS_ASIDE in COLOUR.sub('', screen)
             time.sleep(LOOK)
 
     def heard(self) -> list[str]:

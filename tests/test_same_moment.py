@@ -16,15 +16,56 @@ OURS = 'Kairos | the owner wrote to you\n\nOne word: SWIFT'
 RULE = '─' * 40
 
 
+DIALOG = f"""● Bash(touch /tmp/made)
+  ⎿  Waiting…
+{RULE}
+ Bash command
+ Create empty marker file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch /tmp/made
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /tmp from this project
+   3. No
+ tab to amend · esc to cancel
+"""
+HELP = f"""     2
+  Shortcuts
+  ! for shell mode        esc twice to clear input
+  ←/→ to switch · esc to close
+❯\xa0
+{RULE}
+  ⏸ manual mode on · ? for shortcuts
+"""
+SEARCH = f"""● Said
+❯ Try
+{RULE}
+❯\xa0
+{RULE}
+  search prompts:   ⏸ manual mode on
+"""
+TRANSCRIPT = f"""● Bash(touch /tmp/made)
+  ⎿  Interrupted
+{RULE}
+  Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all
+"""
+NOT_READY = {'question': DIALOG, 'menu': HELP, 'search': SEARCH, 'transcript': TRANSCRIPT}
+
+
 class Box:
     """Claude Code's input line in a window, as 2.1.352 was seen to do: Ctrl+S puts a draft aside, or brings
-    it back into an empty line, and what is sent brings it back too."""
+    it back into an empty line, and what is sent brings it back too. `cover`: what is shown instead of the
+    input line, a question or a menu, until it is answered; while so, no key may be sent to the window."""
 
     def __init__(self, draft: str = '', aside: str = '') -> None:
         self.draft, self.aside = draft, aside
         self.sent: list[str] = []
+        self.keyed: list[str] = []  # every key or paste sent to the window
+        self.cover: str | None = None
         self.looks: list[Callable[[], None]] = []  # what somebody does after each look at the window
         self.before_ours: Callable[[], None] = lambda: None
+        self.gone = False
         self._buffer = ''
 
     def enter(self) -> None:
@@ -45,11 +86,18 @@ class Box:
         if words[0] == 'load-buffer':
             self._buffer = text or ''
         elif words[0] == 'capture-pane':
-            shown = self._screen()
+            if self.gone:
+                raise RuntimeError('tmux capture-pane: no such window')
+            shown = self.cover if self.cover is not None else self._screen()
             if self.looks:
                 self.looks.pop(0)()
             return shown
         else:
+            self.keyed.append(' '.join(words))
+            if (
+                self.cover is not None
+            ):  # a question or a menu takes no words; and nothing else is sent to Claude
+                return ''
             self.before_ours()
             for one in ' '.join(words).split(' ; '):  # in one go: nobody's keys come between these
                 if one.startswith('paste-buffer'):
@@ -60,7 +108,7 @@ class Box:
 
     def _screen(self) -> str:
         there = self.draft.replace('\n', '\n  ') or '\x1b[2mTry "fix lint errors"\x1b[0m'
-        foot = '  ⏵⏵ auto mode on' + (' · draft stashed' if self.aside else '')
+        foot = '  ⏸ manual mode on · ? for shortcuts' + (' · draft stashed' if self.aside else '')
         return f'● Said\n\x1b[38;5;244m{RULE} t ─\n\x1b[39m❯\xa0{there}\n\x1b[38;5;244m{RULE}\n{foot}\n\n'
 
 
@@ -162,3 +210,58 @@ def test_one_message_of_both_comes_to_the_page_once_around_a_restart(app: App) -
     app.open(told='')
     app.looks()
     assert app.page() == ['ROBIN']
+
+
+def answered_after(box: Box, looks: int) -> list[int]:
+    """Somebody answers what covers the input line after this many looks: the line is back. Returns how many
+    keys had been sent to the window by then."""
+    before: list[int] = []
+
+    def answer() -> None:
+        before.append(len(box.keyed))
+        box.cover = None
+
+    box.looks = [lambda: None] * looks + [answer]
+    return before
+
+
+def test_box_tells_a_missing_input_line_from_an_empty_one() -> None:
+    assert claude_seen.box(Box()._screen()) == ''  # idle: an empty input line
+    busy = Box()._screen().replace('? for shortcuts', 'esc to interrupt')
+    assert claude_seen.box(busy) == ''  # and at work
+    assert claude_seen.box(Box('half')._screen()) == 'half'
+    back = Box('half typed words')._screen().replace('? for shortcuts', '')  # a draft back in the line
+    assert claude_seen.box(back) == 'half typed words'
+    shell = (
+        Box('!echo hi')
+        ._screen()
+        .replace('❯\xa0', '!\xa0')
+        .replace(  # shell mode: put aside first
+            '? for shortcuts', 'for shell mode'
+        )
+    )
+    assert claude_seen.box(shell) and claude_seen.box(shell).startswith('!')
+    bare = Box('')._screen().replace('❯\xa0', '!\xa0').replace('? for shortcuts', 'for shell mode')
+    assert claude_seen.box(bare) is None
+    for kind, shown in NOT_READY.items():
+        assert claude_seen.box(shown) is None, kind
+
+
+@pytest.mark.parametrize('kind', list(NOT_READY))
+def test_nothing_is_sent_while_a_question_or_menu_is_open(says: Callable[[Box], None], kind: str) -> None:
+    box = Box('')
+    box.cover = NOT_READY[kind]
+    before = answered_after(
+        box, 60
+    )  # 60 looks are more than the fifteen seconds a message may wait while typed
+    says(box)
+    assert before == [0]  # nothing was sent while it stood open, and the message waited for the answer
+    assert box.sent == [OURS]
+
+
+def test_a_window_that_is_gone_sends_nothing_and_says_so(says: Callable[[Box], None]) -> None:
+    box = Box('')
+    box.gone = True
+    with pytest.raises(RuntimeError):
+        says(box)
+    assert box.keyed == []
