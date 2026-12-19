@@ -290,15 +290,6 @@ def test_joining_writes_a_file_only_its_owner_reads(tmp_path: Path) -> None:
     assert not told.allows('ext::sh -c evil github.com/me/x')
 
 
-def test_the_line_the_settings_page_shows_lets_the_machine_work_there() -> None:
-    """The settings page says: add the address of the repository to `repos`. Either spelling must do."""
-    address = 'https://github.com/someone/thing.git'
-    assert config.Config('http://h', 'k', (address,)).allows(address)
-    assert config.Config('http://h', 'k', (address,)).allows('git@github.com:someone/thing.git')
-    assert config.Config('http://h', 'k', ('git@github.com:someone/*',)).allows(address)
-    assert not config.Config('http://h', 'k', (address,)).allows('https://github.com/someone/other.git')
-
-
 def test_the_log_says_why_the_factory_refuses_what_a_machine_says(
     store: Store, address: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

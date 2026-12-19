@@ -123,10 +123,9 @@ def is_plain(repo: str) -> bool:
 
 def allowed(repo: str, patterns: Iterable[str]) -> bool:
     """Whether a machine that may work on these, like github.com/me/*, may work on this repository. Its
-    runner keeps to it, and the hub tells by it beforehand. A pattern may also be a whole address, as the
-    settings page shows it: it means the same repository."""
+    runner keeps to it, and the hub tells by it beforehand."""
     key = repo_key(repo)
-    return bool(key) and is_plain(repo) and any(fnmatchcase(key, repo_key(one).lower()) for one in patterns)
+    return bool(key) and is_plain(repo) and any(fnmatchcase(key, one.lower()) for one in patterns)
 
 
 def _check_kinds(given: Row) -> None:
