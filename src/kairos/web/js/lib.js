@@ -192,7 +192,7 @@ export function remembered(name, start) {
 
 // Parts
 
-export const Problem = ({ error }) => error && html`<div class="page"><div class="empty"><h2>This cannot be shown</h2><p>${error.message}</p></div></div>`;
+export const Problem = ({ error }) => error && html`<div class="page"><div class="empty broken"><h2>This cannot be shown</h2><p>${error.message}</p></div></div>`;
 export const Status = ({ state }) => html`<span class="dot ${state}" title=${state}></span>`;
 export const STATE_WORDS = { queued: 'Waiting for the machine', starting: 'Starting', working: 'Working', waiting: 'Waits for you', held: 'Goes on when there is a place', idle: 'Quiet', ended: 'Finished', failed: 'Failed' };
 // With a place on its machine. One that waits for an answer, or for a place, is not at work.

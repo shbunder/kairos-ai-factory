@@ -56,7 +56,7 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 
 /* What waits for the owner */
 .asks { display: grid; gap: 10px; }
-.ask { border: 1px solid color-mix(in srgb, var(--bronze) 38%, var(--line)); background: color-mix(in srgb, var(--bronze-deep) 40%, var(--low)); border-radius: 9px; padding: 12px 14px; display: grid; gap: 8px; }
+.ask { background: color-mix(in srgb, var(--bronze-deep) 40%, var(--low)); border-radius: 9px; padding: 12px 14px; display: grid; gap: 8px; }
 .ask h3 { font-size: 14px; font-weight: 600; text-wrap: pretty; }
 .ask .advice { color: var(--dim); max-width: 78ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask pre { margin: 0; padding: 8px 10px; background: var(--lowest); border-radius: 6px; font: 12px/18px var(--mono); overflow: auto; max-height: 180px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -106,6 +106,9 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .card .live .meander { flex: 1; opacity: .55; }
 .empty { display: grid; justify-items: start; gap: 8px; color: var(--dim); max-width: 60ch; padding: 28px 4px; }
 .empty h2 { color: var(--text); font-size: 15px; font-weight: 600; }
+/* A column stands where a page has nothing yet, and a broken one where it cannot be shown. */
+.empty::before { content: ''; width: 27px; height: 45px; margin-bottom: 4px; background: var(--faint); -webkit-mask: var(--column) center / contain no-repeat; mask: var(--column) center / contain no-repeat; }
+.empty.broken::before { -webkit-mask-image: var(--column-broken); mask-image: var(--column-broken); }
 .none { color: var(--faint); padding: 4px 8px 12px; font-size: 12px; }
 
 /* Dialogs, menus */
