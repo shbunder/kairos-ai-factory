@@ -10,7 +10,7 @@ from test_boundaries import call
 from test_by_hand import upload
 from test_spoken import FORGED, LIE, parts
 
-from kairos import asks, checks, crew, docs, floor, older, projects, spoken, tickets
+from kairos import asks, crew, docs, floor, older, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, OWNER, Who, make_key, who_has
@@ -567,27 +567,6 @@ def test_a_lead_may_do_no_more_than_its_person(people: People, leads: str, bob: 
     for one in (id, (floor.lead_now(store, talk) or {})['id']):
         who = who_has(store, make_key(store, 'agent', 'product', leads, one))
         assert who and who.people == (bob.id,) and who.roles == {leads: 'member'}
-
-
-def test_only_the_owners_orchestrator_hears_of_a_check_on_main(people: People, leads: str, bob: Who) -> None:
-    """And what Kairos told in other conversations, or a lead that is at work there, does not hold it up."""
-    store = people.store
-    projects.update(store, OWNER, leads, settings={'main_checks': {'where': 'github', 'names': []}})
-    talks = [(OWNER, 'orchestrator'), (OWNER, 'product'), (bob, 'orchestrator'), (bob, 'product')]
-    ids = [tells(store, who, lead, 'Hello') for who, lead in talks]
-    told_to(store)
-    floor.heard(store, 'box', ids[0], {'state': 'idle'})
-    for who, lead in talks[1:]:
-        floor._keep(store, floor.Talk(leads, lead, who.id), KAIROS.name, 'x')
-    job = {'name': 'check', 'result': 'failed', 'tests': ['tests/test_a.py::test_blue']}
-    run = {'id': 1, 'check': 'ci.yml', 'called': 'Tests', 'number': 1, 'attempt': 1, 'jobs': [job]}
-    checks.hear(store, 'box', {'space': leads, 'why': '', 'runs': [run]})
-    checks.tell(store)
-    told = told_to(store)
-    assert list(told) == ids[:1]
-    assert spoken.SAYS['fails'] in told[ids[0]] and 'test: "tests/test_a.py::test_blue"' in told[ids[0]]
-    heard = [[m['text'] for m in floor.thread(store, who, leads, lead)] for who, lead in talks]
-    assert spoken.SAYS['fails'] in heard[0][-1] and heard[1:] == [['Hello', 'x']] * 3
 
 
 def test_what_one_orchestrator_was_told_says_nothing_of_another(people: People, leads: str, bob: Who) -> None:

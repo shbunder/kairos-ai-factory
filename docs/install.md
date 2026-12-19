@@ -47,22 +47,6 @@ A machine that reaches GitHub with an SSH key, while the project gives an `https
 
 With `tmux` on the machine (`sudo apt install tmux`, `brew install tmux`), the sessions started there can also show in the Claude app. Only those of agents that are set to it in the project's settings do; as it comes, those are the leads. They stay open there to answer, about 150 MB each, in at most a tenth of the machine's memory. `tmux attach -t kairos-<first eight characters of the session's id>` opens one that shows there in a terminal.
 
-## A key to read the checks at GitHub
-
-For *Watch the checks on the main branch*. A public repository shows without a key that a check fails, and in which job; GitHub shows the log, and so the test that failed, only with one. A private repository needs a key for all of it.
-
-1. At GitHub: *Settings*, *Developer settings*, *Personal access tokens*, *Fine-grained tokens*, *Generate new token*. Under *Repository access* choose only that repository. Under *Permissions* give *Actions*: *Read-only*, and nothing else. For a repository of an organisation, choose that organisation as the owner of the token.
-2. On a machine that works on the repository, as the user of its runner. One is enough, best one that is always on: what another machine saw first without a key, this one completes:
-
-   ```sh
-   kairos read-key github.com/me/thing
-   ```
-
-   It asks for the key, which does not show, tries it, and keeps it in `~/.config/kairos/read-keys.json`, which only that user can read. The runner uses it from its next look on, without a new start. The key goes to GitHub only: not to the hub, a ticket, a session or a log. A session on that machine runs as the same user, so it could read the file, like `runner.toml`: give the key no more than this.
-3. Switch it on in the project's settings. If a machine cannot read the checks, the board says why.
-
-When the key ends, the board says that too; give a new one the same way. `kairos read-key github.com/me/thing --remove` takes it away here; end it at GitHub as well.
-
 ## Claude Code on a machine that joined
 
 The sessions Kairos starts reach the board by themselves. For the ones you open yourself, make a key under **Settings**, *Connect Claude Code*, and on that machine run:
@@ -105,14 +89,6 @@ KAIROS_OWNER_EMAIL=me@example.com
 ```
 
 The hub answers only to the name in `KAIROS_ADDRESS` and to this machine's own. So a tunnel may bring `*.example.com` here.
-
-A project's test version on the same machine can have a name there too, without another tunnel. One more line, and nobody can add one from the web page:
-
-```sh
-KAIROS_FRONT="orbit-test.example.com=http://127.0.0.1:7421"
-```
-
-Kairos passes such a name on as it is, streams included (not websockets). **Whoever knows that name reaches that program**: it needs its own sign-in, or its own Access application.
 
 With the Access lines, a sign-in at Cloudflare with your address is also your sign-in here. Without them, your key is.
 

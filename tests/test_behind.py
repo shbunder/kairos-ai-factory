@@ -420,7 +420,7 @@ def test_nobody_takes_over_the_machine_of_another(people: People, project: str) 
 def test_a_machine_of_a_member_hears_nothing_yet(people: People, tools: Hub, project: str) -> None:
     people.invite('bob', thing='member')
     key = bearer(theirs(people, 'bob', 'machine', 'mac'))
-    for path in ('hello', 'report', 'take', 'jobs/x', 'sessions/x', 'sessions/x/key', 'changes'):
+    for path in ('hello', 'report', 'take', 'jobs/x', 'sessions/x', 'sessions/x/key'):
         answer = tools.web.post(f'/api/runner/{path}', json={}, headers=key)
         assert answer.status_code == 403, path
         assert REPO not in answer.text

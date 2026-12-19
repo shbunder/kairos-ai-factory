@@ -64,10 +64,6 @@ CREATE INDEX IF NOT EXISTS log_by_session ON session_log (session, id);
 CREATE TABLE IF NOT EXISTS branches (
   project TEXT NOT NULL, machine TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, seen REAL NOT NULL,
   PRIMARY KEY (project, machine, name));
-CREATE TABLE IF NOT EXISTS changes (
-  project TEXT NOT NULL, branch TEXT NOT NULL, state TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
-  error TEXT NOT NULL DEFAULT '', commit_at REAL NOT NULL DEFAULT 0, at REAL NOT NULL,
-  PRIMARY KEY (project, branch));
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, machine TEXT NOT NULL, kind TEXT NOT NULL, session TEXT, payload TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'waiting', error TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
@@ -96,12 +92,6 @@ CREATE TABLE IF NOT EXISTS schedule (
   project TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, every TEXT NOT NULL,
   day INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL, machine TEXT NOT NULL, minutes INTEGER NOT NULL,
   cost REAL NOT NULL, due REAL NOT NULL, made REAL NOT NULL, PRIMARY KEY (project, id));
-CREATE TABLE IF NOT EXISTS main_checks (
-  project TEXT NOT NULL, repo TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL,
-  PRIMARY KEY (project, repo, name));
-CREATE TABLE IF NOT EXISTS main_looks (
-  project TEXT NOT NULL, repo TEXT NOT NULL, machine TEXT NOT NULL, why TEXT NOT NULL, at REAL NOT NULL,
-  PRIMARY KEY (project, repo, machine));
 CREATE VIRTUAL TABLE IF NOT EXISTS search
   USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
 """

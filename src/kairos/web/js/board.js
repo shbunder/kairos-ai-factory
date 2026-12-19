@@ -93,7 +93,6 @@ export function Board({ project, part, sessions, asks, overview }) {
       <span class="grow"></span>
       ${writes && html`<button class="btn main-act" onClick=${() => setAdding(true)} title="New ticket (C)"><${Icon} name="plus" size=${15} width=${2} />New ticket</button>`}
     </div>`}
-    ${!open && project.unread.map((line) => html`<p key=${line} class="row dim" style="padding:6px 16px;align-items:flex-start;overflow-wrap:anywhere"><${Icon} name="triangle-alert" size=${14} cls="c-bronze" /><span>${line}</span></p>`)}
     <div class="holds" hidden=${!!open}>
       ${tickets.length === 0 ? html`<div class="page"><div class="empty"><h2>No tickets yet</h2><p>${mayRule(project) ? `Add the first one, or tell ${project.team.some((one) => one.lead && one.id === 'product') ? 'Product' : 'the orchestrator'} what you want and let it write them.` : writes ? 'Add the first one.' : 'The owner and the members add them.'}</p></div></div>` : html`<div class="board">
         ${Object.entries(COLUMNS).map(([id, title]) => { const mine = states.filter((s) => s.column === id); const inside = seen.filter((t) => mine.some((s) => s.id === t.state));

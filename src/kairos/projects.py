@@ -79,9 +79,6 @@ DEFAULTS: Row = {
     'coordinator': False,
     # The kinds of decision here, and which are the owner's. Those that always are stand in sorting.py.
     'decision_kinds': sorting.KINDS,
-    # The checks on the main branch. `where`: how a machine reads them, such as github; empty is not at all.
-    # `names`: only these, by name or file; none is all of them. See checks.py.
-    'main_checks': {'where': '', 'names': []},
 }
 
 CEILINGS = {
@@ -143,22 +140,6 @@ def _check_kinds(given: Row) -> None:
     for name in ('areas', 'models', 'workers', 'gate_workers'):
         if not all(isinstance(value, str) for value in given.get(name, {}).values()):
             raise Refused(f'The setting {name} holds names.')
-    _check_main_checks(given.get('main_checks', {}))
-
-
-def _check_main_checks(chosen: Row) -> None:
-    names = chosen.get('names', [])
-    if (
-        set(chosen) - {'where', 'names'}
-        or not isinstance(chosen.get('where', ''), str)
-        or not re.fullmatch(r'[a-z0-9-]{0,40}', chosen.get('where', ''))
-        or not isinstance(names, list)
-        or not all(isinstance(one, str) and one.strip() for one in names)
-    ):
-        raise Refused(
-            'The setting main_checks says `where` the checks are read, such as github, or nothing for not at'
-            ' all, and the `names` of the checks, or none for all of them.'
-        )
 
 
 def _check_how_it_works(one: Row) -> None:
@@ -355,7 +336,9 @@ def get(store: Store, id: str) -> Row:
     row = store.one('SELECT * FROM projects WHERE id = ?', id)
     if row is None:
         raise missing(f'The project {id}')
-    return {**row, 'settings': {**DEFAULTS, **row['settings']}}
+    # A setting that Kairos no longer has may still be kept with a project: it is left out.
+    settings = {**DEFAULTS, **row['settings']}
+    return {**row, 'settings': {name: settings[name] for name in DEFAULTS}}
 
 
 def by_repo(store: Store, url: str) -> Row | None:

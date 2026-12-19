@@ -374,48 +374,6 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
     return sorted(out.values(), key=lambda b: -b['at'])
 
 
-def changes(store: Store, who: Who, project: str, branch: str) -> Row:
-    """What a branch changes, as text from git. A machine that has it is asked; the answer is kept until
-    the branch moves."""
-    line = next((b for b in branches(store, who, project) if b['name'] == branch), None)
-    if line is None:
-        raise missing(f'The branch {branch}')
-    kept = store.one('SELECT * FROM changes WHERE project = ? AND branch = ?', project, branch)
-    if kept and kept['commit_at'] == line['at'] and (kept['state'] == 'there' or now() - kept['at'] < 30):
-        return kept
-    on = {m['id'] for m in machines(store) if m['on']}
-    place = next((p['machine'] for p in line['places'] if p['machine'] in on), None)
-    if place is None:
-        raise Refused('No machine that has this branch is on.', 409)
-    told = {'state': 'asked', 'text': '', 'error': '', 'commit_at': line['at'], 'at': now()}
-    with store.change():
-        store.put('changes', ('project', 'branch'), project=project, branch=branch, **told)
-        repo, _, ref = branch.rpartition(':')
-        its = projects.place(store, project, repo)
-        payload = {
-            'project': project,
-            'branch': branch,
-            'base': its['branch'],
-            'space': its['space'],
-            'ref': ref,
-        }
-        _job(store, place, 'changes', '', payload)
-    return told
-
-
-def see_changes(store: Store, name: str, project: str, branch: str, text: str, error: str) -> None:
-    asked = store.one(
-        "SELECT id FROM jobs WHERE machine = ? AND kind = 'changes' AND state = 'taken'"
-        " AND json_extract(payload, '$.project') = ? AND json_extract(payload, '$.branch') = ?",
-        name, project, branch,
-    )  # fmt: skip
-    if asked is None:
-        raise Refused('Nobody asked this machine for that.', 403)
-    where = {'project': project, 'branch': branch}
-    store.set('changes', where, state='failed' if error else 'there', text=text, error=error, at=now())
-    store.tell(project, 'changes')
-
-
 def ask_to_look(store: Store, project: str, key: str) -> bool:
     """Leaves a job for each machine that is on and works with the repositories of this ticket: fetch now, and
     tell what you see. Says whether there is one. A job that still waits there is enough."""
@@ -2261,16 +2219,6 @@ def _may_wake(store: Store, talk: Talk) -> bool:
         now() - 3600,
     )
     return len(before) < TOLD_AN_HOUR and (not before or now() - before[-1]['at'] >= QUIET)
-
-
-def tell_lead(store: Store, project: str, entries: list[spoken.Entry]) -> bool:
-    """News that Kairos itself has for the orchestrator, also where it does not coordinate. Not while it is at
-    work, not too often and not on a full plan: then this says no, and the next round tries again."""
-    talk = Talk(project)  # the owner's, as in `wake`
-    if not _may_wake(store, talk):
-        return False
-    _to_lead(store, KAIROS, talk, 'Kairos', spoken.build(entries), entries)
-    return True
 
 
 def _news_entries(store: Store, news: list[Row]) -> list[spoken.Entry]:

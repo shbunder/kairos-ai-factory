@@ -331,7 +331,7 @@ def test_a_key_belongs_to_one_session(store: Store, project: str) -> None:
     assert (who.project, who.session) == (project, id)
 
 
-def test_the_owner_sees_what_a_branch_changes(go: Callable[..., Floor], address: str) -> None:
+def test_the_owner_sees_what_is_on_a_branch(go: Callable[..., Floor]) -> None:
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
@@ -344,13 +344,6 @@ def test_the_owner_sees_what_a_branch_changes(go: Callable[..., Floor], address:
     assert (branch['name'], branch['ticket'], branch['ahead'], branch['behind']) == ('story/T-1', 'T-1', 1, 0)
     assert branch['files'] == ['README.md']
     assert (branch['places'][0]['dirty'], branch['places'][0]['remote']) == (True, False)
-
-    key = {'Authorization': f'Bearer {make_key(it.store, "owner", "owner")}'}
-    see = f'{address}/api/projects/thing/changes/story/T-1'
-    assert httpx.get(see, headers=key).json()['state'] == 'asked'
-    there = until(lambda: (told := httpx.get(see, headers=key).json())['state'] == 'there' and told)
-    assert '-# Thing' in there['text']
-    assert '+# Navy thing' in there['text']
 
 
 def test_a_branch_without_shared_history_hides_no_other(repo: Path, tmp_path: Path) -> None:
@@ -365,7 +358,6 @@ def test_a_branch_without_shared_history_hides_no_other(repo: Path, tmp_path: Pa
     found = {b['name']: b for b in spaces.branches('thing', 'main')}
     assert found['story/new']['ahead'] == 1
     assert found['old-start']['files'] == []
-    assert isinstance(spaces.changes('thing', 'main', 'old-start'), str)
 
 
 def test_a_machine_reaches_a_repository_its_own_way(repo: Path, tmp_path: Path) -> None:
@@ -411,8 +403,3 @@ def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floo
     assert folder.exists()
     assert spaces.tidy('thing', 'main', ['story/T-1']) == ['story/T-1']
     assert not folder.exists()
-
-
-def test_a_machine_cannot_send_changes_nobody_asked_for(store: Store, project: str) -> None:
-    with pytest.raises(Refused, match='Nobody asked'):
-        floor.see_changes(store, 'box', project, 'story/T-1', 'diff', '')
