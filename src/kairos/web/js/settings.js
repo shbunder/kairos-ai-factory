@@ -133,13 +133,12 @@ function Kinds({ project, s, set }) {
   const taken = [...fixed, ...kinds].some((one) => one.id === id);
   const put = (decision_kinds) => set({ ...s, decision_kinds });
   const change = (one, fields) => put(kinds.map((x) => (x === one ? { ...x, ...fields } : x)));
-  const add = () => { if (id && !taken) { put([...kinds, { id, name: name.trim(), owner: true, signs: [] }]); setName(''); } };
-  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Decisions</h2><p class="dim" style="margin-bottom:6px">A session says which kind of decision it faces. Kairos sends yours to you as a question, and writes the others down. What fits no kind comes to you. Signs are words that give one of yours away, also when a session calls it something else.</p>
-    <div class="wide"><table class="table mid"><thead><tr><th>Kind</th><th>Who decides</th><th>Signs, with commas between</th><th></th></tr></thead><tbody>
-      ${fixed.map((one) => html`<tr key=${one.id}><td>${one.name}</td><td class="dim">You, in every project</td><td class="dim">${one.signs.join(', ')}</td><td></td></tr>`)}
+  const add = () => { if (id && !taken) { put([...kinds, { id, name: name.trim(), owner: true }]); setName(''); } };
+  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Decisions</h2><p class="dim" style="margin-bottom:6px">A session says which kind of decision it faces. Kairos sends yours to you as a question, and writes the others down. What fits no kind comes to you.</p>
+    <div class="wide"><table class="table mid"><thead><tr><th>Kind</th><th>Who decides</th><th></th></tr></thead><tbody>
+      ${fixed.map((one) => html`<tr key=${one.id}><td>${one.name}</td><td class="dim">You, in every project</td><td></td></tr>`)}
       ${kinds.map((one) => html`<tr key=${one.id}><td><input class="field" style="width:230px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
         <td><select class="field" style="width:130px" aria-label=${`Who decides: ${one.name}`} value=${one.owner ? 'owner' : 'agent'} onChange=${(e) => change(one, { owner: e.target.value === 'owner' })}><option value="owner">You</option><option value="agent">The agent</option></select></td>
-        <td>${one.owner && html`<input class="field" style="width:190px" aria-label=${`Signs of ${one.name}`} value=${(one.signs || []).join(', ')} onChange=${(e) => change(one, { signs: e.target.value.split(',').map((w) => w.trim()).filter(Boolean) })} />`}</td>
         <td><button type="button" class="tool" aria-label=${`Remove ${one.name}`} title="Remove" onClick=${() => put(kinds.filter((x) => x !== one))}><${Icon} name="x" size=${14} /></button></td></tr>`)}</tbody></table></div>
     <div class="row" style="margin-top:8px"><input class="field" style="width:260px" aria-label="Another kind of decision" placeholder="Another kind, such as Writing to customers" value=${name} onInput=${(e) => setName(e.target.value)} /><button type="button" class="btn" disabled=${!id || taken} onClick=${add}><${Icon} name="plus" size=${14} />Add</button></div></section>`;
 }

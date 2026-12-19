@@ -225,6 +225,11 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
         raise Refused(f'Unknown settings: {", ".join(sorted(unknown))}. Known: {", ".join(DEFAULTS)}.')
     _check_kinds(given)
     merged = {**before, **given}
+    if isinstance(merged['decision_kinds'], list):  # an earlier version kept words with each kind
+        merged['decision_kinds'] = [
+            {k: v for k, v in one.items() if k != 'signs'} if isinstance(one, dict) else one
+            for one in merged['decision_kinds']
+        ]
     check_states(merged['states'])
     _check_agents(merged['agents'])
     _check_workers(merged)
