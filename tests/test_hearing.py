@@ -854,10 +854,10 @@ def test_stop_while_its_program_is_being_opened(
             slow()
         return open_(self, job, first)
 
-    def slow_post(self: Runner, path: str, told: Row) -> object:
+    def slow_post(self: Runner, path: str, told: Row, **more: object) -> object:
         if path.startswith('jobs/') and told['error']:
             time.sleep(0.5)  # the stop that comes after it waits for this
-        answer = post(self, path, told)
+        answer = post(self, path, told, **more)
         if path.endswith('/key') and moment == 'with its key':
             slow()
         return answer
