@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from conftest import Hub, git
 from test_agents_door import PLUGIN, use
+from test_checks import BOX, ON, findings, job, ran, tells
 
 from kairos import address as address_
 from kairos import asks, floor, projects, spoken, tickets, tools
@@ -234,7 +235,7 @@ def test_the_owner_hears_at_the_first_start_what_was_cleaned_and_not_again(tmp_p
         store.close()
 
 
-def test_what_sessions_said_is_cleaned_by_that_very_address_in_that_project(tmp_path: Path) -> None:
+def test_what_sessions_said_is_cleaned_wherever_a_sign_in_stands_in_it(tmp_path: Path) -> None:
     odd = 'https://me:TO"KEN@github.com/me/private.git'
     old = held(tmp_path / 'data', odd)
     said = f'Cloned {odd} and https://me:OTHER@github.com/me/x'
@@ -246,14 +247,61 @@ def test_what_sessions_said_is_cleaned_by_that_very_address_in_that_project(tmp_
                 by='builder', at=1)  # fmt: skip
     old.close()
     new = Store(tmp_path / 'data')
-    cleaned = f'Cloned {CLEAN} and https://me:OTHER@github.com/me/x'
-    for project, now in (('mine', cleaned), ('other', said)):
-        assert new.one('SELECT said FROM sessions WHERE id = ?', project) == {'said': now}
-        assert new.one('SELECT text FROM session_log WHERE session = ?', project) == {'text': now}
-        wanted = {'text': now, 'words': now, 'names': {'called': now}}
+    cleaned = f'Cloned {CLEAN} and https://github.com/me/x'
+    for project in ('mine', 'other'):
+        assert new.one('SELECT said FROM sessions WHERE id = ?', project) == {'said': cleaned}
+        assert new.one('SELECT text FROM session_log WHERE session = ?', project) == {'text': cleaned}
+        wanted = {'text': cleaned, 'words': cleaned, 'names': {'called': cleaned}}
         asked = "SELECT text, words, names FROM activity WHERE kind = 'end' AND project = ?"
         assert new.one(asked, project) == wanted
     new.close()
+
+
+# Found by its form, not by the addresses a project has now: an @ that is no sign-in stays as it is.
+TEXT_AS_IT_IS = [
+    'Mail me@example.com or bob@example.org',
+    'git@github.com:me/private.git and ssh://git@github.com/me/private.git',
+    'See https://github.com/@me/private and https://example.com/a@b.com',
+    'Cloned https://github.com/me/private.git by me, with a@b.c',
+]
+TEXT_SIGNED_IN = {
+    'Cloned https://me:TOKEN@github.com/me/private.git now': 'Cloned https://github.com/me/private.git now',
+    'at https://me:TO/KEN@github.com/me/private.git now': 'at https://github.com/me/private.git now',
+    'at https://TOKEN@github.com/me/private now': 'at https://github.com/me/private now',
+    'at git://me:TOKEN@github.com/me/private now': 'at git://github.com/me/private now',
+    'mail me@example.com at https://me:TOKEN@github.com/me/x now': (
+        'mail me@example.com at https://github.com/me/x now'
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize('text', TEXT_AS_IT_IS)
+def test_text_with_an_at_that_is_no_sign_in_stays_as_it_is(text: str) -> None:
+    assert address_._without_sign_in(text) == text
+
+
+@pytest.mark.parametrize('text, cleaned', TEXT_SIGNED_IN.items())
+def test_a_sign_in_in_text_is_taken_out_by_its_form(text: str, cleaned: str) -> None:
+    assert address_._without_sign_in(text) == cleaned
+
+
+def test_a_json_value_is_cleaned_inside_its_strings_only(tmp_path: Path) -> None:
+    value = json.dumps({'prompt': f'Clone {SECRET} "now"', 'mail': 'me@example.com'})
+    assert address_._taken_out(value, True) == json.dumps(
+        {'prompt': f'Clone {CLEAN} "now"', 'mail': 'me@example.com'}
+    )
+    assert (
+        address_._taken_out('not json at all https://me:TO@github.com/x', True)
+        == 'not json at all https://github.com/x'
+    )
+    assert address_._taken_out(json.dumps({'mail': 'me@example.com'}), True) is None
+
+
+def test_an_address_with_a_space_around_it_is_refused_and_the_words_say_so(store: Store) -> None:
+    with pytest.raises(Refused, match='Take the spaces off the start and the end'):
+        projects.create(store, OWNER, 'mine', 'Mine', '', '  https://github.com/me/demo.git  ')
+    with pytest.raises(Refused, match='no password or token'):
+        projects.create(store, OWNER, 'mine', 'Mine', '', 'https://github.com/me/demo one.git')
 
 
 def holds_it(folder: Path) -> bool:
@@ -290,7 +338,12 @@ def test_when_another_program_was_in_the_way_the_next_start_writes_it_anew(tmp_p
     assert not holds_it(tmp_path / 'data')
 
 
-# What checks on main kept under the key main made of an address: a sign-in with a / in it stays in that key
+# What checks on main kept under a key with a sign-in: no address a project has now has that key, so it goes.
+# The finding a check made stays known under the clean key, when that key is the one listing of the repo.
+
+SLASH = 'https://me:SEC/RETTOK@github.com/me/ee'
+MADE = 'me/sec/rettok@github.com/me/ee'  # the key main made of it
+CLEAN_KEY = 'github.com/me/ee'
 
 
 def known(**kept: Any) -> dict[str, Any]:
@@ -312,63 +365,52 @@ def leaks(folder: Path, word: str) -> bool:
     return any(word.lower().encode() in one.read_bytes().lower() for one in folder.iterdir() if one.is_file())
 
 
-# An address as it was given, the key main made of it, and the key the address has now.
-KEYS = [
-    ('https://me:SEC/RETTOK@github.com/me/ee', 'me/sec/rettok@github.com/me/ee', 'github.com/me/ee'),
-    ('https://me:TOKEN@github.com/me/private.git', 'github.com/me/private', 'github.com/me/private'),
-    ('https://me:TO/KEN/X@github.com/me/p', 'me/to/ken/x@github.com/me/p', 'github.com/me/p'),
-]
-
-
-@pytest.mark.parametrize('given, made, now', KEYS)
-def test_checks_kept_under_the_key_with_a_sign_in_are_moved_and_nothing_of_it_stays(
-    given: str, made: str, now: str, tmp_path: Path
-) -> None:
-    old = held(tmp_path / 'data', given)
-    old.add('main_checks', project='mine', repo=made, name='ci.yml', data=known(seen=['1.1'], ticket='T-9'))
-    old.add('main_looks', project='mine', repo=made, machine='box', why='', at=1)
+def test_the_address_changed_before_opening_leaves_no_key_with_the_sign_in(tmp_path: Path) -> None:
+    old = held(tmp_path / 'data', SLASH)
+    old.set(
+        'projects', {'id': 'mine'}, repo='https://github.com/me/ee'
+    )  # the owner changed it, then it opened
+    old.add('main_checks', project='mine', repo=MADE, name='ci.yml', data=known(seen=['1.1'], ticket='T-9'))
+    old.add('main_looks', project='mine', repo=MADE, machine='box', why='', at=1)
     old.close()
     new = Store(tmp_path / 'data')
     assert new.all('SELECT repo, name, data FROM main_checks WHERE project = ?', 'mine') == [
-        {'repo': now, 'name': 'ci.yml', 'data': known(seen=['1.1'], ticket='T-9')}
+        {'repo': CLEAN_KEY, 'name': 'ci.yml', 'data': known(ticket='T-9')}
     ]
-    assert new.all('SELECT repo, machine, why, at FROM main_looks WHERE project = ?', 'mine') == [
-        {'repo': now, 'machine': 'box', 'why': '', 'at': 1}
-    ]
+    assert new.all('SELECT * FROM main_looks WHERE project = ?', 'mine') == []
     new.close()
     assert not leaks(tmp_path / 'data', 'rettok') and not leaks(tmp_path / 'data', 'to/ken')
 
 
-def test_a_row_under_the_clean_key_already_is_joined_with_the_moved_one(tmp_path: Path) -> None:
-    given, made, now = KEYS[0]
-    old = held(tmp_path / 'data', given)
-    earlier = known(seen=['1.1'], ticket='T-9', told=[['ci', 'a']])
-    later = known(seen=['2.1'], told=[['ci', 'a'], ['ci', 'b']])
-    earlier['jobs'] = {'test': {'order': [1, 1], 'failed': True}}
-    later['jobs'] = {'test': {'order': [2, 1], 'failed': False}, 'lint': {'order': [2, 1], 'failed': True}}
-    old.add('main_checks', project='mine', repo=made, name='ci.yml', data=earlier)
-    old.add('main_checks', project='mine', repo=now, name='ci.yml', data=later)
-    old.add('main_looks', project='mine', repo=made, machine='box', why='', at=1)
-    old.add('main_looks', project='mine', repo=now, machine='box', why='no_key', at=5)
-    old.add('main_looks', project='mine', repo=made, machine='other', why='', at=7)
+def test_a_repository_listed_twice_keeps_no_ticket_under_the_key_both_listings_share(tmp_path: Path) -> None:
+    old = held(tmp_path / 'data', SLASH)
+    old.set('projects', {'id': 'mine'}, repos=[{'name': 'b', 'address': 'https://github.com/me/ee'}])
+    old.add('main_checks', project='mine', repo=MADE, name='ci.yml', data=known(ticket='T-9'))
+    old.add('main_looks', project='mine', repo=MADE, machine='box', why='', at=1)
     old.close()
     new = Store(tmp_path / 'data')
-    (row,) = new.all('SELECT repo, data FROM main_checks WHERE project = ?', 'mine')
-    assert row['repo'] == now
-    assert row['data']['ticket'] == 'T-9'  # the finding made first stays the one
-    assert row['data']['seen'] == ['1.1', '2.1'] and row['data']['told'] == [['ci', 'a'], ['ci', 'b']]
-    assert row['data']['jobs'] == {'test': {'order': [2, 1], 'failed': False}, 'lint': later['jobs']['lint']}
-    assert row['data']['fails'] is True
-    looks = new.all('SELECT machine, why, at FROM main_looks WHERE project = ? ORDER BY machine', 'mine')
-    assert looks == [{'machine': 'box', 'why': 'no_key', 'at': 5}, {'machine': 'other', 'why': '', 'at': 7}]
+    assert new.all('SELECT * FROM main_checks') == []
+    assert new.all('SELECT * FROM main_looks') == []
     new.close()
     assert not leaks(tmp_path / 'data', 'rettok')
 
 
-def test_a_second_start_after_the_move_changes_nothing_in_those_tables(tmp_path: Path) -> None:
-    given, made, _ = KEYS[0]
-    old = held(tmp_path / 'data', given)
-    old.add('main_checks', project='mine', repo=made, name='ci.yml', data=known())
+def test_a_row_under_the_clean_key_stays_as_it_is_and_gets_no_ticket_of_the_old_one(tmp_path: Path) -> None:
+    old = held(tmp_path / 'data', SLASH)
+    there = known(seen=['2.1'], ticket='T-5')
+    old.add('main_checks', project='mine', repo=MADE, name='ci.yml', data=known(ticket='T-9'))
+    old.add('main_checks', project='mine', repo=CLEAN_KEY, name='ci.yml', data=there)
+    old.close()
+    new = Store(tmp_path / 'data')
+    assert new.all('SELECT repo, data FROM main_checks WHERE project = ?', 'mine') == [
+        {'repo': CLEAN_KEY, 'data': there}
+    ]
+    new.close()
+
+
+def test_a_second_start_after_the_rows_are_dropped_writes_nothing_in_those_tables(tmp_path: Path) -> None:
+    old = held(tmp_path / 'data', SLASH)
+    old.add('main_checks', project='mine', repo=MADE, name='ci.yml', data=known(ticket='T-9'))
     old.close()
     Store(tmp_path / 'data').close()
     db = sqlite3.connect(tmp_path / 'data' / 'kairos.sqlite', isolation_level=None)
@@ -379,19 +421,51 @@ def test_a_second_start_after_the_move_changes_nothing_in_those_tables(tmp_path:
     db.close()
 
 
-def test_a_second_start_searches_and_writes_nothing_again(tmp_path: Path) -> None:
-    held(tmp_path / 'data').close()
-    Store(tmp_path / 'data').close()
-    db = sqlite3.connect(tmp_path / 'data' / 'kairos.sqlite', isolation_level=None)
-    did: list[str] = []
-    db.set_trace_callback(did.append)
-    address_.clean(db)
-    assert did == ['BEGIN IMMEDIATE', 'PRAGMA user_version', 'SELECT id, repo, repos FROM projects', 'COMMIT']
-    # An older version that ran in between can have put one back.
-    db.execute("UPDATE projects SET repo = ? WHERE id = 'mine'", (SECRET,))
-    address_.clean(db)
-    assert db.execute("SELECT repo FROM projects WHERE id = 'mine'").fetchone()[0] == CLEAN
+def test_a_start_stopped_half_way_changes_nothing_and_the_next_one_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = held(tmp_path / 'data', SLASH)
+    old.add('activity', project='mine', kind='end', text=f'Cloned {SLASH}', words='', names={}, by='b', at=1)
+    old.add('main_checks', project='mine', repo=MADE, name='ci.yml', data=known(ticket='T-9'))
+    old.close()
+
+    def stopped(db: sqlite3.Connection) -> None:  # stopped after the texts were cleaned, before the checks
+        raise RuntimeError('stopped')
+
+    monkeypatch.setattr(address_, '_clean_checks', stopped)
+    with pytest.raises(RuntimeError, match='stopped'):
+        Store(tmp_path / 'data')
+    db = sqlite3.connect(tmp_path / 'data' / 'kairos.sqlite')
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 0
+    assert db.execute("SELECT text FROM activity WHERE kind = 'end'").fetchone()[0] == f'Cloned {SLASH}'
+    assert db.execute('SELECT COUNT(*) FROM main_checks').fetchone()[0] == 1
     db.close()
+    monkeypatch.undo()
+    new = Store(tmp_path / 'data')
+    assert new.one("SELECT text FROM activity WHERE kind = 'end'") == {
+        'text': 'Cloned https://github.com/me/ee'
+    }
+    assert new.all('SELECT repo FROM main_checks') == [{'repo': CLEAN_KEY}]
+    new.close()
+    assert not leaks(tmp_path / 'data', 'rettok') and not leaks(tmp_path / 'data', 'to/ken')
+
+
+def test_the_next_failure_names_the_finding_that_was_made_before_the_opening(tmp_path: Path) -> None:
+    first = Store(tmp_path / 'data')
+    projects.create(first, OWNER, 'mine', 'Mine', '', CLEAN, {'prefix': 'M'})
+    projects.update(first, OWNER, 'mine', settings={'main_checks': ON})
+    floor.hello(first, 'box', BOX)
+    tells(first, ran(1, job()), space='mine')
+    (made,) = findings(first)
+    first.set('projects', {'id': 'mine'}, repo='https://me:TO/KEN@github.com/me/private.git')
+    first.run("UPDATE main_checks SET repo = 'me/to/ken@github.com/me/private'")  # as main made the key
+    first.run('PRAGMA user_version = 0')
+    first.close()
+    new = Store(tmp_path / 'data')
+    other = job(tests=('tests/test_other.py::test_is_new',))  # not the test the finding names
+    tells(new, ran(2, other), space='mine')
+    assert [one['key'] for one in findings(new)] == [made['key']]
+    new.close()
 
 
 # On a machine

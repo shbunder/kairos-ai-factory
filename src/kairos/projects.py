@@ -120,6 +120,8 @@ def check_states(states: Any) -> None:
 
 def an_address(repo: str) -> str:
     """As Kairos keeps it: without a password or token, because a machine has its own sign-in."""
+    if repo != repo.strip():
+        raise Refused('Take the spaces off the start and the end of the repository address, then save again.')
     if not is_plain(repo):
         raise Refused(
             'Write the repository address plainly: https://host/path, git@host:path, ssh://git@host/path or a'

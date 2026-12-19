@@ -8,6 +8,7 @@ import json
 import re
 import sqlite3
 import time
+from collections import Counter
 from typing import Any
 
 # From here to the end of `nameless` is the same as in plugin/bin/origin.py, which stands alone on a machine.
@@ -73,20 +74,29 @@ TOLD = 'You work in the repository '  # as floor.py tells a session, with a name
 TOOK = 'sign-in taken out of '  # a mark, with the name of the repository: asks.py tells the owner, once
 # How far a database is, in its `user_version`: not looked at, its file still to be written anew, or done.
 NEW, TO_WRITE, DONE = 0, 1, 2
-SAID = (  # what sessions said, and the project a line of it belongs to
-    ('activity', 'text', 'project = ?'),
-    ('activity', 'words', 'project = ?'),
-    ('activity', 'names', 'project = ?'),
-    ('sessions', 'said', 'project = ?'),
-    ('session_log', 'text', 'session IN (SELECT id FROM sessions WHERE project = ?)'),
-    ('jobs', 'payload', 'session IN (SELECT id FROM sessions WHERE project = ?)'),
+# Where what sessions said or were given is kept, and whether that is JSON. Cleaned wherever it stands.
+SAID = (
+    ('activity', 'text', False),
+    ('activity', 'words', False),
+    ('activity', 'names', True),
+    ('sessions', 'said', False),
+    ('session_log', 'text', False),
+    ('jobs', 'payload', True),
+)
+WAY_NAMES = r'(?:https?|ssh|git|git\+ssh|ssh\+git|ftps?)'
+# A sign-in in running text, found by its form: what stands between :// and the @ before a host. Its name may
+# hold a / when it holds a : too. Not found by the addresses a project has now.
+SIGN_IN = re.compile(
+    rf'(?<![\w.+-]){WAY_NAMES}://(?P<name>[^\s<>\\@?#%]+)@{HOST}(?::\d+)?'
+    rf'(?:/[^\s"\'<>\\@?#%]*)?',
+    re.IGNORECASE,
 )
 
 
 def clean(db: sqlite3.Connection) -> None:
-    """What an earlier version kept as it was given: with each project, in what its sessions were told, and
-    in what they said, and under the key that checks of main kept for it. All of it, or nothing. A database
-    that was cleaned is not searched again, unless an older version put such an address back."""
+    """What an earlier version kept as it was given: in the addresses of each project, in what its sessions
+    were told and said, and in the checks of main kept under a key with a sign-in. All of it, or nothing. A
+    database that was cleaned is not searched again, unless an older version put such an address back."""
     db.execute('BEGIN IMMEDIATE')
     try:
         stands = db.execute('PRAGMA user_version').fetchone()[0]
@@ -95,10 +105,9 @@ def clean(db: sqlite3.Connection) -> None:
         if taken or stands == NEW:
             before = db.total_changes
             _clean_told(db)
-            # The longest first: one address can be the beginning of another.
-            for project, name, given in sorted(taken, key=lambda one: -len(one[2])):
-                _clean_said(db, project, given)
-                _clean_key(db, project, given)
+            _clean_said(db)
+            _clean_checks(db)
+            for project, name, _ in taken:
                 mark = (project, TOOK + name, time.time())
                 db.execute('INSERT OR REPLACE INTO marks (project, name, value) VALUES (?, ?, ?)', mark)
             for project in {one[0] for one in taken}:
@@ -138,93 +147,92 @@ def _clean_told(db: sqlite3.Connection) -> None:
             db.execute('UPDATE jobs SET payload = ? WHERE id = ?', (new, id))
 
 
-def _clean_said(db: sqlite3.Connection, project: str, given: str) -> None:
-    """Only this very address: any other text stays as it is."""
-    for table, column, its in SAID:
-        old, new = given, bare(given)
-        if column in ('names', 'payload'):  # kept as JSON, which writes a quote or backslash another way
-            old, new = (json.dumps(one, ensure_ascii=False)[1:-1] for one in (old, new))
-        db.execute(
-            f'UPDATE {table} SET {column} = replace({column}, ?, ?)'  # noqa: S608 - names from SAID
-            f' WHERE {its} AND instr({column}, ?)',
-            (old, new, project, old),
-        )
+def _clean_said(db: sqlite3.Connection) -> None:
+    """Each sign-in in what sessions said or were given, in any project, found by its form. A row is written
+    only when its text changes."""
+    for table, column, as_json in SAID:
+        found = db.execute(f'SELECT rowid, {column} FROM {table} WHERE instr({column}, ?)', ('://',))  # noqa: S608
+        for rowid, value in found.fetchall():
+            new = _taken_out(value, as_json)
+            if new is not None:
+                db.execute(f'UPDATE {table} SET {column} = ? WHERE rowid = ?', (new, rowid))  # noqa: S608
 
 
-def earlier_key(address: str) -> str:
-    """The key that main made of an address until KAI-116, and kept in the tables of checks. Its sign-in
-    stays in it when it has a / in it, in small letters."""
-    short = re.sub(r'^(https?://|ssh://|git://)?([^@/]+@)?', '', address.strip()).replace(':', '/', 1)
-    return re.sub(r'(\.git)?/*$', '', short).lower()
+def _taken_out(value: str, as_json: bool) -> str | None:
+    """The value with its sign-ins taken out, or None when none stands in it. A JSON value is read first, so
+    that a quote in it, written as \\", does not stand in the way."""
+    if as_json:
+        try:
+            data = json.loads(value)
+        except ValueError:
+            return _taken_out(value, False)
+        new = _in_json(data)
+        return json.dumps(new, ensure_ascii=False) if new != data else None
+    new = _without_sign_in(value)
+    return new if new != value else None
 
 
-def _clean_key(db: sqlite3.Connection, project: str, given: str) -> None:
-    """The checks and looks of the repository move from the key of the old address to the key it has now.
-    Where the new key is there already, both are kept as one: see `_joined`."""
+def _in_json(value: Any) -> Any:
+    if isinstance(value, str):
+        return _without_sign_in(value)
+    if isinstance(value, list):
+        return [_in_json(one) for one in value]
+    if isinstance(value, dict):
+        return {key: _in_json(one) for key, one in value.items()}
+    return value
+
+
+def _without_sign_in(text: str) -> str:
+    """The text with each sign-in taken out. Where it is not certain that something is one, it stays: an @
+    after a / is a path (https://host/@scope), and what is left must be an address written plainly."""
+
+    def out(one: re.Match[str]) -> str:
+        name = one['name']
+        if name.endswith('/') or ('/' in name and ':' not in name):
+            return one[0]
+        new = bare(one[0])
+        return new if new != one[0] and is_plain(new) else one[0]
+
+    return SIGN_IN.sub(out, text)
+
+
+def _clean_checks(db: sqlite3.Connection) -> None:
+    """The checks and looks of main kept under a key with a sign-in in it. No address a project has now has
+    that key, so the next look cannot find them: they go. The finding a check made stays known under the clean
+    key, when that key is the one listing of the repository and no row is there yet. Where another listing has
+    that key, the checks of both would join, so nothing is kept there."""
     from kairos.projects import repo_key  # projects is made on this module
 
-    old, new = earlier_key(given), repo_key(bare(given))
-    if old == new:
+    for id, repo, repos in db.execute('SELECT id, repo, repos FROM projects').fetchall():
+        addresses = [repo, *(one['address'] for one in json.loads(repos))]
+        listed = Counter(repo_key(bare(address)) for address in addresses)
+        for table in ('main_checks', 'main_looks'):
+            query = f'SELECT DISTINCT repo FROM {table} WHERE project = ? AND instr(repo, ?)'  # noqa: S608
+            for (key,) in db.execute(query, (id, '@')).fetchall():
+                if key in listed:
+                    continue
+                if table == 'main_checks':
+                    _ticket_under_clean_key(db, id, key, listed)
+                db.execute(f'DELETE FROM {table} WHERE project = ? AND repo = ?', (id, key))  # noqa: S608
+
+
+def _ticket_under_clean_key(db: sqlite3.Connection, id: str, key: str, listed: Counter[str]) -> None:
+    clean = key.rpartition('@')[2]
+    if listed[clean] != 1:
         return
-    checks = db.execute('SELECT name, data FROM main_checks WHERE project = ? AND repo = ?', (project, old))
-    for name, data in checks.fetchall():
+    rows = db.execute('SELECT name, data FROM main_checks WHERE project = ? AND repo = ?', (id, key))
+    for name, data in rows.fetchall():
+        ticket = json.loads(data)['ticket']
         there = db.execute(
-            'SELECT data FROM main_checks WHERE project = ? AND repo = ? AND name = ?', (project, new, name)
+            'SELECT 1 FROM main_checks WHERE project = ? AND repo = ? AND name = ?', (id, clean, name)
         ).fetchone()
-        if there is not None:
-            data = json.dumps(_joined(json.loads(data), json.loads(there[0])), ensure_ascii=False)
-        db.execute(
-            'DELETE FROM main_checks WHERE project = ? AND repo = ? AND name = ?', (project, old, name)
-        )
-        db.execute(
-            'INSERT OR REPLACE INTO main_checks (project, repo, name, data) VALUES (?, ?, ?, ?)',
-            (project, new, name, data),
-        )
-    looks = db.execute(
-        'SELECT machine, why, at FROM main_looks WHERE project = ? AND repo = ?', (project, old)
-    )
-    for machine, why, at in looks.fetchall():
-        there = db.execute(
-            'SELECT at FROM main_looks WHERE project = ? AND repo = ? AND machine = ?',
-            (project, new, machine),
-        ).fetchone()
-        if there is None or there[0] < at:  # the later look of the machine stays
+        if ticket and there is None:
+            kept = {'jobs': {}, 'ticket': ticket, 'fails': False, 'told': [], 'unnamed': [], 'seen': []}
+            kept['from'] = 0
             db.execute(
-                'INSERT OR REPLACE INTO main_looks (project, repo, machine, why, at) VALUES (?, ?, ?, ?, ?)',
-                (project, new, machine, why, at),
+                'INSERT INTO main_checks (project, repo, name, data) VALUES (?, ?, ?, ?)',
+                (id, clean, name, json.dumps(kept)),
             )
-        db.execute(
-            'DELETE FROM main_looks WHERE project = ? AND repo = ? AND machine = ?', (project, old, machine)
-        )
-
-
-def _joined(earlier: dict[str, Any], later: dict[str, Any]) -> dict[str, Any]:
-    """One check of a repository from two records, the one under the old key and the one under the new: the
-    finding made first stays, the later look of each job stays, and what each knew is kept, within the caps
-    of checks.py."""
-    from kairos.checks import MOST_JOBS, SEEN
-
-    jobs = dict(earlier['jobs'])
-    for name, job in later['jobs'].items():
-        if name not in jobs or jobs[name]['order'] < job['order']:
-            jobs[name] = job
-    waiting = [*earlier['unnamed'], *later['unnamed']]
-    froms = [one for one in (earlier['from'], later['from']) if one]
-    return {
-        **later,
-        'jobs': jobs,
-        'ticket': earlier['ticket'] or later['ticket'],
-        'fails': any(job['failed'] for job in jobs.values()),
-        'told': _once([*earlier['told'], *later['told']])[-MOST_JOBS:],
-        'unnamed': list({(one['run'], one['name']): one for one in waiting}.values()),
-        'seen': _once([*earlier['seen'], *later['seen']])[-SEEN:],
-        'from': min(froms, default=0),
-    }
-
-
-def _once(items: list[Any]) -> list[Any]:
-    """Each of these once, the first place kept."""
-    return [json.loads(one) for one in dict.fromkeys(json.dumps(item) for item in items)]
 
 
 def _written_anew(db: sqlite3.Connection) -> bool:
