@@ -277,8 +277,7 @@ def _first_leads(store: Store, name: str) -> None:
                     'SELECT 1 FROM sessions WHERE project = ? AND role = ? AND lead_of = ?', *talk
                 ):
                     continue
-                area = lead['id'] if lead['id'] == crew.ORCHESTRATOR else ''
-                able, _ = _able_machines(machines(store), settings, area, '', lead['id'])
+                able, _ = _able_machines(machines(store), settings, '', lead['id'])
                 here = project['repo'] and able and able[0]['id'] == name and _takes(able[0], project['repo'])
                 if not here:
                     continue
@@ -484,22 +483,18 @@ def _may_hand_out(store: Store, who: Who, project: str) -> None:
         raise Refused('Only the owner and the orchestrator hand out work.', 403)
 
 
-def _pick_machine(store: Store, settings: Row, area: str, wish: str, role: str) -> str:
+def _pick_machine(store: Store, settings: Row, wish: str, role: str) -> str:
     """For a lead, which needs no place and works on no repository of its own."""
-    able, why = _able_machines(machines(store), settings, area, wish, role)
+    able, why = _able_machines(machines(store), settings, wish, role)
     if why:
         raise Refused(why, 409)
     return able[0]['id']
 
 
-def _able_machines(every: list[Row], settings: Row, area: str, wish: str, role: str) -> tuple[list[Row], str]:
-    """The one asked for, else the one for this area, the agent's own, the project's, or any that is on. Else
-    why there is none."""
+def _able_machines(every: list[Row], settings: Row, wish: str, role: str) -> tuple[list[Row], str]:
+    """The one asked for, else the agent's own, the project's, or any that is on. Else why there is none."""
     agent = crew.program(settings, role)
-    own = crew.agent(settings, role)['machine']
-    if role == crew.ORCHESTRATOR:  # its place was an area before agents had one
-        wish = wish or own
-    name = wish or settings['areas'].get(area) or own or settings['machine']
+    name = wish or crew.agent(settings, role)['machine'] or settings['machine']
     if not name:
         able = [m for m in every if m['on'] and agent in m['report'].get('agents', [])]
         return able, '' if able else f'No machine with {agent} is on: the ticket can start when one is.'
@@ -796,10 +791,9 @@ def _waits(here: Scene, wish: Wish) -> Reason | None:
         return None
     if gone := [key for key in waits if key not in here.stands.state]:
         return Reason('waits', f'{ticket["key"]} waits for {", ".join(gone)}, which does not exist.')
-    early = here.settings['free_when'] == 'landed' and not ticket['needs_test']
     blocks = ', '.join(key for key in waits if key in ticket['blocked_by'])
     under = ', '.join(key for key in waits if key not in ticket['blocked_by'])
-    parts = [f'for {blocks} to be {"on the main branch" if early else "done"}'] if blocks else []
+    parts = [f'for {blocks} to be done'] if blocks else []
     parts += [f'for {under} to come as far as {here.title[goes_to]}'] if under else []
     return Reason('waits', f'{ticket["key"]} waits {" and ".join(parts)}.')
 
@@ -873,12 +867,12 @@ def _no_machine(here: Scene, wish: Wish) -> Reason | None:
 def _place(here: Scene, wish: Wish) -> tuple[str, Reason | None]:
     """The machine this session goes to: of those it may go to, the first with a place. Else why none."""
     return here.once(
-        _place_for, here, wish.ticket['area'], wish.machine, wish.role, wish.ticket['repo']
+        _place_for, here, wish.machine, wish.role, wish.ticket['repo']
     )  # fmt: skip
 
 
-def _place_for(here: Scene, area: str, wish: str, role: str, repo: str) -> tuple[str, Reason | None]:
-    able, why = _able_machines(here.machines, here.settings, area, wish, role)
+def _place_for(here: Scene, wish: str, role: str, repo: str) -> tuple[str, Reason | None]:
+    able, why = _able_machines(here.machines, here.settings, wish, role)
     if why:
         return '', Reason('machine', why)
     takes = [m for m in able if _takes(m, here.address[repo])]
@@ -1872,7 +1866,7 @@ def _details(store: Store, one: Row) -> Row:
         'called': crew.called(project, one),
         'ticket': one['ticket'],
         'branch': one['branch'],
-        'model': crew.agent(settings, one['role'])['model'] or settings['models'].get(one['role'], ''),
+        'model': crew.agent(settings, one['role'])['model'],
         'show': crew.agent(settings, one['role'])['shown'] and one['schedule'] is None,
         'colour': crew.agent(settings, one['role'])['colour'],
         'agent': crew.program(settings, one['role']),
@@ -2039,7 +2033,7 @@ def _tell_lead(store: Store, who: Who, talk: Talk, by: str, text: str, entries: 
         _check_may_start(who, talk.person)
         role_text(store, project, lead)  # one that nobody wrote yet does not start
         _check_ceilings(store, project, None)
-        place = _pick_machine(store, settings, lead if lead == crew.ORCHESTRATOR else '', '', lead)
+        place = _pick_machine(store, settings, '', lead)
         id = str(uuid.uuid4())
         _add_session(store, who, id, project, place, lead, lead, '', lead_of=talk.person)
         job = _tell(store, session(store, id), 'start', '', entries, branch='', folder='')

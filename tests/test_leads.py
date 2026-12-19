@@ -247,8 +247,8 @@ def test_a_lead_hears_that_its_machine_restarted(store: Store, leads: str) -> No
 
 def test_a_lead_runs_where_it_is_told(store: Store, leads: str) -> None:
     floor.hello(store, 'mac', {**BOX, 'name': 'Mac'})
-    areas = {'design': 'box', 'orchestrator': 'mac'}  # an area of tickets, and the place of the orchestrator
-    settings = {'areas': areas, 'machine': 'box', 'agents': agents(store, design={'machine': 'mac'})}
+    there = {'machine': 'mac'}
+    settings = {'machine': 'box', 'agents': agents(store, design=there, orchestrator=there)}
     projects.update(store, OWNER, leads, settings=settings)
     for lead, place in (('design', 'mac'), ('product', 'box'), ('orchestrator', 'mac')):
         floor.talk(store, OWNER, leads, 'Hello', lead)

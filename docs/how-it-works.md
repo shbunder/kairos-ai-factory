@@ -168,10 +168,8 @@ What stands against that is the project's setting on what a session may do witho
 
 A ticket can name others it waits for. The hub has one rule for when those are out of the way (`open_blockers` in `tickets.py`), and the board, starting a session and taking a ticket all use it.
 
-- **A ticket is free when the others are closed.** That holds unless the owner chooses otherwise in the project's settings.
-- **With `free_when` set to `landed`, on main is enough**: the other stands in the state `landed`, or in one in progress after it. A gate that a ticket waits for counts by where the gate itself stands.
-- **A ticket can say that it needs the test** (`needs_test`; on its page: *Waits until they are: Tested and done*). It then waits until the others are closed all the same.
-- **One that goes back from main holds again what did not begin yet.** The board shows the lock on those tickets again. A ticket that had begun goes on, and shows no lock; when it goes back to the backlog, it waits again. A wait that is added to a ticket in progress does hold it.
+- **A ticket is free when the others are closed.**
+- **A gate waits until every ticket under it came as far as the gate stands.**
 
 ## Decisions
 
