@@ -255,6 +255,26 @@ def test_a_session_reaches_only_the_lead_of_its_own_person(
     assert ('Bob (laptop)', 'For me only?') in conversation(store, bob, 'design')  # the name says whose key
 
 
+def test_a_lead_of_another_person_with_the_same_role_cannot_answer(
+    store: Store, people: People, leads: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start(store, 'design')  # the owner's design
+    monkeypatch.setattr(floor, '_check_may_start', lambda who, person='': None)  # as for a member's lead
+    people.invite('bob', thing='member')
+    bob = people.who('bob')
+    bob_hand = who_has(store, make_key(store, 'agent', 'laptop', 'thing', person=bob.id))
+    assert bob_hand is not None
+    asked = floor.ask_lead(store, bob_hand, 'thing', 'design', 'For bob only?')
+    does(store)  # starts bob's design
+    owners = lead_who(store, 'design')  # the owner's design: same role, another person
+    bobs = Who('agent', 'design', 'thing', floor.lead_now(store, floor.Talk('thing', 'design', bob.id))['id'])
+    with pytest.raises(Refused, match='Only the lead this question was asked of'):
+        floor.answer_question(store, owners, asked['id'], "Yes, from the owner's design.")
+    assert floor.lead_reply(store, bob_hand, asked['id'], asked['read'])['answer'] is None
+    floor.answer_question(store, bobs, asked['id'], 'Yes, for bob.')
+    assert floor.lead_reply(store, bob_hand, asked['id'], asked['read'])['answer'] == 'Yes, for bob.'
+
+
 # Endless talk stops
 
 
@@ -282,14 +302,77 @@ def test_two_leads_that_keep_asking_each_other_are_stopped(store: Store, leads: 
 # A lead that is not at work wakes only where Kairos may, and a question that wakes it counts
 
 
+def told_of(store: Store, lead: str, text: str) -> int:
+    """How many times the lead's conversation holds this question, as the session put it."""
+    return sum(1 for who, said in conversation(store, OWNER, lead) if who == 'laptop' and said == text)
+
+
 def test_a_lead_that_is_not_at_work_wakes_only_where_kairos_may(store: Store, leads: str) -> None:
     floor.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 95}]})
-    with pytest.raises(Refused, match='not at work'):
-        floor.ask_lead(store, HAND, 'thing', 'design', 'Wake up?')
+    asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Wake up?')  # kept, not refused
+    assert 'plan' in asked['waits']
     assert floor.thread(store, OWNER, 'thing', 'design') == []
+    assert floor.lead_now(store, floor.Talk('thing', 'design')) is None
+    floor.wake(store)  # the plan is still nearly used up: nothing is told
+    assert floor.lead_now(store, floor.Talk('thing', 'design')) is None
     floor.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 10}]})
-    floor.ask_lead(store, HAND, 'thing', 'design', 'Wake up?')
+    floor.wake(store)  # the plan is no longer full: the lead is woken, and told the question once
     assert floor.lead_now(store, floor.Talk('thing', 'design')) is not None
+    assert told_of(store, 'design', 'Wake up?') == 1
+    floor.wake(store)
+    assert told_of(store, 'design', 'Wake up?') == 1
+
+
+def test_a_question_that_waits_is_told_in_words_and_the_session_is_not_refused(
+    store: Store, hub: Hub, leads: str
+) -> None:
+    floor.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 95}]})
+    went, text = call(
+        hub,
+        'ask_lead',
+        hub.key('agent', 'laptop', 'thing'),
+        lead='design',
+        question='Later?',
+        project='thing',
+    )
+    assert went and 'The question waits' in text and 'plan' in text
+    assert read_number(text)  # the read number is given at once, all the same
+
+
+def test_a_question_that_waits_is_told_once_when_the_lead_is_at_work_for_another_reason(
+    store: Store, leads: str
+) -> None:
+    start(store, 'design')  # at work
+    says(store, 'design', 'Done.')  # idle now
+    floor.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 95}]})
+    asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Waiting?')
+    assert 'plan' in asked['waits'] and told_of(store, 'design', 'Waiting?') == 0
+    floor.talk(store, OWNER, 'thing', 'Hello again.', 'design')  # the owner writes: the lead is at work
+    does(store)
+    floor.wake(store)  # on a full plan, but the lead is at work: the question is told, and it was no wake
+    assert told_of(store, 'design', 'Waiting?') == 1
+    assert store.one('SELECT woke FROM lead_questions WHERE id = ?', asked['id'])['woke'] == 0
+    floor.wake(store)
+    assert told_of(store, 'design', 'Waiting?') == 1
+
+
+def test_two_question_wakes_are_spaced_by_quiet(
+    store: Store, leads: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start(store, 'design')
+    says(store, 'design', 'Done.')  # idle: not at work
+    first = floor.ask_lead(store, HAND, 'thing', 'design', 'First wake?')  # wakes it, at once
+    assert first['waits'] == ''
+    does(store)  # it takes the question
+    says(store, 'design', 'Done again.')  # idle again, a moment later
+    second = floor.ask_lead(store, HAND, 'thing', 'design', 'Second wake?')
+    assert 'moment' in second['waits']  # not a wake yet: it waits
+    assert told_of(store, 'design', 'Second wake?') == 0
+    floor.wake(store)  # still within QUIET of the first wake: still not told
+    assert told_of(store, 'design', 'Second wake?') == 0
+    monkeypatch.setattr(floor, 'QUIET', 0.0)  # the spacing has passed
+    floor.wake(store)
+    assert told_of(store, 'design', 'Second wake?') == 1
 
 
 def test_questions_that_wake_a_lead_use_up_the_hourly_number_of_wakes(
@@ -302,8 +385,9 @@ def test_questions_that_wake_a_lead_use_up_the_hourly_number_of_wakes(
     floor.ask_lead(store, HAND, 'thing', 'design', 'First wake?')  # one wake, and it counts
     does(store)  # it takes the question, and says nothing yet
     says(store, 'design', 'Done again.')  # idle again: not at work
-    with pytest.raises(Refused, match='not at work'):
-        floor.ask_lead(store, HAND, 'thing', 'design', 'Second wake?')
+    second = floor.ask_lead(store, HAND, 'thing', 'design', 'Second wake?')  # kept, not refused
+    assert 'too often' in second['waits']
+    assert told_of(store, 'design', 'Second wake?') == 0
 
 
 def test_a_question_to_a_lead_at_work_is_no_wake(

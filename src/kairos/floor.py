@@ -2105,7 +2105,9 @@ def ask_lead(store: Store, who: Who, project: str, lead: str, question: str) -> 
     """A session asks a lead of the project, in the conversation its person has with that lead. The question
     stands there with who asked, and the lead is told it as that session's words, never as the owner's, with a
     number to answer it by: see `answer_question`. The answer is read with `lead_reply`, and the session gets
-    the read number back here: nobody else gets it. Workers keep `ask_owner`."""
+    the read number back here: nobody else gets it. Workers keep `ask_owner`.
+    A lead that may not be woken now keeps the question, and it is told once when it may be: `waits` says why,
+    and is empty when the lead has it already. See `_tell_waiting`."""
     if who.kind != 'agent':
         raise Refused('Only a Claude session asks a lead this way. You talk to a lead in the chat.', 403)
     who.may_change(project)  # also a session on a schedule, which changes nothing but findings and comments
@@ -2122,24 +2124,38 @@ def ask_lead(store: Store, who: Who, project: str, lead: str, question: str) -> 
     if asker == lead:
         raise Refused('A lead does not ask itself.')
     talk = Talk(project, lead, _whose(store, who))  # the lead of the person behind this session, and no other
+    id, read = str(uuid.uuid4()), secrets.token_urlsafe(24)
     with store.change():
         _check_asks(store, project, talk, asker)
         current = lead_now(store, talk)
-        woke = not (current and current['state'] in AT_WORK)  # a question to a lead not at work wakes it
-        if woke and not _may_wake(store, talk):
-            raise Refused(
-                f'{lead.capitalize()} is not at work, and may not be woken up now: the plan is nearly'
-                ' used up,'
-                ' or it was woken too often. Try again later.',
-                409,
-            )
-        id, read = str(uuid.uuid4()), secrets.token_urlsafe(24)
+        at_work = bool(current and current['state'] in AT_WORK)  # a question to a lead at work is no wake
+        waits = '' if at_work else _wake_block(store, talk)  # a question to a lead not at work may wake it
         store.add(
             'lead_questions', id=id, project=project, lead=lead, person=talk.person, asker=who.name,
-            asker_lead=asker, question=question, read_hash=_digest(read), woke=int(woke), at=now(),
+            asker_lead=asker, question=question, read_hash=_digest(read), woke=0, told=None, at=now(),
         )  # fmt: skip
-        _to_lead(store, who, talk, who.name, question, [spoken.by(who, 'lead_asked', question, number=id)])
-    return {'id': id, 'read': read, 'lead': lead}
+        if not waits:
+            _tell_question(store, who, talk, id, who.name, question, woke=not at_work)
+    return {'id': id, 'read': read, 'lead': lead, 'waits': waits}
+
+
+def _tell_question(
+    store: Store, who: Who, talk: Talk, id: str, asker: str, question: str, woke: bool
+) -> None:
+    """The question is put to its lead, once, in its conversation with the name of who asked. It counts as a
+    wake when it woke the lead, and the time it is told is the time of that wake."""
+    with store.change():
+        if store.run(
+            'UPDATE lead_questions SET told = ?, woke = ? WHERE id = ? AND told IS NULL', now(), int(woke), id
+        ):
+            _to_lead(
+                store,
+                who,
+                talk,
+                asker,
+                question,
+                [spoken.by(Who('agent', asker), 'lead_asked', question, number=id)],
+            )
 
 
 def _digest(secret: str) -> str:
@@ -2296,6 +2312,8 @@ def wake(store: Store) -> list[str]:
         project = row['id']
         talk = Talk(project)  # the owner's: only the owner has an orchestrator yet
         with apart(project):
+            # Questions of sessions kept for their lead: told whatever the owner's settings say.
+            _tell_waiting(store, project)
             if not projects.get(store, project)['settings']['coordinator']:
                 store.run('DELETE FROM marks WHERE project = ? AND name = ?', project, _told_mark(talk))
                 continue
@@ -2323,6 +2341,23 @@ def wake(store: Store) -> list[str]:
     return told
 
 
+def _tell_waiting(store: Store, project: str) -> None:
+    """The questions of sessions that waited for their lead are told once: when the lead is at work for
+    another reason, or may be woken now. Until then they keep waiting, and a restart of the hub loses none."""
+    for row in store.all(
+        'SELECT * FROM lead_questions WHERE project = ? AND told IS NULL ORDER BY at', project
+    ):
+        talk = Talk(project, row['lead'], row['person'])
+        current = lead_now(store, talk)
+        at_work = bool(current and current['state'] in AT_WORK)
+        if not at_work and _wake_block(store, talk):
+            continue
+        try:
+            _tell_question(store, KAIROS, talk, row['id'], row['asker'], row['question'], woke=not at_work)
+        except Refused:
+            continue  # no machine is on, or the day is full: the next round tries again
+
+
 def _told_mark(talk: Talk) -> str:
     """The name of the mark up to where this person's orchestrator was told what happened."""
     return f'told {talk.person}' if talk.person else 'told'
@@ -2348,21 +2383,33 @@ def _wakes(one: Row) -> bool:
 
 
 def _may_wake(store: Store, talk: Talk) -> bool:
-    """Not while it is at work, not too often, and not when the plan is nearly used up."""
+    """Not while it is at work, and not where `_wake_block` says no."""
     one = lead_now(store, talk)
     if one and one['state'] in ('queued', 'starting', 'working'):
         return False
+    return _wake_block(store, talk) == ''
+
+
+def _wake_block(store: Store, talk: Talk) -> str:
+    """Why a lead that is not at work may not be woken up now, in words for the session that asks; '' when it
+    may be. Not when the plan is nearly used up, not too often in an hour, and not within QUIET of the last
+    wake."""
     if any(plan_full(m) for m in machines(store) if m['on']):
-        return False
-    # Woken by news, or by a question of a session: both are wakes, and count the same.
+        return 'the Claude plan is nearly used up'
+    # Woken by news, or by a question of a session: both are wakes, and count the same. A question counts from
+    # the time it was told, which is the time it woke the lead.
     before = store.all(
         "SELECT at FROM messages WHERE project = ? AND lead = ? AND person = ? AND who = 'Kairos' AND at > ?"
-        ' UNION ALL SELECT at FROM lead_questions WHERE project = ? AND lead = ? AND person = ?'
-        ' AND woke = 1 AND at > ? ORDER BY at',
+        ' UNION ALL SELECT told AS at FROM lead_questions WHERE project = ? AND lead = ? AND person = ?'
+        ' AND woke = 1 AND told > ? ORDER BY at',
         talk.project, talk.lead, talk.person, now() - 3600,
         talk.project, talk.lead, talk.person, now() - 3600,
     )  # fmt: skip
-    return len(before) < TOLD_AN_HOUR and (not before or now() - before[-1]['at'] >= QUIET)
+    if len(before) >= TOLD_AN_HOUR:
+        return 'it was woken too often in the last hour'
+    if before and now() - before[-1]['at'] < QUIET:
+        return 'it was woken a moment ago'
+    return ''
 
 
 def tell_lead(store: Store, project: str, entries: list[spoken.Entry]) -> bool:

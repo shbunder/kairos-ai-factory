@@ -340,9 +340,18 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         sessions opened by hand ask this way; a worker asks `ask_owner`.
 
         Waits up to half a minute for the answer. If it has none yet, go on, and call `lead_answer` with `id`
-        and `read`. A lead that is not at work is woken only where Kairos allows it."""
+        and `read`. A lead that is not at work is woken only where Kairos allows it; where it does not, the
+        question waits, and the lead is told it once that changes."""
         me, here_id = who(), here(project)
         asked = await asyncio.to_thread(floor.ask_lead, store, me, here_id, lead, question)
+        if asked['waits']:  # kept for the lead: nothing to wait for now
+            found = floor.lead_reply(store, me, asked['id'], asked['read'])
+            told = (
+                f'{lead.capitalize()} is not at work, and may not be woken up now: {asked["waits"]}.'
+                ' The question waits, and'
+                f' {lead} is told it once that changes. Call lead_answer with id and read for the answer.'
+            )
+            return {**found, 'read': asked['read'], 'told': told}
         until = time.monotonic() + floor.WAIT
         while True:
             after = store.count
