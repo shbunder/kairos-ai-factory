@@ -52,7 +52,7 @@ DEFAULTS: Row = {
     # Who works here. The id is the role: its text is the document roles/<id>, or the factory's own.
     # `machine`: where it runs, if not where the project does. `at_once`: 0 is as many as there is room for.
     # `model`: which model it thinks with; none is what the machine uses. `shown`: its sessions are also
-    # seen in the coding agent's own app; left out, only those of the orchestrator are. `runs`: the coding
+    # seen in the coding agent's own app; left out, only those of the leads are. `runs`: the coding
     # agent it works with, if not the project's. `lead`: people talk to it, and it has no tickets; the
     # orchestrator always is one, and the others are workers unless this says so. `about`: what people go to
     # a lead for, in one line; left out, the known leads have one (`crew.ABOUT`).

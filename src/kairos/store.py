@@ -150,6 +150,9 @@ GROWN = (
     # Who answered, and who said a line to a session. Empty on what is older than that.
     ('asks', 'answered_by', "TEXT NOT NULL DEFAULT ''"),
     ('session_log', 'by', "TEXT NOT NULL DEFAULT ''"),
+    # What the agent's own record of the conversation knows this line by. The last one says how far Kairos
+    # was told. Empty on what is older than that, and on what is in no such record.
+    ('session_log', 'mark', "TEXT NOT NULL DEFAULT ''"),
     # `member` or `guest` when somebody the owner invited did this; empty otherwise.
     ('asks', 'invited', "TEXT NOT NULL DEFAULT ''"),
     ('activity', 'invited', "TEXT NOT NULL DEFAULT ''"),

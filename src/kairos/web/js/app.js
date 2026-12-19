@@ -128,7 +128,7 @@ function App() {
   const page = !inProject ? (at[0] === 'settings' ? html`<${Settings} overview=${overview} look=${look} setLook=${setLook} />` : html`<${Home} overview=${overview} />`)
     : !project ? html`<${Problem} error=${new Error(`There is no project ${id}.`)} />`
     : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, decisions: html`<${Decisions} key=${id} project=${project} />`, activity: html`<${Activity} project=${project} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
-  const crew = inProject && project && ((at[2] || 'board') === 'board' || (at[2] === 'sessions' && !part[0])) && html`<${Crew} project=${project} sessions=${mine} asks=${asks} me=${overview.me.id} on=${overview.machines.some((m) => m.on)} here=${here} open=${talking} aside=${!!part[0]} />`;
+  const crew = inProject && project && ((at[2] || 'board') === 'board' || (at[2] === 'sessions' && !part[0])) && html`<${Crew} project=${project} sessions=${mine} asks=${asks} me=${overview.me.id} machines=${overview.machines} here=${here} open=${talking} aside=${!!part[0]} />`;
   const plan = overview.machines.filter((m) => m.on).flatMap((m) => m.report.plan || []).sort((a, b) => b.percent - a.percent)[0];
   const working = sessions.filter(atWork).length;
 

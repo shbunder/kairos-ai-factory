@@ -639,7 +639,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.post('/api/runner/report')
     def report(told: Json, name: str = machine) -> Row:
         floor.report(store, name, told)
-        return {'repos': _repos(store)}
+        return {'repos': _repos(store), 'stay': floor.staying(store, name)}
 
     @hub.post('/api/runner/take')
     async def take(request: Request, name: str = machine) -> list[Row]:
@@ -670,7 +670,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/runner/sessions/{id}/key')
     def session_key(id: str, name: str = machine) -> Row:
-        return {'key': floor.new_key(store, name, id)}
+        return {'key': floor.new_key(store, name, id), 'told': floor.told_up_to(store, id)}
 
 
 def _check_routes(hub: FastAPI, store: Store, door: Door) -> None:

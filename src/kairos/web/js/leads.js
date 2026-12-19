@@ -19,10 +19,21 @@ export function tints(team) {
 
 const OVER = ['ended', 'failed'];
 
+// A moment, as short as it can be said: the time today, else with the day.
+function since(at) {
+  const [then, today] = [new Date(at * 1000), new Date()];
+  const time = { hour: '2-digit', minute: '2-digit' };
+  return then.toLocaleString('en-GB', then.toDateString() === today.toDateString() ? time : { day: 'numeric', month: 'short', ...time });
+}
+
 // How your own lead is now: the state for its colour, and the words. `me`: whose leads count; '' is the owner.
-export function leadNow(lead, { sessions, asks, me, on }) {
+// `away`: the machine it lives on, when that is off. What you say is kept until it is back.
+export function leadNow(lead, { sessions, asks, me, on, machines = [] }) {
   const mine = sessions.filter((s) => s.role === lead.id && s.lead_of === me);
-  const state = mine.find((s) => !OVER.includes(s.state))?.state;
+  const one = mine.find((s) => !OVER.includes(s.state));
+  const state = one?.state;
+  const away = one && machines.find((m) => m.id === one.machine && !m.on);
+  if (away) return { state: 'off', words: `Away since ${since(away.seen)}`, away };
   if (state === 'waiting' || asks.some((a) => a.yours && mine.some((s) => s.id === a.session))) return { state: 'waiting', words: 'Waits for you' };
   if (state === 'working') return { state, words: 'At work' };
   if (state === 'queued' || state === 'starting') return { state: 'working', words: 'Starting' };
