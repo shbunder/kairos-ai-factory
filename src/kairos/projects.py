@@ -66,11 +66,10 @@ DEFAULTS: Row = {
         {'id': 'lander', 'name': 'Lander', 'machine': '', 'at_once': 0},
     ],
     'permission_mode': 'auto',
-    # Which role works on a ticket that stands here, and whether sessions start by themselves.
+    # Which role works on a ticket that stands here.
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
     # The same for a gate: a ticket over other tickets, worked on once they all came as far as it stands.
     'gate_workers': {'landed': 'tester'},
-    'auto': False,
     # The orchestrator hears what happens on the board and hands out the work itself.
     'coordinator': False,
     # The kinds of decision here, and which are the owner's. Those that always are stand in sorting.py.
@@ -204,7 +203,7 @@ def _runs(settings: Row, agent: str | None) -> str:
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
-        'auto', 'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents',
+        'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents',
         'decision_kinds', 'agent',
     )  # fmt: skip
     for rule in rules:

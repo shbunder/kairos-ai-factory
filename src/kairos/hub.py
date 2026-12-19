@@ -171,7 +171,6 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             proven.settle,
             schedule.hold,
             schedule.start,  # before the tickets, which would take each place that comes free
-            floor.dispatch,
             floor.wake,
             floor.tell_ceilings,
             floor.tell_overturned,

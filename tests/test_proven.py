@@ -237,7 +237,6 @@ def test_a_branch_deleted_before_it_landed_does_not(store: Store, builder: Who, 
 
 
 def test_a_refusal_is_on_the_ticket_and_the_owner_is_asked_nothing(store: Store, builder: Who) -> None:
-    projects.update(store, OWNER, 'thing', settings={'auto': True})
     sees(store)
     for _ in range(2):
         refused(store, builder, 'T-1 does not close: 2 commits of story/T-1 not on main, as Box sees it')
@@ -246,7 +245,7 @@ def test_a_refusal_is_on_the_ticket_and_the_owner_is_asked_nothing(store: Store,
     told = [a for a in tickets.full(store, OWNER, 'thing', 'T-1')['activity'] if a['kind'] == 'unproven']
     assert [a['by'] for a in told] == [builder.name]  # once, however often it tries
     floor.end(store, builder.session or '', 'ended')
-    assert floor.dispatch(store) == ['T-1']  # nothing is held up
+    assert floor.start(store, OWNER, 'thing', 'T-1')['state'] == 'queued'  # nothing is held up
 
 
 def test_the_reason_follows_what_the_machines_see_and_goes(store: Store, builder: Who) -> None:

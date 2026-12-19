@@ -72,10 +72,10 @@ def test_the_board_says_who_has_a_ticket(store: Store, project: str) -> None:
 
 
 def test_an_agent_that_was_given_a_ticket_gets_it_and_hands_it_on(store: Store, project: str) -> None:
-    ready(store, auto=True)
+    ready(store)
     tickets.edit(store, BOSS, project, 'T-1', assignee='tester')
     assert has(store) == ('QA', 'assigned')
-    assert floor.dispatch(store) == ['T-1']
+    floor.start(store, BOSS, project, 'T-1')
     one = floor.session(store, tickets.get(store, project, 'T-1')['session'])
     assert one['role'] == 'tester'
     tickets.move(store, OWNER, project, 'T-1', 'built')
@@ -83,9 +83,8 @@ def test_an_agent_that_was_given_a_ticket_gets_it_and_hands_it_on(store: Store, 
 
 
 def test_a_ticket_of_a_person_is_not_handed_to_an_agent(store: Store, project: str) -> None:
-    ready(store, auto=True)
+    ready(store)
     tickets.edit(store, OWNER, project, 'T-1', assignee='@owner')
-    assert floor.dispatch(store) == []
     with pytest.raises(Refused, match='T-1 is for The owner'):
         floor.start(store, BOSS, project, 'T-1', 'builder')
     with pytest.raises(Refused, match='T-1 is for The owner'):
@@ -138,17 +137,6 @@ def test_no_agents_session_claims_a_persons_ticket(store: Store, project: str) -
     assert has(store) == ('The owner', 'at work')
 
 
-def test_starting_by_itself_looks_again_at_whose_ticket_it_is(
-    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ready(store, auto=True)
-    before = tickets.board(store, OWNER, project)
-    for_the_owner(store)  # just after the round read the board
-    monkeypatch.setattr(floor, '_waiting_for_a_worker', lambda *_: before)
-    assert floor.dispatch(store) == []
-    assert tickets.get(store, project, 'T-1')['session'] is None
-
-
 def test_only_people_and_the_orchestrator_hand_out_tickets(store: Store, project: str) -> None:
     ready(store)
     id = floor.start(store, OWNER, project, 'T-1')['id']
@@ -163,11 +151,10 @@ def test_only_people_and_the_orchestrator_hand_out_tickets(store: Store, project
 
 
 def test_an_agent_works_on_so_many_at_once_whoever_starts_it(store: Store, project: str) -> None:
-    ready(store, 'T-1', 'T-2', auto=True, agents=crew(builder={'at_once': 1}))
+    ready(store, 'T-1', 'T-2', agents=crew(builder={'at_once': 1}))
     id = floor.start(store, OWNER, project, 'T-1')['id']
     with pytest.raises(Refused, match='Builder is at work on 1, and does at most 1 at once'):
         floor.start(store, OWNER, project, 'T-2')
-    assert floor.dispatch(store) == []
     floor.end(store, id, 'ended')
     floor.start(store, OWNER, project, 'T-2')
     with pytest.raises(Refused, match='at most 1 at once'):

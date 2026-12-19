@@ -113,15 +113,6 @@ def test_a_session_opened_elsewhere_counts_where_its_ticket_is(store: Store, pro
     assert floor.session(store, 'by-hand')['project'] == project
 
 
-def test_one_odd_project_does_not_stop_the_others(store: Store, project: str) -> None:
-    floor.hello(store, 'box', BOX)
-    projects.create(store, OWNER, 'able', 'Able', settings={'auto': True, 'prefix': 'A'})
-    with pytest.raises(Refused):
-        projects.update(store, OWNER, project, settings={'auto': True, 'workers': {'ready': None}})
-    tickets.add(store, OWNER, 'able', 'Go', state='ready')
-    assert floor.dispatch(store) == ['A-1']
-
-
 # On a machine
 
 

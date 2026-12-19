@@ -113,8 +113,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         agents (a list of {id, name, machine, at_once, lead, about}; the id is the role, with its text in the
         document roles/<id>; `lead`: people talk to it, and it gets no tickets; `about`: what they go to it
         for, in one line; only the owner changes them; left out, a new project has the standard ones),
-        decision_kinds (which decisions are the owner's; only the owner changes them), auto (start
-        sessions by itself)."""
+        decision_kinds (which decisions are the owner's; only the owner changes them)."""
         return projects.create(store, who(), id, name, about, repo, settings)
 
     @mcp.tool(annotations=change)
