@@ -5,6 +5,7 @@ check: ## everything that must pass
 	uv run ruff check src tests plugin
 	uv run pyrefly check src
 	for file in src/kairos/web/js/*.js; do node --check --input-type=module < $$file || exit 1; done
+	! grep -rnE '^(<{7}|\|{7}|={7}|>{7})( |$$)' --include='*.js' --include='*.css' --include='*.html' src/kairos/web
 	uv run pytest
 
 fmt:

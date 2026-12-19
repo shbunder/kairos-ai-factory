@@ -2147,20 +2147,28 @@ def _tell_lead(store: Store, who: Who, talk: Talk, by: str, text: str, entries: 
     is over: that one stays so. Answers the job."""
     project, lead = talk.project, talk.lead
     with store.change():
+        entries, no_gate = _with_no_gate(store, project, lead, entries)
         if one := lead_now(store, talk):
-            return _say(store, who, one, text, by, entries)
-        settings = projects.get(store, project)['settings']
-        crew.check_lead(settings, lead)
-        _check_may_start(who, talk.person)
-        role_text(store, project, lead)  # one that nobody wrote yet does not start
-        _check_ceilings(store, project, None)
-        place = _pick_machine(store, settings, lead if lead == crew.ORCHESTRATOR else '', '', lead)
-        _check_knows_leads(store, place, lead)
-        id = str(uuid.uuid4())
-        _add_session(store, who, id, project, place, lead, lead, '', lead_of=talk.person)
-        job = _tell(store, session(store, id), 'start', '', entries, branch='', folder='')
-    store.tell(project, 'sessions')
+            job = _say(store, who, one, text, by, entries)
+        else:
+            job = _start_lead(store, who, talk, entries)
+            store.tell(project, 'sessions')
+        _mark_no_gate(store, project, no_gate)  # told in the same step as the message that carries it
     return job
+
+
+def _start_lead(store: Store, who: Who, talk: Talk, entries: list[spoken.Entry]) -> str:
+    project, lead = talk.project, talk.lead
+    settings = projects.get(store, project)['settings']
+    crew.check_lead(settings, lead)
+    _check_may_start(who, talk.person)
+    role_text(store, project, lead)  # one that nobody wrote yet does not start
+    _check_ceilings(store, project, None)
+    place = _pick_machine(store, settings, lead if lead == crew.ORCHESTRATOR else '', '', lead)
+    _check_knows_leads(store, place, lead)
+    id = str(uuid.uuid4())
+    _add_session(store, who, id, project, place, lead, lead, '', lead_of=talk.person)
+    return _tell(store, session(store, id), 'start', '', entries, branch='', folder='')
 
 
 def _check_knows_leads(store: Store, name: str, lead: str) -> None:
@@ -2346,6 +2354,64 @@ def tell_lead(store: Store, project: str, entries: list[spoken.Entry]) -> bool:
         return False
     _to_lead(store, KAIROS, talk, 'Kairos', spoken.build(entries), entries)
     return True
+
+
+def tell_no_gate(store: Store) -> None:
+    """One round: the orchestrator is told once of each ticket on landed that no gate tests (see
+    `tickets.without_gate`). Where the owner does not coordinate, nothing is sent here: the board shows it,
+    and the orchestrator hears it with the next message it gets anyway (see `_with_no_gate`)."""
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        project = row['id']
+        if not projects.get(store, project)['settings']['coordinator']:
+            continue
+        try:
+            with store.change():
+                entries, keys = _no_gate_news(store, project)
+                if keys and tell_lead(store, project, entries):
+                    _mark_no_gate(store, project, keys)
+        except Refused:
+            continue  # no machine is on, or the day is full: the next round tries again
+        except Exception as problem:  # the other projects hear theirs
+            print(f'kairos: the gates of {project} could not be told: {problem!r}', flush=True)
+
+
+def _no_gate_news(store: Store, project: str) -> tuple[list[spoken.Entry], list[str]]:
+    """What is not yet told of the tickets on main under no gate: at most LAST of them named, and the
+    number of the rest. The keys named are the ones to mark once they are told."""
+    untold = [key for key in tickets.without_gate(store, project) if not _told_no_gate(store, project, key)]
+    named = untold[:LAST]
+    entries = [spoken.by(KAIROS, 'no_gate', ticket=key) for key in named]
+    if len(untold) > len(named):
+        entries.append(spoken.by(KAIROS, 'no_gate_more', number=len(untold) - len(named)))
+    return entries, named
+
+
+def _with_no_gate(
+    store: Store, project: str, lead: str, entries: list[spoken.Entry]
+) -> tuple[list[spoken.Entry], list[str]]:
+    """Where the owner does not coordinate, the orchestrator hears the tickets on main under no gate with the
+    next message it is sent anyway, and not otherwise. Returns the entries to send and the keys told with
+    them."""
+    if projects.get(store, project)['settings']['coordinator'] or lead != crew.ORCHESTRATOR:
+        return entries, []
+    extra, named = _no_gate_news(store, project)
+    return [*extra, *entries], named
+
+
+def _mark_no_gate(store: Store, project: str, keys: list[str]) -> None:
+    for key in keys:
+        store.put('marks', ('project', 'name'), project=project, name=_no_gate_mark(key), value=now())
+
+
+def _no_gate_mark(key: str) -> str:
+    return f'no gate {key}'
+
+
+def _told_no_gate(store: Store, project: str, key: str) -> bool:
+    return (
+        store.one('SELECT 1 FROM marks WHERE project = ? AND name = ?', project, _no_gate_mark(key))
+        is not None
+    )
 
 
 def _news_entries(store: Store, news: list[Row]) -> list[spoken.Entry]:

@@ -1,8 +1,8 @@
 """Decisions: what was decided, why, and by whom: the owner, an agent, or a rule of Kairos.
 
 A session says what it would do and which kind of decision that is. Whether it may decide that itself is
-said here, by the project's list (see `sorting`). What is the owner's becomes a question, and is decided
-when the owner answers it.
+said here, by the project's list (see `sorting`). What is the owner's becomes a question, in words for the
+owner, and is decided when the owner answers it.
 """
 
 from kairos import asks, crew, projects, sorting, tickets
@@ -11,7 +11,6 @@ from kairos.store import Row, Store, new_id, now
 from kairos.who import Who
 
 WEEK = 7 * 86400.0
-YES = 'Yes, do this'
 
 
 def record(
@@ -24,8 +23,11 @@ def record(
     options: list[str] | None = None,
     ticket: str = '',
     session: str = '',
+    question: str = '',
+    answers: list[str] | None = None,
 ) -> Row:
-    """`session`: for one opened by hand, so its question shows where it came from."""
+    """`session`: for one opened by hand, so its question shows where it came from. `question` and `answers`:
+    what the owner is asked, when it is theirs. Without them it goes back to the session."""
     who.may_change(project)
     settings = projects.get(store, project)['settings']
     if not what.strip() or not why.strip():
@@ -36,14 +38,19 @@ def record(
         tickets.get(store, project, ticket)
     options = [one for one in options or [] if one.strip() and one != what]
     name, sent = sorting.sort(settings, kind.strip(), f'{what}\n\n{why}')
+    if sent and not (question.strip() and answers):
+        raise Refused(
+            f'Not decided: this is for the owner, and nobody asked them yet. They would be told: "{sent}"'
+            ' Call this again with `question` and `answers`: one question, and two to four answers, first the'
+            f' one you advise.{asks.HOW}'
+        )
     with store.change():
         ask = None
         if sent:
-            advice = f'{why}\n\nWhy this comes to you. {sent}'
-            choices = [YES, *(options or ['No'])]
-            ask = asks.add(
-                store, who, project, f'To decide: {what}', advice, choices, ticket or None,
-                session=session or None,
+            # Also the session's own words: they are what is written down, and the question may say less.
+            below = f'What is written down: {what}\n\nWhy this comes to you. {sent}'
+            ask = asks.ask(
+                store, who, project, question, why, answers, ticket or None, session or None, below
             )['id']  # fmt: skip
         else:
             tickets.note(store, project, ticket or None, 'decided', f'Decided: {what}', who)

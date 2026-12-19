@@ -45,6 +45,9 @@ SAYS = {
     'fails_more': 'more fails in a check on the main branch than this finding said',
     'fails_again': 'a check fails on the main branch again. It passed since this finding was made',
     'passes': 'a check on the main branch passes again: every job that failed has passed',
+    'no_gate': 'a ticket is on main under no gate: no tester starts on it, so it never reaches done.'
+    ' Put it under a gate, or mark it done with a reason',
+    'no_gate_more': 'more tickets are on main under no gate, not named here: they come in a later message',
     # to a session on a schedule
     'known': 'this ticket is open already. Add it no second time',
     # questions and answers
