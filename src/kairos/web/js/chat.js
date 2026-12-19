@@ -1,5 +1,5 @@
 // One conversation for each lead of a project. The lead runs as a session on one of the machines.
-import { html, useRef, useEffect, Icon, useData, act, Markdown, Say, ago, mayRule, putAway, whyNoLink } from './lib.js';
+import { html, useRef, useEffect, Icon, useData, act, Markdown, Say, ago, mayRule } from './lib.js';
 import { Tabs, youCan } from './crew.js';
 import { leadNow } from './leads.js';
 
@@ -16,14 +16,6 @@ export function Chat({ leads, id, width, ...more }) {
 // For whoever cannot talk to a lead yet. The conversation there is, is the owner's.
 const Private = ({ project, lead }) => html`<div class="thread"><div class="empty" style="padding:6px 0"><h2>This conversation is private</h2><p>Only the owner can talk to ${lead.name} for now, and what they say to each other does not show here.</p><p>${youCan(project)}</p></div></div>`;
 
-// Where the same conversation is in the Claude app, and the name it has there. Without that, why not.
-function InClaude({ one, lead, project, machines }) {
-  const named = one?.seen_as || `${project.name} - ${lead.name}`;
-  if (one?.address && !putAway(one, machines)) return html`<a class="row in-claude" href=${one.address} target="_blank" rel="noreferrer" title="Open the same conversation in the Claude app"><span class="cut">In Claude: ${named}</span><${Icon} name="external-link" size=${12} /></a>`;
-  const why = !lead.shown ? 'Set to not show in Claude' : !one ? 'Opens in Claude when you write to it' : putAway(one, machines) ? 'Closed in Claude: write to it and it opens' : one.hidden ? 'Not in Claude' : 'Opening in Claude';
-  return html`<span class="in-claude cut" title=${one && lead.shown ? putAway(one, machines) || whyNoLink(one, machines) : ''}>${why}</span>`;
-}
-
 function Talk({ project, overview, sessions, asks, lead, setUp }) {
   const path = `projects/${project.id}/thread?lead=${lead.id}`;
   const { data, again } = useData(path, project.id, ['thread', 'sessions']);
@@ -36,7 +28,7 @@ function Talk({ project, overview, sessions, asks, lead, setUp }) {
   const now = leadNow(lead, { sessions, asks, me: overview.me.id, on: able, machines: overview.machines });
   const tools = html`${one && html`<a class="tool" title="See what it does" aria-label="See what it does" href=${`/p/${project.id}/sessions/${one.id}`}><${Icon} name="terminal" size=${15} /></a>`}
     <button class="tool" title=${`Set up ${lead.name}`} aria-label=${`Set up ${lead.name}`} onClick=${() => setUp(lead.id)}><${Icon} name="sliders-horizontal" size=${15} /></button>`;
-  return html`<div class="under"><span class=${`cut ${now.state === 'waiting' ? 'c-bronze' : now.state === 'working' ? 'c-alive' : ''}`} title=${overview.machines.find((m) => m.id === one?.machine)?.name}>${now.words}</span><${InClaude} one=${one} lead=${lead} project=${project} machines=${overview.machines} /><span class="grow"></span>${tools}</div>
+  return html`<div class="under"><span class=${`cut ${now.state === 'waiting' ? 'c-bronze' : now.state === 'working' ? 'c-alive' : ''}`} title=${overview.machines.find((m) => m.id === one?.machine)?.name}>${now.words}</span><span class="grow"></span>${tools}</div>
     <div class="thread" ref=${end}>
       ${data && !count && html`<div class="empty" style="padding:6px 0"><h2>${first ? `Say what you want for ${project.name}` : lead.about || `Talk with ${lead.name}`}</h2>${!first && html`<p>It reads the code, the tickets and the documents, and answers here. It changes no code and hands out no work: the orchestrator does that. This conversation is apart from the others.</p>`}${first && html`<p>The orchestrator writes the tickets, hands them to sessions on your machines, and tells you how things stand. It builds nothing itself.</p><p>You can ask things like:</p>${['What waits for me, and what do you advise?', 'What could be built next, at the same time?'].map((q) => html`<button class="btn" style="white-space:normal;height:auto;padding:6px 11px;text-align:left" disabled=${!able} onClick=${async () => { await act('POST', path, { text: q }); again(); }}>${q}</button>`)}`}</div>`}
       ${(data?.messages || []).map((m) => m.who === 'Kairos' ? html`<details class="msg told" key=${m.id}><summary>Kairos told the orchestrator what happened, ${ago(m.at)}</summary><div>${m.text}</div></details>` : m.who === 'you' ? html`<div class="msg you" key=${m.id} title=${ago(m.at)}>${m.text}</div>` : html`<div class="msg them" key=${m.id} title=${ago(m.at)}><${Markdown} text=${m.text} /></div>`)}

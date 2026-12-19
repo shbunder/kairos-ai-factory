@@ -10,9 +10,8 @@ from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, MEMBER, Who
 
-# A permission question that was answered in the agent's own window, or that the agent took back. This is no
-# answer to the agent.
-ELSEWHERE = 'It was answered where the session is shown, or the session no longer asks'
+# A permission question that the agent took back. This is no answer to the agent.
+ELSEWHERE = 'The session no longer asks'
 
 # What a question of a session holds at most, in characters, so that it can be read and answered at a glance.
 QUESTION, ADVICE, ANSWER = 200, 700, 80

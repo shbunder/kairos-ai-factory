@@ -434,7 +434,7 @@ def test_it_is_told_what_is_open_what_it_may_do_and_how_much(box: Store) -> None
     assert 'stands in done and is found again is a new finding' in job['prompt']
     assert job['role_text'].startswith('See whether the documents hold.')
     assert job['role_text'].endswith(floor.RUN_RULE)
-    assert (job['scheduled'], job['most_cost'], job['branch'], job['show']) == (True, 2.5, '', False)
+    assert (job['scheduled'], job['most_cost'], job['branch']) == (True, 2.5, '')
 
 
 def test_a_session_is_told_how_many_older_tickets_its_list_leaves_out(

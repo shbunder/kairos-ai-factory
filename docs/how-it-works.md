@@ -52,12 +52,12 @@ A project has a few named agents. Some are **leads**: people talk to them. All o
 
 Which leads a project has, and what they are told, is the same for everybody in it. The conversations are each person's own, so two people can hear different advice from the same lead. A choice counts only once it is in a ticket, a document or the list of decisions; the role texts say so.
 
-**What a session says of itself.** *Working*: it is in a turn, or something it started in the background still runs. *Waits for you*: it asks for a permission or asks you something, or you stopped its turn in its window. *Quiet*, for a lead and for one opened by hand, and *Finished*, for a worker Kairos started: its turn is over and nothing runs.
+**What a session says of itself.** *Working*: it is in a turn, or something it started in the background still runs. *Waits for you*: it asks for a permission or asks you something. *Quiet*, for a lead and for one opened by hand, and *Finished*, for a worker Kairos started: its turn is over and nothing runs.
 
-- **One Kairos started** says so through its runner. When it shows in the Claude app and you answer, stop or write to it there, Kairos hears that too: the question you answered closes on the page. That you stopped a turn in the middle shows within half a minute.
+- **One Kairos started** says so through its runner. It runs without a window: you follow it on the page, and talk to a lead in the chat. Its name there is that of the project and of the agent, as the settings have them: `Shop - Orchestrator`, and for a worker with its ticket behind it, `Shop - Builder - T-12`.
 - **One opened by hand** says so through the plugin's hooks, within a second or two, also on a machine without a runner. The hooks come with the plugin; your own Claude settings stay as they are. They work beside the session and never hold it up, also when the hub is slow or away. They send the session's id, its state, what kind of answer it waits for, and its folder, repository and branch; never what was said or what it wants to do. They send this for every session you open with the plugin, also outside a project: the hub then keeps nothing of it, and only sessions in a folder of a project show. With a member's key they tell only of that member's own sessions, in projects they are a member of. A name, password or token in the address of the repository is taken off before it is sent. For a script that runs Claude for one answer they send nothing.
 - **A runner reports the same every fifteen seconds**, from Claude Code's own list of sessions. That sets right what a hook could not tell. Where no runner is, a session that told its state and then fell silent for a day counts as over.
-- Each question stands by itself: an answer closes only the one it answers, also when one is from the session and another from a subagent it started. The session waits for you until the last one is answered. When Kairos cannot know which one you answered in the window, they stay open until the tool ran or that part of the session stopped. A question that a session takes back closes too, such as that of a subagent it stopped, also when the session runs hidden. Another part of it may go on meanwhile.
+- Each question stands by itself: an answer closes only the one it answers, also when one is from the session and another from a subagent it started. The session waits for you until the last one is answered. A question that a session takes back closes too, such as that of a subagent it stopped. Another part of it may go on meanwhile.
 
 **Everything stands in panels, and the chat is one of them.** The page of a project is a panel, and beside it is the chat with your leads, with a tab for each. A tab has the lead's name, its helmet in its own colour, and a dot when it is at work or waits for you. The tabs are there before you ever spoke to a lead.
 
@@ -67,7 +67,7 @@ Which leads a project has, and what they are told, is the same for everybody in 
 - **To set up:** the plus behind the tabs adds a lead, and the sliders in a conversation change that lead: its name, its colour, what you go there for, what it is told and where it runs. The project's settings open the same window. It saves at once. A lead you take out stops; what you said to each other is kept, and is there again when you add it back.
 - A member or guest, who cannot start a lead yet, sees no leads there.
 
-The page *Who is at work* shows who is at work on what, since when, and where to open it in the Claude app, or why it is not there. Your own leads are not in it, as they have their tabs in the chat; a member or guest sees there that a lead is at work.
+The page *Who is at work* shows who is at work on what, since when, and for one in Claude's cloud where to open it there. Your own leads are not in it, as they have their tabs in the chat; a member or guest sees there that a lead is at work.
 
 ## Where the leads run
 
@@ -79,7 +79,7 @@ A lead is a Claude Code session like the others, with another role.
 2. The hub picks a machine that is on: the one of that agent or of the project in the settings, or any. It leaves a job for it.
 3. The runner there takes the job within a second and starts `claude` in its own clone of the project, with the lead's role and the factory's tools. It can read the code, not change it: it has no shell and no editor.
 4. It answers. Its words come back through the runner to the page.
-5. It stays open for your next message. One that shows in the Claude app stays open there too, see *Sessions you also see in the Claude app*. Any other is put away after half an hour of quiet, and wakes up with its memory when you write again.
+5. It stays open for your next message. After half an hour of quiet it is put away, and it wakes up with its memory when you write again.
 
 **When the machine of a lead is off**, the page says that the lead is away and since when. What you write to it is kept, and it hears that when the machine is back.
 
@@ -234,36 +234,12 @@ A fresh lead gets the last messages of its conversation in the same two parts. H
 
 It is told at most once every 45 seconds and 20 times an hour, never while it is still at work, and not when the Claude plan is nearly used up. What it does itself is not news to it. What a member did is news like any other, told as a member's. A guest's comment is told only together with other news. Of much news it gets the last 40 lines each of members, of guests and of all others, and also every answer and all the owner's words; what is left out is counted, with the tickets it was on. Every limit stays with the hub: the orchestrator can only ask.
 
-## Sessions you also see in the Claude app
-
-Only sessions of agents that are set to it show in the Claude app: the column *In the Claude app* of the workers in the project's settings, and *Where it runs* where a lead is set up. As it comes, those are the leads: the orchestrator and every other agent you talk to. The workers run hidden and are followed on the Kairos page.
-
-On a machine with `tmux`, the runner starts Claude Code for such a session as the ordinary program in a tmux window, with Remote Control on. It then shows in the Claude app, and you can read along and write to it there as well as on the Kairos page: it is the same conversation. What you type there stands on the Kairos page too, and the answer. Claude Code writes the session's address there into its conversation file; the runner passes it on, and Kairos shows it as *Open in Claude*, with the name the app has for it. A session opened by hand has no such link: Kairos only knows its name. Without tmux, or with `show = false` in `runner.toml`, all sessions there run hidden.
-
-**Its name** is that of the project and of the agent, as the settings have them: `Shop - Orchestrator`. A worker has its ticket behind it: `Shop - Builder - T-12`. The Kairos page uses the same name. A new name or colour of a lead shows there at once when that lead is quiet: its program closes and opens again, with all it knew. One that is at work, and a worker, takes it the next time it starts. Its address there stays the same.
-
-**Its colour.** A lead has one of eight colours, the same on the page and in Claude, where it colours the name and the line around the box you type in. You choose it where you set the lead up. Until you do, the orchestrator is blue, Product purple, Design pink and the Architect green.
-
-**Leads are there from the beginning.** Each lead of a project that shows in the Claude app is opened by the machine it would run on, also before anybody spoke to it, and without a word to the model. So you find all of them in its list of sessions. This happens once for each: a lead that was stopped comes back when you write to it on the page. It counts as one session of that day.
-
-**They stay open there.** Nothing you write in the Claude app can wake a session whose program is closed. So a lead that shows there is not put away when it is quiet, and takes no place on its machine:
-
-- **How many a machine keeps open** follows from its memory: a tenth of it, at 150 MB for each lead. That is 20 with 31 GB, and 5 with 8 GB. The machine says its number on the page.
-- **When there are more, or less than a tenth of the memory is free**, the runner closes the lead that was quiet longest, one every fifteen seconds, and never one that was spoken with in the last half hour. The page then says that the Claude app does not reach it. A message on the page wakes it. Kairos also tries to open it again, at most every half hour; the runner does so when more than 15% of the memory is free.
-- **After a restart** of the runner or the machine, the leads come back by themselves, one after the other, the one you spoke with last first. The runner first ends what the one before it left, so there are never two of one lead. With several leads it can take a few minutes before all are back.
-- **What was said there around a restart** comes to the page once. The hub keeps, with each line of the conversation, the mark Claude Code gave it. When a lead opens, its runner goes on after the last line the hub has, and a line the hub already has is not kept twice. So the runner's own notes are not needed for this. Of a conversation from before the hub kept these marks, only what is said from then on is told. When Claude was cut off before it answered words you typed there, it is told to go on. Words that still waited until Claude was ready are told to it again.
-- **When the program of a quiet lead ends by itself**, the conversation is not over: it is opened again in the same way. It counts as quiet only when no message it was given is still open. With one open the lead has failed, and the next one is told that message, marked.
-- **Whose words they are** follows from the machine: what is typed there stands as yours only when the machine is yours.
-- **Switched off** in the settings, a lead is put away after half an hour of quiet like any other, and runs hidden from its next start.
-
-A session keeps how it was started: without a link, it says why, also after it ended or after the setting was changed. When it is woken up, it starts as the settings say then; hidden, it loses the link of its earlier run. The permission checks are the same, hidden or not.
-
 ## Sessions in Claude's cloud
 
 An agent of a project can work in Claude's cloud instead of on a machine: choose `claude-cloud` under *Works with* in the project's settings. Or choose it as the project's `agent`, for all its agents. Only the owner changes either, or gives the work of a state to an agent that works with another program. A session goes on with the one it began with; when you take the cloud away, one that is over there does not wake up there again. Only a machine whose owner put `"claude-cloud"` under `agents` in its `runner.toml` starts such sessions. It needs `tmux`, and the Claude GitHub App must have access to the repository.
 
 1. The runner brings the ticket's branch to GitHub and starts the session with `claude --cloud`. It counts on the Claude plan of the person at that machine, and takes a place on that machine.
-2. Every 45 seconds the runner reads what was said, from a copy of the conversation, and passes it on to the page. The session also shows in the Claude app, whatever *In the Claude app* and `show` say.
+2. Every 45 seconds the runner reads what was said, from a copy of the conversation, and passes it on to the page. The session also shows in the Claude app: *Open in Claude* on the page goes there.
 3. When the turn is over, the runner fetches the branch into the folder on the machine and says on the page what arrived.
 
 What is different there:

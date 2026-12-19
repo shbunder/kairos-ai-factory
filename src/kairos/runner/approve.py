@@ -1,9 +1,8 @@
 """Run by a coding agent when it wants to do something it may not decide itself. Asks the owner, through
 the hub, and waits. Anything that goes wrong is a no.
 
-In the file that is its argument it notes what becomes of this one question. Only this program knows that: the
-hub's name for it, the owner's answer, and that the agent ends this program when somebody says no, or stops
-it, in the agent's own window."""
+In the file that is its argument it notes when the agent wants no answer any more: the agent ends this
+program then, and only this program knows the hub's name for the question."""
 
 import json
 import os
@@ -14,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from kairos.runner.agents import claude_seen
+from kairos.runner.agents import claude_window
 
 LONGEST = 11 * 3600
 
@@ -35,13 +34,12 @@ class Question:
             self._waits = False
             raise Gone
 
-    def _note(self, what: str, id: str, **more: Any) -> None:
-        claude_seen.keep(self.notes, {**self.told, 'hook_event_name': what, 'ask': id, **more})
+    def _withdrawn(self, id: str) -> None:
+        claude_window.keep(self.notes, {**self.told, 'hook_event_name': claude_window.WITHDRAWN, 'ask': id})
 
     def answer(self, hub: httpx.Client) -> str | None:
-        """None when somebody answered in the agent's own window: then this has no say in it."""
+        """None when the hub says the question needs no answer any more: then this has no say in it."""
         id = str(hub.post('/api/hook/permission', json=self.told).raise_for_status().json()['id'])
-        self._note(claude_seen.ASKED, id)
         try:
             self._waits = True
             if self._gone:
@@ -49,14 +47,13 @@ class Question:
             heard = _heard(hub, id)
             self._waits = False
         except (Gone, httpx.HTTPError):
-            self._note(claude_seen.WITHDRAWN, id)
+            self._withdrawn(id)
             raise
         if heard is None:
-            self._note(claude_seen.WITHDRAWN, id)
+            self._withdrawn(id)
             return 'No answer in time.'
         if heard.get('settled'):
             return None
-        self._note(claude_seen.ANSWERED, id, allowed=heard['answer'] == 'Allow')
         return str(heard['answer'])
 
 

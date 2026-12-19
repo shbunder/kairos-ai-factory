@@ -287,7 +287,6 @@ def test_a_wrong_line_in_runner_toml_is_told_before_the_runner_logs_it(lines: st
     [
         ('room = "3"', 'room is a whole number'),
         ('room = true', 'room is a whole number'),
-        ('show = "no"', 'show is yes or no'),
         ('root = 3', 'root is text'),
         ('repos = "github.com/me/*"', 'repos is a list'),
         ('headers = "X-Test"', 'headers is a set of named values'),

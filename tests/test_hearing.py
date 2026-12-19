@@ -20,7 +20,7 @@ from conftest import Floor, until
 from kairos import asks, floor, hearing, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.runner import session as session_module
-from kairos.runner.agents import Heard, Order, claude_seen
+from kairos.runner.agents import Heard, Order
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.run import Runner
 from kairos.store import Row, Store
@@ -941,12 +941,10 @@ def test_a_program_that_a_killed_runner_left_is_gone_before_the_next_one_begins(
     another = notes.with_name('efgh-5678')
     another.mkdir()
     (another / 'program').write_text(str(other.pid))  # the number is of another program by now
-    cleared: list[str] = []
-    monkeypatch.setattr(ClaudeCode, 'clear', lambda _, session: cleared.append(session))
     try:
         go()
         assert left.wait(5) == -signal.SIGKILL and other.poll() is None
-        assert cleared == [notes.name] and not list(notes.parent.glob('*/program'))
+        assert not list(notes.parent.glob('*/program'))
     finally:
         for one in (left, other):
             if one.poll() is None:
@@ -1086,36 +1084,3 @@ def test_claude_code_says_which_message_it_read_and_which_turn_is_its_own() -> N
     assert claude.read(json.dumps(given)).read == []  # such as what a tool answered
     assert claude.read('{"type": "result", "origin": {"kind": "task-notification"}}').own
     assert not claude.read('{"type": "result", "origin": null}').own
-
-
-def test_in_a_window_the_conversation_file_shows_what_was_read() -> None:
-    asked = claude_seen.Asked()
-    for id, text in (('1', 'Paint it\nred'), ('2', 'ok'), ('3', 'And blue')):
-        asked.add(text, id)
-
-    def reads(**line: object) -> list[str]:
-        return [id for one in asked.read(json.dumps(line)) for id in ClaudeCode().read(one).read]
-
-    def says(text: str) -> Row:
-        return {'content': text}
-
-    assert reads(type='user', message=says('This is ok')) == []
-    assert reads(type='assistant', message=says('ok')) == reads(
-        type='user', isSidechain=True, message=says('ok')
-    )
-    assert reads(type='user', message={'content': [{'type': 'text', 'text': 'Paint it red'}]}) == ['1']
-    assert reads(type='attachment', attachment={'type': 'queued_command', 'prompt': 'ok\nAnd blue'}) == [
-        '2',
-        '3',
-    ]
-    assert asked.waits == [] and asked.read('no line of it') == []
-
-
-def test_a_turn_of_its_own_in_a_window_is_not_that_of_a_message_it_did_not_read(tmp_path: Path) -> None:
-    window = claude_seen.Window('none', tmp_path)
-    for waits, own in (([('words', '1')], True), ([], False)):
-        window.asked.shows, window.asked.waits = True, waits
-        with (tmp_path / 'events.jsonl').open('a') as file:
-            file.write('{"hook_event_name": "Stop"}\n')
-        (line,) = window.heard()
-        assert (ClaudeCode().read(line).turn_over, ClaudeCode().read(line).own) == (True, own)

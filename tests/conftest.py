@@ -244,7 +244,7 @@ def go(store: Store, address: str, repo: Path, tmp_path: Path, fake: Path) -> Ge
             'root': tmp_path / 'kairos',
             **more,
         }
-        runner = Runner(Config(address, key, name='Big Box', kind='server', **{'show': False, **told}))  # type: ignore[arg-type]
+        runner = Runner(Config(address, key, name='Big Box', kind='server', **told))  # type: ignore[arg-type]
         thread = threading.Thread(target=runner.run)
         thread.start()
         threads.append((runner, thread))

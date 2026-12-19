@@ -23,7 +23,7 @@
   --trouble-deep: oklch(30% .060 30);
   --lapis: oklch(74% .085 255);
   --lapis-deep: oklch(30% .045 258);
-  /* The helmets of the leads, by the names the Claude app has for its colours. Nothing else is coloured with these. */
+  /* The helmets of the leads. Nothing else is coloured with these. */
   --tint-blue: oklch(74% .130 250);
   --tint-purple: oklch(74% .130 300);
   --tint-pink: oklch(74% .130 350);

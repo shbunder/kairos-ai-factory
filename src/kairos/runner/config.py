@@ -19,7 +19,7 @@ HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 # What each line of runner.toml must be. In the last three, every value is text.
 SHAPE = {
     'address': str, 'key': str, 'repos': [str], 'name': str, 'kind': str, 'root': str, 'room': int,
-    'agents': [str], 'show': bool, 'rewrite': dict, 'headers': dict, 'environment': dict,
+    'agents': [str], 'rewrite': dict, 'headers': dict, 'environment': dict,
 }  # fmt: skip
 
 
@@ -85,7 +85,6 @@ class Config:
     root: Path = field(default_factory=lambda: Path('~/kairos').expanduser())  # the home folder, when built
     room: int = 3
     agents: tuple[str, ...] = ('claude-code',)  # which coding agents may work here
-    show: bool = True  # sessions started here are also seen in the coding agent's own app
     # How this machine reaches a repository, when not by the address the project gives. The start of the
     # address as given, and what to use for it: "https://github.com/" = "git@github.com:"
     rewrite: dict[str, str] = field(default_factory=dict)

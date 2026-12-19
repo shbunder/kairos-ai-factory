@@ -52,8 +52,7 @@ DEFAULTS: Row = {
     'agent': 'claude-code',
     # Who works here. The id is the role: its text is the document roles/<id>, or the factory's own.
     # `machine`: where it runs, if not where the project does. `at_once`: 0 is as many as there is room for.
-    # `model`: which model it thinks with; none is what the machine uses. `shown`: its sessions are also
-    # seen in the coding agent's own app; left out, only those of the leads are. `runs`: the coding
+    # `model`: which model it thinks with; none is what the machine uses. `runs`: the coding
     # agent it works with, if not the project's. `lead`: people talk to it, and it has no tickets; the
     # orchestrator always is one, and the others are workers unless this says so. `about`: what people go to
     # a lead for, in one line; left out, the known leads have one (`crew.ABOUT`).
@@ -144,8 +143,6 @@ def _check_how_it_works(one: Row) -> None:
         raise Refused('The model of an agent is one word, or nothing for what the machine uses.')
     if not isinstance(one.get('runs', ''), str) or not re.fullmatch(r'[a-z0-9-]{0,40}', one.get('runs', '')):
         raise Refused("What an agent runs is the name of a coding agent, or nothing for the project's.")
-    if type(one.get('shown', False)) is not bool:
-        raise Refused('Whether the sessions of an agent are shown is yes or no.')
     if type(one.get('lead', False)) is not bool:
         raise Refused('Whether an agent is a lead is yes or no.')
     about = one.get('about', '')
@@ -159,7 +156,7 @@ def _check_how_it_works(one: Row) -> None:
         raise Refused('A lead has another id than `you`.')
 
 
-KNOWN = {'id', 'name', 'machine', 'at_once', 'model', 'shown', 'runs', 'lead', 'about', 'colour'}
+KNOWN = {'id', 'name', 'machine', 'at_once', 'model', 'runs', 'lead', 'about', 'colour'}
 
 
 def _check_agents(agents: list[Row]) -> None:
@@ -174,7 +171,7 @@ def _check_agents(agents: list[Row]) -> None:
     for one in agents:
         if set(one) - KNOWN:
             raise Refused(
-                'An agent has an id, a name, a machine, how many it does at_once, a model, shown, runs, lead,'
+                'An agent has an id, a name, a machine, how many it does at_once, a model, runs, lead,'
                 ' about and colour.'
             )
         _check_how_it_works(one)
@@ -225,11 +222,12 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
         raise Refused(f'Unknown settings: {", ".join(sorted(unknown))}. Known: {", ".join(DEFAULTS)}.')
     _check_kinds(given)
     merged = {**before, **given}
-    if isinstance(merged['decision_kinds'], list):  # an earlier version kept words with each kind
-        merged['decision_kinds'] = [
-            {k: v for k, v in one.items() if k != 'signs'} if isinstance(one, dict) else one
-            for one in merged['decision_kinds']
-        ]
+    for name, gone in (('decision_kinds', 'signs'), ('agents', 'shown')):  # what an earlier version kept
+        if isinstance(merged[name], list):
+            merged[name] = [
+                {k: v for k, v in one.items() if k != gone} if isinstance(one, dict) else one
+                for one in merged[name]
+            ]
     check_states(merged['states'])
     _check_agents(merged['agents'])
     _check_workers(merged)

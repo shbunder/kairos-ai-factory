@@ -1,5 +1,5 @@
 // Who works on what, and what they say while they do.
-import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, whyNoLink, putAway, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
+import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
 import { Face } from './crew.js';
 import { withLead } from './leads.js';
 
@@ -13,11 +13,12 @@ const Doing = ({ s }) => html`<span class=${s.ticket ? 'mono' : 'dim'}>${DOING(s
 // One session of one agent or person: what it is on, since when, and where.
 export function Run({ s, project, machines, named }) {
   const over = OVER.includes(s.state);
-  return html`<div class="item run"><a class="over" href=${`/p/${s.project || project.id}/sessions/${s.id}`} aria-label=${`${s.who.name}, ${DOING(s)}`}></a>
+  const where = s.project || project?.id; // one opened by hand outside every project has no page
+  return html`<div class="item run">${where && html`<a class="over" href=${`/p/${where}/sessions/${s.id}`} aria-label=${`${s.who.name}, ${DOING(s)}`}></a>`}
     <${Status} state=${s.state} />${named && html`<span class="row" style="gap:6px;flex:none"><${Icon} name=${whoIcon(s.who)} size=${14} cls="dim" /><b class="name">${s.who.name}</b></span>`}
     <${Doing} s=${s} /><span class="cut grow dim">${s.about || (s.ours ? '' : s.name)}</span>
     <span class=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'}>${STATE_WORDS[s.state]}</span>
-    <small>${over ? ago(s.updated) : `since ${moment(s.started)}, ${lasted(s.started).toLowerCase()}`}</small><small><${Where} machines=${machines} id=${s.machine} size=${12} /></small>${s.address ? html`<${Open} s=${s} quiet />` : html`<small class="nolink" title=${whyNoLink(s, machines)}>${s.ours ? 'No link' : 'By hand'}</small>`}</div>`;
+    <small>${over ? ago(s.updated) : `since ${moment(s.started)}, ${lasted(s.started).toLowerCase()}`}</small><small><${Where} machines=${machines} id=${s.machine} size=${12} /></small>${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}</div>`;
 }
 
 const About = ({ one, machines }) => html`<span class="dim" style="font-size:12px">${[
@@ -92,7 +93,7 @@ function Session({ id, project, overview, ask }) {
       ${s.branch && html`<span class="row mono" style="gap:5px"><${Icon} name="git-branch" size=${13} />${s.branch}</span>`}
       <span title="How long it ran">${lasted(s.started, over ? s.updated : undefined)}</span>${s.cost > 0 && html`<span title="What this would cost at API prices. A Claude plan is not billed this way.">$${s.cost.toFixed(2)} at API prices</span>`}
       ${s.folder && html`<span class="row mono" style="gap:5px;overflow-wrap:anywhere"><${Icon} name="folder" size=${13} />${s.folder}</span>`}
-      <span class="row" style="gap:5px"><${Icon} name="smartphone" size=${13} />${s.address ? html`<span>In the Claude app: <b>${s.seen_as || 'without a name'}</b></span>` : whyNoLink(s, overview.machines)}</span>${putAway(s, overview.machines) && html`<span>${putAway(s, overview.machines)}</span>`}</div>
+      ${s.address && html`<span class="row" style="gap:5px"><${Icon} name="cloud" size=${13} /><span>In Claude's cloud: <b>${s.seen_as || 'without a name'}</b></span></span>`}</div>
     <div class="log" ref=${log} onScroll=${(e) => { atEnd.current = e.target.scrollHeight - e.target.scrollTop - e.target.clientHeight < 60; }}>
       ${!s.ours && html`<div class="empty"><h2>Opened by hand</h2><p>${s.who.name} opened this session ${s.machine ? 'at the machine' : 'on their own computer'}${s.name ? html`, under the name <b>${s.name}</b>` : ''}. ${s.machine ? 'Kairos sees that it is there, what state it is in and which ticket it took, but not what it says.' : s.told_at ? 'It tells Kairos itself what state it is in. Kairos also knows which ticket it took, but not what it says.' : 'No machine of the factory sees it. Kairos knows only which ticket it took, and counts it as at work as long as it has one.'}</p></div>`}
       ${s.log.map((line) => html`<${Line} key=${line.id} line=${line} />`)}

@@ -339,9 +339,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.patch('/api/projects/{project}')
     def update(project: str, told: Json, who: Who = owner) -> Row:
-        changed = projects.update(store, who, project, **only(told, projects.CHANGE))
-        floor.renew_leads(store, project)
-        return changed
+        return projects.update(store, who, project, **only(told, projects.CHANGE))
 
     @hub.get('/api/projects/{project}/activity')
     def activity(project: str, who: Who = person, before: int = 0) -> list[Row]:
@@ -649,7 +647,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def report(told: Json, name: str = known) -> Row:
         floor.check_version(store, name, told)
         floor.report(store, name, told)
-        return {'repos': _repos(store), 'stay': floor.staying(store, name)}
+        return {'repos': _repos(store)}
 
     @hub.post('/api/runner/take')
     async def take(request: Request, name: str = machine) -> list[Row]:
@@ -674,7 +672,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/runner/sessions/{id}/key')
     def session_key(id: str, name: str = machine) -> Row:
-        return {'key': floor.new_key(store, name, id), 'told': floor.told_up_to(store, id)}
+        return {'key': floor.new_key(store, name, id)}
 
 
 def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:

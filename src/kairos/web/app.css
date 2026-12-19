@@ -76,7 +76,6 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .tint-blue { --tint: var(--tint-blue); } .tint-purple { --tint: var(--tint-purple); } .tint-pink { --tint: var(--tint-pink); } .tint-red { --tint: var(--tint-red); } .tint-orange { --tint: var(--tint-orange); } .tint-yellow { --tint: var(--tint-yellow); } .tint-green { --tint: var(--tint-green); } .tint-cyan { --tint: var(--tint-cyan); }
 .pic { position: relative; } .pic.wants::after, .pic.live::after { content: ''; position: absolute; top: -2px; right: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--bronze); box-shadow: 0 0 0 2px var(--strip); } .pic.live::after { background: var(--alive); } .on .pic::after { box-shadow: 0 0 0 2px var(--surface); } .pic.away { opacity: .45; }
 .face { flex: none; color: var(--tint); } .face .eye { fill: var(--faint); }
-.in-claude { color: var(--faint); gap: 5px; } a.in-claude:hover { color: var(--text); text-decoration: underline; }
 .swatches { display: flex; flex-wrap: wrap; gap: 4px; } .swatches label { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; cursor: pointer; color: var(--tint); } .swatches label:hover { background: var(--state); }
 .swatches label:has(:checked) { background: var(--highest); box-shadow: inset 0 0 0 1.5px var(--text); } .swatches label:has(:focus-visible) { outline: 2px solid var(--bronze); outline-offset: 1px; } .swatches input { position: absolute; opacity: 0; pointer-events: none; } .swatches .eye { fill: var(--faint); }
 .more-set summary { cursor: pointer; color: var(--dim); } .more-set[open] summary { margin-bottom: 12px; }
@@ -167,7 +166,7 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 
 /* The conversation */
 .side h2 { font-size: 14px; font-weight: 600; }
-.under > span:first-child { flex: 0 1 auto; } .under .in-claude { flex: 0 1000 auto; }
+.under > span:first-child { flex: 0 1 auto; }
 .under { flex: none; display: flex; align-items: center; gap: 12px; height: 34px; padding: 0 6px 0 14px; font-size: 12px; color: var(--dim); } .under .tool { color: var(--faint); } .under .tool:hover { color: var(--text); }
 .thread { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 10px 14px 16px; }
 .msg.them { display: grid; gap: 4px; }

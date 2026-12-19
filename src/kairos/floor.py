@@ -19,16 +19,13 @@ from typing import Any
 from kairos import __version__, asks, crew, decisions, hearing, landed, projects, screens, spoken, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
-from kairos.who import GUEST, KAIROS, MEMBER, OWNER, Who, machine_of, make_key, revoke, who_has
+from kairos.who import GUEST, KAIROS, MEMBER, OWNER, Who, make_key, revoke, who_has
 
 ON = 60.0  # a machine seen this many seconds ago is on
 # At work, or about to be: it has a place on its machine. One that is `waiting` for a person gave its place
 # up. When it hears from that person it is `held` until there is a place again.
 AT_WORK = ('queued', 'starting', 'working')
 OVER = ('ended', 'failed')
-# Why a session does not show in its agent's own app: the project does not show sessions of that agent,
-# its machine shows none, or its machine has no window to run it in.
-HIDDEN = ('agent', 'machine', 'window')
 PLAN_FULL = 90  # percent of the Claude plan; above it no orchestrator is woken and no schedule starts
 UNHEARD = 'Said about this ticket before, and no session heard it yet:'
 MAYBE_HEARD = (
@@ -46,7 +43,6 @@ AWAY = (
 RESTARTED = 'The machine restarted while you worked. See where you were, and go on.'
 BEFORE = 30.0  # a runner that does not say when it looked did so at most this many seconds ago
 LAGS = 2.0  # an agent's own list of sessions may be this many seconds behind
-REOPEN = 1800.0  # a lead that should stay open and is not, is opened again at most this often
 AGAIN = 30.0  # a job taken this many seconds ago, and not finished, is offered again
 DAY = 86400.0  # the ceiling on sessions per day counts this many seconds back
 QUIET = 45.0  # the orchestrator is told what happened this long after it was last told, not sooner
@@ -87,9 +83,9 @@ def machines_for(store: Store, who: Who) -> list[Row]:
         return []
     out = []
     for one in every:
-        report = {k: v for k, v in one['report'].items() if k in ('agents', 'plan', 'shows', 'runner')}
+        report = {k: v for k, v in one['report'].items() if k in ('agents', 'plan', 'runner')}
         setup = one['report'].get('setup') or {}
-        report['setup'] = {k: v for k, v in setup.items() if who.sees(k.partition('.')[0])}
+        report['setup'] = {k: v for k, v in setup.items() if who.sees(k)}
         out.append({**{k: one[k] for k in ('id', 'name', 'kind', 'on', 'seen')}, 'report': report})
     return out
 
@@ -151,7 +147,6 @@ def hello(store: Store, name: str, told: Row) -> None:
             name,
         ):
             _job(store, name, 'look', one['id'], {})
-        _bring_back(store, name, kept, anew=True)
     store.tell('', 'machines')
 
 
@@ -186,10 +181,6 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'room': lambda v: type(v) is int,
     'plan': _is_plan,
     'signed_in_until': lambda v: type(v) in (int, float),
-    'shows': lambda v: type(v) is bool,
-    'hides': lambda v: type(v) is bool,
-    'open': _is_names,
-    'bears': lambda v: type(v) is int,
     'setup': lambda v: type(v) is dict,
     'repos': _is_names,
 }
@@ -210,7 +201,7 @@ def _kept(told: Row) -> Row:
 def report(store: Store, name: str, told: Row) -> None:
     """What a machine sees: its own sessions, others on it, branches, and how full the Claude plan is."""
     before = next((m for m in machines(store) if m['id'] == name), None)
-    was_on, had_open = (before['on'], before['report'].get('open')) if before else (False, None)
+    was_on = bool(before and before['on'])
     kept = _kept(told)
     with store.change():
         store.put('machines', ('id',), id=name, seen=now(), report=kept)
@@ -220,88 +211,8 @@ def report(store: Store, name: str, told: Row) -> None:
             _see_sessions(store, name, told['sessions'], looked)
         for project, found in (told.get('branches') or {}).items():
             _see_branches(store, name, project, found)
-        _bring_back(store, name, kept)
-    if not was_on or kept.get('open') != had_open:
+    if not was_on:
         store.tell('', 'machines')
-
-
-def staying(store: Store, name: str) -> list[str]:
-    """The leads on this machine that stay open, the one last spoken with first: those their project shows in
-    the agent's own app. What somebody says there cannot wake one whose program was closed."""
-    rows = store.all(
-        'SELECT s.* FROM sessions s JOIN projects p ON p.id = s.project'
-        ' WHERE s.machine = ? AND s.ours = 1 AND s.lead_of IS NOT NULL AND p.archived = 0'
-        " AND s.state NOT IN ('ended', 'failed') ORDER BY (SELECT MAX(m.id) FROM messages m"
-        ' WHERE m.project = s.project AND m.lead = s.role AND m.person = s.lead_of) DESC',
-        name,
-    )
-    return [one['id'] for one in rows if _stays(store, one)]
-
-
-def _stays(store: Store, one: Row) -> bool:
-    agent = crew.agent(projects.get(store, one['project'])['settings'], one['role'])
-    return agent['lead'] and agent['shown'] and not leaving(store, one['id'])
-
-
-def _bring_back(store: Store, name: str, report: Row, anew: bool = False) -> None:
-    """Has the runner open each lead that should stay open and is not. `anew`: the runner just started, so it
-    has none open. Else the runner put it away, to spare memory, or its program ended: then not again and
-    again. The runner opens none that is open already, nor more than its machine bears. One that is at work,
-    or gets words, opens by those."""
-    if 'open' not in report or report.get('hides') or report.get('shows') is False:
-        return
-    _first_leads(store, name)
-    for id in staying(store, name):
-        if id in report['open'] or session(store, id)['state'] not in ('idle', 'waiting'):
-            continue
-        last = store.one(
-            "SELECT state, created FROM jobs WHERE session = ? AND kind = 'open' ORDER BY rowid DESC LIMIT 1",
-            id,
-        )
-        soon = last and (last['state'] in hearing.OFFERED or (not anew and now() - last['created'] < REOPEN))
-        if not soon and not hearing.waits(store, id):
-            _job(store, name, 'open', id, {})
-
-
-def _first_leads(store: Store, name: str) -> None:
-    """A lead that shows in the agent's own app is there from the beginning, so that its owner can speak to it
-    there first. Only one that never was there: one that somebody stopped comes back when it is spoken to."""
-    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
-        with apart(row['id']):
-            project = projects.get(store, row['id'])
-            settings = project['settings']
-            for lead in crew.agents(settings):
-                talk = project['id'], lead['id'], ''
-                if not (lead['lead'] and lead['shown']) or store.one(
-                    'SELECT 1 FROM sessions WHERE project = ? AND role = ? AND lead_of = ?', *talk
-                ):
-                    continue
-                able, _ = _able_machines(machines(store), settings, '', lead['id'])
-                here = project['repo'] and able and able[0]['id'] == name and _takes(able[0], project['repo'])
-                if not here:
-                    continue
-                if _day_full(store, project['id']):
-                    break
-                try:
-                    role_text(store, project['id'], lead['id'])
-                except Refused:  # nobody wrote yet what it is told
-                    continue
-                id = str(uuid.uuid4())
-                _add_session(store, KAIROS, id, *talk[:1], name, lead['id'], lead['id'], '', lead_of='')
-                store.set('sessions', {'id': id}, state='idle')
-                store.tell(project['id'], 'sessions')
-
-
-def renew_leads(store: Store, project: str) -> None:
-    """The settings of a project changed: its quiet leads that are open take a new name or colour now. The
-    runner leaves one as it is when nothing of it changed, or when it is at work."""
-    with store.change():
-        for machine in machines(store):
-            open = machine['report'].get('open') or []
-            for id in staying(store, machine['id']) if machine['on'] and open else []:
-                one = session(store, id)
-                if id in open and one['project'] == project and one['state'] == 'idle':
-                    _job(store, machine['id'], 'open', id, {})
 
 
 def _see_sessions(store: Store, name: str, seen: list[Row], looked: float) -> None:
@@ -977,8 +888,7 @@ def start_run(store: Store, line: Row) -> Row:
         place = _place(here, wish)[0]
         _add_session(store, KAIROS, id, project, place, role, line['name'], '')
         most = {'minutes': line['minutes'], 'cost': line['cost']}
-        # Nobody sees it in the app of its agent: only a hidden one keeps to an amount.
-        store.set('sessions', {'id': id}, schedule=line['id'], most=most, hidden='agent')
+        store.set('sessions', {'id': id}, schedule=line['id'], most=most)
         _tell(store, session(store, id), 'start', _run_prompt(here, line), [], branch='', folder='')
         called = one_machine(store, place)['name']
         tickets.note(store, project, None, 'run', f'{line["name"]} starts on {called}, as scheduled', KAIROS)
@@ -1154,11 +1064,9 @@ def _add_session(
 ) -> None:
     # Whose lead it is stands behind it, also when Kairos starts it: it may do no more than that person.
     people = list(dict.fromkeys(([lead_of] if lead_of else []) + list(who.people)))
-    # What it is to be. Its machine says how it was really started.
-    hidden = '' if crew.agent(projects.get(store, project)['settings'], role)['shown'] else 'agent'
     store.add(
         'sessions', id=id, project=project, machine=place, role=role, name=name, state='queued', ours=1,
-        branch=branch, hidden=hidden, people=people, lead_of=lead_of, started=now(), updated=now(),
+        branch=branch, people=people, lead_of=lead_of, started=now(), updated=now(),
     )  # fmt: skip
 
 
@@ -1646,7 +1554,6 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
     with store.change():
         one = session(store, id)  # an answer may have come in just now
         _hear_signs(store, id, news)
-        _hear_hidden(store, id, news)
         _hear_address(store, id, news)
         _hear_lines(store, one, news)
         _hear_settled(store, one, news)
@@ -1673,18 +1580,6 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
     return 'closing' if closing else session(store, id)['state']
 
 
-def told_up_to(store: Store, id: str) -> str | None:
-    """How far this session's conversation was told: the mark of the last line of it that is here. Empty when
-    none is. None when there are some and the last has no mark: from before marks were kept."""
-    last = store.one(
-        "SELECT mark FROM session_log WHERE session = ? AND mark NOT LIKE 'unread:%'"
-        " AND (mark != '' OR kind IN ('said', 'tool'))"
-        ' ORDER BY id DESC LIMIT 1',
-        id,
-    )
-    return (last['mark'] or None) if last else ''
-
-
 def _hear_lines(store: Store, one: Row, news: Row) -> None:
     """Each line of the conversation once. A runner that comes back, or that did not hear that the hub got
     them, tells some again."""
@@ -1692,67 +1587,19 @@ def _hear_lines(store: Store, one: Row, news: Row) -> None:
     def known(mark: str) -> bool:
         return bool(store.one('SELECT 1 FROM session_log WHERE session = ? AND mark = ?', one['id'], mark))
 
-    def mark(line: Row) -> str:
-        """Words the agent never read stand in no conversation of its own, so they say nothing of how far."""
-        return ('unread:' if line.get('unread') else '') + str(line.get('mark') or '')[:100]
-
-    told = [{**line, 'mark': mark(line)} for line in news.get('lines') or []]
+    told = [{**line, 'mark': str(line.get('mark') or '')[:100]} for line in news.get('lines') or []]
     old = {line['mark'] for line in told if line['mark'] and known(line['mark'])}
-    fresh = [line for line in told if line['mark'] not in old]
-    unread = [line for line in fresh if line.get('unread')]
-    for line in fresh:
-        if line not in unread:
+    for line in told:
+        if line['mark'] not in old:
             _hear_line(store, one, line['kind'], line['text'], line['mark'])
-    job = _go_on(store, one, unread) if unread or news.get('cut') else ''
-    for line in unread:
-        _hear_typed(store, one, line['text'], line['mark'], job)
-
-
-def _go_on(store: Store, one: Row, unread: list[Row]) -> str:
-    """Somebody spoke to this lead in the agent's own app, and its program ended before it answered. Now it is
-    back. `unread`: what its agent never saw. As when a machine restarts, it has to hear that it is to go on;
-    here the hub could not know. One that is at work, or is told something already, goes on by that. Answers
-    the job that tells it."""
-    if not is_lead(one) or one['state'] in OVER or leaving(store, one['id']):
-        return ''
-    quiet = one['state'] in ('idle', 'waiting') and not hearing.waits(store, one['id'])
-    restarted = [spoken.by(KAIROS, 'restarted')] if quiet else []
-    words = [spoken.by(OWNER, 'wrote', line['text']) for line in unread if _owners_typed(store, one)]
-    if not restarted and not words:
-        return ''
-    if quiet:
-        store.set('sessions', {'id': one['id']}, state='starting', waiting='')
-    entries = [*_kept_words(restarted, here=True), *_kept_words(words)]
-    return _job(
-        store, one['machine'], 'say', one['id'], {'text': spoken.build([*restarted, *words])}, entries
-    )
 
 
 def _hear_line(store: Store, one: Row, kind: str, text: str, mark: str = '') -> None:
-    if kind == 'typed':
-        _hear_typed(store, one, text, mark)
-        return
     _log(store, one['id'], kind, text, mark=mark)
     if kind == 'said':
         store.set('sessions', {'id': one['id']}, said=text)
         if is_lead(one):
             _keep(store, _talk_of(one), one['role'], text)
-
-
-def _hear_typed(store: Store, one: Row, text: str, mark: str = '', job: str = '') -> None:
-    """Somebody said this to it in the agent's own app. Only the person whose account it runs under can:
-    whoever the machine is of. When that is the person this lead works for, it is the same conversation, so it
-    stands there too. Else nobody knows whose words these are, and they stand only with the session. `job`:
-    brings it to the lead."""
-    owners = _owners_typed(store, one)
-    _log(store, one['id'], 'you', text, OWNER.name if owners else '', mark)
-    if is_lead(one) and machine_of(store, one['machine']) == one['lead_of']:
-        entries = [spoken.by(OWNER, 'wrote', text)] if owners else []
-        _keep(store, _talk_of(one), 'you', text, spoken.kept(entries), job)
-
-
-def _owners_typed(store: Store, one: Row) -> bool:
-    return one['lead_of'] == '' and not machine_of(store, one['machine'])
 
 
 def _hear_settled(store: Store, one: Row, news: Row) -> None:
@@ -1779,16 +1626,6 @@ def _hear_away(store: Store, one: Row, news: Row) -> str:
     store.set('sessions', {'id': one['id']}, away=away)
     state = news.get('state', '')
     return 'working' if away and state in ('turn', 'idle') else state
-
-
-def _hear_hidden(store: Store, id: str, news: Row) -> None:
-    """Its program starts, and whether it shows in the agent's own app. Hidden, it is no longer where an
-    earlier run was shown."""
-    hidden = news.get('hidden')
-    if hidden in HIDDEN:
-        store.set('sessions', {'id': id}, hidden=hidden, address='', seen_as='')
-    elif hidden == '':
-        store.set('sessions', {'id': id}, hidden='')
 
 
 def _hear_address(store: Store, id: str, news: Row) -> None:
@@ -1843,10 +1680,6 @@ def take(store: Store, name: str) -> list[Row]:
                 out.append({'id': job['id'], 'kind': job['kind'], **job['payload']})
                 continue
             one = session(store, job['session'])
-            if job['kind'] == 'open' and (one['state'] in OVER or not _stays(store, one)):
-                hearing.happens(store, 'take', [job], taken=now())
-                finished(store, name, job['id'])  # it was stopped or switched off meanwhile
-                continue
             try:
                 details = {} if job['kind'] == 'stop' else _details(store, one)
                 payload = _given(store, one, job)
@@ -1908,8 +1741,6 @@ def _details(store: Store, one: Row) -> Row:
         'ticket': one['ticket'],
         'branch': one['branch'],
         'model': crew.agent(settings, one['role'])['model'],
-        'show': crew.agent(settings, one['role'])['shown'] and one['schedule'] is None,
-        'colour': crew.agent(settings, one['role'])['colour'],
         'agent': crew.program(settings, one['role']),
         'permission_mode': settings['permission_mode'],
     }

@@ -96,16 +96,6 @@ def test_an_answer_waits_for_a_place_and_goes_before_a_new_ticket(hub: Hub, proj
     assert jobs(store) == [('say', first)]
 
 
-def test_one_that_is_held_keeps_why_its_app_does_not_show_it(hub: Hub, project: str) -> None:
-    store = hub.store
-    first, second = begin(store, 'T-1', 'T-2')
-    wait(store, first, second)
-    begin(store, 'T-3', 'T-4')
-    answer(hub, first)
-    assert floor.heard(store, 'box', first, {'state': 'starting', 'hidden': 'window'}) == 'held'
-    assert floor.session(store, first)['hidden'] == 'window'
-
-
 def test_an_answer_goes_at_once_when_there_is_a_place(hub: Hub, project: str) -> None:
     (id,) = begin(hub.store, 'T-1')
     wait(hub.store, id)

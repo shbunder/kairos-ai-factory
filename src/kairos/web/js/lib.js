@@ -38,9 +38,8 @@ export const DOING = (s) => s.doing || 'No ticket taken';
 export const mayChange = (project) => project.role !== 'guest';
 export const mayRule = (project) => project.role === 'owner';
 
-// The same conversation, in the Claude app.
+// Where Claude's cloud shows a session that works there.
 export const Open = ({ s, quiet }) => s.address && html`<a class="btn ${quiet ? 'quiet' : ''}" href=${s.address} target="_blank" rel="noreferrer" title=${s.seen_as ? `In the Claude app it is called ${s.seen_as}` : ''}><${Icon} name="external-link" size=${13} />Open in Claude</a>`;
-export { whyNoLink, whatShows, putAway } from './seen.js';
 
 export function ago(at) {
   const s = Math.max(0, Date.now() / 1000 - at);

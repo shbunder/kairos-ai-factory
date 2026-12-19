@@ -228,37 +228,6 @@ def test_a_session_keeps_where_its_app_shows_it(store: Store, project: str) -> N
     assert (row['address'], row['seen_as']) == ('https://app.example/s1', 'Kairos thing')
 
 
-def test_a_session_keeps_why_its_app_does_not_show_it(store: Store, project: str) -> None:
-    ready(store)
-    id = floor.start(store, OWNER, project, 'T-1')['id']
-    assert floor.session(store, id)['hidden'] == 'agent'  # before its machine says a word
-    agents = projects.get(store, project)['settings']['agents']
-    agents = [{**one, 'shown': True} for one in agents]
-    projects.update(store, OWNER, project, settings={'agents': agents})
-    floor.heard(store, 'box', id, {'state': 'working'})
-    floor.heard(store, 'box', id, {'state': 'ended'})
-    (row,) = tickets.full(store, OWNER, project, 'T-1')['sessions']
-    assert (row['state'], row['hidden']) == ('ended', 'agent')
-    floor.heard(store, 'box', id, {'hidden': 'window'})  # its machine knows how it was started
-    floor.heard(store, 'box', id, {'hidden': 'nonsense'})
-    assert floor.session(store, id)['hidden'] == 'window'
-    floor.talk(store, OWNER, project, 'Hello')
-    lead = floor.orchestrator(store, project)
-    assert lead is not None and lead['hidden'] == ''
-
-
-def test_a_session_woken_up_hidden_forgets_where_its_app_showed_it(store: Store, project: str) -> None:
-    ready(store)
-    id = floor.start(store, OWNER, project, 'T-1')['id']
-    floor.heard(store, 'box', id, {'state': 'starting', 'hidden': ''})
-    floor.heard(store, 'box', id, {'address': 'https://app.example/s1', 'seen_as': 'Kairos thing'})
-    floor.heard(store, 'box', id, {'state': 'working'})
-    assert floor.session(store, id)['address'] == 'https://app.example/s1'
-    floor.heard(store, 'box', id, {'state': 'starting', 'hidden': 'agent'})
-    row = floor.session(store, id)
-    assert (row['address'], row['seen_as'], row['hidden']) == ('', '', 'agent')
-
-
 def test_a_ticket_keeps_the_sessions_that_were_opened_by_hand(store: Store, project: str) -> None:
     ready(store, 'T-1', 'T-2')
     tickets.claim(store, AGENT, project, 'T-1', 'mine')
@@ -327,23 +296,21 @@ def test_a_key_for_one_project_does_not_read_where_a_session_went_next(store: St
     assert (row['doing'], row['folder']) == ('O-1', '/other')
 
 
-def test_only_the_orchestrator_is_shown_in_the_app_unless_the_project_says_so(
-    store: Store, project: str
-) -> None:
+def test_a_session_runs_on_the_model_its_agent_is_set_to(store: Store, project: str) -> None:
     floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
     tickets.add(store, OWNER, 'thing', 'Something', key='T-1', state='ready')
     floor.talk(store, OWNER, 'thing', 'Go on.')
     floor.start(store, OWNER, 'thing', 'T-1', 'builder')
-    shown = {job['role']: (job['show'], job['model']) for job in floor.take(store, 'box')}
-    assert shown == {'orchestrator': (True, ''), 'builder': (False, '')}
+    assert {job['role']: job['model'] for job in floor.take(store, 'box')} == {
+        'orchestrator': '',
+        'builder': '',
+    }
     agents = projects.get(store, 'thing')['settings']['agents']
-    agents = [{**one, 'shown': True, 'model': 'sonnet'} if one['id'] == 'builder' else one for one in agents]
+    agents = [{**one, 'model': 'sonnet'} if one['id'] == 'builder' else one for one in agents]
     projects.update(store, OWNER, 'thing', settings={'agents': agents})
     tickets.add(store, OWNER, 'thing', 'Another', key='T-2', state='ready')
     floor.start(store, OWNER, 'thing', 'T-2', 'builder')
-    assert [(job['show'], job['model']) for job in floor.take(store, 'box') if job['ticket'] == 'T-2'] == [
-        (True, 'sonnet')
-    ]
-    for bad in ({'model': 'two words'}, {'shown': 'yes'}):
-        with pytest.raises(Refused):
-            projects.update(store, OWNER, 'thing', settings={'agents': [{**agents[0], **bad}, *agents[1:]]})
+    assert [job['model'] for job in floor.take(store, 'box') if job['ticket'] == 'T-2'] == ['sonnet']
+    with pytest.raises(Refused):
+        bad = {**agents[0], 'model': 'two words'}
+        projects.update(store, OWNER, 'thing', settings={'agents': [bad, *agents[1:]]})
