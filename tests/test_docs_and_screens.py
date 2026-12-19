@@ -1,7 +1,7 @@
 import pytest
 from conftest import AGENT, Hub
 
-from kairos import docs, screens
+from kairos import docs, screens, tickets
 from kairos.errors import Refused
 from kairos.store import Store
 from kairos.who import OWNER, Who
@@ -39,6 +39,15 @@ def test_search_finds_the_current_text_only(store: Store, project: str) -> None:
     assert docs.search(store, OWNER, 'red') == []
     assert docs.search(store, Who('agent', 'x', 'other'), 'blue') == []
     assert docs.search(store, OWNER, '"; DROP') == []
+
+
+def test_search_says_where_each_ticket_stands(store: Store, project: str) -> None:
+    for key, state in (('T-1', 'done'), ('T-2', 'idea')):
+        tickets.add(store, OWNER, project, 'A slow boat', key=key, state='idea')
+        tickets.move(store, OWNER, project, key, state)
+    docs.save(store, OWNER, project, 'plan', 'A slow boat')
+    found = {r['ref']: r['state'] for r in docs.search(store, OWNER, 'slow boat')}
+    assert found == {'T-1': 'done', 'T-2': 'idea', 'plan': ''}
 
 
 def test_a_score_posted_twice_counts_once(store: Store, project: str) -> None:

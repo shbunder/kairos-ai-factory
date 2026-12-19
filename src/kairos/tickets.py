@@ -460,7 +460,7 @@ def _check_no_double(store: Store, project: str, settings: Row, title: str) -> N
 
 def findable(store: Store, project: str, settings: Row) -> list[Row]:
     """The tickets that say what is known already, the newest first: all but those that are done."""
-    passed = _passed(settings)
+    passed = passed_state(settings)
     closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
     rows = store.all(
         'SELECT key, title, type, state FROM tickets WHERE project = ? AND state != ? ORDER BY created DESC',
@@ -538,7 +538,7 @@ def move(
         _check_lead_changes(store, who, project, ticket, ticket, state)
         check_owners_state(asked or who, target)
         if target['column'] == 'active' or (target['column'] == 'closed' and ticket['type'] == 'gate'):
-            given_up = target['column'] == 'closed' and state != _passed(settings)
+            given_up = target['column'] == 'closed' and state != passed_state(settings)
             if (waits := open_blockers(store, project, ticket, state)) and not given_up:
                 raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
         if target['column'] == 'active':
@@ -565,7 +565,7 @@ def move(
         )
         text = f'{target["title"]}{": " + why if why else ""}'
         note(store, project, key, 'move', text, asked or who, why, state=target['title'])
-        if ticket['type'] == 'gate' and state == _passed(settings):
+        if ticket['type'] == 'gate' and state == passed_state(settings):
             _pass(store, project, ticket, target)
     store.tell(project, 'tickets')
     return get(store, project, key)
@@ -581,7 +581,7 @@ def _check_closes(store: Store, who: Who, project: str, ticket: Row, state: str,
     What is given up needs no such sentence."""
     if not who.owner and (gate := gates(store, project).get(ticket['key'])):
         raise Refused(f'{ticket["key"]} is under the gate {gate} and closes with it.', 409)
-    passes = state == _passed(projects.get(store, project)['settings'])
+    passes = state == passed_state(projects.get(store, project)['settings'])
     if passes and not why.strip() and not _is_somebody(who):
         raise Refused(f'Say in one sentence how {ticket["key"]} was proven.')
     _check_landed(store, who, project, ticket, state)
@@ -596,7 +596,7 @@ def differences(store: Store, project: str, ticket: Row, state: str) -> list[str
     """What keeps a session from closing this ticket as `state`. With a gate that passes, also what is under
     it and still open."""
     out = landed.differences(store, project, ticket)
-    if ticket['type'] == 'gate' and state == _passed(projects.get(store, project)['settings']):
+    if ticket['type'] == 'gate' and state == passed_state(projects.get(store, project)['settings']):
         closed = closed_keys(store, project)
         for key in ticket['covers']:
             if key not in closed:
@@ -633,7 +633,7 @@ def _still_for(settings: Row, ticket: Row) -> str:
     return '' if begun and not crew.is_person(ticket['assignee']) else ticket['assignee']
 
 
-def _passed(settings: Row) -> str:
+def passed_state(settings: Row) -> str:
     """The state of work that is done: the first closed one. Any later one is for what was given up."""
     return next(s['id'] for s in settings['states'] if s['column'] == 'closed')
 

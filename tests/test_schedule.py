@@ -389,6 +389,7 @@ def test_it_is_told_what_is_open_what_it_may_do_and_how_much(box: Store) -> None
     ):
         assert part in job['prompt']
     assert 'T-2' not in job['prompt']
+    assert 'stands in done and is found again is a new finding' in job['prompt']
     assert job['role_text'].startswith('See whether the documents hold.')
     assert job['role_text'].endswith(floor.RUN_RULE)
     assert (job['scheduled'], job['most_cost'], job['branch'], job['show']) == (True, 2.5, '', False)
