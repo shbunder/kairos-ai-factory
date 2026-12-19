@@ -80,6 +80,11 @@ class Running:
     def alive(self) -> bool:
         return self._process.poll() is None and not self._closing
 
+    @property
+    def gone(self) -> bool:
+        """Its program has ended, so nothing uses its folder any more."""
+        return self._process.poll() is not None
+
     def say(self, text: str, job: str = '') -> bool:
         """False when it is no longer there to hear it. `job`: the hub's name for this message."""
         if not self.alive or self._process.stdin is None:

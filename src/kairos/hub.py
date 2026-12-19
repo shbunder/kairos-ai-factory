@@ -33,6 +33,7 @@ from kairos import (
     page,
     projects,
     proven,
+    schedule,
     screens,
     sorting,
     tickets,
@@ -116,6 +117,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _screen_routes(hub, store, door)
     _agent_routes(hub, store, door)
     _floor_routes(hub, store, door)
+    _schedule_routes(hub, store, door)
     _runner_routes(hub, store, door)
     _check_routes(hub, store, door)
     _hook_routes(hub, store, door)
@@ -169,6 +171,8 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
     while not over.wait(every):
         steps = (
             proven.settle,
+            schedule.hold,
+            schedule.start,  # before the tickets, which would take each place that comes free
             floor.dispatch,
             floor.wake,
             floor.tell_ceilings,
@@ -599,6 +603,29 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return {'ok': True}
 
 
+def _schedule_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    owner = _owner(door)
+    person = _person(door)
+    base = '/api/projects/{project}/schedule'
+
+    @hub.get(base)
+    def every(project: str, who: Who = person) -> Row:
+        return schedule.every(store, who, project)
+
+    @hub.post(base)
+    def add(project: str, told: Json, who: Who = owner) -> Row:
+        return schedule.add(store, who, project, only(told, schedule.SHAPE))
+
+    @hub.patch(base + '/{id}')
+    def change(project: str, id: str, told: Json, who: Who = owner) -> Row:
+        return schedule.change(store, who, project, id, only(told, schedule.SHAPE))
+
+    @hub.delete(base + '/{id}')
+    def remove(project: str, id: str, who: Who = owner) -> Row:
+        schedule.remove(store, who, project, id)
+        return {'ok': True}
+
+
 def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     machine = _runner(door)
 
@@ -670,7 +697,7 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
             row = asks.get(store, id)
             if who.session is None or row['session'] != who.session:
                 raise Refused('That is not your question.', 403)
-            who.may_change(row['project'])  # nor is it allowed anything once somebody behind it left
+            who.may_add(row['project'])  # nor is it allowed anything once somebody behind it left
             held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
             if (row['answered'] is not None and not held) or store.over or time.monotonic() > until:
                 settled = row['answer'] == asks.ELSEWHERE and not row['answered_by']

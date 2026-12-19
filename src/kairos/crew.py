@@ -138,9 +138,11 @@ def who_is(store: Store, settings: Row, session: Row | None) -> Row:
 
 def shown(store: Store, session: Row) -> Row:
     """A session with whose it is, and what it does: its ticket, `orchestrating` or `in
-    conversation` for a lead, or nothing."""
+    conversation` for a lead, its name on the schedule, or nothing."""
     settings = projects.get(store, session['project'])['settings'] if session['ours'] else {}
     doing = session['ticket'] or ''
+    if session['schedule'] is not None:
+        doing = session['name']
     if session['lead_of'] is not None:
         doing = 'orchestrating' if session['role'] == ORCHESTRATOR else 'in conversation'
     return {**session, 'who': who_is(store, settings, session), 'doing': doing}
