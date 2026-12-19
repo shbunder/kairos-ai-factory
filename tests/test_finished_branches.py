@@ -200,3 +200,16 @@ def test_a_finished_branch_is_kept_in_the_list_and_proves_its_ticket(
     assert listed(finished=False) == []
     assert NAME not in there(repo)
     assert landed.differences(it.store, 'thing', tickets.get(it.store, 'thing', 'T-1')) == []
+
+
+def test_a_hub_from_before_this_is_reported_to_as_always(
+    go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    it = go()
+    before = hub._repos
+    monkeypatch.setattr(
+        hub, '_repos', lambda store: [{k: v for k, v in one.items() if k != 'free'} for one in before(store)]
+    )
+    it.runner.report()
+    assert [one['id'] for one in it.runner._projects] == ['thing']
+    assert 'free' not in it.runner._projects[0]

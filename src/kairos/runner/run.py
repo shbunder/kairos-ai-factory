@@ -467,7 +467,7 @@ class Runner:
         """After the hub heard how each branch stands, and with its newest word on which nobody has."""
         busy = {str(one.order.folder) for one in list(self.running.values()) if not one.gone}
         for its in self._projects:
-            if its['id'] not in told:
+            if its['id'] not in told or 'free' not in its:  # a hub from before this does not say
                 continue
             try:
                 for line in self.spaces.tidy(its['id'], told[its['id']], its['closed'], its['free'], busy):
