@@ -9,6 +9,7 @@ from kairos.store import Store, now
 from kairos.who import KAIROS, OWNER, Who
 
 AGENT = Who('agent', 'a laptop')
+HAND = Who('agent', 'laptop', 'thing')  # a session opened by hand, with the owner's key
 
 DAY = 86400.0
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 9, 'scheduled': True}
@@ -62,7 +63,7 @@ def test_a_line_that_is_not_understood_gives_no_window() -> None:
 
 @pytest.fixture
 def reserved(store: Store, project: str) -> str:
-    projects.update(store, OWNER, project, settings={'auto': True, 'reserve': 20})
+    projects.update(store, OWNER, project, settings={'reserve': 20})
     tickets.add(store, OWNER, project, 'Work', key='T-1', state='ready')
     return project
 
@@ -81,11 +82,12 @@ def machine(store: Store, *windows: dict) -> None:
 
 
 def kairos_rule(store: Store) -> str | None:
-    """The rule the board shows for a ticket that starts by itself; None when it can start."""
+    """The rule that holds Kairos from starting the ticket by itself; None when nothing does. A free ticket
+    says `by_hand` with starts set: the owner or the orchestrator may still start it, which is no hold."""
     said = floor.why_not(
         floor.Scene(store, 'thing'), floor.Wish(tickets.get(store, 'thing', 'T-1'), KAIROS, 'builder')
     )
-    return said and said.rule
+    return None if said is None or said.starts else said.rule
 
 
 def test_under_the_reserve_nothing_starts_by_itself(store: Store, reserved: str) -> None:
@@ -93,7 +95,7 @@ def test_under_the_reserve_nothing_starts_by_itself(store: Store, reserved: str)
     said = floor.board(store, OWNER, 'thing')[0]['why']
     assert (said['rule'], said['starts']) == ('reserve', False), said
     assert 'The Claude plan on Box has 5% left' in said['text']
-    assert floor.dispatch(store) == []
+    assert kairos_rule(store) == 'reserve'
     assert tickets.get(store, 'thing', 'T-1')['session'] is None
 
 
@@ -149,7 +151,7 @@ def test_missing_numbers_hold_nothing(store: Store, reserved: str) -> None:
 
 
 def test_zero_is_off(store: Store, project: str) -> None:
-    projects.update(store, OWNER, project, settings={'auto': True, 'reserve': 0})
+    projects.update(store, OWNER, project, settings={'reserve': 0})
     tickets.add(store, OWNER, project, 'Work', key='T-1', state='ready')
     machine(store, window(used=99, left=3 * DAY))
     assert kairos_rule(store) != 'reserve'
@@ -304,7 +306,6 @@ def test_every_way_that_starts_or_wakes_a_session_for_the_factory_is_held_under_
         return sorted((row['id'], row['state']) for row in store.all('SELECT id, state FROM sessions'))
 
     attempts = {
-        'the board starts a ticket by itself': lambda: floor.dispatch(store),
         'the orchestrator starts a ticket': lambda: floor.start(store, boss, 'thing', 'T-1'),
         'a schedule starts its session': lambda: floor.start_run(store, line),
         'Kairos wakes the orchestrator with news': lambda: floor.wake(store),
@@ -347,3 +348,48 @@ def test_news_under_the_reserve_is_kept_and_told_once_and_whole(store: Store, re
     told = [m['text'] for m in floor.thread(store, OWNER, 'thing') if m['who'] == 'Kairos']
     assert len(told) == 1 and 'First news' in told[0] and 'Second news' in told[0], told
     assert floor.wake(store) == []  # told once: nothing is kept any more
+
+
+def said_to(store: Store, lead: str, text: str) -> int:
+    """How many times the conversation with this lead holds this text."""
+    return sum(1 for m in floor.thread(store, OWNER, 'thing', lead) if m['text'] == text)
+
+
+def test_a_question_under_the_reserve_waits_and_is_told_once_when_the_reserve_ends(
+    store: Store, reserved: str
+) -> None:
+    docs.save(store, OWNER, 'thing', 'roles/design', 'You are design.')
+    machine(store, window(used=95, left=3 * DAY))
+    asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Wake up?')  # kept, not refused
+    assert 'reserve' in asked['waits'], asked  # the session is told that it waits for the reserve
+    assert floor.lead_now(store, floor.Talk('thing', 'design')) is None
+    floor.wake(store)  # the reserve still holds: nothing is told, nothing woken
+    assert floor.lead_now(store, floor.Talk('thing', 'design')) is None
+    assert said_to(store, 'design', 'Wake up?') == 0
+    machine(store, window(used=10, left=3 * DAY))
+    floor.wake(store)  # the reserve has ended: the lead is woken, and told the question once
+    assert said_to(store, 'design', 'Wake up?') == 1
+    floor.wake(store)
+    assert said_to(store, 'design', 'Wake up?') == 1
+
+
+def test_news_under_the_reserve_is_told_whole_before_the_questions_once_it_ends(
+    store: Store, reserved: str
+) -> None:
+    docs.save(store, OWNER, 'thing', 'roles/design', 'You are design.')
+    projects.update(store, OWNER, 'thing', settings={'coordinator': True})
+    floor.wake(store)  # what was there before is not news
+    machine(store, window(used=95, left=3 * DAY))
+    floor.ask_lead(store, HAND, 'thing', 'design', 'Wake up?')
+    tickets.comment(store, AGENT, 'thing', 'T-1', 'First news')
+    assert floor.wake(store) == []
+    tickets.comment(store, AGENT, 'thing', 'T-1', 'Second news')
+    assert floor.wake(store) == []
+    machine(store, window(used=10, left=3 * DAY))
+    assert floor.wake(store) == ['thing']
+    news = [m for m in floor.thread(store, OWNER, 'thing') if m['who'] == 'Kairos']
+    assert len(news) == 1 and 'First news' in news[0]['text'] and 'Second news' in news[0]['text']
+    question = [m for m in floor.thread(store, OWNER, 'thing', 'design') if m['text'] == 'Wake up?']
+    assert len(question) == 1 and news[0]['at'] <= question[0]['at']  # the news first, then the question
+    assert floor.wake(store) == []  # told once: nothing is kept any more
+    assert said_to(store, 'design', 'Wake up?') == 1

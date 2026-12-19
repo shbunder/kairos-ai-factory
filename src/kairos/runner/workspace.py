@@ -17,7 +17,7 @@ from kairos.store import Row
 PROTOCOLS = 'https:ssh:file'  # not `ext`, which runs a program
 
 _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
-_ID = re.compile(r'[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)?')  # a project, or one of its further repositories
+_ID = re.compile(r'[a-z][a-z0-9-]*')  # a project
 
 ONCE = 'once'  # the folder with the copies that are thrown away
 # Where git is told to push from such a copy: no address, and it says why.

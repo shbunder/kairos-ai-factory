@@ -8,7 +8,7 @@ export function Branches({ project, overview }) {
   if (!data) return html`<${Problem} error=${error} />`;
   const base = project.settings.branch;
   return html`<div class="head"><h1>Branches</h1><span class="faint">next to ${base}</span></div><div class="scroll"><div class="page">
-    ${!data.length ? html`<div class="empty"><h2>No branches besides ${base}</h2><p>They appear when a session starts building. A machine shows the branches of the repositories its own settings allow.</p></div>` : html`<div class="wide"><table class="table"><thead><tr><th>Branch</th><th>Ticket</th><th class="num">New</th><th class="num">Behind</th><th>Where</th><th>Last change</th></tr></thead><tbody>
+    ${!data.length ? html`<div class="empty"><h2>No branches besides ${base}</h2><p>They appear when a session starts building. A machine shows them when its own settings allow this repository.</p></div>` : html`<div class="wide"><table class="table"><thead><tr><th>Branch</th><th>Ticket</th><th class="num">New</th><th class="num">Behind</th><th>Where</th><th>Last change</th></tr></thead><tbody>
       ${data.map((b) => html`<tr key=${b.name}>
         <td><span class="mono">${b.name}</span><div class="faint cut" style="max-width:380px">${b.subject}</div>
           ${overlap[b.name] && html`<div class="row c-bronze" style="gap:5px;font-size:12px"><${Icon} name="triangle-alert" size=${12} />Changes the same files as ${overlap[b.name].map((o) => o.name).join(', ')}</div>`}</td>

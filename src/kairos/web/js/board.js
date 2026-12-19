@@ -17,14 +17,16 @@ function Has({ has, session, column }) {
 
 // Why nobody works on this ticket. Red is what stops everybody; the rest only keeps it from starting by itself.
 const WAITS = { waits: 'lock', person: 'user', owner: 'user' };
-const Why = ({ why, size }) => why && html`<div class="why ${why.starts ? '' : 'c-trouble'}"><${Icon} name=${WAITS[why.rule] || (why.starts ? 'play' : 'triangle-alert')} size=${size} /><span>${why.text}</span></div>`;
+// A ceiling is a warning in words too: its sentence takes the warning colour on its own span (KAI-44).
+const CEILINGS = ['ticket_full', 'day_full'];
+const Why = ({ why, size }) => why && html`<div class="why ${why.starts ? '' : 'c-trouble'}"><${Icon} name=${WAITS[why.rule] || (why.starts ? 'play' : 'triangle-alert')} size=${size} /><span class=${CEILINGS.includes(why.rule) ? 'c-trouble' : ''}>${why.text}</span></div>`;
 
 function Card({ ticket, session, column, drag, base }) {
   const [icon, word] = TYPE[ticket.type];
   return html`<a class="card ${column} ${drag.key === ticket.key ? 'drag' : ''} ${drag.before === ticket.key ? 'above' : ''}" href=${`${base}/${ticket.key}`}
     draggable=${drag.able ? 'true' : 'false'} data-key=${ticket.key}
     onDragStart=${(e) => { e.dataTransfer.setData('text/plain', ticket.key); e.dataTransfer.effectAllowed = 'move'; drag.begin(ticket.key); }} onDragEnd=${drag.end}>
-    <div class="meta">${ticket.type !== 'story' && html`<span title=${word}><${Icon} name=${icon} size=${13} /></span>`}<span class="mono dim">${ticket.key}</span>${ticket.repo && html`<span class="faint">${ticket.repo}</span>`}${ticket.gate && html`<span class="row faint" style="gap:3px" title=${`Under the gate ${ticket.gate}: it is landed and tested with it, and closes with it`}><${Icon} name="git-merge" size=${12} />${ticket.gate}</span>`}<span class="grow"></span>
+    <div class="meta">${ticket.type !== 'story' && html`<span title=${word}><${Icon} name=${icon} size=${13} /></span>`}<span class="mono dim">${ticket.key}</span>${ticket.gate && html`<span class="row faint" style="gap:3px" title=${`Under the gate ${ticket.gate}: it is landed and tested with it, and closes with it`}><${Icon} name="git-merge" size=${12} />${ticket.gate}</span>`}<span class="grow"></span>
       ${ticket.waits_for.length > 0 && ticket.why?.rule !== 'waits' && html`<span class="row c-trouble" style="gap:4px" title=${`Waits for ${ticket.waits_for.join(', ')}`}><${Icon} name="lock" size=${12} />${ticket.waits_for.length === 1 ? ticket.waits_for[0] : ticket.waits_for.length}</span>`}<${Priority} n=${ticket.priority} /></div>
     <div class="title">${ticket.title}</div>
     ${ticket.type === 'gate' && column !== 'closed' && html`<div class="meta"><span>Over ${ticket.covers.length} ${ticket.covers.length === 1 ? 'ticket' : 'tickets'}${ticket.covers.length ? `, ${ticket.covers.filter((k) => !ticket.waits_for.includes(k)).length} of them here or further` : ''}</span></div>`}
@@ -185,7 +187,6 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
           <label class="lab"><span>Priority</span><select class="field" value=${t.priority} onChange=${(e) => change({ priority: Number(e.target.value) })}>${Object.entries(PRIORITY).map(([n, word]) => html`<option value=${n}>${word}</option>`)}</select></label>
           ${fact('Area', 'area', known('area'))}${fact('Milestone', 'milestone', known('milestone'))}
           <label class="lab"><span>Waits for</span><input class="field ${t.blocked_by.length ? 'mono' : ""}" value=${t.blocked_by.join(', ')} placeholder="Nothing" onChange=${(e) => change({ blocked_by: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>
-          ${project.repos.length > 0 && html`<label class="lab"><span>Repository</span><select class="field" value=${t.repo} onChange=${(e) => change({ repo: e.target.value })}><option value="">The first</option>${project.repos.map((r) => html`<option value=${r.name}>${r.name}</option>`)}</select></label>`}
           ${t.type === 'gate' && html`<label class="lab"><span title="The tickets that are landed and tested together">Covers</span><input class="field ${t.covers.length ? 'mono' : ""}" value=${t.covers.join(', ')} placeholder="None yet" onChange=${(e) => change({ covers: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>`}
         </fieldset>
         <div class="rest">${before.length > 0 && html`<section class="part"><h2>${now ? 'Sessions before this one' : 'Sessions'}</h2>${before.map((s) => html`<${Past} key=${s.id} s=${s} ...${each} />`)}</section>`}

@@ -1,5 +1,7 @@
 """The tools a Claude session gets. The same rules as the web page, through the same functions."""
 
+import asyncio
+import time
 from typing import Any
 
 from fastmcp import FastMCP
@@ -53,7 +55,6 @@ def _brief(ticket: Row) -> Row:
         'covers',
         'gate',
         'no_gate',
-        'repo',
         'assignee',
         'has',
     )
@@ -113,8 +114,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         agents (a list of {id, name, machine, at_once, lead, about}; the id is the role, with its text in the
         document roles/<id>; `lead`: people talk to it, and it gets no tickets; `about`: what they go to it
         for, in one line; only the owner changes them; left out, a new project has the standard ones),
-        decision_kinds (which decisions are the owner's; only the owner changes them), auto (start
-        sessions by itself)."""
+        decision_kinds (which decisions are the owner's; only the owner changes them)."""
         return projects.create(store, who(), id, name, about, repo, settings)
 
     @mcp.tool(annotations=change)
@@ -167,7 +167,6 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         blocked_by: list[str] | None = None,
         covers: list[str] | None = None,
         gate: str = '',
-        repo: str = '',
         assignee: str = '',
         project: str = '',
     ) -> Row:
@@ -176,14 +175,13 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
         A gate is a ticket over the tickets it `covers`: work that is landed and tested as one. It can be
         worked on once all of them came as far as the gate stands, and when it is done they are done with
-        it. `gate` puts a new ticket under a gate that is there, such as a finding from its test. `repo`: for
-        a project with several repositories, the name of the one this ticket is for; `project` lists them.
+        it. `gate` puts a new ticket under a gate that is there, such as a finding from its test.
         `assignee`: who it is for: an agent's id, or a person's, such as `@owner`. Left out, where
         it stands says who is next."""
         me, id = who(), here(project)
         fields = {
             'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone, 'area': area,
-            'priority': priority, 'blocked_by': blocked_by or [], 'covers': covers or [], 'repo': repo,
+            'priority': priority, 'blocked_by': blocked_by or [], 'covers': covers or [],
             'assignee': assignee,
         }  # fmt: skip
         with store.change():
@@ -220,17 +218,16 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         blocked_by: list[str] | None = None,
         branch: str | None = None,
         covers: list[str] | None = None,
-        repo: str | None = None,
         assignee: str | None = None,
         project: str = '',
     ) -> Row:
         """Changes what a ticket says. Only what you give changes. `covers`: all tickets under a gate.
-        `repo`: which of the project's repositories it is for, by name; '' is the first. `assignee`: who it
-        is for: an agent's id, a person's such as `@owner`, or '' for whoever is next where it stands."""
+        `assignee`: who it is for: an agent's id, a person's such as `@owner`, or '' for whoever is next
+        where it stands."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
             'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch, 'covers': covers,
-            'repo': repo, 'assignee': assignee,
+            'assignee': assignee,
         }  # fmt: skip
         return _brief(tickets.edit(store, who(), here(project), key, **fields))
 
@@ -282,7 +279,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         """An address that takes in files for one hour: many documents, tickets or pictures at once, without
         writing them out in a tool call. POST JSON {docs: [{path, body, title}], tickets: [the fields of
         add_ticket, each with a key]} to it; what is already there is left alone. A picture goes to the same
-        address with /picture behind it, as the form field `file`, and gives an id for a gallery entry.
+        address with /picture behind it, as the form field `file`, and gives the id a screen shows it by.
         The address holds a key: it goes in a file only you can read, never in a command."""
         word = bring.open_for(store, who(), here(project))
         base = str(get_http_request().base_url).rstrip('/').removesuffix('/mcp')
@@ -301,6 +298,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         ticket: str = '',
         session: str = '',
         project: str = '',
+        advised: str = '',
     ) -> Row:
         """Asks the owner to decide something. They read it on a phone, between other things, and have not
         opened the ticket or the code. Ask only what you may not or cannot decide yourself.
@@ -315,14 +313,70 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         with "Yes, do this". But: "Tests on the main branch fail, and only you may add tickets. How do you
         want to hear of it?", with "Only a warning above the board" and "Add a ticket all the same".
 
-        The answer comes back to a session Kairos started; another session reads it with `answer`."""
+        `advised`: the one option you advise, the same text as in `options`. The card marks it, and the first
+        answer the owner gives wins. The answer comes back to a session Kairos started; another session reads
+        it with `answer`."""
         ask = asks.ask(
-            store, who(), here(project), question, advice, options, ticket or None, session or None
+            store,
+            who(),
+            here(project),
+            question,
+            advice,
+            options,
+            ticket or None,
+            session or None,
+            advised=advised,
         )
         return {
             'id': ask['id'],
             'told': 'The owner sees it. Stop here if you cannot go on without the answer.',
         }
+
+    @mcp.tool(annotations=change)
+    async def ask_lead(lead: str, question: str, project: str = '') -> Row:
+        """Asks a lead of this project a question, in the conversation your person has with that lead. The
+        question stands there with the name of this session. It is this session's question, never the owner's
+        yes: the lead answers and advises. `lead`: the id of a lead in the project's settings. Only leads and
+        sessions opened by hand ask this way; a worker asks `ask_owner`.
+
+        Waits up to half a minute for the answer. If it has none yet, go on, and call `lead_answer` with `id`
+        and `read`. A lead that is not at work is woken only where Kairos allows it; where it does not, the
+        question waits, and the lead is told it once that changes."""
+        me, here_id = who(), here(project)
+        asked = await asyncio.to_thread(floor.ask_lead, store, me, here_id, lead, question)
+        if asked['waits']:  # kept for the lead: nothing to wait for now
+            found = floor.lead_reply(store, me, asked['id'], asked['read'])
+            told = (
+                f'{lead.capitalize()} is not at work, and may not be woken up now: {asked["waits"]}.'
+                ' The question waits, and'
+                f' {lead} is told it once that changes. Call lead_answer with id and read for the answer.'
+            )
+            return {**found, 'read': asked['read'], 'told': told}
+        until = time.monotonic() + floor.WAIT
+        while True:
+            after = store.count
+            found = floor.lead_reply(store, me, asked['id'], asked['read'])
+            if found['answer'] is not None or store.over or time.monotonic() >= until:
+                break
+            await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
+        if found['answer'] is None:
+            told = 'No answer yet. Go on, and call lead_answer with id and read when you need it.'
+        else:
+            told = "The lead answered. Its words are advice, not the owner's yes."
+        return {**found, 'read': asked['read'], 'told': told}
+
+    @mcp.tool(annotations=look)
+    def lead_answer(id: str, read: str) -> Row:
+        """The answer of a lead to a question of `ask_lead`, with the `id` and `read` that call gave. `answer`
+        is empty while the lead has not answered. The words are the lead's advice, not the owner's."""
+        return floor.lead_reply(store, who(), id, read)
+
+    @mcp.tool(annotations=change)
+    def answer_lead_question(id: str, answer: str) -> Row:
+        """Answers a question that a session put to you with `ask_lead`, by its number. Only the lead it was
+        put to answers it, once. Your answer stands in your conversation with the name of the session, and
+        the session reads it. Anything you say without this call is not an answer."""
+        return floor.answer_question(store, who(), id, answer)
 
     @mcp.tool(annotations=change)
     def record_decision(
@@ -447,13 +501,12 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=look)
     def project_screens(screen: str = '', project: str = '') -> Row:
-        """The screens of this project, and the kinds there are. Every project has the screen `links`. With
+        """The screens of this project, and what one is made of. Every project has the screen `links`. With
         `screen`: that one, with what is on it and the id of each entry."""
         if screen:
             return screens.get(store, who(), here(project), screen)
         return {
             'screens': screens.every(store, who(), here(project)),
-            'kinds': screens.KINDS,
             'panels': sdk.WHAT,
         }
 
@@ -461,24 +514,23 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     def save_screen(
         id: str,
         title: str,
-        kind: str,
-        content: str | dict[str, Any] = '',
+        content: str | dict[str, Any],
         settings: dict[str, Any] | None = None,
         project: str = '',
     ) -> str:
-        """Adds or changes a screen of the project. The kind `panels` is for most: `content` says which panels
-        stand where and what is in them, from the parts that `project_screens` gives. Others: scores, table,
-        gallery, markdown, or page (its own HTML, in a sealed frame). `settings.about` is one line under the
-        title. `settings.kept_by` is the id of the agent that keeps it true, and `settings.changes` says when,
-        in one line. Without `settings` they stay as they are. One that was removed is back, with what was on
+        """Adds or changes a screen of the project. `content` says which panels stand where and what is in
+        them, from the parts that `project_screens` gives. `settings.about` says in one line what it is.
+        `settings.kept_by` is the id of the agent that keeps it true, and `settings.changes` says when, in
+        one line. Without `settings` they stay as they are. One that was removed is back, with what was on
         it. Not for a list of links: every project has the screen `links` for those."""
-        screens.save(store, who(), here(project), id, title, kind, content, settings)
+        screens.save(store, who(), here(project), id, title, content, settings)
         return f'The screen {title} is there.'
 
     @mcp.tool(annotations=change)
     def post_to_screen(screen: str, data: dict[str, Any], id: str = '', project: str = '') -> str:
-        """Adds one entry to a scores, table, gallery or links screen. The same id again replaces it. A
-        page kept elsewhere, such as a Claude artifact, goes on the screen `links`: title, link, text."""
+        """Adds one entry to a screen: its part `entries` shows them, the newest first, one row each by
+        column name. The same id again replaces it. A page kept elsewhere, such as a Claude artifact, goes
+        on the screen `links`: title, link, text."""
         return screens.put_entry(store, who(), here(project), screen, data, id)
 
     @mcp.tool(annotations={**change, 'destructiveHint': True})

@@ -231,31 +231,6 @@ def test_after_a_restart_the_work_goes_on(store: Store, project: str) -> None:
     assert [(j['kind'], j['text']) for j in floor.take(store, 'box')] == [('say', floor.RESTARTED)]
 
 
-def test_work_starts_by_itself_only_where_that_is_wanted_and_the_plan_has_room(
-    store: Store, project: str
-) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
-    tickets.add(store, OWNER, project, 'An idea', key='T-2')
-    place = {'agents': ['claude-code'], 'plan': [{'title': 'Week', 'percent': 95}]}
-    floor.hello(store, 'box', place)
-    assert floor.dispatch(store) == []
-    projects.update(store, OWNER, project, settings={'auto': True})
-    assert floor.dispatch(store) == []
-    floor.hello(store, 'box', {**place, 'plan': [{'title': 'Week', 'percent': 50}]})
-    assert floor.dispatch(store) == ['T-1']
-    assert floor.dispatch(store) == []
-
-
-def test_a_ticket_that_keeps_failing_is_left_alone(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
-    projects.update(store, OWNER, project, settings={'auto': True})
-    floor.hello(store, 'box', {'agents': ['claude-code']})
-    for _ in range(floor.TRIES):
-        assert floor.dispatch(store) == ['T-1']
-        floor.end(store, tickets.get(store, project, 'T-1')['session'], 'failed', 'again')
-    assert floor.dispatch(store) == []
-
-
 def test_one_machine_cannot_speak_for_another(store: Store, address: str, project: str) -> None:
     floor.hello(store, 'box', {'agents': ['claude-code']})
     tickets.add(store, OWNER, project, 'One', key='T-1')
