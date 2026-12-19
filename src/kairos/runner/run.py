@@ -57,6 +57,11 @@ NO_TRUST = (
 )
 
 
+class Unheard(Refused):
+    """An answer of the factory that is not the hub's words: a page, a redirect, JSON of another shape. The
+    loops say it and try again; it is not a refusal of this machine's key, which ends the runner."""
+
+
 def say(text: str) -> None:
     print(f'kairos: {text}', flush=True)
 
@@ -74,7 +79,7 @@ def is_key(body: Any) -> bool:
 
 
 def has_state(body: Any) -> bool:
-    return isinstance(body, dict) and isinstance(body.get('state'), str)
+    return isinstance(body, dict) and 'state' in body  # the state may be none: the hub says what it has
 
 
 def is_report(body: Any) -> bool:
@@ -186,14 +191,14 @@ class Runner:
         if answer.status_code == 401 or (answer.status_code == 403 and not SESSION_KEY.fullmatch(path)):
             raise Refused(UNKNOWN, 403)
         if 300 <= answer.status_code < 400:
-            raise Refused(REDIRECTED.format(code=answer.status_code))
+            raise Unheard(REDIRECTED.format(code=answer.status_code))
         answer.raise_for_status()
         try:
             body = answer.json()
         except ValueError:  # no JSON at all: a page, or nothing
-            raise Refused(NOT_UNDERSTOOD) from None
+            raise Unheard(NOT_UNDERSTOOD) from None
         if not shaped(body):
-            raise Refused(NOT_UNDERSTOOD)
+            raise Unheard(NOT_UNDERSTOOD)
         return body
 
     def _key(self, session: str) -> Row:
@@ -213,7 +218,7 @@ class Runner:
         for pause in (1, 2, 5, 10, 30, 60, 60, 60):
             try:
                 return self.post(f'sessions/{session}', news, shaped=has_state)['state']
-            except (httpx.TransportError, httpx.HTTPStatusError, Refused) as problem:
+            except (httpx.TransportError, httpx.HTTPStatusError, Unheard) as problem:
                 if isinstance(problem, httpx.HTTPStatusError) and problem.response.status_code < 500:
                     say(plain(problem))
                     return ''
@@ -600,7 +605,7 @@ class Runner:
             try:
                 self.post('hello', self.about(), shaped=is_row)
                 break
-            except (httpx.HTTPError, Refused) as problem:
+            except (httpx.HTTPError, Unheard) as problem:
                 if not failing:
                     say(plain(problem))
                 failing = True
