@@ -132,6 +132,8 @@ GROWN = (
     # The option of a question that is advised, and why the last answer was taken back: see asks.py.
     ('asks', 'advised', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'refused', "TEXT NOT NULL DEFAULT ''"),
+    # 1: a member of the project may answer it too. What is the owner's to decide stays 0.
+    ('asks', 'members', 'INTEGER NOT NULL DEFAULT 0'),
     # What each option means, in the order of `options`: one sentence under its label on the card.
     ('asks', 'explains', "TEXT NOT NULL DEFAULT '[]'"),
     # On its way: the job that brings the answer: see floor.on_its_way. `waits` is no longer read or written.

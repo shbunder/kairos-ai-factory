@@ -5,7 +5,6 @@ from collections.abc import Iterable
 from fnmatch import fnmatchcase
 from typing import Any
 
-from kairos import sorting
 from kairos.errors import Refused, missing
 from kairos.given import Shape
 from kairos.store import Row, Store, now
@@ -71,8 +70,6 @@ DEFAULTS: Row = {
     'gate_workers': {'landed': 'tester'},
     # The orchestrator hears what happens on the board and hands out the work itself.
     'coordinator': False,
-    # The kinds of decision here, and which are the owner's. Those that always are stand in sorting.py.
-    'decision_kinds': sorting.KINDS,
 }
 
 CEILINGS = {
@@ -200,8 +197,7 @@ def _runs(settings: Row, agent: str | None) -> str:
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
-        'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents',
-        'decision_kinds', 'agent',
+        'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents', 'agent',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
@@ -222,16 +218,14 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
         raise Refused(f'Unknown settings: {", ".join(sorted(unknown))}. Known: {", ".join(DEFAULTS)}.')
     _check_kinds(given)
     merged = {**before, **given}
-    for name, gone in (('decision_kinds', 'signs'), ('agents', 'shown')):  # what an earlier version kept
-        if isinstance(merged[name], list):
-            merged[name] = [
-                {k: v for k, v in one.items() if k != gone} if isinstance(one, dict) else one
-                for one in merged[name]
-            ]
+    if isinstance(merged['agents'], list):  # `shown` is what an earlier version kept
+        merged['agents'] = [
+            {k: v for k, v in one.items() if k != 'shown'} if isinstance(one, dict) else one
+            for one in merged['agents']
+        ]
     check_states(merged['states'])
     _check_agents(merged['agents'])
     _check_workers(merged)
-    sorting.check(merged['decision_kinds'])
     if merged['permission_mode'] not in ('auto', 'acceptEdits', 'manual', 'plan', 'dontAsk'):
         raise Refused(
             'permission_mode is auto, acceptEdits, manual, plan or dontAsk. Kairos never skips them all.'

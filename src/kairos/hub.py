@@ -33,7 +33,6 @@ from kairos import (
     proven,
     schedule,
     screens,
-    sorting,
     tickets,
 )
 from kairos.door import COOKIE, STAYS, Door
@@ -317,13 +316,12 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                         for one in crew.missing_leads(p['settings'])
                     ],
                     'role': who.roles.get(p['id'], 'owner'),
-                    'kinds': sorting.every(p['settings']),
                     'week': decisions.week(store, p['id']),
                 }
                 for p in projects.overview(store, who)
             ],
             'asks': [
-                {**a, 'yours': asks.may_answer(store, who, a), 'owners': asks.owners_alone(store, a)}
+                {**a, 'yours': asks.may_answer(store, who, a), 'owners': asks.owners_alone(a)}
                 for a in asks.waiting(store, who)
             ],
             'on_its_way': [{**a, 'on_its_way': True} for a in floor.on_its_way(store, who)],

@@ -41,10 +41,12 @@ def ask(
     below: str = '',
     advised: str = '',
     explains: list[str] | None = None,
+    members: bool = False,
 ) -> Row:
     """A question of a session. What is no question, or has no answers to pick from, goes back to it.
     `below`: what Kairos itself adds under the advice. `advised`: the one of `options` the asker advises.
-    `explains`: for each option, what happens when it is picked; the options are then short labels."""
+    `explains`: for each option, what happens when it is picked; the options are then short labels.
+    `members`: a member of the project may answer it too."""
     who.may_change(project)
     question, options = question.strip(), [one.strip() for one in options or []]
     explains = [one.strip() for one in explains] if explains is not None else None
@@ -78,7 +80,7 @@ def ask(
     advice = '\n\n'.join(part for part in (advice.strip(), below) if part)
     return add(
         store, who, project, question, advice, options, ticket,
-        session=session, advised=advised, explains=explains,
+        session=session, advised=advised, explains=explains, members=members,
     )  # fmt: skip
 
 
@@ -95,6 +97,7 @@ def add(
     says: str = 'ask',
     advised: str = '',
     explains: list[str] | None = None,
+    members: bool = False,
 ) -> Row:
     """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with.
     `advised`: the one of `options` that the asker advises; the card marks it."""
@@ -115,7 +118,7 @@ def add(
         store.add(
             'asks', id=id, project=project, ticket=ticket, session=who.session or session, kind=kind,
             question=question, advice=advice, options=options or [], by=who.name, advised=advised,
-            explains=explains or [], speaker=who.kind, says=says, at=now(),
+            explains=explains or [], members=int(members), speaker=who.kind, says=says, at=now(),
         )  # fmt: skip
         if kind == 'question':
             tickets.note(store, project, ticket, 'ask', f'Asks you: {question}', who, ask=id)
@@ -141,16 +144,14 @@ def is_kairos(one: Row) -> bool:
     return (one['speaker'] or one['by']) == (KAIROS.kind if one['speaker'] else KAIROS.name)
 
 
-def owners_alone(store: Store, ask: Row) -> bool:
-    if ask['kind'] != 'question' or is_kairos(ask):
-        return True
-    return store.one('SELECT 1 FROM decisions WHERE ask = ?', ask['id']) is not None
+def owners_alone(ask: Row) -> bool:
+    """Only the owner answers it: a permission, a question of Kairos itself, and every question of a session
+    that did not say a member may answer it too."""
+    return ask['kind'] != 'question' or is_kairos(ask) or not ask['members']
 
 
 def may_answer(store: Store, who: Who, ask: Row) -> bool:
-    return who.owner or (
-        who.invited and who.roles.get(ask['project']) == MEMBER and not owners_alone(store, ask)
-    )
+    return who.owner or (who.invited and who.roles.get(ask['project']) == MEMBER and not owners_alone(ask))
 
 
 def answer(store: Store, who: Who, id: str, text: str) -> Row:

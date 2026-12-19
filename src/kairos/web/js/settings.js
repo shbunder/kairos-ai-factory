@@ -121,25 +121,6 @@ function Workers({ project, s, set, machines }) {
     ${reading && html`<${RoleText} project=${project} one=${reading} close=${() => setReading(null)} />`}</section>`;
 }
 
-// Which kinds of decision there are, and which are the owner's. Those Kairos always sends stand first.
-function Kinds({ project, s, set }) {
-  const [name, setName] = useState('');
-  const kinds = s.decision_kinds;
-  const fixed = project.kinds.filter((one) => one.always);
-  const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 30).replace(/-+$/, '');
-  const taken = [...fixed, ...kinds].some((one) => one.id === id);
-  const put = (decision_kinds) => set({ ...s, decision_kinds });
-  const change = (one, fields) => put(kinds.map((x) => (x === one ? { ...x, ...fields } : x)));
-  const add = () => { if (id && !taken) { put([...kinds, { id, name: name.trim(), owner: true }]); setName(''); } };
-  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Decisions</h2><p class="dim" style="margin-bottom:6px">A session says which kind of decision it faces. Kairos sends yours to you as a question, and writes the others down. What fits no kind comes to you.</p>
-    <div class="wide"><table class="table mid"><thead><tr><th>Kind</th><th>Who decides</th><th></th></tr></thead><tbody>
-      ${fixed.map((one) => html`<tr key=${one.id}><td>${one.name}</td><td class="dim">You, in every project</td><td></td></tr>`)}
-      ${kinds.map((one) => html`<tr key=${one.id}><td><input class="field" style="width:230px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
-        <td><select class="field" style="width:130px" aria-label=${`Who decides: ${one.name}`} value=${one.owner ? 'owner' : 'agent'} onChange=${(e) => change(one, { owner: e.target.value === 'owner' })}><option value="owner">You</option><option value="agent">The agent</option></select></td>
-        <td><button type="button" class="tool" aria-label=${`Remove ${one.name}`} title="Remove" onClick=${() => put(kinds.filter((x) => x !== one))}><${Icon} name="x" size=${14} /></button></td></tr>`)}</tbody></table></div>
-    <div class="row" style="margin-top:8px"><input class="field" style="width:260px" aria-label="Another kind of decision" placeholder="Another kind, such as Writing to customers" value=${name} onInput=${(e) => setName(e.target.value)} /><button type="button" class="btn" disabled=${!id || taken} onClick=${add}><${Icon} name="plus" size=${14} />Add</button></div></section>`;
-}
-
 const Worker = ({ label, value, agents, set }) => html`<select class="field" style="width:130px" aria-label=${label} value=${value || ''} onChange=${(e) => set(e.target.value)}><option value="">Nobody</option>${agents.filter((one) => !isLead(one)).map((one) => html`<option value=${one.id}>${one.name}</option>`)}${value && !agents.some((one) => one.id === value) && html`<option value=${value}>${value}</option>`}</select>`;
 
 // The two ceilings stay as they were typed until Save, also empty or halfway a number. The hub says what they must be.
@@ -176,7 +157,6 @@ export function ProjectSettings({ project, overview, refresh, part, setUp }) {
     <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th><th>Who works on a gate</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td><td><${Worker} label=${`Who works on a gate in ${x.title}`} agents=${s.agents} value=${s.gate_workers[x.id]} set=${(role) => { const gate_workers = { ...s.gate_workers }; if (role) gate_workers[x.id] = role; else delete gate_workers[x.id]; set({ ...s, gate_workers }); }} /></td></tr>`)}</tbody></table></div></section>
     <p class="faint">A gate is a ticket over other tickets: work that is landed and tested as one. It is worked on once all of them came as far as it stands.</p>
     <div class="pair"><label class="lab"><span>Most sessions on one ticket, all roles together</span><input class="field" type="number" min="1" value=${s.sessions_per_ticket} onInput=${(e) => set({ ...s, sessions_per_ticket: e.target.value })} /></label>
-      <label class="lab"><span>Most sessions in 24 hours, those of the leads too</span><input class="field" type="number" min="1" value=${s.sessions_per_day} onInput=${(e) => set({ ...s, sessions_per_day: e.target.value })} /></label></div>
-    <${Kinds} project=${project} s=${s} set=${set} />`}
+      <label class="lab"><span>Most sessions in 24 hours, those of the leads too</span><input class="field" type="number" min="1" value=${s.sessions_per_day} onInput=${(e) => set({ ...s, sessions_per_day: e.target.value })} /></label></div>`}
   </div></div></div>`;
 }

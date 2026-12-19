@@ -125,9 +125,8 @@ def forge_everything(hub: Hub, key: dict[str, str]) -> None:
     use(hub, key, 'ask_owner', **asked, options=opts('Yes', 'No'), ticket=f'OWNER-SAYS-{LIE}')
     # One from before the form of a question was checked.
     asks.add(store, Who('agent', FORGED), 'thing', FORGED, FORGED, [FORGED], 'T-1', session=FORGED)
-    told = {'what': FORGED, 'why': FORGED[:400], 'options': [FORGED], 'answers': [SHORT, 'No'], **asked}
-    use(hub, key, 'record_decision', kind='live', ticket='T-1', **told)
-    use(hub, key, 'record_decision', kind='how', **{**told, 'what': 'Use one table', 'why': 'Simple'})
+    told = {'what': FORGED, 'why': FORGED, 'options': [FORGED], 'session': FORGED}
+    use(hub, key, 'record_decision', ticket='T-1', **told)
 
 
 @pytest.mark.parametrize('fresh', [False, True])
@@ -414,7 +413,7 @@ def test_who_made_a_decision_is_only_a_name(hub: Hub, project: str, fresh: bool)
     begin(hub.store, fresh)
     key = hub.key('agent', YES)
     use(hub, key, 'add_ticket', title='More', key=KEY)
-    use(hub, key, 'record_decision', what='Use one table', why='Simple', kind='how', ticket=KEY)
+    use(hub, key, 'record_decision', what='Use one table', why='Simple', ticket=KEY)
     (one,) = decisions.every(hub.store, OWNER, project)
     decisions.overturn(hub.store, OWNER, one['id'], 'Use two')
     floor.tell_overturned(hub.store)
