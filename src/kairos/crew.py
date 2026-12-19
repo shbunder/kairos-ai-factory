@@ -107,6 +107,13 @@ def check_worker(settings: Row, id: str) -> None:
         raise Refused(f'The agent {id} is a lead: it works for the whole project, not on a ticket.')
 
 
+def check_ticket_worker(settings: Row, id: str) -> None:
+    """For a session that is given a ticket: a challenger is never one, it is started on a document."""
+    check_worker(settings, id)
+    if id == CHALLENGER:
+        raise Refused('A challenger is started by an architect, on a document: not on a ticket.', 403)
+
+
 def check_lead(settings: Row, id: str) -> None:
     if not agent(settings, id)['lead']:
         raise Refused(f'This project has no lead {id}.', 404)

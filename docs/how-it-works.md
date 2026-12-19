@@ -35,8 +35,12 @@ A project has a few named agents. Some are **leads**: people talk to them. All o
 - **A challenge** is a session with no ticket, which an architect asks for about one document. It is given the
   document and the question, and nothing of the conversation. It runs on a machine of the person whose architect
   asked, under the same places and sessions-per-day limits as any session. It changes nothing: the hub refuses
-  every write from its key, and its runner gives it only the read tools. What it says comes back to that architect,
-  as its words. Only an architect may ask for one, and an architect starts no other kind of session.
+  its writes to tickets, documents, comments, questions and messages, and its runner gives it only Read, Glob and Grep, which a hook holds
+  inside its own folder (a `..` or a link out is refused). It has no web access. What it says comes back to that
+  architect's conversation as its words, once; if the architect may not be woken now, the words wait until it may
+  be. A challenge that ends without words says so. Only an architect may ask for one; no other session is started
+  as a challenge, not on a ticket and not on a schedule. Not yet: a ticket or a branch can be challenged, only a
+  document is accepted, and a challenge starts even when the Claude plan is nearly used up.
 - **A ticket can be for somebody**: an agent, the owner or a member. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
 - **The orchestrator is the one agent that hands tickets to the others.** The hub refuses every other agent's session, also that of another lead, to start, stop or speak to a session and to say which agent a ticket is for. It refuses the orchestrator a ticket that is for a person: it cannot start a session on it, wake one up for it, or take it itself. A session that has the ticket already keeps it until it stops, and only a person can give it to an agent.
 

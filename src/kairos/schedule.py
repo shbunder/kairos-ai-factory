@@ -143,6 +143,8 @@ def _check(store: Store, project: str, line: Row) -> None:
     settings = projects.get(store, project)['settings']
     if crew.agent(settings, line['role'])['lead']:
         raise Refused(f'{line["role"]} is a lead, which people talk to. Choose another role.')
+    if line['role'] == crew.CHALLENGER:
+        raise Refused('A challenger is started by an architect, on a document: not on a schedule.')
     floor.role_text(store, project, line['role'])  # it says so when there is none
     if line['machine']:
         floor.one_machine(store, line['machine'])

@@ -818,7 +818,7 @@ def _no_role(here: Scene, wish: Wish) -> Reason | None:
         where = here.title[wish.ticket['state']]
         return Reason('nobody', f'No role works on a gate that stands in {where}. Name one.')
     try:
-        crew.check_worker(here.settings, wish.role)
+        crew.check_ticket_worker(here.settings, wish.role)
         here.once(role_text, here.store, here.id, wish.role)
     except Refused as no:
         return Reason('nobody', no.said)
@@ -1578,8 +1578,13 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
         revoke(store, session=id)
         hearing.over(store, id)
         _forget_permissions(store, one, 'The session ended')
-        if state == 'ended' and one['said'] and (lead := crew.started_by(one['role'])):
-            _tell_findings(store, one, lead)
+        # Once: its turn may have ended in `heard` already, and then it is over and told then.
+        if (
+            one['role'] == crew.CHALLENGER
+            and one['state'] not in OVER
+            and (lead := crew.started_by(one['role']))
+        ):
+            _tell_findings(store, one, lead, state, why)
         if one['schedule'] is not None and one['state'] not in OVER:
             _note_run(store, one, state, why)
         if one['project'] and one['ticket']:
@@ -1751,7 +1756,12 @@ def _hear_line(store: Store, one: Row, kind: str, text: str, mark: str = '') -> 
         return
     _log(store, one['id'], kind, text, mark=mark)
     if kind == 'said':
-        store.set('sessions', {'id': one['id']}, said=text)
+        # A challenger's findings are all its words: it has one turn, and its architect hears each line.
+        said = text
+        if one['role'] == crew.CHALLENGER:
+            so_far = store.one('SELECT said FROM sessions WHERE id = ?', one['id'])['said']
+            said = f'{so_far}\n\n{text}' if so_far else text
+        store.set('sessions', {'id': one['id']}, said=said)
         if is_lead(one):
             _keep(store, _talk_of(one), one['role'], text)
 
@@ -2191,16 +2201,45 @@ def _challenge_prompt(document: str, body: str, question: str) -> str:
     return f'Challenge this. The question: {question}\n\nThe document {document}:\n\n{body}'
 
 
-def _tell_findings(store: Store, one: Row, lead: str) -> None:
-    """What a session of a lead's start says when it is over is that lead's to hear, in the conversation of
-    the person it was for. Kept in the conversation when the lead cannot be told now."""
+def _tell_findings(store: Store, one: Row, lead: str, state: str, why: str) -> None:
+    """What a challenger says when it is over is its architect's to hear, in the conversation of the person
+    it was for. A challenger that ended without findings says so, once. Kept in the conversation at once, and
+    kept in `findings` until the architect may be told (see `_tell_waiting`): nothing is lost on a restart."""
     talk = Talk(one['project'], lead, one['people'][0] if one['people'] else '')
-    who = Who('agent', one['name'])
-    entries = [spoken.by(who, 'challenged', one['said'])]
-    try:
-        _to_lead(store, who, talk, one['name'], one['said'], entries)
-    except Refused:  # the lead may not be woken, or nobody has a place: kept for it in the conversation
-        _keep(store, talk, one['name'], one['said'], spoken.kept(entries))
+    if state == 'ended' and one['said']:
+        kind, words = 'challenged', one['said']
+    else:
+        kind, words = 'challenge_failed', ' '.join((why or 'no findings came out').split())[:600]
+    _keep(store, talk, one['name'], words, spoken.kept([spoken.by(Who('agent', one['name']), kind, words)]))
+    row = {'id': new_id(), 'project': talk.project, 'lead': talk.lead, 'person': talk.person,
+           'challenger': one['name'], 'kind': kind, 'words': words}  # fmt: skip
+    store.add('findings', **row, at=now(), woke=0)
+    _deliver_finding(store, talk, row)
+
+
+def _deliver_finding(store: Store, talk: Talk, row: Row) -> None:
+    """To the architect that is there now, or woken now where Kairos may: the rules of a waiting question."""
+    current = lead_now(store, talk)
+    at_work = bool(current and current['state'] in AT_WORK)
+    if not at_work and _wake_block(store, talk):
+        return
+    with suppress(Refused):  # no machine is on, or the day is full: the next round tries again
+        _tell_finding(store, talk, row, woke=not at_work)
+
+
+def _tell_finding(store: Store, talk: Talk, row: Row, woke: bool) -> None:
+    """The words of a challenger go to its architect's job once. Its conversation already holds them."""
+    who = Who('agent', row['challenger'])
+    with store.change():
+        if store.run(
+            'UPDATE findings SET told = ?, woke = ? WHERE id = ? AND told IS NULL',
+            now(),
+            int(woke),
+            row['id'],
+        ):
+            _tell_lead(
+                store, who, talk, row['challenger'], row['words'], [spoken.by(who, row['kind'], row['words'])]
+            )
 
 
 # Questions from a session to a lead, and the lead's answer
@@ -2475,6 +2514,9 @@ def _tell_waiting(store: Store, project: str) -> None:
         except Refused:
             continue  # no machine is on, or the day is full: the next round tries again
 
+    for row in store.all('SELECT * FROM findings WHERE project = ? AND told IS NULL ORDER BY at', project):
+        _deliver_finding(store, Talk(project, row['lead'], row['person']), row)
+
 
 def _told_mark(talk: Talk) -> str:
     """The name of the mark up to where this person's orchestrator was told what happened."""
@@ -2519,7 +2561,10 @@ def _wake_block(store: Store, talk: Talk) -> str:
     before = store.all(
         "SELECT at FROM messages WHERE project = ? AND lead = ? AND person = ? AND who = 'Kairos' AND at > ?"
         ' UNION ALL SELECT told AS at FROM lead_questions WHERE project = ? AND lead = ? AND person = ?'
+        ' AND woke = 1 AND told > ?'
+        ' UNION ALL SELECT told AS at FROM findings WHERE project = ? AND lead = ? AND person = ?'
         ' AND woke = 1 AND told > ? ORDER BY at',
+        talk.project, talk.lead, talk.person, now() - 3600,
         talk.project, talk.lead, talk.person, now() - 3600,
         talk.project, talk.lead, talk.person, now() - 3600,
     )  # fmt: skip

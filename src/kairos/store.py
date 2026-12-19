@@ -98,6 +98,11 @@ CREATE TABLE IF NOT EXISTS lead_questions (
   read_hash TEXT NOT NULL, woke INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL,
   told REAL, answer TEXT, answered REAL);  -- told: when it was put to the lead; NULL while it waits
 CREATE INDEX IF NOT EXISTS lead_questions_by_person ON lead_questions (project, person, at);
+CREATE TABLE IF NOT EXISTS findings (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, lead TEXT NOT NULL, person TEXT NOT NULL,
+  challenger TEXT NOT NULL, kind TEXT NOT NULL, words TEXT NOT NULL, at REAL NOT NULL,
+  woke INTEGER NOT NULL DEFAULT 0, told REAL);  -- told: when it was put to the lead; NULL while it waits
+CREATE INDEX IF NOT EXISTS findings_by_project ON findings (project, told);
 CREATE VIRTUAL TABLE IF NOT EXISTS search
   USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
 """

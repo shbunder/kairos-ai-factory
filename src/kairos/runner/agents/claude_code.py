@@ -23,6 +23,8 @@ from kairos.store import Row
 
 # A lead talks with people; it has no hands of its own.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
+# A challenger reads its folder and nothing else: no web, which could send what it read out.
+CHALLENGER_TOOLS = 'Read,Glob,Grep'
 # Where the plugin comes from, and the name it has once it is there.
 MARKETPLACE = 'shbunder/kairos-ai-factory'
 MARKETPLACE_NAME = 'kairos'
@@ -64,11 +66,14 @@ class ClaudeCode:
             'claude', *(['--remote-control', name] if seen else hidden),
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
             '--permission-mode', order.permission_mode, '--append-system-prompt', order.role_text,
-            '--setting-sources', 'project', '--settings', json.dumps(self._settings(order.notes, seen)),
+            '--setting-sources', 'project', '--settings',
+            json.dumps(self._settings(order.notes, seen, order.folder if order.reads_only else None)),
             '--mcp-config', str(tools), '--strict-mcp-config',
         ]  # fmt: skip
-        if order.lead or order.reads_only:
+        if order.lead:
             command += ['--tools', READ_ONLY]
+        if order.reads_only:
+            command += ['--tools', CHALLENGER_TOOLS]
         if order.model:
             command += ['--model', order.model]
         if not seen:
@@ -90,12 +95,20 @@ class ClaudeCode:
         """Remote Control needs the ordinary program, and that needs a window to run in."""
         return shutil.which('tmux') is not None
 
-    def _settings(self, notes: Path, seen: bool) -> Row:
+    def _settings(self, notes: Path, seen: bool, folder: Path | None = None) -> Row:
         # -I: a file in the folder it works in must not stand in for one of ours.
         python = f'"{sys.executable}" -I -m'
         told = shlex.quote(str(notes / claude_seen.NOTED))
         approve = {'type': 'command', 'command': f'{python} kairos.runner.approve {told}', 'timeout': 43200}
         hooks: dict[str, list[Row]] = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
+        if (
+            folder is not None
+        ):  # a challenger looks only in its folder: decided before any permission is asked
+            inside = {
+                'type': 'command',
+                'command': f'{python} kairos.runner.confine {shlex.quote(str(folder))}',
+            }
+            hooks['PreToolUse'] = [{'matcher': 'Read|Glob|Grep', 'hooks': [inside]}]
         if seen:
             keep = {'type': 'command', 'command': f'{python} {claude_seen.__name__} --note {told}'}
             for event in claude_seen.EVENTS:
