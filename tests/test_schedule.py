@@ -27,7 +27,7 @@ from kairos.store import Row, Store, now
 from kairos.tools import make_tools
 from kairos.who import OWNER, Who, make_key, who_has
 
-BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'scheduled': True}
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
 HOUR = 3600.0
 
 
@@ -250,10 +250,6 @@ def _plan(store: Store) -> None:
     floor.hello(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 95}]})
 
 
-def _old(store: Store) -> None:
-    floor.hello(store, 'box', {k: v for k, v in BOX.items() if k != 'scheduled'})
-
-
 def _repo(store: Store) -> None:
     floor.hello(store, 'box', {**BOX, 'repos': ['github.com/else/*']})
 
@@ -281,7 +277,6 @@ def _archived(store: Store) -> None:
         (_full, 'Box is full: it can start when a place there is free.'),
         (_day, 'had 1 session in the last 24 hours'),
         (_plan, 'The Claude plan on Box is 95% used'),
-        (_old, 'Box has an older Kairos, which knows no sessions on a schedule'),
         (_repo, 'No machine that is on takes this project|Box does not take this project'),
         (_role, 'There is no role docs-check'),
         (_busy, 'Docs is at work on 1, and does at most 1 at once: it can'),
@@ -360,9 +355,9 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
     given: dict[str, Any] = {
         'key': 'T-1', 'title': 'It is old', 'text': 'Seen', 'state': 'building', 'id': 'x', 'name': 'X',
         'about': 'x', 'repo': 'https://github.com/a/b', 'project': project, 'path': 'design/x', 'body': 'x',
-        'kind': 'markdown', 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
+        'content': {'columns': []}, 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
         'new': [{'title': 'x'}],
-        'question': 'May I?', 'what': 'x', 'why': 'x',
+        'question': 'May I?', 'what': 'x', 'why': 'x', 'lead': 'design', 'answer': 'x',
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     went = set()

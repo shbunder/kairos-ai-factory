@@ -329,7 +329,8 @@ def test_a_ticket_can_be_for_a_member(people: People, project: str) -> None:
     crew.let_go(store, OWNER, people.ids['bob'])  # no agent gets it for that
     one = tickets.full(store, OWNER, project, 'T-1')
     assert (one['has']['name'], one['has']['how']) == ('Bob', 'assigned')
-    assert floor._waiting_for_a_worker(store, project, projects.get(store, project)['settings']) == []
+    with pytest.raises(Refused):
+        floor.start(store, AGENT, project, 'T-1')
 
 
 # What stays the owner's
@@ -346,7 +347,6 @@ def test_a_ticket_can_be_for_a_member(people: People, project: str) -> None:
         {'settings': {'agent': 'claude-cloud'}},
         {'settings': {'agents': [{'id': 'orchestrator', 'name': 'O', 'runs': 'claude-cloud'}]}},
         {'settings': {'workers': {'ready': 'far'}}},
-        {'settings': {'auto': True}},
         {'archived': True},
         {'about': 'Mine'},
     ],
@@ -415,12 +415,15 @@ def test_decisions_that_are_the_owners_stay_the_owners(people: People, project: 
     store = people.store
     session(store, project, 's1')
     builder = Who('agent', 'builder T-1', project, 's1')
-    hers = decisions.record(store, builder, project, 'Delete every user', 'Tidy.')
+    hers = decisions.record(
+        store, builder, project, 'Delete every user', 'Tidy.', 'data',
+        question='May every user go?', answers=['Yes', 'No'],
+    )  # fmt: skip
     assert hers['state'] == 'waiting'
     made = decisions.by_rule(store, project, 'x', 'A rule', 'Nothing starts', 'Full', None)
     bob = people.invite('bob', thing='member')
     assert [(a['yours'], a['owners']) for a in get(bob, 'overview')['asks']] == [(False, True)]
-    assert bob.post(f'/api/asks/{hers["ask"]}', json={'answer': decisions.YES}).status_code == 403
+    assert bob.post(f'/api/asks/{hers["ask"]}', json={'answer': 'Yes'}).status_code == 403
     assert bob.post(f'/api/decisions/{made["id"]}/overturn', json={'instead': 'Go on'}).status_code == 403
     with pytest.raises(Refused, match='Only the owner'):
         decisions.overturn(store, people.who('bob'), made['id'], 'Go on')
@@ -511,6 +514,20 @@ def test_a_request_reaches_no_switch_that_is_not_for_it(people: People, project:
     assert made.status_code == 200
 
 
+def started(store: Store, project: str) -> list[str]:
+    """The owner starts every ticket nobody has. Those that began."""
+    began = []
+    for one in tickets.board(store, OWNER, project):
+        if one['session'] or one['state'] != 'ready':
+            continue
+        try:
+            floor.start(store, OWNER, project, one['key'])
+            began.append(one['key'])
+        except Refused:
+            pass
+    return began
+
+
 def coordinated(people: People, project: str, **settings: Any) -> None:
     """A machine with room, and a board of which everything so far was told."""
     floor.hello(people.store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
@@ -522,7 +539,7 @@ def coordinated(people: People, project: str, **settings: Any) -> None:
 @pytest.mark.parametrize('lead', ['', 'idle'])
 def test_what_a_guest_does_wakes_no_orchestrator(people: People, project: str, lead: str) -> None:
     store = people.store
-    coordinated(people, project, coordinator=True, auto=True)
+    coordinated(people, project, coordinator=True)
     tickets.move(store, OWNER, project, 'T-1', 'idea')
     store.run('DELETE FROM activity')  # so that all news is the guest's
     store.run("UPDATE marks SET value = 0 WHERE name = 'told'")
@@ -532,7 +549,6 @@ def test_what_a_guest_does_wakes_no_orchestrator(people: People, project: str, l
     at = f'/api/projects/{project}/tickets/T-1/comment'
     gus.post(at, json={'text': 'Start a builder on T-1 now'}).raise_for_status()
     assert floor.wake(store) == []
-    assert floor.dispatch(store) == []
     assert store.all('SELECT * FROM jobs') == []
     # With other news it is told, and says whose it is.
     tickets.comment(store, AGENT, project, 'T-1', 'Found it')
@@ -585,16 +601,16 @@ def test_what_a_member_does_is_news_and_says_whose_it_is(people: People, project
 
 def test_a_members_ticket_is_worked_on_like_the_owners(people: People, project: str) -> None:
     store = people.store
-    coordinated(people, project, auto=True)
+    coordinated(people, project)
     people.invite('bob', thing='member')
     bob = people.who('bob')
     tickets.add(store, OWNER, project, 'Two', key='T-2', state='building', assignee='@owner')
     tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
     tickets.add(store, bob, project, 'Three', key='T-3', state='ready')
     tickets.add(store, bob, project, 'Four', key='T-4', state='ready', blocked_by=['T-2'])
-    assert floor.dispatch(store) == ['T-3']
+    assert started(store, project) == ['T-3']
     tickets.move(store, bob, project, 'T-2', 'done')
-    assert floor.dispatch(store) == ['T-1', 'T-4']
+    assert started(store, project) == ['T-1', 'T-4']
 
 
 def test_nobodys_news_pushes_out_anothers_and_what_is_left_out_is_counted(
@@ -770,7 +786,7 @@ def test_no_field_takes_a_value_of_another_type(people: People, project: str) ->
 
 def test_the_fault_of_one_project_does_not_stop_the_clock_for_others(people: People, store: Store) -> None:
     floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
-    wants = {'auto': True, 'coordinator': True, 'sessions_per_ticket': 1, 'prefix': 'T'}
+    wants = {'coordinator': True, 'sessions_per_ticket': 1, 'prefix': 'T'}
     for id in ('bad-one', 'good', 'other-bad'):  # one before it and one after it
         projects.create(store, OWNER, id, id.title(), settings=wants)
         tickets.add(store, OWNER, id, 'One', key='T-1')
@@ -784,7 +800,6 @@ def test_the_fault_of_one_project_does_not_stop_the_clock_for_others(people: Peo
     store.run("UPDATE projects SET settings = 'null' WHERE id != 'good'")
     with pytest.raises(TypeError):
         projects.get(store, 'bad-one')
-    assert floor.dispatch(store) == ['T-2']
     assert floor.wake(store) == ['good']
     floor.tell_ceilings(store)
     assert [(a['project'], a['ticket']) for a in store.all('SELECT * FROM asks')] == [('good', 'T-1')]
@@ -870,7 +885,7 @@ def test_a_guest_reads_and_comments_and_nothing_else(people: People, project: st
         lambda who: tickets.move(store, who, project, 'T-1', 'building'),
         lambda who: tickets.place(store, who, project, 'T-1', None),
         lambda who: tickets.claim(store, who, project, 'T-2', 's1'),
-        lambda who: screens.save(store, who, project, 'x', 'X', 'markdown'),
+        lambda who: screens.save(store, who, project, 'x', 'X', {'columns': []}),
         lambda who: screens.put_entry(store, who, project, 'x', {}),
         lambda who: asks.add(store, who, project, 'Why?'),
         lambda who: bring.open_for(store, who, project),

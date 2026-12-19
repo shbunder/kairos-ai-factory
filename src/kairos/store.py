@@ -64,10 +64,6 @@ CREATE INDEX IF NOT EXISTS log_by_session ON session_log (session, id);
 CREATE TABLE IF NOT EXISTS branches (
   project TEXT NOT NULL, machine TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, seen REAL NOT NULL,
   PRIMARY KEY (project, machine, name));
-CREATE TABLE IF NOT EXISTS changes (
-  project TEXT NOT NULL, branch TEXT NOT NULL, state TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
-  error TEXT NOT NULL DEFAULT '', commit_at REAL NOT NULL DEFAULT 0, at REAL NOT NULL,
-  PRIMARY KEY (project, branch));
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, machine TEXT NOT NULL, kind TEXT NOT NULL, session TEXT, payload TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'waiting', error TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
@@ -96,12 +92,12 @@ CREATE TABLE IF NOT EXISTS schedule (
   project TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, every TEXT NOT NULL,
   day INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL, machine TEXT NOT NULL, minutes INTEGER NOT NULL,
   cost REAL NOT NULL, due REAL NOT NULL, made REAL NOT NULL, PRIMARY KEY (project, id));
-CREATE TABLE IF NOT EXISTS main_checks (
-  project TEXT NOT NULL, repo TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL,
-  PRIMARY KEY (project, repo, name));
-CREATE TABLE IF NOT EXISTS main_looks (
-  project TEXT NOT NULL, repo TEXT NOT NULL, machine TEXT NOT NULL, why TEXT NOT NULL, at REAL NOT NULL,
-  PRIMARY KEY (project, repo, machine));
+CREATE TABLE IF NOT EXISTS lead_questions (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, lead TEXT NOT NULL, person TEXT NOT NULL,
+  asker TEXT NOT NULL, asker_lead TEXT NOT NULL, question TEXT NOT NULL,
+  read_hash TEXT NOT NULL, woke INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL,
+  told REAL, answer TEXT, answered REAL);  -- told: when it was put to the lead; NULL while it waits
+CREATE INDEX IF NOT EXISTS lead_questions_by_person ON lead_questions (project, person, at);
 CREATE VIRTUAL TABLE IF NOT EXISTS search
   USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
 """
@@ -109,14 +105,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search
 # What a newer version added to tables that an older one already made.
 GROWN = (
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
-    ('tickets', 'repo', "TEXT NOT NULL DEFAULT ''"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
     # Why it did not close when a session last tried, and as which state: see proven.py.
     ('tickets', 'unproven', "TEXT NOT NULL DEFAULT '{}'"),
-    # It waits until the others are done, also where on main is enough. And what it no longer waited for
-    # when its work began: see tickets.open_blockers.
-    ('tickets', 'needs_test', 'INTEGER NOT NULL DEFAULT 0'),
-    ('tickets', 'began_after', "TEXT NOT NULL DEFAULT '[]'"),
     # When it was removed; 0: it is there. It can be brought back.
     ('screens', 'removed', 'REAL NOT NULL DEFAULT 0'),
     # Where the agent's own app shows a session, and the name it has there.
@@ -130,7 +121,6 @@ GROWN = (
     ('sessions', 'away', 'INTEGER NOT NULL DEFAULT 0'),
     # When one opened by hand last told its own state, by the clock of its machine.
     ('sessions', 'told_at', 'REAL NOT NULL DEFAULT 0'),
-    ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),
     # The kind of key behind it: a name alone does not say who speaks.
     ('asks', 'speaker', "TEXT NOT NULL DEFAULT ''"),
     ('activity', 'speaker', "TEXT NOT NULL DEFAULT ''"),
@@ -141,9 +131,15 @@ GROWN = (
     ('activity', 'names', "TEXT NOT NULL DEFAULT '{}'"),
     # Which sentence of spoken.SAYS a question of Kairos itself is.
     ('asks', 'says', "TEXT NOT NULL DEFAULT 'ask'"),
+    # The option of a question that is advised, and why the last answer was taken back: see asks.py.
+    ('asks', 'advised', "TEXT NOT NULL DEFAULT ''"),
+    ('asks', 'refused', "TEXT NOT NULL DEFAULT ''"),
+    # On its way: the job that brings the answer: see floor.on_its_way. `waits` is no longer read or written.
+    ('asks', 'job', "TEXT NOT NULL DEFAULT ''"),
+    ('asks', 'waits', "TEXT NOT NULL DEFAULT ''"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
-    # What somebody said in it: see hearing.py. `null` is a job of an older version: see older.py.
+    # What somebody said in it: see hearing.py.
     ('jobs', 'entries', "TEXT NOT NULL DEFAULT 'null'"),
     # The job that brings it to the lead.
     ('messages', 'job', "TEXT NOT NULL DEFAULT ''"),
@@ -181,7 +177,6 @@ GROWN = (
 )
 
 JSON_FIELDS = {
-    'began_after',
     'blocked_by',
     'covers',
     'data',
@@ -193,7 +188,6 @@ JSON_FIELDS = {
     'payload',
     'people',
     'report',
-    'repos',
     'settings',
     'unproven',
 }
@@ -240,11 +234,15 @@ class Store:
 
     @contextmanager
     def change(self) -> Generator[None]:
-        """Everything inside happens, or nothing does. May be nested."""
+        """Everything inside happens, or nothing does. May be nested: then what is inside is undone on its own
+        when it fails, and the change around it goes on, unless the failure goes on too."""
         with self._lock:
             outer = self._depth == 0
+            point = f'change{self._depth}'
             if outer:
                 self._db.execute('BEGIN IMMEDIATE')
+            else:
+                self._db.execute(f'SAVEPOINT {point}')
             self._depth += 1
             try:
                 yield
@@ -252,10 +250,15 @@ class Store:
                 self._depth -= 1
                 if outer:
                     self._db.execute('ROLLBACK')
+                else:
+                    self._db.execute(f'ROLLBACK TO {point}')
+                    self._db.execute(f'RELEASE {point}')
                 raise
             self._depth -= 1
             if outer:
                 self._db.execute('COMMIT')
+            else:
+                self._db.execute(f'RELEASE {point}')
 
     def run(self, sql: str, *values: Any) -> int:
         """How many rows it changed."""

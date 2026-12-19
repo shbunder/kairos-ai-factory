@@ -18,7 +18,6 @@ so it is for the next. These are its states:
 `passed`   It went along in the job of a next session. What becomes of it is what becomes of that job.
 
 An answer or an overturned decision for which no session can start yet is in no job: there `told` is 0.
-What an older version left is put in these states by older.py, when the hub starts.
 """
 
 from collections.abc import Iterable
@@ -135,6 +134,7 @@ def gather(store: Store, one: Row, job: Row) -> None:
         items = [item for item in old['entries'] if not item['here']]
         before += [{**item, 'maybe': item['maybe'] or maybe, 'before': True} for item in items]
         store.run('UPDATE messages SET job = ? WHERE job = ?', job['id'], old['id'])
+        store.run('UPDATE asks SET job = ? WHERE job = ?', job['id'], old['id'])  # an answer goes along too
     happens(store, 'pass', missed)
     if before:
         job['entries'] = [*before, *job['entries']]

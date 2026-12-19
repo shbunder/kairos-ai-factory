@@ -9,7 +9,7 @@ import httpx
 import pytest
 from conftest import Floor, git, until
 
-from kairos import asks, floor, projects, tickets
+from kairos import __version__, asks, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.runner import config
 from kairos.runner.agents import Order
@@ -231,40 +231,41 @@ def test_after_a_restart_the_work_goes_on(store: Store, project: str) -> None:
     assert [(j['kind'], j['text']) for j in floor.take(store, 'box')] == [('say', floor.RESTARTED)]
 
 
-def test_work_starts_by_itself_only_where_that_is_wanted_and_the_plan_has_room(
-    store: Store, project: str
-) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
-    tickets.add(store, OWNER, project, 'An idea', key='T-2')
-    place = {'agents': ['claude-code'], 'plan': [{'title': 'Week', 'percent': 95}]}
-    floor.hello(store, 'box', place)
-    assert floor.dispatch(store) == []
-    projects.update(store, OWNER, project, settings={'auto': True})
-    assert floor.dispatch(store) == []
-    floor.hello(store, 'box', {**place, 'plan': [{'title': 'Week', 'percent': 50}]})
-    assert floor.dispatch(store) == ['T-1']
-    assert floor.dispatch(store) == []
-
-
-def test_a_ticket_that_keeps_failing_is_left_alone(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
-    projects.update(store, OWNER, project, settings={'auto': True})
-    floor.hello(store, 'box', {'agents': ['claude-code']})
-    for _ in range(floor.TRIES):
-        assert floor.dispatch(store) == ['T-1']
-        floor.end(store, tickets.get(store, project, 'T-1')['session'], 'failed', 'again')
-    assert floor.dispatch(store) == []
-
-
 def test_one_machine_cannot_speak_for_another(store: Store, address: str, project: str) -> None:
     floor.hello(store, 'box', {'agents': ['claude-code']})
     tickets.add(store, OWNER, project, 'One', key='T-1')
     id = floor.start(store, OWNER, project, 'T-1')['id']
     other = {'Authorization': f'Bearer {make_key(store, "machine", "other")}'}
+    floor.check_version(store, 'other', {'runner': __version__})
     for path in (f'sessions/{id}', f'sessions/{id}/key'):
         answer = httpx.post(f'{address}/api/runner/{path}', json={'state': 'ended'}, headers=other)
         assert answer.status_code == 403
     assert floor.session(store, id)['state'] == 'queued'
+
+
+@pytest.mark.parametrize('has', ['0.1.0', __version__ + '1', ''])
+def test_a_runner_with_another_version_gets_no_work(
+    store: Store, address: str, project: str, has: str
+) -> None:
+    """The page still shows which version it has, and it does not count as on."""
+    key = {'Authorization': f'Bearer {make_key(store, "machine", "box")}'}
+    about = {'name': 'Box', 'agents': ['claude-code'], **({'runner': has} if has else {})}
+    hello = httpx.post(f'{address}/api/runner/hello', json=about, headers=key)
+    assert (
+        hello.status_code == 409 and __version__ in hello.json()['said'] and 'uv tool upgrade' in hello.text
+    )
+    for path in ('report', 'take', 'jobs/x', 'sessions/x', 'sessions/x/key'):
+        assert httpx.post(f'{address}/api/runner/{path}', json=about, headers=key).status_code == 409, path
+    (box,) = floor.machines(store)
+    assert (box['on'], box['old'], box['report'].get('runner', '')) == (False, bool(has), has)
+    tickets.add(store, OWNER, project, 'One', key='T-1')
+    with pytest.raises(Refused, match='No machine'):
+        floor.start(store, OWNER, project, 'T-1')
+
+    httpx.post(
+        f'{address}/api/runner/hello', json={**about, 'runner': __version__}, headers=key
+    ).raise_for_status()
+    assert floor.start(store, OWNER, project, 'T-1')['machine'] == 'box'
 
 
 def test_sessions_opened_by_hand_are_seen_and_go_again(store: Store) -> None:
@@ -331,7 +332,7 @@ def test_a_key_belongs_to_one_session(store: Store, project: str) -> None:
     assert (who.project, who.session) == (project, id)
 
 
-def test_the_owner_sees_what_a_branch_changes(go: Callable[..., Floor], address: str) -> None:
+def test_the_owner_sees_what_is_on_a_branch(go: Callable[..., Floor]) -> None:
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
@@ -344,13 +345,6 @@ def test_the_owner_sees_what_a_branch_changes(go: Callable[..., Floor], address:
     assert (branch['name'], branch['ticket'], branch['ahead'], branch['behind']) == ('story/T-1', 'T-1', 1, 0)
     assert branch['files'] == ['README.md']
     assert (branch['places'][0]['dirty'], branch['places'][0]['remote']) == (True, False)
-
-    key = {'Authorization': f'Bearer {make_key(it.store, "owner", "owner")}'}
-    see = f'{address}/api/projects/thing/changes/story/T-1'
-    assert httpx.get(see, headers=key).json()['state'] == 'asked'
-    there = until(lambda: (told := httpx.get(see, headers=key).json())['state'] == 'there' and told)
-    assert '-# Thing' in there['text']
-    assert '+# Navy thing' in there['text']
 
 
 def test_a_branch_without_shared_history_hides_no_other(repo: Path, tmp_path: Path) -> None:
@@ -365,7 +359,6 @@ def test_a_branch_without_shared_history_hides_no_other(repo: Path, tmp_path: Pa
     found = {b['name']: b for b in spaces.branches('thing', 'main')}
     assert found['story/new']['ahead'] == 1
     assert found['old-start']['files'] == []
-    assert isinstance(spaces.changes('thing', 'main', 'old-start'), str)
 
 
 def test_a_machine_reaches_a_repository_its_own_way(repo: Path, tmp_path: Path) -> None:
@@ -411,8 +404,3 @@ def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floo
     assert folder.exists()
     assert spaces.tidy('thing', 'main', ['story/T-1']) == ['story/T-1']
     assert not folder.exists()
-
-
-def test_a_machine_cannot_send_changes_nobody_asked_for(store: Store, project: str) -> None:
-    with pytest.raises(Refused, match='Nobody asked'):
-        floor.see_changes(store, 'box', project, 'story/T-1', 'diff', '')

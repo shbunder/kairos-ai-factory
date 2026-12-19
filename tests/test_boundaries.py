@@ -60,7 +60,7 @@ def test_a_machines_key_opens_no_tool_at_all(hub: Hub, project: str) -> None:
     assert len(tools) > 20
     for tool in tools:
         needs = {
-            name: given[tool.parameters['properties'][name]['type']]
+            name: given[tool.parameters['properties'][name].get('type', 'object')]
             for name in tool.parameters.get('required', [])
         }
         went, said = call(hub, tool.name, hub.key('machine'), **needs)
@@ -137,13 +137,13 @@ def test_only_the_owner_puts_a_ticket_where_only_the_owner_may(store: Store, pro
     assert tickets.move(store, OWNER, project, 'T-1', 'done')['state'] == 'done'
 
 
-@pytest.mark.parametrize('rule', [{'auto': True}, {'permission_mode': 'dontAsk'}])
+@pytest.mark.parametrize('rule', [{'coordinator': True}, {'permission_mode': 'dontAsk'}])
 def test_only_the_owner_gives_sessions_more_freedom(store: Store, project: str, rule: Row) -> None:
     with pytest.raises(Refused, match='Only the owner'):
         projects.update(store, AGENT, project, settings=rule)
     with pytest.raises(Refused, match='Only the owner'):
         projects.create(store, AGENT, 'fresh', 'Fresh', settings=rule)
-    projects.update(store, AGENT, project, settings={'check': 'make check', 'auto': False})
+    projects.update(store, AGENT, project, settings={'check': 'make check'})
 
 
 def test_nobody_turns_the_permission_checks_off(store: Store, project: str, tmp_path: Path) -> None:
@@ -270,7 +270,7 @@ def test_git_speaks_only_to_known_kinds_of_servers(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     'wrong',
-    [{'workers': None}, {'at_most': {'building': 'many'}}, {'auto': 'no'}, {'areas': []}, {'land': 3}],
+    [{'workers': None}, {'at_most': {'building': 'many'}}, {'coordinator': 'no'}, {'land': 3}],
 )
 def test_a_setting_of_the_wrong_kind_is_refused(store: Store, project: str, wrong: Row) -> None:
     with pytest.raises(Refused, match=next(iter(wrong))):

@@ -10,12 +10,12 @@ from test_boundaries import call
 from test_by_hand import upload
 from test_spoken import FORGED, LIE, parts
 
-from kairos import asks, checks, crew, docs, floor, older, projects, spoken, tickets
+from kairos import asks, crew, docs, floor, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, OWNER, Who, make_key, who_has
 
-BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 1, 'leads': True}
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 1}
 WRITER = {'id': 'writer', 'name': 'Writer', 'lead': True}  # one a project adds itself
 FOUR = ['orchestrator', 'product', 'design', 'architect']
 
@@ -193,23 +193,6 @@ def test_there_is_one_lead_at_a_time_in_each_conversation(store: Store, leads: s
     assert floor.session(store, now_there(store, 'design')['id'])['state'] == 'working'
 
 
-def test_a_lead_an_older_version_woke_beside_the_newest_stops_when_the_hub_starts(
-    store: Store, leads: str
-) -> None:
-    for lead in ('orchestrator', 'design'):
-        floor.talk(store, OWNER, leads, 'Good morning', lead)
-    does(store)
-    old, design = now_there(store, 'orchestrator'), now_there(store, 'design')
-    store.add('sessions', **{**old, 'id': 'newer', 'started': old['started'] + 9, 'state': 'idle'})
-    for _ in range(2):  # the hub starts twice
-        older.take_in(store)
-    jobs = [(job['kind'], job['session']) for job in floor.take(store, 'box')]
-    assert jobs == [('stop', old['id'])]
-    assert (
-        now_there(store, 'orchestrator')['id'] == 'newer' and now_there(store, 'design')['id'] == design['id']
-    )
-
-
 def test_the_answer_to_a_question_goes_to_the_lead_that_asked(store: Store, leads: str) -> None:
     for lead in ('product', 'design'):
         floor.talk(store, OWNER, leads, 'Hello', lead)
@@ -264,8 +247,8 @@ def test_a_lead_hears_that_its_machine_restarted(store: Store, leads: str) -> No
 
 def test_a_lead_runs_where_it_is_told(store: Store, leads: str) -> None:
     floor.hello(store, 'mac', {**BOX, 'name': 'Mac'})
-    areas = {'design': 'box', 'orchestrator': 'mac'}  # an area of tickets, and the place of the orchestrator
-    settings = {'areas': areas, 'machine': 'box', 'agents': agents(store, design={'machine': 'mac'})}
+    there = {'machine': 'mac'}
+    settings = {'machine': 'box', 'agents': agents(store, design=there, orchestrator=there)}
     projects.update(store, OWNER, leads, settings=settings)
     for lead, place in (('design', 'mac'), ('product', 'box'), ('orchestrator', 'mac')):
         floor.talk(store, OWNER, leads, 'Hello', lead)
@@ -278,19 +261,6 @@ def test_a_lead_without_a_role_text_does_not_start(store: Store, project: str) -
     with pytest.raises(Refused, match='There is no role writer'):
         floor.talk(store, OWNER, project, 'Hello', 'writer')
     assert store.all('SELECT * FROM sessions') == [] == floor.thread(store, OWNER, project, 'writer')
-
-
-def test_a_machine_that_does_not_know_leads_gets_none(store: Store, leads: str) -> None:
-    """It would start one as a worker, with a shell and an editor."""
-    floor.talk(store, OWNER, leads, 'Hello', 'product')
-    old = {name: value for name, value in BOX.items() if name != 'leads'}
-    floor.hello(store, 'box', old)  # an older runner, while the job waits
-    floor.talk(store, OWNER, leads, 'Hello')
-    assert set(does(store)) == {'orchestrator'}
-    (gone,) = store.all("SELECT * FROM sessions WHERE role = 'product'")
-    assert gone['state'] == 'failed' and 'older Kairos' in gone['waiting']
-    with pytest.raises(Refused, match='older Kairos'):
-        floor.talk(store, OWNER, leads, 'Hello', 'design')
 
 
 @pytest.mark.parametrize('lead', ['product', 'orchestrator'])
@@ -567,27 +537,6 @@ def test_a_lead_may_do_no_more_than_its_person(people: People, leads: str, bob: 
     for one in (id, (floor.lead_now(store, talk) or {})['id']):
         who = who_has(store, make_key(store, 'agent', 'product', leads, one))
         assert who and who.people == (bob.id,) and who.roles == {leads: 'member'}
-
-
-def test_only_the_owners_orchestrator_hears_of_a_check_on_main(people: People, leads: str, bob: Who) -> None:
-    """And what Kairos told in other conversations, or a lead that is at work there, does not hold it up."""
-    store = people.store
-    projects.update(store, OWNER, leads, settings={'main_checks': {'where': 'github', 'names': []}})
-    talks = [(OWNER, 'orchestrator'), (OWNER, 'product'), (bob, 'orchestrator'), (bob, 'product')]
-    ids = [tells(store, who, lead, 'Hello') for who, lead in talks]
-    told_to(store)
-    floor.heard(store, 'box', ids[0], {'state': 'idle'})
-    for who, lead in talks[1:]:
-        floor._keep(store, floor.Talk(leads, lead, who.id), KAIROS.name, 'x')
-    job = {'name': 'check', 'result': 'failed', 'tests': ['tests/test_a.py::test_blue']}
-    run = {'id': 1, 'check': 'ci.yml', 'called': 'Tests', 'number': 1, 'attempt': 1, 'jobs': [job]}
-    checks.hear(store, 'box', {'space': leads, 'why': '', 'runs': [run]})
-    checks.tell(store)
-    told = told_to(store)
-    assert list(told) == ids[:1]
-    assert spoken.SAYS['fails'] in told[ids[0]] and 'test: "tests/test_a.py::test_blue"' in told[ids[0]]
-    heard = [[m['text'] for m in floor.thread(store, who, leads, lead)] for who, lead in talks]
-    assert spoken.SAYS['fails'] in heard[0][-1] and heard[1:] == [['Hello', 'x']] * 3
 
 
 def test_what_one_orchestrator_was_told_says_nothing_of_another(people: People, leads: str, bob: Who) -> None:

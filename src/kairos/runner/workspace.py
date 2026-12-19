@@ -17,8 +17,7 @@ from kairos.store import Row
 PROTOCOLS = 'https:ssh:file'  # not `ext`, which runs a program
 
 _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
-LONGEST = 2_000_000
-_ID = re.compile(r'[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)?')  # a project, or one of its further repositories
+_ID = re.compile(r'[a-z][a-z0-9-]*')  # a project
 
 ONCE = 'once'  # the folder with the copies that are thrown away
 # Where git is told to push from such a copy: no address, and it says why.
@@ -230,22 +229,6 @@ class Workspaces:
     def _start(self, main: Path, base: str, tip: str) -> str:
         """Where the two parted; empty when they never were together."""
         return machine.ask('git', '-C', str(main), 'merge-base', base, tip)
-
-    def changes(self, project: str, base: str, branch: str) -> str:
-        """Everything the branch changes next to the main branch, also what is not committed yet."""
-        main, branch = self.clone(project), _branch(branch)
-        folder = self._folders(main).get(branch)
-        from_ = f'origin/{_branch(base)}'
-        if folder and Path(folder).is_dir():
-            start = self._start(main, from_, f'refs/heads/{branch}') or from_
-            text = self._git(Path(folder), '--no-optional-locks', 'diff', '--no-ext-diff', start)
-        else:
-            known = self._git(main, 'for-each-ref', '--format=%(refname)', f'refs/heads/{branch}')
-            tip = branch if known else f'origin/{branch}'
-            text = self._git(main, 'diff', '--no-ext-diff', self._start(main, from_, tip) or from_, tip)
-        if len(text) > LONGEST:
-            return text[:LONGEST] + '\n[The rest is left out: this branch changes too much to show.]'
-        return text
 
     def tidy(self, project: str, base: str, closed: list[str]) -> list[str]:
         """Removes the folders of finished branches: nothing uncommitted, and everything in the repository."""

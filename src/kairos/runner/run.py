@@ -20,8 +20,8 @@ from kairos.errors import Refused
 from kairos.projects import repo_key
 from kairos.runner import machine
 from kairos.runner.agents import CodingAgent, Order, agents
-from kairos.runner.checks import Checks
 from kairos.runner.config import KEY, Config
+from kairos.runner.hold import hold
 from kairos.runner.session import Running, end_left_behind
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row
@@ -83,7 +83,9 @@ def has_state(body: Any) -> bool:
 
 
 def is_report(body: Any) -> bool:
-    return isinstance(body, dict) and isinstance(body.get('repos'), list)
+    return (
+        isinstance(body, dict) and isinstance(body.get('repos'), list) and isinstance(body.get('stay'), list)
+    )
 
 
 def is_jobs(body: Any) -> bool:
@@ -157,7 +159,6 @@ class Runner:
             'stop': self._stop,
             'look': self._look,
             'open': self._stand_open,
-            'changes': self._changes,
             'see': self._see,
         }
         self.over = threading.Event()
@@ -401,20 +402,11 @@ class Runner:
         agent = self._known[kept['agent']]
         return (agent, order) if agent.away(order) else None
 
-    def _changes(self, job: Row) -> None:
-        told = {'project': job['project'], 'branch': job['branch']}
-        try:
-            space, ref = job.get('space', job['project']), job.get('ref', job['branch'])
-            told['text'] = self.spaces.changes(space, job['base'], ref)
-        except Refused as no:
-            told['error'] = no.said
-        self.post('changes', told)
-
     def _see(self, job: Row) -> None:
         """Looks at a repository's server now, not at the next round, and tells what is there."""
-        its = next((one for one in self._projects if one['id'] == job['space']), None)
+        its = next((one for one in self._projects if one['id'] == job['project']), None)
         if its is None:
-            raise Refused(f'This machine does not work on {job["space"]}.')
+            raise Refused(f'This machine does not work on {job["project"]}.')
         self.spaces.refresh(its['id'], its['repo'])
         self.report()
 
@@ -439,7 +431,7 @@ class Runner:
                 f'{name} works outside this machine, where nothing keeps a session on a schedule from'
                 ' pushing. Give its role another coding agent.'
             )
-        space = job.get('space', job['project'])  # a project's further repository has folders of its own
+        space = job['project']
         if scheduled:
             folder = self.spaces.for_once(space, job['repo'], job['base'], job['session'])
         elif job['branch']:
@@ -517,8 +509,6 @@ class Runner:
             'hides': not self.config.show,
             'open': self._open_leads(),
             'bears': self._bears(),
-            'scheduled': True,  # it keeps a session on a schedule from pushing, and throws its folder away
-            'leads': True,  # it knows that a lead only reads: the hub gives one to no other runner
             **self._state,
         }
 
@@ -529,7 +519,7 @@ class Runner:
                 told |= {'sessions': others, 'looked': looked}
             told = self.post('report', told, shaped=is_report)
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
-            self._stay = set(told.get('stay', []))  # a hub from before this says nothing
+            self._stay = set(told['stay'])
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
             threading.Thread(target=self._look_at_plan, daemon=True).start()
@@ -619,7 +609,16 @@ class Runner:
             agent.clear(session)
 
     def run(self) -> None:
-        """Until `over`. The agents stop with it; the hub lets them go on when the runner is back."""
+        """Until `over`. The agents stop with it; the hub lets them go on when the runner is back. The root is
+        this runner's from before anything in it is touched, until this returns."""
+        # a runner that is alive keeps the root: another one refuses, or waits for this one to end
+        lock = hold(self.config.root, stop=self.over)
+        try:
+            self._run()
+        finally:
+            lock.close()
+
+    def _run(self) -> None:
         self._sweep()
         pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
@@ -633,8 +632,7 @@ class Runner:
                 self.over.wait(pause)
                 pause = min(pause * 2, 60)
         say(f'{self.about()["name"]} is at work for {self.config.address}')
-        checks = Checks(self.post, lambda: self._projects)
-        for loop in (self.watch, self.work, lambda: checks.watch(self.over)):
+        for loop in (self.watch, self.work):
             threading.Thread(target=loop, daemon=True).start()
         self.over.wait()
         stopping = list(self.running.values())

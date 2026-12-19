@@ -5,7 +5,7 @@ that came to the owner because it is theirs to make, and what Kairos itself tell
 that was reached.
 """
 
-from kairos import projects, tickets
+from kairos import hearing, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, MEMBER, Who
@@ -13,6 +13,46 @@ from kairos.who import KAIROS, MEMBER, Who
 # A permission question that was answered in the agent's own window, or that the agent took back. This is no
 # answer to the agent.
 ELSEWHERE = 'It was answered where the session is shown, or the session no longer asks'
+
+# What a question of a session holds at most, in characters, so that it can be read and answered at a glance.
+QUESTION, ADVICE, ANSWER = 200, 700, 80
+HOW = (
+    ' Write for somebody who has not opened the ticket or the code: what happens now, and what each answer'
+    ' changes for them.'
+)
+
+
+def ask(
+    store: Store,
+    who: Who,
+    project: str,
+    question: str,
+    advice: str,
+    options: list[str] | None,
+    ticket: str | None = None,
+    session: str | None = None,
+    below: str = '',
+    advised: str = '',
+) -> Row:
+    """A question of a session. What is no question, or has no answers to pick from, goes back to it.
+    `below`: what Kairos itself adds under the advice. `advised`: the one of `options` the asker advises."""
+    who.may_change(project)
+    question, options = question.strip(), [one.strip() for one in options or []]
+    if not question.endswith('?') or len(question.splitlines()) != 1 or len(question) > QUESTION:
+        raise Refused(
+            f'Ask one question, on one line, of at most {QUESTION} characters, that ends with a question'
+            f' mark. What else they need to know goes in the advice.{HOW}'
+        )
+    if not 2 <= len(options) <= 4 or len({one.lower() for one in options}) != len(options):
+        raise Refused(f'Give two to four different answers to pick from, first the one you advise.{HOW}')
+    if not all(options) or any(len(one.splitlines()) > 1 or len(one) > ANSWER for one in options):
+        raise Refused(f'Each answer to pick from is one line of at most {ANSWER} characters.{HOW}')
+    if len(advice) > ADVICE:
+        raise Refused(
+            f'The advice is {len(advice)} characters; {ADVICE} is the most. Keep what decides it.{HOW}'
+        )
+    advice = '\n\n'.join(part for part in (advice.strip(), below) if part)
+    return add(store, who, project, question, advice, options, ticket, session=session, advised=advised)
 
 
 def add(
@@ -26,11 +66,15 @@ def add(
     kind: str = 'question',
     session: str | None = None,
     says: str = 'ask',
+    advised: str = '',
 ) -> Row:
-    """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with."""
+    """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with.
+    `advised`: the one of `options` that the asker advises; the card marks it."""
     # Also a session on a schedule waits for the owner before it does what it may not decide itself.
     (who.may_add if kind == 'permission' else who.may_change)(project)
     projects.get(store, project)
+    if advised and advised not in (options or []):
+        raise Refused('The advised option must be one of the options.')
     ticket = ticket or tickets.of_session(store, project, who.session or session)
     if ticket:
         tickets.get(store, project, ticket)
@@ -42,7 +86,7 @@ def add(
     with store.change():
         store.add(
             'asks', id=id, project=project, ticket=ticket, session=who.session or session, kind=kind,
-            question=question, advice=advice, options=options or [], by=who.name,
+            question=question, advice=advice, options=options or [], by=who.name, advised=advised,
             speaker=who.kind, says=says, at=now(),
         )  # fmt: skip
         if kind == 'question':
@@ -96,7 +140,7 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         if ask['kind'] == 'permission' and text == 'Allow' and 'Allow' not in ask['options']:
             raise Refused('This cannot be allowed: there was too much to show you.', 409)
         if not store.run(
-            'UPDATE asks SET answer = ?, answered = ?, answered_by = ?, invited = ?, told = 0'
+            "UPDATE asks SET answer = ?, answered = ?, answered_by = ?, invited = ?, told = 0, refused = ''"
             ' WHERE id = ? AND answered IS NULL',
             text, now(), who.name, who.roles.get(ask['project'], ''), id,
         ):  # fmt: skip
@@ -116,6 +160,45 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
             store.tell(ask['project'], 'sessions')
     store.tell(ask['project'], 'asks')
     return get(store, id)
+
+
+def on_its_way(store: Store, who: Who, project: str = '') -> list[Row]:
+    """Answered questions that nobody has heard yet. They are no question for the owner any more: they only
+    say where the answer is. It stays until a session heard it, or it is taken back. `floor.on_its_way` says
+    for what each one waits."""
+    rows = store.all(
+        "SELECT * FROM asks WHERE kind = 'question' AND answered IS NOT NULL AND (told = 0 OR job != '')"
+        ' ORDER BY answered'
+    )
+    out = []
+    for row in rows:
+        if not (not project or row['project'] == project) or not who.sees(row['project']):
+            continue
+        job = store.one('SELECT state FROM jobs WHERE id = ?', row['job']) if row['job'] else None
+        if row['told'] == 0 or (job is not None and job['state'] != hearing.HEARD):
+            out.append(row)
+    return out
+
+
+def untake(store: Store, id: str, why: str) -> None:
+    """Takes an answer back, in one step, as if it had not been given: the owner's decision and its line in
+    what happened are gone, and so is the job that still holds the words, if no machine has it yet. The
+    question is open again, and the card says why. Called when nobody can hear the answer after all."""
+    ask = get(store, id)
+    with store.change():
+        store.run('DELETE FROM decisions WHERE ask = ?', id)
+        store.run("DELETE FROM activity WHERE ask = ? AND kind = 'decision'", id)
+        if ask['job']:
+            store.run(
+                'DELETE FROM jobs WHERE id = ? AND state IN (?, ?, ?)',
+                ask['job'], hearing.WAITING, hearing.MISSED, hearing.MAYBE,
+            )  # fmt: skip
+        store.set(
+            'asks', {'id': id}, answer=None, answered=None, answered_by='', invited='', told=0, job='',
+            refused=why,
+        )  # fmt: skip
+    store.tell(ask['project'], 'asks')
+    store.tell(ask['project'], 'decisions')
 
 
 def by_owner(ask: Row) -> bool:

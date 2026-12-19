@@ -13,8 +13,7 @@ from kairos.who import KAIROS, Who
 TYPES = ('story', 'bug', 'finding', 'task', 'gate')
 EDITABLE: Shape = {
     'title': str, 'body': str, 'done_when': str, 'type': str, 'milestone': str, 'area': str, 'priority': int,
-    'blocked_by': [str], 'branch': str, 'covers': [str], 'repo': str, 'assignee': str,
-    'needs_test': bool,
+    'blocked_by': [str], 'branch': str, 'covers': [str], 'assignee': str,
 }  # fmt: skip
 # What a request may say about a ticket. `add` and `edit` have switches beside these, for Kairos itself.
 NEW: Shape = {'key': str, 'state': str, **EDITABLE}
@@ -102,12 +101,6 @@ class Stands:
         done = {s['id'] for s in self.settings['states'] if s['column'] == 'closed'}
         return {key for key, state in self.state.items() if state in done}
 
-    def on_main(self) -> set[str]:
-        """The tickets in the state `landed`, or in one in progress after it."""
-        ids = [s['id'] for s in self.settings['states'] if s['column'] == 'active']
-        there = ids[ids.index('landed') :] if 'landed' in ids else []
-        return {key for key, state in self.state.items() if state in there}
-
 
 def stands(store: Store, project: str) -> Stands:
     rows = store.all('SELECT key, state FROM tickets WHERE project = ?', project)
@@ -121,7 +114,7 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     settings = here.settings
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
-        ' covers, repo, assignee, unproven, needs_test, began_after, position, version,'
+        ' covers, assignee, unproven, position, version,'
         ' updated FROM tickets WHERE project = ?'
         ' ORDER BY position, key',
         project,
@@ -208,17 +201,11 @@ def open_blockers(
     """What it waits for: the tickets that block it, and for a gate the ones that are not as far yet. The one
     place that says so: the board, starting a session and taking a ticket all ask here.
 
-    A ticket that blocks is out of the way when it is closed. Where the project says `free_when` landed, on
-    main is enough, and one that goes back from there holds only what did not begin yet. A ticket that
-    needs the test of the others keeps to the first rule."""
+    A ticket that blocks is out of the way when it is closed."""
     if not (ticket['blocked_by'] or ticket['covers']):
         return []
     here = here or stands(store, project)
-    settings, free = here.settings, here.closed()
-    if settings['free_when'] == 'landed' and not ticket['needs_test']:
-        free |= here.on_main()
-        if any(s['id'] == ticket['state'] and s['column'] == 'active' for s in settings['states']):
-            free |= set(ticket['began_after'])
+    free = here.closed()
     waits = [key for key in ticket['blocked_by'] if key not in free]
     return waits + [key for key in behind(here, ticket, state) if key not in waits]
 
@@ -244,8 +231,6 @@ def _clean(store: Store, project: str, fields: Row, key: str | None = None) -> R
         if blocker == key:
             raise Refused('A ticket cannot wait for itself.')
         get(store, project, blocker)
-    if fields.get('repo'):
-        projects.place(store, project, fields['repo'])
     if fields.get('assignee'):
         crew.check_assignee(store, projects.get(store, project), fields['assignee'])
     return fields
@@ -329,7 +314,7 @@ def add(
             chosen['found_by'] = who.session
         _check_covers(store, project, key, chosen.get('type', 'story'), chosen.get('covers') or [])
         if not history and any(s['id'] == state and s['column'] == 'closed' for s in settings['states']):
-            bare = {'key': key, 'repo': '', 'branch': '', 'type': 'story', 'covers': []}
+            bare = {'key': key, 'branch': '', 'type': 'story', 'covers': []}
             _check_landed(store, who, project, {**bare, **chosen}, state)
         last = store.one('SELECT MAX(position) AS p FROM tickets WHERE project = ?', project)
         store.add(
@@ -566,9 +551,6 @@ def move(
             _room(store, project, settings, state, key)
         if target['column'] == 'closed':
             _check_closes(store, who, project, ticket, state, why)
-        begins = target['column'] == 'active' and any(
-            s['id'] == ticket['state'] and s['column'] != 'active' for s in settings['states']
-        )
         stays = target['column'] == 'active' or _is_away(store, ticket['session'])
         session = ticket['session'] if stays else None
         if session is None:  # a session somebody opened by hand no longer shows it as its own
@@ -579,7 +561,6 @@ def move(
             state=state,
             session=session,
             assignee=_still_for(settings, ticket),
-            began_after=ticket['blocked_by'] if begins else ticket['began_after'],
             unproven={} if target['column'] == 'closed' else ticket['unproven'],
             version=ticket['version'] + 1,
             updated=now(),

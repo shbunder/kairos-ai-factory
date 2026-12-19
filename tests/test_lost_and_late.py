@@ -12,9 +12,8 @@ import httpx
 import pytest
 from conftest import Floor, listening, until
 
-from kairos import asks, floor, projects, tickets
+from kairos import __version__, asks, floor, projects, tickets
 from kairos.errors import Refused
-from kairos.front import Front
 from kairos.hub import make_hub
 from kairos.runner import session as session_module
 from kairos.runner.agents import Heard, Order
@@ -23,7 +22,7 @@ from kairos.settings import Settings
 from kairos.store import Row, Store, now
 from kairos.who import OWNER, Who, make_key, who_has
 
-BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': __version__}
 
 
 def work(store: Store, key: str = 'T-1') -> str:
@@ -112,15 +111,6 @@ def test_a_session_opened_elsewhere_counts_where_its_ticket_is(store: Store, pro
     tickets.move(store, OWNER, 'other', 'O-1', 'done')
     floor.report(store, 'box', seen)
     assert floor.session(store, 'by-hand')['project'] == project
-
-
-def test_one_odd_project_does_not_stop_the_others(store: Store, project: str) -> None:
-    floor.hello(store, 'box', BOX)
-    projects.create(store, OWNER, 'able', 'Able', settings={'auto': True, 'prefix': 'A'})
-    with pytest.raises(Refused):
-        projects.update(store, OWNER, project, settings={'auto': True, 'workers': {'ready': None}})
-    tickets.add(store, OWNER, 'able', 'Go', state='ready')
-    assert floor.dispatch(store) == ['A-1']
 
 
 # On a machine
@@ -250,11 +240,6 @@ def test_an_odd_name_is_not_the_hubs_own(address: str, host: str | None) -> None
         line.sendall(f'GET /api/health HTTP/1.1\r\n{head}Connection: close\r\n\r\n'.encode())
         said = line.recv(200).decode()
     assert said.split()[1] in ('400', '404'), said
-
-
-def test_many_open_streams_do_not_close_the_front(tmp_path: Path) -> None:
-    front = Front(lambda *_: None, Settings(data=tmp_path))  # type: ignore[arg-type,return-value]
-    assert front.client._transport._pool._max_connections > 10_000  # type: ignore[attr-defined]
 
 
 def test_the_service_stops_the_runner_first() -> None:
