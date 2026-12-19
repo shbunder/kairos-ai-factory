@@ -92,6 +92,16 @@ class Runner:
             raise Refused(UNKNOWN, 403)
         return answer.raise_for_status().json()
 
+    def _key(self, session: str) -> Row:
+        """The session's key. When the hub says it is over or being stopped, it was stopped before it began:
+        that is one plain sentence, not the error of the connection."""
+        try:
+            return self.post(f'sessions/{session}/key', {})
+        except httpx.HTTPStatusError as problem:
+            if problem.response.status_code != 409:
+                raise
+            raise Refused(why(problem)) from None
+
     def tell(self, session: str, news: Row) -> str:
         """Reports on a session. A hub that is away for a moment loses nothing: this waits for it."""
         for pause in (1, 2, 5, 10, 30, 60, 60, 60):
@@ -287,7 +297,7 @@ class Runner:
         notes = self.config.root / 'sessions' / job['session']
         notes.mkdir(parents=True, exist_ok=True, mode=0o700)
         begun = notes / 'begun'
-        key = self.post(f'sessions/{job["session"]}/key', {})
+        key = self._key(job['session'])
         hidden = self._hidden(agent, job)
         order = Order(
             session=job['session'], name=job.get('called') or job['name'], role=job['role'],
