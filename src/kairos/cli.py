@@ -117,10 +117,20 @@ def runner(_: argparse.Namespace) -> None:
     worker = Runner(config.read(config.config_path()))
     for how in (signal.SIGTERM, signal.SIGINT):
         signal.signal(how, lambda *_: worker.over.set())
-    main = threading.Thread(target=worker.run)
+    refused: list[Refused] = []
+
+    def work() -> None:
+        try:
+            worker.run()
+        except Refused as no:  # in a thread nothing would show it, and the exit would be 0
+            refused.append(no)
+
+    main = threading.Thread(target=work)
     main.start()
     while main.is_alive():
         main.join(0.5)
+    if refused:
+        raise refused[0]
 
 
 def backup(args: argparse.Namespace) -> None:

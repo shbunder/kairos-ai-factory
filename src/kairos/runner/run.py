@@ -29,6 +29,10 @@ ASLEEP = 1800.0  # a quiet session's program is closed after this; a message on 
 # and only above `ENOUGH` one is opened without words.
 LEADS_TAKE, SHORT, ENOUGH = 0.1, 0.1, 0.15
 COMES_UP = 20.0  # a lead that is opened without words gets this long before the next one is
+UNKNOWN = (
+    "The factory does not know this machine's key: make a new one under Settings, Let a machine join, "
+    'and run `kairos join --again` with it.'
+)
 
 
 def say(text: str) -> None:
@@ -84,8 +88,8 @@ class Runner:
 
     def post(self, path: str, told: Row) -> Any:
         answer = self.hub.post(f'/api/runner/{path}', json=told)
-        if answer.status_code in (401, 403):
-            raise Refused(f'The factory does not know this machine: {answer.text[:200]}', 403)
+        if answer.status_code in (401, 403):  # the hub's own words are not shown: the key may be in them
+            raise Refused(UNKNOWN, 403)
         return answer.raise_for_status().json()
 
     def tell(self, session: str, news: Row) -> str:
