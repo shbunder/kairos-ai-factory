@@ -1,0 +1,79 @@
+"""What a person is shown when the factory's answer is not the hub's own words: one plain sentence, with
+no page, no address, no key and no error text. The hub's own words come through word for word."""
+
+from collections.abc import Callable
+from pathlib import Path
+
+import httpx
+import pytest
+
+from kairos.runner import config
+from kairos.runner.run import Runner, plain
+
+KEY = 'kairos_machine_' + 'p1ain' * 4
+PAGE = '<html><body><h1>403 Forbidden</h1><p>The proxy says no.</p></body></html>'
+
+
+def runner_with(address: str, tmp_path: Path, handler: Callable[[httpx.Request], httpx.Response]) -> Runner:
+    told = config.Config(address, KEY, ('github.com/someone/*',), root=tmp_path / 'k')
+    runner = Runner(told, {})
+    runner.hub = httpx.Client(base_url=address, transport=httpx.MockTransport(handler))
+    return runner
+
+
+def page(status: int) -> httpx.Response:
+    return httpx.Response(status, text=PAGE, headers={'content-type': 'text/html'})
+
+
+def assert_one_plain_sentence(said: str) -> None:
+    assert said and '\n' not in said and said.endswith('.')
+    for raw in ('client error', 'http', 'mozilla', '<', 'traceback', 'errno', 'proxy says', 'p1ain', KEY):
+        assert raw.lower() not in said.lower(), said
+
+
+@pytest.mark.parametrize('status', [403, 409])
+def test_a_session_key_refused_by_a_page_says_one_plain_sentence(
+    address: str, tmp_path: Path, status: int
+) -> None:
+    runner = runner_with(address, tmp_path, lambda _: page(status))
+
+    with pytest.raises(Exception) as no:
+        runner._key('a-session')
+
+    said = plain(no.value)
+    assert_one_plain_sentence(said)
+    assert str(status) in said  # the number stands in plain words
+    assert 'proxy' in said.lower()
+
+
+@pytest.mark.parametrize('status', [403, 409])
+def test_the_hub_own_words_on_a_session_key_come_through_word_for_word(
+    address: str, tmp_path: Path, status: int
+) -> None:
+    said = 'Somebody behind this session was let go, so it does not start.'
+    runner = runner_with(address, tmp_path, lambda _: httpx.Response(status, json={'said': said}))
+
+    with pytest.raises(Exception) as no:
+        runner._key('a-session')
+
+    assert plain(no.value) == said
+
+
+@pytest.mark.parametrize('status', [500, 502])
+def test_a_server_error_by_a_page_says_one_plain_sentence(address: str, tmp_path: Path, status: int) -> None:
+    runner = runner_with(address, tmp_path, lambda _: page(status))
+
+    with pytest.raises(httpx.HTTPError) as no:
+        runner.post('take', {})
+
+    assert_one_plain_sentence(plain(no.value))
+
+
+def test_the_hub_own_words_come_through_for_any_status(address: str, tmp_path: Path) -> None:
+    said = 'has the wrong type: room.'
+    runner = runner_with(address, tmp_path, lambda _: httpx.Response(422, json={'said': said}))
+
+    with pytest.raises(httpx.HTTPError) as no:
+        runner.post('report', {})
+
+    assert plain(no.value) == said

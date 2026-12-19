@@ -41,14 +41,29 @@ def say(text: str) -> None:
     print(f'kairos: {text}', flush=True)
 
 
-def why(problem: Exception) -> str:
-    """What the hub said when it refused something; the error itself only tells that it did."""
-    if not isinstance(problem, httpx.HTTPStatusError):
-        return str(problem)
-    try:
-        return str(problem.response.json()['said'])
-    except (ValueError, KeyError, TypeError):
-        return str(problem)
+def plain(problem: BaseException) -> str:
+    """What a person is shown for a failure with the factory or on this machine: the hub's own words when the
+    answer is the hub's, else one sentence on what is wrong. Never the error's own text: it holds the address,
+    a page of somebody else's, or a key."""
+    if isinstance(problem, Refused):
+        return problem.said
+    if isinstance(problem, httpx.HTTPStatusError):
+        code = problem.response.status_code
+        try:
+            said = problem.response.json()['said']
+        except (ValueError, KeyError, TypeError):
+            said = ''
+        if isinstance(said, str) and said:
+            return said
+        if code >= 500:
+            return (
+                f'The factory failed ({code}, with no words of its own): look at it and any proxy before it.'
+            )
+        return (
+            f"The factory's answer was not understood ({code}, no words of its own): look at any proxy "
+            'between this machine and it.'
+        )
+    return f'This machine failed ({type(problem).__name__}).'
 
 
 class Runner:
@@ -104,7 +119,7 @@ class Runner:
         except httpx.HTTPStatusError as problem:
             if problem.response.status_code not in (403, 409):
                 raise
-            raise Refused(why(problem)) from None
+            raise Refused(plain(problem)) from None
 
     def tell(self, session: str, news: Row) -> str:
         """Reports on a session. A hub that is away for a moment loses nothing: this waits for it."""
@@ -147,7 +162,7 @@ class Runner:
             try:
                 away = bool(self._kinds[job['kind']](job))
             except Exception as problem:  # whatever went wrong belongs on the ticket, not in a log here
-                error = problem.said if isinstance(problem, Refused) else repr(problem)
+                error = plain(problem)
                 say(f'{job["kind"]} failed: {error}')
                 if 'session' in job and self._still_away(job['session']):
                     self.tell(job['session'], {'away': True})  # before the error: it is not over
@@ -345,7 +360,7 @@ class Runner:
                 self._let_sleep()
                 self._throw_away()
             except Exception as problem:  # git that hangs, a full disk: the next round may go well
-                say(f'could not report: {why(problem)}')
+                say(f'could not report: {plain(problem)}')
             self.over.wait(REPORT)
 
     def about(self) -> Row:
@@ -473,7 +488,7 @@ class Runner:
             except httpx.HTTPError as problem:
                 refused = isinstance(problem, httpx.HTTPStatusError) and problem.response.status_code < 500
                 what = 'does not take this machine in' if refused else 'does not answer yet'
-                say(f'the factory {what}: {why(problem)}')
+                say(f'the factory {what}: {plain(problem)}')
                 self.over.wait(pause)
                 pause = min(pause * 2, 60)
         say(f'{self.about()["name"]} is at work for {self.config.address}')
