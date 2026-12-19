@@ -175,6 +175,26 @@ def test_a_question_nobody_could_answer_goes_back_to_the_session(
     assert went, text
 
 
+def test_ask_owner_keeps_the_advised_option_and_the_limits_of_a_question(hub: Hub, project: str) -> None:
+    # Guards both halves of the merge: the advised option reaches the card, and the limits still refuse.
+    good = {'question': 'One list or two?', 'advice': 'One. It is simpler.', 'options': ['One', 'Two']}
+    key = hub.key('agent')
+    went, text = call(hub, 'ask_owner', key, project=project, **good, advised='Two')
+    assert went, text
+    (ask,) = asks.waiting(hub.store, OWNER)
+    assert ask['advised'] == 'Two'
+    went, text = call(hub, 'ask_owner', key, project=project, **good, advised='Maybe')
+    assert not went and 'one of the options' in text
+    went, text = call(hub, 'ask_owner', key, project=project, **{**good, 'question': 'x' * 200 + '?'})
+    assert not went and 'at most 200' in text
+
+
+def test_the_first_answer_of_a_decision_is_the_one_advised(store: Store, project: str) -> None:
+    record(store, at_work(store), 'product', answers=['Only new users', 'Everyone'])
+    (ask,) = asks.waiting(store, OWNER)
+    assert (ask['advised'], ask['options']) == ('Only new users', ['Only new users', 'Everyone'])
+
+
 def test_what_is_decided_by_a_session_opened_by_hand_is_not_the_owners(store: Store, project: str) -> None:
     assert record(store, AGENT)['decided_by'] == {'kind': 'agent', 'id': '', 'name': 'a laptop'}
 

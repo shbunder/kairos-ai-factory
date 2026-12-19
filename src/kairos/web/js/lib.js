@@ -241,13 +241,21 @@ export function Ask({ ask, where }) {
   const [busy, setBusy] = useState(false);
   const answer = async (text) => { if (!text.trim()) return; setBusy(true); await act('POST', `asks/${ask.id}`, { answer: text }); setBusy(false); };
   const permission = ask.kind === 'permission';
+  if (ask.on_its_way) return html`<article class="ask">
+    <div class="row"><${Icon} name="hand" cls="c-bronze" /><span class="dim cut">${where ? `${where} · ` : ''}${ask.by} · ${ago(ask.at)}</span><span class="grow"></span>
+      ${ask.ticket && html`<a class="chip mono" href=${`/p/${ask.project}/board/${ask.ticket}`}>${ask.ticket}</a>`}</div>
+    <h3>${ask.question}</h3>
+    <p class="onway" role="status"><${Icon} name="clock" cls="c-bronze" /> Answered: ${ask.answer}. On its way: ${ask.waits || 'it waits for its session to take it'}.</p>
+  </article>`;
   return html`<article class="ask">
     <div class="row"><${Icon} name=${permission ? 'lock' : 'hand'} cls="c-bronze" /><span class="dim cut">${where ? `${where} · ` : ''}${ask.by} · ${ago(ask.at)}</span><span class="grow"></span>
       ${ask.ticket && html`<a class="chip mono" href=${`/p/${ask.project}/board/${ask.ticket}`}>${ask.ticket}</a>`}</div>
     <h3>${ask.question}</h3>
     ${ask.advice && (permission ? html`<pre>${ask.advice}</pre>` : html`<p class="advice">${ask.advice}</p>`)}
+    ${ask.refused && html`<p class="refused" role="alert"><${Icon} name="triangle-alert" cls="c-trouble" /> Not sent: ${ask.refused}</p>`}
     ${!ask.yours ? html`<p class="faint">${ask.owners ? 'This one is for the owner.' : 'This waits for the owner or a member.'}</p>` : html`<div class="answers">
-      ${ask.options.map((one, i) => html`<button class="btn ${i === 0 && !permission ? 'main-act' : ''}" disabled=${busy} onClick=${() => answer(one)}>${one}</button>`)}
+      ${ask.options.length > 0 && !permission && html`<p class="faint">${ask.by} wrote these options. One click sends it as your answer.</p>`}
+      ${ask.options.map((one) => { const advised = one === ask.advised; return html`<button class="btn ${advised ? 'main-act' : ''}" disabled=${busy} aria-describedby=${advised ? `advised-${ask.id}` : undefined} onClick=${() => answer(one)}>${one}${advised && html` <span id=${`advised-${ask.id}`} class="advised">advised</span>`}</button>`; })}
       ${!permission && html`<form onSubmit=${(e) => { e.preventDefault(); answer(words); }}><input class="field grow" aria-label="Your own answer" placeholder="Or answer in your own words" value=${words} onInput=${(e) => set(e.target.value)} /><button class="btn" disabled=${busy || !words.trim()}>Answer</button></form>`}
     </div>`}</article>`;
 }
