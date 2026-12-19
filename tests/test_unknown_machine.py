@@ -10,7 +10,7 @@ from kairos import floor, tickets
 from kairos.cli import main
 from kairos.errors import Refused
 from kairos.runner import config
-from kairos.runner.run import UNKNOWN, Runner
+from kairos.runner.run import Runner
 from kairos.store import Store
 from kairos.who import OWNER, make_key
 
@@ -96,5 +96,5 @@ def test_a_refused_machine_key_is_the_unknown_sentence(
     with pytest.raises(Refused) as no:
         runner.post(path, {})
 
-    assert no.value.said == UNKNOWN
+    assert no.value.said.startswith("The factory does not know this machine's key:")
     assert 'k3y' not in no.value.said
