@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from kairos import floor, hearing, older, spoken, tickets
+from kairos import docs, floor, hearing, older, schedule, spoken, tickets
 from kairos.hub import make_hub
 from kairos.settings import Settings
 from kairos.store import Row, Store, now
@@ -17,8 +17,8 @@ from kairos.who import KAIROS, OWNER
 
 MADE = Path(__file__).parent / 'older'
 # The one from before it was kept who speaks, the first one that is put on the server, and the newest one
-# that does not know what became of words.
-VERSIONS = ('2f1d521', 'c5886e0', 'ac04a2f')
+# that does not know what became of words; and one from just before sessions on a schedule.
+VERSIONS = ('2f1d521', 'c5886e0', 'ac04a2f', '1ecd732')
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 99}
 WORDS = 'Paint it red'
 
@@ -228,3 +228,16 @@ def test_an_answer_is_told_to_the_next_as_the_question_of_that_session(store: St
     an_older_job(store, project, 'You asked: Which colour?\nThe owner answers: Red', 'waiting')
     job = store.one("SELECT entries FROM jobs WHERE id = 'old'") or {}
     assert job['entries'][0]['words'] == 'builder T-1 asked: Which colour?\nThe owner answers: Red'
+
+
+def test_a_session_on_a_schedule_starts_in_a_database_of_before(left: Store) -> None:
+    it = Left(left, 'ticket', 'told')
+    assert schedule.every(left, OWNER, it.project) == {'lines': [], 'a_week': 0}
+    docs.save(left, OWNER, it.project, 'roles/docs-check', 'Look.')
+    floor.hello(left, it.box, {**BOX, 'scheduled': True})
+    schedule.add(left, OWNER, it.project, {'name': 'Docs check', 'role': 'docs-check'})
+    left.run('UPDATE schedule SET due = ?', now() - 1)
+    (id,) = schedule.start(left)
+    assert 'Look.' in next(job for job in floor.take(left, it.box) if job['session'] == id)['role_text']
+    floor.end(left, id, 'ended')
+    assert len(schedule.every(left, OWNER, it.project)['lines']) == 1

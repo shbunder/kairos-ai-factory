@@ -20,7 +20,7 @@
 
 | Part | Knows | Never does |
 |---|---|---|
-| **Hub** | Projects, tickets, documents, questions, which session has which ticket. Keeps the rules. | Run code, hold a checkout, call a model, call a machine |
+| **Hub** | Projects, tickets, documents, questions, which session has which ticket, what is on a schedule. Keeps the rules. | Run code, hold a checkout, call a model, call a machine |
 | **Runner**, one per machine | Which repositories its owner allows, folders and branches, how to start a coding agent | Decide what is worked on, take a repository its own settings do not allow |
 | **Coding agent** (Claude Code) | Its ticket, its role, the code in its own folder | Answer for the owner, change the rules it works under |
 | **Plugin** for Claude Code | How to reach the hub; how to bring in a project | Work without a key |
@@ -120,6 +120,41 @@ Every ticket that is ready, or that an agent is next on, shows who works on it o
 The tool `board` gives the same sentence as `why`, and in `can_start` the tickets that `start_session` takes now. Members and guests read that a machine is full, and nothing of what fills it.
 
 Each runner tells the hub what its `runner.toml` allows, so the hub knows at once whether a machine takes a new project. A runner older than that does not tell; it gets the work, and refuses it itself when it may not do it. Something strange about one ticket, such as a repository that was taken out of the project, is the reason of that ticket and leaves the others alone. An open page follows within a few seconds when a reason changes, also when only time or work on another project changed it.
+
+## Sessions on a schedule
+
+The regular upkeep of a project: a session that starts at a set time, without a ticket somebody wrote that day. The list stands in the project's settings, and is empty until the owner puts something on it. Only the owner changes it. The rules are in `src/kairos/schedule.py` (the list and the clock) and `src/kairos/floor.py` (starting and stopping).
+
+**A line of the list** says its name, its role, how often (every day, week or month) and at what time, on which machine, and the most it may use. The document `roles/<role>` holds the brief: what such a session looks at. A lead cannot be on the list. All of them work in the project's first repository.
+
+**The time is by the clock where you are.** The page gives the hub the time zone of your browser when you add a line, so 06:00 stays 06:00 when summer time begins or ends. A time that is skipped that night is done an hour later by the clock; one that comes twice is done once.
+
+**When it starts.** The hub looks every few seconds. What is due goes before tickets that start by themselves. The same limits hold as for a ticket, by the same function `why_not`: a place on the machine, the sessions of the day, how many that agent does at once, a Claude plan that is 90% used. Without room it waits, and the list says why. It also waits as long as the one before it is at work, also when that one waits for you. One that was missed, such as while the hub was off, is done once, however often its time came by. One that started and failed is not tried again before its next time.
+
+**What it may do.** With its key the hub takes two things from it: a new ticket of the type `finding`, in the first state of the board and with the next free key, and a comment. Nothing limits how many it adds but its time. All else that changes something is refused, also what a later version adds: moving or changing a ticket, a document, a role text, a screen, a decision, a question for you, another session. It can only ask you for a permission, as any session.
+
+**No doubles.** It gets the titles of what is open when it starts, the newest 150, each in quotes on one line and cut to 200 signs: others wrote them, so they are information and no orders. The hub refuses a finding whose title has the same words as a ticket that is open or was given up, whatever their order. It compares words and understands nothing: the same finding in other words comes through. What is done and is found again is a new finding.
+
+**Where it stops.**
+
+- *Minutes.* The hub counts them from the start, also while it waits for a place or for you, and then stops the session. When its machine is off, it is over for the hub and its key is dead; its program is stopped once that machine is back.
+- *Dollars*, when you give them. This is what Claude Code reckons the same work would cost at API prices. On a plan nobody pays them, and they do not say how much of the plan is used: rely on the minutes. Claude Code stops by itself once it is over that amount. It looks only after each answer of the model, so it ends somewhat above: one with a limit of $0.01 stopped at $0.036. The hub hears what a session used only when a turn is over, and stops it then if it is still there. What a turn used that was cut off is not known.
+
+One that is over is not woken up.
+
+**What happened** shows when each one started, and when it is over: after how long, which findings it added, what it said last, and whether it failed or reached its limit. The orchestrator is not told of that; it does hear of the findings, as of any other.
+
+**What the hub cannot hold.** The hub rules over its own tickets and documents, and not over a machine. There the runner does what it can: the session works in a copy of the repository of its own, on no branch, which is removed within a minute after it ends. A `git push` from that copy is refused twice: by a hook, also when the machine's git looks for hooks elsewhere, and, when hooks are skipped, because the copy's git turns every address it pushes to into one that does not exist.
+
+That stops a mistake, and not a session that means to get around it. It has a shell and runs as the same user as the runner, so it can do what that user can:
+
+- *Push all the same:* change the git settings of its copy, give a remote an address of its own for pushing, use another folder or a clone it makes itself, or a program other than `git push`, such as `gh`. One case needs no change of settings: when the machine's own git has a `pushInsteadOf` for an address, a push there that skips the hook goes through. The address of this repository as the project has it is refused then too.
+- *Take another key of Kairos:* it can read `runner.toml`, with the key of the machine, and the keys of other sessions on that machine. With the machine's key it can get the key of a session there. To the hub it then is that session, and may do what that one may, such as move a ticket. This is so for every session a runner starts, and the hub cannot see it.
+- *Reach the rest:* other folders, the network, and whatever that user is signed in to.
+
+What stands against that is the project's setting on what a session may do without asking, and a key for the repository that may only read. A machine whose runner is older than this gets none, and neither does an agent that works outside its machine, such as in Claude's cloud.
+
+**What it costs.** Each one counts for the sessions of the day and uses your Claude plan. The list says about how many sessions a week it comes to.
 
 ## What a ticket waits for
 
@@ -264,7 +299,7 @@ There is one owner. The owner invites others by the address they sign in with, g
 | Talk to a lead, and read that conversation | Yes, their own | Not yet | No |
 | Start a session, or wake one up | Yes | Not yet: Kairos cannot tell which machines are there for members too | No |
 | Make a key for Claude Code, see and end it | Yes, and every key of others | Yes, their own | No, only end one from before |
-| Limits, settings, which decisions are the owner's, projects, machines, people; overturn a decision | Yes | No | No |
+| Limits, settings, the sessions on a schedule, which decisions are the owner's, projects, machines, people; overturn a decision | Yes | No | No |
 
 A member's ticket is worked on like the owner's. Where the owner switched on that sessions start by themselves or that the orchestrator coordinates, Kairos may start work on it by itself, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. A member can make keys for Claude Code under Settings; the tools then do what the member may. A guest cannot.
 
@@ -277,7 +312,7 @@ A field of a ticket, a document or a message that is not of the type it must hav
 | Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets. In a project that watches its checks, what it tells of them makes findings |
 | Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, role texts, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
-| Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. A lead takes no ticket itself. The orchestrator: every ticket of the project, gates, sessions, and which agent a ticket is for. The others: see *Agents, people and tickets* |
+| Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. A lead takes no ticket itself. The orchestrator: every ticket of the project, gates, sessions, and which agent a ticket is for. The others: see *Agents, people and tickets* One on a schedule: only new findings and comments |
 
 **A key belongs to a person, and does no more than that person may.** A member makes and ends keys of their own for Claude Code, on the page. You see every key with whose it is, and can end each. Only you make a key for a machine.
 
