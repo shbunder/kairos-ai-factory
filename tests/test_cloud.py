@@ -29,7 +29,7 @@ def builder_in_the_cloud(store: Store, runs: str = 'claude-cloud') -> None:
 @pytest.fixture
 def cloud(go: Callable[..., Floor], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Floor:
     monkeypatch.setattr(ClaudeCloud, 'look', 0.2)
-    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    monkeypatch.delenv('KAIROS_RUNNER')  # the agent must not see it; the runner file is then in the home folder
     it = go(agents=('claude-code', 'claude-cloud'))
     builder_in_the_cloud(it.store)
     return it

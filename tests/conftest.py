@@ -31,6 +31,18 @@ REPO = 'https://github.com/someone/thing.git'
 AGENT = Who('agent', 'a laptop')
 
 
+@pytest.fixture(autouse=True)
+def own_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """No test reaches the live folder, whatever it forgets. The home folder and the runner's file are in
+    this test's folder, so a runner without a root, a `~` in a path, or a program a test starts all land here.
+    """
+    home = tmp_path / 'home'
+    home.mkdir()
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('KAIROS_RUNNER', str(tmp_path / 'runner.toml'))
+    return home
+
+
 @pytest.fixture
 def store(tmp_path: Path) -> Generator[Store]:
     one = Store(tmp_path / 'data')
