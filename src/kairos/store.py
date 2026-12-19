@@ -127,6 +127,12 @@ GROWN = (
     ('activity', 'names', "TEXT NOT NULL DEFAULT '{}'"),
     # Which sentence of spoken.SAYS a question of Kairos itself is.
     ('asks', 'says', "TEXT NOT NULL DEFAULT 'ask'"),
+    # The option of a question that is advised, and why the last answer was taken back: see asks.py.
+    ('asks', 'advised', "TEXT NOT NULL DEFAULT ''"),
+    ('asks', 'refused', "TEXT NOT NULL DEFAULT ''"),
+    # On its way: the job that brings the answer: see floor.on_its_way. `waits` is no longer read or written.
+    ('asks', 'job', "TEXT NOT NULL DEFAULT ''"),
+    ('asks', 'waits', "TEXT NOT NULL DEFAULT ''"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
     # What somebody said in it: see hearing.py.
@@ -225,11 +231,15 @@ class Store:
 
     @contextmanager
     def change(self) -> Generator[None]:
-        """Everything inside happens, or nothing does. May be nested."""
+        """Everything inside happens, or nothing does. May be nested: then what is inside is undone on its own
+        when it fails, and the change around it goes on, unless the failure goes on too."""
         with self._lock:
             outer = self._depth == 0
+            point = f'change{self._depth}'
             if outer:
                 self._db.execute('BEGIN IMMEDIATE')
+            else:
+                self._db.execute(f'SAVEPOINT {point}')
             self._depth += 1
             try:
                 yield
@@ -237,10 +247,15 @@ class Store:
                 self._depth -= 1
                 if outer:
                     self._db.execute('ROLLBACK')
+                else:
+                    self._db.execute(f'ROLLBACK TO {point}')
+                    self._db.execute(f'RELEASE {point}')
                 raise
             self._depth -= 1
             if outer:
                 self._db.execute('COMMIT')
+            else:
+                self._db.execute(f'RELEASE {point}')
 
     def run(self, sql: str, *values: Any) -> int:
         """How many rows it changed."""

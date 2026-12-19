@@ -332,6 +332,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 {**a, 'yours': asks.may_answer(store, who, a), 'owners': asks.owners_alone(store, a)}
                 for a in asks.waiting(store, who)
             ],
+            'on_its_way': [{**a, 'on_its_way': True} for a in floor.on_its_way(store, who)],
             'machines': floor.machines_for(store, who),
             'version': __version__,
             'sessions': floor.sessions(store, who),
@@ -437,10 +438,11 @@ def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/asks/{id}')
     def answer(id: str, told: Json, who: Who = person) -> Row:
-        ask = asks.answer(store, who, id, only(told, {'answer': str}).get('answer', ''))
+        """The first valid answer wins, and it wakes exactly the session that asked. Where nobody can hear it,
+        nothing is kept, and the question stays open with the reason."""
+        ask = floor.answer_card(store, who, id, only(told, {'answer': str}).get('answer', ''))
         if ask['kind'] == 'permission':
             floor.let_on(store, floor.session(store, ask['session'])['machine'])
-        floor.hear_answer(store, who, ask)
         return ask
 
 

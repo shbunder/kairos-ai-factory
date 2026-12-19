@@ -301,6 +301,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         ticket: str = '',
         session: str = '',
         project: str = '',
+        advised: str = '',
     ) -> Row:
         """Asks the owner to decide something. They read it on a phone, between other things, and have not
         opened the ticket or the code. Ask only what you may not or cannot decide yourself.
@@ -315,9 +316,19 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         with "Yes, do this". But: "Tests on the main branch fail, and only you may add tickets. How do you
         want to hear of it?", with "Only a warning above the board" and "Add a ticket all the same".
 
-        The answer comes back to a session Kairos started; another session reads it with `answer`."""
+        `advised`: the one option you advise, the same text as in `options`. The card marks it, and the first
+        answer the owner gives wins. The answer comes back to a session Kairos started; another session reads
+        it with `answer`."""
         ask = asks.ask(
-            store, who(), here(project), question, advice, options, ticket or None, session or None
+            store,
+            who(),
+            here(project),
+            question,
+            advice,
+            options,
+            ticket or None,
+            session or None,
+            advised=advised,
         )
         return {
             'id': ask['id'],
