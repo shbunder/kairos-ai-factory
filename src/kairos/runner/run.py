@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -29,6 +30,11 @@ ASLEEP = 1800.0  # a quiet session's program is closed after this; a message on 
 # and only above `ENOUGH` one is opened without words.
 LEADS_TAKE, SHORT, ENOUGH = 0.1, 0.1, 0.15
 COMES_UP = 20.0  # a lead that is opened without words gets this long before the next one is
+UNKNOWN = (
+    "The factory does not know this machine's key: make a new one under Settings, Let a machine join, "
+    'and run `kairos join --again` with it.'
+)
+SESSION_KEY = re.compile(r'sessions/[^/]+/key')  # the path the hub asks a session's key on
 
 
 def say(text: str) -> None:
@@ -84,9 +90,21 @@ class Runner:
 
     def post(self, path: str, told: Row) -> Any:
         answer = self.hub.post(f'/api/runner/{path}', json=told)
-        if answer.status_code in (401, 403):
-            raise Refused(f'The factory does not know this machine: {answer.text[:200]}', 403)
+        # A refused machine key is one sentence. The hub's own words are not shown for it: the key may be in
+        # them. A session's key is refused for reasons of its own, which the hub says in plain words.
+        if answer.status_code == 401 or (answer.status_code == 403 and not SESSION_KEY.fullmatch(path)):
+            raise Refused(UNKNOWN, 403)
         return answer.raise_for_status().json()
+
+    def _key(self, session: str) -> Row:
+        """The session's key. When the hub refuses it, the session is over, being stopped, or not here: the
+        hub's sentence is shown, not the error of the connection."""
+        try:
+            return self.post(f'sessions/{session}/key', {})
+        except httpx.HTTPStatusError as problem:
+            if problem.response.status_code not in (403, 409):
+                raise
+            raise Refused(why(problem)) from None
 
     def tell(self, session: str, news: Row) -> str:
         """Reports on a session. A hub that is away for a moment loses nothing: this waits for it."""
@@ -283,7 +301,7 @@ class Runner:
         notes = self.config.root / 'sessions' / job['session']
         notes.mkdir(parents=True, exist_ok=True, mode=0o700)
         begun = notes / 'begun'
-        key = self.post(f'sessions/{job["session"]}/key', {})
+        key = self._key(job['session'])
         hidden = self._hidden(agent, job)
         order = Order(
             session=job['session'], name=job.get('called') or job['name'], role=job['role'],
