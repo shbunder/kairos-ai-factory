@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import AGENT, Hub, until
+from conftest import AGENT, Hub, opts, until
 from fastapi.testclient import TestClient
 from test_boundaries import call
 
@@ -153,20 +153,29 @@ def test_what_is_the_owners_goes_back_until_it_is_a_question(
         ({'question': 'Use one table.'}, 'question mark'),
         ({'question': 'One?\nOr two?'}, 'on one line'),
         ({'question': 'x' * 200 + '?'}, 'at most 200'),
+        ({'question': 'Do we keep `one` list?'}, 'a name from the code'),
+        ({'question': 'Do we keep one_list?'}, 'a name from the code'),
+        ({'question': 'Is lists.py one list or two?'}, 'a name from the code'),
         ({'options': []}, 'two to four'),
-        ({'options': ['Yes']}, 'two to four'),
-        ({'options': ['Yes', 'yes ']}, 'different'),
-        ({'options': ['1', '2', '3', '4', '5']}, 'two to four'),
-        ({'options': ['Yes', ' ']}, 'Each answer'),
-        ({'options': ['Yes', 'No\nNever']}, 'Each answer'),
-        ({'options': ['Yes', 'x' * 81]}, 'at most 80'),
-        ({'advice': 'x' * 701}, '700 is the most'),
+        ({'options': opts('Yes')}, 'two to four'),
+        ({'options': opts('Yes', 'yes ')}, 'different'),
+        ({'options': opts('1', '2', '3', '4', '5')}, 'two to four'),
+        ({'options': opts('Yes', ' ')}, 'Each answer'),
+        ({'options': opts('Yes', 'No\nNever')}, 'Each answer'),
+        ({'options': opts('Yes', 'x' * 41)}, 'at most 40'),
+        ({'options': [*opts('Yes'), {'label': 'No'}]}, 'Each answer has a description'),
+        ({'options': [*opts('Yes'), {'label': 'No', 'description': 'x' * 141}]}, 'at most 140'),
+        (
+            {'options': [*opts('Yes'), {'label': 'No', 'description': 'It calls stop().'}]},
+            'a name from the code',
+        ),
+        ({'advice': 'x' * 401}, '400 is the most'),
     ],
 )
 def test_a_question_nobody_could_answer_goes_back_to_the_session(
     hub: Hub, project: str, wrong: Row, said: str
 ) -> None:
-    good = {'question': 'One list or two?', 'advice': 'One. It is simpler.', 'options': ['One', 'Two']}
+    good = {'question': 'One list or two?', 'advice': 'One. It is simpler.', 'options': opts('One', 'Two')}
     key = hub.key('agent')
     went, text = call(hub, 'ask_owner', key, project=project, **{**good, **wrong})
     assert not went and said in text and 'has not opened the ticket' in text
@@ -177,12 +186,13 @@ def test_a_question_nobody_could_answer_goes_back_to_the_session(
 
 def test_ask_owner_keeps_the_advised_option_and_the_limits_of_a_question(hub: Hub, project: str) -> None:
     # Guards both halves of the merge: the advised option reaches the card, and the limits still refuse.
-    good = {'question': 'One list or two?', 'advice': 'One. It is simpler.', 'options': ['One', 'Two']}
+    good = {'question': 'One list or two?', 'advice': 'One. It is simpler.', 'options': opts('One', 'Two')}
     key = hub.key('agent')
     went, text = call(hub, 'ask_owner', key, project=project, **good, advised='Two')
     assert went, text
     (ask,) = asks.waiting(hub.store, OWNER)
-    assert ask['advised'] == 'Two'
+    assert ask['advised'] == 'Two' and ask['options'] == ['One', 'Two']
+    assert ask['explains'] == ['Then it is one.', 'Then it is two.']
     went, text = call(hub, 'ask_owner', key, project=project, **good, advised='Maybe')
     assert not went and 'one of the options' in text
     went, text = call(hub, 'ask_owner', key, project=project, **{**good, 'question': 'x' * 200 + '?'})

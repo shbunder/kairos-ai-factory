@@ -132,6 +132,8 @@ GROWN = (
     # The option of a question that is advised, and why the last answer was taken back: see asks.py.
     ('asks', 'advised', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'refused', "TEXT NOT NULL DEFAULT ''"),
+    # What each option means, in the order of `options`: one sentence under its label on the card.
+    ('asks', 'explains', "TEXT NOT NULL DEFAULT '[]'"),
     # On its way: the job that brings the answer: see floor.on_its_way. `waits` is no longer read or written.
     ('asks', 'job', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'waits', "TEXT NOT NULL DEFAULT ''"),
@@ -180,6 +182,7 @@ JSON_FIELDS = {
     'data',
     'earlier',
     'entries',
+    'explains',
     'most',
     'names',
     'options',

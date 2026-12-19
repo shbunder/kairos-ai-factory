@@ -5,6 +5,8 @@ that came to the owner because it is theirs to make, and what Kairos itself tell
 that was reached.
 """
 
+import re
+
 from kairos import hearing, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
@@ -14,7 +16,12 @@ from kairos.who import KAIROS, MEMBER, Who
 ELSEWHERE = 'The session no longer asks'
 
 # What a question of a session holds at most, in characters, so that it can be read and answered at a glance.
-QUESTION, ADVICE, ANSWER = 200, 700, 80
+QUESTION, ADVICE, ANSWER = 200, 400, 80
+# An answer with a sentence under it: a label of a few words, and what happens when it is picked.
+LABEL, EXPLAINS = 40, 140
+OPTION = {'label': str, 'description': str}  # what the tool takes for one answer
+# Names from the code say nothing to whoever has not opened it: a_name, a call(), a file.py, `anything`.
+CODE = re.compile(r'`|\b[A-Za-z]+_\w+|\w\(\)|\b[\w/-]+\.(?:py|js|md|toml|json|css|html|sh)\b')
 HOW = (
     ' Write for somebody who has not opened the ticket or the code: what happens now, and what each answer'
     ' changes for them.'
@@ -32,11 +39,18 @@ def ask(
     session: str | None = None,
     below: str = '',
     advised: str = '',
+    explains: list[str] | None = None,
 ) -> Row:
     """A question of a session. What is no question, or has no answers to pick from, goes back to it.
-    `below`: what Kairos itself adds under the advice. `advised`: the one of `options` the asker advises."""
+    `below`: what Kairos itself adds under the advice. `advised`: the one of `options` the asker advises.
+    `explains`: for each option, what happens when it is picked; the options are then short labels."""
     who.may_change(project)
     question, options = question.strip(), [one.strip() for one in options or []]
+    explains = [one.strip() for one in explains] if explains is not None else None
+    if code := CODE.search(' '.join([question, *options, *(explains or [])])):
+        raise Refused(
+            f'"{code[0]}" is a name from the code. Say in ordinary words what it is or does for them.{HOW}'
+        )
     if not question.endswith('?') or len(question.splitlines()) != 1 or len(question) > QUESTION:
         raise Refused(
             f'Ask one question, on one line, of at most {QUESTION} characters, that ends with a question'
@@ -44,14 +58,27 @@ def ask(
         )
     if not 2 <= len(options) <= 4 or len({one.lower() for one in options}) != len(options):
         raise Refused(f'Give two to four different answers to pick from, first the one you advise.{HOW}')
-    if not all(options) or any(len(one.splitlines()) > 1 or len(one) > ANSWER for one in options):
-        raise Refused(f'Each answer to pick from is one line of at most {ANSWER} characters.{HOW}')
+    most = ANSWER if explains is None else LABEL
+    if not all(options) or any(len(one.splitlines()) > 1 or len(one) > most for one in options):
+        raise Refused(f'Each answer to pick from is one line of at most {most} characters.{HOW}')
+    if explains is not None and (
+        len(explains) != len(options)
+        or not all(explains)
+        or any(len(one.splitlines()) > 1 or len(one) > EXPLAINS for one in explains)
+    ):
+        raise Refused(
+            f'Each answer has a description: one sentence of at most {EXPLAINS} characters that says what'
+            f' happens when it is picked.{HOW}'
+        )
     if len(advice) > ADVICE:
         raise Refused(
             f'The advice is {len(advice)} characters; {ADVICE} is the most. Keep what decides it.{HOW}'
         )
     advice = '\n\n'.join(part for part in (advice.strip(), below) if part)
-    return add(store, who, project, question, advice, options, ticket, session=session, advised=advised)
+    return add(
+        store, who, project, question, advice, options, ticket,
+        session=session, advised=advised, explains=explains,
+    )  # fmt: skip
 
 
 def add(
@@ -66,6 +93,7 @@ def add(
     session: str | None = None,
     says: str = 'ask',
     advised: str = '',
+    explains: list[str] | None = None,
 ) -> Row:
     """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with.
     `advised`: the one of `options` that the asker advises; the card marks it."""
@@ -86,7 +114,7 @@ def add(
         store.add(
             'asks', id=id, project=project, ticket=ticket, session=who.session or session, kind=kind,
             question=question, advice=advice, options=options or [], by=who.name, advised=advised,
-            speaker=who.kind, says=says, at=now(),
+            explains=explains or [], speaker=who.kind, says=says, at=now(),
         )  # fmt: skip
         if kind == 'question':
             tickets.note(store, project, ticket, 'ask', f'Asks you: {question}', who, ask=id)

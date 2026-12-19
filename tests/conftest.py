@@ -261,3 +261,10 @@ def _reported(store: Store, runner: Runner) -> list[Row]:
     if runner._state and not any(m['report'].get('plan') for m in floor.machines(store)):
         runner.report()
     return floor.machines(store)
+
+
+def opts(*labels: str) -> list[dict[str, str]]:
+    """Answers as `ask_owner` takes them: a label, and a sentence that says what happens."""
+    return [
+        {'label': label, 'description': f'Then it is {label.strip().lower() or "so"}.'} for label in labels
+    ]

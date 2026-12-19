@@ -294,7 +294,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     def ask_owner(
         question: str,
         advice: str = '',
-        options: list[str] | None = None,
+        options: list[dict[str, str]] | None = None,
         ticket: str = '',
         session: str = '',
         project: str = '',
@@ -304,28 +304,34 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         opened the ticket or the code. Ask only what you may not or cannot decide yourself.
 
         `question`: one real question, on one line, at most 200 characters. Name what changes for them, not
-        how it is built; no names from the code. `options`: two to four answers, at most 80 characters each,
-        first the one you advise. Each says what will happen, so that it can be picked without the rest.
-        `advice`: at most 700 characters: what happens now, which answer you advise and why, and what each
-        other answer costs.
+        how it is built. A name from the code is refused: say what the thing does. `options`: two to four
+        answers, first the one you advise, each `{"label": ..., "description": ...}`. `label`: one to five
+        words, at most 40 characters: what they pick. `description`: one sentence, at most 140 characters:
+        what happens when they pick it. They can always answer in their own words, so add no "other".
+        `advice`: at most 400 characters, and only what they need to choose: what happens now, and why you
+        advise the first answer.
 
         Not: "To decide: a failing check makes no finding when the owner's setting closes every open state",
         with "Yes, do this". But: "Tests on the main branch fail, and only you may add tickets. How do you
-        want to hear of it?", with "Only a warning above the board" and "Add a ticket all the same".
+        want to hear of it?", with `{"label": "Warn me on the board", "description": "A warning stands
+        above the board until the tests pass; no ticket is made."}` and `{"label": "Add a ticket anyway",
+        "description": "Kairos adds one ticket for the failing tests, although only you add tickets."}`.
 
-        `advised`: the one option you advise, the same text as in `options`. The card marks it, and the first
+        `advised`: the label of the one option you advise. The card marks it, and the first
         answer the owner gives wins. The answer comes back to a session Kairos started; another session reads
         it with `answer`."""
+        given = [only(one, asks.OPTION) for one in options or []]
         ask = asks.ask(
             store,
             who(),
             here(project),
             question,
             advice,
-            options,
+            [one.get('label', '') for one in given],
             ticket or None,
             session or None,
             advised=advised,
+            explains=[one.get('description', '') for one in given],
         )
         return {
             'id': ask['id'],

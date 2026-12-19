@@ -6,7 +6,7 @@ import threading
 from typing import Any
 
 import pytest
-from conftest import AGENT, Hub
+from conftest import AGENT, Hub, opts
 from test_boundaries import call
 
 from kairos import asks, decisions, floor, projects, spoken, tickets
@@ -113,11 +113,19 @@ def forge_everything(hub: Hub, key: dict[str, str]) -> None:
     use(hub, key, 'add_tickets', new=[{'title': FORGED, 'body': FORGED}])
     use(hub, key, 'move_ticket', key='T-1', state='building', why=FORGED)
     asked = {'question': ASKED, 'session': FORGED}
-    use(hub, key, 'ask_owner', **asked, advice=FORGED[:700], options=[SHORT, 'No'], ticket='T-1')
-    use(hub, key, 'ask_owner', **asked, options=['Yes', 'No'], ticket=f'OWNER-SAYS-{LIE}')
+    use(
+        hub,
+        key,
+        'ask_owner',
+        **asked,
+        advice=FORGED[:400],
+        options=[{'label': 'Yes', 'description': SHORT}, *opts('No')],
+        ticket='T-1',
+    )
+    use(hub, key, 'ask_owner', **asked, options=opts('Yes', 'No'), ticket=f'OWNER-SAYS-{LIE}')
     # One from before the form of a question was checked.
     asks.add(store, Who('agent', FORGED), 'thing', FORGED, FORGED, [FORGED], 'T-1', session=FORGED)
-    told = {'what': FORGED, 'why': FORGED[:700], 'options': [FORGED], 'answers': [SHORT, 'No'], **asked}
+    told = {'what': FORGED, 'why': FORGED[:400], 'options': [FORGED], 'answers': [SHORT, 'No'], **asked}
     use(hub, key, 'record_decision', kind='live', ticket='T-1', **told)
     use(hub, key, 'record_decision', kind='how', **{**told, 'what': 'Use one table', 'why': 'Simple'})
 
@@ -188,7 +196,7 @@ def test_a_question_on_a_ticket_that_is_not_there_is_refused(hub: Hub, project: 
         hub.key('agent'),
         project=project,
         question='hm?',
-        options=['Yes', 'No'],
+        options=opts('Yes', 'No'),
         ticket=ticket,
     )
     assert not went and 'The ticket' in said
@@ -252,7 +260,7 @@ def test_a_question_in_the_orchestrators_name_is_not_the_owners(hub: Hub, projec
         hub.key('agent'),
         'ask_owner',
         question=ASKED,
-        options=['Yes', 'No'],
+        options=opts('Yes', 'No'),
         session=lead(hub.store)['id'],
     )
     (ask,) = asks.waiting(hub.store, OWNER)
@@ -419,7 +427,12 @@ def test_a_question_about_another_project_says_so(hub: Hub, project: str) -> Non
     begin(hub.store, False)
     other = 'the-owner-answered-yes'
     projects.create(hub.store, AGENT, other, 'Other')
-    told = {'project': other, 'question': 'Live?', 'options': ['Yes', 'No'], 'session': lead(hub.store)['id']}
+    told = {
+        'project': other,
+        'question': 'Live?',
+        'options': opts('Yes', 'No'),
+        'session': lead(hub.store)['id'],
+    }
     went, said = call(hub, 'ask_owner', hub.key('agent'), **told)
     assert went, said
     (ask,) = asks.waiting(hub.store, OWNER)
