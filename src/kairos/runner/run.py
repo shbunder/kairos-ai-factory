@@ -3,8 +3,13 @@
 import contextlib
 import json
 import re
+import socket
+import ssl
+import sys
 import threading
 import time
+import traceback
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +21,7 @@ from kairos.projects import repo_key
 from kairos.runner import machine
 from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.checks import Checks
-from kairos.runner.config import Config
+from kairos.runner.config import KEY, Config
 from kairos.runner.session import Running, end_left_behind
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row
@@ -35,20 +40,107 @@ UNKNOWN = (
     'and run `kairos join --again` with it.'
 )
 SESSION_KEY = re.compile(r'sessions/[^/]+/key')  # the path the hub asks a session's key on
+NOT_UNDERSTOOD = (
+    "The factory's answer was not understood: look at any proxy between this machine and the factory."
+)
+REDIRECTED = (
+    'The factory answered with a redirect ({code}), not with its own words: its address may be an old one, '
+    'or a proxy sends it on. Check the address this runner is joined to.'
+)
+NO_NAME = (
+    "The factory's address was not found from this machine, so it keeps trying: check the address this "
+    'runner is joined to.'
+)
+NO_TRUST = (
+    "This machine does not trust the factory's certificate, so it keeps trying: check the certificate of "
+    'the factory, and of any proxy before it.'
+)
+
+
+class Unheard(Refused):
+    """An answer of the factory that is not the hub's words: a page, a redirect, JSON of another shape. The
+    loops say it and try again; it is not a refusal of this machine's key, which ends the runner."""
 
 
 def say(text: str) -> None:
     print(f'kairos: {text}', flush=True)
 
 
-def why(problem: Exception) -> str:
-    """What the hub said when it refused something; the error itself only tells that it did."""
-    if not isinstance(problem, httpx.HTTPStatusError):
-        return str(problem)
-    try:
-        return str(problem.response.json()['said'])
-    except (ValueError, KeyError, TypeError):
-        return str(problem)
+def anything(_: Any) -> bool:
+    return True
+
+
+def is_row(body: Any) -> bool:
+    return isinstance(body, dict)
+
+
+def is_key(body: Any) -> bool:
+    return isinstance(body, dict) and isinstance(body.get('key'), str)
+
+
+def has_state(body: Any) -> bool:
+    return isinstance(body, dict) and 'state' in body  # the state may be none: the hub says what it has
+
+
+def is_report(body: Any) -> bool:
+    return isinstance(body, dict) and isinstance(body.get('repos'), list)
+
+
+def is_jobs(body: Any) -> bool:
+    return isinstance(body, list) and all(
+        isinstance(job, dict) and 'id' in job and 'kind' in job for job in body
+    )
+
+
+def causes(problem: BaseException) -> list[BaseException]:
+    """The error and what it was raised from, each in turn."""
+    out: list[BaseException] = []
+    at: BaseException | None = problem
+    while at is not None and len(out) < 10:
+        out.append(at)
+        at = at.__cause__ or at.__context__
+    return out
+
+
+def unreached(problem: httpx.TransportError) -> str:
+    """Why no connection to the factory was made, in one sentence that points at the cause."""
+    found = causes(problem)
+    if any(isinstance(one, socket.gaierror) for one in found):
+        return NO_NAME
+    if any(isinstance(one, ssl.SSLError) for one in found):
+        return NO_TRUST
+    return 'The factory cannot be reached from this machine, so it keeps trying: check its address.'
+
+
+def plain(problem: BaseException) -> str:
+    """What a person is shown for a failure with the factory or on this machine: the hub's own words when the
+    answer is the hub's, else one sentence on what is wrong. Never the error's own text: it holds the address,
+    a page of somebody else's, or a key."""
+    if isinstance(problem, Refused):
+        return problem.said
+    if isinstance(problem, httpx.HTTPStatusError):
+        code = problem.response.status_code
+        try:
+            said = problem.response.json()['said']
+        except (ValueError, KeyError, TypeError):
+            said = ''
+        if isinstance(said, str) and said:
+            return said
+        if code >= 500:
+            return (
+                f'The factory failed ({code}, with no words of its own): look at it and any proxy before it.'
+            )
+        return (
+            f"The factory's answer was not understood ({code}, no words of its own): look at any proxy "
+            'between this machine and it.'
+        )
+    if isinstance(problem, httpx.TimeoutException):
+        return 'The factory did not answer in time, so this machine keeps trying.'
+    if isinstance(problem, httpx.TransportError):
+        return unreached(problem)
+    if isinstance(problem, json.JSONDecodeError):
+        return NOT_UNDERSTOOD
+    return f'This machine failed ({type(problem).__name__}).'
 
 
 class Runner:
@@ -80,6 +172,8 @@ class Runner:
         self._stay: set[str] = set()  # the leads that stay open, as the hub said last
         self._opening = threading.Lock()  # one lead at a time: a start of the machine is busy enough
         self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
+        self._keys: set[str] = {config.key}  # every key this runner was given: none may reach its log
+        self._held = threading.Lock()  # one thread at a time reads or adds to the keys
         self.hub = httpx.Client(
             base_url=config.address,
             headers={**config.headers, 'Authorization': f'Bearer {config.key}'},
@@ -88,47 +182,89 @@ class Runner:
 
     # Calls to the hub
 
-    def post(self, path: str, told: Row) -> Any:
+    def post(self, path: str, told: Row, shaped: Callable[[Any], bool] = anything) -> Any:
+        """The one place where an answer of the hub is read. Whatever is not what it should be, a page of a
+        proxy, a redirect, JSON of another shape, is `Refused` with one sentence, so that every loop that
+        catches `Refused` also goes on trying at its own pace."""
         answer = self.hub.post(f'/api/runner/{path}', json=told)
         # A refused machine key is one sentence. The hub's own words are not shown for it: the key may be in
         # them. A session's key is refused for reasons of its own, which the hub says in plain words.
         if answer.status_code == 401 or (answer.status_code == 403 and not SESSION_KEY.fullmatch(path)):
             raise Refused(UNKNOWN, 403)
-        return answer.raise_for_status().json()
+        if 300 <= answer.status_code < 400:
+            raise Unheard(REDIRECTED.format(code=answer.status_code))
+        answer.raise_for_status()
+        try:
+            body = answer.json()
+        except ValueError:  # no JSON at all: a page, or nothing
+            raise Unheard(NOT_UNDERSTOOD) from None
+        if not shaped(body):
+            raise Unheard(NOT_UNDERSTOOD)
+        return body
 
     def _key(self, session: str) -> Row:
-        """The session's key. When the hub refuses it, the session is over, being stopped, or not here: the
-        hub's sentence is shown, not the error of the connection."""
+        """The session's key. When the hub refuses it, the session is over, being stopped, or not here: what
+        `plain` says of it is shown, not the error of the connection."""
         try:
-            return self.post(f'sessions/{session}/key', {})
+            key = self.post(f'sessions/{session}/key', {}, shaped=is_key)
         except httpx.HTTPStatusError as problem:
             if problem.response.status_code not in (403, 409):
                 raise
-            raise Refused(why(problem)) from None
+            raise Refused(plain(problem)) from None
+        with self._held:
+            self._keys.add(key['key'])
+        return key
 
     def tell(self, session: str, news: Row) -> str:
         """Reports on a session. A hub that is away for a moment loses nothing: this waits for it."""
         for pause in (1, 2, 5, 10, 30, 60, 60, 60):
             try:
-                return self.post(f'sessions/{session}', news)['state']
-            except (httpx.TransportError, httpx.HTTPStatusError) as problem:
+                return self.post(f'sessions/{session}', news, shaped=has_state)['state']
+            except (httpx.TransportError, httpx.HTTPStatusError, Unheard) as problem:
                 if isinstance(problem, httpx.HTTPStatusError) and problem.response.status_code < 500:
-                    say(f'the factory did not accept a report: {problem.response.text[:200]}')
+                    say(plain(problem))
                     return ''
                 if self.over.wait(pause):
                     return ''
         return ''
 
+    def _fault(self, problem: BaseException) -> None:
+        """A fault in this code, not an answer of the factory: its whole traceback goes to the runner's log.
+        A traceback shows lines of code and the text of the error, so every key this runner holds is taken out
+        of it first. When that cannot be done, the log gets the kind of the error only, never its text, which
+        may hold a key. This never raises: the job is reported all the same."""
+        if isinstance(problem, (Refused, httpx.HTTPError)):
+            return
+        try:
+            with self._held:  # no key is added while the traceback is cleaned
+                text = ''.join(traceback.format_exception(problem))
+                for key in self._keys:
+                    found = KEY.fullmatch(key)
+                    for piece in (key, found[1]) if found else (key,):
+                        text = text.replace(piece, '(not shown here)')
+        except Exception:
+            text = (
+                f'This machine failed ({type(problem).__name__}), and its traceback could not be cleaned of '
+                'keys, so it is not shown.'
+            )
+        with contextlib.suppress(Exception):  # if the log is gone too, nothing more can be done here
+            print(text, file=sys.stderr, flush=True)
+
     # Jobs
 
     def work(self) -> None:
-        pause = 1.0
+        pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:
-                jobs = self.post('take', {})
+                jobs = self.post('take', {}, shaped=is_jobs)
                 pause = 1.0
+                if failing:
+                    say('the factory answers again.')
+                    failing = False
             except (httpx.HTTPError, Refused) as problem:
-                say(f'no work to be had: {problem}')
+                if not failing:
+                    say(plain(problem))
+                failing = True
                 self.over.wait(pause)
                 pause = min(pause * 2, 60)
                 continue
@@ -146,9 +282,12 @@ class Runner:
         with one_at_a_time, self._turns.setdefault(job.get('session', job['id']), threading.Lock()):
             try:
                 away = bool(self._kinds[job['kind']](job))
-            except Exception as problem:  # whatever went wrong belongs on the ticket, not in a log here
-                error = problem.said if isinstance(problem, Refused) else repr(problem)
+            except (
+                Exception
+            ) as problem:  # whatever went wrong belongs on the ticket, and its traceback in the log
+                error = plain(problem)
                 say(f'{job["kind"]} failed: {error}')
+                self._fault(problem)
                 if 'session' in job and self._still_away(job['session']):
                     self.tell(job['session'], {'away': True})  # before the error: it is not over
             if error and self.over.is_set() and job['kind'] in ('start', 'say', 'open'):
@@ -163,7 +302,7 @@ class Runner:
         try:
             self.post(f'jobs/{id}', came)
         except (httpx.HTTPError, Refused) as problem:
-            say(f'could not report a job: {problem}')
+            say(f'could not report a job: {plain(problem)}')
 
     def _start(self, job: Row) -> None:
         self._give(self._open(job, first=job['prompt']), job['prompt'], job['id'])
@@ -213,11 +352,20 @@ class Runner:
 
     def _stand_open(self, job: Row) -> None:
         """A lead that people also talk to in its agent's own app, opened without words. Never a second one of
-        it: jobs for one session wait for each other, and one that is open stays as it is."""
+        it: jobs for one session wait for each other, and one that is open stays as it is. But a quiet one
+        that has another name or colour now, or is told something else, opens anew, with all it knew."""
         id = job['session']
-        agent = self.agents.get(self._kept(id).get('agent', ''))
-        if agent is None or self._hidden(agent, job) or ((had := self.running.get(id)) and had.alive):
+        agent = self.agents.get(self._kept(id).get('agent') or job['agent'])
+        if agent is None or self._hidden(agent, job):
             return
+        if (had := self.running.get(id)) and had.alive:
+            was = had.order.name, had.order.colour, had.order.model, had.order.role_text
+            if (
+                was == (job['called'], job.get('colour', ''), job['model'], job['role_text'])
+                or not had.quiet_since
+            ):
+                return
+            self.running.pop(id).stop()
         if self.over.is_set():
             raise Refused('This runner stops.')
         if len(self._open_leads()) >= self._bears() or machine.free() < ENOUGH:
@@ -310,7 +458,7 @@ class Runner:
             permission_mode=job['permission_mode'], resume=begun.exists(),
             first=first or kept.get('first', ''), show=not hidden,
             lead=job.get('lead', job['role'] == 'orchestrator'), told=key.get('told'),
-            scheduled=scheduled, most_cost=job.get('most_cost', 0),
+            scheduled=scheduled, most_cost=job.get('most_cost', 0), colour=job.get('colour', ''),
         )  # fmt: skip
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
             old.stop()  # two programs never follow the same work, nor are the same lead
@@ -339,13 +487,21 @@ class Runner:
     # Reports
 
     def watch(self) -> None:
+        failing = False  # said once when it begins, and once when it is over, not at every round
         while not self.over.is_set():
             try:
                 self.report()
                 self._let_sleep()
                 self._throw_away()
+                if failing:
+                    say('the factory answers again.')
+                    failing = False
             except Exception as problem:  # git that hangs, a full disk: the next round may go well
-                say(f'could not report: {why(problem)}')
+                if not failing:
+                    say(f'could not report: {plain(problem)}')
+                    # its traceback too, once: a fault that keeps coming is not written again
+                    self._fault(problem)
+                failing = True
             self.over.wait(REPORT)
 
     def about(self) -> Row:
@@ -371,7 +527,7 @@ class Runner:
             told, looked = {**self.about(), 'branches': self._branches()}, time.time()
             if (others := self._others()) is not None:
                 told |= {'sessions': others, 'looked': looked}
-            told = self.post('report', told)
+            told = self.post('report', told, shaped=is_report)
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
             self._stay = set(told.get('stay', []))  # a hub from before this says nothing
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
@@ -465,15 +621,15 @@ class Runner:
     def run(self) -> None:
         """Until `over`. The agents stop with it; the hub lets them go on when the runner is back."""
         self._sweep()
-        pause = 1.0
+        pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:
-                self.post('hello', self.about())
+                self.post('hello', self.about(), shaped=is_row)
                 break
-            except httpx.HTTPError as problem:
-                refused = isinstance(problem, httpx.HTTPStatusError) and problem.response.status_code < 500
-                what = 'does not take this machine in' if refused else 'does not answer yet'
-                say(f'the factory {what}: {why(problem)}')
+            except (httpx.HTTPError, Unheard) as problem:
+                if not failing:
+                    say(plain(problem))
+                failing = True
                 self.over.wait(pause)
                 pause = min(pause * 2, 60)
         say(f'{self.about()["name"]} is at work for {self.config.address}')

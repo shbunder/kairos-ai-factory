@@ -56,6 +56,7 @@ POLICY = (
     "font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; "
     "form-action 'self'; frame-ancestors 'none'"
 )
+SDK = WEB / 'sdk.css'  # also the look of a page of a project's own HTML
 SEALED = (
     "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "img-src data: blob:; font-src data:; frame-ancestors 'self'"
@@ -83,6 +84,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     store = store or Store(settings.data)
     older.take_in(store)
     asks.tell_sign_ins(store)
+    screens.take_in(store)
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
 
@@ -116,6 +118,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _decision_routes(hub, store, door)
     _document_routes(hub, store, door)
     _screen_routes(hub, store, door)
+    _removed_screen_routes(hub, store, door)
     _agent_routes(hub, store, door)
     _floor_routes(hub, store, door)
     _schedule_routes(hub, store, door)
@@ -293,8 +296,8 @@ def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -
         return crew.invite(store, who, given.get('address', ''), given.get('name', ''), settings.owner_email)
 
     @hub.post('/api/projects/{project}/leads')
-    def add_leads(project: str, who: Who = owner) -> Row:
-        return crew.add_leads(store, who, project)
+    def add_leads(project: str, told: Json, who: Who = owner) -> Row:
+        return crew.add_leads(store, who, project, only(told, {'lead': str}).get('lead', ''))
 
     @hub.put('/api/people/{id}/projects/{project}')
     def let_into(id: str, project: str, told: Json, who: Who = owner) -> Row:
@@ -319,7 +322,13 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 {
                     **p,
                     'team': crew.team(store, p),
-                    'missing_leads': [one['name'] for one in crew.missing_leads(p['settings'])],
+                    'missing_leads': [
+                        {
+                            k: crew.agent({'agents': [one]}, one['id'])[k]
+                            for k in ('id', 'name', 'about', 'colour')
+                        }
+                        for one in crew.missing_leads(p['settings'])
+                    ],
                     'role': who.roles.get(p['id'], 'owner'),
                     'kinds': sorting.every(p['settings']),
                     'week': decisions.week(store, p['id']),
@@ -347,6 +356,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def update(project: str, told: Json, who: Who = owner) -> Row:
         changed = projects.update(store, who, project, **only(told, projects.CHANGE))
         asks.tell_sign_ins(store)
+        floor.renew_leads(store, project)
         return changed
 
     @hub.get('/api/projects/{project}/activity')
@@ -484,6 +494,19 @@ def _document_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return {'ok': True}
 
 
+def _removed_screen_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    owner = _owner(door)
+    person = _person(door)
+
+    @hub.get('/api/projects/{project}/removed-screens')
+    def removed(project: str, who: Who = person) -> list[Row]:
+        return screens.removed(store, who, project)
+
+    @hub.post('/api/projects/{project}/removed-screens/{id}')
+    def bring_back(project: str, id: str, who: Who = owner) -> Row:
+        return screens.bring_back(store, who, project, id)
+
+
 def _screen_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
     person = _person(door)
@@ -511,11 +534,14 @@ def _screen_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return {'ok': True}
 
     @hub.get('/api/projects/{project}/screens/{id}/page')
-    def page(project: str, id: str, who: Who = person) -> HTMLResponse:
+    def page(project: str, id: str, theme: str = 'dark', who: Who = person) -> HTMLResponse:
         """The project's own HTML. Sealed by this header, also when somebody opens the address itself."""
-        return HTMLResponse(
-            screens.get(store, who, project, id)['content'], headers={'Content-Security-Policy': SEALED}
-        )
+        one = screens.get(store, who, project, id)
+        look = ''
+        if one['settings'].get('style') == 'kairos':
+            theme = 'light' if theme == 'light' else 'dark'
+            look = f'<!doctype html><html data-theme="{theme}"><style>{SDK.read_text("utf-8")}</style>'
+        return HTMLResponse(look + one['content'], headers={'Content-Security-Policy': SEALED})
 
     @hub.post('/api/projects/{project}/files')
     def upload(project: str, file: Annotated[UploadFile, File()], who: Who = person) -> Row:

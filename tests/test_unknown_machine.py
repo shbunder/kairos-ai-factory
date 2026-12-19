@@ -20,7 +20,7 @@ def test_a_key_the_factory_does_not_know_is_one_line_and_a_failed_exit(
 ) -> None:
     path = tmp_path / 'runner.toml'
     key = 'kairos_machine_' + 'n0tKn0wn' * 4
-    config.write(path, address, key, ['github.com/me/*'], {})
+    config.write(path, address, key, ['github.com/me/*'], {}, root=tmp_path / 'kairos')
     monkeypatch.setenv('KAIROS_RUNNER', str(path))
     monkeypatch.setattr(signal, 'signal', lambda *_: None)  # as in a test: not the signals of the program
 

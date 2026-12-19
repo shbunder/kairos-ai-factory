@@ -40,6 +40,7 @@ def take_in(store: Store) -> None:
                 entries = [] if one is None or settled else _words(store, one, job)
                 store.set('jobs', {'id': job['id']}, state=state, kind=kind, entries=entries)
         store.run("UPDATE jobs SET entries = '[]' WHERE entries = 'null'")
+        _one_lead_each(store)
 
 
 def _keep_agents(store: Store) -> None:
@@ -49,6 +50,17 @@ def _keep_agents(store: Store) -> None:
     for row in store.all('SELECT id, settings FROM projects'):
         if 'agents' not in row['settings']:
             store.set('projects', {'id': row['id']}, settings={**row['settings'], 'agents': were})
+
+
+def _one_lead_each(store: Store) -> None:
+    """An answer to a question of a lead that was over woke it up beside the one that took its place. Only the
+    newest of a conversation hears what is said, so the others stop."""
+    for one in store.all(
+        "SELECT * FROM sessions WHERE ours = 1 AND lead_of IS NOT NULL AND state NOT IN ('ended', 'failed')"
+    ):
+        there = floor.lead_now(store, floor.Talk(one['project'], one['role'], one['lead_of']))
+        if there and there['id'] != one['id'] and not floor.leaving(store, one['id']):
+            floor.stop(store, KAIROS, one['id'])
 
 
 def _stands(store: Store, one: Row, job: Row, jobs: list[Row]) -> tuple[str, str]:

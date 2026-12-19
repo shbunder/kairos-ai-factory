@@ -45,7 +45,7 @@ export function Decisions({ project }) {
   const rows = [...data, ...older];
   const next = async () => { try { const found = await call('GET', `${path}?before=${rows.at(-1).at}`); setOlder([...older, ...found]); setMore(found.length === PAGE); } catch (problem) { toast.say(problem.message, 'trouble'); } };
   const shown = rows.filter(lists.find(([id]) => id === show)[2]);
-  return html`<div class="head"><h1>Decisions</h1><span class="grow"></span>${owner && html`<a class="btn quiet" href=${`/p/${project.id}/settings`}><${Icon} name="sliders-horizontal" size=${14} />Change which are yours</a>`}</div><div class="scroll"><div class="page" style="max-width:820px">
+  return html`<div class="head"><h1>Decisions</h1><span class="grow"></span>${owner && html`<a class="btn quiet" href=${`/p/${project.id}/settings/flow`}><${Icon} name="sliders-horizontal" size=${14} />Change which are yours</a>`}</div><div class="scroll"><div class="page" style="max-width:820px">
     <p class="dim">In the last seven days: ${project.week.sent} sent to ${owner ? 'you' : 'the owner'}, ${project.week.alone} decided without ${owner ? 'you' : 'the owner'}.</p>
     ${rows.length > 0 && html`<div class="row" role="group" aria-label="Which decisions" style="margin:14px 0 4px;flex-wrap:wrap">${lists.map(([id, title]) => html`<button class="btn ${show === id ? '' : 'quiet'}" aria-pressed=${String(show === id)} onClick=${() => setShow(id)}>${title}</button>`)}</div>`}
     ${shown.map((d) => html`<${Decision} key=${d.id} d=${d} project=${project} overturn=${setOpen} />`)}

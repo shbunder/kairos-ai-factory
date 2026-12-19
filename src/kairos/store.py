@@ -119,6 +119,8 @@ GROWN = (
     # when its work began: see tickets.open_blockers.
     ('tickets', 'needs_test', 'INTEGER NOT NULL DEFAULT 0'),
     ('tickets', 'began_after', "TEXT NOT NULL DEFAULT '[]'"),
+    # When it was removed; 0: it is there. It can be brought back.
+    ('screens', 'removed', 'REAL NOT NULL DEFAULT 0'),
     # Where the agent's own app shows a session, and the name it has there.
     ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
     ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),

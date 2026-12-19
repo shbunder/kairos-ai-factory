@@ -311,5 +311,5 @@ def test_made_up_sign_ins_do_not_keep_the_hub_fetching(access: tuple[TestClient,
 
 
 def test_a_browser_asks_each_time_whether_the_page_changed(hub: Hub) -> None:
-    for path in ('/', '/web/js/app.js', '/web/app.css'):
+    for path in ('/', '/web/js/app.js', '/web/app.css', '/web/sdk.css'):
         assert hub.web.get(path).headers['cache-control'] == 'no-cache', path

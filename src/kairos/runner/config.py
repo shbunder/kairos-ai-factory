@@ -82,7 +82,7 @@ class Config:
     repos: tuple[str, ...]
     name: str = ''
     kind: str = ''
-    root: Path = Path('~/kairos')
+    root: Path = field(default_factory=lambda: Path('~/kairos').expanduser())  # the home folder, when built
     room: int = 3
     agents: tuple[str, ...] = ('claude-code',)  # which coding agents may work here
     show: bool = True  # sessions started here are also seen in the coding agent's own app
@@ -140,7 +140,9 @@ def read(path: Path) -> Config:
     )
 
 
-def write(path: Path, address: str, key: str, repos: list[str], headers: dict[str, str]) -> None:
+def write(
+    path: Path, address: str, key: str, repos: list[str], headers: dict[str, str], root: Path | None = None
+) -> None:
     """A JSON string is also a TOML string, so no library is needed to write one."""
     say = json.dumps
     lines = [
@@ -152,6 +154,8 @@ def write(path: Path, address: str, key: str, repos: list[str], headers: dict[st
         '# How many sessions at once.',
         'room = 3',
     ]
+    if root is not None:
+        lines += ['# The folder where the work is kept.', f'root = {say(str(root))}']
     if headers:
         lines += ['', '[headers]', *(f'{say(k)} = {say(v)}' for k, v in headers.items())]
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

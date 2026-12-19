@@ -7,7 +7,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sorting, tickets
+from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sdk, sorting, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -439,22 +439,32 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return 'Stopping.'
 
     @mcp.tool(annotations=look)
-    def project_screens(project: str = '') -> Row:
-        """The screens of this project, and the kinds there are. Every project has the screen `links`."""
-        return {'screens': screens.every(store, who(), here(project)), 'kinds': screens.KINDS}
+    def project_screens(screen: str = '', project: str = '') -> Row:
+        """The screens of this project, and the kinds there are. Every project has the screen `links`. With
+        `screen`: that one, with what is on it and the id of each entry."""
+        if screen:
+            return screens.get(store, who(), here(project), screen)
+        return {
+            'screens': screens.every(store, who(), here(project)),
+            'kinds': screens.KINDS,
+            'panels': sdk.WHAT,
+        }
 
     @mcp.tool(annotations=change)
     def save_screen(
         id: str,
         title: str,
         kind: str,
-        content: str = '',
+        content: str | dict[str, Any] = '',
         settings: dict[str, Any] | None = None,
         project: str = '',
     ) -> str:
-        """Adds or changes a screen of the project: scores, table, gallery, markdown or page (its own HTML, in
-        a sealed frame). `settings.about` is one line under the title. See `project_screens` for the kinds.
-        Not for a list of links: every project has the screen `links` for those."""
+        """Adds or changes a screen of the project. The kind `panels` is for most: `content` says which panels
+        stand where and what is in them, from the parts that `project_screens` gives. Others: scores, table,
+        gallery, markdown, or page (its own HTML, in a sealed frame). `settings.about` is one line under the
+        title. `settings.kept_by` is the id of the agent that keeps it true, and `settings.changes` says when,
+        in one line. Without `settings` they stay as they are. One that was removed is back, with what was on
+        it. Not for a list of links: every project has the screen `links` for those."""
         screens.save(store, who(), here(project), id, title, kind, content, settings)
         return f'The screen {title} is there.'
 
@@ -463,5 +473,19 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         """Adds one entry to a scores, table, gallery or links screen. The same id again replaces it. A
         page kept elsewhere, such as a Claude artifact, goes on the screen `links`: title, link, text."""
         return screens.put_entry(store, who(), here(project), screen, data, id)
+
+    @mcp.tool(annotations={**change, 'destructiveHint': True})
+    def remove_screen(screen: str, why: str, project: str = '') -> str:
+        """Takes a screen away that shows nothing true any more, or that another one replaced. `why`: in one
+        line, for who looks for it. Who may: a lead, and the agent that keeps it. `save_screen` with the same
+        id brings it back."""
+        screens.remove(store, who(), here(project), screen, why)
+        return f'The screen {screen} is gone. It can be brought back.'
+
+    @mcp.tool(annotations={**change, 'destructiveHint': True})
+    def remove_from_screen(screen: str, id: str, project: str = '') -> str:
+        """Takes one entry off a screen, for good. `project_screens` with `screen` gives the ids."""
+        screens.remove_entry(store, who(), here(project), screen, id)
+        return 'It is gone.'
 
     return mcp
