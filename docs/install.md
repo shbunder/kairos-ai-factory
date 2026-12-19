@@ -29,7 +29,7 @@ systemctl --user enable --now kairos-runner
 | `repos` | Which repositories may be worked on here |
 | `agents` | Which coding agents may work for this machine: `["claude-code"]` unless you say otherwise. Add `"claude-cloud"` to let it start sessions in Claude's cloud |
 | `room` | How many sessions at once. One that waits for you does not count, up to this same number of them |
-| `root` | Where the clones and folders go, `~/kairos` unless you say otherwise |
+| `root` | Where the clones and folders go, `~/kairos` unless you say otherwise. Only one runner works on a root at a time: a second one on it says so and stops, and leaves the first one's sessions alone. Two roots on one machine are two runners |
 | `name`, `kind` | Another name for the machine; `server`, `laptop` or `computer` |
 | `[headers]` | Sent with every call, for a door in front of the hub |
 | `[environment]` | Given to the coding agent, like `ANTHROPIC_API_KEY` to use an API key instead of a Claude plan |
