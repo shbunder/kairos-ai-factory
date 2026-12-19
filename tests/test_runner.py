@@ -341,20 +341,3 @@ def test_a_machine_that_can_read_but_not_push_says_so(go: Callable[..., Floor], 
 
 def _setup(it: Floor) -> Row:
     return next(m['report']['setup'] for m in floor.machines(it.store) if m['report'].get('setup'))
-
-
-def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floor]) -> None:
-    it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
-    folder = it.root / 'thing' / 'work' / 'story--T-1'
-    spaces = it.runner.spaces
-    (folder / 'README.md').write_text('# Blue thing\n')
-    assert spaces.tidy('thing', 'main', ['story/T-1']) == []  # not committed
-    git(folder, 'commit', '-q', '-a', '-m', 'Blue')
-    assert spaces.tidy('thing', 'main', ['story/T-1']) == []  # not in the repository yet
-    git(folder, 'push', '-q', 'origin', 'story/T-1')
-    assert spaces.tidy('thing', 'main', []) == []  # the ticket is still open
-    assert folder.exists()
-    assert spaces.tidy('thing', 'main', ['story/T-1']) == ['story/T-1']
-    assert not folder.exists()

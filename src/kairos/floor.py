@@ -269,32 +269,38 @@ def _see_branches(store: Store, name: str, project: str, found: list[Row]) -> No
     store.tell(project, 'branches')
 
 
-def branches(store: Store, who: Who, project: str) -> list[Row]:
-    """One line per branch, with every machine it is on and the ticket it is for."""
+def branches(store: Store, who: Who, project: str, finished: bool = False) -> list[Row]:
+    """One line per branch, with every machine it is on and the ticket it is for. `finished`: also those that
+    are removed everywhere, with the commit on the main branch they ended at."""
     who.may_use(project)
     rows = tickets.board(store, who, project)
-    by_branch = {t['branch']: t['key'] for t in rows if t['branch']}
+    by_branch = {t['branch']: t for t in rows if t['branch']}
+    seen = store.all('SELECT * FROM branches WHERE project = ? ORDER BY name', project)
+    there = {row['name'] for row in seen if not row['data'].get('gone')}
     out: dict[str, Row] = {}
-    for row in store.all('SELECT * FROM branches WHERE project = ? ORDER BY name', project):
-        data = row['data']
-        if data.get('gone'):
+    for row in seen:
+        data, gone = row['data'], row['name'] not in there
+        if data.get('gone') and not (gone and finished):
             continue
+        its = by_branch.get(row['name'], {})
         line = out.setdefault(
             row['name'],
             {
                 'name': row['name'],
-                'ticket': by_branch.get(row['name']),
+                'ticket': its.get('key'),
+                'state': its.get('state'),
+                'gone': gone,
                 'places': [],
                 'ahead': 0,
                 'behind': 0,
                 'at': 0,
             },
         )
-        line['places'].append(
-            {'machine': row['machine'], **{k: data.get(k) for k in ('folder', 'dirty', 'remote')}}
-        )
+        if not gone:
+            where = {k: data.get(k) for k in ('folder', 'dirty', 'remote')}
+            line['places'].append({'machine': row['machine'], **where})
         if data.get('at', 0) >= line['at']:
-            line.update({k: data.get(k) for k in ('ahead', 'behind', 'at', 'subject', 'files')})
+            line.update({k: data.get(k) for k in ('ahead', 'behind', 'at', 'subject', 'files', 'commit')})
     return sorted(out.values(), key=lambda b: -b['at'])
 
 

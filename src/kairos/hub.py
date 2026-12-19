@@ -593,7 +593,7 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/projects/{project}/branches')
     def branches(project: str, who: Who = person) -> list[Row]:
-        return floor.branches(store, who, project)
+        return floor.branches(store, who, project, finished=True)
 
     @hub.get('/api/projects/{project}/thread')
     def thread(project: str, lead: str = crew.ORCHESTRATOR, who: Who = person) -> Row:
@@ -703,7 +703,8 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
 
 def _repos(store: Store) -> list[Row]:
-    """What a runner needs to know of each project. `closed`: branches whose ticket is finished."""
+    """What a runner needs to know of each project. `free`: the branches of tickets that nobody
+    has. `closed`: those of them whose ticket is finished."""
     out = []
     for row in store.all("SELECT id FROM projects WHERE archived = 0 AND repo != ''"):
         project = projects.get(store, row['id'])
@@ -711,13 +712,15 @@ def _repos(store: Store) -> list[Row]:
         branches = store.all(
             "SELECT key, branch, session FROM tickets WHERE project = ? AND branch != ''", row['id']
         )
-        closed = [t['branch'] for t in branches if t['key'] in done and not t['session']]
+        taken = {t['branch'] for t in branches if t['session']} | {project['settings']['branch']}
+        free = [t for t in branches if t['branch'] not in taken]
         out.append(
             {
                 'id': project['id'],
                 'repo': project['repo'],
                 'branch': project['settings']['branch'],
-                'closed': closed,
+                'free': [t['branch'] for t in free],
+                'closed': [t['branch'] for t in free if t['key'] in done],
             }
         )
     return out

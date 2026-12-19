@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 from kairos.errors import Refused
@@ -19,6 +20,9 @@ PROTOCOLS = 'https:ssh:file'  # not `ext`, which runs a program
 _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
 _ID = re.compile(r'[a-z][a-z0-9-]*')  # a project
 
+GIVEN = 300.0  # seconds in which a folder that was just handed out is not tidied away
+AGAIN = 3600.0  # after this the server is asked again to remove a branch it kept
+AT_ONCE = 10  # finished branches in one round: a session that starts waits for it
 ONCE = 'once'  # the folder with the copies that are thrown away
 # Where git is told to push from such a copy: no address, and it says why.
 NO_PUSH = '/a-session-on-a-schedule-does-not-push'
@@ -33,6 +37,8 @@ class Workspaces:
         self._counts: dict[tuple[str, str], tuple[int, int]] = {}
         self._changed: dict[tuple[str, str], list[str]] = {}
         self._adds: dict[tuple[str, str], bool] = {}
+        self._given: dict[str, float] = {}  # when each folder was last handed out
+        self._kept: dict[tuple[str, str], float] = {}  # finished branches the server kept, and since when
         self._landed: set[str] = set()  # commits whose work was seen on the main branch: it stays there
 
     def _git(self, folder: Path, *words: str, wait: float = 300) -> str:
@@ -100,6 +106,7 @@ class Workspaces:
         main = self.refresh(project, repo)
         folder = self.root / project / 'work' / branch.replace('/', '--')
         with self._lock:
+            self._given[str(folder)] = time.monotonic()
             if (folder / '.git').exists():
                 return folder
             self._git(main, 'worktree', 'prune')
@@ -230,19 +237,84 @@ class Workspaces:
         """Where the two parted; empty when they never were together."""
         return machine.ask('git', '-C', str(main), 'merge-base', base, tip)
 
-    def tidy(self, project: str, base: str, closed: list[str]) -> list[str]:
-        """Removes the folders of finished branches: nothing uncommitted, and everything in the repository."""
-        main = self.clone(project)
-        gone = []
+    def tidy(
+        self, project: str, told: list[Row], closed: list[str], free: list[str], busy: set[str]
+    ) -> list[str]:
+        """Removes what is finished, and says what went. Of a branch that nobody has and that is on the main
+        branch with every commit: its folder, the branch here and the branch on the server. Of a closed ticket
+        whose work did not land: only the folder, once all of it is on the server.
+
+        `told` is what the hub already heard of each branch here. Only a branch that still stands as it was
+        told goes: the hub keeps that it was on the main branch, and cannot ask for it later. `busy`: folders
+        where a program is at work."""
+        main, said, off = self.clone(project), [], []
         with self._lock:
-            for branch, folder in self._folders(main).items():
-                if branch not in closed or self.root not in Path(folder).parents or self._dirty(folder):
+            for one in told:
+                name, folder = one['name'], one['folder']
+                whole = name in free and _all_there(one)
+                if not whole and not (folder and name in closed and (one['pushed'] or one['landed'])):
                     continue
-                if self._git(main, 'rev-list', '--max-count=1', branch, '--not', '--remotes=origin'):
+                if folder in busy or not self._as_told(main, one):
                     continue
-                self._git(main, 'worktree', 'remove', folder)
-                gone.append(branch)
-        return gone
+                try:
+                    if went := self._remove_here(main, one, whole):
+                        said.append(f'{name}: removed {went} here')
+                except Refused as no:  # this one stays; the others go on
+                    said.append(f'{name} stays here: {no.said}')
+                    continue
+                at = (name, (one['there'] or one)['commit'])
+                if whole and one['remote'] and time.monotonic() - self._kept.get(at, -AGAIN) >= AGAIN:
+                    off.append(at)
+                if max(len(said), len(off)) >= AT_ONCE:
+                    break
+            return said + self._take_off(main, off)
+
+    def _as_told(self, main: Path, one: Row) -> bool:
+        """Whether a branch still stands as the hub heard, and its folder is ours, clean and not given out."""
+        folder = one['folder']
+        if folder and (self.root not in Path(folder).parents or self._dirty(folder)):
+            return False
+        if folder and time.monotonic() - self._given.get(folder, -GIVEN) < GIVEN:
+            return False  # a session gets it now, which the hub's list may not know yet
+        refs = self._refs(main)
+        here, there = refs.get(f'refs/heads/{one["name"]}'), refs.get(f'refs/remotes/origin/{one["name"]}')
+        on_server = (one['there'] or one)['commit'] if one['remote'] else None
+        return (here or there) == one['commit'] and there == on_server
+
+    def _remove_here(self, main: Path, one: Row, whole: bool) -> str:
+        went = []
+        if one['folder']:
+            self._git(main, 'worktree', 'remove', one['folder'])
+            went.append('the folder')
+        if whole and f'refs/heads/{one["name"]}' in self._refs(main):
+            self._git(main, 'branch', '--quiet', '-D', one['name'])
+            went.append('the branch')
+        return ' and '.join(went)
+
+    def _take_off(self, main: Path, off: list[tuple[str, str]]) -> list[str]:
+        """Finished branches go from the server, in one push. Each only when it still stands there as it was
+        seen: somebody may have pushed more. The project's hooks check what is pushed, and this is nothing."""
+        if not off:
+            return []
+        leases = [f'--force-with-lease=refs/heads/{name}:{commit}' for name, commit in off]
+        names = [f':refs/heads/{name}' for name, _ in off]
+        why = ''
+        try:
+            self._git(main, 'push', '--quiet', '--no-verify', *leases, 'origin', *names, wait=60)
+        except Refused as no:
+            why = no.said
+        except subprocess.TimeoutExpired:
+            why = 'The server of the repository did not answer.'
+        refs = self._refs(main)
+        stays = [one for one in off if f'refs/remotes/origin/{one[0]}' in refs]
+        self._kept |= dict.fromkeys(stays, time.monotonic())  # another machine was first, or this one may not
+        gone = [one[0] for one in off if one not in stays]
+        said = [f'removed from the server: {", ".join(gone)}'] if gone else []
+        return said + ([f'not removed from the server: {len(stays)}. {why}'] if stays else [])
+
+    def _refs(self, main: Path) -> dict[str, str]:
+        lines = self._git(main, 'for-each-ref', '--format=%(refname) %(objectname)').splitlines()
+        return dict(line.split(' ', 1) for line in lines)
 
     def _dirty(self, folder: str | None) -> bool:
         if not folder or not Path(folder).is_dir():
@@ -254,3 +326,9 @@ def _branch(name: str) -> str:
     if not _BRANCH.fullmatch(name) or '..' in name or name.endswith(('/', '.lock')):
         raise Refused(f'{name} is not a branch name.')
     return name
+
+
+def _all_there(one: Row) -> bool:
+    """Every commit of it is itself on the main branch, here and on the server, so removing it loses nothing.
+    Work that landed as another commit (a squash) keeps its branch: its own commits are nowhere else."""
+    return not one['ahead'] and not (one['there'] or one)['ahead']

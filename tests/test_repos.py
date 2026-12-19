@@ -29,7 +29,8 @@ def test_a_machine_is_told_the_repository_and_which_branches_are_done(store: Sto
     tickets.move(store, OWNER, 'thing', 'T-2', 'done')
     (told,) = hub._repos(store)
     assert told == {'id': 'thing', 'repo': projects.get(store, 'thing')['repo'], 'branch': 'main'} | {
-        'closed': ['story/T-2']
+        'closed': ['story/T-2'],
+        'free': ['story/T-2'],
     }
 
 

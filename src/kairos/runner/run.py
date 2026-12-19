@@ -456,11 +456,24 @@ class Runner:
             told, looked = {**self.about(), 'branches': self._branches()}, time.time()
             if (others := self._others()) is not None:
                 told |= {'sessions': others, 'looked': looked}
-            told = self.post('report', told, shaped=is_report)
-            self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
+            answer = self.post('report', told, shaped=is_report)
+            self._projects = [p for p in answer['repos'] if self.config.allows(p['repo'])]
+            self._tidy(told['branches'])
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
             threading.Thread(target=self._look_at_plan, daemon=True).start()
+
+    def _tidy(self, told: Row) -> None:
+        """After the hub heard how each branch stands, and with its newest word on which nobody has."""
+        busy = {str(one.order.folder) for one in list(self.running.values()) if not one.gone}
+        for its in self._projects:
+            if its['id'] not in told:
+                continue
+            try:
+                for line in self.spaces.tidy(its['id'], told[its['id']], its['closed'], its['free'], busy):
+                    say(f'{its["id"]}: {line}')
+            except Refused as no:
+                say(f'{its["id"]}: {no.said}')
 
     def _look_at_plan(self) -> None:
         state: Row = {}
@@ -492,8 +505,6 @@ class Runner:
                     self._setup[project['id']] = {'fetch': 'not tried yet', 'push': ''}
                     self.spaces.refresh(project['id'], project['repo'])
                     self._setup[project['id']] = {'fetch': '', 'push': self.spaces.cannot_push(project['id'])}
-                    for gone in self.spaces.tidy(project['id'], project['branch'], project['closed']):
-                        say(f'{project["id"]}: removed the folder of the finished branch {gone}')
                 out[project['id']] = self.spaces.branches(project['id'], project['branch'])
             except Refused as no:
                 say(f'{project["id"]}: {no.said}')
