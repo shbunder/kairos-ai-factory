@@ -32,6 +32,11 @@ A project has a few named agents. Some are **leads**: people talk to them. All o
 
 - **A session is one run of one agent on one ticket.** It shows under the agent and under the ticket. A lead has no ticket: the orchestrator is orchestrating, another lead is in conversation. A session stays the lead or the worker it began as, also when the settings change.
 - **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took last if it took one; taking a next ticket frees the one before. That person is whoever has the key it took the ticket with; as long as that is not known, the owner. One that no machine of the factory sees and that does not tell its own state, such as with an older plugin, shows as at work as long as it has a ticket.
+- **A challenge** is a session with no ticket, which an architect asks for about one document. It is given the
+  document and the question, and nothing of the conversation. It runs on a machine of the person whose architect
+  asked, under the same places and sessions-per-day limits as any session. It changes nothing: the hub refuses
+  every write from its key, and its runner gives it only the read tools. What it says comes back to that architect,
+  as its words. Only an architect may ask for one, and an architect starts no other kind of session.
 - **A ticket can be for somebody**: an agent, the owner or a member. Left open, it is for the agent whose turn it is where the ticket stands. An agent's part ends when the ticket moves on from a state in progress; a person keeps it.
 - **The orchestrator is the one agent that hands tickets to the others.** The hub refuses every other agent's session, also that of another lead, to start, stop or speak to a session and to say which agent a ticket is for. It refuses the orchestrator a ticket that is for a person: it cannot start a session on it, wake one up for it, or take it itself. A session that has the ticket already keeps it until it stops, and only a person can give it to an agent.
 
