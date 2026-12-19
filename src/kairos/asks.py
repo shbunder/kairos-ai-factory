@@ -1,8 +1,8 @@
-"""Questions a session asks. The owner answers, or a member of the project; the answer goes back to it.
+"""Questions a session asks. The owner answers, and the answer goes back to it.
 
-Some are the owner's alone: whether a session may do what Claude Code does not allow by itself, a decision
-that came to the owner because it is theirs to make, and what Kairos itself tells the owner, such as a limit
-that was reached.
+A member of the project may answer only a question whose asker said so. Never: whether a session may do what
+Claude Code does not allow by itself, and what Kairos itself tells the owner, such as a limit that was
+reached.
 """
 
 import re

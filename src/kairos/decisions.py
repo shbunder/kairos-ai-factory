@@ -147,7 +147,7 @@ def week(store: Store, project: str) -> Row:
     """In the last seven days: how many came to the owner as a question, and how many were decided without
     them."""
     row = store.one(
-        'SELECT COUNT(ask) AS sent,'
+        'SELECT COUNT(DISTINCT ask) AS sent,'
         " COUNT(CASE WHEN ask IS NULL AND by_kind != 'person' THEN 1 END) AS alone"
         ' FROM decisions WHERE project = ? AND at > ?',
         project,

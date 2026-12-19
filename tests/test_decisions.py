@@ -1,4 +1,4 @@
-"""Decisions: the hub says which are the owner's, by the kind a session names, and who made each one."""
+"""Decisions: what a session wrote down, what the owner answered, and who made each one."""
 
 from pathlib import Path
 from typing import Any
@@ -38,7 +38,7 @@ def asked(store: Store, who: Who) -> Row:
     return asks.ask(store, who, 'thing', 'One list or two?', 'One is simpler.', ['One list', 'Two lists'])
 
 
-def test_an_agent_decides_what_is_not_important(store: Store, project: str) -> None:
+def test_what_an_agent_decides_is_written_down_as_its_own(store: Store, project: str) -> None:
     one = record(store, at_work(store, 'tester'), options=['Use two tables'])
     assert (one['state'], one['decided_by']) == ('decided', {'kind': 'agent', 'id': 'tester', 'name': 'QA'})
     assert (one['ticket'], one['why'], one['options']) == ('T-1', 'It is simpler', ['Use two tables'])
