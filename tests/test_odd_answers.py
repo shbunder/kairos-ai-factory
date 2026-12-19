@@ -5,13 +5,14 @@ code. The loops are driven themselves, not only one request."""
 import socket
 import ssl
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
 import pytest
 
 from kairos.errors import Refused
-from kairos.runner import config
+from kairos.runner import config, run
 from kairos.runner.run import NOT_UNDERSTOOD, Runner, plain
 
 PAGE = '<html><body><h1>403 Forbidden</h1><p>The proxy says no.</p></body></html>'
@@ -253,3 +254,101 @@ def test_a_fault_while_watching_goes_to_the_log_with_no_key(
     assert 'RuntimeError' in captured.err and 'Traceback' in captured.err
     assert MACHINE not in captured.err and PIECE not in captured.err
     assert 'This machine failed (RuntimeError).' in captured.out
+
+
+class Busy(set):  # type: ignore[type-arg]
+    """The keys of a runner, while another job adds one to them: the other job asks for its key when the set
+    is read, as another thread may. The read goes on with the set as it was when it began."""
+
+    def __init__(self, items: set[str], other: Callable[[], None]) -> None:
+        super().__init__(items)
+        self.other = other
+
+    def __iter__(self):  # type: ignore[no-untyped-def]
+        read = super().__iter__()
+        other, self.other = self.other, None
+        if other:
+            other()
+        return read
+
+
+def test_a_key_added_while_a_fault_is_cleaned_neither_leaks_nor_stops_the_job(
+    address: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    other = 'kairos_agent_' + 'other5' * 4
+
+    def hub(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith('/a-session/key'):
+            return httpx.Response(200, json={'key': SESSION, 'told': {}})
+        if request.url.path.endswith('/b-session/key'):
+            return httpx.Response(200, json={'key': other, 'told': {}})
+        return httpx.Response(200, json={})
+
+    runner = runner_with(address, tmp_path, hub)
+    runner._key('a-session')
+    asking = threading.Thread(target=runner._key, args=('b-session',))  # another job, opening its session
+
+    def start_and_wait() -> None:
+        asking.start()
+        asking.join(0.5)  # it can only add its key once the cleaning is done
+
+    runner._keys = Busy(runner._keys, start_and_wait)
+
+    def broken(job: dict) -> None:
+        raise RuntimeError(f'the keys were {SESSION} and {MACHINE}')
+
+    runner._kinds['say'] = broken
+    runner.do({'id': 'a-job', 'kind': 'say', 'session': 'a-session', 'text': 'hi'})
+    asking.join()
+
+    captured = capsys.readouterr()
+    assert 'Traceback' in captured.err and 'broken' in captured.err
+    for secret in (MACHINE, SESSION, PIECE, 'sec3ret'):
+        assert secret not in captured.err and secret not in captured.out
+    assert runner._jobs['a-job']['error'] == 'This machine failed (RuntimeError).'  # the job is reported
+    assert other in runner._keys  # and the other job got its key all the same
+
+
+def test_a_traceback_that_cannot_be_cleaned_shows_only_the_kind_of_the_error(
+    address: str, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = runner_with(address, tmp_path, lambda _: httpx.Response(200, json={}))
+
+    def cannot(problem: BaseException, *rest: object, **more: object) -> list[str]:
+        raise ValueError('the traceback cannot be made')
+
+    def broken(job: dict) -> None:
+        # the error's own text holds a key, and so does the error it was raised from
+        raise RuntimeError('the machine key is here') from RuntimeError(f'and the key {MACHINE}')
+
+    monkeypatch.setattr(run.traceback, 'format_exception', cannot)
+    runner._kinds['say'] = broken
+    runner.do({'id': 'a-job', 'kind': 'say', 'session': 'a-session', 'text': 'hi'})
+
+    captured = capsys.readouterr()
+    assert 'RuntimeError' in captured.err
+    assert MACHINE not in captured.err and PIECE not in captured.err and MACHINE not in captured.out
+    assert 'Traceback' not in captured.err
+    assert runner._jobs['a-job']['error'] == 'This machine failed (RuntimeError).'
+
+
+def test_a_fault_that_keeps_coming_while_watching_is_written_once(
+    address: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = runner_with(address, tmp_path, lambda _: httpx.Response(200, json={}))
+    rounds: list[int] = []
+
+    def report() -> None:
+        rounds.append(1)
+        if len(rounds) == 3:
+            runner.over.set()  # the fault keeps coming for three rounds
+        raise RuntimeError(f'the machine key is {MACHINE}')
+
+    runner.report = report  # type: ignore[method-assign]
+    runner.watch()
+
+    captured = capsys.readouterr()
+    assert len(rounds) == 3
+    assert captured.err.count('Traceback') == 1  # the traceback once, when it begins
+    assert captured.out.count('could not report') == 1
+    assert MACHINE not in captured.err and PIECE not in captured.err

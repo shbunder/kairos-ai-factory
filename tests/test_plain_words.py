@@ -7,8 +7,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from kairos.runner import config
-from kairos.runner.run import Runner, plain
+from kairos.runner import config, run
+from kairos.runner.run import Runner
 
 KEY = 'kairos_machine_' + 'p1ain' * 4
 PAGE = '<html><body><h1>403 Forbidden</h1><p>The proxy says no.</p></body></html>'
@@ -40,7 +40,7 @@ def test_a_session_key_refused_by_a_page_says_one_plain_sentence(
     with pytest.raises(Exception) as no:
         runner._key('a-session')
 
-    said = plain(no.value)
+    said = str(no.value)  # what the session key path raises: already one plain sentence, not the HTTP error
     assert_one_plain_sentence(said)
     assert str(status) in said  # the number stands in plain words
     assert 'proxy' in said.lower()
@@ -56,7 +56,7 @@ def test_the_hub_own_words_on_a_session_key_come_through_word_for_word(
     with pytest.raises(Exception) as no:
         runner._key('a-session')
 
-    assert plain(no.value) == said
+    assert str(no.value) == said
 
 
 def test_an_answer_that_is_no_json_says_one_plain_sentence(address: str, tmp_path: Path) -> None:
@@ -65,7 +65,7 @@ def test_an_answer_that_is_no_json_says_one_plain_sentence(address: str, tmp_pat
     with pytest.raises(Exception) as no:
         runner.post('take', {})
 
-    said = plain(no.value)
+    said = run.plain(no.value)
     assert_one_plain_sentence(said)
     assert 'not understood' in said
 
@@ -79,7 +79,7 @@ def test_no_connection_says_one_plain_sentence(address: str, tmp_path: Path) -> 
     with pytest.raises(httpx.HTTPError) as no:
         runner.post('take', {})
 
-    said = plain(no.value)
+    said = run.plain(no.value)
     assert_one_plain_sentence(said)
     assert 'cannot be reached' in said
 
@@ -93,7 +93,7 @@ def test_a_time_out_says_one_plain_sentence(address: str, tmp_path: Path) -> Non
     with pytest.raises(httpx.HTTPError) as no:
         runner.post('take', {})
 
-    said = plain(no.value)
+    said = run.plain(no.value)
     assert_one_plain_sentence(said)
     assert 'in time' in said
 
@@ -105,7 +105,7 @@ def test_a_server_error_by_a_page_says_one_plain_sentence(address: str, tmp_path
     with pytest.raises(httpx.HTTPError) as no:
         runner.post('take', {})
 
-    assert_one_plain_sentence(plain(no.value))
+    assert_one_plain_sentence(run.plain(no.value))
 
 
 def test_the_hub_own_words_come_through_for_any_status(address: str, tmp_path: Path) -> None:
@@ -115,7 +115,7 @@ def test_the_hub_own_words_come_through_for_any_status(address: str, tmp_path: P
     with pytest.raises(httpx.HTTPError) as no:
         runner.post('report', {})
 
-    assert plain(no.value) == said
+    assert run.plain(no.value) == said
 
 
 def test_a_factory_not_reached_at_start_is_said_once_not_at_every_try(

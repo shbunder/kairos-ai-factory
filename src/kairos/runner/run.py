@@ -173,6 +173,7 @@ class Runner:
         self._opening = threading.Lock()  # one lead at a time: a start of the machine is busy enough
         self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
         self._keys: set[str] = {config.key}  # every key this runner was given: none may reach its log
+        self._held = threading.Lock()  # one thread at a time reads or adds to the keys
         self.hub = httpx.Client(
             base_url=config.address,
             headers={**config.headers, 'Authorization': f'Bearer {config.key}'},
@@ -210,7 +211,8 @@ class Runner:
             if problem.response.status_code not in (403, 409):
                 raise
             raise Refused(plain(problem)) from None
-        self._keys.add(key['key'])
+        with self._held:
+            self._keys.add(key['key'])
         return key
 
     def tell(self, session: str, news: Row) -> str:
@@ -229,15 +231,24 @@ class Runner:
     def _fault(self, problem: BaseException) -> None:
         """A fault in this code, not an answer of the factory: its whole traceback goes to the runner's log.
         A traceback shows lines of code and the text of the error, so every key this runner holds is taken out
-        of it first."""
+        of it first. When that cannot be done, the log gets the kind of the error only, never its text, which
+        may hold a key. This never raises: the job is reported all the same."""
         if isinstance(problem, (Refused, httpx.HTTPError)):
             return
-        text = ''.join(traceback.format_exception(problem))
-        for key in self._keys:
-            found = KEY.fullmatch(key)
-            for piece in (key, found[1]) if found else (key,):
-                text = text.replace(piece, '(not shown here)')
-        print(text, file=sys.stderr, flush=True)
+        try:
+            with self._held:  # no key is added while the traceback is cleaned
+                text = ''.join(traceback.format_exception(problem))
+                for key in self._keys:
+                    found = KEY.fullmatch(key)
+                    for piece in (key, found[1]) if found else (key,):
+                        text = text.replace(piece, '(not shown here)')
+        except Exception:
+            text = (
+                f'This machine failed ({type(problem).__name__}), and its traceback could not be cleaned of '
+                'keys, so it is not shown.'
+            )
+        with contextlib.suppress(Exception):  # if the log is gone too, nothing more can be done here
+            print(text, file=sys.stderr, flush=True)
 
     # Jobs
 
@@ -479,7 +490,8 @@ class Runner:
             except Exception as problem:  # git that hangs, a full disk: the next round may go well
                 if not failing:
                     say(f'could not report: {plain(problem)}')
-                self._fault(problem)
+                    # its traceback too, once: a fault that keeps coming is not written again
+                    self._fault(problem)
                 failing = True
             self.over.wait(REPORT)
 
