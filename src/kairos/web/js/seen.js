@@ -10,6 +10,7 @@ const HIDDEN = {
 export function whyNoLink(s, machines) {
   const m = machines.find((x) => x.id === s.machine);
   if (!s.ours) return `Opened by hand, so Kairos does not know its address. With Remote Control on, the Claude app lists it${s.name ? ` as ${s.name}` : ' by its folder'}.`;
+  if (s.schedule) return 'Not in the Claude app, but followed here: a session on a schedule always runs hidden, because only then does Claude Code keep to an amount.';
   if (HIDDEN[s.hidden]) return HIDDEN[s.hidden](s);
   if (m?.report.shows === false) return 'Not in the Claude app: this machine has no tmux, so its sessions run hidden.';
   return ['ended', 'failed'].includes(s.state) ? 'It never said where the Claude app shows it.' : 'It has not said yet where the Claude app shows it.';

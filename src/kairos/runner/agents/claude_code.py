@@ -58,6 +58,8 @@ class ClaudeCode:
         name = ' '.join(order.name.split()).lstrip('- ') or order.role
         hidden = ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json']
         hidden += ['--replay-user-messages']  # it repeats each message at the moment it reads it
+        if order.most_cost:
+            hidden += ['--max-budget-usd', f'{order.most_cost:.2f}']  # only the hidden kind keeps to it
         command = [
             'claude', *(['--remote-control', name] if seen else hidden),
             '--resume' if order.resume else '--session-id', order.session, '--name', name,

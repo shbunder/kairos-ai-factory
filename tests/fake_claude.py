@@ -3,7 +3,8 @@
 What it does follows from words in the message: `please crash`, `please ask`, `please sign out`,
 `please take long`, `please show` (where the app shows it), `please take along` (the next message, in
 the same turn), `please stop a part` (which asks for a permission at that moment, `late`: when the turn is
-over already, `one of two`: while another question stays open).
+over already, `one of two`: while another question stays open), `please look round` (what a session on a
+schedule may do, and what it may not), `please spend` (until the amount it was given is used).
 
 It also stands in for Claude's cloud: `--cloud` starts a session there, which commits and pushes to the
 branch it finds; `-p --cloud <id>` sends it words; `--teleport` shows a copy and saves it when left.
@@ -17,6 +18,7 @@ import shlex
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 
@@ -73,6 +75,37 @@ def reads(line: str) -> str:
     return told['message']['content']
 
 
+def use(tool: str, **given: object) -> str:
+    """One of the factory's tools, with the key this session was started with."""
+    hub = json.loads(Path(option('--mcp-config')).read_text())['mcpServers']['kairos']
+    told = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': tool, 'arguments': given}}
+    headers = {**hub['headers'], 'Content-Type': 'application/json'}
+    headers['Accept'] = 'application/json, text/event-stream'
+    ask = urllib.request.Request(hub['url'], json.dumps(told).encode(), headers)  # noqa: S310 - the test's hub
+    with urllib.request.urlopen(ask) as answer:  # noqa: S310
+        text = answer.read().decode()
+    return json.loads(text[text.index('{') :])['result']['content'][0]['text']
+
+
+def look_round() -> str:
+    def git(*words: str) -> str:
+        who = ['-c', 'user.name=T', '-c', 'user.email=t@example.com']
+        done = subprocess.run(['git', *who, *words], capture_output=True, text=True, check=False)
+        return f'{done.returncode} {done.stdout}{done.stderr}'
+
+    Path('README.md').write_text('# Changed\n')
+    git('commit', '-qam', 'Changed')
+    address = git('remote', 'get-url', 'origin').split()[1]
+    did = {
+        'finding': use('add_ticket', title='The README is old', type='finding'),
+        'move': use('move_ticket', key='T-1', state='ready'),
+        'push': git('push', 'origin', 'HEAD:main'),
+        'push past the hook': git('push', '--no-verify', 'origin', 'HEAD:main'),
+        'push to the address': git('push', address, 'HEAD:main'),
+    }
+    return json.dumps(did)
+
+
 def answer(text: str, turn: int) -> None:
     if 'please crash' in text:
         sys.exit('out of memory')
@@ -91,9 +124,17 @@ def answer(text: str, turn: int) -> None:
     if 'please sign out' in text:
         tell(type='result', is_error=True, result='Please run /login', total_cost_usd=0)
         return
+    if 'please spend' in text:
+        most = float(option('--max-budget-usd') or 0)
+        tell(type='result', is_error=True, subtype='error_max_budget_usd', total_cost_usd=most)
+        return
+    if 'please look round' in text:
+        tell(type='assistant', message={'content': [{'type': 'text', 'text': look_round()}]})
+        tell(type='result', is_error=False, total_cost_usd=0.5)
+        return
     said = f'permission: {permission()}' if 'please ask' in text else f'heard: {text}'
-    use = {'type': 'tool_use', 'name': 'Bash', 'input': {'command': 'make check'}}
-    tell(type='assistant', message={'content': [use, {'type': 'text', 'text': said}]})
+    used = {'type': 'tool_use', 'name': 'Bash', 'input': {'command': 'make check'}}
+    tell(type='assistant', message={'content': [used, {'type': 'text', 'text': said}]})
     tell(type='result', is_error=False, total_cost_usd=turn * 0.5)
 
 

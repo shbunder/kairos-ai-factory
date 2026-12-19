@@ -35,6 +35,7 @@ class Who:
     # What those behind this may, when the owner is not alone there: member or guest, by project.
     roles: dict[str, str] = field(default_factory=dict)
     people: tuple[str, ...] = ()  # the ids of whoever the owner invited and is behind this
+    scheduled: bool = False  # a session on a schedule: it adds findings and comments, and no more
 
     @property
     def owner(self) -> bool:
@@ -83,6 +84,14 @@ class Who:
 
     def may_change(self, project: str) -> None:
         """Everything else that is not the owner's alone."""
+        self.may_add(project)
+        if self.scheduled:
+            raise Refused(
+                'A session on a schedule adds findings and comments, and changes nothing else.', 403
+            )
+
+    def may_add(self, project: str) -> None:
+        """To work in the project at all: a session on a schedule may no more than this."""
         self.may_use(project)
         if self.roles.get(project) == GUEST:
             raise Refused('A guest reads and comments, and changes nothing else.', 403)
@@ -149,7 +158,13 @@ def who_has(store: Store, key: str) -> Who | None:
     name = row['name']
     if people and row['kind'] == 'agent' and row['session'] is None:  # what it does carries their name
         name = f'{_name(store, people[0])} ({name})'
-    return Who(row['kind'], name, row['project'], row['session'], key=row['id'], roles=roles, people=people)
+    scheduled = store.one(
+        'SELECT 1 FROM sessions WHERE id = ? AND schedule IS NOT NULL', row['session']
+    )  # fmt: skip
+    return Who(
+        row['kind'], name, row['project'], row['session'], key=row['id'], roles=roles, people=people,
+        scheduled=scheduled is not None,
+    )  # fmt: skip
 
 
 def machine_of(store: Store, machine: str) -> str:

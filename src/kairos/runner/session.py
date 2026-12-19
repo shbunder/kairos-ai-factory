@@ -85,6 +85,7 @@ class Running:
 
     @property
     def gone(self) -> bool:
+        """Its program has ended, so nothing uses its folder any more."""
         return self._process.poll() is not None
 
     @property
