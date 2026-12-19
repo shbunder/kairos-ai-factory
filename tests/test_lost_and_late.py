@@ -12,7 +12,7 @@ import httpx
 import pytest
 from conftest import Floor, listening, until
 
-from kairos import asks, floor, projects, tickets
+from kairos import __version__, asks, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.hub import make_hub
 from kairos.runner import session as session_module
@@ -22,7 +22,7 @@ from kairos.settings import Settings
 from kairos.store import Row, Store, now
 from kairos.who import OWNER, Who, make_key, who_has
 
-BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': __version__}
 
 
 def work(store: Store, key: str = 'T-1') -> str:

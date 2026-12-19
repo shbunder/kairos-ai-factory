@@ -106,7 +106,7 @@ On the machine of the hub:
 uv tool upgrade kairos && systemctl --user restart kairos-hub kairos-runner
 ```
 
-On every other machine, `uv tool upgrade kairos`, and then start its runner again: `systemctl --user restart kairos-runner`, or on a Mac stop it with Ctrl-C and run `kairos runner`. **Settings** shows which version each runner has, and marks one that is older than the hub. The hub never updates a machine: you do. The last number of a version counts the changes up to it.
+Then, on every other machine, `uv tool upgrade kairos`, and start its runner again: `systemctl --user restart kairos-runner`, or on a Mac stop it with Ctrl-C and run `kairos runner`. A machine gets no work until it has the same version as the hub. The first page shows which version each runner has, and marks one that differs. The hub never updates a machine: you do. The last number of a version counts the changes up to it.
 
 The plugin in Claude Code is apart from that, and does not renew itself. On each machine where you connected Claude Code, this line brings the newest one. It needs no key, and Kairos need not be installed there:
 

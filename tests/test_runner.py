@@ -9,7 +9,7 @@ import httpx
 import pytest
 from conftest import Floor, git, until
 
-from kairos import asks, floor, projects, tickets
+from kairos import __version__, asks, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.runner import config
 from kairos.runner.agents import Order
@@ -261,10 +261,36 @@ def test_one_machine_cannot_speak_for_another(store: Store, address: str, projec
     tickets.add(store, OWNER, project, 'One', key='T-1')
     id = floor.start(store, OWNER, project, 'T-1')['id']
     other = {'Authorization': f'Bearer {make_key(store, "machine", "other")}'}
+    floor.check_version(store, 'other', {'runner': __version__})
     for path in (f'sessions/{id}', f'sessions/{id}/key'):
         answer = httpx.post(f'{address}/api/runner/{path}', json={'state': 'ended'}, headers=other)
         assert answer.status_code == 403
     assert floor.session(store, id)['state'] == 'queued'
+
+
+@pytest.mark.parametrize('has', ['0.1.0', __version__ + '1', ''])
+def test_a_runner_with_another_version_gets_no_work(
+    store: Store, address: str, project: str, has: str
+) -> None:
+    """The page still shows which version it has, and it does not count as on."""
+    key = {'Authorization': f'Bearer {make_key(store, "machine", "box")}'}
+    about = {'name': 'Box', 'agents': ['claude-code'], **({'runner': has} if has else {})}
+    hello = httpx.post(f'{address}/api/runner/hello', json=about, headers=key)
+    assert (
+        hello.status_code == 409 and __version__ in hello.json()['said'] and 'uv tool upgrade' in hello.text
+    )
+    for path in ('report', 'take', 'jobs/x', 'sessions/x', 'sessions/x/key'):
+        assert httpx.post(f'{address}/api/runner/{path}', json=about, headers=key).status_code == 409, path
+    (box,) = floor.machines(store)
+    assert (box['on'], box['old'], box['report'].get('runner', '')) == (False, bool(has), has)
+    tickets.add(store, OWNER, project, 'One', key='T-1')
+    with pytest.raises(Refused, match='No machine'):
+        floor.start(store, OWNER, project, 'T-1')
+
+    httpx.post(
+        f'{address}/api/runner/hello', json={**about, 'runner': __version__}, headers=key
+    ).raise_for_status()
+    assert floor.start(store, OWNER, project, 'T-1')['machine'] == 'box'
 
 
 def test_sessions_opened_by_hand_are_seen_and_go_again(store: Store) -> None:

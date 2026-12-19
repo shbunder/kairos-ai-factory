@@ -82,7 +82,9 @@ def has_state(body: Any) -> bool:
 
 
 def is_report(body: Any) -> bool:
-    return isinstance(body, dict) and isinstance(body.get('repos'), list)
+    return (
+        isinstance(body, dict) and isinstance(body.get('repos'), list) and isinstance(body.get('stay'), list)
+    )
 
 
 def is_jobs(body: Any) -> bool:
@@ -506,8 +508,6 @@ class Runner:
             'hides': not self.config.show,
             'open': self._open_leads(),
             'bears': self._bears(),
-            'scheduled': True,  # it keeps a session on a schedule from pushing, and throws its folder away
-            'leads': True,  # it knows that a lead only reads: the hub gives one to no other runner
             **self._state,
         }
 
@@ -518,7 +518,7 @@ class Runner:
                 told |= {'sessions': others, 'looked': looked}
             told = self.post('report', told, shaped=is_report)
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
-            self._stay = set(told.get('stay', []))  # a hub from before this says nothing
+            self._stay = set(told['stay'])
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
             threading.Thread(target=self._look_at_plan, daemon=True).start()

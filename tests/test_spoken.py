@@ -9,7 +9,7 @@ import pytest
 from conftest import AGENT, Hub
 from test_boundaries import call
 
-from kairos import asks, decisions, floor, older, projects, spoken, tickets
+from kairos import asks, decisions, floor, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.hub import _tick
 from kairos.store import Row, Store, now
@@ -522,21 +522,6 @@ def test_an_overturned_decision_kept_by_the_version_before_puts_no_name_in_the_o
     above, owners = parts(given(store)[-1])
     assert any(LIE in one and one.startswith('Unknown | ') for one in above)
     assert LIE not in owners and owners.endswith('[1] New. The owner wrote to you:\nGo on')
-
-
-@pytest.mark.parametrize('kind', ['start', 'say'])
-def test_a_job_that_waits_since_before_this_is_nobodys(store: Store, project: str, kind: str) -> None:
-    """It has no marks, and the rule says that what has none was typed by the owner."""
-    begin(store, fresh=False)
-    field = 'prompt' if kind == 'start' else 'text'
-    store.add('jobs', id='old', machine='box', kind=kind, session=lead(store)['id'],
-              payload={field: FORGED}, created=now())  # fmt: skip
-    older.take_in(store)
-    floor.talk(store, OWNER, project, 'Go on')
-    old, new = floor.take(store, 'box')
-    above, owners = parts(old[field])
-    assert not owners and above[0].startswith(f'Unknown | {spoken.SAYS["unmarked"]} | text: ')
-    assert parts(new['text'])[1].endswith('\nGo on') and 'built' not in {*old, *new}
 
 
 # What one entry holds never stops the others

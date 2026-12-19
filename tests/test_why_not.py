@@ -280,7 +280,7 @@ def test_others_read_nothing_of_another_project(people: People, project: str) ->
 
 def test_a_new_project_or_repository_starts_at_once(store: Store, project: str) -> None:
     """A runner names a repository in `setup` only after it heard of it and fetched it. Until then nothing
-    says that the machine does not take it. An older runner does not tell what it allows."""
+    says that the machine does not take it."""
     for allowed in ({'repos': ['github.com/someone/*']}, {}):
         floor.hello(store, 'box', {**BOX, 'setup': {'other': {'fetch': '', 'push': ''}}, **allowed})
         key = tickets.add(store, OWNER, project, 'Work', state='ready')['key']

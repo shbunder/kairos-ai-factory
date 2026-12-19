@@ -28,7 +28,6 @@ from kairos import (
     decisions,
     docs,
     floor,
-    older,
     page,
     projects,
     proven,
@@ -80,8 +79,6 @@ class Server(uvicorn.Server):
 
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
-    older.take_in(store)
-    screens.take_in(store)
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
 
@@ -647,15 +644,23 @@ def _schedule_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
 
 def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
-    machine = _runner(door)
+    known = _runner(door)
+
+    def check(name: str = known) -> str:
+        floor.check_version(store, name)
+        return name
+
+    machine = Depends(check)
 
     @hub.post('/api/runner/hello')
-    def hello(told: Json, name: str = machine) -> Row:
+    def hello(told: Json, name: str = known) -> Row:
+        floor.check_version(store, name, told)
         floor.hello(store, name, told)
         return {'name': name}
 
     @hub.post('/api/runner/report')
-    def report(told: Json, name: str = machine) -> Row:
+    def report(told: Json, name: str = known) -> Row:
+        floor.check_version(store, name, told)
         floor.report(store, name, told)
         return {'repos': _repos(store), 'stay': floor.staying(store, name)}
 

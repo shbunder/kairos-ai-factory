@@ -133,7 +133,7 @@ GROWN = (
     ('asks', 'says', "TEXT NOT NULL DEFAULT 'ask'"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
-    # What somebody said in it: see hearing.py. `null` is a job of an older version: see older.py.
+    # What somebody said in it: see hearing.py.
     ('jobs', 'entries', "TEXT NOT NULL DEFAULT 'null'"),
     # The job that brings it to the lead.
     ('messages', 'job', "TEXT NOT NULL DEFAULT ''"),

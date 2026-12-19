@@ -78,7 +78,6 @@ function Setup({ project, machines }) {
   const line = (m, p) => {
     const found = (m.report.setup || {})[p.id];
     if (!m.on) return ['off', 'This machine is off.'];
-    if (!m.report.setup) return ['warn', html`This machine runs an older Kairos, which does not say. On it, run: <span class="mono">uv tool upgrade kairos</span> and start the runner again.`];
     if (!found) return ['off', html`Not worked on here. To allow it, add <span class="mono">${p.address}</span> to <span class="mono">repos</span> in <span class="mono">~/.config/kairos/runner.toml</span> on this machine and start the runner again.`];
     if (found.fetch) return ['bad', html`Cannot get the repository: <span class="mono">${found.fetch}</span>`];
     if (found.push) return ['bad', html`Can read but not push, so work done here would stay here. Give this machine a key for the repository's server, or a <span class="mono">[rewrite]</span> in its runner.toml. Git said: <span class="mono">${found.push}</span>`];

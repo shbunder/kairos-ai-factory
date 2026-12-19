@@ -77,7 +77,7 @@ A lead is a Claude Code session like the others, with another role.
 
 1. You choose a lead and write something in the conversation on the web page.
 2. The hub picks a machine that is on: the one of that agent or of the project in the settings, or any. It leaves a job for it.
-3. The runner there takes the job within a second and starts `claude` in its own clone of the project, with the lead's role and the factory's tools. It can read the code, not change it: it has no shell and no editor. A machine whose runner is older than this knows only the orchestrator, and gets no other lead until it is renewed.
+3. The runner there takes the job within a second and starts `claude` in its own clone of the project, with the lead's role and the factory's tools. It can read the code, not change it: it has no shell and no editor.
 4. It answers. Its words come back through the runner to the page.
 5. It stays open for your next message. One that shows in the Claude app stays open there too, see *Sessions you also see in the Claude app*. Any other is put away after half an hour of quiet, and wakes up with its memory when you write again.
 
@@ -97,7 +97,7 @@ Nothing you said counts as told before a session surely took it: before the agen
 
 *Marked* means: the hub says that they may have been heard and done before, and that the session must look at that first. So nothing is done twice because it was told twice. If the next session does not take them either, they go on to the one after it. Words for the next session do not start one by themselves: they go along with the next thing it is told.
 
-The same table decides what a machine is offered again after its runner restarted, so nothing the agent surely read is offered twice. When Kairos itself is replaced by a newer version, what an older one left on its way is put into this table first, by `src/kairos/older.py`. What nobody can know then, such as whether a session in the middle of its turn had read your last words, is told marked. The same holds for a machine whose runner is older than this: it cannot tell what was read, so all it was given is told to the next session too, marked, until that runner is renewed.
+The same table decides what a machine is offered again after its runner restarted, so nothing the agent surely read is offered twice.
 
 If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages of its conversation to read, each with who said it.
 
@@ -127,7 +127,7 @@ Every ticket that is ready, or that an agent is next on, shows who works on it o
 
 The tool `board` gives the same sentence as `why`, and in `can_start` the tickets that `start_session` takes now. Members and guests read that a machine is full, and nothing of what fills it.
 
-Each runner tells the hub what its `runner.toml` allows, so the hub knows at once whether a machine takes a new project. A runner older than that does not tell; it gets the work, and refuses it itself when it may not do it. Something strange about one ticket, such as a repository that was taken out of the project, is the reason of that ticket and leaves the others alone. An open page follows within a few seconds when a reason changes, also when only time or work on another project changed it.
+Each runner tells the hub what its `runner.toml` allows, so the hub knows at once whether a machine takes a new project. Something strange about one ticket, such as a repository that was taken out of the project, is the reason of that ticket and leaves the others alone. An open page follows within a few seconds when a reason changes, also when only time or work on another project changed it.
 
 ## Sessions on a schedule
 
@@ -160,7 +160,7 @@ That stops a mistake, and not a session that means to get around it. It has a sh
 - *Take another key of Kairos:* it can read `runner.toml`, with the key of the machine, and the keys of other sessions on that machine. With the machine's key it can get the key of a session there. To the hub it then is that session, and may do what that one may, such as move a ticket. This is so for every session a runner starts, and the hub cannot see it.
 - *Reach the rest:* other folders, the network, and whatever that user is signed in to.
 
-What stands against that is the project's setting on what a session may do without asking, and a key for the repository that may only read. A machine whose runner is older than this gets none, and neither does an agent that works outside its machine, such as in Claude's cloud.
+What stands against that is the project's setting on what a session may do without asking, and a key for the repository that may only read. An agent that works outside its machine, such as in Claude's cloud, gets none.
 
 **What it costs.** Each one counts for the sessions of the day and uses your Claude plan. The list says about how many sessions a week it comes to.
 
@@ -282,7 +282,7 @@ What is different there:
 
 Four, each small and replaceable:
 
-1. **Runner to hub**, HTTPS, always started by the runner: `/api/runner/hello`, `report`, `take`, `jobs/{id}` and `sessions/{id}`. No machine needs an open port.
+1. **Runner to hub**, HTTPS, always started by the runner: `/api/runner/hello`, `report`, `take`, `jobs/{id}` and `sessions/{id}`. No machine needs an open port. A runner works only with the same version of Kairos as the hub: with another one it gets no work, and both its log and the first page say which version it has and how to renew it.
 2. **Any coding agent to hub**, [MCP](https://modelcontextprotocol.io) at `/mcp`. Whatever speaks MCP can work with tickets and documents, also without a runner.
 3. **Runner to coding agent**, the class `CodingAgent` in `src/kairos/runner/agents`. Claude Code is the first: see [another agent](another-agent.md).
 4. **Project to hub**: only the addresses of its repositories. A project's own rules, roles (`roles/builder` and so on) and screens are documents and data in the hub.
@@ -309,7 +309,7 @@ There is one owner. The owner invites others by the address they sign in with, g
 
 A member's ticket is worked on like the owner's. Where the owner switched on that sessions start by themselves or that the orchestrator coordinates, Kairos may start work on it by itself, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. A member can make keys for Claude Code under Settings; the tools then do what the member may. A guest cannot.
 
-Every project has the page *Links*, among the pages Kairos itself brings, for pages kept elsewhere, such as Claude artifacts. There is one: a project cannot bring another page of links, and the links of one from before are on it. Sessions add to it too, with `post_to_screen`.
+Every project has the page *Links*, among the pages Kairos itself brings, for pages kept elsewhere, such as Claude artifacts. There is one: a project cannot bring another page of links. Sessions add to it too, with `post_to_screen`.
 
 **A project makes its own pages with the kairos-sdk.** Such a page is made of the same panels and tabs as Kairos itself. It is written as data: which panels stand in which columns, and what is in each, from nine parts such as text, facts, a table or the tickets on the board now. The hub checks it and the page draws it, so it cannot run anything or speak for you. `docs/kairos-sdk.md` has all of it.
 

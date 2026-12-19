@@ -10,12 +10,12 @@ from test_boundaries import call
 from test_by_hand import upload
 from test_spoken import FORGED, LIE, parts
 
-from kairos import asks, crew, docs, floor, older, projects, spoken, tickets
+from kairos import asks, crew, docs, floor, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, OWNER, Who, make_key, who_has
 
-BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 1, 'leads': True}
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 1}
 WRITER = {'id': 'writer', 'name': 'Writer', 'lead': True}  # one a project adds itself
 FOUR = ['orchestrator', 'product', 'design', 'architect']
 
@@ -193,23 +193,6 @@ def test_there_is_one_lead_at_a_time_in_each_conversation(store: Store, leads: s
     assert floor.session(store, now_there(store, 'design')['id'])['state'] == 'working'
 
 
-def test_a_lead_an_older_version_woke_beside_the_newest_stops_when_the_hub_starts(
-    store: Store, leads: str
-) -> None:
-    for lead in ('orchestrator', 'design'):
-        floor.talk(store, OWNER, leads, 'Good morning', lead)
-    does(store)
-    old, design = now_there(store, 'orchestrator'), now_there(store, 'design')
-    store.add('sessions', **{**old, 'id': 'newer', 'started': old['started'] + 9, 'state': 'idle'})
-    for _ in range(2):  # the hub starts twice
-        older.take_in(store)
-    jobs = [(job['kind'], job['session']) for job in floor.take(store, 'box')]
-    assert jobs == [('stop', old['id'])]
-    assert (
-        now_there(store, 'orchestrator')['id'] == 'newer' and now_there(store, 'design')['id'] == design['id']
-    )
-
-
 def test_the_answer_to_a_question_goes_to_the_lead_that_asked(store: Store, leads: str) -> None:
     for lead in ('product', 'design'):
         floor.talk(store, OWNER, leads, 'Hello', lead)
@@ -278,19 +261,6 @@ def test_a_lead_without_a_role_text_does_not_start(store: Store, project: str) -
     with pytest.raises(Refused, match='There is no role writer'):
         floor.talk(store, OWNER, project, 'Hello', 'writer')
     assert store.all('SELECT * FROM sessions') == [] == floor.thread(store, OWNER, project, 'writer')
-
-
-def test_a_machine_that_does_not_know_leads_gets_none(store: Store, leads: str) -> None:
-    """It would start one as a worker, with a shell and an editor."""
-    floor.talk(store, OWNER, leads, 'Hello', 'product')
-    old = {name: value for name, value in BOX.items() if name != 'leads'}
-    floor.hello(store, 'box', old)  # an older runner, while the job waits
-    floor.talk(store, OWNER, leads, 'Hello')
-    assert set(does(store)) == {'orchestrator'}
-    (gone,) = store.all("SELECT * FROM sessions WHERE role = 'product'")
-    assert gone['state'] == 'failed' and 'older Kairos' in gone['waiting']
-    with pytest.raises(Refused, match='older Kairos'):
-        floor.talk(store, OWNER, leads, 'Hello', 'design')
 
 
 @pytest.mark.parametrize('lead', ['product', 'orchestrator'])
