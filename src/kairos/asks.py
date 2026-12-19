@@ -14,6 +14,45 @@ from kairos.who import KAIROS, MEMBER, Who
 # answer to the agent.
 ELSEWHERE = 'It was answered where the session is shown, or the session no longer asks'
 
+# What a question of a session holds at most, in characters, so that it can be read and answered at a glance.
+QUESTION, ADVICE, ANSWER = 200, 700, 80
+HOW = (
+    ' Write for somebody who has not opened the ticket or the code: what happens now, and what each answer'
+    ' changes for them.'
+)
+
+
+def ask(
+    store: Store,
+    who: Who,
+    project: str,
+    question: str,
+    advice: str,
+    options: list[str] | None,
+    ticket: str | None = None,
+    session: str | None = None,
+    below: str = '',
+) -> Row:
+    """A question of a session. What is no question, or has no answers to pick from, goes back to it.
+    `below`: what Kairos itself adds under the advice."""
+    who.may_change(project)
+    question, options = question.strip(), [one.strip() for one in options or []]
+    if not question.endswith('?') or len(question.splitlines()) != 1 or len(question) > QUESTION:
+        raise Refused(
+            f'Ask one question, on one line, of at most {QUESTION} characters, that ends with a question'
+            f' mark. What else they need to know goes in the advice.{HOW}'
+        )
+    if not 2 <= len(options) <= 4 or len({one.lower() for one in options}) != len(options):
+        raise Refused(f'Give two to four different answers to pick from, first the one you advise.{HOW}')
+    if not all(options) or any(len(one.splitlines()) > 1 or len(one) > ANSWER for one in options):
+        raise Refused(f'Each answer to pick from is one line of at most {ANSWER} characters.{HOW}')
+    if len(advice) > ADVICE:
+        raise Refused(
+            f'The advice is {len(advice)} characters; {ADVICE} is the most. Keep what decides it.{HOW}'
+        )
+    advice = '\n\n'.join(part for part in (advice.strip(), below) if part)
+    return add(store, who, project, question, advice, options, ticket, session=session)
+
 
 def add(
     store: Store,

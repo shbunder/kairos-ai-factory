@@ -1,7 +1,8 @@
 """Which decisions are the owner's. Plain code: a session says what it faces, and this says who decides.
 
 A project lists its kinds of decision in its settings, and only the owner changes that list. ALWAYS is for
-every project, and no setting takes it away. What fits no kind is unclear, and goes to the owner.
+every project, and no setting takes it away. What a session calls unclear goes to the owner. One that names no
+kind, or a kind that is not there, did not look: it is asked again.
 """
 
 import re
@@ -38,6 +39,8 @@ ALWAYS: list[Row] = [
     },
 ]  # fmt: skip
 
+UNCLEAR = 'unclear'
+
 KINDS: list[Row] = [
     {
         'id': 'product',
@@ -65,6 +68,8 @@ def check(kinds: Any) -> None:
     ids = [str(one.get('id', '')) for one in kinds]
     if len(set(ids)) != len(ids) or not all(re.fullmatch(r'[a-z][a-z0-9-]{0,29}', id) for id in ids):
         raise Refused('Each kind of decision has an id of its own: small letters, digits and dashes.')
+    if UNCLEAR in ids:
+        raise Refused(f'{UNCLEAR} is what a session says when no kind fits, so it cannot be a kind.')
     if fixed := {one['id'] for one in ALWAYS} & set(ids):
         raise Refused(f"{', '.join(sorted(fixed))} is the owner's in every project, and is not changed here.")
     for one in kinds:
@@ -89,11 +94,14 @@ def every(settings: Row) -> list[Row]:
 def sort(settings: Row, kind: str, text: str) -> tuple[str, str]:
     """The name of the kind, and why the owner decides it; '' when an agent may decide it."""
     kinds = every(settings)
+    if kind == UNCLEAR:
+        return kind, 'The session could not tell what kind of decision it is.'
     listed = next((one for one in kinds if one['id'] == kind), None)
     if listed is None:
-        return (
-            kind,
-            f'It is of no kind this project knows ({kind}).' if kind else 'It is unclear what kind it is.',
+        known = '; '.join(f'{one["id"]} ({one["name"]})' for one in kinds)
+        raise Refused(
+            f'Say which kind of decision this is. The kinds here: {known}. Only when you looked and none of'
+            f' them fits: {UNCLEAR}. Then it goes to the owner.'
         )
     if listed['owner']:
         return listed['name'], f'{listed["name"]}: that is yours to decide.'
