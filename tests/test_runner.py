@@ -305,7 +305,7 @@ def test_the_log_says_why_the_factory_refuses_what_a_machine_says(
             nonlocal said
             said += capsys.readouterr().out
             # Not just any line: a job that a runner of an earlier test still had in hand writes here too.
-            return 'the factory does not' in said
+            return 'has the wrong type: room.' in said
 
         until(heard)
     finally:

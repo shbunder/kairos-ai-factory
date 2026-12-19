@@ -63,6 +63,16 @@ def plain(problem: BaseException) -> str:
             f"The factory's answer was not understood ({code}, no words of its own): look at any proxy "
             'between this machine and it.'
         )
+    if isinstance(problem, httpx.TimeoutException):
+        return 'The factory did not answer in time: it may be busy, or the network to it is slow.'
+    if isinstance(problem, httpx.TransportError):
+        return (
+            'The factory cannot be reached from this machine: check its address and the network between them.'
+        )
+    if isinstance(problem, json.JSONDecodeError):
+        return (
+            "The factory's answer was not understood: look at any proxy between this machine and the factory."
+        )
     return f'This machine failed ({type(problem).__name__}).'
 
 
@@ -112,8 +122,8 @@ class Runner:
         return answer.raise_for_status().json()
 
     def _key(self, session: str) -> Row:
-        """The session's key. When the hub refuses it, the session is over, being stopped, or not here: the
-        hub's sentence is shown, not the error of the connection."""
+        """The session's key. When the hub refuses it, the session is over, being stopped, or not here: what
+        `plain` says of it is shown, not the error of the connection."""
         try:
             return self.post(f'sessions/{session}/key', {})
         except httpx.HTTPStatusError as problem:
@@ -128,7 +138,7 @@ class Runner:
                 return self.post(f'sessions/{session}', news)['state']
             except (httpx.TransportError, httpx.HTTPStatusError) as problem:
                 if isinstance(problem, httpx.HTTPStatusError) and problem.response.status_code < 500:
-                    say(f'the factory did not accept a report: {problem.response.text[:200]}')
+                    say(plain(problem))
                     return ''
                 if self.over.wait(pause):
                     return ''
@@ -354,13 +364,19 @@ class Runner:
     # Reports
 
     def watch(self) -> None:
+        failing = False  # said once when it begins, and once when it is over, not at every round
         while not self.over.is_set():
             try:
                 self.report()
                 self._let_sleep()
                 self._throw_away()
+                if failing:
+                    say('the factory answers again.')
+                    failing = False
             except Exception as problem:  # git that hangs, a full disk: the next round may go well
-                say(f'could not report: {plain(problem)}')
+                if not failing:
+                    say(f'could not report: {plain(problem)}')
+                failing = True
             self.over.wait(REPORT)
 
     def about(self) -> Row:
@@ -480,15 +496,15 @@ class Runner:
     def run(self) -> None:
         """Until `over`. The agents stop with it; the hub lets them go on when the runner is back."""
         self._sweep()
-        pause = 1.0
+        pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:
                 self.post('hello', self.about())
                 break
             except httpx.HTTPError as problem:
-                refused = isinstance(problem, httpx.HTTPStatusError) and problem.response.status_code < 500
-                what = 'does not take this machine in' if refused else 'does not answer yet'
-                say(f'the factory {what}: {plain(problem)}')
+                if not failing:
+                    say(plain(problem))
+                failing = True
                 self.over.wait(pause)
                 pause = min(pause * 2, 60)
         say(f'{self.about()["name"]} is at work for {self.config.address}')

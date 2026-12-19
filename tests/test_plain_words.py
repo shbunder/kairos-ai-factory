@@ -59,6 +59,45 @@ def test_the_hub_own_words_on_a_session_key_come_through_word_for_word(
     assert plain(no.value) == said
 
 
+def test_an_answer_that_is_no_json_says_one_plain_sentence(address: str, tmp_path: Path) -> None:
+    runner = runner_with(address, tmp_path, lambda _: httpx.Response(200, text=PAGE))
+
+    with pytest.raises(Exception) as no:
+        runner.post('take', {})
+
+    said = plain(no.value)
+    assert_one_plain_sentence(said)
+    assert 'not understood' in said
+
+
+def test_no_connection_says_one_plain_sentence(address: str, tmp_path: Path) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError('[Errno 111] Connection refused', request=request)
+
+    runner = runner_with(address, tmp_path, refuse)
+
+    with pytest.raises(httpx.HTTPError) as no:
+        runner.post('take', {})
+
+    said = plain(no.value)
+    assert_one_plain_sentence(said)
+    assert 'cannot be reached' in said
+
+
+def test_a_time_out_says_one_plain_sentence(address: str, tmp_path: Path) -> None:
+    def slow(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout('timed out', request=request)
+
+    runner = runner_with(address, tmp_path, slow)
+
+    with pytest.raises(httpx.HTTPError) as no:
+        runner.post('take', {})
+
+    said = plain(no.value)
+    assert_one_plain_sentence(said)
+    assert 'in time' in said
+
+
 @pytest.mark.parametrize('status', [500, 502])
 def test_a_server_error_by_a_page_says_one_plain_sentence(address: str, tmp_path: Path, status: int) -> None:
     runner = runner_with(address, tmp_path, lambda _: page(status))
@@ -77,3 +116,22 @@ def test_the_hub_own_words_come_through_for_any_status(address: str, tmp_path: P
         runner.post('report', {})
 
     assert plain(no.value) == said
+
+
+def test_a_factory_not_reached_at_start_is_said_once_not_at_every_try(
+    address: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tries: list[int] = []
+
+    def page_each_time(_: httpx.Request) -> httpx.Response:
+        tries.append(1)
+        if len(tries) == 3:
+            runner.over.set()  # the runner stops after three tries
+        return page(502)
+
+    runner = runner_with(address, tmp_path, page_each_time)
+    runner.run()
+
+    out = capsys.readouterr().out
+    assert len(tries) == 3
+    assert out.count('The factory failed') == 1
