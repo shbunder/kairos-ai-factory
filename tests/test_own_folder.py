@@ -1,6 +1,6 @@
 """A test's home folder and runner file are its own: a runner started without a root reaches nothing else.
 
-These only compare paths. They start no runner, so they are safe even where the repair is missing.
+These start no runner. The second one writes and reads a runner file, but only at tmp_path / 'runner.toml'.
 """
 
 from pathlib import Path
@@ -18,7 +18,7 @@ def test_a_runner_started_without_a_root_stays_in_the_tests_folder(tmp_path: Pat
 
 
 def test_a_runner_file_without_a_root_is_read_inside_the_tests_folder(tmp_path: Path, address: str) -> None:
-    path = config.config_path()
+    path = tmp_path / 'runner.toml'
     config.write(path, address, 'kairos_machine_' + 'k3y' * 4, ['github.com/someone/*'], {})
 
     told = config.read(path)
