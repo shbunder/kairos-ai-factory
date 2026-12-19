@@ -277,7 +277,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         """An address that takes in files for one hour: many documents, tickets or pictures at once, without
         writing them out in a tool call. POST JSON {docs: [{path, body, title}], tickets: [the fields of
         add_ticket, each with a key]} to it; what is already there is left alone. A picture goes to the same
-        address with /picture behind it, as the form field `file`, and gives an id for a gallery entry.
+        address with /picture behind it, as the form field `file`, and gives the id a screen shows it by.
         The address holds a key: it goes in a file only you can read, never in a command."""
         word = bring.open_for(store, who(), here(project))
         base = str(get_http_request().base_url).rstrip('/').removesuffix('/mcp')
@@ -442,13 +442,12 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=look)
     def project_screens(screen: str = '', project: str = '') -> Row:
-        """The screens of this project, and the kinds there are. Every project has the screen `links`. With
+        """The screens of this project, and what one is made of. Every project has the screen `links`. With
         `screen`: that one, with what is on it and the id of each entry."""
         if screen:
             return screens.get(store, who(), here(project), screen)
         return {
             'screens': screens.every(store, who(), here(project)),
-            'kinds': screens.KINDS,
             'panels': sdk.WHAT,
         }
 
@@ -456,24 +455,23 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     def save_screen(
         id: str,
         title: str,
-        kind: str,
-        content: str | dict[str, Any] = '',
+        content: str | dict[str, Any],
         settings: dict[str, Any] | None = None,
         project: str = '',
     ) -> str:
-        """Adds or changes a screen of the project. The kind `panels` is for most: `content` says which panels
-        stand where and what is in them, from the parts that `project_screens` gives. Others: scores, table,
-        gallery, markdown, or page (its own HTML, in a sealed frame). `settings.about` is one line under the
-        title. `settings.kept_by` is the id of the agent that keeps it true, and `settings.changes` says when,
-        in one line. Without `settings` they stay as they are. One that was removed is back, with what was on
+        """Adds or changes a screen of the project. `content` says which panels stand where and what is in
+        them, from the parts that `project_screens` gives. `settings.about` says in one line what it is.
+        `settings.kept_by` is the id of the agent that keeps it true, and `settings.changes` says when, in
+        one line. Without `settings` they stay as they are. One that was removed is back, with what was on
         it. Not for a list of links: every project has the screen `links` for those."""
-        screens.save(store, who(), here(project), id, title, kind, content, settings)
+        screens.save(store, who(), here(project), id, title, content, settings)
         return f'The screen {title} is there.'
 
     @mcp.tool(annotations=change)
     def post_to_screen(screen: str, data: dict[str, Any], id: str = '', project: str = '') -> str:
-        """Adds one entry to a scores, table, gallery or links screen. The same id again replaces it. A
-        page kept elsewhere, such as a Claude artifact, goes on the screen `links`: title, link, text."""
+        """Adds one entry to a screen: its part `entries` shows them, the newest first, one row each by
+        column name. The same id again replaces it. A page kept elsewhere, such as a Claude artifact, goes
+        on the screen `links`: title, link, text."""
         return screens.put_entry(store, who(), here(project), screen, data, id)
 
     @mcp.tool(annotations={**change, 'destructiveHint': True})

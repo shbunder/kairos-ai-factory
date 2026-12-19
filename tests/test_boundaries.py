@@ -60,7 +60,7 @@ def test_a_machines_key_opens_no_tool_at_all(hub: Hub, project: str) -> None:
     assert len(tools) > 20
     for tool in tools:
         needs = {
-            name: given[tool.parameters['properties'][name]['type']]
+            name: given[tool.parameters['properties'][name].get('type', 'object')]
             for name in tool.parameters.get('required', [])
         }
         went, said = call(hub, tool.name, hub.key('machine'), **needs)

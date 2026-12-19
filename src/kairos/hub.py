@@ -53,11 +53,6 @@ POLICY = (
     "font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; "
     "form-action 'self'; frame-ancestors 'none'"
 )
-SDK = WEB / 'sdk.css'  # also the look of a page of a project's own HTML
-SEALED = (
-    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    "img-src data: blob:; font-src data:; frame-ancestors 'self'"
-)
 
 TEXT = {'text': str}
 
@@ -520,16 +515,6 @@ def _screen_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def remove_entry(project: str, id: str, entry: str, who: Who = owner) -> Row:
         screens.remove_entry(store, who, project, id, entry)
         return {'ok': True}
-
-    @hub.get('/api/projects/{project}/screens/{id}/page')
-    def page(project: str, id: str, theme: str = 'dark', who: Who = person) -> HTMLResponse:
-        """The project's own HTML. Sealed by this header, also when somebody opens the address itself."""
-        one = screens.get(store, who, project, id)
-        look = ''
-        if one['settings'].get('style') == 'kairos':
-            theme = 'light' if theme == 'light' else 'dark'
-            look = f'<!doctype html><html data-theme="{theme}"><style>{SDK.read_text("utf-8")}</style>'
-        return HTMLResponse(look + one['content'], headers={'Content-Security-Policy': SEALED})
 
     @hub.post('/api/projects/{project}/files')
     def upload(project: str, file: Annotated[UploadFile, File()], who: Who = person) -> Row:

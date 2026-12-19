@@ -337,5 +337,3 @@ A field of a ticket, a document or a message that is not of the type it must hav
 Kairos knows a session opened by hand by its key: one for Claude Code, made under Settings. It does not see who uses that key, so whoever has it counts as you. Keep it off a machine or an account that others use.
 
 A session that wants to do something Claude Code does not allow by itself asks you, on the page, and you see all of it. What is too long to show cannot be allowed. No answer is a no. Kairos never starts an agent with its permission checks switched off.
-
-A project's own HTML page is shown in a sealed frame: it can draw anything and reach nothing. A new one gets the colours and the controls of Kairos; one from before keeps its own look.

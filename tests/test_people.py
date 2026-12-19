@@ -885,7 +885,7 @@ def test_a_guest_reads_and_comments_and_nothing_else(people: People, project: st
         lambda who: tickets.move(store, who, project, 'T-1', 'building'),
         lambda who: tickets.place(store, who, project, 'T-1', None),
         lambda who: tickets.claim(store, who, project, 'T-2', 's1'),
-        lambda who: screens.save(store, who, project, 'x', 'X', 'markdown'),
+        lambda who: screens.save(store, who, project, 'x', 'X', {'columns': []}),
         lambda who: screens.put_entry(store, who, project, 'x', {}),
         lambda who: asks.add(store, who, project, 'Why?'),
         lambda who: bring.open_for(store, who, project),
