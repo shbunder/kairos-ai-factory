@@ -1,7 +1,7 @@
 import pytest
 from conftest import AGENT, Hub
 
-from kairos import docs, screens, tickets
+from kairos import bring, docs, screens, tickets
 from kairos.errors import Refused
 from kairos.store import Store
 from kairos.who import OWNER, Who
@@ -48,6 +48,17 @@ def test_search_says_where_each_ticket_stands(store: Store, project: str) -> Non
     docs.save(store, OWNER, project, 'plan', 'A slow boat')
     found = {r['ref']: r['state'] for r in docs.search(store, OWNER, 'slow boat')}
     assert found == {'T-1': 'done', 'T-2': 'idea', 'plan': ''}
+
+
+def test_what_was_brought_in_is_counted_in_words(store: Store, project: str) -> None:
+    def brought(*keys: str) -> str:
+        given = [{'key': key, 'title': 'A boat'} for key in keys]
+        bring.take(store, Who('agent', 'x', project), {'docs': [{'path': keys[0]}], 'tickets': given})
+        last = store.one("SELECT text FROM activity WHERE kind = 'project' ORDER BY id DESC")
+        return str(last and last['text'])
+
+    assert brought('T-1') == 'Brought in 1 document and 1 ticket'
+    assert brought('T-2', 'T-3') == 'Brought in 1 document and 2 tickets'
 
 
 def test_a_score_posted_twice_counts_once(store: Store, project: str) -> None:

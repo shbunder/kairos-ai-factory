@@ -279,7 +279,7 @@ def _archived(store: Store) -> None:
     [
         (_off, 'No machine with claude-code is on: it can start when one is.'),
         (_full, 'Box is full: it can start when a place there is free.'),
-        (_day, 'had 1 sessions in the last 24 hours'),
+        (_day, 'had 1 session in the last 24 hours'),
         (_plan, 'The Claude plan on Box is 95% used'),
         (_old, 'Box has an older Kairos, which knows no sessions on a schedule'),
         (_repo, 'No machine that is on takes this project|Box does not take this project'),
@@ -440,6 +440,16 @@ def test_it_is_told_what_is_open_what_it_may_do_and_how_much(box: Store) -> None
     assert job['role_text'].startswith('See whether the documents hold.')
     assert job['role_text'].endswith(floor.RUN_RULE)
     assert (job['scheduled'], job['most_cost'], job['branch'], job['show']) == (True, 2.5, '', False)
+
+
+def test_a_session_is_told_how_many_older_tickets_its_list_leaves_out(
+    box: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(floor, 'KNOWN', 1)
+    for key in ('T-1', 'T-2'):
+        tickets.add(box, OWNER, 'thing', 'A boat', key=key)
+    run(box)
+    assert 'And 1 older one, to be found with `search`.' in floor.take(box, 'box')[0]['prompt']
 
 
 def test_a_title_of_one_is_only_a_quoted_name_to_the_next(box: Store) -> None:

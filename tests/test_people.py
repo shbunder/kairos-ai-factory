@@ -203,6 +203,18 @@ def test_two_people_see_only_their_projects(people: People, project: str, other:
     assert get(bob, 'sessions/s1')['earlier'] == ['thing/T-1']
 
 
+def test_search_gives_a_key_that_two_projects_have_the_state_it_has_in_ones_own(
+    people: People, project: str, other: str
+) -> None:
+    for where, state in ((project, 'idea'), (other, 'done')):
+        tickets.add(people.store, OWNER, where, 'A slow boat', key='X-1', state=state)
+    for role in ('member', 'guest'):
+        for where, state in ((project, 'idea'), (other, 'done')):
+            web = people.invite(f'{role}-{where}', **{where: role})
+            found = [(r['project'], r['ref'], r['state']) for r in get(web, 'search?words=boat')]
+            assert found == [(where, 'X-1', state)], role
+
+
 def test_somebody_in_no_project_sees_nothing_at_all(people: People, project: str) -> None:
     floor.hello(people.store, 'box', {'name': 'Box'})
     session(people.store, project, 's1')

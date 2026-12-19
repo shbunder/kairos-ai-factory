@@ -395,6 +395,11 @@ def places(project: Row) -> list[Row]:
     ]
 
 
+def counted(n: int, what: str) -> str:
+    """A number of things as people say it: 1 session, 2 sessions."""
+    return f'{n} {what}{"" if n == 1 else "s"}'
+
+
 def shown_as(repo: str, branch: str) -> str:
     """A branch of a further repository carries that repository's name, so two never look like one."""
     return f'{repo}:{branch}' if repo else branch
