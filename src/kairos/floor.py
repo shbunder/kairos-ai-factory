@@ -11,6 +11,7 @@ from collections import Counter
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import cached_property
 from itertools import groupby
 from pathlib import Path
@@ -159,6 +160,18 @@ def _is_plan(value: Any) -> bool:
     )
 
 
+def _is_windows(value: Any) -> bool:
+    """Plain numbers only: which window, percent used, reset and read times in unix seconds."""
+    return type(value) is list and all(
+        type(one) is dict
+        and one.get('window') in WINDOW_LENGTH
+        and type(one.get('used')) in (int, float)
+        and type(one.get('resets')) is int
+        and type(one.get('seen')) is int
+        for one in value
+    )
+
+
 def _is_names(value: Any) -> bool:
     return type(value) is list and all(type(one) is str for one in value)
 
@@ -169,6 +182,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'agents': _is_names,
     'room': lambda v: type(v) is int,
     'plan': _is_plan,
+    'windows': _is_windows,
     'signed_in_until': lambda v: type(v) in (int, float),
     'shows': lambda v: type(v) is bool,
     'hides': lambda v: type(v) is bool,
@@ -734,6 +748,8 @@ def why_not(here: Scene, wish: Wish) -> Reason | None:
     try:
         if why := next((why for rule in STOPS if (why := rule(here, wish))), None):
             return why
+        if why := _reserve(here, wish):  # Kairos and the orchestrator; not the owner
+            return why
         if wish.who.kind != KAIROS.kind:
             return None
         return next((replace(why, starts=True) for rule in HOLDS if (why := rule(here, wish))), None)
@@ -935,6 +951,59 @@ def _plan_is_full(here: Scene, wish: Wish) -> Reason | None:
     return None
 
 
+# The length of each window of the Claude plan, as the runner names it. The owner's reserve is kept on these.
+WINDOW_LENGTH = {'week': 7 * DAY, 'five_hour': 5 * 3600.0}
+WINDOW_NAMES = {'week': 'the weekly window', 'five_hour': 'the five-hour window'}
+FRESH = 1200.0  # seconds: a runner reads the plan every ten minutes, so older numbers are old
+
+
+def _by_the_factory(store: Store, who: Who) -> bool:
+    """Kairos itself, or the orchestrator that hands work out. Not the owner, who starts what they choose."""
+    if who.kind == KAIROS.kind:
+        return True
+    row = store.one('SELECT role FROM sessions WHERE id = ?', who.session) if who.session else None
+    return bool(row and row['role'] == crew.ORCHESTRATOR)
+
+
+def _reserve(here: Scene, wish: Wish) -> Reason | None:
+    """The owner's reserve on each window of the Claude plan (the setting `reserve`, in percent; 0 is off).
+    Less left than the reserve: nothing starts by itself or by the orchestrator, until the window resets.
+    The reserve shrinks with the time left in the window, so it is nothing at the reset.
+
+    What is left only goes down until a reset. So a reading that was under the reserve when it was read holds
+    until that reset, also when it is old. An old reading that was above it holds nothing; a missing one holds
+    nothing either. Once a window has reset, what was read of it counts for nothing."""
+    percent = here.settings['reserve']
+    if not percent or not _by_the_factory(here.store, wish.who):
+        return None
+    at = now()
+    for place in here.machines:
+        for line in (place['report'].get('windows') or []) if place['on'] else []:
+            if why := _window_holds(percent, place['name'], line, at):
+                return why
+    return None
+
+
+def _window_holds(percent: int, machine: str, line: Row, at: float) -> Reason | None:
+    if line['resets'] <= at:
+        return None
+    fresh = at - line['seen'] <= FRESH
+    # An old reading is held to what it was when it was read: then it was under the reserve or it was not.
+    read = at if fresh else line['seen']
+    reserve = percent * min(1.0, (line['resets'] - read) / WINDOW_LENGTH[line['window']])
+    left = 100 - line['used']
+    if left >= reserve:
+        return None
+    until = datetime.fromtimestamp(line['resets']).strftime('%b %d, %H:%M')
+    old = '' if fresh else f' The reading is {int((at - line["seen"]) // 60)} minutes old.'
+    return Reason(
+        'reserve',
+        f'The Claude plan on {machine} has {left:.0f}% left of {WINDOW_NAMES[line["window"]]}, and the'
+        f' reserve the owner keeps is {reserve:.0f}% now. Until it resets, on {until}, nothing starts by'
+        f' itself or by the orchestrator.{old}',
+    )
+
+
 def _not_by_itself(here: Scene, wish: Wish) -> Reason | None:
     if here.settings['auto']:
         return None
@@ -959,7 +1028,7 @@ HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
 # The same for a session on a schedule, which has no ticket.
 RUN_STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
     _is_archived, _no_role, _no_repository, _run_before, _no_machine, _day_is_full, _agent_is_busy,
-    _plan_is_full,
+    _plan_is_full, _reserve,
 )  # fmt: skip
 
 

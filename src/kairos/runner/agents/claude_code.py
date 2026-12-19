@@ -10,8 +10,9 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -185,6 +186,7 @@ class ClaudeCode:
         if ends := login.get('loginExpiresAt'):
             out['signed_in_until'] = datetime.fromisoformat(ends).timestamp()
         out['plan'] = _plan(ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env))
+        out['windows'] = _windows(out['plan'], time.time())
         return out
 
     def connect(self, address: str, key: str) -> None:
@@ -269,6 +271,53 @@ def _line(part: Row) -> Row | None:
 
 
 def _plan(text: str) -> list[Row]:
-    """`Current week (all models): 78% used · resets Dec 20, 9am` is one line of the plan."""
-    found = re.findall(r'^\W*(Current [^:\n]+):\s*(\d+)% used(?:\s*\W\s*resets (.+))?$', text, re.MULTILINE)
-    return [{'title': title, 'percent': int(used), 'resets': resets.strip()} for title, used, resets in found]
+    """`Current week (all models): 32% used · day 1 of 7 · resets Dec 25, 2am (UTC)` is one line of the plan.
+    What follows `% used` is read as a whole: `day 1 of 7` sits between the percent and the reset."""
+    found = re.findall(r'^\W*(Current [^:\n]+):\s*(\d+)% used(.*)$', text, re.MULTILINE)
+    out = []
+    for title, used, rest in found:
+        reset = re.search(r'resets ([^·\n]+)', rest)
+        out.append({'title': title, 'percent': int(used), 'resets': reset.group(1).strip() if reset else ''})
+    return out
+
+
+# The plan's windows that the owner's reserve is kept on, by the title Claude Code gives them. The all-models
+# week only: a week for one model is not what the owner's own work runs on.
+WINDOWS = {'Current week (all models)': 'week', 'Current session': 'five_hour'}
+RESET = re.compile(r'([A-Za-z]{3}) (\d{1,2}), (\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(UTC\))?', re.IGNORECASE)
+
+
+def _when(text: str, now: float) -> int | None:
+    """`Dec 25, 2am (UTC)` as unix seconds. Claude Code gives no year: it is this year, or the next one when
+    that was half a year ago. Without `(UTC)` the time is this machine's."""
+    found = RESET.fullmatch(text.strip())
+    if found is None:
+        return None
+    month, day, hour, minute, half = found.groups()
+    hour = int(hour) % 12 + (12 if half.lower() == 'pm' else 0)
+    zone = UTC if 'UTC' in text else None
+    year = datetime.fromtimestamp(now, zone).year
+    try:
+        at = datetime(
+            year, datetime.strptime(month, '%b').month, int(day), hour, int(minute or 0), tzinfo=zone
+        )
+    except ValueError:
+        return None
+    if at.timestamp() < now - HALF_A_YEAR:
+        at = at.replace(year=year + 1)
+    return int(at.timestamp())
+
+
+HALF_A_YEAR = 182 * 86400.0
+
+
+def _windows(lines: list[Row], now: float) -> list[Row]:
+    """The windows of the plan as plain numbers: which window, how much is used (percent), when it resets
+    (unix seconds) and when these numbers were read. Nothing else leaves this file."""
+    out = []
+    for line in lines:
+        window = WINDOWS.get(line['title'])
+        resets = _when(line['resets'], now) if line['resets'] else None
+        if window and resets is not None:
+            out.append({'window': window, 'used': line['percent'], 'resets': resets, 'seen': int(now)})
+    return out

@@ -41,6 +41,9 @@ DEFAULTS: Row = {
     # The most sessions Kairos starts: on one ticket, all roles together, and in any 24 hours.
     'sessions_per_ticket': 6,
     'sessions_per_day': 20,
+    # The owner's reserve on each window of the Claude plan, in percent: while less is left than this, nothing
+    # starts by itself or by the orchestrator. It shrinks to nothing at the reset. 0 is off.
+    'reserve': 0,
     'branch': 'main',
     'setup': '',
     'check': '',
@@ -135,6 +138,8 @@ def _check_kinds(given: Row) -> None:
     for name, value in given.items():
         if type(value) is not type(DEFAULTS[name]):
             raise Refused(f'The setting {name} is like {DEFAULTS[name]!r}.')
+    if not 0 <= given.get('reserve', 0) <= 100:
+        raise Refused('The setting reserve is a percentage from 0 to 100. 0 is off.')
     numbers = given.get('at_most', {}).values()
     if any(type(number) is not int or number < 0 for number in numbers):
         raise Refused('The setting at_most holds whole numbers.')
@@ -221,7 +226,7 @@ def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
         'auto', 'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents',
-        'decision_kinds', 'agent', 'free_when',
+        'decision_kinds', 'agent', 'free_when', 'reserve',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
