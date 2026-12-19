@@ -338,14 +338,12 @@ def _see_sessions(store: Store, name: str, seen: list[Row], looked: float) -> No
         store.tell(project, 'sessions')
 
 
-def _see_branches(store: Store, name: str, space: str, found: list[Row]) -> None:
-    """`space`: the project, or the project and one of its further repositories."""
-    project, _, repo = space.partition('.')
+def _see_branches(store: Store, name: str, project: str, found: list[Row]) -> None:
     if store.one('SELECT id FROM projects WHERE id = ?', project) is None:
         return
     here = store.all('SELECT name, data FROM branches WHERE project = ? AND machine = ?', project, name)
-    before = {r['name']: r['data'] for r in here if r['name'].rpartition(':')[0] == repo}
-    after = {projects.shown_as(repo, b['name']): b for b in found}
+    before = {r['name']: r['data'] for r in here}
+    after = {b['name']: b for b in found}
     # A server may delete a branch once it is merged. That this machine saw it on the main branch is kept.
     after |= {n: {**b, 'gone': True} for n, b in before.items() if n not in after and landed.stays_known(b)}
     if before == after:
@@ -361,7 +359,7 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
     """One line per branch, with every machine it is on and the ticket it is for."""
     who.may_use(project)
     rows = tickets.board(store, who, project)
-    by_branch = {projects.shown_as(t['repo'], t['branch']): t['key'] for t in rows if t['branch']}
+    by_branch = {t['branch']: t['key'] for t in rows if t['branch']}
     out: dict[str, Row] = {}
     for row in store.all('SELECT * FROM branches WHERE project = ? ORDER BY name', project):
         data = row['data']
@@ -386,21 +384,19 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
     return sorted(out.values(), key=lambda b: -b['at'])
 
 
-def ask_to_look(store: Store, project: str, key: str) -> bool:
-    """Leaves a job for each machine that is on and works with the repositories of this ticket: fetch now, and
-    tell what you see. Says whether there is one. A job that still waits there is enough."""
-    ticket = tickets.get(store, project, key)
-    repos = {ticket['repo'], *(tickets.get(store, project, one)['repo'] for one in ticket['covers'])}
-    spaces = {projects.place(store, project, repo)['space'] for repo in repos}
+def ask_to_look(store: Store, project: str) -> bool:
+    """Leaves a job for each machine that is on and works with this project: fetch now, and tell what you
+    see. Says whether there is one. A job that still waits there is enough."""
     asked = False
     for one in machines(store):
-        for space in spaces & set(one['report'].get('setup') or {}) if one['on'] else ():
-            asked = True
-            waiting = store.all(
-                "SELECT payload FROM jobs WHERE machine = ? AND kind = 'see' AND state = 'waiting'", one['id']
-            )
-            if {'space': space} not in [job['payload'] for job in waiting]:
-                _job(store, one['id'], 'see', '', {'space': space})
+        if not one['on'] or project not in (one['report'].get('setup') or {}):
+            continue
+        asked = True
+        waiting = store.all(
+            "SELECT payload FROM jobs WHERE machine = ? AND kind = 'see' AND state = 'waiting'", one['id']
+        )
+        if {'project': project} not in [job['payload'] for job in waiting]:
+            _job(store, one['id'], 'see', '', {'project': project})
     return asked
 
 
@@ -666,7 +662,7 @@ class Wish:
     line: Row | None = None  # of the schedule of the project: then there is no ticket
 
 
-NO_TICKET = {'key': '', 'area': '', 'repo': '', 'state': ''}
+NO_TICKET = {'key': '', 'area': '', 'state': ''}
 
 
 class Scene:
@@ -713,11 +709,6 @@ class Scene:
 
     def places_taken(self, machine: str) -> str:
         return _places_taken(self.store, machine)
-
-    @cached_property
-    def address(self) -> dict[str, str]:
-        """Where each repository of the project is, by its name there; '' is the first one."""
-        return {one['name']: one['address'] for one in projects.places(self.project)}
 
 
 def why_not(here: Scene, wish: Wish) -> Reason | None:
@@ -819,14 +810,6 @@ def _no_role(here: Scene, wish: Wish) -> Reason | None:
     return None
 
 
-def _no_repository(here: Scene, wish: Wish) -> Reason | None:
-    repo = wish.ticket['repo']
-    if repo not in here.address:
-        text = f'This project has no repository called {repo} any more.'
-        return Reason('repo', f'{text} Choose another one on the ticket, or the owner adds it again.')
-    return None
-
-
 def _had_its_sessions(here: Scene, wish: Wish) -> Reason | None:
     key = wish.ticket['key']
     had = here.at_ceiling.get(key)
@@ -855,23 +838,20 @@ def _no_machine(here: Scene, wish: Wish) -> Reason | None:
 
 def _place(here: Scene, wish: Wish) -> tuple[str, Reason | None]:
     """The machine this session goes to: of those it may go to, the first with a place. Else why none."""
-    return here.once(
-        _place_for, here, wish.machine, wish.role, wish.ticket['repo']
-    )  # fmt: skip
+    return here.once(_place_for, here, wish.machine, wish.role)
 
 
-def _place_for(here: Scene, wish: str, role: str, repo: str) -> tuple[str, Reason | None]:
+def _place_for(here: Scene, wish: str, role: str) -> tuple[str, Reason | None]:
     able, why = _able_machines(here.machines, here.settings, wish, role)
     if why:
         return '', Reason('machine', why)
-    takes = [m for m in able if _takes(m, here.address[repo])]
-    if not takes and not here.address[repo]:
+    takes = [m for m in able if _takes(m, here.project['repo'])]
+    if not takes and not here.project['repo']:
         text = 'This project has no repository yet: the owner gives its address in the project settings.'
         return '', Reason('repo', text)
     if not takes:
         one = f'{able[0]["name"]} does not take' if len(able) == 1 else 'No machine that is on takes'
-        what = f'the repository {repo}' if repo else 'this project'
-        return '', Reason('machine', f'{one} {what}. The runner.toml on a machine says what it takes.')
+        return '', Reason('machine', f'{one} this project. The runner.toml on a machine says what it takes.')
     for place in takes:
         if not here.once(here.places_taken, place['id']):
             return place['id'], None
@@ -917,7 +897,7 @@ def _not_by_itself(here: Scene, wish: Wish) -> Reason | None:
 RAISE = 'The owner can raise the number in the project settings.'
 # What stops everybody, in the order it is told.
 STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, _no_role, _no_repository, _had_its_sessions,
+    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, _no_role, _had_its_sessions,
     _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
 )  # fmt: skip
 # What the board says of a free ticket. It stops nobody who may hand out work.
@@ -927,7 +907,7 @@ HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
 
 # The same for a session on a schedule, which has no ticket.
 RUN_STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _is_archived, _no_role, _no_repository, _run_before, _no_machine, _day_is_full, _agent_is_busy,
+    _is_archived, _no_role, _run_before, _no_machine, _day_is_full, _agent_is_busy,
     _plan_is_full,
 )  # fmt: skip
 
@@ -1011,7 +991,7 @@ TITLE = 200  # signs of the title of each
 
 
 def _run_prompt(here: Scene, line: Row) -> str:
-    its, settings = projects.place(here.store, here.id, ''), here.settings
+    settings = here.settings
     open = [one for one in tickets.findable(here.store, here.id, settings) if one['open']]
     known = spoken.build(
         spoken.by(KAIROS, 'known', ticket=one['key'], type=one['type'], title=one['title'][:TITLE])
@@ -1023,7 +1003,7 @@ def _run_prompt(here: Scene, line: Row) -> str:
     parts = [
         f'You are the session on a schedule called {line["name"]}. Nobody wrote a ticket for this and nobody'
         ' reads along. Do once what your role says, and stop.',
-        f'You work in a copy of the repository that is thrown away, on the newest {its["branch"]}.',
+        f'You work in a copy of the repository that is thrown away, on the newest {settings["branch"]}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
         f"The project's check: {settings['check']}" if settings['check'] else '',
         f'You may use {_minutes(line["minutes"])}{cost}. Then you are stopped, so add each finding as soon'
@@ -1205,14 +1185,12 @@ def _under(store: Store, gate: Row) -> str:
 
 def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str) -> str:
     states = ' -> '.join(s['id'] for s in settings['states'])
-    its = projects.place(store, ticket['project'], ticket['repo'])
     parts = [
         f'Your ticket is {ticket["key"]}: {ticket["title"]}',
         ticket['body'],
         f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
         _under(store, ticket),
-        f'You are on the branch {ticket["branch"]}; the main branch is {its["branch"]}.',
-        f'You work in the repository {its["name"]}: {its["address"]}' if its['name'] else '',
+        f'You are on the branch {ticket["branch"]}; the main branch is {settings["branch"]}.',
         f'States a ticket goes through: {states}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
         f"The project's check: {settings['check']}" if settings['check'] else '',
@@ -1817,13 +1795,10 @@ def _may_hear(store: Store, id: str) -> bool:
 def _details(store: Store, one: Row) -> Row:
     project = projects.get(store, one['project'])
     settings = project['settings']
-    ticket = tickets.get(store, project['id'], one['ticket']) if one['ticket'] else {'repo': ''}
-    its = projects.place(store, project['id'], ticket['repo'])
     return {
         'project': project['id'],
-        'repo': its['address'],
-        'base': its['branch'],
-        'space': its['space'],
+        'repo': project['repo'],
+        'base': settings['branch'],
         'role': one['role'],
         'lead': is_lead(one),
         'role_text': role_text(store, project['id'], one['role'])

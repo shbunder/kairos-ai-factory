@@ -268,7 +268,7 @@ def test_others_read_nothing_of_another_project(people: People, project: str) ->
     assert one['why'] == row['why']
 
 
-def test_a_new_project_or_repository_starts_at_once(store: Store, project: str) -> None:
+def test_a_new_project_starts_at_once(store: Store, project: str) -> None:
     """A runner names a repository in `setup` only after it heard of it and fetched it. Until then nothing
     says that the machine does not take it."""
     for allowed in ({'repos': ['github.com/someone/*']}, {}):
@@ -276,10 +276,6 @@ def test_a_new_project_or_repository_starts_at_once(store: Store, project: str) 
         key = tickets.add(store, OWNER, project, 'Work', state='ready')['key']
         assert why(store, key)['rule'] == 'by_hand'
         assert floor.start(store, OWNER, project, key)['machine'] == 'box'
-    projects.update(store, OWNER, project, repos=[{'name': 'kit', 'address': 'https://example.com/kit'}])
-    floor.hello(store, 'box', {**BOX, 'repos': ['github.com/someone/*']})
-    tickets.add(store, OWNER, project, 'Work', key='K-1', state='ready', repo='kit')
-    holds(store, 'machine', 'Box does not take the repository kit', key='K-1')
 
 
 def test_a_real_runner_says_what_it_takes_with_its_first_words(
@@ -293,16 +289,6 @@ def test_a_real_runner_says_what_it_takes_with_its_first_words(
     projects.create(store, OWNER, 'new', 'New', '', 'https://github.com/someone/new')
     tickets.add(store, OWNER, 'new', 'Work', key='N-1', state='ready')
     assert floor.ticket(store, OWNER, 'new', 'N-1')['why']['rule'] == 'by_hand'
-
-
-def test_its_repository_is_gone(store: Store, project: str) -> None:
-    """The owner may take a repository out of a project while tickets still name it."""
-    projects.update(store, OWNER, project, repos=[{'name': 'more', 'address': 'https://example.com/more'}])
-    ready(store, 'T-2')
-    tickets.add(store, OWNER, project, 'Work', key='T-1', state='ready', repo='more')
-    projects.update(store, OWNER, project, repos=[])
-    holds_still(store, 'repo', 'no repository called more')
-    assert hand_out(store) == ['T-2']
 
 
 def test_its_state_is_gone(store: Store, project: str) -> None:
@@ -354,7 +340,6 @@ def another(**told: object) -> Callable[[Store], None]:
 
 AGENTS = projects.DEFAULTS['agents']
 STRANGE: dict[str, Callable[[Store], None]] = {
-    'a repository that is gone': ticket_is(repo='more'),
     'a state that is gone': ticket_is(state='limbo'),
     'no state': ticket_is(state=''),
     'an agent that is gone': ticket_is(assignee='painter'),

@@ -124,16 +124,6 @@ def test_two_machines_that_see_different_things(
             tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
 
 
-def test_a_branch_of_a_further_repository_is_its_own(store: Store, builder: Who) -> None:
-    more = [{'name': 'kit', 'address': 'https://github.com/someone/kit.git', 'branch': 'trunk'}]
-    projects.update(store, OWNER, 'thing', repos=more)
-    tickets.edit(store, OWNER, 'thing', 'T-1', repo='kit')
-    sees(store, ahead=0)  # the branch of that name in the first repository
-    sees(store, project='thing.kit')
-    with pytest.raises(Refused, match='kit:story/T-1 not on trunk'):
-        tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
-
-
 def test_a_gate_takes_along_only_what_is_on_main(store: Store, builder: Who) -> None:
     tickets.add(store, OWNER, 'thing', 'Both', key='G-1', type='gate', covers=['T-1'])
     for key in ('T-1', 'G-1'):
@@ -314,7 +304,7 @@ def test_the_machines_that_are_on_are_asked_to_look_again(store: Store, builder:
     store.run("UPDATE machines SET seen = 0 WHERE id = 'laptop'")
     for _ in range(2):  # one that still waits there is enough
         refused(store, builder, 'asked to look again: .*try again in half a minute')
-    assert looks(store) == [{'machine': 'box', 'payload': {'space': 'thing'}}]
+    assert looks(store) == [{'machine': 'box', 'payload': {'project': 'thing'}}]
     floor.take(store, 'box')  # it may have looked before this try
     refused(store, builder, 'asked to look again')
     assert len(looks(store)) == 2

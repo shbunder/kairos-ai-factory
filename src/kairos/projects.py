@@ -14,7 +14,7 @@ from kairos.who import Who
 # What may be said about a project that is there.
 NEW: Shape = {'id': str, 'name': str, 'about': str, 'repo': str, 'settings': dict}
 CHANGE: Shape = {
-    'name': str, 'about': str, 'repo': str, 'repos': [dict], 'archived': bool, 'settings': dict,
+    'name': str, 'about': str, 'repo': str, 'archived': bool, 'settings': dict,
 }  # fmt: skip
 COLUMNS = ('backlog', 'active', 'closed')
 # By which people know a lead, on the page and in its agent's own app.
@@ -270,9 +270,7 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         raise Refused('A session does not change the rules it works under. The owner does.', 403)
     project = get(store, id)
     fields = {
-        k: v
-        for k, v in changes.items()
-        if k in ('name', 'about', 'repo', 'repos', 'archived') and v is not None
+        k: v for k, v in changes.items() if k in ('name', 'about', 'repo', 'archived') and v is not None
     }
     if changes.get('settings'):
         fields['settings'] = _settings(who, changes['settings'], project['settings'])
@@ -283,9 +281,6 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         check_address(fields['repo'])
     if 'archived' in fields:
         who.only_owner('archive a project')
-    if 'repos' in fields and fields['repos'] != project['repos']:
-        who.only_owner("change a project's repositories")
-        _check_repos(store, id, fields.get('repo', project['repo']), fields['repos'])
     if fields.get('repo') and (other := by_repo(store, fields['repo'])) and other['id'] != id:
         raise Refused(f'That repository already belongs to the project {other["id"]}.', 409)
     if fields:
@@ -331,64 +326,16 @@ def get(store: Store, id: str) -> Row:
 
 
 def by_repo(store: Store, url: str) -> Row | None:
-    """The project this repository belongs to, as its first one or as one more."""
+    """The project this repository belongs to."""
     wanted = repo_key(url)
-    rows = store.all('SELECT id, repo, repos FROM projects') if wanted else []
-    found = next((row['id'] for row in rows if wanted in _keys(row)), None)
+    rows = store.all("SELECT id, repo FROM projects WHERE repo != ''") if wanted else []
+    found = next((row['id'] for row in rows if repo_key(row['repo']) == wanted), None)
     return get(store, found) if found else None
-
-
-def _keys(row: Row) -> set[str]:
-    return {repo_key(one) for one in [row['repo']] + [r['address'] for r in row['repos']] if one}
-
-
-def _check_repos(store: Store, id: str, first: str, more: Any) -> None:
-    """More repositories of one project: each with a short name of its own and a plain address."""
-    if not isinstance(more, list) or not all(isinstance(one, dict) for one in more):
-        raise Refused('More repositories are a list, each with a name and an address.')
-    names = [str(one.get('name', '')) for one in more]
-    if len(set(names)) != len(names) or not all(re.fullmatch(r'[a-z][a-z0-9-]{0,29}', n) for n in names):
-        raise Refused('Each further repository needs a short name of its own: small letters, digits, dashes.')
-    for one in more:
-        if set(one) - {'name', 'address', 'branch'} or not one.get('address'):
-            raise Refused('A further repository has a name, an address, and a main branch if it differs.')
-        check_address(one['address'])
-        other = by_repo(store, one['address'])
-        if repo_key(one['address']) == repo_key(first) or (other and other['id'] != id):
-            raise Refused(f'The repository {one["address"]} is already in use.', 409)
-
-
-def places(project: Row) -> list[Row]:
-    """Each repository of a project: its name ('' for the first), address and main branch, and `space`:
-    what its folders go by on a machine."""
-    base = project['settings']['branch']
-    first = {'name': '', 'address': project['repo'], 'branch': base, 'space': project['id']}
-    return [first] + [
-        {
-            'name': one['name'],
-            'address': one['address'],
-            'branch': one.get('branch') or base,
-            'space': f'{project["id"]}.{one["name"]}',
-        }
-        for one in project['repos']
-    ]
 
 
 def counted(n: int, what: str) -> str:
     """A number of things as people say it: 1 session, 2 sessions."""
     return f'{n} {what}{"" if n == 1 else "s"}'
-
-
-def shown_as(repo: str, branch: str) -> str:
-    """A branch of a further repository carries that repository's name, so two never look like one."""
-    return f'{repo}:{branch}' if repo else branch
-
-
-def place(store: Store, id: str, name: str) -> Row:
-    found = next((one for one in places(get(store, id)) if one['name'] == name), None)
-    if found is None:
-        raise Refused(f'This project has no repository called {name}.')
-    return found
 
 
 def overview(store: Store, who: Who) -> list[Row]:

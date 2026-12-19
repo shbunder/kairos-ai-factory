@@ -19,7 +19,7 @@ def move(store: Store, who: Who, project: str, key: str, state: str, why: str = 
             if tickets.get(store, project, key)['unproven'].get('why') != no.why:
                 _show(store, project, key, {'state': state, 'why': no.why})
                 tickets.note(store, project, key, 'unproven', f'Not closed. {no.why}', who, reason=no.why)
-            looks = floor.ask_to_look(store, project, key)
+            looks = floor.ask_to_look(store, project)
             said = no.said
     again = (
         'The machines that are on were asked to look again: if it just landed, try again in half a minute.'

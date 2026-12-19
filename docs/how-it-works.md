@@ -284,9 +284,9 @@ Four, each small and replaceable:
 1. **Runner to hub**, HTTPS, always started by the runner: `/api/runner/hello`, `report`, `take`, `jobs/{id}` and `sessions/{id}`. No machine needs an open port. A runner works only with the same version of Kairos as the hub: with another one it gets no work, and both its log and the first page say which version it has and how to renew it.
 2. **Any coding agent to hub**, [MCP](https://modelcontextprotocol.io) at `/mcp`. Whatever speaks MCP can work with tickets and documents, also without a runner.
 3. **Runner to coding agent**, the class `CodingAgent` in `src/kairos/runner/agents`. Claude Code is the first: see [another agent](another-agent.md).
-4. **Project to hub**: only the addresses of its repositories. A project's own rules, roles (`roles/builder` and so on) and screens are documents and data in the hub.
+4. **Project to hub**: only the address of its repository. A project's own rules, roles (`roles/builder` and so on) and screens are documents and data in the hub.
 
-A project has one repository or several. The owner adds further ones on the settings page, each with a short name. A ticket is for one of them, the first unless it says otherwise, and its session works in that repository, on that repository's main branch. On a machine each repository has folders of its own, and a branch of a further repository is shown with its name in front, as in `kit:story/T-4`. A machine works on the repositories its own settings allow, so a project can have one repository on one machine and another elsewhere.
+A project has one repository. A machine works on the repositories its own settings allow.
 
 ## Who may do what
 

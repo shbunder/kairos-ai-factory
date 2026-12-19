@@ -13,7 +13,7 @@ from kairos.who import KAIROS, Who
 TYPES = ('story', 'bug', 'finding', 'task', 'gate')
 EDITABLE: Shape = {
     'title': str, 'body': str, 'done_when': str, 'type': str, 'milestone': str, 'area': str, 'priority': int,
-    'blocked_by': [str], 'branch': str, 'covers': [str], 'repo': str, 'assignee': str,
+    'blocked_by': [str], 'branch': str, 'covers': [str], 'assignee': str,
 }  # fmt: skip
 # What a request may say about a ticket. `add` and `edit` have switches beside these, for Kairos itself.
 NEW: Shape = {'key': str, 'state': str, **EDITABLE}
@@ -114,7 +114,7 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     settings = here.settings
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
-        ' covers, repo, assignee, unproven, position, version,'
+        ' covers, assignee, unproven, position, version,'
         ' updated FROM tickets WHERE project = ?'
         ' ORDER BY position, key',
         project,
@@ -231,8 +231,6 @@ def _clean(store: Store, project: str, fields: Row, key: str | None = None) -> R
         if blocker == key:
             raise Refused('A ticket cannot wait for itself.')
         get(store, project, blocker)
-    if fields.get('repo'):
-        projects.place(store, project, fields['repo'])
     if fields.get('assignee'):
         crew.check_assignee(store, projects.get(store, project), fields['assignee'])
     return fields
@@ -316,7 +314,7 @@ def add(
             chosen['found_by'] = who.session
         _check_covers(store, project, key, chosen.get('type', 'story'), chosen.get('covers') or [])
         if not history and any(s['id'] == state and s['column'] == 'closed' for s in settings['states']):
-            bare = {'key': key, 'repo': '', 'branch': '', 'type': 'story', 'covers': []}
+            bare = {'key': key, 'branch': '', 'type': 'story', 'covers': []}
             _check_landed(store, who, project, {**bare, **chosen}, state)
         last = store.one('SELECT MAX(position) AS p FROM tickets WHERE project = ?', project)
         store.add(

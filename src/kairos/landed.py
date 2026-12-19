@@ -11,11 +11,11 @@ from kairos.store import Row, Store
 def differences(store: Store, project: str, ticket: Row) -> list[str]:
     """Why its work does not count as on the main branch, in words for people. Empty when all of it is there.
     A ticket without a branch has nothing to compare."""
-    its = projects.place(store, project, ticket['repo'])
-    if not ticket['branch'] or not its['address']:
+    its, branch = projects.get(store, project), ticket['branch']
+    main = its['settings']['branch']
+    if not branch or not its['repo']:
         return []
-    branch = projects.shown_as(its['name'], ticket['branch'])
-    if ticket['branch'] == its['branch']:
+    if branch == main:
         return [f'Its branch is {branch}, the main branch itself: that does not show what was done.']
     rows = store.all(
         "SELECT b.data, COALESCE(json_extract(m.report, '$.name'), b.machine) AS called FROM branches b"
@@ -40,8 +40,7 @@ def differences(store: Store, project: str, ticket: Row) -> list[str]:
             n = one.get('ahead', 0)
             where = ' on the server' if one.get('server') else ''
             out.append(
-                f'{projects.counted(n, "commit")} of {branch}{where} not on {its["branch"]},'
-                f' as {one["on"]} sees it.'
+                f'{projects.counted(n, "commit")} of {branch}{where} not on {main}, as {one["on"]} sees it.'
             )
     return out
 
