@@ -123,10 +123,53 @@ def is_plain(repo: str) -> bool:
 
 def allowed(repo: str, patterns: Iterable[str]) -> bool:
     """Whether a machine that may work on these, like github.com/me/*, may work on this repository. Its
-    runner keeps to it, and the hub tells by it beforehand. A pattern may also be a whole address, as the
-    settings page shows it: it means the same repository."""
+    runner keeps to it, and the hub tells by it beforehand.
+
+    A line that is a whole address, as the settings page shows it, is read as git reads it: the same
+    repository, host, port and path, and a `*` in its path. Any other line means what it always meant: it is
+    matched against `repo_key`, as before. A whole address that cannot be read for certain allows nothing."""
     key = repo_key(repo)
-    return bool(key) and is_plain(repo) and any(fnmatchcase(key, repo_key(one).lower()) for one in patterns)
+    if not (key and is_plain(repo)):
+        return False
+    here = read_whole(repo)
+    for one in patterns:
+        if not is_whole(one):
+            if fnmatchcase(key, one.lower()):
+                return True
+            continue
+        there = read_whole(one, pattern=True)
+        if here and there and here[:2] == there[:2] and fnmatchcase(here[2], there[2]):
+            return True
+    return False
+
+
+WHOLE_START = re.compile(r'(?:https?|ssh|git)://|[^@/:\s]+@[^/:]+:')  # where a whole address begins
+SCHEME_FORM = re.compile(r'(?:https?|ssh|git)://(?:[^@/]*@)?([A-Za-z0-9.-]+)(?::([0-9]+))?/(.*)')
+SCP_FORM = re.compile(r'[^@/:\s]+@([A-Za-z0-9.-]+):(.+)')
+
+
+def is_whole(line: str) -> bool:
+    """Whether a line is written as a whole address, such as https://host/a/b or git@host:a/b. Only the colon
+    of the second form separates the host from the path: a port in the first is not a piece of the path."""
+    return bool(WHOLE_START.match(line))
+
+
+def read_whole(line: str, pattern: bool = False) -> tuple[str, str, str] | None:
+    """(host, port, path) of a whole address, all in small letters, the path as `repo_key` ends it. None when
+    it cannot be read for certain. A pattern may have `*`, `?` and `[` in its path; an address may not."""
+    if not is_plain(line):
+        return None
+    scheme, scp = SCHEME_FORM.fullmatch(line), SCP_FORM.fullmatch(line)
+    if scheme:
+        host, port, path = scheme.group(1), scheme.group(2) or '', scheme.group(3)
+    elif scp:  # the colon is the only separator: no port here
+        host, port, path = scp.group(1), '', scp.group(2)
+    else:
+        return None
+    path = re.sub(r'(\.git)?/*$', '', path).lower()
+    if not path or (not pattern and re.search(r'[*?\[\]]', path)):
+        return None
+    return host.lower(), port, path
 
 
 def _check_kinds(given: Row) -> None:
