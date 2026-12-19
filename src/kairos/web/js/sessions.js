@@ -51,7 +51,7 @@ export function Sessions({ project, part, sessions, overview, asks }) {
   return html`<div class="split open">
     <nav aria-label="Sessions"><a class="item" style="display:flex;align-items:center" href=${base}><${Icon} name="chevron-left" size=${14} cls="dim" /><span class="name">Who is at work</span></a>
       ${GROUPS.map(([title, states]) => { const here = sessions.filter((s) => states.includes(s.state)); return here.length > 0 && html`<h2 class="cap">${title}</h2>${here.map((s) => html`<a key=${s.id} class="item ${open === s.id ? 'on' : ''}" href=${`${base}/${s.id}`}>
-        <div class="row"><${Face} who=${s.who} team=${project.team} size=${14} state=${s.state} cls=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'} /><span class="name cut">${s.who.name}</span><span class="grow"></span><${Doing} s=${s} />${s.role === 'orchestrator' && project.settings.coordinator && html`<span class="chip">coordinator</span>`}</div>
+        <div class="row"><${Face} who=${s.who} team=${project.team} size=${14} cls=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'} /><span class="name cut">${s.who.name}</span><span class="grow"></span><${Doing} s=${s} />${s.role === 'orchestrator' && project.settings.coordinator && html`<span class="chip">coordinator</span>`}</div>
         ${(s.about || !s.ours) && html`<div class="dim cut">${s.about || s.name}</div>`}<div class="row faint" style="font-size:12px"><${Where} machines=${overview.machines} id=${s.machine} /><span class="grow"></span><span>${states[0] === 'ended' ? ago(s.updated) : lasted(s.started)}</span></div>
         ${s.state === 'working' && html`<div class="meander" style="opacity:.5;margin-top:2px"></div>`}</a>`)}`; })}
     </nav>
@@ -82,7 +82,7 @@ function Session({ id, project, overview, ask }) {
   const lead = s.lead_of !== null && project.team.find((one) => one.lead && one.id === s.role);
   return html`<div class="head">
       <a class="tool phone-only" aria-label="Who is at work" href=${`/p/${project.id}/sessions`}><${Icon} name="chevron-left" size=${18} /></a>
-      <${Status} state=${s.state} /><div class="grow"><h1 class="cut">${s.called}</h1></div>
+      <h1><${Status} state=${s.state} /><span class="cut">${s.called}</span></h1><span class="grow"></span>
       ${!s.ticket && html`<span class="dim">${DOING(s)}</span>`}${s.ticket && html`<a class="chip mono" href=${`/p/${project.id}/board/${s.ticket}`}>${s.ticket}</a>`}
       <${Open} s=${s} />
       ${speaks && !over && html`<button class="btn quiet stop" disabled=${stopping} onClick=${async () => { setStopping(true); if (!(await act('POST', `sessions/${id}/stop`))) setStopping(false); }}><${Icon} name="circle-stop" size=${14} />${stopping ? 'Stopping' : 'Stop'}</button>`}

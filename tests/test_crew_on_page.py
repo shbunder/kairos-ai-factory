@@ -13,11 +13,11 @@ from test_leads import FOUR, agents
 from kairos import crew, projects
 from kairos.errors import Refused
 from kairos.hub import WEB
+from kairos.runner.agents import claude_code
 from kairos.store import Store
 from kairos.who import OWNER
 
 CODE = (WEB / 'js' / 'leads.js').read_text()
-ADDED = [{'id': one, 'lead': True} for one in ('writer', 'lawyer', 'teacher')]
 
 
 def page(ask: str, *given: object) -> object:
@@ -27,25 +27,36 @@ def page(ask: str, *given: object) -> object:
     return json.loads(subprocess.run(node, input=program, capture_output=True, text=True, check=True).stdout)
 
 
-def test_each_lead_has_a_colour_of_its_own_and_keeps_it() -> None:
-    four = [{'id': one, 'lead': True} for one in FOUR]
-    worker = {'id': 'builder', 'lead': False}
-    every = page('tints(given)', *four, worker, *ADDED)
-    assert isinstance(every, dict)
-    assert [every[one] for one in FOUR] == [1, 2, 3, 4]
-    assert len(set(every.values())) == 7
-    assert 'builder' not in every
-    # Not its place but its id gives the colour, and one that comes later takes nobody's.
-    assert page('tints(given)', ADDED[0])['writer'] == every['writer']
-    assert page('tints(given)', *four[:1], *ADDED[:2])['lawyer'] == every['lawyer']
+def test_each_lead_has_a_colour_and_the_owner_chooses_another(hub: Hub, project: str) -> None:
+    def colours() -> dict[str, str]:
+        (one,) = hub.web.get('/api/overview').json()['projects']
+        return {x['id']: x.get('colour', '') for x in one['team']}
+
+    first = colours()
+    assert [first[one] for one in FOUR] == ['blue', 'purple', 'pink', 'green']
+    assert first['builder'] == ''
+    own = [{'id': one, 'name': one, 'lead': True} for one in ('writer', 'lawyer')]
+    changed = [*agents(hub.store, design={'colour': 'cyan'}), *own]
+    projects.update(hub.store, OWNER, project, settings={'agents': changed})
+    assert colours()['design'] == 'cyan'
+    assert colours()['writer'] in projects.COLOURS
+    writer = colours()['writer']
+    projects.update(hub.store, OWNER, project, settings={'agents': [own[0], *changed[:-2]]})
+    assert colours()['writer'] == writer  # whoever comes or goes
+    with pytest.raises(Refused, match='colour of a lead is one of'):
+        projects.update(
+            hub.store, OWNER, project, settings={'agents': agents(hub.store, design={'colour': 'mauve'})}
+        )
 
 
-def test_every_colour_is_there_in_light_and_dark() -> None:
-    dark, light = (WEB / 'app.css').read_text().split(':root[data-theme=light]')
-    for n in range(1, 8):
-        assert f'--tint-{n}:' in dark
-        assert f'--tint-{n}:' in light
-        assert re.search(rf'\.tint-{n} {{', light)
+def test_every_colour_is_there_on_the_page_in_light_and_dark_and_in_claude() -> None:
+    assert page('COLOURS') == list(projects.COLOURS)
+    assert set(projects.COLOURS) == claude_code.COLOURS
+    dark, light = (WEB / 'sdk.css').read_text().split(':root[data-theme=light]')
+    for one in projects.COLOURS:
+        assert f'--tint-{one}:' in dark
+        assert f'--tint-{one}:' in light
+        assert f'.tint-{one} {{' in (WEB / 'app.css').read_text()
 
 
 @pytest.mark.parametrize(
@@ -142,10 +153,11 @@ def in_files(files: Path, ask: str) -> str:
     Object.assign(globalThis, { innerWidth: 1400, history: { pushState: (a, b, to) => went.push(to) } });
     globalThis.location = { pathname: '/p/thing/board', search: '?lead=design' };
     const { go } = await import('./lib.js');
-    const { Leads } = await import('./crew.js');
+    const { Tabs } = await import('./crew.js');
     const { Chat } = await import('./chat.js');
     const team = [{ id: 'design', name: 'Design', kind: 'agent', lead: true }];
-    const open = { sessions: [], asks: [], me: '', machines: [], here: '/', leads: team, id: 'design' };
+    const open = { sessions: [], asks: [], me: '', machines: [], here: '/', leads: team, id: 'design',
+        overview: { me: { id: '' }, machines: [] } };
     const given = (role) => ({ project: { id: 'thing', role, team }, ...open });
     """
     node = ['node', '--input-type=module']
@@ -155,10 +167,16 @@ def in_files(files: Path, ask: str) -> str:
 
 @pytest.mark.parametrize(('role', 'sees'), [('owner', 'true'), ('member', 'false'), ('guest', 'false')])
 def test_only_who_rules_sees_the_leads_and_a_box_to_write_in(files: Path, role: str, sees: str) -> None:
-    assert (
-        in_files(files, f"console.log(!!JSON.stringify(Leads(given('{role}')))?.includes('Talk to'))") == sees
-    )
-    assert in_files(files, f"console.log(Chat(given('{role}')).type.name === 'Talk')") == sees
+    shown = in_files(
+        files,
+        """const names = [];
+        const look = (one) => {
+          if (Array.isArray(one)) one.forEach(look);
+          else if (one?.type) { names.push(one.type.name); look(one.props.children); }
+        };
+        look(Chat(given('ROLE'))); console.log(names.join())""".replace('ROLE', role),
+    ).split(',')
+    assert [str(name in shown).lower() for name in ('Tabs', 'Talk')] == [sees, sees]
 
 
 def test_a_new_lead_gets_an_id_the_hub_takes(files: Path) -> None:

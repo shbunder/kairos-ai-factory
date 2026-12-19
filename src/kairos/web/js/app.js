@@ -9,7 +9,7 @@ import { Docs } from './docs.js';
 import { Decisions } from './decisions.js';
 import { Screen, KIND_ICON } from './screens.js';
 import { Chat } from './chat.js';
-import { Leads } from './crew.js';
+import { leadNow } from './leads.js';
 import { LeadSetUp } from './leadsetup.js';
 import { withLead } from './leads.js';
 import { Settings, ProjectSettings } from './settings.js';
@@ -75,11 +75,19 @@ function Activity({ project }) {
 function Asks({ asks }) {
   const [open, set] = useState(false);
   if (!asks.length) return null;
-  return html`<button class="askbar" aria-expanded=${String(open)} onClick=${() => set(!open)}><${Icon} name="hand" size=${15} width=${1.9} /><span class="cut grow">${asks.length === 1 ? asks[0].question : `${asks.length} things wait for you: ${asks[0].question}`}</span><${Icon} name=${open ? 'chevron-down' : 'chevron-right'} size=${15} /></button>
-    ${open && html`<div class="asks" style="flex:none;max-height:56vh;overflow:auto;padding:12px 16px;border-bottom:1px solid var(--line)">${asks.map((a) => html`<${Ask} key=${a.id} ask=${a} />`)}</div>`}`;
+  return html`<div class="panel wants"><button class="askbar" aria-expanded=${String(open)} onClick=${() => set(!open)}><${Icon} name="hand" size=${15} width=${1.9} /><span class="cut grow">${asks.length === 1 ? asks[0].question : `${asks.length} things wait for you: ${asks[0].question}`}</span><${Icon} name=${open ? 'chevron-down' : 'chevron-right'} size=${15} /></button>
+    ${open && html`<div class="asks" style="flex:none;max-height:56vh;overflow:auto;padding:12px 16px">${asks.map((a) => html`<${Ask} key=${a.id} ask=${a} />`)}</div>`}</div>`;
 }
 
 const Newer = () => html`<div class="newer" role="status"><${Icon} name="refresh-cw" size=${15} /><span class="grow">There is a newer version of this page.</span><button class="btn" onClick=${() => location.reload()}>Load it</button></div>`;
+
+// The gap between the page and the chat: drag it, or use the arrow keys, to give one of them more room.
+function Sash({ width, set, right }) {
+  const fit = (w) => Math.round(Math.min(Math.max(w, 240), Math.max(240, innerWidth - 480)));
+  const by = { ArrowLeft: right ? -24 : 24, ArrowRight: right ? 24 : -24 };
+  const drag = (e) => { e.preventDefault(); const [from, at] = [e.clientX, width]; const move = (m) => set(fit(at + (right ? m.clientX - from : from - m.clientX))); const end = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', end); document.body.classList.remove('sizing'); }; document.body.classList.add('sizing'); addEventListener('pointermove', move); addEventListener('pointerup', end); };
+  return html`<div class="sash" role="separator" aria-orientation="vertical" aria-label="Width of the chat" aria-valuenow=${width} aria-valuemin="240" tabindex="0" title="Drag to resize" onPointerDown=${drag} onDblClick=${() => set(380)} onKeyDown=${(e) => { if (by[e.key]) { e.preventDefault(); set(fit(width + by[e.key])); } }}></div>`;
+}
 
 function App() {
   const { at, here, talking } = useAddress();
@@ -90,6 +98,7 @@ function App() {
   const [last, setLast] = remembered('project', null);
   const [settingUp, setSettingUp] = useState(null); // a lead, by its id; empty is a new one
   const [talksWith, setWith] = remembered('lead', 'orchestrator');
+  const [width, setWidth] = remembered('chat-width', 380);
   const [finding, setFinding] = useState(false);
   const [tip, setTip] = useState(null);
   const { data: overview, error, again } = useData('overview', '', ['projects', 'people', 'tickets', 'asks', 'machines', 'sessions', 'decisions']);
@@ -101,12 +110,13 @@ function App() {
   const rules = inProject && project && mayRule(project);
   const talk = (id) => go(withLead(here, id));
   const stopTalking = () => { setChat(false); go(withLead(here, ''), false, true); };
+  const toggle = () => { if (talking) stopTalking(); else if (rules) talk(lead.id); };
   const brought = (useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens']).data || []).filter((one) => !one.standard);
 
   useEffect(() => listen(setLive, (version) => setNewer(isNewer(version))), []);
-  useEffect(() => { document.documentElement.dataset.theme = look.theme; }, [look.theme]);
+  document.documentElement.dataset.theme = look.theme; // before what is drawn below, which reads it
   useEffect(() => { if (at[0] === 'p' && at[1] !== last) setLast(at[1]); }, [at[1]]);
-  useEffect(() => { const key = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); setFinding((on) => !on); } if ((e.metaKey || e.ctrlKey) && e.key === 'j') { e.preventDefault(); if (talking) stopTalking(); else if (rules) talk(lead.id); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [here, rules, lead?.id]);
+  useEffect(() => { const key = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); setFinding((on) => !on); } if ((e.metaKey || e.ctrlKey) && e.key === 'j') { e.preventDefault(); toggle(); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [here, rules, lead?.id]);
   // The address says whose conversation is open. A wide page opens the last one again, in each project you come to.
   useEffect(() => { if (rules && chat && !talking && innerWidth > 1180) go(withLead(here, lead.id), true); }, [rules && project.id]);
   useEffect(() => { if (rules && leads.some((one) => one.id === talking)) { setWith(talking); setChat(true); } }, [rules, talking]);
@@ -132,15 +142,16 @@ function App() {
     : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, decisions: html`<${Decisions} key=${id} project=${project} />`, activity: html`<${Activity} project=${project} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} part=${part[0]} setUp=${setSettingUp} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
   const plan = overview.machines.filter((m) => m.on).flatMap((m) => m.report.plan || []).sort((a, b) => b.percent - a.percent)[0];
   const working = sessions.filter(atWork).length;
+  const key = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl ';
+  const wanted = rules && leads.some((one) => leadNow(one, { sessions: mine, asks, me: overview.me.id, on: true }).state === 'waiting');
 
   return html`<div class="frame ${look.right ? 'right' : ''}">
     <header class="top"><div class="who"><a class="mark ${waiting.length ? 'wants' : off ? 'trouble' : ''}" href="/" aria-label="Kairos, all projects"><${Helmet} size=${25} /></a><${Picker} projects=${overview.projects} project=${inProject ? project : null} asks=${waiting} /></div>
-      <button class="find wide-only" onClick=${() => setFinding(true)}><${Icon} name="search" size=${14} /><span class="grow cut">Search tickets, documents and pages</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '}K</kbd></button>
-      <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button></div></header>
+      <button class="find wide-only" onClick=${() => setFinding(true)}><${Icon} name="search" size=${14} /><span class="grow cut">Search tickets, documents and pages</span><kbd>${key}K</kbd></button>
+      <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button>${rules && html`<button class="tool" style="position:relative" aria-pressed=${String(!!talking)} title=${`${talking ? 'Close' : 'Open'} the chat with the leads (${key}J)`} aria-label="Chat with the leads" onClick=${toggle}><${Icon} name="panel-right" size=${17} />${!talking && wanted && html`<span class="dot waiting" style="position:absolute;top:4px;right:3px"></span>`}</button>`}</div></header>
     <${Bar} project=${project} at=${at} screens=${brought} asks=${waiting} sessions=${mine} tip=${(text, el) => setTip(text && matchMedia('(min-width: 761px)').matches ? { text, box: el.getBoundingClientRect() } : null)} />
-    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asks=${asks} />`}${page}</main>
-    ${talking && inProject && project && html`<${Chat} key=${`${project.id} ${talking}`} project=${project} overview=${overview} sessions=${mine} asks=${asks} leads=${leads} id=${talking} setUp=${setSettingUp} close=${stopTalking} />`}
-    ${inProject && project && html`<${Leads} project=${project} sessions=${mine} asks=${asks} me=${overview.me.id} machines=${overview.machines} here=${here} open=${talking} close=${stopTalking} add=${() => setSettingUp('')} />`}
+    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asks=${asks} />`}<div class="panel grow">${page}</div></main>
+    ${talking && inProject && project && html`<${Sash} width=${width} set=${setWidth} right=${look.right} /><${Chat} key=${project.id} project=${project} overview=${overview} sessions=${mine} asks=${asks} leads=${leads} id=${talking} here=${here} width=${width} setUp=${setSettingUp} add=${() => setSettingUp('')} close=${stopTalking} />`}
     <footer class="status">${!live && html`<span class="c-trouble"><${Icon} name="wifi-off" size=${13} />Not connected, trying again</span>`}
       ${overview.machines.map((m) => html`<a key=${m.id} href="/settings" title=${m.on ? 'On' : 'Off'}><${Icon} name=${MACHINE[m.kind] || 'server'} size=${13} />${m.name}<span class="dot ${m.on ? 'on' : 'off'}"></span></a>`)}<span class="grow"></span>
       ${working > 0 && html`<span class="c-alive">${working} at work<i class="meander" style="width:36px"></i></span>`}${plan && html`<span class=${plan.percent >= 90 ? 'c-trouble' : plan.percent >= 75 ? 'c-bronze' : ''} title=${`${plan.title}${plan.resets ? `, starts again ${plan.resets}` : ''}`}><${Icon} name="gauge" size=${13} />Plan ${plan.percent}% used</span>`}</footer>

@@ -22,6 +22,9 @@ ABOUT = {
     'design': 'Screens, flows, wireframes',
     'architect': 'How it is built, or a review',
 }
+# Until the project chooses another one. Those it adds itself share what is left.
+COLOURS = {ORCHESTRATOR: 'blue', PRODUCT: 'purple', 'design': 'pink', 'architect': 'green'}
+MORE_COLOURS = [one for one in projects.COLOURS if one not in COLOURS.values()]
 PERSON = '@'  # an assignee that begins with this is a person, so no agent's id looks like one
 OWNER = {'kind': 'person', 'id': '@owner', 'name': 'The owner'}
 
@@ -68,8 +71,14 @@ def agent(settings: Row, id: str) -> Row:
         'lead': False,
         **listed,
         'about': listed.get('about') or ABOUT.get(id, ''),
+        'colour': (listed.get('colour') or colour(id)) if lead else '',
         **fixed,
     }
+
+
+def colour(id: str) -> str:
+    """By its id, so that it keeps it, whoever comes or goes."""
+    return COLOURS.get(id) or MORE_COLOURS[sum(id.encode()) % len(MORE_COLOURS)]
 
 
 def called(project: Row, session: Row) -> str:

@@ -1,8 +1,9 @@
 // Settings: of the factory (look, machines, keys) and of one project (states, limits, who works).
-import { html, useState, useEffect, useRef, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast, whatShows } from './lib.js';
+import { html, Strip, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast, whatShows } from './lib.js';
 import { Machine } from './home.js';
 import { Schedule } from './schedule.js';
 import { Face } from './crew.js';
+import { Pages } from './screens.js';
 import { isLead, idOf } from './leadsetup.js';
 
 const KAIROS = 'git+https://github.com/shbunder/kairos-ai-factory';
@@ -100,20 +101,18 @@ function RoleText({ project, one, close }) {
 }
 
 // Who you talk to. Each is set up in the same dialog as beside the page, and that is saved at once.
-const Leads = ({ project, setUp }) => html`<section><h2 style="font-size:13px;margin-bottom:6px">Leads</h2><p class="dim" style="margin-bottom:6px">You talk to these. They stand beside every page of the project. The orchestrator is always there: it alone hears what happens on the board and hands tickets to the workers. Product changes and moves tickets that nobody is at work on; the others add tickets and comment.</p>
+const Leads = ({ project, setUp }) => html`<section><h2 style="font-size:13px;margin-bottom:6px">Leads</h2><p class="dim" style="margin-bottom:6px">You talk to these. Each has a tab in the chat, and is in the Claude app under the same name and in the same colour. The orchestrator is always there: it alone hears what happens on the board and hands tickets to the workers. Product changes and moves tickets that nobody is at work on; the others add tickets and comment.</p>
   ${project.team.filter((one) => one.lead).map((one) => html`<div class="row" key=${one.id} style="padding:5px 0"><${Face} who=${one} team=${project.team} size=${18} /><b>${one.name}</b><span class="dim cut grow">${one.about}</span><button type="button" class="btn quiet" aria-label=${`Set up ${one.name}`} onClick=${() => setUp(one.id)}>Set up</button></div>`)}
   <button type="button" class="btn" style="margin-top:8px" onClick=${() => setUp('')}><${Icon} name="plus" size=${14} />Add a lead</button></section>`;
 
-function Workers({ project, s, set, machines, first }) {
+function Workers({ project, s, set, machines }) {
   const [reading, setReading] = useState(null);
   const [name, setName] = useState('');
-  const here = useRef(null);
   const id = idOf(name);
   const free = id && ![...s.agents, ...project.team].some((x) => x.id === id);
   const change = (one, fields) => set({ ...s, agents: s.agents.map((x) => (x === one ? { ...x, ...fields } : x)) });
   const add = () => { if (free) { set({ ...s, agents: [...s.agents, { id, name: name.trim(), machine: '', at_once: 0 }] }); setName(''); } };
-  useEffect(() => { if (first) here.current?.scrollIntoView({ block: 'start' }); }, []);
-  return html`<section ref=${here}><h2 style="font-size:13px;margin-bottom:6px">Workers</h2><p class="dim" style="margin-bottom:6px">These work on tickets, by themselves: each session is one run of one of them on one ticket. An area with a machine of its own goes before the worker's machine. Model: a name Claude Code knows, such as sonnet or opus; empty is what that machine uses. In the Claude app you can follow and speak to a session there too, from the next time one starts.</p>
+  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Workers</h2><p class="dim" style="margin-bottom:6px">These work on tickets, by themselves: each session is one run of one of them on one ticket. An area with a machine of its own goes before the worker's machine. Model: a name Claude Code knows, such as sonnet or opus; empty is what that machine uses. In the Claude app you can follow and speak to a session there too, from the next time one starts.</p>
     <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Runs on</th><th>Works with</th><th>At once</th><th>Model</th><th>In the Claude app</th><th></th><th></th></tr></thead><tbody>${s.agents.filter((one) => !isLead(one)).map((one) => html`<tr key=${one.id}>
       <td><input class="field" style="width:150px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
       <td><select class="field" style="width:170px" aria-label=${`Where ${one.name} runs`} value=${one.machine || ''} onChange=${(e) => change(one, { machine: e.target.value })}><option value="">As the project</option>${machines.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</select></td>
@@ -152,6 +151,8 @@ const Worker = ({ label, value, agents, set }) => html`<select class="field" sty
 // The two ceilings stay as they were typed until Save, also empty or halfway a number. The hub says what they must be.
 const number = (typed) => (typed === '' ? '' : Number(typed));
 
+const PARTS = [['', 'Project'], ['leads', 'Leads'], ['workers', 'Workers'], ['flow', 'Flow'], ['pages', 'Pages']];
+
 export function ProjectSettings({ project, overview, refresh, part, setUp }) {
   const [s, set] = useState(project.settings);
   const [about, setAbout] = useState(project.about);
@@ -167,29 +168,30 @@ export function ProjectSettings({ project, overview, refresh, part, setUp }) {
   const agents = [...project.settings.agents.filter(isLead), ...s.agents.filter((one) => !isLead(one))];
   const save = async () => { setBusy(true); if (await act('PATCH', `projects/${project.id}`, { about, repo, repos: more.split('\n').map((l) => l.trim().split(/\s+/)).filter((p) => p[0]).map(([name, address = '', branch]) => (branch ? { name, address, branch } : { name, address })), settings: { ...s, agents, sessions_per_ticket: number(s.sessions_per_ticket), sessions_per_day: number(s.sessions_per_day) } })) toast.say('Saved'); refresh(); setBusy(false); };
   const areas = Object.entries(s.areas);
-  return html`<div class="head"><h1>${project.name} settings</h1><span class="grow"></span><button class="btn main-act" disabled=${busy} onClick=${save}>Save</button></div><div class="scroll"><div class="page"><div class="form">
-    <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => setAbout(e.target.value)} /></label>
+  const at = PARTS.some(([id]) => id === part) ? part : '';
+  return html`<div class="head"><${Strip} label="Settings" open=${at}>${PARTS.map(([id, title]) => html`<a key=${id} class="tab ${at === id ? 'on' : ''}" aria-current=${at === id ? 'page' : undefined} href=${`/p/${project.id}/settings${id && `/${id}`}`}>${title}</a>`)}<//>${!['leads', 'pages'].includes(at) && html`<button class="btn main-act" disabled=${busy} onClick=${save}>Save</button>`}</div><div class="scroll"><div class="page"><div class="form ${['workers', 'flow'].includes(at) ? 'roomy' : ''}">
+    ${at === 'leads' && html`<${Leads} project=${project} setUp=${setUp} />`}${at === 'pages' && html`<${Pages} project=${project} />`}
+    ${at === '' && html`    <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => setAbout(e.target.value)} /></label>
     <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => setRepo(e.target.value)} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
     <label class="lab"><span>More repositories of this project, one on each line: a short name, its address, and its main branch if that differs</span><textarea class="field mono" rows=${Math.max(2, more.split('\n').length)} placeholder="kit https://github.com/me/thing-kit" value=${more} onInput=${(e) => setMore(e.target.value)}></textarea></label>
     <${Setup} project=${project} machines=${overview.machines} />
-    <div class="row" style="padding:10px 0"><span class="grow"><b>Start sessions by itself</b><br /><span class="dim">Kairos gives every ready ticket to the agent whose turn it is, within the limits, as long as the Claude plan has room.</span></span><${Switch} label="Start sessions by itself" on=${s.auto} set=${(auto) => set({ ...s, auto })} /></div>
-    <div class="row" style="padding:10px 0"><span class="grow"><b>The orchestrator coordinates</b><br /><span class="dim">Kairos tells the orchestrator what happens on the board. It hands out the work, groups it under gates and starts the tests. Kairos still keeps every limit.</span></span><${Switch} label="The orchestrator coordinates" on=${s.coordinator} set=${(coordinator) => set({ ...s, coordinator })} /></div>
     <div class="row" style="padding:10px 0"><span class="grow"><b>Watch the checks on the main branch</b><br /><span class="dim">A machine looks at the checks at GitHub every few minutes. One that fails becomes a finding on the board, and the orchestrator hears of it. For a private repository, and to name the test that failed, a machine needs a key that may only read. On that machine, run: <span class="mono">kairos read-key github.com/me/thing</span></span></span><${Switch} label="Watch the checks on the main branch" on=${!!s.main_checks.where} set=${(on) => set({ ...s, main_checks: { ...s.main_checks, where: on ? 'github' : '' } })} /></div>
     ${s.main_checks.where && html`<label class="lab"><span>Only these checks, with commas between; empty is all of them</span><input class="field" value=${(s.main_checks.names || []).join(', ')} onChange=${(e) => set({ ...s, main_checks: { ...s.main_checks, names: e.target.value.split(',').map((w) => w.trim()).filter(Boolean) } })} /></label>`}
-    <label class="lab"><span>A ticket that waits for another is free when that one is</span><select class="field" value=${s.free_when} onChange=${put('free_when')}><option value="done">Done</option><option value="landed">On main. A ticket can still say that it needs the test</option></select></label>
-    <${Leads} project=${project} setUp=${setUp} />
-    <${Workers} project=${project} s=${s} set=${set} machines=${overview.machines} first=${part === 'workers'} />
-    <${Schedule} project=${project} agents=${s.agents} machines=${overview.machines} Brief=${RoleText} />
-    <${Kinds} project=${project} s=${s} set=${set} />
-    <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th><th>Who works on a gate</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td><td><${Worker} label=${`Who works on a gate in ${x.title}`} agents=${s.agents} value=${s.gate_workers[x.id]} set=${(role) => { const gate_workers = { ...s.gate_workers }; if (role) gate_workers[x.id] = role; else delete gate_workers[x.id]; set({ ...s, gate_workers }); }} /></td></tr>`)}</tbody></table></div></section>
-    <div class="pair"><label class="lab"><span>Most sessions on one ticket, all roles together</span><input class="field" type="number" min="1" value=${s.sessions_per_ticket} onInput=${(e) => set({ ...s, sessions_per_ticket: e.target.value })} /></label>
-      <label class="lab"><span>Most sessions in 24 hours, those of the leads too</span><input class="field" type="number" min="1" value=${s.sessions_per_day} onInput=${(e) => set({ ...s, sessions_per_day: e.target.value })} /></label></div>
     <div class="pair"><label class="lab"><span>Machine, also for the orchestrator</span><select class="field" value=${s.machine} onChange=${put('machine')}><option value="">Any that is on</option>${overview.machines.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</select></label>
       <label class="lab"><span>What a session may do without asking</span><select class="field" value=${s.permission_mode} onChange=${put('permission_mode')}><option value="auto">Claude judges each step, and asks when unsure</option><option value="acceptEdits">Change files; ask for the rest</option><option value="manual">Ask for everything</option><option value="dontAsk">Only what is allowed; never ask</option><option value="plan">Plan only</option></select></label></div>
     ${areas.length > 0 && html`<div><span class="dim">Some areas go to their own machine</span>${areas.map(([area, id]) => html`<div class="row" style="padding:4px 0"><span class="grow">${area}</span><${Icon} name=${MACHINE[overview.machines.find((m) => m.id === id)?.kind] || 'server'} size=${14} />${overview.machines.find((m) => m.id === id)?.name || id}</div>`)}</div>`}
     <label class="lab"><span>Getting a fresh copy ready to work in</span><input class="field mono" placeholder="make setup" value=${s.setup} onInput=${put('setup')} /></label>
     <label class="lab"><span>The project's check, run before a ticket is called built</span><input class="field mono" placeholder="make check" value=${s.check} onInput=${put('check')} /></label>
-    <label class="lab"><span>How finished work reaches the main branch</span><textarea class="field" rows="3" value=${s.land} onInput=${put('land')}></textarea></label>
+    <label class="lab"><span>How finished work reaches the main branch</span><textarea class="field" rows="3" value=${s.land} onInput=${put('land')}></textarea></label>`}
+    ${at === 'workers' && html`    <${Workers} project=${project} s=${s} set=${set} machines=${overview.machines} />
+    <${Schedule} project=${project} agents=${s.agents} machines=${overview.machines} Brief=${RoleText} />`}
+    ${at === 'flow' && html`    <div class="row" style="padding:10px 0"><span class="grow"><b>Start sessions by itself</b><br /><span class="dim">Kairos gives every ready ticket to the agent whose turn it is, within the limits, as long as the Claude plan has room.</span></span><${Switch} label="Start sessions by itself" on=${s.auto} set=${(auto) => set({ ...s, auto })} /></div>
+    <div class="row" style="padding:10px 0"><span class="grow"><b>The orchestrator coordinates</b><br /><span class="dim">Kairos tells the orchestrator what happens on the board. It hands out the work, groups it under gates and starts the tests. Kairos still keeps every limit.</span></span><${Switch} label="The orchestrator coordinates" on=${s.coordinator} set=${(coordinator) => set({ ...s, coordinator })} /></div>
+    <label class="lab"><span>A ticket that waits for another is free when that one is</span><select class="field" value=${s.free_when} onChange=${put('free_when')}><option value="done">Done</option><option value="landed">On main. A ticket can still say that it needs the test</option></select></label>
+    <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th><th>Who works on a gate</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td><td><${Worker} label=${`Who works on a gate in ${x.title}`} agents=${s.agents} value=${s.gate_workers[x.id]} set=${(role) => { const gate_workers = { ...s.gate_workers }; if (role) gate_workers[x.id] = role; else delete gate_workers[x.id]; set({ ...s, gate_workers }); }} /></td></tr>`)}</tbody></table></div></section>
     <p class="faint">A gate is a ticket over other tickets: work that is landed and tested as one. It is worked on once all of them came as far as it stands.</p>
+    <div class="pair"><label class="lab"><span>Most sessions on one ticket, all roles together</span><input class="field" type="number" min="1" value=${s.sessions_per_ticket} onInput=${(e) => set({ ...s, sessions_per_ticket: e.target.value })} /></label>
+      <label class="lab"><span>Most sessions in 24 hours, those of the leads too</span><input class="field" type="number" min="1" value=${s.sessions_per_day} onInput=${(e) => set({ ...s, sessions_per_day: e.target.value })} /></label></div>
+    <${Kinds} project=${project} s=${s} set=${set} />`}
   </div></div></div>`;
 }
