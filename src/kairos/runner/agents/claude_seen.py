@@ -45,6 +45,13 @@ PASTED = re.compile(
 OURS = re.compile(
     r'(Kairos|You|Unknown|(Session|Member|Guest) ".*?") \| '
 )  # what a lead is told: see spoken.py
+# The input line, read from the window with its colours: what stands there dim is a hint of Claude Code.
+HINT = re.compile(r'\x1b\[2m.*?(?:\x1b\[0m|$)')
+COLOUR = re.compile(r'\x1b\[[\d;]*m')
+ASIDE = 'C-s'  # puts a draft aside; Claude Code puts it back when the next words are sent
+IS_ASIDE = 'draft stashed'  # shown while something is; there is room for one, and the key then brings it back
+PAUSE = 2.0  # seconds without a change: nobody is typing there now
+PATIENT = 15.0  # seconds that a message waits at most for somebody who is
 PASTED_KEPT = 100  # messages: more than can wait between two looks at the conversation
 LONG = ('tool_response', 'last_assistant_message')  # nobody reads these here
 
@@ -185,6 +192,15 @@ def plain(text: str) -> str:
     return ' '.join(PASTED.sub(' ', text).split())
 
 
+def box(screen: str) -> str:
+    """What stands in the input line of this window: between the last two rules on it."""
+    rows = [COLOUR.sub('', HINT.sub('', row)).strip() for row in screen.splitlines()]
+    rules = [at for at, row in enumerate(rows) if row.startswith('───')]
+    if len(rules) < 2:
+        return ''
+    return '\n'.join(rows[rules[-2] + 1 : rules[-1]]).removeprefix('❯').strip()
+
+
 def read(id: str) -> str:
     """For the runner: Claude read this message. The same line as the hidden kind says it with."""
     return json.dumps({'type': 'user', 'isReplay': True, 'uuid': id})
@@ -203,6 +219,7 @@ class Asked:
             with contextlib.suppress(ValueError):
                 kept = json.loads(self._file.read_text())
         self._pasted: list[str] = kept or []
+        self._earlier = [*self._pasted]  # by a program before this one
         self._knows = fresh or kept is not None  # all that was pasted lately
 
     def add(self, text: str, id: str) -> None:
@@ -222,28 +239,32 @@ class Asked:
         if told.get('isSidechain') or told.get('type') not in ('user', 'attachment'):
             return []
         waits = [*self.waits]
-        found = waits[_run(plain(text_of(told)), [text for text, _ in waits])]
+        there = plain(text_of(told))
+        found = waits[_run(there, [text for text, _ in waits])]
+        typed = '' if found else self.typed(told)
+        if not found and _person(told):  # ours may stand in one line with what somebody typed
+            inside = _apart(there, [text for text, _ in waits])[1]
+            found = [waits[at] for at in inside]
         self.waits = [one for one in self.waits if one not in found]
         self.shows = self.shows or bool(found)
-        if found:
-            return [read(id) for _, id in found]
-        return (
-            [json.dumps({'type': TYPED, 'uuid': _mark(told), 'text': text})]
-            if (text := self.typed(told))
-            else []
-        )
+        out = [read(id) for _, id in found]
+        return [*out, json.dumps({'type': TYPED, 'uuid': _mark(told), 'text': typed})] if typed else out
 
     def typed(self, told: dict[str, Any]) -> str:
         """Words that did not come from us: a person typed them, in the app or in this window. What may
         be ours is left out: it stands on the page already."""
-        origin = told.get('origin') or (told.get('attachment') or {}).get('origin')
-        if not (isinstance(origin, dict) and origin.get('kind') == 'human') or told.get('isMeta'):
+        if not _person(told):
             return ''
         text = text_of(told)
+        if _run(plain(text), self._pasted) != slice(0):
+            return ''
+        # They came in at the same moment, and Claude got them as one message. Of what this program pasted,
+        # only what was not read yet can be in it: somebody may also quote what it was told.
+        text = _apart(text, [*(one for one, _ in self.waits), *self._earlier])[0]
         there = plain(text)
         # It begins as ours do. Somebody may type that too, but what is pasted is mostly marked as such.
         like = OURS.match(there) and (not self._knows or PASTED.search(text))
-        if like or _run(there, self._pasted) != slice(0) or any(one in there for one, _ in self.waits):
+        if like or any(one in there for one, _ in self.waits):
             return ''
         return PASTED.sub('', text).strip()
 
@@ -274,6 +295,26 @@ class Asked:
             if (text := self.typed(said)) and not text.startswith('<'):
                 out.append(json.dumps({'type': TYPED, 'uuid': _mark(one), 'text': text, 'unread': True}))
         return [*out, json.dumps({'type': CUT})] if cut else out
+
+
+def _person(told: dict[str, Any]) -> bool:
+    """It came in as a person's: typed, or pasted by us."""
+    origin = told.get('origin') or (told.get('attachment') or {}).get('origin')
+    return isinstance(origin, dict) and origin.get('kind') == 'human' and not told.get('isMeta')
+
+
+def _apart(text: str, ours: list[str]) -> tuple[str, list[int]]:
+    """These words without our own in them, and which of ours those were. Only what begins as a lead is told:
+    nobody types that by chance."""
+    there, found = plain(text), []
+    for at in sorted(range(len(ours)), key=lambda at: -len(ours[at])):  # one may be the beginning of another
+        if not OURS.match(ours[at]) or ours[at] not in there:
+            continue
+        words = r'\s+'.join(map(re.escape, ours[at].split()))
+        text = re.sub(words, '\n', PASTED.sub(' ', text), count=1)
+        there = plain(text)
+        found.append(at)
+    return (text.strip() if found else text), sorted(found)
 
 
 def _run(there: str, texts: list[str]) -> slice:
@@ -518,10 +559,30 @@ class Window:
         return ''
 
     def say(self, text: str) -> None:
+        """Somebody may be typing there. What they typed is put aside for a moment, and all of it goes in one
+        command, so that no key of theirs comes in between."""
+        there = f'={self.name}:'
         tmux('load-buffer', '-b', self.name, '-', text=text)
-        tmux('paste-buffer', '-p', '-d', '-b', self.name, '-t', f'={self.name}:')
-        time.sleep(LOOK)
-        tmux('send-keys', '-t', f'={self.name}:', 'Enter')
+        aside = () if self._after_typing() else ('send-keys', '-t', there, ASIDE, ';')
+        paste = ('paste-buffer', '-p', '-d', '-b', self.name, '-t', there, ';')
+        tmux(*aside, *paste, 'send-keys', '-t', there, 'Enter')
+        time.sleep(LOOK)  # their words are back before a next message looks for them
+
+    def _after_typing(self) -> bool:
+        """Waits until nothing stands in the input line, or it stays as it is. Answers whether something
+        was put aside there already."""
+        began = since = time.monotonic()
+        before = None
+        while True:
+            screen = ''
+            with contextlib.suppress(RuntimeError):
+                screen = tmux('capture-pane', '-p', '-e', '-t', f'={self.name}:')
+            words, now = box(screen), time.monotonic()
+            if words != before:
+                before, since = words, now
+            if not words or now - since >= PAUSE or now - began >= PATIENT:
+                return IS_ASIDE in COLOUR.sub('', screen)
+            time.sleep(LOOK)
 
     def heard(self) -> list[str]:
         """New lines for the runner. A turn's end comes after everything said in it."""
