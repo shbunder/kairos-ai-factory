@@ -446,10 +446,9 @@ def test_a_member_starts_no_session_while_whose_machine_it_is_is_not_known(
         ('sessions/lead/stop', {}),
     ):
         assert bob.post(f'/api/{path}', json=told).status_code == 403, path
-    # An answer to a session that is over cannot wake it: it is taken back, and the question stays open.
+    # An answer to a session that is over is kept, and wakes nobody.
     ask = asks.add(store, Who('agent', 'builder', project, 'over'), project, 'Blue?')
-    assert bob.post(f'/api/asks/{ask["id"]}', json={'answer': 'Yes'}).status_code == 409
-    assert asks.get(store, ask['id'])['answered'] is None
+    assert bob.post(f'/api/asks/{ask["id"]}', json={'answer': 'Yes'}).status_code == 200
     assert floor.take(store, 'box') == [] and floor.session(store, 'over')['state'] == 'ended'
     assert floor.start(store, OWNER, project, 'T-1')['state'] == 'queued'
 

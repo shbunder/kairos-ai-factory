@@ -230,6 +230,12 @@ export function Ask({ ask, where }) {
   const [busy, setBusy] = useState(false);
   const answer = async (text) => { if (!text.trim()) return; setBusy(true); await act('POST', `asks/${ask.id}`, { answer: text }); setBusy(false); };
   const permission = ask.kind === 'permission';
+  if (ask.on_its_way) return html`<article class="ask">
+    <div class="row"><${Icon} name="hand" cls="c-bronze" /><span class="dim cut">${where ? `${where} · ` : ''}${ask.by} · ${ago(ask.at)}</span><span class="grow"></span>
+      ${ask.ticket && html`<a class="chip mono" href=${`/p/${ask.project}/board/${ask.ticket}`}>${ask.ticket}</a>`}</div>
+    <h3>${ask.question}</h3>
+    <p class="onway" role="status"><${Icon} name="clock" cls="c-bronze" /> Answered: ${ask.answer}. On its way, it waits for ${ask.waits || 'its session to take it'}.</p>
+  </article>`;
   return html`<article class="ask">
     <div class="row"><${Icon} name=${permission ? 'lock' : 'hand'} cls="c-bronze" /><span class="dim cut">${where ? `${where} · ` : ''}${ask.by} · ${ago(ask.at)}</span><span class="grow"></span>
       ${ask.ticket && html`<a class="chip mono" href=${`/p/${ask.project}/board/${ask.ticket}`}>${ask.ticket}</a>`}</div>

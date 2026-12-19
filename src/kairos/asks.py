@@ -122,9 +122,42 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
     return get(store, id)
 
 
+# Jobs that have not yet reached the session: an answer on one of these is on its way.
+_ON_THE_WAY = ('waiting', 'taken', 'given', 'again', 'retaken')
+
+
+def on_its_way(store: Store, who: Who, project: str = '') -> list[Row]:
+    """Answered questions whose answer has not reached the session yet, with what they wait for. They are no
+    question for the owner any more: they only say where the answer is."""
+    rows = store.all(
+        "SELECT * FROM asks WHERE kind = 'question' AND answered IS NOT NULL AND (told = 0 OR job != '')"
+        ' ORDER BY answered'
+    )
+    out = []
+    for row in rows:
+        if not (not project or row['project'] == project) or not who.sees(row['project']):
+            continue
+        job = store.one('SELECT state FROM jobs WHERE id = ?', row['job']) if row['job'] else None
+        if row['told'] == 0 or (job and job['state'] in _ON_THE_WAY):
+            out.append(row)
+    return out
+
+
+def untake(store: Store, id: str) -> None:
+    """Takes an answer back, as if it had not been given: the question is open again, and the owner's decision
+    that came of it is gone. Called when nobody can hear it, or waking the session failed."""
+    ask = get(store, id)
+    store.run('DELETE FROM decisions WHERE ask = ?', id)
+    store.set(
+        'asks', {'id': id}, answer=None, answered=None, answered_by='', invited='', told=0, job='', waits=''
+    )
+    store.tell(ask['project'], 'asks')
+    store.tell(ask['project'], 'decisions')
+
+
 def refuse(store: Store, id: str, why: str) -> None:
-    """The answer could not reach the session that asked, so it was taken back: the card is open again and
-    says why. Called once the answer is rolled back."""
+    """Nobody can ever hear the answer, or waking the session failed: the answer was taken back, the question
+    is open again, and the card says why. Called once the answer is rolled back."""
     ask = get(store, id)
     store.set('asks', {'id': id}, refused=why)
     store.tell(ask['project'], 'asks')

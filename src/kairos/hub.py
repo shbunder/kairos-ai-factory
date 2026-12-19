@@ -330,6 +330,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 {**a, 'yours': asks.may_answer(store, who, a), 'owners': asks.owners_alone(store, a)}
                 for a in asks.waiting(store, who)
             ],
+            'on_its_way': [{**a, 'on_its_way': True} for a in asks.on_its_way(store, who)],
             'machines': floor.machines_for(store, who),
             'version': __version__,
             'sessions': floor.sessions(store, who),
@@ -435,21 +436,26 @@ def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def answer(id: str, told: Json, who: Who = person) -> Row:
         """The first valid answer wins, and it wakes exactly the session that asked. Where that cannot be,
         the answer is taken back, and the question stays open with the reason."""
-        text = only(told, {'answer': str}).get('answer', '')
+        ask = asks.answer(store, who, id, only(told, {'answer': str}).get('answer', ''))
+        if ask['kind'] == 'permission':
+            floor.let_on(store, floor.session(store, ask['session'])['machine'])
+            return ask
+        # Not in a transaction of ours: hear_answer rolls back what it wrote when it cannot reach the session.
+        if why := floor.never_hears(store, ask):
+            taken_back(store, id, why)
+        decisions.from_answer(store, who, ask)
         try:
-            with store.change():
-                ask = asks.answer(store, who, id, text)
-                if ask['kind'] == 'permission':
-                    floor.let_on(store, floor.session(store, ask['session'])['machine'])
-                else:
-                    if why := floor.cannot_wake(store, ask):
-                        raise floor.Taken(why)
-                    decisions.from_answer(store, who, ask)
-                floor.hear_answer(store, who, ask)
-        except floor.Taken as taken:
-            asks.refuse(store, id, str(taken))
-            raise Refused(str(taken), 409) from None
+            floor.hear_answer(store, who, ask)
+        except Refused as failed:  # waking it really failed
+            taken_back(store, id, str(failed))
         return ask
+
+
+def taken_back(store: Store, id: str, why: str) -> None:
+    """Nobody can hear the answer: it is taken back, and the card opens again with the reason."""
+    asks.untake(store, id)
+    asks.refuse(store, id, why)
+    raise Refused(why, 409)
 
 
 def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:

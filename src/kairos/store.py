@@ -142,6 +142,9 @@ GROWN = (
     # The option of a question that is advised, and why the last answer was taken back: see asks.py.
     ('asks', 'advised', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'refused', "TEXT NOT NULL DEFAULT ''"),
+    # On its way: the job that brings the answer, and for what it waits: see asks.on_its_way.
+    ('asks', 'job', "TEXT NOT NULL DEFAULT ''"),
+    ('asks', 'waits', "TEXT NOT NULL DEFAULT ''"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
     # What somebody said in it: see hearing.py. `null` is a job of an older version: see older.py.
