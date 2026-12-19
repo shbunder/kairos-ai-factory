@@ -1303,10 +1303,10 @@ def _off(store: Store, one: Row) -> bool:
 
 def _why_waits(store: Store, one: Row) -> str:
     if one['state'] == 'held':
-        return 'a place on its machine'
+        return 'it waits for a place on its machine'
     if _off(store, one):
-        return 'its machine to be on'
-    return 'its session to take it'
+        return 'it waits for its machine to be on'
+    return 'it waits for its session to take it'
 
 
 def hear_answer(store: Store, who: Who, ask: Row) -> str:
@@ -1339,22 +1339,75 @@ def hear_answer(store: Store, who: Who, ask: Row) -> str:
         # Once, also when the round of the clock comes by at the same time.
         if store.run('UPDATE asks SET told = 1 WHERE id = ? AND told = 0', ask['id']):
             job = give()
-            # Where its machine is off, the job waits for it: the card says so until the job is taken.
-            waits = _why_waits(store, one) if _off(store, one) else ''
-            store.set('asks', {'id': ask['id']}, job=job, waits=waits)
+            store.set('asks', {'id': ask['id']}, job=job)
         return 'told'
     if is_lead(one) and not who.invited:
-        store.set('asks', {'id': ask['id']}, waits=_why_waits(store, one))
         return 'kept'  # no machine is on, or the day is full: the next round tries again
     with store.change():
         if store.run('UPDATE asks SET told = 1 WHERE id = ? AND told = 0', ask['id']):
             job = _job(store, one['machine'], 'kept', one['id'], {}, _kept_words(entries), hearing.MISSED)
-            store.set('asks', {'id': ask['id']}, job=job, waits=_why_waits(store, one))
+            store.set('asks', {'id': ask['id']}, job=job)
     return 'kept'
 
 
+def answer_card(store: Store, who: Who, id: str, text: str) -> Row:
+    """One click on a question's card. It is one step of the database: whether anybody can ever hear the
+    answer is looked at first, and only then the answer, the owner's decision, its line in what happened and
+    the job that tells the session are kept, all together. Where nobody can hear it, nothing is kept at all:
+    the card stays open, and says why."""
+    try:
+        with store.change():
+            ask = asks.answer(store, who, id, text)
+            if ask['kind'] == 'question':
+                decisions.from_answer(store, who, ask)
+                _reach(store, who, ask)  # looks first: where nobody can hear it, the step is undone
+    except Taken as nobody:  # the answer is not kept; the card opens again, and says why
+        store.set('asks', {'id': id}, refused=str(nobody))
+        store.tell(asks.get(store, id)['project'], 'asks')
+        raise Refused(str(nobody), 409) from None
+    return ask
+
+
+def _reach(store: Store, who: Who, ask: Row) -> None:
+    """Gives an answer to the session that asked, or keeps it for the next one. First whether anybody can ever
+    hear it: if not, `Taken`, and what the caller did in its step is undone with it."""
+    if why := never_hears(store, ask):
+        raise Taken(why)
+    try:
+        hear_answer(store, who, ask)
+    except Refused as failed:  # waking it really failed
+        raise Taken(str(failed)) from failed
+
+
+def on_its_way(store: Store, who: Who, project: str = '') -> list[Row]:
+    """The answers on their way that the card shows, each with what it waits for now: read from its job and
+    its session as they are, so that it never says what has changed already."""
+    out = []
+    for ask in asks.on_its_way(store, who, project):
+        job = store.one('SELECT * FROM jobs WHERE id = ?', ask['job']) if ask['job'] else None
+        out.append({**ask, 'waits': _waits(store, ask, job)})
+    return out
+
+
+def _waits(store: Store, ask: Row, job: Row | None) -> str:
+    one = store.one('SELECT * FROM sessions WHERE id = ?', ask['session']) if ask['session'] else None
+    if job is not None and job['state'] in (hearing.MISSED, hearing.MAYBE):  # its session is over
+        who = (
+            f'the next session on {ask["ticket"]} hears it'
+            if ask['ticket']
+            else 'the next session in its conversation hears it'
+        )
+        if one is not None and one['state'] in OVER and _has_now(store, one) is None:
+            return f'nobody is there to hear it now: {who} when it starts'
+        return who
+    return _why_waits(store, one) if one is not None else 'it waits for its session to take it'
+
+
+# Not yet: a kept answer that its session can no longer hear is still kept, and its card says so (see _waits).
+# Taking such an answer back here is open on KAI-33; `asks.untake` is ready for it.
 def tell_answers(store: Store) -> None:
-    """One round: answers that are not on their way yet, such as one for a lead that could not start."""
+    """One round: answers that are not on their way yet, such as one for a lead that could not start. One that
+    nobody can hear after all, or whose waking fails, is taken back in one step, with the reason."""
     for ask in store.all(
         'SELECT a.* FROM asks a JOIN projects p ON p.id = a.project'
         " WHERE a.kind = 'question' AND a.answered IS NOT NULL AND a.told = 0 AND p.archived = 0"
@@ -1362,9 +1415,12 @@ def tell_answers(store: Store) -> None:
     ):
         with apart(ask['project']):
             roles = {ask['project']: ask['invited']}
-            hear_answer(
-                store, Who('person', ask['answered_by'], roles=roles) if ask['invited'] else OWNER, ask
-            )
+            who = Who('person', ask['answered_by'], roles=roles) if ask['invited'] else OWNER
+            try:
+                with store.change():
+                    _reach(store, who, ask)
+            except Taken as nobody:
+                asks.untake(store, ask['id'], str(nobody))
 
 
 def is_lead(one: Row) -> bool:

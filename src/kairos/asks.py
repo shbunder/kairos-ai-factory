@@ -5,7 +5,7 @@ that came to the owner because it is theirs to make, and what Kairos itself tell
 that was reached.
 """
 
-from kairos import projects, tickets
+from kairos import hearing, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, MEMBER, Who
@@ -122,13 +122,10 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
     return get(store, id)
 
 
-# Jobs that have not yet reached the session: an answer on one of these is on its way.
-_ON_THE_WAY = ('waiting', 'taken', 'given', 'again', 'retaken')
-
-
 def on_its_way(store: Store, who: Who, project: str = '') -> list[Row]:
-    """Answered questions whose answer has not reached the session yet, with what they wait for. They are no
-    question for the owner any more: they only say where the answer is."""
+    """Answered questions that nobody has heard yet. They are no question for the owner any more: they only
+    say where the answer is. It stays until a session heard it, or it is taken back. `floor.on_its_way` says
+    for what each one waits."""
     rows = store.all(
         "SELECT * FROM asks WHERE kind = 'question' AND answered IS NOT NULL AND (told = 0 OR job != '')"
         ' ORDER BY answered'
@@ -138,29 +135,30 @@ def on_its_way(store: Store, who: Who, project: str = '') -> list[Row]:
         if not (not project or row['project'] == project) or not who.sees(row['project']):
             continue
         job = store.one('SELECT state FROM jobs WHERE id = ?', row['job']) if row['job'] else None
-        if row['told'] == 0 or (job and job['state'] in _ON_THE_WAY):
+        if row['told'] == 0 or (job is not None and job['state'] != hearing.HEARD):
             out.append(row)
     return out
 
 
-def untake(store: Store, id: str) -> None:
-    """Takes an answer back, as if it had not been given: the question is open again, and the owner's decision
-    that came of it is gone. Called when nobody can hear it, or waking the session failed."""
+def untake(store: Store, id: str, why: str) -> None:
+    """Takes an answer back, in one step, as if it had not been given: the owner's decision and its line in
+    what happened are gone, and so is the job that still holds the words, if no machine has it yet. The
+    question is open again, and the card says why. Called when nobody can hear the answer after all."""
     ask = get(store, id)
-    store.run('DELETE FROM decisions WHERE ask = ?', id)
-    store.set(
-        'asks', {'id': id}, answer=None, answered=None, answered_by='', invited='', told=0, job='', waits=''
-    )
+    with store.change():
+        store.run('DELETE FROM decisions WHERE ask = ?', id)
+        store.run("DELETE FROM activity WHERE ask = ? AND kind = 'decision'", id)
+        if ask['job']:
+            store.run(
+                'DELETE FROM jobs WHERE id = ? AND state IN (?, ?, ?)',
+                ask['job'], hearing.WAITING, hearing.MISSED, hearing.MAYBE,
+            )  # fmt: skip
+        store.set(
+            'asks', {'id': id}, answer=None, answered=None, answered_by='', invited='', told=0, job='',
+            refused=why,
+        )  # fmt: skip
     store.tell(ask['project'], 'asks')
     store.tell(ask['project'], 'decisions')
-
-
-def refuse(store: Store, id: str, why: str) -> None:
-    """Nobody can ever hear the answer, or waking the session failed: the answer was taken back, the question
-    is open again, and the card says why. Called once the answer is rolled back."""
-    ask = get(store, id)
-    store.set('asks', {'id': id}, refused=why)
-    store.tell(ask['project'], 'asks')
 
 
 def by_owner(ask: Row) -> bool:

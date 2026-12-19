@@ -135,6 +135,7 @@ def gather(store: Store, one: Row, job: Row) -> None:
         items = [item for item in old['entries'] if not item['here']]
         before += [{**item, 'maybe': item['maybe'] or maybe, 'before': True} for item in items]
         store.run('UPDATE messages SET job = ? WHERE job = ?', job['id'], old['id'])
+        store.run('UPDATE asks SET job = ? WHERE job = ?', job['id'], old['id'])  # an answer goes along too
     happens(store, 'pass', missed)
     if before:
         job['entries'] = [*before, *job['entries']]
