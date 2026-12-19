@@ -748,6 +748,18 @@ def _for_a_person(here: Scene, wish: Wish) -> Reason | None:
     return None
 
 
+def _owner_moves_it(here: Scene, wish: Wish) -> Reason | None:
+    if here.column[wish.ticket['state']] != 'backlog':
+        return None  # it stays where it is
+    try:
+        tickets.check_owners_state(
+            wish.who, next(s for s in here.settings['states'] if s['id'] == here.first)
+        )
+    except Refused as no:
+        return Reason('owner', f'{no.said} So the owner starts it, or moves it there.')
+    return None
+
+
 def _no_role(here: Scene, wish: Wish) -> Reason | None:
     if not wish.role:
         where = here.title[wish.ticket['state']]
@@ -888,8 +900,8 @@ def _not_by_itself(here: Scene, wish: Wish) -> Reason | None:
 RAISE = 'The owner can raise the number in the project settings.'
 # What stops everybody, in the order it is told.
 STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _stands_nowhere, _waits, _for_a_person, _no_role, _no_repository, _had_its_sessions, _no_machine,
-    _day_is_full, _agent_is_busy, _no_place_in_state,
+    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, _no_role, _no_repository, _had_its_sessions,
+    _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
 )  # fmt: skip
 # What only keeps a ticket from starting by itself.
 HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
@@ -1270,6 +1282,18 @@ def leaving(store: Store, id: str) -> bool:
         id,
     )
     return last is not None and last['kind'] == 'stop' and last['state'] != 'failed'
+
+
+def _said_after(store: Store, job: Row) -> bool:
+    """Whether its session was sent words after this job. Then an old stop says nothing of it any more."""
+    return bool(
+        store.one(
+            "SELECT 1 FROM jobs WHERE session = ? AND kind IN ('start', 'say')"
+            ' AND rowid > (SELECT rowid FROM jobs WHERE id = ?)',
+            job['session'],
+            job['id'],
+        )
+    )
 
 
 def _has_now(store: Store, one: Row) -> Row | None:
@@ -1724,7 +1748,9 @@ def new_key(store: Store, name: str, id: str) -> str:
         return key
 
 
-def finished(store: Store, name: str, job: str, error: str = '') -> None:
+def finished(store: Store, name: str, job: str, error: str = '', away: bool = False) -> None:
+    """What came of a job, as its machine tells it. `away`: a stop that only asked for it, as the work goes on
+    outside the machine: that session is over when its machine says so."""
     row = store.one('SELECT * FROM jobs WHERE id = ? AND machine = ?', job, name)
     if row is None:
         raise missing('That job')
@@ -1735,14 +1761,19 @@ def finished(store: Store, name: str, job: str, error: str = '') -> None:
         if not row['session']:
             return
         one = session(store, row['session'])
+        leaves = leaving(store, one['id'])  # else it was woken up since
         if error:
-            stops = row['kind'] != 'look' and leaving(store, one['id'])  # its end is up to that
+            stops = row['kind'] != 'look' and leaves  # its end is up to that
             if row['kind'] not in ('start', 'say', 'look') or stops:
                 _log(store, one['id'], 'trouble', error)
             elif one['state'] not in OVER:  # else how it ended stays as it is
                 _over(store, one['id'], 'failed', error)
-        elif row['kind'] == 'stop' and is_lead(one) and one['state'] not in OVER:
-            end(store, one['id'], 'ended')  # its program is gone, and that news got lost: a next one waits
+        elif (
+            row['kind'] == 'stop'
+            and leaves
+            and not (away or one['away'] or one['state'] in OVER or _said_after(store, row))
+        ):
+            end(store, one['id'], 'ended')  # its program is gone, and that news got lost
     if error:
         store.tell(one['project'] or '', 'sessions')
 

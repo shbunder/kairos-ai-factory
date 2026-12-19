@@ -247,6 +247,12 @@ def check_for_a_person(store: Store, who: Who, project: str, ticket: Row, sessio
         raise Refused(f'{ticket["key"]} is for {name}, who can give it to somebody else.', 409)
 
 
+def check_owners_state(who: Who, state: Row) -> None:
+    """`who`: who wants a ticket in this state, also when Kairos moves it there for them."""
+    if state.get('owner'):
+        who.only_owner(f'move a ticket to {state["title"]}')
+
+
 def _check_covers(store: Store, project: str, key: str, type: str, covers: list[str]) -> None:
     if covers and type != 'gate':
         raise Refused('Only a gate covers other tickets.')
@@ -530,8 +536,7 @@ def move(
         if ticket['state'] == state:
             return ticket
         _check_lead_changes(store, who, project, ticket, ticket, state)
-        if target.get('owner'):
-            who.only_owner(f'move a ticket to {target["title"]}')
+        check_owners_state(asked or who, target)
         if target['column'] == 'active' or (target['column'] == 'closed' and ticket['type'] == 'gate'):
             given_up = target['column'] == 'closed' and state != _passed(settings)
             if (waits := open_blockers(store, project, ticket, state)) and not given_up:

@@ -653,7 +653,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/runner/jobs/{id}')
     def finished(id: str, told: Json, name: str = machine) -> Row:
-        floor.finished(store, name, id, str(told.get('error', '')))
+        floor.finished(store, name, id, str(told.get('error', '')), told.get('away') is True)
         return {'ok': True}
 
     @hub.post('/api/runner/sessions/{id}')
