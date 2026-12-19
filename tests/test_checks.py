@@ -154,6 +154,29 @@ def test_another_test_that_fails_is_written_on_the_same_finding(store: Store, wa
     assert len(findings(store)) == 1 and said(store) == ['fails', 'fails_more']
 
 
+def test_a_test_whose_name_holds_the_time_is_news_once(store: Store, watched: str) -> None:
+    for number in range(1, 5):
+        tells(store, ran(number, job(tests=(f'test_x[10:0{number}]',))))
+    assert len(findings(store)) == 1 and said(store) == ['fails']
+    tells(store, ran(5, job(tests=('test_x[10:05]', 'test_x[11:05]'))))  # one more than was told
+    assert said(store) == ['fails', 'fails_more']
+    tells(store, ran(6, job(tests=('test_x[10:06]',)), job('other', tests=('test_x[10:06]',))))
+    assert said(store) == ['fails', 'fails_more', 'fails_more']  # in another job it is another one
+
+
+def test_another_test_with_a_number_is_news_while_the_first_still_fails(store: Store, watched: str) -> None:
+    tells(store, ran(1, job(tests=('test_x[1]',))))
+    tells(store, ran(2, job(tests=('test_x[1]', 'test_x[2]'))))
+    assert said(store) == ['fails', 'fails_more']
+
+
+def test_a_name_with_the_time_that_is_read_later_is_no_news(store: Store, watched: str) -> None:
+    tells(store, ran(1, job(tests=('test_x[10:01]',))))
+    tells(store, ran(2, job(tests=(), unread='no_key')))
+    tells(store, ran(2, job(tests=('test_x[10:02]',))))
+    assert said(store) == ['fails']
+
+
 def test_after_a_finding_is_done_the_next_failure_is_a_new_one(store: Store, watched: str) -> None:
     tells(store, ran(1, job()))
     first = findings(store)[0]['key']

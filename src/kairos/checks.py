@@ -14,6 +14,7 @@ orchestrator hears them in quotes, through spoken.py.
 """
 
 import re
+from collections import Counter
 from typing import Any
 
 from kairos import floor, projects, spoken, tickets
@@ -211,9 +212,10 @@ def _follow(store: Store, project: str, its: Row, data: Row, run: Row, failed: R
         told = {name for name, _ in data['told']}
         # That a job still fails, in a test nobody could read, is no news yet: it may be the same test.
         fresh = [
-            [name, test] for name, test in _pairs(failed)
-            if [name, test] not in data['told'] and not (failed[name]['unread'] and not test and name in told)
-        ]  # fmt: skip
+            [name, test]
+            for name, test in _fresh(data['told'], failed)
+            if not (failed[name]['unread'] and not test and name in told)
+        ]
         note = 0
         if fresh or not was:
             kind = 'fails_more' if was else 'fails_again'
@@ -226,6 +228,26 @@ def _follow(store: Store, project: str, its: Row, data: Row, run: Row, failed: R
 
 def _pairs(failed: Row) -> list[list[str]]:
     return [[name, test] for name, job in failed.items() for test in job['tests'] or ['']]
+
+
+def _fresh(told: list[list[str]], failed: Row) -> list[list[str]]:
+    """What failed and was not told. A name can hold the time or a count: one that differs only in its numbers
+    from one that was told, and that does not fail here, is the same test. Each told one stands for one."""
+    pairs = _pairs(failed)
+    free = Counter(_but_numbers(pair) for pair in told if pair not in pairs)
+    out = []
+    for pair in pairs:
+        if pair in told:
+            continue
+        if free[_but_numbers(pair)]:
+            free[_but_numbers(pair)] -= 1
+        else:
+            out.append(pair)
+    return out
+
+
+def _but_numbers(pair: list[str]) -> tuple[str, str]:
+    return pair[0], re.sub(r'\d+', '0', pair[1])
 
 
 def _new(store: Store, project: str, its: Row, data: Row, run: Row, failed: Row) -> None:
@@ -268,7 +290,7 @@ def _name(store: Store, project: str, its: Row, data: Row, run: Row, mark: str) 
         if job is None or job['result'] != 'failed' or _can_come(job):
             continue
         data['unnamed'].remove(one)
-        fresh = [[name, test] for test in job['tests'] if [name, test] not in data['told']]
+        fresh = _fresh(data['told'], {name: job}) if job['tests'] else []
         data['told'] = [*data['told'], *fresh][-MOST_JOBS:]
         if one['note']:
             _fill_in(store, project, its, run, one, job)
