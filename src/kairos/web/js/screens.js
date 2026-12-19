@@ -1,7 +1,9 @@
 // The screens of a project: its links, and those it brought. Kairos draws scores, tables, galleries and text; a page draws itself.
+import { Panels } from './panels.js';
+import { withLead } from './leads.js';
 import { html, useState, Icon, useData, act, go, Markdown, day, moment, Dialog, Problem, mayChange, mayRule } from './lib.js';
 
-export const KIND_ICON = { scores: 'gauge', table: 'table-2', gallery: 'images', markdown: 'file-text', page: 'app-window', links: 'link' };
+export const KIND_ICON = { scores: 'gauge', table: 'table-2', gallery: 'images', markdown: 'file-text', page: 'app-window', panels: 'layout-dashboard', links: 'link' };
 
 export function Screen({ project, id }) {
   const [adding, setAdding] = useState(false);
@@ -9,14 +11,17 @@ export function Screen({ project, id }) {
   if (!screen) return html`<${Problem} error=${error} />`;
   const api = `projects/${project.id}/screens/${id}`;
   const links = screen.kind === 'links';
-  const remove = async () => { if (confirm(`Remove the page ${screen.title}, with everything on it? This cannot be undone.`) && await act('DELETE', api)) go(`/p/${project.id}/board`); };
+  const keeper = project.team.find((one) => one.id === screen.settings.kept_by);
+  const remove = async () => { if (confirm(`Remove the page ${screen.title}? You can bring it back in the project settings.`) && await act('DELETE', api)) go(`/p/${project.id}/board`); };
   const Kind = { scores: Scores, table: Table, gallery: Gallery, markdown: Text, links: Links }[screen.kind];
-  return html`<div class="head"><${Icon} name=${screen.settings.icon || KIND_ICON[screen.kind]} cls="dim" /><h1>${screen.title}</h1><span class="faint cut grow">${screen.settings.about}</span>
+  const tools = html`${keeper && html`<span class="faint wide-only" title=${screen.settings.changes || ''}>Kept by ${keeper.name}</span>`}
       ${screen.settings.link && html`<a class="btn quiet" href=${safe(screen.settings.link)} target="_blank" rel="noreferrer">${screen.settings.link_title || 'Open'}<${Icon} name="external-link" size=${13} /></a>`}
       ${links && mayChange(project) && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a link</button>`}
-      ${!screen.standard && mayRule(project) && html`<button class="btn quiet stop" onClick=${remove}>Remove</button>`}</div>
+      ${!screen.standard && mayRule(project) && html`<button class="btn quiet stop" onClick=${remove}>Remove</button>`}`;
+  if (screen.kind === 'panels') return html`<${Panels} screen=${screen} project=${project} tools=${tools} />`;
+  return html`<div class="head"><h1><${Icon} name=${screen.settings.icon || KIND_ICON[screen.kind]} size=${14} cls="dim" />${screen.title}</h1><span class="faint cut grow">${screen.settings.about}</span>${tools}</div>
     ${Kind ? html`<div class="scroll"><div class="page">${!screen.entries.length && screen.kind !== 'markdown' ? html`<div class="empty"><h2>Nothing here yet</h2><p>${links ? 'Claude artifacts, designs, dashboards: what belongs to this project and is kept elsewhere. You add links here, and sessions do with the tool post_to_screen.' : 'A session adds to this screen with the tool post_to_screen.'}</p></div>` : html`<${Kind} screen=${screen} project=${project} />`}</div></div>`
-      : html`<iframe class="own" title=${screen.title} sandbox="allow-scripts" src=${`/api/projects/${project.id}/screens/${id}/page`}></iframe>`}
+      : html`<iframe class="own ${screen.settings.style === 'kairos' ? 'kit' : ''}" title=${screen.title} sandbox="allow-scripts" src=${`/api/projects/${project.id}/screens/${id}/page?theme=${document.documentElement.dataset.theme}`}></iframe>`}
     ${adding && html`<${NewLink} api=${api} close=${() => setAdding(false)} />`}`;
 }
 
@@ -60,3 +65,14 @@ const Links = ({ screen, project }) => html`<div style="display:grid;gap:8px;max
     ${mayRule(project) && html`<button class="tool" title="Remove this link" aria-label=${`Remove the link ${name}`} onClick=${remove}><${Icon} name="x" size=${14} /></button>`}</div>`;
 })}</div>`;
 const Text = ({ screen }) => html`<div style="max-width:760px;font-size:14px"><${Markdown} text=${screen.content} /></div>`;
+
+// The pages of a project, in its settings: which agent looks after which, and those that were removed.
+export function Pages({ project }) {
+  const here = (useData(`projects/${project.id}/screens`, project.id, ['screens']).data || []).filter((one) => !one.standard);
+  const gone = useData(`projects/${project.id}/removed-screens`, project.id, ['screens']).data || [];
+  const keeper = (one) => project.team.find((who) => who.id === one.settings.kept_by)?.name;
+  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Pages</h2><p class="dim" style="margin-bottom:6px">The agents make these, keep them true and remove them. Tell the orchestrator or Design what you want to see, and which agent keeps it. A page that was removed can come back.</p>
+    ${project.team.some((one) => one.lead && one.id === 'design') && html`<a class="btn" style="margin-bottom:10px" href=${withLead(`/p/${project.id}/settings/pages`, 'design')}><${Icon} name="plus" size=${14} />Ask Design for a page</a>`}
+    ${here.map((one) => html`<a class="row" key=${one.id} style="padding:5px 0" href=${`/p/${project.id}/screens/${one.id}`}><${Icon} name=${one.settings.icon || KIND_ICON[one.kind]} size=${15} cls="dim" /><b>${one.title}</b><span class="dim cut grow">${keeper(one) ? `Kept by ${keeper(one)}${one.settings.changes ? `: ${one.settings.changes}` : ''}` : 'No agent keeps this one'}</span></a>`)}
+    ${gone.map((one) => html`<div class="row" key=${one.id} style="padding:5px 0"><${Icon} name="x" size=${15} cls="faint" /><span class="faint cut grow">${one.title}, removed ${day(one.removed)}</span><button type="button" class="btn quiet" aria-label=${`Bring back ${one.title}`} onClick=${() => act('POST', `projects/${project.id}/removed-screens/${one.id}`)}>Bring back</button></div>`)}</section>`;
+}

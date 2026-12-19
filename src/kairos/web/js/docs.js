@@ -57,7 +57,7 @@ function Doc({ project, path, base }) {
   const save = async () => { try { await call('PUT', api, { body: text, version: from }); setText(null); go(`${base}/${path}`, true); again(); } catch (problem) { toast.say(problem.message, 'trouble'); } };
   const shown = old || doc;
   const writes = mayRule(project) || (mayChange(project) && !path.startsWith('roles/'));
-  return html`<div class="head"><a class="tool phone-only" aria-label="All documents" href=${base}><${Icon} name="chevron-left" size=${18} /></a><span class="mono dim cut grow">${path}</span>
+  return html`<div class="head"><a class="tool phone-only" aria-label="All documents" href=${base}><${Icon} name="chevron-left" size=${18} /></a><h1 class="cut">${words(path.split('/').at(-1))}</h1><span class="mono faint cut grow">${path}</span>
       ${text !== null ? html`<button class="btn main-act" onClick=${save}>Save</button><button class="btn quiet" onClick=${() => { setText(null); if (!doc) go(base); }}>Cancel</button>` : html`
         <button class="btn quiet" aria-pressed=${String(past)} onClick=${() => { setPast(!past); setOld(null); }}><${Icon} name="history" size=${14} /><span class="wide-only">Version ${shown.version}</span></button>
         ${!writes ? '' : old ? html`<button class="btn" onClick=${() => { setText(old.body); setFrom(doc.version); setOld(null); setPast(false); }}>Bring this one back</button>` : html`<button class="btn" onClick=${() => { setText(doc.body); setFrom(doc.version); }}><${Icon} name="pencil" size=${14} />Edit</button>`}`}</div>

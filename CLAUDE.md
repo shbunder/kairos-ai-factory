@@ -10,6 +10,7 @@ An AI factory for software projects: a hub with tickets and documents, runners t
 - **Never** start an agent with its permission checks off, and never read or copy its sign-in.
 - **This repository is public.** No addresses, names, keys or project material in it.
 - Text people read is in plain words and says what holds today.
+- A change to the page follows `docs/page-design.md`.
 
 ## Where things are
 

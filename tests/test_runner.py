@@ -138,7 +138,8 @@ def test_the_hub_hears_why_a_session_started_hidden(
     command = ClaudeCode.command
 
     def hidden(self: ClaudeCode, order: Order) -> list[str]:
-        orders.append(order.show)
+        if not order.lead:  # those are opened by themselves
+            orders.append(order.show)
         return command(self, replace(order, show=False))  # no real window in a test
 
     monkeypatch.setattr(ClaudeCode, 'command', hidden)
