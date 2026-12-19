@@ -1,4 +1,4 @@
-"""Which agents you talk to, at the top of a project: what the page does, and what the hub gives it."""
+"""Which agents you talk to, beside every page of a project: what the page does, and what the hub gives it."""
 
 import json
 import re
@@ -142,7 +142,7 @@ def in_files(files: Path, ask: str) -> str:
     Object.assign(globalThis, { innerWidth: 1400, history: { pushState: (a, b, to) => went.push(to) } });
     globalThis.location = { pathname: '/p/thing/board', search: '?lead=design' };
     const { go } = await import('./lib.js');
-    const { Crew } = await import('./crew.js');
+    const { Leads } = await import('./crew.js');
     const { Chat } = await import('./chat.js');
     const team = [{ id: 'design', name: 'Design', kind: 'agent', lead: true }];
     const open = { sessions: [], asks: [], me: '', machines: [], here: '/', leads: team, id: 'design' };
@@ -155,8 +155,21 @@ def in_files(files: Path, ask: str) -> str:
 
 @pytest.mark.parametrize(('role', 'sees'), [('owner', 'true'), ('member', 'false'), ('guest', 'false')])
 def test_only_who_rules_sees_the_leads_and_a_box_to_write_in(files: Path, role: str, sees: str) -> None:
-    assert in_files(files, f"console.log(JSON.stringify(Crew(given('{role}'))).includes('Talk to'))") == sees
+    assert (
+        in_files(files, f"console.log(!!JSON.stringify(Leads(given('{role}')))?.includes('Talk to'))") == sees
+    )
     assert in_files(files, f"console.log(Chat(given('{role}')).type.name === 'Talk')") == sees
+
+
+def test_a_new_lead_gets_an_id_the_hub_takes(files: Path) -> None:
+    ask = "const { idOf } = await import('./leadsetup.js'); console.log(idOf(%s))"
+    for name, id in (
+        ('Our Writer!', 'our-writer'),
+        ('3 Wise Men', 'wise-men'),
+        ('x' * 29 + ' y', 'x' * 29),
+        ('?', ''),
+    ):
+        assert in_files(files, ask % json.dumps(name)) == id
 
 
 def test_the_conversation_stays_open_from_page_to_page(files: Path) -> None:

@@ -28,7 +28,7 @@
 
 ## Agents, people and tickets
 
-A project has a few named agents. Some are **leads**: people talk to them. All others are **workers**: they work on tickets. A new project starts with the leads Orchestrator, Product, Design and Architect, and the workers Builder, Reviewer, QA and Lander. The owner adds, removes and renames them in the project's settings, and chooses which are leads; the orchestrator always is there, and always is one. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and how many sessions it has at once.
+A project has a few named agents. Some are **leads**: people talk to them. All others are **workers**: they work on tickets. A new project starts with the leads Orchestrator, Product, Design and Architect, and the workers Builder, Reviewer, QA and Lander. The owner adds, changes and takes out leads beside the page, and workers in the project's settings. The orchestrator always is there, and always is a lead. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and how many sessions it has at once.
 
 - **A session is one run of one agent on one ticket.** It shows under the agent and under the ticket. A lead has no ticket: the orchestrator is orchestrating, another lead is in conversation. A session stays the lead or the worker it began as, also when the settings change.
 - **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took last if it took one; taking a next ticket frees the one before. That person is whoever has the key it took the ticket with; as long as that is not known, the owner. One that no machine of the factory sees and that does not tell its own state, such as with an older plugin, shows as at work as long as it has a ticket.
@@ -48,7 +48,7 @@ A project has a few named agents. Some are **leads**: people talk to them. All o
 - **Product may put a ticket straight in Ready**, without asking you first: you judge the result. The hub refuses it as long as `done_when` is empty, and every later state in progress too. Ready is the last state of the backlog. The same holds for another lead in a project whose backlog is one state.
 - **A state marked for you stays yours**, for Product too.
 - **These rules go with the id of the lead**, not with its name, so you can rename one.
-- **A project from before keeps the agents it has.** Its settings page offers the leads it misses, with one button for the owner. Its own agents and role texts stay as they are. An agent of its own with the id `product`, `design` or `architect` is not replaced, and that lead is then not offered.
+- **A project from before keeps the agents it has.** *Add a lead* offers the owner those it misses, one click each. Its own agents and role texts stay as they are. An agent of its own with the id `product`, `design` or `architect` is not replaced, and that lead is then not offered.
 
 Which leads a project has, and what they are told, is the same for everybody in it. The conversations are each person's own, so two people can hear different advice from the same lead. A choice counts only once it is in a ticket, a document or the list of decisions; the role texts say so.
 
@@ -59,9 +59,13 @@ Which leads a project has, and what they are told, is the same for everybody in 
 - **A runner reports the same every fifteen seconds**, from Claude Code's own list of sessions. That sets right what a hook could not tell. Where no runner is, a session that told its state and then fell silent for a day counts as over.
 - Each question stands by itself: an answer closes only the one it answers, also when one is from the session and another from a subagent it started. The session waits for you until the last one is answered. When Kairos cannot know which one you answered in the window, they stay open until the tool ran or that part of the session stopped. A question that a session takes back closes too, such as that of a subagent it stopped, also when the session runs hidden. Another part of it may go on meanwhile.
 
-**Whom you talk to stands at the top** of the board and of *Who is at work*: your own leads, each with its name, one line on what to go there for, and whether it is at work or waits for you. They are there before you ever spoke to them. Each has the helmet in a colour of its own, which goes with its id; one the project added has one too. The line for such a lead is yours to write, in the project's settings. The workers stand below, small and grey, and can be folded away. A click on a lead opens the conversation, and the address of the page then ends in `?lead=` and its id, so you can keep a link to it. A member or guest, who cannot start a lead yet, sees no leads there but what they can do now.
+**Pages stand on one side, the leads on the other.** Your own leads are beside every page of a project, each with its name and whether it is at work or waits for you; on a phone they are in a row under the top. They are there before you ever spoke to them. Each has the helmet in a colour of its own, which goes with its id; one the project added has one too.
 
-The page *Who is at work* shows who is at work on what, since when, and where to open it in the Claude app, or why it is not there.
+- **To talk:** a click on a lead opens its conversation, a second click closes it. It stays open when you go to another page of the project. This is the one place on the page to talk to a lead: the page of its session shows what it did. The address then ends in `?lead=` and its id, so you can keep a link to it.
+- **To set up:** *Add a lead* stands below them, and the sliders above a conversation change that lead: its name, what you go there for, what it is told and where it runs. The project's settings open the same window. It saves at once. A lead you take out stops; what you said to each other is kept, and is there again when you add it back.
+- A member or guest, who cannot start a lead yet, sees no leads there.
+
+The page *Who is at work* shows who is at work on what, since when, and where to open it in the Claude app, or why it is not there. Your own leads are not in it, as they stand beside it; a member or guest sees there that a lead is at work.
 
 ## Where the leads run
 
@@ -249,7 +253,7 @@ It is told at most once every 45 seconds and 20 times an hour, never while it is
 
 ## Sessions you also see in the Claude app
 
-Only sessions of agents that are set to it show in the Claude app: the column *In the Claude app* in the project's settings. As it comes, those are the leads: the orchestrator and every other agent you talk to. The workers run hidden and are followed on the Kairos page.
+Only sessions of agents that are set to it show in the Claude app: the column *In the Claude app* of the workers in the project's settings, and *Where it runs* where a lead is set up. As it comes, those are the leads: the orchestrator and every other agent you talk to. The workers run hidden and are followed on the Kairos page.
 
 On a machine with `tmux`, the runner starts Claude Code for such a session as the ordinary program in a tmux window, with Remote Control on. It then shows in the Claude app, and you can read along and write to it there as well as on the Kairos page: it is the same conversation. What you type there stands on the Kairos page too, and the answer. Claude Code writes the session's address there into its conversation file; the runner passes it on, and Kairos shows it as *Open in Claude*, with the name the app has for it. A session opened by hand has no such link: Kairos only knows its name. Without tmux, or with `show = false` in `runner.toml`, all sessions there run hidden.
 
@@ -319,7 +323,7 @@ There is one owner. The owner invites others by the address they sign in with, g
 
 A member's ticket is worked on like the owner's. Where the owner switched on that sessions start by themselves or that the orchestrator coordinates, Kairos may start work on it by itself, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. A member can make keys for Claude Code under Settings; the tools then do what the member may. A guest cannot.
 
-Every project has the page *Links*, for pages kept elsewhere, such as Claude artifacts. Sessions add to it too, with `post_to_screen`.
+Every project has the page *Links*, among the pages Kairos itself brings, for pages kept elsewhere, such as Claude artifacts. There is one: a project cannot bring another page of links, and the links of one from before are on it. Sessions add to it too, with `post_to_screen`.
 
 A field of a ticket, a document or a message that is not of the type it must have is refused, whoever sends it.
 

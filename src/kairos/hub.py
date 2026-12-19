@@ -82,6 +82,7 @@ class Server(uvicorn.Server):
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
     older.take_in(store)
+    screens.take_in(store)
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
 
@@ -292,8 +293,8 @@ def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -
         return crew.invite(store, who, given.get('address', ''), given.get('name', ''), settings.owner_email)
 
     @hub.post('/api/projects/{project}/leads')
-    def add_leads(project: str, who: Who = owner) -> Row:
-        return crew.add_leads(store, who, project)
+    def add_leads(project: str, told: Json, who: Who = owner) -> Row:
+        return crew.add_leads(store, who, project, only(told, {'lead': str}).get('lead', ''))
 
     @hub.put('/api/people/{id}/projects/{project}')
     def let_into(id: str, project: str, told: Json, who: Who = owner) -> Row:
@@ -318,7 +319,10 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 {
                     **p,
                     'team': crew.team(store, p),
-                    'missing_leads': [one['name'] for one in crew.missing_leads(p['settings'])],
+                    'missing_leads': [
+                        {'id': one['id'], 'name': one['name'], 'about': crew.ABOUT[one['id']]}
+                        for one in crew.missing_leads(p['settings'])
+                    ],
                     'role': who.roles.get(p['id'], 'owner'),
                     'kinds': sorting.every(p['settings']),
                     'week': decisions.week(store, p['id']),

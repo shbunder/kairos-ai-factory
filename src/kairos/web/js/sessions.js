@@ -1,6 +1,7 @@
 // Who works on what, and what they say while they do.
 import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, whyNoLink, putAway, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
 import { Face } from './crew.js';
+import { withLead } from './leads.js';
 
 const GROUPS = [['Waits for you', ['waiting']], ['At work', ['working', 'starting', 'queued']], [STATE_WORDS.held, ['held']], ['Quiet', ['idle']], ['Finished', ['ended', 'failed']]];
 
@@ -29,11 +30,12 @@ function Team({ project, sessions, machines }) {
   const known = new Set(project.team.map((one) => one.id));
   const others = [...new Map(sessions.filter((s) => !known.has(s.who.id)).map((s) => [s.who.id, s.who])).values()];
   const live = (one) => sessions.filter((s) => s.who.id === one.id && !OVER.includes(s.state));
-  const all = [...project.team, ...others];
+  // Whoever may talk to the leads has them beside every page. Here is who works.
+  const all = [...project.team.filter((one) => !one.lead || !mayRule(project)), ...others];
   const busy = all.filter((one) => live(one).length);
   const free = all.filter((one) => !one.lead && !live(one).length); // the leads stand above
   const over = sessions.filter((s) => OVER.includes(s.state));
-  return html`<div class="head"><h1>Who is at work</h1><span class="grow"></span>${mayRule(project) && html`<a class="btn quiet" href=${`/p/${project.id}/settings`}><${Icon} name="sliders-horizontal" size=${14} />Change the agents</a>`}</div><div class="scroll"><div class="page">
+  return html`<div class="head"><h1>Who is at work</h1><span class="grow"></span>${mayRule(project) && html`<a class="btn quiet" href=${`/p/${project.id}/settings/workers`}><${Icon} name="sliders-horizontal" size=${14} />Set up the workers</a>`}</div><div class="scroll"><div class="page">
     ${!busy.length && html`<div class="empty"><h2>Nobody is at work now</h2><p>${mayRule(project) ? 'Open a ticket and start an agent on it, or ask the orchestrator to hand out work. ' : ''}Claude sessions you open yourself in this repository show here under your name.</p></div>`}
     ${busy.map((one) => html`<section class="member" key=${one.id}><div class="row"><span class="logo"><${Face} who=${one} team=${project.team} size=${18} /></span><div class="grow"><h2>${one.name}</h2><${About} one=${one} machines=${machines} /></div></div>
       ${live(one).map((s) => html`<${Run} key=${s.id} s=${s} project=${project} machines=${machines} />`)}</section>`)}
@@ -76,6 +78,8 @@ function Session({ id, project, overview, ask }) {
   const over = ['ended', 'failed'].includes(s.state);
   // A member speaks to a session at work; to wake one up, and to a lead, only the owner does.
   const speaks = s.ours === 1 && (mayRule(project) || (mayChange(project) && s.lead_of === null));
+  // With a lead there is one place to talk: its conversation. This page shows what it did.
+  const lead = s.lead_of !== null && project.team.find((one) => one.lead && one.id === s.role);
   return html`<div class="head">
       <a class="tool phone-only" aria-label="Who is at work" href=${`/p/${project.id}/sessions`}><${Icon} name="chevron-left" size=${18} /></a>
       <${Status} state=${s.state} /><div class="grow"><h1 class="cut">${s.called}</h1></div>
@@ -96,5 +100,6 @@ function Session({ id, project, overview, ask }) {
       ${s.state === 'failed' && s.waiting && html`<div class="trouble-line">${s.waiting}</div>`}
       ${s.state === 'working' && html`<div class="meander" style="max-width:96px"></div>`}
     </div>
-    ${speaks && (!over || (mayRule(project) && !s.schedule)) && html`<${Say} where=${`${overview.me.id} sessions/${id}`} hint=${over ? 'Say something to wake it up again' : 'Say something to this session'} onSay=${async (text) => { atEnd.current = true; const ok = await act('POST', `sessions/${id}/say`, { text }); again(); return ok; }} />`}`;
+    ${speaks && lead && html`<div class="row" style="padding:12px 16px"><a class="btn" href=${withLead(`/p/${project.id}/sessions/${id}`, lead.id)}><${Icon} name="message-square" size=${14} />Talk to ${lead.name}</a></div>`}
+    ${speaks && s.lead_of === null && (!over || (mayRule(project) && !s.schedule)) && html`<${Say} where=${`${overview.me.id} sessions/${id}`} hint=${over ? 'Say something to wake it up again' : 'Say something to this session'} onSay=${async (text) => { atEnd.current = true; const ok = await act('POST', `sessions/${id}/say`, { text }); again(); return ok; }} />`}`;
 }

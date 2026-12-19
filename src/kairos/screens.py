@@ -74,6 +74,10 @@ def save(
         raise Refused('A screen id is small letters, digits and dashes.')
     if id == LINKS['id']:
         raise Refused('Every project has the screen links already. Add an entry to it.')
+    if kind == LINKS['kind']:
+        raise Refused(
+            'There is one page of links, and every project has it: the screen links. Add an entry to it.'
+        )
     if kind not in KINDS:
         raise Refused(f'A screen is one of: {", ".join(KINDS)}.')
     last = store.one('SELECT MAX(position) AS p FROM screens WHERE project = ?', project)
@@ -92,6 +96,28 @@ def save(
     )
     store.tell(project, 'screens')
     return get(store, who, project, id)
+
+
+def take_in(store: Store) -> None:
+    """Pages of links that projects brought before each had one by itself. Their links go to that one, and
+    none is lost. The hub does this when it starts."""
+    with store.change():
+        for old in store.all('SELECT project, id FROM screens WHERE kind = ?', LINKS['kind']):
+            here = old['project'], old['id']
+            if old['id'] != LINKS['id']:
+                for entry in store.all(
+                    'SELECT id FROM screen_entries WHERE project = ? AND screen = ?', *here
+                ):
+                    key = old['project'], LINKS['id'], entry['id']
+                    taken = store.one(
+                        'SELECT 1 FROM screen_entries WHERE project = ? AND screen = ? AND id = ?', *key
+                    )
+                    store.run(
+                        'UPDATE screen_entries SET screen = ?, id = ?'
+                        ' WHERE project = ? AND screen = ? AND id = ?',
+                        LINKS['id'], new_id() if taken else entry['id'], *here, entry['id'],
+                    )  # fmt: skip
+            store.run('DELETE FROM screens WHERE project = ? AND id = ?', *here)
 
 
 def remove(store: Store, who: Who, project: str, id: str) -> None:

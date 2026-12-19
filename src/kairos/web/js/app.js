@@ -9,13 +9,14 @@ import { Docs } from './docs.js';
 import { Decisions } from './decisions.js';
 import { Screen, KIND_ICON } from './screens.js';
 import { Chat } from './chat.js';
-import { Crew } from './crew.js';
+import { Leads } from './crew.js';
+import { LeadSetUp } from './leadsetup.js';
 import { withLead } from './leads.js';
 import { Settings, ProjectSettings } from './settings.js';
 import { isNewer } from './version.js';
 import { useNew } from './told.js';
 
-const PAGES = [['board', 'square-kanban', 'Board'], ['sessions', 'users-round', 'Who is at work'], ['branches', 'git-branch', 'Branches'], ['docs', 'book-text', 'Documents'], ['decisions', 'scale', 'Decisions'], ['activity', 'activity', 'What happened']];
+const PAGES = [['board', 'square-kanban', 'Board'], ['sessions', 'users-round', 'Who is at work'], ['branches', 'git-branch', 'Branches'], ['docs', 'book-text', 'Documents'], ['screens/links', 'link', 'Links'], ['decisions', 'scale', 'Decisions'], ['activity', 'activity', 'What happened']];
 
 function Door({ enter, why }) {
   const [key, set] = useState('');
@@ -32,7 +33,7 @@ function Bar({ project, at, screens, asks, sessions, tip }) {
   const busy = sessions.filter(atWork).length;
   return html`<nav class="bar" aria-label="Pages">
     ${link('/', 'boxes', 'All projects', at[0] === undefined, asks.length > 0 && html`<span class="badge">${asks.length}</span>`)}
-    ${project && html`<hr />${PAGES.map(([id, icon, title]) => link(`${base}/${id}`, icon, title, at[0] === 'p' && at[2] === id, id === 'sessions' && busy > 0 && html`<span class="badge live">${busy}</span>`))}
+    ${project && html`<hr />${PAGES.map(([id, icon, title]) => link(`${base}/${id}`, icon, title, at[0] === 'p' && at.slice(2, id.includes('/') ? 4 : 3).join('/') === id, id === 'sessions' && busy > 0 && html`<span class="badge live">${busy}</span>`))}
       ${screens.length > 0 && html`<hr />${screens.map((s) => link(`${base}/screens/${s.id}`, s.settings.icon || KIND_ICON[s.kind], s.title, at[2] === 'screens' && at[3] === s.id))}`}`}
     <span class="gap"></span>${project && mayRule(project) && link(`${base}/settings`, 'sliders-horizontal', `${project.name} settings`, at[2] === 'settings')}${link('/settings', 'settings', 'Settings', at[0] === 'settings')}</nav>`;
 }
@@ -87,6 +88,7 @@ function App() {
   const [look, setLook] = remembered('look', { theme: 'dark', right: false, notify: false });
   const [chat, setChat] = remembered('chat', innerWidth > 1180);
   const [last, setLast] = remembered('project', null);
+  const [settingUp, setSettingUp] = useState(null); // a lead, by its id; empty is a new one
   const [talksWith, setWith] = remembered('lead', 'orchestrator');
   const [finding, setFinding] = useState(false);
   const [tip, setTip] = useState(null);
@@ -99,7 +101,7 @@ function App() {
   const rules = inProject && project && mayRule(project);
   const talk = (id) => go(withLead(here, id));
   const stopTalking = () => { setChat(false); go(withLead(here, ''), false, true); };
-  const screens = useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens']).data || [];
+  const brought = (useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens']).data || []).filter((one) => !one.standard);
 
   useEffect(() => listen(setLive, (version) => setNewer(isNewer(version))), []);
   useEffect(() => { document.documentElement.dataset.theme = look.theme; }, [look.theme]);
@@ -127,22 +129,23 @@ function App() {
   const shared = { project, overview, part, sessions: mine, asks };
   const page = !inProject ? (at[0] === 'settings' ? html`<${Settings} overview=${overview} look=${look} setLook=${setLook} />` : html`<${Home} overview=${overview} />`)
     : !project ? html`<${Problem} error=${new Error(`There is no project ${id}.`)} />`
-    : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, decisions: html`<${Decisions} key=${id} project=${project} />`, activity: html`<${Activity} project=${project} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
-  const crew = inProject && project && ((at[2] || 'board') === 'board' || (at[2] === 'sessions' && !part[0])) && html`<${Crew} project=${project} sessions=${mine} asks=${asks} me=${overview.me.id} machines=${overview.machines} here=${here} open=${talking} aside=${!!part[0]} />`;
+    : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, decisions: html`<${Decisions} key=${id} project=${project} />`, activity: html`<${Activity} project=${project} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} part=${part[0]} setUp=${setSettingUp} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
   const plan = overview.machines.filter((m) => m.on).flatMap((m) => m.report.plan || []).sort((a, b) => b.percent - a.percent)[0];
   const working = sessions.filter(atWork).length;
 
   return html`<div class="frame ${look.right ? 'right' : ''}">
     <header class="top"><div class="who"><a class="mark ${waiting.length ? 'wants' : off ? 'trouble' : ''}" href="/" aria-label="Kairos, all projects"><${Helmet} size=${25} /></a><${Picker} projects=${overview.projects} project=${inProject ? project : null} asks=${waiting} /></div>
       <button class="find wide-only" onClick=${() => setFinding(true)}><${Icon} name="search" size=${14} /><span class="grow cut">Search tickets, documents and pages</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '}K</kbd></button>
-      <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button>${rules && html`<button class="tool" aria-pressed=${String(!!talking)} title=${`The conversation with ${lead.name}`} aria-label=${`The conversation with ${lead.name}`} onClick=${() => (talking ? stopTalking() : talk(lead.id))}><${Icon} name="message-square" size=${17} /><span class="wide-only">${lead.name}</span></button>`}</div></header>
-    <${Bar} project=${project} at=${at} screens=${screens} asks=${waiting} sessions=${mine} tip=${(text, el) => setTip(text && matchMedia('(min-width: 761px)').matches ? { text, box: el.getBoundingClientRect() } : null)} />
-    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asks=${asks} />`}${crew}${page}</main>
-    ${talking && inProject && project && html`<${Chat} key=${`${project.id} ${talking}`} project=${project} overview=${overview} sessions=${mine} asks=${asks} leads=${leads} id=${talking} choose=${talk} close=${stopTalking} />`}
+      <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button></div></header>
+    <${Bar} project=${project} at=${at} screens=${brought} asks=${waiting} sessions=${mine} tip=${(text, el) => setTip(text && matchMedia('(min-width: 761px)').matches ? { text, box: el.getBoundingClientRect() } : null)} />
+    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asks=${asks} />`}${page}</main>
+    ${talking && inProject && project && html`<${Chat} key=${`${project.id} ${talking}`} project=${project} overview=${overview} sessions=${mine} asks=${asks} leads=${leads} id=${talking} setUp=${setSettingUp} close=${stopTalking} />`}
+    ${inProject && project && html`<${Leads} project=${project} sessions=${mine} asks=${asks} me=${overview.me.id} machines=${overview.machines} here=${here} open=${talking} close=${stopTalking} add=${() => setSettingUp('')} />`}
     <footer class="status">${!live && html`<span class="c-trouble"><${Icon} name="wifi-off" size=${13} />Not connected, trying again</span>`}
       ${overview.machines.map((m) => html`<a key=${m.id} href="/settings" title=${m.on ? 'On' : 'Off'}><${Icon} name=${MACHINE[m.kind] || 'server'} size=${13} />${m.name}<span class="dot ${m.on ? 'on' : 'off'}"></span></a>`)}<span class="grow"></span>
       ${working > 0 && html`<span class="c-alive">${working} at work<i class="meander" style="width:36px"></i></span>`}${plan && html`<span class=${plan.percent >= 90 ? 'c-trouble' : plan.percent >= 75 ? 'c-bronze' : ''} title=${`${plan.title}${plan.resets ? `, starts again ${plan.resets}` : ''}`}><${Icon} name="gauge" size=${13} />Plan ${plan.percent}% used</span>`}</footer>
-    ${finding && html`<${Palette} project=${inProject ? project : null} projects=${overview.projects} screens=${inProject ? screens : []} close=${() => setFinding(false)} />`}
+    ${settingUp !== null && rules && html`<${LeadSetUp} key=${settingUp} project=${project} id=${settingUp} machines=${overview.machines} sessions=${mine.filter((s) => s.lead_of === overview.me.id)} refresh=${again} talk=${talk} gone=${(id) => talking === id && stopTalking()} close=${() => setSettingUp(null)} />`}
+    ${finding && html`<${Palette} project=${inProject ? project : null} projects=${overview.projects} screens=${inProject ? brought : []} close=${() => setFinding(false)} />`}
     ${tip && html`<div class="tip" style=${`top:${tip.box.top + tip.box.height / 2 - 13}px;${look.right ? `right:${innerWidth - tip.box.left + 4}px` : `left:${tip.box.right + 4}px`}`}>${tip.text}</div>`}
     <${Toast} /></div>`;
 }
