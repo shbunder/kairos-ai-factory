@@ -320,6 +320,22 @@ def test_two_at_the_same_moment_do_not_both_take_the_last_place(box: Store) -> N
     assert sorted(one['due'] > now() for one in schedule.every(box, OWNER, 'thing')['lines']) == [False, True]
 
 
+def test_two_that_saw_the_same_time_come_start_it_once(box: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Between the look of one and its step, the other starts it, and that session is over already."""
+    line(box)
+    apart, first = floor.apart, []
+
+    def between(project: str) -> Any:
+        monkeypatch.setattr(floor, 'apart', apart)
+        first.extend(schedule.start(box))
+        floor.end(box, first[0], 'ended')
+        return apart(project)
+
+    monkeypatch.setattr(floor, 'apart', between)
+    assert schedule.start(box) == []
+    assert len(first) == 1 and box.one('SELECT COUNT(*) AS n FROM sessions') == {'n': 1}
+
+
 def test_one_line_that_is_broken_does_not_stop_the_others(box: Store) -> None:
     broken = line(box, 'A', due=-120)
     line(box, 'B')
@@ -637,6 +653,19 @@ def test_a_push_from_its_copy_reaches_no_repository(
     assert not pushes(copy, *told, 'HEAD:refs/heads/x')
     for server in (repo, tmp_path / 'other.git', tmp_path / 'near'):
         assert 'refs/heads/x' not in git(server, 'for-each-ref')
+
+
+def test_the_one_push_to_this_repository_that_gets_through(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As docs/how-it-works.md says: the machine's git names exactly this address, and it is typed out."""
+    config = tmp_path / 'gitconfig'
+    config.write_text(f'[url "{repo}"]\n\tpushInsteadOf = {repo}\n')
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(config))
+    copy = Workspaces(tmp_path / 'kairos').for_once('thing', str(repo), 'main', 'x')
+    assert not pushes(copy, str(repo), 'HEAD:refs/heads/x')  # the hook
+    assert not pushes(copy, '--no-verify', 'origin', 'HEAD:refs/heads/x')
+    assert pushes(copy, '--no-verify', str(repo), 'HEAD:refs/heads/x')
 
 
 @pytest.mark.parametrize(

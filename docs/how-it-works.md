@@ -148,7 +148,7 @@ The list then says *Stopped at its limit*, and which. One that is over is not wo
 
 That stops a mistake, and not a session that means to get around it. It has a shell and runs as the same user as the runner, so it can do what that user can:
 
-- *Push all the same:* change the git settings of its copy, give a remote an address of its own for pushing, use another folder or a clone it makes itself, or a program other than `git push`, such as `gh`. One case needs no change of settings: when the machine's own git has a `pushInsteadOf` for an address, a push there that skips the hook goes through. The address of this repository as the project has it is refused then too.
+- *Push all the same:* change the git settings of its copy, give a remote an address of its own for pushing, use another folder or a clone it makes itself, or a program other than `git push`, such as `gh`. One case needs no change of settings: when the machine's own git has a `pushInsteadOf` for an address, a push there that skips the hook goes through. The address of this repository as the project has it is refused then too, unless that `pushInsteadOf` is for exactly this address and the session types the address out.
 - *Take another key of Kairos:* it can read `runner.toml`, with the key of the machine, and the keys of other sessions on that machine. With the machine's key it can get the key of a session there. To the hub it then is that session, and may do what that one may, such as move a ticket. This is so for every session a runner starts, and the hub cannot see it.
 - *Reach the rest:* other folders, the network, and whatever that user is signed in to.
 
