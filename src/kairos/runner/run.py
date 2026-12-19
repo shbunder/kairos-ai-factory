@@ -21,6 +21,7 @@ from kairos.projects import repo_key
 from kairos.runner import machine
 from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config
+from kairos.runner.hold import hold
 from kairos.runner.session import Running, end_left_behind
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row
@@ -608,7 +609,16 @@ class Runner:
             agent.clear(session)
 
     def run(self) -> None:
-        """Until `over`. The agents stop with it; the hub lets them go on when the runner is back."""
+        """Until `over`. The agents stop with it; the hub lets them go on when the runner is back. The root is
+        this runner's from before anything in it is touched, until this returns."""
+        # a runner that is alive keeps the root: another one refuses, or waits for this one to end
+        lock = hold(self.config.root, stop=self.over)
+        try:
+            self._run()
+        finally:
+            lock.close()
+
+    def _run(self) -> None:
         self._sweep()
         pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():

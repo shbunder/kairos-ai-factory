@@ -86,6 +86,7 @@ def full(store: Store, who: Who, project: str, key: str) -> Row:
     ticket['has'] = crew.has(store, projects.get(store, project)['settings'], ticket, live)
     ticket['waits_for'] = open_blockers(store, project, ticket)
     ticket['at_ceiling'] = at_ceiling(store, project).get(key, 0)
+    ticket['no_gate'] = key in without_gate(store, project)
     return ticket
 
 
@@ -119,6 +120,7 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
         project,
     )
     under, full = gates(store, project), at_ceiling(store, project)
+    loose = set(without_gate(store, project))
     live = {
         one['id']: one
         for one in store.all(
@@ -130,6 +132,7 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
             **row,
             'waits_for': open_blockers(store, project, row, here=here),
             'gate': under.get(row['key'], ''),
+            'no_gate': row['key'] in loose,
             'at_ceiling': full.get(row['key'], 0),
             'has': crew.has(store, settings, row, live.get(row['session'])),
         }
@@ -155,6 +158,24 @@ def gates(store: Store, project: str) -> dict[str, str]:
     closed = closed_keys(store, project)
     rows = store.all("SELECT key, covers FROM tickets WHERE project = ? AND type = 'gate'", project)
     return {key: row['key'] for row in rows if row['key'] not in closed for key in row['covers']}
+
+
+def without_gate(store: Store, project: str) -> list[str]:
+    """The tickets that stand on `landed` with no open gate over them. A gate tests what is under it, so a
+    ticket with none is never tested and never reaches done. This is only for a project that uses gates: the
+    hub takes that to be so when one of its tickets is a gate. A gate, and a ticket that is done or dropped,
+    is never in it."""
+    if not store.one("SELECT 1 FROM tickets WHERE project = ? AND type = 'gate'", project):
+        return []
+    if not any(s['id'] == 'landed' for s in projects.get(store, project)['settings']['states']):
+        return []
+    under = gates(store, project)
+    rows = store.all(
+        "SELECT key FROM tickets WHERE project = ? AND state = 'landed' AND type != 'gate'"
+        ' ORDER BY position, key',
+        project,
+    )
+    return [row['key'] for row in rows if row['key'] not in under]
 
 
 def behind(here: Stands, gate: Row, state: str = '') -> list[str]:
@@ -565,6 +586,11 @@ def _check_closes(store: Store, who: Who, project: str, ticket: Row, state: str,
     if not who.owner and (gate := gates(store, project).get(ticket['key'])):
         raise Refused(f'{ticket["key"]} is under the gate {gate} and closes with it.', 409)
     passes = state == passed_state(projects.get(store, project)['settings'])
+    if passes and not why.strip() and ticket['key'] in without_gate(store, project):
+        raise Refused(
+            f'{ticket["key"]} is on main under no gate, so no tester will prove it. Say in one sentence'
+            ' why it is done, or put it under a gate first.'
+        )
     if passes and not why.strip() and not _is_somebody(who):
         raise Refused(f'Say in one sentence how {ticket["key"]} was proven.')
     _check_landed(store, who, project, ticket, state)

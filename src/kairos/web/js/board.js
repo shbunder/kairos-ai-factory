@@ -30,6 +30,7 @@ function Card({ ticket, session, column, drag, base }) {
     ${ticket.type === 'gate' && column !== 'closed' && html`<div class="meta"><span>Over ${ticket.covers.length} ${ticket.covers.length === 1 ? 'ticket' : 'tickets'}${ticket.covers.length ? `, ${ticket.covers.filter((k) => !ticket.waits_for.includes(k)).length} of them here or further` : ''}</span></div>`}
     ${column !== 'closed' && (ticket.area || ticket.milestone) && html`<div class="meta">${ticket.milestone && html`<span>${ticket.milestone}</span>`}${ticket.milestone && ticket.area && html`<span>·</span>`}${ticket.area && html`<span>${ticket.area}</span>`}</div>`}
     ${ticket.at_ceiling > 0 && !ticket.why && html`<div class="meta c-trouble"><${Icon} name="triangle-alert" size=${12} /><span>Had ${ticket.at_ceiling} ${ticket.at_ceiling === 1 ? 'session' : 'sessions'}: no more start</span></div>`}
+    ${ticket.no_gate && html`<div class="meta c-trouble" title="On main under no gate: no tester starts on it, so it never reaches done"><${Icon} name="triangle-alert" size=${12} /><span>On main under no gate</span></div>`}
     ${ticket.unproven.why && html`<div class="meta c-trouble" title=${ticket.unproven.why}><${Icon} name="triangle-alert" size=${12} /><span>Did not close: not on the main branch</span></div>`}
     ${ticket.why?.rule !== 'person' && html`<${Has} has=${ticket.has} session=${session} column=${column} />`}
     <${Why} why=${ticket.why} size=${12} />
@@ -170,6 +171,7 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
       : html`<div class="what"><h1>${t.title}</h1>
         ${now && html`<${Past} s=${now} ...${each} />`}
         ${under && html`<div class="row dim" style="flex-wrap:wrap"><${Icon} name="git-merge" size=${14} />Under the gate <a class="chip mono" href=${`/p/${project.id}/board/${under}`}>${under}</a> and closes with it</div>`}
+        ${t.no_gate && html`<${NoGate} ticket=${t} project=${project} tickets=${tickets} path=${path} again=${again} writes=${writes} />`}
         ${!t.waits_for.length && !(t.why?.rule === 'ticket_full') && html`<${Why} why=${t.why} size=${14} />`}
         ${t.waits_for.length > 0 && html`<div class="row c-trouble" style="flex-wrap:wrap"><${Icon} name="lock" size=${14} />${t.type === 'gate' ? 'Waits until these come as far as it stands:' : 'Cannot start before these close:'} ${t.waits_for.map((k) => html`<a class="chip mono" href=${`/p/${project.id}/board/${k}`}>${k}</a>`)}</div>`}
         ${t.at_ceiling > 0 && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} />Had ${t.at_ceiling} ${t.at_ceiling === 1 ? 'session' : 'sessions'}, the most this project allows on one ticket. No more start until ${starts ? 'you raise' : 'the owner raises'} the number in the project settings.</div>`}
@@ -193,6 +195,24 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
     </div></div>
     ${starting && html`<${Start} ticket=${t} project=${project} machines=${machines} close=${() => setStarting(false)} />`}
   </section>`;
+}
+
+// On main under no gate, no tester starts on it, so it never reaches done. Whoever may change it puts it under
+// a gate, or marks it done with a reason. Both go through the same rules as any other change.
+function NoGate({ ticket, project, tickets, path, again, writes }) {
+  const { states } = project.settings;
+  const open = tickets.filter((x) => x.type === 'gate' && states.find((s) => s.id === x.state)?.column !== 'closed');
+  const [pick, setPick] = useState(open[0]?.key || '');
+  const [why, setWhy] = useState('');
+  const chosen = open.find((x) => x.key === pick) || open[0];
+  const done = states.find((s) => s.column === 'closed');
+  const under = async () => { if (chosen && (await act('PATCH', `projects/${project.id}/tickets/${chosen.key}`, { covers: [...chosen.covers, ticket.key], version: chosen.version }))) again(); };
+  const finish = async () => { if (why.trim() && (await act('POST', `${path}/move`, { state: done.id, why: why.trim() }))) again(); };
+  return html`<div class="row c-trouble" style="flex-wrap:wrap"><${Icon} name="triangle-alert" size=${14} /><span class="grow" style="overflow-wrap:anywhere">On main under no gate. No tester starts on it, so it never reaches done.</span></div>
+    ${writes && html`<div class="form">
+      ${chosen && html`<div class="row" style="flex-wrap:wrap"><select class="field grow" aria-label="Gate" value=${chosen.key} onChange=${(e) => setPick(e.target.value)}>${open.map((x) => html`<option value=${x.key}>${x.key}: ${x.title}</option>`)}</select><button class="btn" onClick=${under}>Put under this gate</button></div>`}
+      <div class="row" style="flex-wrap:wrap"><input class="field grow" aria-label="Reason" placeholder="Why it is done, in one sentence" value=${why} onInput=${(e) => setWhy(e.target.value)} /><button class="btn" disabled=${!why.trim()} onClick=${finish}>Mark done</button></div>
+    </div>`}`;
 }
 
 // One session in the ticket's list: who, what was said last, and what can be done about it.
