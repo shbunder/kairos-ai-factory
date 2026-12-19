@@ -8,6 +8,7 @@ import json
 import re
 import sqlite3
 import time
+from typing import Any
 
 # From here to the end of `nameless` is the same as in plugin/bin/origin.py, which stands alone on a machine.
 # A test holds them together.
@@ -84,8 +85,8 @@ SAID = (  # what sessions said, and the project a line of it belongs to
 
 def clean(db: sqlite3.Connection) -> None:
     """What an earlier version kept as it was given: with each project, in what its sessions were told, and
-    in what they said. All of it, or nothing. A database that was cleaned is not searched again, unless an
-    older version put such an address back."""
+    in what they said, and under the key that checks of main kept for it. All of it, or nothing. A database
+    that was cleaned is not searched again, unless an older version put such an address back."""
     db.execute('BEGIN IMMEDIATE')
     try:
         stands = db.execute('PRAGMA user_version').fetchone()[0]
@@ -97,6 +98,7 @@ def clean(db: sqlite3.Connection) -> None:
             # The longest first: one address can be the beginning of another.
             for project, name, given in sorted(taken, key=lambda one: -len(one[2])):
                 _clean_said(db, project, given)
+                _clean_key(db, project, given)
                 mark = (project, TOOK + name, time.time())
                 db.execute('INSERT OR REPLACE INTO marks (project, name, value) VALUES (?, ?, ?)', mark)
             for project in {one[0] for one in taken}:
@@ -147,6 +149,82 @@ def _clean_said(db: sqlite3.Connection, project: str, given: str) -> None:
             f' WHERE {its} AND instr({column}, ?)',
             (old, new, project, old),
         )
+
+
+def earlier_key(address: str) -> str:
+    """The key that main made of an address until KAI-116, and kept in the tables of checks. Its sign-in
+    stays in it when it has a / in it, in small letters."""
+    short = re.sub(r'^(https?://|ssh://|git://)?([^@/]+@)?', '', address.strip()).replace(':', '/', 1)
+    return re.sub(r'(\.git)?/*$', '', short).lower()
+
+
+def _clean_key(db: sqlite3.Connection, project: str, given: str) -> None:
+    """The checks and looks of the repository move from the key of the old address to the key it has now.
+    Where the new key is there already, both are kept as one: see `_joined`."""
+    from kairos.projects import repo_key  # projects is made on this module
+
+    old, new = earlier_key(given), repo_key(bare(given))
+    if old == new:
+        return
+    checks = db.execute('SELECT name, data FROM main_checks WHERE project = ? AND repo = ?', (project, old))
+    for name, data in checks.fetchall():
+        there = db.execute(
+            'SELECT data FROM main_checks WHERE project = ? AND repo = ? AND name = ?', (project, new, name)
+        ).fetchone()
+        if there is not None:
+            data = json.dumps(_joined(json.loads(data), json.loads(there[0])), ensure_ascii=False)
+        db.execute(
+            'DELETE FROM main_checks WHERE project = ? AND repo = ? AND name = ?', (project, old, name)
+        )
+        db.execute(
+            'INSERT OR REPLACE INTO main_checks (project, repo, name, data) VALUES (?, ?, ?, ?)',
+            (project, new, name, data),
+        )
+    looks = db.execute(
+        'SELECT machine, why, at FROM main_looks WHERE project = ? AND repo = ?', (project, old)
+    )
+    for machine, why, at in looks.fetchall():
+        there = db.execute(
+            'SELECT at FROM main_looks WHERE project = ? AND repo = ? AND machine = ?',
+            (project, new, machine),
+        ).fetchone()
+        if there is None or there[0] < at:  # the later look of the machine stays
+            db.execute(
+                'INSERT OR REPLACE INTO main_looks (project, repo, machine, why, at) VALUES (?, ?, ?, ?, ?)',
+                (project, new, machine, why, at),
+            )
+        db.execute(
+            'DELETE FROM main_looks WHERE project = ? AND repo = ? AND machine = ?', (project, old, machine)
+        )
+
+
+def _joined(earlier: dict[str, Any], later: dict[str, Any]) -> dict[str, Any]:
+    """One check of a repository from two records, the one under the old key and the one under the new: the
+    finding made first stays, the later look of each job stays, and what each knew is kept, within the caps
+    of checks.py."""
+    from kairos.checks import MOST_JOBS, SEEN
+
+    jobs = dict(earlier['jobs'])
+    for name, job in later['jobs'].items():
+        if name not in jobs or jobs[name]['order'] < job['order']:
+            jobs[name] = job
+    waiting = [*earlier['unnamed'], *later['unnamed']]
+    froms = [one for one in (earlier['from'], later['from']) if one]
+    return {
+        **later,
+        'jobs': jobs,
+        'ticket': earlier['ticket'] or later['ticket'],
+        'fails': any(job['failed'] for job in jobs.values()),
+        'told': _once([*earlier['told'], *later['told']])[-MOST_JOBS:],
+        'unnamed': list({(one['run'], one['name']): one for one in waiting}.values()),
+        'seen': _once([*earlier['seen'], *later['seen']])[-SEEN:],
+        'from': min(froms, default=0),
+    }
+
+
+def _once(items: list[Any]) -> list[Any]:
+    """Each of these once, the first place kept."""
+    return [json.loads(one) for one in dict.fromkeys(json.dumps(item) for item in items)]
 
 
 def _written_anew(db: sqlite3.Connection) -> bool:

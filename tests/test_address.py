@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import Hub, git
@@ -287,6 +288,95 @@ def test_when_another_program_was_in_the_way_the_next_start_writes_it_anew(tmp_p
     other.close()
     Store(tmp_path / 'data').close()
     assert not holds_it(tmp_path / 'data')
+
+
+# What checks on main kept under the key main made of an address: a sign-in with a / in it stays in that key
+
+
+def known(**kept: Any) -> dict[str, Any]:
+    """What checks.py keeps of one check of a repository."""
+    return {
+        'jobs': {},
+        'ticket': '',
+        'fails': False,
+        'told': [],
+        'unnamed': [],
+        'seen': [],
+        'from': 0,
+        **kept,
+    }
+
+
+def leaks(folder: Path, word: str) -> bool:
+    """Whether a file of the database holds this word in any letters: the key is kept in small letters."""
+    return any(word.lower().encode() in one.read_bytes().lower() for one in folder.iterdir() if one.is_file())
+
+
+# An address as it was given, the key main made of it, and the key the address has now.
+KEYS = [
+    ('https://me:SEC/RETTOK@github.com/me/ee', 'me/sec/rettok@github.com/me/ee', 'github.com/me/ee'),
+    ('https://me:TOKEN@github.com/me/private.git', 'github.com/me/private', 'github.com/me/private'),
+    ('https://me:TO/KEN/X@github.com/me/p', 'me/to/ken/x@github.com/me/p', 'github.com/me/p'),
+]
+
+
+@pytest.mark.parametrize('given, made, now', KEYS)
+def test_checks_kept_under_the_key_with_a_sign_in_are_moved_and_nothing_of_it_stays(
+    given: str, made: str, now: str, tmp_path: Path
+) -> None:
+    old = held(tmp_path / 'data', given)
+    old.add('main_checks', project='mine', repo=made, name='ci.yml', data=known(seen=['1.1'], ticket='T-9'))
+    old.add('main_looks', project='mine', repo=made, machine='box', why='', at=1)
+    old.close()
+    new = Store(tmp_path / 'data')
+    assert new.all('SELECT repo, name, data FROM main_checks WHERE project = ?', 'mine') == [
+        {'repo': now, 'name': 'ci.yml', 'data': known(seen=['1.1'], ticket='T-9')}
+    ]
+    assert new.all('SELECT repo, machine, why, at FROM main_looks WHERE project = ?', 'mine') == [
+        {'repo': now, 'machine': 'box', 'why': '', 'at': 1}
+    ]
+    new.close()
+    assert not leaks(tmp_path / 'data', 'rettok') and not leaks(tmp_path / 'data', 'to/ken')
+
+
+def test_a_row_under_the_clean_key_already_is_joined_with_the_moved_one(tmp_path: Path) -> None:
+    given, made, now = KEYS[0]
+    old = held(tmp_path / 'data', given)
+    earlier = known(seen=['1.1'], ticket='T-9', told=[['ci', 'a']])
+    later = known(seen=['2.1'], told=[['ci', 'a'], ['ci', 'b']])
+    earlier['jobs'] = {'test': {'order': [1, 1], 'failed': True}}
+    later['jobs'] = {'test': {'order': [2, 1], 'failed': False}, 'lint': {'order': [2, 1], 'failed': True}}
+    old.add('main_checks', project='mine', repo=made, name='ci.yml', data=earlier)
+    old.add('main_checks', project='mine', repo=now, name='ci.yml', data=later)
+    old.add('main_looks', project='mine', repo=made, machine='box', why='', at=1)
+    old.add('main_looks', project='mine', repo=now, machine='box', why='no_key', at=5)
+    old.add('main_looks', project='mine', repo=made, machine='other', why='', at=7)
+    old.close()
+    new = Store(tmp_path / 'data')
+    (row,) = new.all('SELECT repo, data FROM main_checks WHERE project = ?', 'mine')
+    assert row['repo'] == now
+    assert row['data']['ticket'] == 'T-9'  # the finding made first stays the one
+    assert row['data']['seen'] == ['1.1', '2.1'] and row['data']['told'] == [['ci', 'a'], ['ci', 'b']]
+    assert row['data']['jobs'] == {'test': {'order': [2, 1], 'failed': False}, 'lint': later['jobs']['lint']}
+    assert row['data']['fails'] is True
+    looks = new.all('SELECT machine, why, at FROM main_looks WHERE project = ? ORDER BY machine', 'mine')
+    assert looks == [{'machine': 'box', 'why': 'no_key', 'at': 5}, {'machine': 'other', 'why': '', 'at': 7}]
+    new.close()
+    assert not leaks(tmp_path / 'data', 'rettok')
+
+
+def test_a_second_start_after_the_move_changes_nothing_in_those_tables(tmp_path: Path) -> None:
+    given, made, _ = KEYS[0]
+    old = held(tmp_path / 'data', given)
+    old.add('main_checks', project='mine', repo=made, name='ci.yml', data=known())
+    old.close()
+    Store(tmp_path / 'data').close()
+    db = sqlite3.connect(tmp_path / 'data' / 'kairos.sqlite', isolation_level=None)
+    did: list[str] = []
+    db.set_trace_callback(did.append)
+    address_.clean(db)
+    assert not [one for one in did if one.split()[0] in ('INSERT', 'UPDATE', 'DELETE', 'VACUUM')]
+    db.close()
 
 
 def test_a_second_start_searches_and_writes_nothing_again(tmp_path: Path) -> None:
