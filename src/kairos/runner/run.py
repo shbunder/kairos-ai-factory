@@ -404,9 +404,9 @@ class Runner:
 
     def _see(self, job: Row) -> None:
         """Looks at a repository's server now, not at the next round, and tells what is there."""
-        its = next((one for one in self._projects if one['id'] == job['space']), None)
+        its = next((one for one in self._projects if one['id'] == job['project']), None)
         if its is None:
-            raise Refused(f'This machine does not work on {job["space"]}.')
+            raise Refused(f'This machine does not work on {job["project"]}.')
         self.spaces.refresh(its['id'], its['repo'])
         self.report()
 
@@ -431,7 +431,7 @@ class Runner:
                 f'{name} works outside this machine, where nothing keeps a session on a schedule from'
                 ' pushing. Give its role another coding agent.'
             )
-        space = job.get('space', job['project'])  # a project's further repository has folders of its own
+        space = job['project']
         if scheduled:
             folder = self.spaces.for_once(space, job['repo'], job['base'], job['session'])
         elif job['branch']:

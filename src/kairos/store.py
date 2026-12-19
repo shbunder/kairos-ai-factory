@@ -104,7 +104,6 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search
 # What a newer version added to tables that an older one already made.
 GROWN = (
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
-    ('tickets', 'repo', "TEXT NOT NULL DEFAULT ''"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
     # Why it did not close when a session last tried, and as which state: see proven.py.
     ('tickets', 'unproven', "TEXT NOT NULL DEFAULT '{}'"),
@@ -121,7 +120,6 @@ GROWN = (
     ('sessions', 'away', 'INTEGER NOT NULL DEFAULT 0'),
     # When one opened by hand last told its own state, by the clock of its machine.
     ('sessions', 'told_at', 'REAL NOT NULL DEFAULT 0'),
-    ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),
     # The kind of key behind it: a name alone does not say who speaks.
     ('asks', 'speaker', "TEXT NOT NULL DEFAULT ''"),
     ('activity', 'speaker', "TEXT NOT NULL DEFAULT ''"),
@@ -189,7 +187,6 @@ JSON_FIELDS = {
     'payload',
     'people',
     'report',
-    'repos',
     'settings',
     'unproven',
 }

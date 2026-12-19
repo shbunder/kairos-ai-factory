@@ -105,7 +105,7 @@ If it is lost altogether, nothing that matters is: tickets and documents are in 
 
 ## How more sessions are opened
 
-You press *Start a session* on a ticket, the orchestrator uses its tool `start_session`, or the project has *Start sessions by itself* on. All three go the same way:
+You press *Start a session* on a ticket, or the orchestrator uses its tool `start_session`. Both go the same way:
 
 1. The hub checks: is the ticket free, does nothing block it, is there room in its state, for its agent and on the machine, is the machine on, and does it take this project? When no machine is named, the first one that is on, takes the project and has a place gets it. In one step the ticket is taken and a job is left for that machine.
 2. The runner makes a folder of its own for the ticket's branch (a git worktree) and starts `claude` there with the ticket, the role and a key for this session only.
@@ -116,7 +116,7 @@ What you say about a ticket reaches the session that has it now. A question a se
 
 A session that waits for you, for an answer or a permission, keeps its folder but gives up its place on the machine, so other work goes on. As many may wait this way as the machine has places; what waits beyond that takes a place again. So a machine with room for 3 has at most 3 at work, and starts nothing new when that would leave more than 6 open. When you answer and every place is taken, the hub keeps your answer, and the session goes on as soon as there is a place, before anything new starts on that machine. The same holds for a session that ended and that you wake up.
 
-Two ceilings hold for all three ways: at most 6 sessions on one ticket, all roles together, and at most 20 in any 24 hours for the project. Only the owner changes these numbers, in the project's settings. Sessions that failed count; sessions you opened by hand do not. A new lead counts for the day too. At a ceiling no session starts, and none that ended wakes up, until you raise the number or, for the day, until older sessions are a day old. The ticket says so on its card, and Kairos puts a message for you on the page. What is at work goes on.
+Two ceilings hold for both ways: at most 6 sessions on one ticket, all roles together, and at most 20 in any 24 hours for the project. Only the owner changes these numbers, in the project's settings. Sessions that failed count; sessions you opened by hand do not. A new lead counts for the day too. At a ceiling no session starts, and none that ended wakes up, until you raise the number or, for the day, until older sessions are a day old. The ticket says so on its card, and Kairos puts a message for you on the page. What is at work goes on.
 
 A model never keeps the rules. It can only ask the hub, and the hub can say no.
 
@@ -125,7 +125,7 @@ A model never keeps the rules. It can only ask the hub, and the hub can say no.
 Every ticket that is ready, or that an agent is next on, shows who works on it or the one reason that nobody does, with what frees it. One function decides that, `why_not` in `src/kairos/floor.py`. Starting a session goes by it too, so what the board says and what the hub does are the same. The first of these that holds is the reason:
 
 1. **What stops everybody:** it waits for another ticket; it is for a person; only the owner moves tickets to the state it goes to; no role works on it there; its repository is not in the project any more; it had as many sessions as a ticket gets; no machine with the right agent is on, takes the project and has a place; the project had its sessions of the day; its agent is busy with as many as it does at once; the state it goes to is full.
-2. **What only keeps it from starting by itself:** the project is archived; no agent is set to work in its state; the same agent tried it three times; the Claude plan is 90% used; the project does not start work by itself. Whoever may hand out work can start it all the same.
+2. **What the board says of a ticket that is free:** the project is archived; the Claude plan is 90% used, and then no orchestrator is woken to hand out work; else that it is free to start, and who starts it. Whoever may hand out work can start it all the same.
 
 The tool `board` gives the same sentence as `why`, and in `can_start` the tickets that `start_session` takes now. Members and guests read that a machine is full, and nothing of what fills it.
 
@@ -139,7 +139,7 @@ The regular upkeep of a project: a session that starts at a set time, without a 
 
 **The time is by the clock where you are.** The page gives the hub the time zone of your browser when you add a line, so 06:00 stays 06:00 when summer time begins or ends. A time that is skipped that night is done an hour later by the clock; one that comes twice is done once.
 
-**When it starts.** The hub looks every few seconds. What is due goes before tickets that start by themselves. The same limits hold as for a ticket, by the same function `why_not`: a place on the machine, the sessions of the day, how many that agent does at once, a Claude plan that is 90% used. Without room it waits, and the list says why, also one that was open already. It also waits as long as the one before it is at work, also when that one waits for you. One that was missed, such as while the hub was off, is done once, however often its time came by. One that started and failed is not tried again before its next time.
+**When it starts.** The hub looks every few seconds. The same limits hold as for a ticket, by the same function `why_not`: a place on the machine, the sessions of the day, how many that agent does at once, a Claude plan that is 90% used. Without room it waits, and the list says why, also one that was open already. It also waits as long as the one before it is at work, also when that one waits for you. One that was missed, such as while the hub was off, is done once, however often its time came by. One that started and failed is not tried again before its next time.
 
 **What it may do.** With its key the hub takes two things from it: a new ticket of the type `finding`, in the first state of the board and with the next free key, and a comment. Nothing limits how many it adds but its time. All else that changes something is refused, also what a later version adds: moving or changing a ticket, a document, a role text, a screen, a decision, a question for you, another session. It can only ask you for a permission, as any session.
 
@@ -181,7 +181,7 @@ A session that faces a choice others must know of records it with the tool `reco
 - **Always the owner's, in every project:** putting a new version live, spending real money, deleting data, installing a new Kairos. No setting takes these away. There is no cap on money yet, so all spending comes to the owner.
 - **What is unclear is the owner's too.** A session says so with the kind `unclear`. One that names no kind, or a kind the project does not know, gets the list back and is asked to choose; the owner sees nothing of that.
 - **The owner gets a question, not a note.** Every question of a session, also one asked with `ask_owner`, is one question of at most 200 characters, with two to four answers to pick from, the advised one first, and at most 700 characters of advice. The hub gives anything else back to the session. It checks the form only: whether the words are clear is up to the session, which is told how to write them.
-- **A wrong name does not help.** Most of the owner's kinds have signs: words that give them away. A decision called something small, with such words in it, goes to the owner. A kind without signs is caught only when the session names it. To begin with that is *what the product does or looks like for its users*; a kind added in the settings without signs is another. This compares words and understands nothing: a decision described in other words, or not recorded at all, is not caught.
+- **The session names the kind.** The hub goes by that name and reads nothing into the words: a decision called something it is not, or not recorded at all, is not caught.
 - **The rest is written down** as decided by that agent. What a rule of Kairos decided, such as stopping at a ceiling, is there under the name of the rule.
 
 The page *Decisions* lists them all, with who decided. The owner can overturn one that was decided without them and says what holds instead; the orchestrator gets that as a message, as soon as a machine is on. The first page shows for each project that had any how many were sent to the owner in the last seven days and how many were decided without them. A question asked with `ask_owner` is not in this list until the owner answers it; then the answer is a decision of the owner, with the options the asker wrote, and a member's answer is not listed as the owner's. A question is a card: one click answers, the advised option is marked, and words of one's own are possible. An answer that cannot reach its session yet is kept, and the card says that it is on its way and for what it waits, until a session has heard it; when the session that asked is over, the next one on that ticket hears it. It is taken back, and the card opens again with the reason, only when nobody can ever hear it or waking the session failed. Only the owner changes the kinds.
@@ -286,9 +286,9 @@ Four, each small and replaceable:
 1. **Runner to hub**, HTTPS, always started by the runner: `/api/runner/hello`, `report`, `take`, `jobs/{id}` and `sessions/{id}`. No machine needs an open port. A runner works only with the same version of Kairos as the hub: with another one it gets no work, and both its log and the first page say which version it has and how to renew it.
 2. **Any coding agent to hub**, [MCP](https://modelcontextprotocol.io) at `/mcp`. Whatever speaks MCP can work with tickets and documents, also without a runner.
 3. **Runner to coding agent**, the class `CodingAgent` in `src/kairos/runner/agents`. Claude Code is the first: see [another agent](another-agent.md).
-4. **Project to hub**: only the addresses of its repositories. A project's own rules, roles (`roles/builder` and so on) and screens are documents and data in the hub.
+4. **Project to hub**: only the address of its repository. A project's own rules, roles (`roles/builder` and so on) and screens are documents and data in the hub.
 
-A project has one repository or several. The owner adds further ones on the settings page, each with a short name. A ticket is for one of them, the first unless it says otherwise, and its session works in that repository, on that repository's main branch. On a machine each repository has folders of its own, and a branch of a further repository is shown with its name in front, as in `kit:story/T-4`. A machine works on the repositories its own settings allow, so a project can have one repository on one machine and another elsewhere.
+A project has one repository. A machine works on the repositories its own settings allow.
 
 ## Who may do what
 
@@ -308,7 +308,7 @@ There is one owner. The owner invites others by the address they sign in with, g
 | Make a key for Claude Code, see and end it | Yes, and every key of others | Yes, their own | No, only end one from before |
 | Limits, settings, the sessions on a schedule, which decisions are the owner's, projects, machines, people; overturn a decision | Yes | No | No |
 
-A member's ticket is worked on like the owner's. Where the owner switched on that sessions start by themselves or that the orchestrator coordinates, Kairos may start work on it by itself, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. A member can make keys for Claude Code under Settings; the tools then do what the member may. A guest cannot.
+A member's ticket is worked on like the owner's. Where the owner switched on that the orchestrator coordinates, it may start work on it, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. A member can make keys for Claude Code under Settings; the tools then do what the member may. A guest cannot.
 
 Every project has the page *Links*, among the pages Kairos itself brings, for pages kept elsewhere, such as Claude artifacts. There is one: a project cannot bring another page of links. Sessions add to it too, with `post_to_screen`.
 
@@ -322,7 +322,7 @@ A field of a ticket, a document or a message that is not of the type it must hav
 |---|---|---|
 | Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
-| Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, role texts, screens, sessions, a project's settings. Not: let sessions start by themselves, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
+| Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, role texts, screens, sessions, a project's settings. Not: switch on that the orchestrator coordinates, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. A lead takes no ticket itself. The orchestrator: every ticket of the project, gates, sessions, and which agent a ticket is for. The others: see *Agents, people and tickets* One on a schedule: only new findings and comments |
 
 **A key belongs to a person, and does no more than that person may.** A member makes and ends keys of their own for Claude Code, on the page. You see every key with whose it is, and can end each. Only you make a key for a machine.
@@ -339,5 +339,3 @@ A field of a ticket, a document or a message that is not of the type it must hav
 Kairos knows a session opened by hand by its key: one for Claude Code, made under Settings. It does not see who uses that key, so whoever has it counts as you. Keep it off a machine or an account that others use.
 
 A session that wants to do something Claude Code does not allow by itself asks you, on the page, and you see all of it. What is too long to show cannot be allowed. No answer is a no. Kairos never starts an agent with its permission checks switched off.
-
-A project's own HTML page is shown in a sealed frame: it can draw anything and reach nothing. A new one gets the colours and the controls of Kairos; one from before keeps its own look.

@@ -29,7 +29,7 @@ OVER = ('ended', 'failed')
 # Why a session does not show in its agent's own app: the project does not show sessions of that agent,
 # its machine shows none, or its machine has no window to run it in.
 HIDDEN = ('agent', 'machine', 'window')
-PLAN_FULL = 90  # percent of the Claude plan; above it nothing starts by itself
+PLAN_FULL = 90  # percent of the Claude plan; above it no orchestrator is woken and no schedule starts
 UNHEARD = 'Said about this ticket before, and no session heard it yet:'
 MAYBE_HEARD = (
     'Said about this ticket before. An earlier session may have heard this, and done it. See whether it was'
@@ -48,7 +48,6 @@ BEFORE = 30.0  # a runner that does not say when it looked did so at most this m
 LAGS = 2.0  # an agent's own list of sessions may be this many seconds behind
 REOPEN = 1800.0  # a lead that should stay open and is not, is opened again at most this often
 AGAIN = 30.0  # a job taken this many seconds ago, and not finished, is offered again
-TRIES = 3  # sessions of one role on one ticket, started by themselves
 DAY = 86400.0  # the ceiling on sessions per day counts this many seconds back
 QUIET = 45.0  # the orchestrator is told what happened this long after it was last told, not sooner
 TOLD_AN_HOUR = 20  # and not more often than this
@@ -339,14 +338,12 @@ def _see_sessions(store: Store, name: str, seen: list[Row], looked: float) -> No
         store.tell(project, 'sessions')
 
 
-def _see_branches(store: Store, name: str, space: str, found: list[Row]) -> None:
-    """`space`: the project, or the project and one of its further repositories."""
-    project, _, repo = space.partition('.')
+def _see_branches(store: Store, name: str, project: str, found: list[Row]) -> None:
     if store.one('SELECT id FROM projects WHERE id = ?', project) is None:
         return
     here = store.all('SELECT name, data FROM branches WHERE project = ? AND machine = ?', project, name)
-    before = {r['name']: r['data'] for r in here if r['name'].rpartition(':')[0] == repo}
-    after = {projects.shown_as(repo, b['name']): b for b in found}
+    before = {r['name']: r['data'] for r in here}
+    after = {b['name']: b for b in found}
     # A server may delete a branch once it is merged. That this machine saw it on the main branch is kept.
     after |= {n: {**b, 'gone': True} for n, b in before.items() if n not in after and landed.stays_known(b)}
     if before == after:
@@ -362,7 +359,7 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
     """One line per branch, with every machine it is on and the ticket it is for."""
     who.may_use(project)
     rows = tickets.board(store, who, project)
-    by_branch = {projects.shown_as(t['repo'], t['branch']): t['key'] for t in rows if t['branch']}
+    by_branch = {t['branch']: t['key'] for t in rows if t['branch']}
     out: dict[str, Row] = {}
     for row in store.all('SELECT * FROM branches WHERE project = ? ORDER BY name', project):
         data = row['data']
@@ -387,21 +384,19 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
     return sorted(out.values(), key=lambda b: -b['at'])
 
 
-def ask_to_look(store: Store, project: str, key: str) -> bool:
-    """Leaves a job for each machine that is on and works with the repositories of this ticket: fetch now, and
-    tell what you see. Says whether there is one. A job that still waits there is enough."""
-    ticket = tickets.get(store, project, key)
-    repos = {ticket['repo'], *(tickets.get(store, project, one)['repo'] for one in ticket['covers'])}
-    spaces = {projects.place(store, project, repo)['space'] for repo in repos}
+def ask_to_look(store: Store, project: str) -> bool:
+    """Leaves a job for each machine that is on and works with this project: fetch now, and tell what you
+    see. Says whether there is one. A job that still waits there is enough."""
     asked = False
     for one in machines(store):
-        for space in spaces & set(one['report'].get('setup') or {}) if one['on'] else ():
-            asked = True
-            waiting = store.all(
-                "SELECT payload FROM jobs WHERE machine = ? AND kind = 'see' AND state = 'waiting'", one['id']
-            )
-            if {'space': space} not in [job['payload'] for job in waiting]:
-                _job(store, one['id'], 'see', '', {'space': space})
+        if not one['on'] or project not in (one['report'].get('setup') or {}):
+            continue
+        asked = True
+        waiting = store.all(
+            "SELECT payload FROM jobs WHERE machine = ? AND kind = 'see' AND state = 'waiting'", one['id']
+        )
+        if {'project': project} not in [job['payload'] for job in waiting]:
+            _job(store, one['id'], 'see', '', {'project': project})
     return asked
 
 
@@ -448,7 +443,7 @@ def one_session(store: Store, who: Who, id: str) -> Row:
 
 def _check_may_start(who: Who, person: str = '') -> None:
     """A session works on somebody's machine, on their Claude plan. Kairos does not know yet which machines
-    are there for the members too, so it refuses. The owner starts it, or the project does by itself.
+    are there for the members too, so it refuses. The owner starts it, or the orchestrator does.
     `person`: whose lead it is to be, when that is not the owner."""
     if who.bound or person:
         raise Refused(
@@ -642,7 +637,7 @@ def start(
 class Reason:
     """Why no session starts on a ticket. `text`: for everybody who sees the project, so it tells nothing of
     another one. `more`: what else the owner reads. `starts`: whoever may hand out work can start one all the
-    same; it only does not start by itself."""
+    same: the board only says where it stands."""
 
     rule: str
     text: str
@@ -656,12 +651,9 @@ class Reason:
         return {'rule': self.rule, 'text': self.told(who), 'starts': self.starts}
 
 
-SOON = Reason('soon', 'Free to start. It starts by itself in a moment.', starts=True)
-
-
 @dataclass(frozen=True)
 class Wish:
-    """A session somebody wants. `who`: Kairos, when it is to start by itself."""
+    """A session somebody wants. `who`: Kairos, for what the board says and for a session on a schedule."""
 
     ticket: Row
     who: Who
@@ -670,7 +662,7 @@ class Wish:
     line: Row | None = None  # of the schedule of the project: then there is no ticket
 
 
-NO_TICKET = {'key': '', 'area': '', 'repo': '', 'state': ''}
+NO_TICKET = {'key': '', 'area': '', 'state': ''}
 
 
 class Scene:
@@ -709,14 +701,6 @@ class Scene:
     def day_full(self) -> str:
         return _day_full(self.store, self.id)
 
-    @cached_property
-    def tried(self) -> dict[tuple[str, str], int]:
-        rows = self.store.all(
-            'SELECT ticket, role, COUNT(*) AS n FROM sessions WHERE project = ? GROUP BY ticket, role',
-            self.id,
-        )
-        return {(r['ticket'], r['role']): r['n'] for r in rows}
-
     def state_full(self, state: str) -> str:
         return tickets.state_full(self.store, self.id, self.settings, state)
 
@@ -726,18 +710,14 @@ class Scene:
     def places_taken(self, machine: str) -> str:
         return _places_taken(self.store, machine)
 
-    @cached_property
-    def address(self) -> dict[str, str]:
-        """Where each repository of the project is, by its name there; '' is the first one."""
-        return {one['name']: one['address'] for one in projects.places(self.project)}
-
 
 def why_not(here: Scene, wish: Wish) -> Reason | None:
     """The one place that decides whether a session starts on a ticket, and says why not: the first that
     holds. The board shows it, and `start` goes by it, so the two never differ. Nothing: it can start.
 
     First what stops everybody: the ticket itself, then the machines, then the limits of the project. Then
-    what only keeps it from starting by itself. A new rule is one more function in one of the two lists.
+    what the board says of a ticket that is free, which stops nobody who may hand out work.
+    A new rule is one more function in one of the two lists.
 
     Something strange about one ticket is the reason of that ticket, and of no other."""
     if wish.line:
@@ -830,14 +810,6 @@ def _no_role(here: Scene, wish: Wish) -> Reason | None:
     return None
 
 
-def _no_repository(here: Scene, wish: Wish) -> Reason | None:
-    repo = wish.ticket['repo']
-    if repo not in here.address:
-        text = f'This project has no repository called {repo} any more.'
-        return Reason('repo', f'{text} Choose another one on the ticket, or the owner adds it again.')
-    return None
-
-
 def _had_its_sessions(here: Scene, wish: Wish) -> Reason | None:
     key = wish.ticket['key']
     had = here.at_ceiling.get(key)
@@ -866,23 +838,20 @@ def _no_machine(here: Scene, wish: Wish) -> Reason | None:
 
 def _place(here: Scene, wish: Wish) -> tuple[str, Reason | None]:
     """The machine this session goes to: of those it may go to, the first with a place. Else why none."""
-    return here.once(
-        _place_for, here, wish.machine, wish.role, wish.ticket['repo']
-    )  # fmt: skip
+    return here.once(_place_for, here, wish.machine, wish.role)
 
 
-def _place_for(here: Scene, wish: str, role: str, repo: str) -> tuple[str, Reason | None]:
+def _place_for(here: Scene, wish: str, role: str) -> tuple[str, Reason | None]:
     able, why = _able_machines(here.machines, here.settings, wish, role)
     if why:
         return '', Reason('machine', why)
-    takes = [m for m in able if _takes(m, here.address[repo])]
-    if not takes and not here.address[repo]:
+    takes = [m for m in able if _takes(m, here.project['repo'])]
+    if not takes and not here.project['repo']:
         text = 'This project has no repository yet: the owner gives its address in the project settings.'
         return '', Reason('repo', text)
     if not takes:
         one = f'{able[0]["name"]} does not take' if len(able) == 1 else 'No machine that is on takes'
-        what = f'the repository {repo}' if repo else 'this project'
-        return '', Reason('machine', f'{one} {what}. The runner.toml on a machine says what it takes.')
+        return '', Reason('machine', f'{one} this project. The runner.toml on a machine says what it takes.')
     for place in takes:
         if not here.once(here.places_taken, place['id']):
             return place['id'], None
@@ -898,31 +867,12 @@ def _place_for(here: Scene, wish: str, role: str, repo: str) -> tuple[str, Reaso
 def _is_archived(here: Scene, wish: Wish) -> Reason | None:
     if not here.project['archived']:
         return None
-    return Reason('archived', 'This project is archived, so nothing starts in it by itself.')
-
-
-def _nobody_is_next(here: Scene, wish: Wish) -> Reason | None:
-    """Started by hand, a builder takes it."""
-    if not here.settings['auto'] or _worker(here.settings, wish.ticket):
-        return None
-    where = here.title[wish.ticket['state']]
-    return Reason(
-        'nobody', f'No agent is set to work in {where}. Give the ticket to one, or start one on it.'
-    )
-
-
-def _tried_too_often(here: Scene, wish: Wish) -> Reason | None:
-    had = here.tried.get((wish.ticket['key'], wish.role), 0)
-    if not here.settings['auto'] or had < TRIES:
-        return None
-    name = crew.agent(here.settings, wish.role)['name']
-    text = f'{name} tried it {had} times, so it starts no more by itself.'
-    return Reason('tried', f'{text} See what came of it, then start it again.')
+    return Reason('archived', 'This project is archived, so no session on a schedule starts in it.')
 
 
 def _plan_is_full(here: Scene, wish: Wish) -> Reason | None:
     """It also keeps the orchestrator from being woken to hand out work."""
-    if not (wish.line or here.settings['auto'] or here.settings['coordinator']):
+    if not (wish.line or here.settings['coordinator']):
         return None
     for place in here.machines:
         if place['on'] and (line := _full_line(place)):
@@ -931,14 +881,12 @@ def _plan_is_full(here: Scene, wish: Wish) -> Reason | None:
             return Reason(
                 'plan',
                 f'The Claude plan on {place["name"]} is {line["percent"]}% used{which}. From {PLAN_FULL}% on'
-                f' nothing starts by itself, until {until}.',
+                f' Kairos starts nothing, until {until}.',
             )
     return None
 
 
 def _not_by_itself(here: Scene, wish: Wish) -> Reason | None:
-    if here.settings['auto']:
-        return None
     if here.settings['coordinator']:
         return Reason('by_hand', 'Free to start. The orchestrator hands it out, or the owner starts it.')
     return Reason(
@@ -949,17 +897,17 @@ def _not_by_itself(here: Scene, wish: Wish) -> Reason | None:
 RAISE = 'The owner can raise the number in the project settings.'
 # What stops everybody, in the order it is told.
 STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, _no_role, _no_repository, _had_its_sessions,
+    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, _no_role, _had_its_sessions,
     _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
 )  # fmt: skip
-# What only keeps a ticket from starting by itself.
+# What the board says of a free ticket. It stops nobody who may hand out work.
 HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _is_archived, _nobody_is_next, _tried_too_often, _plan_is_full, _not_by_itself,
+    _is_archived, _plan_is_full, _not_by_itself,
 )  # fmt: skip
 
 # The same for a session on a schedule, which has no ticket.
 RUN_STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _is_archived, _no_role, _no_repository, _run_before, _no_machine, _day_is_full, _agent_is_busy,
+    _is_archived, _no_role, _run_before, _no_machine, _day_is_full, _agent_is_busy,
     _plan_is_full,
 )  # fmt: skip
 
@@ -984,7 +932,8 @@ def _why(here: Scene, who: Who, ticket: Row) -> Row | None:
     if state in here.column and state != here.last and not _worker(here.settings, ticket):
         return None
     wish = Wish(ticket, KAIROS, _role_for(here.settings, ticket))
-    return (why_not(here, wish) or SOON).shown(who)
+    why = why_not(here, wish)
+    return why.shown(who) if why else None
 
 
 def tell_reasons(store: Store, told: dict[str, list[Any]]) -> None:
@@ -1042,7 +991,7 @@ TITLE = 200  # signs of the title of each
 
 
 def _run_prompt(here: Scene, line: Row) -> str:
-    its, settings = projects.place(here.store, here.id, ''), here.settings
+    settings = here.settings
     open = [one for one in tickets.findable(here.store, here.id, settings) if one['open']]
     known = spoken.build(
         spoken.by(KAIROS, 'known', ticket=one['key'], type=one['type'], title=one['title'][:TITLE])
@@ -1054,7 +1003,7 @@ def _run_prompt(here: Scene, line: Row) -> str:
     parts = [
         f'You are the session on a schedule called {line["name"]}. Nobody wrote a ticket for this and nobody'
         ' reads along. Do once what your role says, and stop.',
-        f'You work in a copy of the repository that is thrown away, on the newest {its["branch"]}.',
+        f'You work in a copy of the repository that is thrown away, on the newest {settings["branch"]}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
         f"The project's check: {settings['check']}" if settings['check'] else '',
         f'You may use {_minutes(line["minutes"])}{cost}. Then you are stopped, so add each finding as soon'
@@ -1236,14 +1185,12 @@ def _under(store: Store, gate: Row) -> str:
 
 def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str) -> str:
     states = ' -> '.join(s['id'] for s in settings['states'])
-    its = projects.place(store, ticket['project'], ticket['repo'])
     parts = [
         f'Your ticket is {ticket["key"]}: {ticket["title"]}',
         ticket['body'],
         f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
         _under(store, ticket),
-        f'You are on the branch {ticket["branch"]}; the main branch is {its["branch"]}.',
-        f'You work in the repository {its["name"]}: {its["address"]}' if its['name'] else '',
+        f'You are on the branch {ticket["branch"]}; the main branch is {settings["branch"]}.',
         f'States a ticket goes through: {states}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
         f"The project's check: {settings['check']}" if settings['check'] else '',
@@ -1945,13 +1892,10 @@ def _may_hear(store: Store, id: str) -> bool:
 def _details(store: Store, one: Row) -> Row:
     project = projects.get(store, one['project'])
     settings = project['settings']
-    ticket = tickets.get(store, project['id'], one['ticket']) if one['ticket'] else {'repo': ''}
-    its = projects.place(store, project['id'], ticket['repo'])
     return {
         'project': project['id'],
-        'repo': its['address'],
-        'base': its['branch'],
-        'space': its['space'],
+        'repo': project['repo'],
+        'base': settings['branch'],
         'role': one['role'],
         'lead': is_lead(one),
         'role_text': role_text(store, project['id'], one['role'])
@@ -2284,7 +2228,7 @@ def tell_overturned(store: Store) -> None:
                 continue
 
 
-# Starting by itself
+# A round of the clock
 
 
 @contextmanager
@@ -2304,37 +2248,6 @@ def _full_line(place: Row) -> Row | None:
     """The first limit of the plan on this machine that is nearly used up."""
     lines = place['report'].get('plan') or []
     return next((line for line in lines if line.get('percent', 0) >= PLAN_FULL), None)
-
-
-def dispatch(store: Store) -> list[str]:
-    """One round: for projects that want it, gives each free ticket to the role its state asks for."""
-    started = []
-    for project in store.all('SELECT id FROM projects WHERE archived = 0'):
-        with apart(project['id']):
-            settings = projects.get(store, project['id'])['settings']
-            seen: set[str] = set()
-            while settings['auto']:
-                # Looked at again after each start: that one may have filled what the next one needs.
-                free = _waiting_for_a_worker(store, project['id'], settings)
-                one = next((t for t in free if t['key'] not in seen), None)
-                if one is None:
-                    break
-                seen.add(one['key'])
-                # Refused: something changed since, and the next round looks again.
-                with apart(f'{project["id"]}, {one["key"]}'), suppress(Refused):
-                    start(store, KAIROS, project['id'], one['key'], _worker(settings, one))
-                    started.append(one['key'])
-    return started
-
-
-def _waiting_for_a_worker(store: Store, project: str, settings: Row) -> list[Row]:
-    """What starts by itself now, the furthest first."""
-    free = [
-        t for t in board(store, OWNER, project)
-        if t['why'] and t['why']['rule'] == SOON.rule
-    ]  # fmt: skip
-    column = {s['id']: i for i, s in enumerate(settings['states'])}
-    return sorted(free, key=lambda t: (-column[t['state']], t['priority'], t['position']))
 
 
 # The orchestrator as coordinator

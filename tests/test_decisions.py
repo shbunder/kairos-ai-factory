@@ -1,5 +1,6 @@
-"""Decisions: the hub says which are the owner's, whatever a session calls them, and who made each one."""
+"""Decisions: the hub says which are the owner's, by the kind a session names, and who made each one."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +17,8 @@ from kairos.store import Row, Store, now
 from kairos.who import OWNER, Who
 
 
-def sorted_as(store: Store, kind: str, text: str = 'Use one table') -> str:
-    return sorting.sort(projects.get(store, 'thing')['settings'], kind, text)[1]
+def sorted_as(store: Store, kind: str) -> str:
+    return sorting.sort(projects.get(store, 'thing')['settings'], kind)[1]
 
 
 @pytest.mark.parametrize('kind', ['live', 'money', 'data', 'kairos', 'product', 'no-way-back', 'done'])
@@ -42,43 +43,19 @@ def test_a_session_that_names_no_kind_is_asked_again_and_the_owner_is_not(
     assert asks.waiting(store, OWNER) == decisions.every(store, OWNER, project) == []
 
 
-@pytest.mark.parametrize(
-    ('text', 'points_to'),
-    [
-        ('Deploy it tonight', 'Putting a new version live'),
-        ('Buying a bigger plan', 'Spending real money'),
-        ('We are deleting the old customer data', 'Deleting data'),
-        ('Dropped the table with visits', 'Deleting data'),
-        ('Run make install', 'Installing a new Kairos'),
-        ('This is irreversible', 'cannot be undone'),
-    ],
-)
-def test_calling_it_something_small_does_not_help(
-    store: Store, project: str, text: str, points_to: str
-) -> None:
-    assert points_to in sorted_as(store, 'how', text)
-
-
-def test_everyday_words_are_not_signs(store: Store, project: str) -> None:
-    for text in ('Delete the unused function. Keep the data class', 'Good lives', 'A payload of bytes'):
-        assert sorted_as(store, 'how', text) == ''
-
-
-def test_the_docs_name_the_kinds_that_no_words_give_away(store: Store, project: str) -> None:
-    docs = (Path(__file__).parent.parent / 'docs' / 'how-it-works.md').read_text()
-    (said,) = [line for line in docs.splitlines() if 'A wrong name does not help' in line]
-    without = [one for one in sorting.KINDS if one['owner'] and not one['signs']]
-    assert [one['id'] for one in without] == ['product']
-    assert sorted_as(store, 'how', 'Change the home page so users see a new look') == ''
-    assert 'caught only when the session names it' in said
-    for one in without:
-        assert one['name'].lower() in said
-
-
 def test_a_project_adds_what_is_the_owners_there(store: Store, project: str) -> None:
-    mail = {'id': 'mail', 'name': 'Writing to customers', 'owner': True, 'signs': ['mail customer']}
+    mail = {'id': 'mail', 'name': 'Writing to customers', 'owner': True}
     projects.update(store, OWNER, project, settings={'decision_kinds': [*sorting.KINDS, mail]})
-    assert 'Writing to customers' in sorted_as(store, 'how', 'Mails all customers')
+    assert 'Writing to customers' in sorted_as(store, 'mail')
+
+
+def test_words_an_earlier_version_kept_with_a_kind_are_dropped(store: Store, project: str) -> None:
+    old = [{**one, 'signs': ['wipe']} for one in sorting.KINDS]
+    store.run(
+        "UPDATE projects SET settings = json_set(settings, '$.decision_kinds', json(?))", json.dumps(old)
+    )
+    projects.update(store, OWNER, project, settings={'check': 'true'})
+    assert projects.get(store, project)['settings']['decision_kinds'] == sorting.KINDS
 
 
 def test_only_the_owner_changes_the_kinds(store: Store, project: str) -> None:
@@ -89,7 +66,7 @@ def test_only_the_owner_changes_the_kinds(store: Store, project: str) -> None:
         projects.create(store, AGENT, 'fresh', 'Fresh', settings={'decision_kinds': free})
     projects.update(store, OWNER, project, settings={'decision_kinds': free})
     assert sorted_as(store, 'all') == ''
-    assert sorted_as(store, 'data') and sorted_as(store, 'all', 'Wipe it')  # these no setting takes away
+    assert sorted_as(store, 'data')  # this no setting takes away
 
 
 @pytest.mark.parametrize(
@@ -100,7 +77,6 @@ def test_only_the_owner_changes_the_kinds(store: Store, project: str) -> None:
         {'id': 'x', 'name': ' ', 'owner': True},
         {'id': 'x', 'name': 'x'},
         {'id': 'x', 'name': 'x', 'owner': 'no'},
-        {'id': 'x', 'name': 'x', 'owner': True, 'signs': ['?']},
         {'id': 'x', 'name': 'x', 'owner': True, 'free': True},
         {'id': 'how', 'name': 'Twice', 'owner': True},
         {'id': 'unclear', 'name': 'x', 'owner': False},
@@ -400,13 +376,13 @@ def test_the_first_page_counts_the_last_seven_days(hub: Hub, project: str) -> No
 
 def test_a_session_records_and_reads_with_its_tools(hub: Hub, project: str) -> None:
     key = hub.key('agent')
-    given = {'project': project, 'what': 'Wipe the old rows', 'why': 'They are old', 'kind': 'how'}
+    given = {'project': project, 'what': 'Wipe the old rows', 'why': 'They are old', 'kind': 'data'}
     went, text = call(hub, 'record_decision', key, **given)
     assert not went and 'this is for the owner' in text and 'Deleting data' in text
     given |= {'question': 'May the old rows go?', 'answers': ['Yes, delete them', 'No, keep them']}
     went, text = call(hub, 'record_decision', key, **given)
     assert went and 'Not decided' in text and 'Deleting data' in text
-    went, text = call(hub, 'record_decision', key, **{**given, 'what': 'Use one table'})
+    went, text = call(hub, 'record_decision', key, **{**given, 'what': 'Use one table', 'kind': 'how'})
     assert went and 'Written down as decided by laptop' in text
     went, text = call(hub, 'decisions', key, project=project)
     assert (

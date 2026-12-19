@@ -189,8 +189,6 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .meter { display: grid; gap: 4px; font-size: 12px; color: var(--dim); } .meter > i { display: block; height: 4px; border-radius: 2px; background: var(--highest); overflow: hidden; } .meter > i > b { display: block; height: 100%; background: var(--dim); } .meter.full > i > b { background: var(--trouble); } .meter.high > i > b { background: var(--bronze); }
 
 /* A project's own screens */
-.score { display: flex; align-items: baseline; gap: 12px; } .score b { font-size: 52px; line-height: 56px; font-weight: 300; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
- iframe.own { flex: 1; width: 100%; border: 0; background: #fff; } iframe.own.kit { background: none; }
 .steps { padding-left: 20px; display: grid; gap: 14px; margin: 0; } .cmd { display: flex; align-items: flex-start; gap: 6px; background: var(--lowest); border: 1px solid var(--line); border-radius: 7px; padding: 7px 6px 7px 12px; font: 12px/20px var(--mono); margin-top: 6px; } .cmd code { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .form { display: grid; gap: 16px; max-width: 640px; } .form.roomy { max-width: none; } .form.roomy > :not(section) { max-width: 640px; } .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
 .door { height: 100%; display: grid; place-items: center; padding: 20px; background: var(--surface); } .door form { display: grid; gap: 14px; width: min(340px, 100%); justify-items: start; } .door h1 { font-size: 24px; font-weight: 300; letter-spacing: .02em; }
@@ -223,10 +221,6 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 @media (max-height: 500px) { .status { display: none; } .frame, .frame.right { grid-template-rows: 42px minmax(0, 1fr) 6px; } }
 
 /* Results over time */
-.runs { display: flex; align-items: flex-end; gap: 6px; height: 132px; margin-top: 26px; overflow: auto hidden; }
-.runs button { display: grid; grid-template-rows: 1fr 18px; justify-items: center; gap: 4px; height: 100%; width: 26px; flex: none; color: var(--faint); }
-.runs i { align-self: end; width: 18px; background: var(--container); border-radius: 4px; display: flex; align-items: flex-end; overflow: hidden; } .runs i b { width: 100%; background: var(--line-strong); }
-.runs button:hover b { background: var(--dim); } .runs button.on b { background: var(--alive); } .runs button.on small { color: var(--text); }
 /* The eyes and the mark in the crest have one light. The glow reaches past the drawing, so it may. */
 .talos { flex: none; overflow: visible; --light: oklch(86% .100 178); --glow: oklch(78% .120 178 / .8); }
 .talos.wants { --light: oklch(88% .120 78); --glow: oklch(80% .150 70 / .85); } .talos.trouble { --light: oklch(74% .160 34); --glow: oklch(66% .180 32 / .85); }

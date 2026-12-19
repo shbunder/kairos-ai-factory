@@ -37,7 +37,7 @@ def record(
     if ticket:
         tickets.get(store, project, ticket)
     options = [one for one in options or [] if one.strip() and one != what]
-    name, sent = sorting.sort(settings, kind.strip(), f'{what}\n\n{why}')
+    name, sent = sorting.sort(settings, kind.strip())
     if sent and not (question.strip() and answers):
         raise Refused(
             f'Not decided: this is for the owner, and nobody asked them yet. They would be told: "{sent}"'

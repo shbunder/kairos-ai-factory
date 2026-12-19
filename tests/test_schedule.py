@@ -355,7 +355,7 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
     given: dict[str, Any] = {
         'key': 'T-1', 'title': 'It is old', 'text': 'Seen', 'state': 'building', 'id': 'x', 'name': 'X',
         'about': 'x', 'repo': 'https://github.com/a/b', 'project': project, 'path': 'design/x', 'body': 'x',
-        'kind': 'markdown', 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
+        'content': {'columns': []}, 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
         'new': [{'title': 'x'}],
         'question': 'May I?', 'what': 'x', 'why': 'x', 'lead': 'design',
     }  # fmt: skip

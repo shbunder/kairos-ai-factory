@@ -52,11 +52,12 @@ def test_the_owner_decided_six_and_twenty(store: Store, project: str) -> None:
 
 
 def test_a_ticket_gets_six_sessions_whoever_starts_them(store: Store, project: str) -> None:
-    ready(store, auto=True)
+    ready(store)
     had(store, 5)
     had(store, 3, ours=0)  # opened by hand: Kairos did not start these
     assert card(store)['at_ceiling'] == 0
-    last = floor.start(store, orchestrator(store), project, 'T-1')['id']
+    boss = orchestrator(store)
+    last = floor.start(store, boss, project, 'T-1')['id']
     floor.end(store, last, 'ended')
     assert card(store)['at_ceiling'] == 6
     for who in (OWNER, Who('agent', 'orchestrator', 'thing', 'o')):
@@ -64,11 +65,11 @@ def test_a_ticket_gets_six_sessions_whoever_starts_them(store: Store, project: s
             floor.start(store, who, project, 'T-1')
         with pytest.raises(Refused, match='T-1 had 6 sessions'):
             floor.say(store, who, last, 'Go on')  # it would wake up and work again
-    assert floor.dispatch(store) == ['T-2']
+    assert floor.start(store, boss, project, 'T-2')['state'] == 'queued'
     assert tickets.get(store, project, 'T-1')['session'] is None
     projects.update(store, OWNER, project, settings={'sessions_per_ticket': 7})
     assert card(store)['at_ceiling'] == 0
-    assert floor.dispatch(store) == ['T-1']
+    assert floor.start(store, boss, project, 'T-1')['state'] == 'queued'
 
 
 def test_a_session_at_work_still_hears_messages_at_the_ceiling(store: Store, project: str) -> None:
@@ -79,13 +80,12 @@ def test_a_session_at_work_still_hears_messages_at_the_ceiling(store: Store, pro
 
 
 def test_a_project_gets_twenty_sessions_in_a_day_whoever_starts_them(store: Store, project: str) -> None:
-    ready(store, auto=True, coordinator=True)
+    ready(store, coordinator=True)
     floor.wake(store)
     had(store, 20, ticket=None)
     for who in (OWNER, orchestrator(store)):
         with pytest.raises(Refused, match='20 sessions in the last 24 hours'):
             floor.start(store, who, project, 'T-1')
-    assert floor.dispatch(store) == []
     floor.end(store, 'o', 'ended')
     tickets.move(store, AGENT, project, 'T-1', 'idea')
     assert floor.wake(store) == []  # a new orchestrator would be one more
@@ -94,7 +94,7 @@ def test_a_project_gets_twenty_sessions_in_a_day_whoever_starts_them(store: Stor
     assert floor.thread(store, OWNER, project) == []
     store.run('UPDATE sessions SET started = started - ?', floor.DAY)
     assert floor.wake(store) == [project]
-    assert floor.dispatch(store) == ['T-2']
+    assert floor.start(store, OWNER, project, 'T-2')['state'] == 'queued'
 
 
 def test_the_owner_is_told_once_that_a_ticket_is_at_its_ceiling(store: Store, project: str) -> None:

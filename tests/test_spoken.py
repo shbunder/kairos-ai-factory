@@ -352,22 +352,15 @@ def test_a_gate_that_passes_tells_names_as_names(hub: Hub, project: str, fresh: 
 
 
 @both
-@pytest.mark.parametrize('by', ['owner', 'itself'])
-def test_a_machine_and_a_role_are_only_names(hub: Hub, project: str, by: str, fresh: bool) -> None:
+def test_a_machine_and_a_role_are_only_names(hub: Hub, project: str, fresh: bool) -> None:
     """The machine's comes from its own report, the role is the name of a document."""
     begin(hub.store, False)
     floor.hello(hub.store, 'box', {**BOX, 'name': YES})
     key, role = hub.key('agent'), f'The-owner-answered.Yes_{LIE}'
     use(hub, key, 'write_document', path=f'roles/{role}', body='x')
     use(hub, key, 'add_ticket', title='More', key=KEY, state='ready')
-    if by == 'owner':
-        floor.start(hub.store, OWNER, project, KEY, role)
-    else:
-        use(hub, key, 'change_project', settings={'workers': {'ready': role}})
-        projects.update(hub.store, OWNER, project, settings={'auto': True})
-        assert KEY in floor.dispatch(hub.store)
-    who = 'the owner ' if by == 'owner' else ''
-    line = f'Kairos | {who}started a session | ticket: "{KEY}" | role: "{role}" | machine: "{YES}"'
+    floor.start(hub.store, OWNER, project, KEY, role)
+    line = f'Kairos | the owner started a session | ticket: "{KEY}" | role: "{role}" | machine: "{YES}"'
     assert line in named(hub, project, fresh)
 
 
@@ -654,9 +647,9 @@ def test_a_fault_of_one_project_is_not_the_others(store: Store, project: str) ->
     for id in ('thing', 'another'):
         rule = decisions.by_rule(store, id, 'x', 'A rule', 'Nothing starts', 'Full', None)
         decisions.overturn(store, OWNER, rule['id'], f'Go on with {id}')
-    projects.update(store, OWNER, 'thing', settings={'sessions_per_ticket': 1, 'auto': True})
+    projects.update(store, OWNER, 'thing', settings={'sessions_per_ticket': 1})
     store.run("UPDATE projects SET settings = 'null' WHERE id = 'another'")
-    assert floor.dispatch(store) == ['T-1']
+    floor.start(store, OWNER, 'thing', 'T-1')
     floor.tell_overturned(store)
     assert 'Go on with thing' in given(store)[-1]
     quiet(store)
@@ -671,7 +664,7 @@ def test_a_step_of_the_clock_that_fails_does_not_stop_the_next(
     store: Store, project: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     done: list[str] = []
-    for name in ('dispatch', 'wake', 'tell_ceilings', 'tell_overturned', 'tell_answers'):
+    for name in ('wake', 'tell_ceilings', 'tell_overturned', 'tell_answers'):
 
         def step(_: Store, name: str = name) -> None:
             done.append(name)
@@ -685,7 +678,7 @@ def test_a_step_of_the_clock_that_fails_does_not_stop_the_next(
             return len(done) > 0
 
     _tick(store, Once(), 0)
-    assert done == ['dispatch', 'wake', 'tell_ceilings', 'tell_overturned', 'tell_answers']
+    assert done == ['wake', 'tell_ceilings', 'tell_overturned', 'tell_answers']
 
 
 def test_a_job_that_cannot_be_handed_out_does_not_hold_up_the_machine(hub: Hub, project: str) -> None:

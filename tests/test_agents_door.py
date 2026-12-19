@@ -166,16 +166,17 @@ def test_an_upload_address_does_nothing_else_and_ends(hub: Hub, project: str) ->
     assert hub.web.post(f'/api/agent/bring/{agent}', json={}).status_code == 401
 
 
-def test_a_picture_reaches_a_gallery(store: Store, address: str, project: str, tmp_path: Path) -> None:
+def test_a_picture_reaches_a_screen(store: Store, address: str, project: str, tmp_path: Path) -> None:
     key = make_key(store, 'agent', 'laptop')
     picture = tmp_path / 'Week view.png'
     picture.write_bytes(b'\x89PNG picture')
     id = send(
         use(address, key, 'upload_address', project=project)['address'], 'picture', str(picture)
     ).split()[-1]
-    use(address, key, 'save_screen', project=project, id='wires', title='Wireframes', kind='gallery')
-    use(address, key, 'post_to_screen', project=project, screen='wires', data={'title': 'Week', 'file': id})
-    assert screens.get(store, OWNER, project, 'wires')['entries'][0]['data']['file'] == id
+    shows = {'part': 'pictures', 'items': [{'title': 'Week', 'file': id}]}
+    content = {'columns': [{'panels': [{'title': 'Wireframes', 'parts': [shows]}]}]}
+    use(address, key, 'save_screen', project=project, id='wires', title='Wireframes', content=content)
+    assert id in screens.get(store, OWNER, project, 'wires')['content']
     assert (store.files / id).read_bytes() == b'\x89PNG picture'
 
 

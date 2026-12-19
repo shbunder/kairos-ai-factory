@@ -2,7 +2,7 @@
 
 import pytest
 
-from kairos import floor, projects, tickets
+from kairos import floor, tickets
 from kairos.errors import Refused
 from kairos.store import Store
 from kairos.who import OWNER, Who, make_key, who_has
@@ -88,10 +88,8 @@ def test_nobody_starts_on_a_gate_that_waits(store: Store, project: str) -> None:
     floor.hello(store, 'box', BOX)
     with pytest.raises(Refused, match='G-1 waits for T-2'):
         floor.start(store, OWNER, 'thing', 'G-1')
-    projects.update(store, OWNER, 'thing', settings={'auto': True, 'workers': {}})
-    assert floor.dispatch(store) == []
     tickets.move(store, OWNER, 'thing', 'T-2', 'landed')
-    assert floor.dispatch(store) == ['G-1']
+    assert floor.start(store, OWNER, 'thing', 'G-1')['state'] == 'queued'
 
 
 def test_who_works_on_a_gate_moves_what_is_under_it_and_nothing_else(store: Store, project: str) -> None:

@@ -1,6 +1,6 @@
 """Screens of a project: the links, which every project has, and those it brings itself.
 
-Kairos draws the data kinds; a `page` is the project's own HTML, sealed off. The agents of the project look
+One it brings is panels of the kairos-sdk (see `sdk`), which Kairos draws. The agents of the project look
 after them: who brings one says which agent keeps it, and when it changes.
 """
 
@@ -12,19 +12,7 @@ from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import Who
 
-KINDS = {
-    'panels': 'Panels in columns, of the parts of the kairos-sdk. Take this one unless another fits better.',
-    'scores': 'A result over time. Entries: label, passed, total, and items (name, passed, text).',
-    'table': 'Rows and columns. Settings: columns (a list of names). Entries: one row each, by column name.',
-    'gallery': 'Pictures. Entries: title, file (the id of an uploaded picture), link, text.',
-    'links': 'Pages kept elsewhere, such as a Claude artifact. Entries: title, link, text.',
-    'markdown': 'One page of text. The text is its content.',
-    'page': (
-        "The project's own HTML in a sealed frame. It can show anything and reach nothing. It has the look of"
-        ' Kairos and stands in a panel already: draw none. Use the classes btn, field, table and chip, and'
-        ' its colours, such as var(--text).'
-    ),
-}
+PANELS = 'panels'  # the kind of every screen a project brings
 LINKS: Row = {
     'id': 'links',
     'title': 'Links',
@@ -70,8 +58,7 @@ def save(
     project: str,
     id: str,
     title: str,
-    kind: str,
-    content: str | Row = '',
+    content: str | Row,
     settings: Row | None = None,
 ) -> Row:
     """Without `settings` it keeps those it has. One that was removed is back, with what was on it."""
@@ -81,31 +68,20 @@ def save(
         raise Refused('A screen id is small letters, digits and dashes.')
     if id == LINKS['id']:
         raise Refused('Every project has the screen links already. Add an entry to it.')
-    if kind == LINKS['kind']:
-        raise Refused(
-            'There is one page of links, and every project has it: the screen links. Add an entry to it.'
-        )
-    if kind not in KINDS:
-        raise Refused(f'A screen is one of: {", ".join(KINDS)}.')
     last = store.one('SELECT MAX(position) AS p FROM screens WHERE project = ?', project)
     before = store.one('SELECT position, settings FROM screens WHERE project = ? AND id = ?', project, id)
     settings = (before['settings'] if before else {}) if settings is None else settings
     _check_keeper(project_settings, settings)
-    if kind == 'page' and (before is None or before['settings'].get('style') == 'kairos'):
-        settings = {**settings, 'style': 'kairos'}  # one from before that keeps the look it was made with
-    if kind == 'panels':
-        content = sdk.read(content)
-        for file in sdk.files(content):
-            _check_file(store, project, file)
-    if not isinstance(content, str):
-        raise Refused('The content of this kind of screen is text.')
+    content = sdk.read(content)
+    for file in sdk.files(content):
+        _check_file(store, project, file)
     store.put(
         'screens',
         ('project', 'id'),
         project=project,
         id=id,
         title=title,
-        kind=kind,
+        kind=PANELS,
         settings=settings,
         content=content,
         position=before['position'] if before else ((last or {})['p'] or 0) + 1,
@@ -185,10 +161,9 @@ def bring_back(store: Store, who: Who, project: str, id: str) -> Row:
 def put_entry(store: Store, who: Who, project: str, screen: str, data: Row, id: str = '') -> str:
     """The same id again replaces the entry."""
     who.may_change(project)
-    kind = get(store, who, project, screen)['kind']
-    if kind in ('markdown', 'page'):
-        raise Refused(f'A {kind} screen has content, not entries. Save the screen itself.')
-    _check(store, project, kind, data)
+    get(store, who, project, screen)
+    if screen == LINKS['id']:
+        _check_link(data)
     id = id or new_id()
     store.put(
         'screen_entries',
@@ -212,21 +187,11 @@ def remove_entry(store: Store, who: Who, project: str, screen: str, id: str) -> 
     store.tell(project, 'screens')
 
 
-def _check(store: Store, project: str, kind: str, data: dict[str, Any]) -> None:
-    if kind == 'scores':
-        numbers = data.get('passed'), data.get('total')
-        if (
-            not all(isinstance(n, int | float) for n in numbers)
-            or not data['total']
-            or data['passed'] > data['total']
-        ):
-            raise Refused('A score needs passed and total, as numbers.')
-    if kind == 'links' and not re.fullmatch(r'https?://\S+', str(data.get('link') or '')):
+def _check_link(data: dict[str, Any]) -> None:
+    if not re.fullmatch(r'https?://\S+', str(data.get('link') or '')):
         raise Refused('A link needs its address in `link`, starting with https:// or http://.')
-    if kind == 'links' and not all(isinstance(data.get(k, ''), str) for k in ('title', 'text')):
+    if not all(isinstance(data.get(k, ''), str) for k in ('title', 'text')):
         raise Refused('The title and the text of a link are text.')
-    if kind == 'gallery' and (file := data.get('file')):
-        _check_file(store, project, file)
 
 
 def _check_file(store: Store, project: str, file: str) -> None:
