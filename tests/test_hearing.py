@@ -2,6 +2,7 @@
 
 First as the hub keeps it, with a machine played by the test. Then with a runner and programs that run."""
 
+import contextlib
 import json
 import os
 import random
@@ -488,6 +489,42 @@ def test_an_old_stop_does_not_end_one_that_was_woken_up_since(store: Store, proj
     assert tickets.get(store, project, 'T-1')['session'] == case.id
 
 
+def test_an_old_stop_does_not_end_one_that_is_at_work_again_and_about_to_be_stopped(
+    store: Store, project: str
+) -> None:
+    case = Case(store, 'ticket', 'start')
+    case.does()
+    stop(case)
+    (old,) = case.takes()
+    floor.heard(store, 'box', case.id, {'state': 'ended'})
+    case.talk('Go on')
+    case.does()
+    stop(case)
+    floor.finished(store, 'box', old['id'])
+    assert floor.session(store, case.id)['state'] == 'working'  # its program runs: no machine took that stop
+    assert tickets.get(store, project, 'T-1')['session'] == case.id
+    assert [job['kind'] for job in case.does()] == ['stop']  # and this one is about the program that runs
+    assert floor.session(store, case.id)['state'] == 'ended'
+    assert tickets.get(store, project, 'T-1')['session'] is None
+
+
+def test_an_old_stop_does_not_end_one_that_goes_on_after_the_newest_stop_failed(
+    store: Store, project: str
+) -> None:
+    case = Case(store, 'ticket', 'start')
+    case.does()
+    case.talk('And the door')  # no machine took this yet
+    stop(case)
+    (old,) = case.takes()
+    stop(case)
+    (new,) = case.takes()
+    floor.finished(store, 'box', new['id'], 'no such program')
+    assert [job['kind'] for job in case.does()] == ['say']
+    floor.finished(store, 'box', old['id'])
+    assert floor.session(store, case.id)['state'] == 'working'
+    assert tickets.get(store, project, 'T-1')['session'] == case.id
+
+
 def test_no_key_for_one_that_is_being_stopped(store: Store, project: str) -> None:
     case = Case(store, 'ticket', 'start')
     case.takes()
@@ -652,6 +689,138 @@ def test_whatever_happens_nothing_is_lost_and_there_is_one_orchestrator(
     left = [job for job in days.store.all('SELECT state, entries FROM jobs') if job['state'] not in ended]
     assert not [job for job in left if any(not item['here'] for item in job['entries'])]
     days.store.close()
+
+
+class Stops:
+    """One ticket and one machine, whose reports get lost, come late and come twice. The machine does as
+    runner/run.py: each job once, one after the other, and of one it is offered again it tells what came of
+    it."""
+
+    def __init__(self, store: Store, seed: int) -> None:
+        self.store, self.dice = store, random.Random(seed)  # noqa: S311 - no secret
+        self.ids: list[str] = []
+        self.open: set[str] = set()  # whose program runs
+        self.hand: list[Row] = []
+        self.came: dict[str, str | None] = {}  # of each job; None while it is in hand
+        self.sent: list[tuple[str, str]] = []  # reports of jobs: each may arrive later, or once more
+        self.good = False  # nothing gets lost any more
+        floor.hello(store, 'box', BOX)
+        tickets.add(store, OWNER, 'thing', 'Something', key='T-1')
+
+    def chance(self, of: float) -> bool:
+        return not self.good and self.dice.random() < of
+
+    # The owner
+
+    def start(self) -> None:
+        if tickets.get(self.store, 'thing', 'T-1')['session'] is None:
+            self.ids.append(floor.start(self.store, OWNER, 'thing', 'T-1')['id'])
+
+    def say(self) -> None:
+        if self.ids:
+            with contextlib.suppress(Refused):  # it is being stopped, or another has the ticket
+                floor.say(self.store, OWNER, self.dice.choice(self.ids[-2:]), 'Go on')
+
+    def stop(self) -> None:
+        if self.ids:
+            floor.stop(self.store, OWNER, self.ids[-1])
+
+    # The machine
+
+    def take(self) -> None:
+        for job in floor.take(self.store, 'box'):
+            if job['id'] not in self.came:
+                self.came[job['id']] = None
+                self.hand.append(job)
+            elif self.came[job['id']] is not None:
+                self.report(job['id'])
+
+    def report(self, job: str) -> None:
+        self.sent.append((job, self.came[job] or ''))
+        # That words could not be given arrives at once: what it does when it is late is not about a stop.
+        if self.came[job] or not self.chance(0.4):
+            floor.finished(self.store, 'box', *self.sent[-1])
+
+    def late(self) -> None:
+        if self.sent:
+            floor.finished(self.store, 'box', *self.dice.choice(self.sent[-5:]))
+
+    def tell(self, id: str, state: str) -> str:
+        return '' if self.chance(0.4) else floor.heard(self.store, 'box', id, {'state': state})
+
+    def work(self) -> None:
+        if not self.hand:
+            return
+        job, error = self.hand.pop(0), ''
+        id = job['session']
+        if job['kind'] == 'stop':
+            self.open.discard(id)
+            if self.tell(id, 'ended') and self.chance(0.3):  # the answer got lost, so it tells it again
+                self.dice.choice([self.say, self.stop, self.start])()
+                self.tell(id, 'ended')
+        else:
+            try:
+                if id not in self.open:
+                    if self.chance(0.1):
+                        raise Refused('no network')
+                    floor.new_key(self.store, 'box', id)
+                    self.tell(id, 'starting')
+                if self.tell(id, 'working') in floor.OVER:
+                    raise Refused('It is over.')
+                self.open.add(id)
+            except Refused as no:
+                error = no.said
+        self.came[job['id']] = error
+        self.report(job['id'])
+
+    def turn(self) -> None:
+        for id in list(self.open):
+            if floor.heard(self.store, 'box', id, {'state': 'turn'}) == 'closing':
+                self.open.discard(id)
+                floor.heard(self.store, 'box', id, {'state': 'idle'})
+
+    def time_passes(self) -> None:
+        self.store.run('UPDATE jobs SET taken = taken - 60')
+
+    def restart(self) -> None:
+        self.open, self.hand, self.came = set(), [], {}
+        floor.hello(self.store, 'box', BOX)
+
+    # What must hold
+
+    def check(self) -> None:
+        has = tickets.get(self.store, 'thing', 'T-1')['session']
+        for id in self.ids:
+            over = floor.session(self.store, id)['state'] in floor.OVER
+            assert not (over and id in self.open), 'its program runs, and it is called over'
+            assert over == (has != id), 'it has its ticket as long as it is not over'
+
+    def calms_down(self) -> None:
+        self.good = True
+        for _ in range(6):
+            self.time_passes()
+            self.take()
+            while self.hand:
+                self.work()
+        self.good = False
+        self.check()
+        at_work = {id for id in self.ids if floor.session(self.store, id)['state'] not in floor.OVER}
+        assert at_work == self.open, 'one whose program is gone is over, and its ticket is free'
+
+
+@pytest.mark.parametrize('seed', range(40))
+def test_whatever_gets_lost_around_a_stop_a_session_is_over_when_its_program_is(
+    store: Store, project: str, seed: int
+) -> None:
+    limits = {'sessions_per_day': 10000, 'sessions_per_ticket': 10000}
+    projects.update(store, OWNER, project, settings=limits)
+    days = Stops(store, seed)
+    often = [days.start, days.say, days.stop, days.late, days.time_passes, days.take, days.work]
+    seldom = [days.turn, days.restart, days.calms_down]
+    for _ in range(150):
+        days.dice.choices([*often, *seldom], [1, 4, 3, 6, 1, 8, 8, 0.2, 0.2, 0.5])[0]()
+        days.check()
+    days.calms_down()
 
 
 # With a machine that really runs

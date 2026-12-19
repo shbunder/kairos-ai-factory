@@ -13,6 +13,7 @@ from kairos.errors import Refused
 from kairos.runner import session as session_module
 from kairos.runner.agents import Order, claude_cloud
 from kairos.runner.agents.claude_cloud import ClaudeCloud, turn
+from kairos.runner.run import Runner
 from kairos.store import Row, Store
 from kairos.who import OWNER, Who, make_key
 
@@ -120,15 +121,25 @@ def test_stop_is_over_only_when_the_cloud_is(cloud: Floor) -> None:
 
 
 @tmux
-def test_a_stop_frees_no_ticket_when_the_hub_does_not_know_yet_that_it_works_there(cloud: Floor) -> None:
+def test_a_stop_frees_no_ticket_when_the_hub_does_not_know_yet_that_it_works_there(
+    cloud: Floor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    post, lost = Runner.post, []
+
+    def loses(self: Runner, path: str, told: Row) -> object:
+        if path.startswith('sessions/') and told.get('away'):
+            lost.append(path)
+            told = {what: value for what, value in told.items() if what != 'away'}
+        return post(self, path, told)
+
+    monkeypatch.setattr(Runner, 'post', loses)
     busy = cloud.log.with_name('busy')
     busy.touch()
     id = begin(cloud)
-    until(lambda: cloud.session(id)['address'])
-    cloud.store.run('UPDATE sessions SET away = 0')  # as if that news got lost
+    until(lambda: cloud.session(id)['address'] and lost)
     floor.stop(cloud.store, OWNER, id)
     until(lambda: cloud.store.one("SELECT 1 FROM jobs WHERE kind = 'stop' AND state = 'done'"))
-    assert holds(cloud, id)
+    assert holds(cloud, id) and not cloud.session(id)['away']
     busy.unlink()
     cloud.reaches(id, 'ended')
 

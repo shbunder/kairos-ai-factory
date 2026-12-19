@@ -1133,6 +1133,18 @@ def _leaving(store: Store, id: str) -> bool:
     return last is not None and last['kind'] == 'stop' and last['state'] != 'failed'
 
 
+def _said_after(store: Store, job: Row) -> bool:
+    """Whether its session was sent words after this job. Then an old stop says nothing of it any more."""
+    return bool(
+        store.one(
+            "SELECT 1 FROM jobs WHERE session = ? AND kind IN ('start', 'say')"
+            ' AND rowid > (SELECT rowid FROM jobs WHERE id = ?)',
+            job['session'],
+            job['id'],
+        )
+    )
+
+
 def _has_now(store: Store, one: Row) -> Row | None:
     """The session Kairos runs that has the ticket of this one now, if it can hear something."""
     has = store.one(
@@ -1594,7 +1606,11 @@ def finished(store: Store, name: str, job: str, error: str = '', away: bool = Fa
                 _log(store, one['id'], 'trouble', error)
             elif one['state'] not in OVER:  # else how it ended stays as it is
                 _over(store, one['id'], 'failed', error)
-        elif row['kind'] == 'stop' and leaves and not (away or one['away'] or one['state'] in OVER):
+        elif (
+            row['kind'] == 'stop'
+            and leaves
+            and not (away or one['away'] or one['state'] in OVER or _said_after(store, row))
+        ):
             end(store, one['id'], 'ended')  # its program is gone, and that news got lost
     if error:
         store.tell(one['project'] or '', 'sessions')
