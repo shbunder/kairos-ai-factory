@@ -34,7 +34,7 @@ from kairos import (
 )
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
-from kairos.who import GUEST, KAIROS, MEMBER, OWNER, Who, machine_of, make_key, revoke, who_has
+from kairos.who import GUEST, KAIROS, MEMBER, OWNER, READ_ONLY, Who, machine_of, make_key, revoke, who_has
 
 ON = 60.0  # a machine seen this many seconds ago is on
 # At work, or about to be: it has a place on its machine. One that is `waiting` for a person gave its place
@@ -1915,6 +1915,7 @@ def _details(store: Store, one: Row) -> Row:
         'base': settings['branch'],
         'role': one['role'],
         'lead': is_lead(one),
+        'reads_only': one['role'] in READ_ONLY,  # it reads, and its tools say so
         'role_text': role_text(store, project['id'], one['role'])
         + (f'\n\n{spoken.RULE}' if is_lead(one) else '')
         + (f'\n\n{RUN_RULE}' if one['schedule'] is not None else _keeps(store, one)),
@@ -1959,7 +1960,7 @@ def new_key(store: Store, name: str, id: str) -> str:
         who = who_has(store, key)
         if who is None:
             raise Refused('Somebody behind this session was let go, so it does not start.', 403)
-        who.may_add(one['project'])
+        who.may_add(one['project'], reading=True)  # a challenger reads: its key is made as any session's
         return key
 
 

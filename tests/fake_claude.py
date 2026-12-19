@@ -106,6 +106,31 @@ def look_round() -> str:
     return json.dumps(did)
 
 
+def factory_talk(text: str) -> bool:
+    """An architect asks for a challenge of a document, or is refused a builder, and says what came back; a
+    challenger tells what it was given, and whether the talk leaked in. True when it was one of these."""
+    if text.startswith('Challenge this'):
+        seen = 'the document' if 'We store the sessions in one table.' in text else 'no document'
+        leak = ' and the conversation' if 'please' in text else ''
+        tell(
+            type='assistant',
+            message={'content': [{'type': 'text', 'text': f'findings: I was given {seen}{leak}'}]},
+        )
+        tell(type='result', is_error=False, total_cost_usd=0.5)
+        return True
+    if 'please challenge' in text:
+        found = use(
+            'challenge', document='decisions/one', question='Is one table right here?', project='thing'
+        )
+    elif 'please start a builder' in text:
+        found = use('start_session', key='T-1', role='builder', project='thing')
+    else:
+        return False
+    tell(type='assistant', message={'content': [{'type': 'text', 'text': found}]})
+    tell(type='result', is_error=False, total_cost_usd=0.5)
+    return True
+
+
 def answer(text: str, turn: int) -> None:
     if 'please crash' in text:
         sys.exit('out of memory')
@@ -127,6 +152,8 @@ def answer(text: str, turn: int) -> None:
     if 'please spend' in text:
         most = float(option('--max-budget-usd') or 0)
         tell(type='result', is_error=True, subtype='error_max_budget_usd', total_cost_usd=most)
+        return
+    if factory_talk(text):  # what the factory's own tools are asked, by a lead or a challenger
         return
     if 'please look round' in text:
         tell(type='assistant', message={'content': [{'type': 'text', 'text': look_round()}]})

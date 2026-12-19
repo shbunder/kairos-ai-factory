@@ -450,6 +450,7 @@ class Runner:
             permission_mode=job['permission_mode'], resume=begun.exists(),
             first=first or kept.get('first', ''), show=not hidden,
             lead=job.get('lead', job['role'] == 'orchestrator'), told=key.get('told'),
+            reads_only=job.get('reads_only', False),
             scheduled=scheduled, most_cost=job.get('most_cost', 0), colour=job.get('colour', ''),
         )  # fmt: skip
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):

@@ -93,10 +93,11 @@ class Who:
                 'A session on a schedule adds findings and comments, and changes nothing else.', 403
             )
 
-    def may_add(self, project: str) -> None:
-        """To work in the project at all: a session on a schedule may no more than this."""
+    def may_add(self, project: str, reading: bool = False) -> None:
+        """To work in the project at all: a session on a schedule may no more than this. `reading`: only to be
+        in the project, as a session that reads it, which a challenger may be; nothing is added then."""
         self.may_use(project)
-        if self.reads_only:
+        if self.reads_only and not reading:
             raise Refused('A challenger reads and changes nothing: what it says is its findings.', 403)
         if self.roles.get(project) == GUEST:
             raise Refused('A guest reads and comments, and changes nothing else.', 403)

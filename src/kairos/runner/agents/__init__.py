@@ -32,6 +32,9 @@ class Order:
     resume: bool = False
     first: str = ''  # what it was asked when it began
     lead: bool = False  # people talk to it, and it only reads: no shell, no editor
+    reads_only: bool = (
+        False  # it changes nothing, so it only reads too: as a lead, without the rest of a lead
+    )
     # How far the hub was told of its conversation: a `mark`. '': nothing yet. None: that is not known.
     told: str | None = None
     scheduled: bool = False  # nobody reads along, and nothing of what it does in its folder is kept

@@ -67,7 +67,7 @@ class ClaudeCode:
             '--setting-sources', 'project', '--settings', json.dumps(self._settings(order.notes, seen)),
             '--mcp-config', str(tools), '--strict-mcp-config',
         ]  # fmt: skip
-        if order.lead:
+        if order.lead or order.reads_only:
             command += ['--tools', READ_ONLY]
         if order.model:
             command += ['--model', order.model]

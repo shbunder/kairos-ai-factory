@@ -5,10 +5,13 @@ read, and nothing more. Its words come back to that architect as its findings. O
 an architect starts no other kind of session.
 """
 
+from collections.abc import Callable
+
 import pytest
+from conftest import Floor, until
 from test_leads import BOX, does
 
-from kairos import crew, docs, floor, projects
+from kairos import crew, docs, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.store import Store
 from kairos.who import OWNER, Who, make_key, who_has
@@ -135,3 +138,37 @@ def test_a_challenger_changes_nothing(store: Store, leads: str) -> None:
         floor.ask_lead(store, who, 'thing', 'architect', 'What now?')
     with pytest.raises(Refused):
         floor.say(store, who, architect, 'Hello')
+
+
+# With the stand-in: the architect's words, the challenger's session and the findings, through the runner
+
+
+def test_with_the_stand_in_an_architect_gets_its_challenge_and_the_findings_come_back(
+    go: Callable[..., Floor],
+) -> None:
+    it = go()
+    docs.save(it.store, OWNER, 'thing', DOCUMENT, BODY)
+    floor.talk(it.store, OWNER, 'thing', 'please challenge it', 'architect')
+
+    def said() -> list[tuple[str, str]]:
+        return [(m['who'], m['text']) for m in floor.thread(it.store, OWNER, 'thing', 'architect')]
+
+    until(lambda: any(who == 'challenger' for who, _ in said()))
+    findings = next(text for who, text in said() if who == 'challenger')
+    assert 'I was given the document' in findings and 'conversation' not in findings
+    named = [
+        one for one in it.started() if one['args'][one['args'].index('--name') + 1].endswith('Challenger')
+    ]
+    (challenger,) = named
+    tools = challenger['args'][challenger['args'].index('--tools') + 1].split(',')
+    assert not {'Bash', 'Edit', 'Write'} & set(tools)  # it reads: no shell, no editor
+
+
+def test_with_the_stand_in_an_architect_is_refused_a_builder(go: Callable[..., Floor]) -> None:
+    it = go()
+    tickets.add(it.store, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    floor.talk(it.store, OWNER, 'thing', 'please start a builder', 'architect')
+    until(
+        lambda: any('hand out work' in m['text'] for m in floor.thread(it.store, OWNER, 'thing', 'architect'))
+    )
+    assert not any(one['role'] == 'builder' for one in it.store.all('SELECT role FROM sessions'))
