@@ -280,16 +280,17 @@ def test_only_the_owner_sets_the_reserve(store: Store, project: str) -> None:
 def test_every_way_that_starts_or_wakes_a_session_for_the_factory_is_held_under_the_reserve(
     store: Store, reserved: str
 ) -> None:
-    """The factory's own starts and words (Kairos and the orchestrator; the list is on KAI-36). Each one is
-    refused, or does nothing, while the reserve holds: no session appears and none changes. The owner's goes on."""
+    """The factory's own starts and words (Kairos and the orchestrator; the list is on KAI-36). Each one
+    is refused, or does nothing, while the reserve holds: no session appears and none changes. The owner's
+    goes on."""
     projects.update(store, OWNER, 'thing', settings={'coordinator': True})
     floor.wake(store)  # what was there before is not news
     tickets.comment(store, AGENT, 'thing', 'T-1', 'Something new')
     boss = Who('agent', 'Orchestrator', session='boss')
     store.add(
-        'sessions', id='boss', project='thing', machine='box', role='orchestrator', state='working',
+        'sessions', id='boss', project='thing', machine='box', role='orchestrator', state='ended',
         ours=1, lead_of='', started=now() - 2 * DAY, updated=now(),
-    )  # fmt: skip
+    )  # fmt: skip  # over: news must start a new orchestrator, the path the reserve has to hold
     ended_session(store)
     store.add(
         'sessions', id='idle-one', project='thing', machine='box', role='builder', state='idle', ours=1,
