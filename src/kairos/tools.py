@@ -53,6 +53,7 @@ def _brief(ticket: Row) -> Row:
         'unproven',
         'covers',
         'gate',
+        'no_gate',
         'repo',
         'assignee',
         'has',

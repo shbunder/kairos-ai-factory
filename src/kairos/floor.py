@@ -2216,6 +2216,44 @@ def tell_lead(store: Store, project: str, entries: list[spoken.Entry]) -> bool:
     return True
 
 
+def tell_no_gate(store: Store) -> None:
+    """One round: the orchestrator is told once of each ticket on landed that no gate tests (see
+    `tickets.without_gate`). The mark is kept per ticket, so a restart tells none again. The tickets that
+    stood so before this was kept are all new to it: they come in one message."""
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        project = row['id']
+        keys = [key for key in tickets.without_gate(store, project) if not _told_no_gate(store, project, key)]
+        if not keys:
+            continue
+        entries = [spoken.by(KAIROS, 'no_gate', ticket=key) for key in keys]
+        try:
+            with store.change():
+                if tell_lead(store, project, entries):
+                    for key in keys:
+                        store.put(
+                            'marks',
+                            ('project', 'name'),
+                            project=project,
+                            name=_no_gate_mark(key),
+                            value=now(),
+                        )
+        except Refused:
+            continue  # no machine is on, or the day is full: the next round tries again
+        except Exception as problem:  # the other projects hear theirs
+            print(f'kairos: the gates of {project} could not be told: {problem!r}', flush=True)
+
+
+def _no_gate_mark(key: str) -> str:
+    return f'no gate {key}'
+
+
+def _told_no_gate(store: Store, project: str, key: str) -> bool:
+    return (
+        store.one('SELECT 1 FROM marks WHERE project = ? AND name = ?', project, _no_gate_mark(key))
+        is not None
+    )
+
+
 def _news_entries(store: Store, news: list[Row]) -> list[spoken.Entry]:
     """An answer and the owner's words are never left out. Of the rest the last ones of each side are told, so
     nobody's many lines push out another's, and what is left out is counted."""
