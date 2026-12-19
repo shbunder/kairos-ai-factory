@@ -92,10 +92,6 @@ def test_it_waits_for_another_ticket(store: Store, project: str) -> None:
     ready(store, 'T-1', 'T-2')
     tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
     holds(store, 'waits', 'T-1 waits for T-2 to be done')
-    settings(store, free_when='landed')
-    assert 'T-1 waits for T-2 to be on the main branch' in why(store)['text']
-    tickets.edit(store, OWNER, project, 'T-1', needs_test=True)
-    assert 'T-1 waits for T-2 to be done' in why(store)['text']
 
 
 def test_a_gate_waits_for_what_is_under_it(store: Store, project: str) -> None:
@@ -280,7 +276,7 @@ def test_others_read_nothing_of_another_project(people: People, project: str) ->
 
 def test_a_new_project_or_repository_starts_at_once(store: Store, project: str) -> None:
     """A runner names a repository in `setup` only after it heard of it and fetched it. Until then nothing
-    says that the machine does not take it. An older runner does not tell what it allows."""
+    says that the machine does not take it."""
     for allowed in ({'repos': ['github.com/someone/*']}, {}):
         floor.hello(store, 'box', {**BOX, 'setup': {'other': {'fetch': '', 'push': ''}}, **allowed})
         key = tickets.add(store, OWNER, project, 'Work', state='ready')['key']
@@ -381,7 +377,6 @@ STRANGE: dict[str, Callable[[Store], None]] = {
     'an area that is gone': ticket_is(area='cellar'),
     'a session that is gone': ticket_is(session='nowhere'),
     'a branch that cannot be': ticket_is(branch='..'),
-    'an area on a machine that is gone': setting_is(areas={'cellar': 'gone'}),
     'an agent on a machine that is gone': setting_is(
         agents=[*AGENTS, {'id': 'painter', 'name': 'Painter', 'machine': 'gone'}]
     ),
@@ -389,9 +384,6 @@ STRANGE: dict[str, Callable[[Store], None]] = {
     'workers in a state that is gone': setting_is(workers={'limbo': 'painter', 'ready': 'builder'}),
     'an empty worker': setting_is(workers={'building': '', 'ready': 'builder'}),
     'limits on a state that is gone': setting_is(at_most={'limbo': 0}),
-    'free when landed, with no such state': setting_is(
-        free_when='landed', states=[s for s in projects.DEFAULTS['states'] if s['id'] != 'landed']
-    ),
     'a machine that says nothing': another(),
     'a machine that says all of it wrong': another(
         name=3, agents='claude-code', room='many', plan=[None], setup=[], repos='all', runner=1

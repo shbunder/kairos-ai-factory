@@ -20,7 +20,6 @@ from typing import Any
 from kairos import __version__, asks, crew, decisions, hearing, landed, projects, screens, spoken, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
-from kairos.version import older
 from kairos.who import GUEST, KAIROS, MEMBER, OWNER, Who, machine_of, make_key, revoke, who_has
 
 ON = 60.0  # a machine seen this many seconds ago is on
@@ -74,7 +73,7 @@ def machines(store: Store) -> list[Row]:
             'on': now() - row['seen'] < ON,
             'name': row['report'].get('name') or row['id'],
             'kind': row['report'].get('kind') or 'server',
-            'old': older(row['report'].get('runner', ''), __version__),
+            'old': row['report'].get('runner', __version__) != __version__,
         }
         for row in rows
     ]
@@ -102,6 +101,24 @@ def one_machine(store: Store, name: str) -> Row:
     if found is None:
         raise missing(f'The machine {name}')
     return found
+
+
+def check_version(store: Store, name: str, told: Row | None = None) -> None:
+    """A runner works for the factory only with the version of Kairos the hub has: so each knows all the
+    other says. `told`: what the runner says of itself when it starts. It is kept, so the page shows which
+    version that machine has, but the machine does not count as on."""
+    with store.change():
+        row = store.one('SELECT seen, report FROM machines WHERE id = ?', name)
+        if told is not None:
+            row = {'seen': row['seen'] if row else 0, 'report': _kept(told)}
+            store.put('machines', ('id',), id=name, **row)
+    has = _fitting(row['report']).get('runner', '') if row else ''
+    if has != __version__:
+        raise Refused(
+            f'This machine has Kairos {has or "of a version it does not say"}, and the factory has'
+            f' {__version__}. Bring the same one here: `uv tool upgrade kairos`, and start the runner again.',
+            409,
+        )
 
 
 def hello(store: Store, name: str, told: Row) -> None:
@@ -190,10 +207,8 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'signed_in_until': lambda v: type(v) in (int, float),
     'shows': lambda v: type(v) is bool,
     'hides': lambda v: type(v) is bool,
-    'leads': lambda v: type(v) is bool,
     'open': _is_names,
     'bears': lambda v: type(v) is int,
-    'scheduled': lambda v: type(v) is bool,
     'setup': lambda v: type(v) is dict,
     'repos': _is_names,
 }
@@ -253,7 +268,7 @@ def _bring_back(store: Store, name: str, report: Row, anew: bool = False) -> Non
     again. The runner opens none that is open already, nor more than its machine bears. One that is at work,
     or gets words, opens by those."""
     if 'open' not in report or report.get('hides') or report.get('shows') is False:
-        return  # `open`: a runner from before this does not know this job
+        return
     _first_leads(store, name)
     for id in staying(store, name):
         if id in report['open'] or session(store, id)['state'] not in ('idle', 'waiting'):
@@ -280,8 +295,7 @@ def _first_leads(store: Store, name: str) -> None:
                     'SELECT 1 FROM sessions WHERE project = ? AND role = ? AND lead_of = ?', *talk
                 ):
                     continue
-                area = lead['id'] if lead['id'] == crew.ORCHESTRATOR else ''
-                able, _ = _able_machines(machines(store), settings, area, '', lead['id'])
+                able, _ = _able_machines(machines(store), settings, '', lead['id'])
                 here = project['repo'] and able and able[0]['id'] == name and _takes(able[0], project['repo'])
                 if not here:
                     continue
@@ -289,8 +303,7 @@ def _first_leads(store: Store, name: str) -> None:
                     break
                 try:
                     role_text(store, project['id'], lead['id'])
-                    _check_knows_leads(store, name, lead['id'])
-                except Refused:  # nobody wrote yet what it is told, or its machine has an older Kairos
+                except Refused:  # nobody wrote yet what it is told
                     continue
                 id = str(uuid.uuid4())
                 _add_session(store, KAIROS, id, *talk[:1], name, lead['id'], lead['id'], '', lead_of='')
@@ -392,48 +405,6 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
     return sorted(out.values(), key=lambda b: -b['at'])
 
 
-def changes(store: Store, who: Who, project: str, branch: str) -> Row:
-    """What a branch changes, as text from git. A machine that has it is asked; the answer is kept until
-    the branch moves."""
-    line = next((b for b in branches(store, who, project) if b['name'] == branch), None)
-    if line is None:
-        raise missing(f'The branch {branch}')
-    kept = store.one('SELECT * FROM changes WHERE project = ? AND branch = ?', project, branch)
-    if kept and kept['commit_at'] == line['at'] and (kept['state'] == 'there' or now() - kept['at'] < 30):
-        return kept
-    on = {m['id'] for m in machines(store) if m['on']}
-    place = next((p['machine'] for p in line['places'] if p['machine'] in on), None)
-    if place is None:
-        raise Refused('No machine that has this branch is on.', 409)
-    told = {'state': 'asked', 'text': '', 'error': '', 'commit_at': line['at'], 'at': now()}
-    with store.change():
-        store.put('changes', ('project', 'branch'), project=project, branch=branch, **told)
-        repo, _, ref = branch.rpartition(':')
-        its = projects.place(store, project, repo)
-        payload = {
-            'project': project,
-            'branch': branch,
-            'base': its['branch'],
-            'space': its['space'],
-            'ref': ref,
-        }
-        _job(store, place, 'changes', '', payload)
-    return told
-
-
-def see_changes(store: Store, name: str, project: str, branch: str, text: str, error: str) -> None:
-    asked = store.one(
-        "SELECT id FROM jobs WHERE machine = ? AND kind = 'changes' AND state = 'taken'"
-        " AND json_extract(payload, '$.project') = ? AND json_extract(payload, '$.branch') = ?",
-        name, project, branch,
-    )  # fmt: skip
-    if asked is None:
-        raise Refused('Nobody asked this machine for that.', 403)
-    where = {'project': project, 'branch': branch}
-    store.set('changes', where, state='failed' if error else 'there', text=text, error=error, at=now())
-    store.tell(project, 'changes')
-
-
 def ask_to_look(store: Store, project: str, key: str) -> bool:
     """Leaves a job for each machine that is on and works with the repositories of this ticket: fetch now, and
     tell what you see. Says whether there is one. A job that still waits there is enough."""
@@ -530,22 +501,18 @@ def _may_hand_out(store: Store, who: Who, project: str) -> None:
         raise Refused('Only the owner and the orchestrator hand out work.', 403)
 
 
-def _pick_machine(store: Store, settings: Row, area: str, wish: str, role: str) -> str:
+def _pick_machine(store: Store, settings: Row, wish: str, role: str) -> str:
     """For a lead, which needs no place and works on no repository of its own."""
-    able, why = _able_machines(machines(store), settings, area, wish, role)
+    able, why = _able_machines(machines(store), settings, wish, role)
     if why:
         raise Refused(why, 409)
     return able[0]['id']
 
 
-def _able_machines(every: list[Row], settings: Row, area: str, wish: str, role: str) -> tuple[list[Row], str]:
-    """The one asked for, else the one for this area, the agent's own, the project's, or any that is on. Else
-    why there is none."""
+def _able_machines(every: list[Row], settings: Row, wish: str, role: str) -> tuple[list[Row], str]:
+    """The one asked for, else the agent's own, the project's, or any that is on. Else why there is none."""
     agent = crew.program(settings, role)
-    own = crew.agent(settings, role)['machine']
-    if role == crew.ORCHESTRATOR:  # its place was an area before agents had one
-        wish = wish or own
-    name = wish or settings['areas'].get(area) or own or settings['machine']
+    name = wish or crew.agent(settings, role)['machine'] or settings['machine']
     if not name:
         able = [m for m in every if m['on'] and agent in m['report'].get('agents', [])]
         return able, '' if able else f'No machine with {agent} is on: the ticket can start when one is.'
@@ -844,10 +811,9 @@ def _waits(here: Scene, wish: Wish) -> Reason | None:
         return None
     if gone := [key for key in waits if key not in here.stands.state]:
         return Reason('waits', f'{ticket["key"]} waits for {", ".join(gone)}, which does not exist.')
-    early = here.settings['free_when'] == 'landed' and not ticket['needs_test']
     blocks = ', '.join(key for key in waits if key in ticket['blocked_by'])
     under = ', '.join(key for key in waits if key not in ticket['blocked_by'])
-    parts = [f'for {blocks} to be {"on the main branch" if early else "done"}'] if blocks else []
+    parts = [f'for {blocks} to be done'] if blocks else []
     parts += [f'for {under} to come as far as {here.title[goes_to]}'] if under else []
     return Reason('waits', f'{ticket["key"]} waits {" and ".join(parts)}.')
 
@@ -921,23 +887,14 @@ def _no_machine(here: Scene, wish: Wish) -> Reason | None:
 def _place(here: Scene, wish: Wish) -> tuple[str, Reason | None]:
     """The machine this session goes to: of those it may go to, the first with a place. Else why none."""
     return here.once(
-        _place_for, here, wish.ticket['area'], wish.machine, wish.role, wish.ticket['repo'], bool(wish.line)
+        _place_for, here, wish.machine, wish.role, wish.ticket['repo']
     )  # fmt: skip
 
 
-def _place_for(
-    here: Scene, area: str, wish: str, role: str, repo: str, scheduled: bool
-) -> tuple[str, Reason | None]:
-    able, why = _able_machines(here.machines, here.settings, area, wish, role)
+def _place_for(here: Scene, wish: str, role: str, repo: str) -> tuple[str, Reason | None]:
+    able, why = _able_machines(here.machines, here.settings, wish, role)
     if why:
         return '', Reason('machine', why)
-    if scheduled and not (new := [m for m in able if m['report'].get('scheduled')]):
-        # An older runner would let it work where others work, and push.
-        text = (
-            f'{able[0]["name"]} has an older Kairos, which knows no sessions on a schedule. Renew it there.'
-        )
-        return '', Reason('machine', text)
-    able = new if scheduled else able
     takes = [m for m in able if _takes(m, here.address[repo])]
     if not takes and not here.address[repo]:
         text = 'This project has no repository yet: the owner gives its address in the project settings.'
@@ -1837,8 +1794,7 @@ def _hear_settled(store: Store, one: Row, news: Row) -> None:
 
 
 def _hear_signs(store: Store, id: str, news: Row) -> None:
-    """Which words the agent surely read. `took`: the jobs, as its runner saw it. A runner from before that
-    cannot know: what it was given is told to the next session too, marked."""
+    """Which words the agent surely read. `took`: the jobs, as its runner saw it."""
     if took := news.get('took'):
         open = hearing.of_session(store, id, hearing.WORDS['sign'])
         hearing.happens(store, 'sign', [job for job in open if job['id'] in took])
@@ -1969,8 +1925,6 @@ def _details(store: Store, one: Row) -> Row:
     settings = project['settings']
     ticket = tickets.get(store, project['id'], one['ticket']) if one['ticket'] else {'repo': ''}
     its = projects.place(store, project['id'], ticket['repo'])
-    if is_lead(one):
-        _check_knows_leads(store, one['machine'], one['role'])
     return {
         'project': project['id'],
         'repo': its['address'],
@@ -1987,7 +1941,7 @@ def _details(store: Store, one: Row) -> Row:
         'called': crew.called(project, one),
         'ticket': one['ticket'],
         'branch': one['branch'],
-        'model': crew.agent(settings, one['role'])['model'] or settings['models'].get(one['role'], ''),
+        'model': crew.agent(settings, one['role'])['model'],
         'show': crew.agent(settings, one['role'])['shown'] and one['schedule'] is None,
         'colour': crew.agent(settings, one['role'])['colour'],
         'agent': crew.program(settings, one['role']),
@@ -2168,22 +2122,10 @@ def _start_lead(store: Store, who: Who, talk: Talk, entries: list[spoken.Entry])
         raise Refused(why.text, 409)  # news of Kairos or the orchestrator starts nothing under the reserve
     role_text(store, project, lead)  # one that nobody wrote yet does not start
     _check_ceilings(store, project, None)
-    place = _pick_machine(store, settings, lead if lead == crew.ORCHESTRATOR else '', '', lead)
-    _check_knows_leads(store, place, lead)
+    place = _pick_machine(store, settings, '', lead)
     id = str(uuid.uuid4())
     _add_session(store, who, id, project, place, lead, lead, '', lead_of=talk.person)
     return _tell(store, session(store, id), 'start', '', entries, branch='', folder='')
-
-
-def _check_knows_leads(store: Store, name: str, lead: str) -> None:
-    """A runner from before there were several leads takes any other than the orchestrator for a worker, and
-    would give it a shell and an editor."""
-    one = one_machine(store, name)
-    if lead != crew.ORCHESTRATOR and not one['report'].get('leads'):
-        raise Refused(
-            f'{one["name"]} has an older Kairos, which knows no lead but the orchestrator. Renew it there.',
-            409,
-        )
 
 
 def tell_overturned(store: Store) -> None:

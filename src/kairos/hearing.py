@@ -18,7 +18,6 @@ so it is for the next. These are its states:
 `passed`   It went along in the job of a next session. What becomes of it is what becomes of that job.
 
 An answer or an overturned decision for which no session can start yet is in no job: there `told` is 0.
-What an older version left is put in these states by older.py, when the hub starts.
 """
 
 from collections.abc import Iterable

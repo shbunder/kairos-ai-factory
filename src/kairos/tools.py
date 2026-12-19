@@ -48,7 +48,6 @@ def _brief(ticket: Row) -> Row:
         'session',
         'branch',
         'waits_for',
-        'needs_test',
         'at_ceiling',
         'unproven',
         'covers',
@@ -109,8 +108,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         `settings` may hold: prefix (for ticket keys), states (a list of {id, title, column: backlog |
         active | closed}), at_most ({state: number}), sessions_per_ticket and sessions_per_day (the most
         Kairos starts; only the owner changes them), branch, setup (makes a fresh copy ready to work in),
-        check (the command), land (how finished work reaches the main branch, in words), machine, areas
-        ({area: machine}; `orchestrator` counts as an area), models ({role: model}), agent
+        check (the command), land (how finished work reaches the main branch, in words), machine, agent
         (the coding agent; only the owner changes it), permission_mode, workers ({state: agent}),
         agents (a list of {id, name, machine, at_once, lead, about}; the id is the role, with its text in the
         document roles/<id>; `lead`: people talk to it, and it gets no tickets; `about`: what they go to it
@@ -167,7 +165,6 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         area: str = '',
         priority: int = 3,
         blocked_by: list[str] | None = None,
-        needs_test: bool = False,
         covers: list[str] | None = None,
         gate: str = '',
         repo: str = '',
@@ -176,8 +173,6 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     ) -> Row:
         """Adds a ticket: type story, bug, finding, task or gate; priority 1 (first) to 5. `key` only when
         the ticket already had one. Without a state it starts in the backlog. `search` first: no doubles.
-        `needs_test`: in a project where on main is enough (`free_when`), this one still waits until those in
-        `blocked_by` are done.
 
         A gate is a ticket over the tickets it `covers`: work that is landed and tested as one. It can be
         worked on once all of them came as far as the gate stands, and when it is done they are done with
@@ -189,7 +184,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         fields = {
             'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone, 'area': area,
             'priority': priority, 'blocked_by': blocked_by or [], 'covers': covers or [], 'repo': repo,
-            'assignee': assignee, 'needs_test': needs_test,
+            'assignee': assignee,
         }  # fmt: skip
         with store.change():
             made = tickets.add(store, me, id, title, key, state, **fields)
@@ -223,7 +218,6 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         area: str | None = None,
         priority: int | None = None,
         blocked_by: list[str] | None = None,
-        needs_test: bool | None = None,
         branch: str | None = None,
         covers: list[str] | None = None,
         repo: str | None = None,
@@ -232,12 +226,11 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     ) -> Row:
         """Changes what a ticket says. Only what you give changes. `covers`: all tickets under a gate.
         `repo`: which of the project's repositories it is for, by name; '' is the first. `assignee`: who it
-        is for: an agent's id, a person's such as `@owner`, or '' for whoever is next where it stands.
-        `needs_test`: it waits until those in `blocked_by` are done, also where on main is enough."""
+        is for: an agent's id, a person's such as `@owner`, or '' for whoever is next where it stands."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
             'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch, 'covers': covers,
-            'repo': repo, 'assignee': assignee, 'needs_test': needs_test,
+            'repo': repo, 'assignee': assignee,
         }  # fmt: skip
         return _brief(tickets.edit(store, who(), here(project), key, **fields))
 

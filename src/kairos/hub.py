@@ -24,12 +24,10 @@ from kairos import (
     asks,
     bring,
     byhand,
-    checks,
     crew,
     decisions,
     docs,
     floor,
-    older,
     page,
     projects,
     proven,
@@ -48,7 +46,6 @@ from kairos.tools import make_tools
 from kairos.who import Who, end_key, key_for, keys_of
 
 WEB = Path(__file__).parent / 'web'
-LONGEST_CHANGES = 4_000_000
 LONGEST_ASK = 20_000
 WAITING = 256
 POLICY = (
@@ -82,8 +79,6 @@ class Server(uvicorn.Server):
 
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
-    older.take_in(store)
-    screens.take_in(store)
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
 
@@ -122,7 +117,6 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _floor_routes(hub, store, door)
     _schedule_routes(hub, store, door)
     _runner_routes(hub, store, door)
-    _check_routes(hub, store, door)
     _hook_routes(hub, store, door)
     hub.mount('/mcp', tools)
     # Any version gets the files there are: a page that is still loading while Kairos restarts stays whole.
@@ -182,7 +176,6 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             floor.tell_ceilings,
             floor.tell_overturned,
             floor.tell_answers,
-            checks.tell,
             floor.tell_no_gate,
             byhand.tidy,
         )
@@ -332,7 +325,6 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'role': who.roles.get(p['id'], 'owner'),
                     'kinds': sorting.every(p['settings']),
                     'week': decisions.week(store, p['id']),
-                    'unread': checks.unread(store, p),
                 }
                 for p in projects.overview(store, who)
             ],
@@ -619,10 +611,6 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def branches(project: str, who: Who = person) -> list[Row]:
         return floor.branches(store, who, project)
 
-    @hub.get('/api/projects/{project}/changes/{branch:path}')
-    def changes(project: str, branch: str, who: Who = person) -> Row:
-        return floor.changes(store, who, project, branch)
-
     @hub.get('/api/projects/{project}/thread')
     def thread(project: str, lead: str = crew.ORCHESTRATOR, who: Who = person) -> Row:
         return floor.conversation(store, who, project, lead)
@@ -657,15 +645,23 @@ def _schedule_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
 
 def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
-    machine = _runner(door)
+    known = _runner(door)
+
+    def check(name: str = known) -> str:
+        floor.check_version(store, name)
+        return name
+
+    machine = Depends(check)
 
     @hub.post('/api/runner/hello')
-    def hello(told: Json, name: str = machine) -> Row:
+    def hello(told: Json, name: str = known) -> Row:
+        floor.check_version(store, name, told)
         floor.hello(store, name, told)
         return {'name': name}
 
     @hub.post('/api/runner/report')
-    def report(told: Json, name: str = machine) -> Row:
+    def report(told: Json, name: str = known) -> Row:
+        floor.check_version(store, name, told)
         floor.report(store, name, told)
         return {'repos': _repos(store), 'stay': floor.staying(store, name)}
 
@@ -690,22 +686,9 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def heard(id: str, told: Json, name: str = machine) -> Row:
         return {'state': floor.heard(store, name, id, told)}
 
-    @hub.post('/api/runner/changes')
-    def see_changes(told: Json, name: str = machine) -> Row:
-        text, error = str(told.get('text', ''))[:LONGEST_CHANGES], str(told.get('error', ''))
-        floor.see_changes(store, name, str(told['project']), str(told['branch']), text, error)
-        return {'ok': True}
-
     @hub.post('/api/runner/sessions/{id}/key')
     def session_key(id: str, name: str = machine) -> Row:
         return {'key': floor.new_key(store, name, id), 'told': floor.told_up_to(store, id)}
-
-
-def _check_routes(hub: FastAPI, store: Store, door: Door) -> None:
-    @hub.post('/api/runner/checks')
-    def hear(told: Json, name: str = _runner(door)) -> Row:
-        checks.hear(store, name, told)
-        return {'ok': True}
 
 
 def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
@@ -756,7 +739,6 @@ def _repos(store: Store) -> list[Row]:
                     'repo': its['address'],
                     'branch': its['branch'],
                     'closed': closed,
-                    **({'checks': asked} if (asked := checks.wanted(store, project, its)) else {}),
                 }
             )
     return out

@@ -22,7 +22,6 @@ from kairos.cli import main
 from kairos.errors import Refused
 from kairos.runner import config
 from kairos.store import Row, Store
-from kairos.version import older
 from kairos.who import make_key
 
 WRONG = 'kairos_agent_Zq7-Xw9_Vt3Kp5Rm8Yb2'
@@ -361,21 +360,6 @@ def test_a_session_of_the_factory_has_no_key_to_hand_on(hub: Hub, store: Store) 
     row = make_key(store, 'agent', 'builder', 'thing', session='s1')
     answer = hub.web.get('/api/agent/key', headers={'Authorization': f'Bearer {row}'})
     assert answer.status_code == 403
-
-
-@pytest.mark.parametrize(
-    ('one', 'than', 'is_older'),
-    [
-        ('0.1.0', '0.2.66', True),
-        ('0.2.9', '0.2.10', True),
-        ('0.2.66', '0.2.66', False),
-        ('0.2.67', '0.2.66', False),
-        ('', '0.2.66', False),  # it said nothing yet
-        ('what', '0.2.66', True),
-    ],
-)
-def test_which_version_is_older(one: str, than: str, is_older: bool) -> None:
-    assert older(one, than) is is_older
 
 
 def test_the_page_hears_which_runner_is_old(hub: Hub, store: Store) -> None:

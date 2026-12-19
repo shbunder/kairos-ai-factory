@@ -53,7 +53,6 @@ DEFAULTS: Row = {
     'machine': '',
     # Which coding agent does the work. Each machine says which ones it has.
     'agent': 'claude-code',
-    'areas': {},
     # Who works here. The id is the role: its text is the document roles/<id>, or the factory's own.
     # `machine`: where it runs, if not where the project does. `at_once`: 0 is as many as there is room for.
     # `model`: which model it thinks with; none is what the machine uses. `shown`: its sessions are also
@@ -70,21 +69,15 @@ DEFAULTS: Row = {
         {'id': 'lander', 'name': 'Lander', 'machine': '', 'at_once': 0},
     ],
     'permission_mode': 'auto',
-    'models': {},
     # Which role works on a ticket that stands here, and whether sessions start by themselves.
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
     # The same for a gate: a ticket over other tickets, worked on once they all came as far as it stands.
     'gate_workers': {'landed': 'tester'},
     'auto': False,
-    # When a ticket is free of the one it waits for: `done`, or `landed`: as soon as that one is on main.
-    'free_when': 'done',
     # The orchestrator hears what happens on the board and hands out the work itself.
     'coordinator': False,
     # The kinds of decision here, and which are the owner's. Those that always are stand in sorting.py.
     'decision_kinds': sorting.KINDS,
-    # The checks on the main branch. `where`: how a machine reads them, such as github; empty is not at all.
-    # `names`: only these, by name or file; none is all of them. See checks.py.
-    'main_checks': {'where': '', 'names': []},
 }
 
 CEILINGS = {
@@ -145,25 +138,9 @@ def _check_kinds(given: Row) -> None:
     numbers = given.get('at_most', {}).values()
     if any(type(number) is not int or number < 0 for number in numbers):
         raise Refused('The setting at_most holds whole numbers.')
-    for name in ('areas', 'models', 'workers', 'gate_workers'):
+    for name in ('workers', 'gate_workers'):
         if not all(isinstance(value, str) for value in given.get(name, {}).values()):
             raise Refused(f'The setting {name} holds names.')
-    _check_main_checks(given.get('main_checks', {}))
-
-
-def _check_main_checks(chosen: Row) -> None:
-    names = chosen.get('names', [])
-    if (
-        set(chosen) - {'where', 'names'}
-        or not isinstance(chosen.get('where', ''), str)
-        or not re.fullmatch(r'[a-z0-9-]{0,40}', chosen.get('where', ''))
-        or not isinstance(names, list)
-        or not all(isinstance(one, str) and one.strip() for one in names)
-    ):
-        raise Refused(
-            'The setting main_checks says `where` the checks are read, such as github, or nothing for not at'
-            ' all, and the `names` of the checks, or none for all of them.'
-        )
 
 
 def _check_how_it_works(one: Row) -> None:
@@ -233,7 +210,7 @@ def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
         'auto', 'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents',
-        'decision_kinds', 'agent', 'free_when', 'reserve',
+        'decision_kinds', 'agent', 'reserve',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
@@ -262,12 +239,6 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
         raise Refused(
             'permission_mode is auto, acceptEdits, manual, plan or dontAsk. Kairos never skips them all.'
         )
-    if merged['free_when'] not in ('done', 'landed'):
-        raise Refused('free_when is done or landed.')
-    if merged['free_when'] == 'landed' and not any(
-        s['id'] == 'landed' and s['column'] == 'active' for s in merged['states']
-    ):
-        raise Refused('With free_when landed, the project needs a state landed, in progress.')
     _owners_rules(who, before, merged)
     return merged
 
@@ -360,7 +331,9 @@ def get(store: Store, id: str) -> Row:
     row = store.one('SELECT * FROM projects WHERE id = ?', id)
     if row is None:
         raise missing(f'The project {id}')
-    return {**row, 'settings': {**DEFAULTS, **row['settings']}}
+    # A setting that Kairos no longer has may still be kept with a project: it is left out.
+    settings = {**DEFAULTS, **row['settings']}
+    return {**row, 'settings': {name: settings[name] for name in DEFAULTS}}
 
 
 def by_repo(store: Store, url: str) -> Row | None:

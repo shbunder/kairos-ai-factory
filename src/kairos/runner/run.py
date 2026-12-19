@@ -20,7 +20,6 @@ from kairos.errors import Refused
 from kairos.projects import repo_key
 from kairos.runner import machine
 from kairos.runner.agents import CodingAgent, Order, agents
-from kairos.runner.checks import Checks
 from kairos.runner.config import KEY, Config
 from kairos.runner.hold import hold
 from kairos.runner.session import Running, end_left_behind
@@ -84,7 +83,9 @@ def has_state(body: Any) -> bool:
 
 
 def is_report(body: Any) -> bool:
-    return isinstance(body, dict) and isinstance(body.get('repos'), list)
+    return (
+        isinstance(body, dict) and isinstance(body.get('repos'), list) and isinstance(body.get('stay'), list)
+    )
 
 
 def is_jobs(body: Any) -> bool:
@@ -158,7 +159,6 @@ class Runner:
             'stop': self._stop,
             'look': self._look,
             'open': self._stand_open,
-            'changes': self._changes,
             'see': self._see,
         }
         self.over = threading.Event()
@@ -402,15 +402,6 @@ class Runner:
         agent = self._known[kept['agent']]
         return (agent, order) if agent.away(order) else None
 
-    def _changes(self, job: Row) -> None:
-        told = {'project': job['project'], 'branch': job['branch']}
-        try:
-            space, ref = job.get('space', job['project']), job.get('ref', job['branch'])
-            told['text'] = self.spaces.changes(space, job['base'], ref)
-        except Refused as no:
-            told['error'] = no.said
-        self.post('changes', told)
-
     def _see(self, job: Row) -> None:
         """Looks at a repository's server now, not at the next round, and tells what is there."""
         its = next((one for one in self._projects if one['id'] == job['space']), None)
@@ -518,8 +509,6 @@ class Runner:
             'hides': not self.config.show,
             'open': self._open_leads(),
             'bears': self._bears(),
-            'scheduled': True,  # it keeps a session on a schedule from pushing, and throws its folder away
-            'leads': True,  # it knows that a lead only reads: the hub gives one to no other runner
             **self._state,
         }
 
@@ -530,7 +519,7 @@ class Runner:
                 told |= {'sessions': others, 'looked': looked}
             told = self.post('report', told, shaped=is_report)
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
-            self._stay = set(told.get('stay', []))  # a hub from before this says nothing
+            self._stay = set(told['stay'])
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
             threading.Thread(target=self._look_at_plan, daemon=True).start()
@@ -643,8 +632,7 @@ class Runner:
                 self.over.wait(pause)
                 pause = min(pause * 2, 60)
         say(f'{self.about()["name"]} is at work for {self.config.address}')
-        checks = Checks(self.post, lambda: self._projects)
-        for loop in (self.watch, self.work, lambda: checks.watch(self.over)):
+        for loop in (self.watch, self.work):
             threading.Thread(target=loop, daemon=True).start()
         self.over.wait()
         stopping = list(self.running.values())

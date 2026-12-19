@@ -9,7 +9,7 @@ import pytest
 from conftest import Hub, People, until
 from test_boundaries import call, work
 
-from kairos import bring, docs, floor, projects, tickets
+from kairos import __version__, bring, docs, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.store import Store
 from kairos.who import KAIROS, OWNER, Who, make_key, revoke
@@ -87,7 +87,7 @@ def test_the_upload_address_of_a_key_ends_with_that_key(hub: Hub, project: str) 
 
 def test_a_key_that_ends_while_it_waits_gets_no_work(store: Store, address: str, project: str) -> None:
     key = {'Authorization': f'Bearer {make_key(store, "machine", "box")}'}
-    floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
+    floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': __version__})
     tickets.add(store, OWNER, project, 'One', key='T-1')
     with ThreadPoolExecutor(1) as one:
         waits = one.submit(httpx.post, f'{address}/api/runner/take', headers=key, timeout=30)

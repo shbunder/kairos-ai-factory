@@ -216,15 +216,7 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 /* A phone on its side */
 @media (max-height: 500px) { .status { display: none; } .frame, .frame.right { grid-template-rows: 42px minmax(0, 1fr) 6px; } }
 
-/* What a branch changes */
-.diff { border: 1px solid var(--line); border-radius: 9px; margin-bottom: 14px; overflow: hidden; background: var(--low); }
-.diff summary { padding: 9px 12px; cursor: pointer; list-style: none; background: var(--container); }
-.diff:not([open]) summary svg { transform: rotate(-90deg); }
-.rows { min-width: 100%; width: max-content; font: 12px/19px var(--mono); padding: 4px 0; }
-.dr { display: flex; } .dr i { flex: none; width: 52px; padding-right: 12px; text-align: right; font-style: normal; color: var(--faint); user-select: none; } .dr code { font: inherit; white-space: pre; padding-right: 20px; tab-size: 4; }
-.dr.plus { background: color-mix(in srgb, var(--alive-deep) 55%, transparent); } .dr.minus { background: color-mix(in srgb, var(--trouble-deep) 55%, transparent); } .dr.hunk { color: var(--faint); background: var(--container); margin: 4px 0; padding-left: 52px; min-height: 19px; }
-.dr.can { cursor: pointer; } .dr.can:hover { box-shadow: inset 2px 0 0 var(--bronze); }
-.note { font: 13px/20px var(--sans); padding: 8px 12px 8px 52px; max-width: 760px; position: sticky; left: 0; }
+/* Results over time */
 .runs { display: flex; align-items: flex-end; gap: 6px; height: 132px; margin-top: 26px; overflow: auto hidden; }
 .runs button { display: grid; grid-template-rows: 1fr 18px; justify-items: center; gap: 4px; height: 100%; width: 26px; flex: none; color: var(--faint); }
 .runs i { align-self: end; width: 18px; background: var(--container); border-radius: 4px; display: flex; align-items: flex-end; overflow: hidden; } .runs i b { width: 100%; background: var(--line-strong); }
