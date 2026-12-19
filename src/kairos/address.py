@@ -85,9 +85,10 @@ SAID = (
 )
 WAY_NAMES = r'(?:https?|ssh|git|git\+ssh|ssh\+git|ftps?)'
 # A sign-in in running text, found by its form: what stands between :// and the @ before a host. Its name may
-# hold a / when it holds a : too. Not found by the addresses a project has now.
+# hold a / when it holds a : too, and %-encoded characters as RFC 3986 allows them there. Not found by the
+# addresses a project has now.
 SIGN_IN = re.compile(
-    rf'(?<![\w.+-]){WAY_NAMES}://(?P<name>[^\s<>\\@?#%]+)@{HOST}(?::\d+)?'
+    rf'(?<![\w.+-]){WAY_NAMES}://(?P<name>[^\s<>\\@?#]+)@{HOST}(?::\d+)?'
     rf'(?:/[^\s"\'<>\\@?#%]*)?',
     re.IGNORECASE,
 )

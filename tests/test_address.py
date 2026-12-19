@@ -257,15 +257,40 @@ def test_what_sessions_said_is_cleaned_wherever_a_sign_in_stands_in_it(tmp_path:
     new.close()
 
 
+def test_an_address_without_a_scheme_told_to_a_session_is_cleaned_even_if_the_project_lost_it(
+    tmp_path: Path,
+) -> None:
+    # Without :// the sign-in is no sign-in in running text: only the words a session was told take it out.
+    told = 'You work in the repository gone: me:TOKEN@github.com/me/gone.git\nAsk me@example.com'
+    kept = 'You work in the repository kit: github.com/me/kit.git'
+    old = held(tmp_path / 'data')
+    old.add('jobs', id='j1', machine='box', kind='start', payload={'prompt': told}, created=1)
+    old.add('jobs', id='j2', machine='box', kind='start', payload={'prompt': kept}, created=2)
+    old.close()
+    new = Store(tmp_path / 'data')
+    prompts = {row['id']: row['payload']['prompt'] for row in new.all('SELECT id, payload FROM jobs')}
+    assert prompts == {
+        'j1': 'You work in the repository gone: github.com/me/gone.git\nAsk me@example.com',
+        'j2': kept,
+    }
+    new.close()
+
+
 # Found by its form, not by the addresses a project has now: an @ that is no sign-in stays as it is.
 TEXT_AS_IT_IS = [
     'Mail me@example.com or bob@example.org',
     'git@github.com:me/private.git and ssh://git@github.com/me/private.git',
     'See https://github.com/@me/private and https://example.com/a@b.com',
     'Cloned https://github.com/me/private.git by me, with a@b.c',
+    'Used 50% of the quota, mail me@example.com about 100% done',
+    'Cloned https://github.com/me/a%20b.git by me, at 50% off',
+    'See https://github.com/me/private/issues/5%40 and https://example.com/%2F@x',
 ]
 TEXT_SIGNED_IN = {
     'Cloned https://me:TOKEN@github.com/me/private.git now': 'Cloned https://github.com/me/private.git now',
+    'Cloned https://me:T%40K@github.com/me/private.git now': 'Cloned https://github.com/me/private.git now',
+    'at https://me:TO%2FKEN%3Fx@github.com/me/private now': 'at https://github.com/me/private now',
+    'at https://me:TOK%25EN@github.com/me/private now': 'at https://github.com/me/private now',
     'at https://me:TO/KEN@github.com/me/private.git now': 'at https://github.com/me/private.git now',
     'at https://TOKEN@github.com/me/private now': 'at https://github.com/me/private now',
     'at git://me:TOKEN@github.com/me/private now': 'at git://github.com/me/private now',
@@ -283,6 +308,12 @@ def test_text_with_an_at_that_is_no_sign_in_stays_as_it_is(text: str) -> None:
 @pytest.mark.parametrize('text, cleaned', TEXT_SIGNED_IN.items())
 def test_a_sign_in_in_text_is_taken_out_by_its_form(text: str, cleaned: str) -> None:
     assert address_._without_sign_in(text) == cleaned
+
+
+def test_a_sign_in_whose_rest_is_not_written_plainly_is_left_as_it_is() -> None:
+    # Taken out, the rest would hold `..`, which is_plain refuses: so the text stays, and is not guessed at.
+    text = 'at https://me:TOKEN@github.com/../x now'
+    assert address_._without_sign_in(text) == text
 
 
 def test_a_json_value_is_cleaned_inside_its_strings_only(tmp_path: Path) -> None:
@@ -405,6 +436,22 @@ def test_a_row_under_the_clean_key_stays_as_it_is_and_gets_no_ticket_of_the_old_
     assert new.all('SELECT repo, data FROM main_checks WHERE project = ?', 'mine') == [
         {'repo': CLEAN_KEY, 'data': there}
     ]
+    new.close()
+
+
+def test_a_row_under_a_key_a_listing_still_has_is_kept_though_it_has_an_at(tmp_path: Path) -> None:
+    # An @ in the path is no sign-in, and its key is the key of a listing that is still there: nothing goes.
+    odd = 'git@github.com:me/pri@vate.git'
+    old = held(tmp_path / 'data', odd)
+    old.add(
+        'main_checks', project='mine', repo='github.com/me/pri@vate', name='ci.yml', data=known(ticket='T-3')
+    )
+    old.close()
+    new = Store(tmp_path / 'data')
+    assert new.all('SELECT repo, data FROM main_checks WHERE project = ?', 'mine') == [
+        {'repo': 'github.com/me/pri@vate', 'data': known(ticket='T-3')}
+    ]
+    assert projects.get(new, 'mine')['repo'] == odd
     new.close()
 
 
