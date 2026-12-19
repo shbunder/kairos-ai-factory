@@ -22,6 +22,9 @@ ABOUT = {
     'design': 'Screens, flows, wireframes',
     'architect': 'How it is built, or a review',
 }
+# Until the project chooses another one. Those it adds itself share what is left.
+COLOURS = {ORCHESTRATOR: 'blue', PRODUCT: 'purple', 'design': 'pink', 'architect': 'green'}
+MORE_COLOURS = [one for one in projects.COLOURS if one not in COLOURS.values()]
 PERSON = '@'  # an assignee that begins with this is a person, so no agent's id looks like one
 OWNER = {'kind': 'person', 'id': '@owner', 'name': 'The owner'}
 
@@ -68,8 +71,14 @@ def agent(settings: Row, id: str) -> Row:
         'lead': False,
         **listed,
         'about': listed.get('about') or ABOUT.get(id, ''),
+        'colour': (listed.get('colour') or colour(id)) if lead else '',
         **fixed,
     }
+
+
+def colour(id: str) -> str:
+    """By its id, so that it keeps it, whoever comes or goes."""
+    return COLOURS.get(id) or MORE_COLOURS[sum(id.encode()) % len(MORE_COLOURS)]
 
 
 def called(project: Row, session: Row) -> str:
@@ -107,12 +116,13 @@ def missing_leads(settings: Row) -> list[Row]:
     return [one for one in projects.LEADS if one['id'] not in here]
 
 
-def add_leads(store: Store, who: Who, project: str) -> Row:
-    """Gives a project from before the leads it misses. Its own agents and role texts stay as they were."""
+def add_leads(store: Store, who: Who, project: str, lead: str = '') -> Row:
+    """Gives a project the leads of a new one that it misses, or only `lead`. Its own agents and role texts
+    stay as they were."""
     who.only_owner('add leads to a project')
     with store.change():
         settings = projects.get(store, project)['settings']
-        if more := missing_leads(settings):
+        if more := [one for one in missing_leads(settings) if lead in ('', one['id'])]:
             projects.update(store, who, project, settings={'agents': [*settings['agents'], *more]})
     return projects.get(store, project)
 

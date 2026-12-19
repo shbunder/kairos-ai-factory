@@ -7,7 +7,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sorting, tickets
+from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sdk, sorting, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -53,6 +53,7 @@ def _brief(ticket: Row) -> Row:
         'unproven',
         'covers',
         'gate',
+        'no_gate',
         'repo',
         'assignee',
         'has',
@@ -309,14 +310,33 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         project: str = '',
         advised: str = '',
     ) -> Row:
-        """Asks the owner to decide something. One question, what you advise and why, and short options.
-        `advised`: the one option you advise, the same text as in `options`. The owner answers with one
-        click, or in their own words. The answer comes back to the session that asked, and only to it;
-        another session reads it with `answer`."""
-        ask = asks.add(
-            store, who(), here(project), question, advice, options, ticket or None, session=session or None,
+        """Asks the owner to decide something. They read it on a phone, between other things, and have not
+        opened the ticket or the code. Ask only what you may not or cannot decide yourself.
+
+        `question`: one real question, on one line, at most 200 characters. Name what changes for them, not
+        how it is built; no names from the code. `options`: two to four answers, at most 80 characters each,
+        first the one you advise. Each says what will happen, so that it can be picked without the rest.
+        `advice`: at most 700 characters: what happens now, which answer you advise and why, and what each
+        other answer costs.
+
+        Not: "To decide: a failing check makes no finding when the owner's setting closes every open state",
+        with "Yes, do this". But: "Tests on the main branch fail, and only you may add tickets. How do you
+        want to hear of it?", with "Only a warning above the board" and "Add a ticket all the same".
+
+        `advised`: the one option you advise, the same text as in `options`. The card marks it, and the first
+        answer the owner gives wins. The answer comes back to a session Kairos started; another session reads
+        it with `answer`."""
+        ask = asks.ask(
+            store,
+            who(),
+            here(project),
+            question,
+            advice,
+            options,
+            ticket or None,
+            session or None,
             advised=advised,
-        )  # fmt: skip
+        )
         return {
             'id': ask['id'],
             'told': 'The owner sees it. Stop here if you cannot go on without the answer.',
@@ -331,14 +351,22 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         ticket: str = '',
         session: str = '',
         project: str = '',
+        question: str = '',
+        answers: list[str] | None = None,
     ) -> Row:
         """For a choice that others must know of: call this before you act on it. `what`: what you would do,
         as one statement. `why`: your reason. `options`: what else you could do. `kind`: the id of one of the
-        kinds that `decisions` lists; leave it empty when you are not sure.
+        kinds that `decisions` lists, such as `how` for how something is built behind what users see, and
+        `product` for what they notice. `unclear` only when you looked and none fits.
+
+        `question` and `answers`: only for what is the owner's to decide, also when it is `unclear`. They are
+        what the owner reads, so write them as `ask_owner` says for its `question` and `options`.
 
         Kairos then says who decides. `decided` true: it is written down as yours, go on. False: it is the
         owner's, who has the question now. Do not act on it, and do not record it again in other words."""
-        one = decisions.record(store, who(), here(project), what, why, kind, options, ticket, session)
+        one = decisions.record(
+            store, who(), here(project), what, why, kind, options, ticket, session, question, answers
+        )
         if one['state'] == 'waiting':
             told = (
                 'Not decided. This one is for the owner, who sees it now. Do not act on it before the answer:'
@@ -436,22 +464,32 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return 'Stopping.'
 
     @mcp.tool(annotations=look)
-    def project_screens(project: str = '') -> Row:
-        """The screens of this project, and the kinds there are. Every project has the screen `links`."""
-        return {'screens': screens.every(store, who(), here(project)), 'kinds': screens.KINDS}
+    def project_screens(screen: str = '', project: str = '') -> Row:
+        """The screens of this project, and the kinds there are. Every project has the screen `links`. With
+        `screen`: that one, with what is on it and the id of each entry."""
+        if screen:
+            return screens.get(store, who(), here(project), screen)
+        return {
+            'screens': screens.every(store, who(), here(project)),
+            'kinds': screens.KINDS,
+            'panels': sdk.WHAT,
+        }
 
     @mcp.tool(annotations=change)
     def save_screen(
         id: str,
         title: str,
         kind: str,
-        content: str = '',
+        content: str | dict[str, Any] = '',
         settings: dict[str, Any] | None = None,
         project: str = '',
     ) -> str:
-        """Adds or changes a screen of the project: scores, table, gallery, markdown or page (its own HTML, in
-        a sealed frame). `settings.about` is one line under the title. See `project_screens` for the kinds.
-        Not for a list of links: every project has the screen `links` for those."""
+        """Adds or changes a screen of the project. The kind `panels` is for most: `content` says which panels
+        stand where and what is in them, from the parts that `project_screens` gives. Others: scores, table,
+        gallery, markdown, or page (its own HTML, in a sealed frame). `settings.about` is one line under the
+        title. `settings.kept_by` is the id of the agent that keeps it true, and `settings.changes` says when,
+        in one line. Without `settings` they stay as they are. One that was removed is back, with what was on
+        it. Not for a list of links: every project has the screen `links` for those."""
         screens.save(store, who(), here(project), id, title, kind, content, settings)
         return f'The screen {title} is there.'
 
@@ -460,5 +498,19 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         """Adds one entry to a scores, table, gallery or links screen. The same id again replaces it. A
         page kept elsewhere, such as a Claude artifact, goes on the screen `links`: title, link, text."""
         return screens.put_entry(store, who(), here(project), screen, data, id)
+
+    @mcp.tool(annotations={**change, 'destructiveHint': True})
+    def remove_screen(screen: str, why: str, project: str = '') -> str:
+        """Takes a screen away that shows nothing true any more, or that another one replaced. `why`: in one
+        line, for who looks for it. Who may: a lead, and the agent that keeps it. `save_screen` with the same
+        id brings it back."""
+        screens.remove(store, who(), here(project), screen, why)
+        return f'The screen {screen} is gone. It can be brought back.'
+
+    @mcp.tool(annotations={**change, 'destructiveHint': True})
+    def remove_from_screen(screen: str, id: str, project: str = '') -> str:
+        """Takes one entry off a screen, for good. `project_screens` with `screen` gives the ids."""
+        screens.remove_entry(store, who(), here(project), screen, id)
+        return 'It is gone.'
 
     return mcp

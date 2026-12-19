@@ -17,6 +17,8 @@ CHANGE: Shape = {
     'name': str, 'about': str, 'repo': str, 'repos': [dict], 'archived': bool, 'settings': dict,
 }  # fmt: skip
 COLUMNS = ('backlog', 'active', 'closed')
+# By which people know a lead, on the page and in its agent's own app.
+COLOURS = ('blue', 'purple', 'pink', 'red', 'orange', 'yellow', 'green', 'cyan')
 
 # The leads a project starts with, beside the orchestrator. One from before gets them when its owner asks:
 # see `crew.add_leads`.
@@ -173,10 +175,15 @@ def _check_how_it_works(one: Row) -> None:
     about = one.get('about', '')
     if not isinstance(about, str) or len(about) > 80 or not about.isprintable():
         raise Refused('What people go to a lead for is one line of at most 80 characters.')
+    if one.get('colour', '') not in ('', *COLOURS):
+        raise Refused(f'The colour of a lead is one of: {", ".join(COLOURS)}.')
     if one.get('id') == 'orchestrator' and not one.get('lead', True):
         raise Refused('The orchestrator is always a lead.')
     if one.get('id') == 'you' and one.get('lead'):  # in a conversation that is the person
         raise Refused('A lead has another id than `you`.')
+
+
+KNOWN = {'id', 'name', 'machine', 'at_once', 'model', 'shown', 'runs', 'lead', 'about', 'colour'}
 
 
 def _check_agents(agents: list[Row]) -> None:
@@ -189,10 +196,10 @@ def _check_agents(agents: list[Row]) -> None:
     if len(set(ids)) != len(ids) or 'orchestrator' not in ids:
         raise Refused('Each agent has an id of its own, and one of them is the orchestrator.')
     for one in agents:
-        if set(one) - {'id', 'name', 'machine', 'at_once', 'model', 'shown', 'runs', 'lead', 'about'}:
+        if set(one) - KNOWN:
             raise Refused(
-                'An agent has an id, a name, a machine, how many it does at_once, a model, shown, runs, lead'
-                ' and about.'
+                'An agent has an id, a name, a machine, how many it does at_once, a model, shown, runs, lead,'
+                ' about and colour.'
             )
         _check_how_it_works(one)
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', one.get('id', '')):

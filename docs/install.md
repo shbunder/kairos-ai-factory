@@ -29,7 +29,7 @@ systemctl --user enable --now kairos-runner
 | `repos` | Which repositories may be worked on here |
 | `agents` | Which coding agents may work for this machine: `["claude-code"]` unless you say otherwise. Add `"claude-cloud"` to let it start sessions in Claude's cloud |
 | `room` | How many sessions at once. One that waits for you does not count, up to this same number of them |
-| `root` | Where the clones and folders go, `~/kairos` unless you say otherwise |
+| `root` | Where the clones and folders go, `~/kairos` unless you say otherwise. Only one runner works on a root at a time: a second one on it says so, waits a minute for the first to end, then stops, and leaves the first one's sessions alone. Two roots on one machine are two runners |
 | `name`, `kind` | Another name for the machine; `server`, `laptop` or `computer` |
 | `[headers]` | Sent with every call, for a door in front of the hub |
 | `[environment]` | Given to the coding agent, like `ANTHROPIC_API_KEY` to use an API key instead of a Claude plan |
@@ -131,6 +131,8 @@ uv tool upgrade kairos && systemctl --user restart kairos-hub kairos-runner
 ```
 
 On every other machine, `uv tool upgrade kairos`, and then start its runner again: `systemctl --user restart kairos-runner`, or on a Mac stop it with Ctrl-C and run `kairos runner`. **Settings** shows which version each runner has, and marks one that is older than the hub. The hub never updates a machine: you do. The last number of a version counts the changes up to it.
+
+At the step to the version that holds a root for its runner, see that the runner from before has ended (`systemctl --user status kairos-runner` shows it stopped, or on a Mac the terminal is back at its prompt) before you start a new one by hand: a runner from before keeps no hold on its root, so a new one cannot wait for it. A runner that finds its root held by another one says so and stops; under the service it tries again on its own, so it starts once the other one has ended.
 
 The plugin in Claude Code is apart from that, and does not renew itself. On each machine where you connected Claude Code, this line brings the newest one. It needs no key, and Kairos need not be installed there:
 

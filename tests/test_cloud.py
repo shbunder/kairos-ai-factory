@@ -29,7 +29,8 @@ def builder_in_the_cloud(store: Store, runs: str = 'claude-cloud') -> None:
 @pytest.fixture
 def cloud(go: Callable[..., Floor], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Floor:
     monkeypatch.setattr(ClaudeCloud, 'look', 0.2)
-    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    # The agent must not see the runner file; it is then in the home folder.
+    monkeypatch.delenv('KAIROS_RUNNER')
     it = go(agents=('claude-code', 'claude-cloud'))
     builder_in_the_cloud(it.store)
     return it
@@ -126,11 +127,11 @@ def test_a_stop_frees_no_ticket_when_the_hub_does_not_know_yet_that_it_works_the
 ) -> None:
     post, lost = Runner.post, []
 
-    def loses(self: Runner, path: str, told: Row) -> object:
+    def loses(self: Runner, path: str, told: Row, **more: object) -> object:
         if path.startswith('sessions/') and told.get('away'):
             lost.append(path)
             told = {what: value for what, value in told.items() if what != 'away'}
-        return post(self, path, told)
+        return post(self, path, told, **more)
 
     monkeypatch.setattr(Runner, 'post', loses)
     busy = cloud.log.with_name('busy')
