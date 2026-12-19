@@ -2146,6 +2146,113 @@ def _start_lead(store: Store, who: Who, talk: Talk, entries: list[spoken.Entry])
     return _tell(store, session(store, id), 'start', '', entries, branch='', folder='')
 
 
+# Questions from a session to a lead, and the lead's answer
+
+ASKS_AN_HOUR = 20  # questions the sessions of one person put to the leads of a project, in an hour
+PAIR_AN_HOUR = 4  # questions two leads put to each other, either way, in an hour: then they are stopped
+TO_LEAD = 1500  # characters of one question to a lead
+WAIT = 30.0  # seconds `ask_lead` waits for the answer; `lead_reply` gives it later
+
+
+def ask_lead(store: Store, who: Who, project: str, lead: str, question: str) -> Row:
+    """A session asks a lead of the project, in the conversation its person has with that lead. The question
+    stands there with who asked, and the lead is told it as that session's words, never as the owner's. Its
+    answer is the lead's next message there: see `lead_reply`. Workers keep `ask_owner`."""
+    if who.kind != 'agent':
+        raise Refused('Only a Claude session asks a lead this way. You talk to a lead in the chat.', 403)
+    who.may_change(project)  # also a session on a schedule, which changes nothing but findings and comments
+    one = session(store, who.session) if who.session else None
+    if one is not None and not is_lead(one):
+        raise Refused('A worker keeps ask_owner. Only a lead, or a session opened by hand, asks a lead.', 403)
+    crew.check_lead(projects.get(store, project)['settings'], lead)
+    question = question.strip()
+    if not question:
+        raise Refused('Ask something.')
+    if len(question) > TO_LEAD:
+        raise Refused(f'The question has {len(question)} characters; {TO_LEAD} is the most.')
+    asker = one['role'] if one is not None else ''
+    if asker == lead:
+        raise Refused('A lead does not ask itself.')
+    talk = Talk(project, lead, _whose(store, who))  # the lead of the person behind this session, and no other
+    with store.change():
+        _check_asks(store, project, talk, asker)
+        current = lead_now(store, talk)
+        if not (current and current['state'] in AT_WORK) and not _may_wake(store, talk):
+            raise Refused(
+                f'{lead.capitalize()} is not at work, and may not be woken up now: the plan is nearly'
+                ' used up,'
+                ' or it was woken too often. Try again later.',
+                409,
+            )
+        _to_lead(store, who, talk, who.name, question, [spoken.by(who, 'lead_asked', question)])
+        last = store.one(  # the message just kept: the lead's answer comes after it
+            'SELECT MAX(id) AS n FROM messages WHERE project = ? AND lead = ? AND person = ?',
+            project, lead, talk.person,
+        )  # fmt: skip
+        id = str(uuid.uuid4())
+        store.add(
+            'lead_questions', id=id, project=project, lead=lead, person=talk.person, asker=who.name,
+            asker_lead=asker, session=who.session or '', question=question, message=last['n'], at=now(),
+        )  # fmt: skip
+    return {'id': id, 'lead': lead}
+
+
+def _check_asks(store: Store, project: str, talk: Talk, asker: str) -> None:
+    """Not too many in an hour, and not endless talk between two leads: the same two, either way, stop once
+    they have put PAIR_AN_HOUR questions to each other. The limit is kept per person, as are the leads."""
+    since = now() - 3600
+    mine = store.one(
+        'SELECT COUNT(*) AS n FROM lead_questions WHERE project = ? AND person = ? AND at > ?',
+        project, talk.person, since,
+    )  # fmt: skip
+    if mine['n'] >= ASKS_AN_HOUR:
+        raise Refused(
+            f'The sessions of this person put {ASKS_AN_HOUR} questions to the leads in the last hour.'
+            ' Try again'
+            ' later, or ask the owner.',
+            409,
+        )
+    if not asker:
+        return
+    pair = store.one(
+        'SELECT COUNT(*) AS n FROM lead_questions WHERE project = ? AND person = ? AND at > ?'
+        ' AND ((lead = ? AND asker_lead = ?) OR (lead = ? AND asker_lead = ?))',
+        project, talk.person, since, talk.lead, asker, asker, talk.lead,
+    )  # fmt: skip
+    if pair['n'] >= PAIR_AN_HOUR:
+        raise Refused(
+            f'These two leads have put {PAIR_AN_HOUR} questions to each other in the last hour, so this one'
+            ' stops here. The owner decides what goes on.',
+            409,
+        )
+
+
+def lead_reply(store: Store, who: Who, id: str) -> Row:
+    """What the lead answered to a question of `ask_lead`: the first thing it says in that conversation after
+    the question. `answer` is None while it says nothing. Only the session that asked reads it, or for one
+    opened by hand, the sessions of the same person that are opened by hand. The answer is the lead's own
+    words, not the owner's."""
+    row = store.one('SELECT * FROM lead_questions WHERE id = ?', id)
+    if row is None:
+        raise missing('That question')
+    who.may_use(row['project'])
+    if not (
+        who.kind == 'agent' and (who.session or '') == row['session'] and _whose(store, who) == row['person']
+    ):
+        raise Refused('That is not your question.', 403)
+    said = store.one(
+        'SELECT text FROM messages WHERE project = ? AND lead = ? AND person = ? AND who = ? AND id > ?'
+        ' ORDER BY id LIMIT 1',
+        row['project'], row['lead'], row['person'], row['lead'], row['message'],
+    )  # fmt: skip
+    return {
+        'id': id,
+        'lead': row['lead'],
+        'question': row['question'],
+        'answer': said['text'] if said else None,
+    }
+
+
 def tell_overturned(store: Store) -> None:
     """One round: the orchestrator hears which decisions the owner overturned, each one once. When no
     machine is on, or the day is full, the next round tries again."""

@@ -101,6 +101,8 @@ The same table decides what a machine is offered again after its runner restarte
 
 If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages of its conversation to read, each with who said it.
 
+**A session asks a lead.** A Claude session opened by hand, and a lead itself, can put a question to a lead with `ask_lead`. The question stands in the conversation of the person the session works for, with the name of the session, and the lead is told it as that session's words, never as the owner's yes. The lead's answer is its next message there, and the session gets it back: `ask_lead` waits half a minute, and `lead_answer` gives it later. A worker that Kairos started keeps `ask_owner`. The limits are in `src/kairos/floor.py`: twenty questions an hour from one person's sessions, and four an hour between any two leads, either way; a lead that is not at work is woken only where the rule for waking allows it.
+
 ## How more sessions are opened
 
 You press *Start a session* on a ticket, the orchestrator uses its tool `start_session`, or the project has *Start sessions by itself* on. All three go the same way:

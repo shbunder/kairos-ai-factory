@@ -357,7 +357,7 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
         'about': 'x', 'repo': 'https://github.com/a/b', 'project': project, 'path': 'design/x', 'body': 'x',
         'kind': 'markdown', 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
         'new': [{'title': 'x'}],
-        'question': 'May I?', 'what': 'x', 'why': 'x',
+        'question': 'May I?', 'what': 'x', 'why': 'x', 'lead': 'design',
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     went = set()
