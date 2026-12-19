@@ -503,7 +503,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations={**change, 'destructiveHint': True})
     def stop_session(id: str) -> str:
-        """Asks a session Kairos runs to stop. Its branch and its folder stay. One that works outside its
+        """Asks a session Kairos runs to stop. What it did stays on its branch. One that works outside its
         machine is over, and its ticket free, only when that is seen: `sessions` shows it."""
         floor.stop(store, who(), id)
         return 'Stopping.'

@@ -703,14 +703,14 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
 
 def _repos(store: Store) -> list[Row]:
-    """What a runner needs to know of each project. `free`: the branches of tickets that nobody
-    has. `closed`: those of them whose ticket is finished."""
+    """What a runner needs to know of each project. `free`: the branches Kairos named itself,
+    of tickets that nobody has. `closed`: the branches of finished tickets that nobody has."""
     out = []
     for row in store.all("SELECT id FROM projects WHERE archived = 0 AND repo != ''"):
         project = projects.get(store, row['id'])
         done = tickets.closed_keys(store, row['id'])
         branches = store.all(
-            "SELECT key, branch, session FROM tickets WHERE project = ? AND branch != ''", row['id']
+            "SELECT key, type, branch, session FROM tickets WHERE project = ? AND branch != ''", row['id']
         )
         taken = {t['branch'] for t in branches if t['session']} | {project['settings']['branch']}
         free = [t for t in branches if t['branch'] not in taken]
@@ -719,7 +719,7 @@ def _repos(store: Store) -> list[Row]:
                 'id': project['id'],
                 'repo': project['repo'],
                 'branch': project['settings']['branch'],
-                'free': [t['branch'] for t in free],
+                'free': [t['branch'] for t in free if t['branch'] == floor.own_branch(t)],
                 'closed': [t['branch'] for t in free if t['key'] in done],
             }
         )

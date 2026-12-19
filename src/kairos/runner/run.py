@@ -5,6 +5,7 @@ import json
 import re
 import socket
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -458,22 +459,30 @@ class Runner:
                 told |= {'sessions': others, 'looked': looked}
             answer = self.post('report', told, shaped=is_report)
             self._projects = [p for p in answer['repos'] if self.config.allows(p['repo'])]
-            self._tidy(told['branches'])
+            if others is not None:
+                self._tidy(told['branches'], others)
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
             threading.Thread(target=self._look_at_plan, daemon=True).start()
 
-    def _tidy(self, told: Row) -> None:
+    def _tidy(self, told: Row, others: list[Row]) -> None:
         """After the hub heard how each branch stands, and with its newest word on which nobody has."""
         busy = {str(one.order.folder) for one in list(self.running.values()) if not one.gone}
+        busy |= {one['folder'] for one in others}  # somebody opened it there by hand
         for its in self._projects:
             if its['id'] not in told or 'free' not in its:  # a hub from before this does not say
                 continue
             try:
-                for line in self.spaces.tidy(its['id'], told[its['id']], its['closed'], its['free'], busy):
+                for line in self._tidied(its, told[its['id']], busy):
                     say(f'{its["id"]}: {line}')
             except Refused as no:
                 say(f'{its["id"]}: {no.said}')
+
+    def _tidied(self, its: Row, told: list[Row], busy: set[str]) -> list[str]:
+        try:
+            return self.spaces.tidy(its['id'], its['branch'], told, its['closed'], its['free'], busy)
+        except subprocess.TimeoutExpired:
+            return ['The server of the repository did not answer: finished branches stay for now.']
 
     def _look_at_plan(self) -> None:
         state: Row = {}

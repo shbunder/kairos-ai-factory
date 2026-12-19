@@ -4,7 +4,7 @@ import { Where } from './sessions.js';
 
 export function Branches({ project, overview, part }) {
   const { data, error } = useData(`projects/${project.id}/branches`, project.id, ['branches', 'tickets']);
-  const overlap = useMemo(() => overlaps(data || []), [data]);
+  const overlap = useMemo(() => overlaps((data || []).filter((b) => !b.gone)), [data]);
   if (!data) return html`<${Problem} error=${error} />`;
   const base = project.settings.branch;
   const old = part[0] === 'archive';

@@ -259,7 +259,16 @@ def _see_branches(store: Store, name: str, project: str, found: list[Row]) -> No
     before = {r['name']: r['data'] for r in here}
     after = {b['name']: b for b in found}
     # A server may delete a branch once it is merged. That this machine saw it on the main branch is kept.
-    after |= {n: {**b, 'gone': True} for n, b in before.items() if n not in after and landed.stays_known(b)}
+    # A later session that adds nothing to such a branch does not take the place of the work that was on it.
+    for shown, branch in after.items():
+        old = before.get(shown, {})
+        if (was := old if old.get('gone') else old.get('was')) and not branch.get('ahead'):
+            branch['was'] = was
+    after |= {
+        n: b.get('was') or {**b, 'gone': True}
+        for n, b in before.items()
+        if n not in after and landed.stays_known(b)
+    }
     if before == after:
         return
     for gone in before:
@@ -269,9 +278,14 @@ def _see_branches(store: Store, name: str, project: str, found: list[Row]) -> No
     store.tell(project, 'branches')
 
 
+def own_branch(ticket: Row) -> str:
+    """What Kairos calls the branch of a ticket. One that somebody named is theirs, also to remove."""
+    return f'{"gate" if ticket["type"] == "gate" else "story"}/{ticket["key"]}'
+
+
 def branches(store: Store, who: Who, project: str, finished: bool = False) -> list[Row]:
     """One line per branch, with every machine it is on and the ticket it is for. `finished`: also those that
-    are removed everywhere, with the commit on the main branch they ended at."""
+    are removed everywhere, with the last commit of each."""
     who.may_use(project)
     rows = tickets.board(store, who, project)
     by_branch = {t['branch']: t for t in rows if t['branch']}
@@ -535,7 +549,7 @@ def start(
         if why := why_not(here, wish):
             raise Refused(why.told(who), 409)
         settings, role, place = here.settings, wish.role, _place(here, wish)[0]
-        branch = ticket['branch'] or f'{"gate" if ticket["type"] == "gate" else "story"}/{key}'
+        branch = ticket['branch'] or own_branch(ticket)
         _add_session(store, who, id, project, place, role, f'{role} {key}', branch)
         tickets.claim(store, OWNER, project, key, id, asked=who)
         store.set('tickets', {'project': project, 'key': key}, branch=branch)

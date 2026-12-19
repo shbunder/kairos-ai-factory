@@ -220,12 +220,12 @@ Without such a request a runner looks at the repository's server every three min
 
 A branch that is finished is removed by the runners: its folder and the branch on each machine, and the branch on the server of the repository. The page *Branches* keeps it under *Archive*, with its ticket and its last commit. It is finished when all of this holds:
 
-- A ticket has it as its branch, and nobody is at work on that ticket. A branch without a ticket is yours, and stays.
+- Kairos named it, `story/` or `gate/` with the key of its ticket, and nobody is at work on that ticket. A branch with a name of your own is yours, and stays.
 - Every commit of it is itself on the main branch, so nothing is lost. Work that landed as one new commit (a squash) keeps its branch.
-- Nothing in its folder is uncommitted, and no program works there.
+- Nothing in its folder is uncommitted, and no session is open there, also none you opened by hand. Files that git ignores, such as an `.env`, go with the folder.
 - The hub already heard from that machine that it is on the main branch. So a ticket can still close after its branch is gone.
 
-The server removes it only when it still stands there as the machine saw it: what somebody pushed meanwhile stays. A machine that may not push leaves the server's branch, says so in its log, and asks again after an hour. A session that starts later on such a ticket gets a fresh branch of the same name, from the newest main branch. To get an old one back: `git branch NAME COMMIT`, with the commit from the archive.
+The server removes it only when it still stands there as the machine saw it: what somebody pushed meanwhile stays. What could not be removed stays, the log of that machine says why, and it is tried again after an hour. Ten go at a time. A session that starts later on such a ticket gets a fresh branch of the same name, from the newest main branch, where the old one is gone. To get an old one back: `git branch NAME COMMIT`, with the commit from the archive.
 
 Of a ticket that is closed while its work did not land, such as a dropped one, only the folder goes, once all of it is on the server.
 
