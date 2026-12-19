@@ -10,7 +10,7 @@ from test_boundaries import call
 from test_by_hand import upload
 from test_spoken import FORGED, LIE, parts
 
-from kairos import asks, checks, crew, docs, floor, projects, spoken, tickets
+from kairos import asks, checks, crew, docs, floor, older, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, OWNER, Who, make_key, who_has
@@ -191,6 +191,23 @@ def test_there_is_one_lead_at_a_time_in_each_conversation(store: Store, leads: s
     floor.heard(store, 'box', first, {'state': 'ended'})
     assert 'Once more' in does(store)['product']
     assert floor.session(store, now_there(store, 'design')['id'])['state'] == 'working'
+
+
+def test_a_lead_an_older_version_woke_beside_the_newest_stops_when_the_hub_starts(
+    store: Store, leads: str
+) -> None:
+    for lead in ('orchestrator', 'design'):
+        floor.talk(store, OWNER, leads, 'Good morning', lead)
+    does(store)
+    old, design = now_there(store, 'orchestrator'), now_there(store, 'design')
+    store.add('sessions', **{**old, 'id': 'newer', 'started': old['started'] + 9, 'state': 'idle'})
+    for _ in range(2):  # the hub starts twice
+        older.take_in(store)
+    jobs = [(job['kind'], job['session']) for job in floor.take(store, 'box')]
+    assert jobs == [('stop', old['id'])]
+    assert (
+        now_there(store, 'orchestrator')['id'] == 'newer' and now_there(store, 'design')['id'] == design['id']
+    )
 
 
 def test_the_answer_to_a_question_goes_to_the_lead_that_asked(store: Store, leads: str) -> None:

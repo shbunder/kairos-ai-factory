@@ -1,21 +1,9 @@
-// Which colour a lead has, how it is now, and how the address says which one you talk to. It imports nothing, so a
+// The colours of the leads, how one is now, and how the address says which one you talk to. It imports nothing, so a
 // test can run it.
 
-const KNOWN = { orchestrator: 1, product: 2, design: 3, architect: 4 };
-const MORE = [5, 6, 7];
-
-// The colour of each lead in a team, by its id: a number for the classes tint-1 to tint-7 in app.css. One the project
-// added has the colour its id falls on; when a lead before it has that one, the next that is free.
-export function tints(team) {
-  const given = {};
-  for (const { id } of team.filter((one) => one.lead)) {
-    if (KNOWN[id]) { given[id] = KNOWN[id]; continue; }
-    const first = [...id].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 9973, 7) % MORE.length;
-    const turn = [...MORE.slice(first), ...MORE.slice(0, first)];
-    given[id] = turn.find((n) => !Object.values(given).includes(n)) || turn[0];
-  }
-  return given;
-}
+// The colours a lead can have, in the order in which they are shown to choose from. Each is a class in app.css, such as
+// tint-pink, and has the same name in the Claude app: so a lead looks the same in both.
+export const COLOURS = ['blue', 'purple', 'pink', 'red', 'orange', 'yellow', 'green', 'cyan'];
 
 const OVER = ['ended', 'failed'];
 

@@ -64,6 +64,17 @@ export const Markdown = ({ text }) => html`<div class="md" dangerouslySetInnerHT
   __html: DOMPurify.sanitize(marked.parse(text || '', { gfm: true }), { FORBID_TAGS: ['style', 'form', 'iframe', 'input', 'button'], FORBID_ATTR: ['style', 'class', 'id'] }),
 }} />`;
 
+// The tabs of a panel. When they do not all fit they slide, by a swipe or the wheel, and an edge fades where there are more.
+export function Strip({ label, open, children }) {
+  const strip = useRef(null);
+  const look = () => { const e = strip.current; if (!e) return; e.classList.toggle('more-before', e.scrollLeft > 2); e.classList.toggle('more-after', e.scrollLeft + e.clientWidth < e.scrollWidth - 2); };
+  const show = () => { const on = strip.current?.querySelector('.on'); if (on) strip.current.scrollLeft = on.offsetLeft - strip.current.offsetLeft - (strip.current.clientWidth - on.offsetWidth) / 2; look(); }; // only the strip, never the page
+  const wheel = (e) => { const it = strip.current; if (it.scrollWidth > it.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); it.scrollLeft += e.deltaY; } };
+  useEffect(() => { const e = strip.current; const seen = new ResizeObserver(show); seen.observe(e); e.addEventListener('wheel', wheel, { passive: false }); return () => { seen.disconnect(); e.removeEventListener('wheel', wheel); }; }, []);
+  useEffect(show, [open, children?.length]);
+  return html`<nav class="tabs" aria-label=${label} ref=${strip} onScroll=${look}>${children}</nav>`;
+}
+
 // Calls to the hub
 
 const listeners = new Set();

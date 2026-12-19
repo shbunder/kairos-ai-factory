@@ -17,7 +17,7 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any
 
-from kairos import __version__, asks, crew, decisions, hearing, landed, projects, spoken, tickets
+from kairos import __version__, asks, crew, decisions, hearing, landed, projects, screens, spoken, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.version import older
@@ -250,6 +250,7 @@ def _bring_back(store: Store, name: str, report: Row, anew: bool = False) -> Non
     or gets words, opens by those."""
     if 'open' not in report or report.get('hides') or report.get('shows') is False:
         return  # `open`: a runner from before this does not know this job
+    _first_leads(store, name)
     for id in staying(store, name):
         if id in report['open'] or session(store, id)['state'] not in ('idle', 'waiting'):
             continue
@@ -260,6 +261,49 @@ def _bring_back(store: Store, name: str, report: Row, anew: bool = False) -> Non
         soon = last and (last['state'] in hearing.OFFERED or (not anew and now() - last['created'] < REOPEN))
         if not soon and not hearing.waits(store, id):
             _job(store, name, 'open', id, {})
+
+
+def _first_leads(store: Store, name: str) -> None:
+    """A lead that shows in the agent's own app is there from the beginning, so that its owner can speak to it
+    there first. Only one that never was there: one that somebody stopped comes back when it is spoken to."""
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        with apart(row['id']):
+            project = projects.get(store, row['id'])
+            settings = project['settings']
+            for lead in crew.agents(settings):
+                talk = project['id'], lead['id'], ''
+                if not (lead['lead'] and lead['shown']) or store.one(
+                    'SELECT 1 FROM sessions WHERE project = ? AND role = ? AND lead_of = ?', *talk
+                ):
+                    continue
+                area = lead['id'] if lead['id'] == crew.ORCHESTRATOR else ''
+                able, _ = _able_machines(machines(store), settings, area, '', lead['id'])
+                here = project['repo'] and able and able[0]['id'] == name and _takes(able[0], project['repo'])
+                if not here:
+                    continue
+                if _day_full(store, project['id']):
+                    break
+                try:
+                    role_text(store, project['id'], lead['id'])
+                    _check_knows_leads(store, name, lead['id'])
+                except Refused:  # nobody wrote yet what it is told, or its machine has an older Kairos
+                    continue
+                id = str(uuid.uuid4())
+                _add_session(store, KAIROS, id, *talk[:1], name, lead['id'], lead['id'], '', lead_of='')
+                store.set('sessions', {'id': id}, state='idle')
+                store.tell(project['id'], 'sessions')
+
+
+def renew_leads(store: Store, project: str) -> None:
+    """The settings of a project changed: its quiet leads that are open take a new name or colour now. The
+    runner leaves one as it is when nothing of it changed, or when it is at work."""
+    with store.change():
+        for machine in machines(store):
+            open = machine['report'].get('open') or []
+            for id in staying(store, machine['id']) if machine['on'] and open else []:
+                one = session(store, id)
+                if id in open and one['project'] == project and one['state'] == 'idle':
+                    _job(store, machine['id'], 'open', id, {})
 
 
 def _see_sessions(store: Store, name: str, seen: list[Row], looked: float) -> None:
@@ -1930,7 +1974,7 @@ def _details(store: Store, one: Row) -> Row:
         'lead': is_lead(one),
         'role_text': role_text(store, project['id'], one['role'])
         + (f'\n\n{spoken.RULE}' if is_lead(one) else '')
-        + (f'\n\n{RUN_RULE}' if one['schedule'] is not None else ''),
+        + (f'\n\n{RUN_RULE}' if one['schedule'] is not None else _keeps(store, one)),
         'scheduled': one['schedule'] is not None,
         'most_cost': max(0.01, one['most']['cost'] - one['cost']) if one['most'].get('cost') else 0,
         'name': one['name'],
@@ -1939,9 +1983,22 @@ def _details(store: Store, one: Row) -> Row:
         'branch': one['branch'],
         'model': crew.agent(settings, one['role'])['model'] or settings['models'].get(one['role'], ''),
         'show': crew.agent(settings, one['role'])['shown'] and one['schedule'] is None,
+        'colour': crew.agent(settings, one['role'])['colour'],
         'agent': crew.program(settings, one['role']),
         'permission_mode': settings['permission_mode'],
     }
+
+
+def _keeps(store: Store, one: Row) -> str:
+    """Only the ids of its pages: other agents wrote the rest, and nobody but the owner says what an agent is
+    told."""
+    if not (kept := screens.kept_by(store, one['project'], one['role'])):
+        return ''
+    return (
+        f'\n\n## Pages you keep\n\nYou keep these screens of the project in Kairos: {", ".join(kept)}.'
+        ' `project_screens` says what each is for and when it changes. Keep them true with `save_screen` and'
+        ' `post_to_screen`, and take away what no longer holds with `remove_from_screen` and `remove_screen`.'
+    )
 
 
 def new_key(store: Store, name: str, id: str) -> str:

@@ -312,13 +312,13 @@ def test_a_lead_that_dies_says_what_it_gave_no_sign_of(tmp_path: Path) -> None:
 def test_words_a_dead_program_gave_no_sign_of_go_along_marked(store: Store, project: str) -> None:
     floor.hello(store, 'box', OPENS)
     floor.talk(store, OWNER, project, 'Paint it', 'product')
-    jobs = [job for job in floor.take(store, 'box') if job['kind'] == 'start']
+    jobs = [job for job in floor.take(store, 'box') if 'Paint it' in job.get('text', '')]
     floor.finished(store, 'box', jobs[0]['id'])
     id = jobs[0]['session']
     floor.heard(store, 'box', id, {'state': 'idle'})
     floor.heard(store, 'box', id, {'lost': [jobs[0]['id']]})
     floor.talk(store, OWNER, project, 'And then?', 'product')
-    (job,) = floor.take(store, 'box')
+    (job,) = (job for job in floor.take(store, 'box') if job['session'] == id)
     assert job['session'] == id and 'Maybe told before. The owner wrote to you:\nPaint it' in job['text']
 
 

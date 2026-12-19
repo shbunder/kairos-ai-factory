@@ -31,8 +31,8 @@ PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
 
-# The colour of a lead on the page (web/js/leads.js), where `/color` has one like it. By the id of the lead.
-COLOURS = {'orchestrator': 'blue', 'product': 'purple', 'design': 'pink', 'architect': 'green'}
+# What `/color` takes.
+COLOURS = {'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'}
 
 
 def _clean_environment() -> dict[str, str]:
@@ -74,8 +74,11 @@ class ClaudeCode:
             command += ['--model', order.model]
         if not seen:
             return command
-        if order.lead and (colour := COLOURS.get(order.role)):
-            command += ['--', f'/color {colour}']  # no words for the model: the program does this itself
+        if order.lead and order.colour in COLOURS:
+            command += [
+                '--',
+                f'/color {order.colour}',
+            ]  # no words for the model: the program does this itself
         start = order.notes / 'start.sh'
         start.touch(mode=0o700)
         start.write_text(claude_seen.script(self.environment(order), command))
