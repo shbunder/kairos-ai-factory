@@ -262,6 +262,13 @@ def test_what_goes_in_a_header_is_asked_and_never_repeated(
     assert not shows(f'{no.value}{said.out}{said.err}', SECRET)
 
 
+def test_a_line_of_an_earlier_version_is_named(runner_toml: Path) -> None:
+    runner_toml.parent.mkdir()
+    runner_toml.write_text('address = "http://127.0.0.1:1"\nkey = "k"\nshow = false\n')
+    with pytest.raises(Refused, match='a line `show`, which Kairos no longer knows'):
+        config.read(runner_toml)
+
+
 @pytest.mark.parametrize(
     'lines',
     [

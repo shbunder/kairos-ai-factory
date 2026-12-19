@@ -104,6 +104,8 @@ def read(path: Path) -> Config:
         where = re.search(r'\(at [a-z0-9, ]+\)$', str(problem))
         raise Refused(f'{path} cannot be read {where[0] if where else ""}. Is a quote missing?') from None
     unknown = set(told) - set(Config.__dataclass_fields__)
+    if 'show' in unknown:  # a line of an earlier version; any other is not named, as it may be a key
+        raise Refused(f'{path} has a line `show`, which Kairos no longer knows. Take it out.')
     if unknown or not told.get('address') or not told.get('key'):
         raise Refused(f'{path} needs an address and a key{", and has unknown lines" if unknown else ""}.')
     try:

@@ -230,8 +230,7 @@ class Running:
         self._ended(code)
 
     def _send(self, news: Row) -> str:
-        """With the lines that did not arrive before. The hub keeps how far it was told of the
-        conversation, so nothing may be told past what it did not get."""
+        """With the lines that did not arrive before, so the hub gets them in the order they were said."""
         if lines := [*self._unsent, *news.get('lines', [])]:
             news = {**news, 'lines': lines}
         state = self.tell(self.id, news)
