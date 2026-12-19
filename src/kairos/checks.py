@@ -205,6 +205,8 @@ def _follow(store: Store, project: str, its: Row, data: Row, run: Row, failed: R
     if not failed:
         if was and not data['fails'] and open:
             _say(store, project, ticket['key'], 'passes', its, run, {})
+        if not data['fails'] and data.pop('nowhere', ''):
+            store.tell('', 'projects')
         return
     if ticket is None:
         _new(store, project, its, data, run, failed)
@@ -251,11 +253,17 @@ def _but_numbers(pair: list[str]) -> tuple[str, str]:
 
 
 def _new(store: Store, project: str, its: Row, data: Row, run: Row, failed: Row) -> None:
-    """A finding for this failure: the one somebody made already, or a new one."""
+    """A finding for this failure: the one somebody made already, or a new one. Where Kairos may put none,
+    `nowhere` keeps the name of the check, and the board says that it fails: see `unread`."""
     before = data['ticket']
     data['ticket'] = _there(store, project, its, run, failed) or _add(
         store, project, its, run, failed, before
     )
+    data['nowhere'] = '' if data['ticket'] else run['called']
+    if not data['ticket']:
+        data['told'], data['unnamed'] = [], []
+        store.tell('', 'projects')
+        return
     data['told'], data['unnamed'] = _pairs(failed)[-MOST_JOBS:], []
     _wait(data, failed, _say(store, project, data['ticket'], 'fails', its, run, failed))
 
@@ -348,8 +356,9 @@ def _names(text: str, word: str) -> bool:
 
 def _add(store: Store, project: str, its: Row, run: Row, failed: Row, before: str) -> str:
     states = projects.get(store, project)['settings']['states']
-    # Where only the owner puts tickets, Kairos puts none either.
     state = next((s['id'] for s in states if s['column'] != 'closed' and not s.get('owner')), '')
+    if not state:  # where only the owner puts tickets, Kairos puts none either
+        return ''
     tests = [test for _, test in _pairs(failed) if test]
     parts = [
         f'The check {_code(run["called"])} fails on the branch {_code(its["branch"])}, which finished work'
@@ -476,11 +485,21 @@ def _looked(store: Store, project: str, repo: str, machine: str, why: str) -> No
 
 
 def unread(store: Store, project: Row) -> list[str]:
-    """Why the checks of a repository cannot be read, in one line for each. No failing check: only said."""
+    """Why the checks of a repository cannot be read, in one line for each: that is no failing check, and only
+    said. And each check that fails where Kairos may put no finding."""
     out = []
     for its in projects.places(project):
-        if not its['address'] or wanted(store, project, its) is None:
+        asked = wanted(store, project, its) if its['address'] else None
+        if asked is None:
             continue
+        for row in _rows(store, project['id'], its):
+            called, branch = row['data'].get('nowhere', ''), projects.shown_as(its['name'], its['branch'])
+            if called and (not asked['names'] or {row['name'], called} & set(asked['names'])):
+                out.append(
+                    f'The check {_named(called, 60)} fails on {branch}.'
+                    ' Kairos could make no finding of it, as only the owner may put tickets in the open'
+                    ' states. When that changes, the next failure makes one.'
+                )
         repo = projects.repo_key(its['address'])
         looks = store.all(
             "SELECT l.why, COALESCE(json_extract(m.report, '$.name'), l.machine) AS called FROM main_looks l"

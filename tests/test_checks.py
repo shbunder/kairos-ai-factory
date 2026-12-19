@@ -345,6 +345,37 @@ def test_what_cannot_be_read_is_said_once_and_fails_nothing(hub: Hub, watched: s
         tells(hub.store, why='because')
 
 
+def test_where_only_the_owner_puts_tickets_the_board_says_what_fails(hub: Hub, watched: str) -> None:
+    store = hub.store
+
+    def line() -> list[str]:
+        return hub.web.get('/api/overview').json()['projects'][0]['unread']
+
+    def owners(yes: bool) -> None:
+        states = projects.get(store, watched)['settings']['states']
+        states = [{**one, 'owner': yes} if one['column'] != 'closed' else one for one in states]
+        projects.update(store, OWNER, watched, settings={'states': states})
+
+    tells(store, ran(1, job(tests=(), unread='no_key')))
+    tickets.move(store, OWNER, watched, findings(store)[0]['key'], 'done')
+    owners(True)
+    tells(store, ran(2, job(tests=(), unread='no_key')), ran(1, check='night.yml', id=900, called='Night'))
+    (one,) = line()  # and not that no machine looked
+    assert 'The check "Tests" fails on main' in one and 'only the owner' in one
+    tells(store, ran(1, job()), ran(2, job()))  # the logs are read later: there is no ticket to write it on
+    assert len(findings(store)) == 1 and said(store) == ['fails']
+    projects.update(store, OWNER, watched, settings={'main_checks': {**ON, 'names': ['Night']}})
+    assert line() == []
+    projects.update(store, OWNER, watched, settings={'main_checks': ON})
+    tells(store, ran(3))
+    assert line() == []
+    tells(store, ran(4, job()))
+    assert len(line()) == 1
+    owners(False)
+    tells(store, ran(5, job()))
+    assert line() == [] and len(findings(store)) == 2 and said(store) == ['fails', 'fails']
+
+
 # The runner
 
 

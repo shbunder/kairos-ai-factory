@@ -217,6 +217,7 @@ With *Watch the checks on the main branch* on, in the project's settings, a fail
 2. It tells the hub what came of each job, and of one that failed the step and the tests that its log names.
 3. The hub keeps the rules:
    - **One finding for one check** (a workflow), not for each run. It has the jobs, the tests and a link to the run. An open finding or bug that names the run or the test already is used instead of a new one, unless it stands for another check.
+   - **Where only the owner may put tickets in the open states, Kairos makes no finding.** The line above the board then says which check fails, until it passes. The orchestrator does not hear of it.
    - **The pass is written on it**, when every job that failed has passed in a later run. A run that skipped such a job shows nothing.
    - What fails besides, and a failure after a pass, are written on the same finding as long as it is open. After one that is done, the next failure makes a new finding. After one that was given up, that happens only once the check has passed in between.
    - **A test whose name differs only in its numbers is the same test**, when the one that was told does not fail any more: a name can hold the time. When more of them fail at once than were told, that is news.
