@@ -53,31 +53,36 @@ TRANSCRIPT = f"""● Bash(touch /tmp/made)
 NOT_READY = {'question': DIALOG, 'menu': HELP, 'search': SEARCH, 'transcript': TRANSCRIPT}
 
 
-class Box:
-    """Claude Code's input line in a window, as 2.1.352 was seen to do: Ctrl+S puts a draft aside, or brings
-    it back into an empty line, and what is sent brings it back too. `cover`: what is shown instead of the
-    input line, a question or a menu, until it is answered; while so, no key may be sent to the window."""
+class Stuck(Exception):
+    """The window was looked at too often: a message waited where it should have gone."""
 
-    def __init__(self, draft: str = '', aside: str = '') -> None:
-        self.draft, self.aside = draft, aside
+
+class Box:
+    """Claude Code's input line in a window, as 2.1.352 shows it. Words typed in the line stay there; what is
+    sent with Enter is all that the line holds. `cover`: what is shown instead of the input line, a question or
+    a menu, until it is answered; while so, no key may be sent to the window. `busy`: a turn runs."""
+
+    def __init__(self, draft: str = '') -> None:
+        self.draft = draft
         self.sent: list[str] = []
-        self.keyed: list[str] = []  # every key or paste sent to the window
+        self.keyed: list[str] = []  # every command sent to the window
+        self.stood: list[str] = []  # what stood in the input line when each command was sent
         self.cover: str | None = None
+        self.busy = False
         self.looks: list[Callable[[], None]] = []  # what somebody does after each look at the window
         self.before_ours: Callable[[], None] = lambda: None
         self.gone = False
+        self.captures = 0
         self._buffer = ''
 
     def enter(self) -> None:
         if self.draft:
             self.sent.append(self.draft)
-            self.draft, self.aside = self.aside, ''
+            self.draft = ''
 
-    def away(self) -> None:
-        if self.draft:
-            self.draft, self.aside = '', self.draft
-        else:
-            self.draft, self.aside = self.aside, ''
+    def clear(self) -> None:
+        """Somebody sends or clears what stands there, in the window."""
+        self.draft = ''
 
     def types(self, text: str) -> None:
         self.draft += text
@@ -88,27 +93,31 @@ class Box:
         elif words[0] == 'capture-pane':
             if self.gone:
                 raise RuntimeError('tmux capture-pane: no such window')
+            self.captures += 1
+            if self.captures > 500:
+                raise Stuck('still waiting after 500 looks')
             shown = self.cover if self.cover is not None else self._screen()
             if self.looks:
                 self.looks.pop(0)()
             return shown
         else:
             self.keyed.append(' '.join(words))
-            if (
-                self.cover is not None
-            ):  # a question or a menu takes no words; and nothing else is sent to Claude
+            self.stood.append(self.draft)
+            if self.cover is not None:  # a question or a menu takes no words; and nothing else is sent to Claude
                 return ''
             self.before_ours()
             for one in ' '.join(words).split(' ; '):  # in one go: nobody's keys come between these
                 if one.startswith('paste-buffer'):
                     self.draft += self._buffer
                 else:
-                    {'Enter': self.enter, 'C-s': self.away}[one.split()[-1]]()
+                    self.enter()
         return ''
 
     def _screen(self) -> str:
         there = self.draft.replace('\n', '\n  ') or '\x1b[2mTry "fix lint errors"\x1b[0m'
-        foot = '  ⏸ manual mode on · ? for shortcuts' + (' · draft stashed' if self.aside else '')
+        foot = '  ⏸ manual mode on · ? for shortcuts'
+        if self.busy:
+            foot = '  ⏸ manual mode on · esc to interrupt'
         return f'● Said\n\x1b[38;5;244m{RULE} t ─\n\x1b[39m❯\xa0{there}\n\x1b[38;5;244m{RULE}\n{foot}\n\n'
 
 
@@ -125,41 +134,54 @@ def says(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[Box], Non
     return say
 
 
-def test_a_message_waits_for_somebody_who_is_typing(says: Callable[[Box], None]) -> None:
-    box = Box('One word')
-    box.looks = [lambda: box.types(': ROBIN'), lambda: None, box.enter]
-    says(box)
-    assert box.sent == ['One word: ROBIN', OURS] and not box.draft
-
-
-def test_words_left_half_typed_are_not_sent_along_and_stay(says: Callable[[Box], None]) -> None:
+def test_a_message_waits_while_words_stand_and_goes_in_alone_after(says: Callable[[Box], None]) -> None:
     box = Box('Half\ntyped wor')
+    box.looks = [lambda: None] * 5 + [box.clear]  # the owner sends or clears what stands there
     says(box)
-    assert (box.sent, box.draft, box.aside) == ([OURS], 'Half\ntyped wor', '')
+    assert box.stood == [''] * len(box.stood) and box.sent == [OURS]  # nothing went in over the words
 
 
-def test_keys_between_the_look_and_the_message_stay_apart(says: Callable[[Box], None]) -> None:
+def test_words_standing_in_the_line_are_never_sent_with_ours(says: Callable[[Box], None]) -> None:
+    box = Box('Half typed')
+    box.looks = [lambda: None] * 3
+    with pytest.raises(Stuck):  # it keeps waiting: nothing is sent, and nothing is cleared for it
+        says(box)
+    assert box.keyed == [] and box.sent == [] and box.draft == 'Half typed'
+
+
+def test_a_turn_running_is_waited_for(says: Callable[[Box], None]) -> None:
+    box = Box()
+    box.busy = True
+    before = []
+    box.looks = [lambda: None] * 5 + [lambda: (before.append(len(box.keyed)), setattr(box, 'busy', False))]
+    says(box)
+    assert before == [0] and box.sent == [OURS]
+
+
+def test_a_grey_suggestion_in_the_empty_line_does_not_make_it_wait(says: Callable[[Box], None]) -> None:
+    box = Box()  # shows 'Try "fix lint errors"' dim
+    says(box)
+    assert box.sent == [OURS] and box.stood == ['']
+    assert box.captures <= 2  # sent at the first look
+
+
+def test_nothing_is_put_aside_or_cleared_for_a_message(says: Callable[[Box], None]) -> None:
+    box = Box('Half typed')
+    box.looks = [lambda: None] * 3 + [box.clear]
+    says(box)
+    assert all(
+        command.startswith('paste-buffer') or command.endswith('Enter') for command in box.keyed
+    ), box.keyed
+    assert not any('C-s' in command or 'Escape' in command for command in box.keyed)
+
+
+def test_words_typed_in_the_last_instant_before_the_paste_are_known_as_one(says: Callable[[Box], None]) -> None:
+    """The gap that is left: words typed after the last look and before the paste are sent in one message
+    with ours. Claude Code takes both as one, and `Asked.typed` tells the page what was typed."""
     box = Box()
     box.before_ours = lambda: box.types('One word: ROBIN')
     says(box)
-    box.enter()
-    assert box.sent == [OURS, 'One word: ROBIN']
-
-
-def test_it_does_not_wait_forever_for_one_who_goes_on_typing(says: Callable[[Box], None]) -> None:
-    box = Box('a')
-    box.looks = [lambda: box.types('a')] * 1000
-    says(box)
-    assert box.sent == [OURS] and len(box.looks) > 900
-
-
-def test_a_draft_somebody_put_aside_is_never_lost(says: Callable[[Box], None]) -> None:
-    box = Box(aside='Old')
-    says(box)
-    assert (box.sent, box.draft) == ([OURS], 'Old')
-    box = Box('New', aside='Old')  # there is room for one
-    says(box)
-    assert (box.sent, box.draft) == ([f'New{OURS}'], 'Old')
+    assert box.sent == [f'One word: ROBIN{OURS}']
 
 
 def user(text: str) -> str:

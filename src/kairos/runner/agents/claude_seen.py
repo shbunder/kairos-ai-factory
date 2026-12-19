@@ -48,8 +48,6 @@ OURS = re.compile(
 # The input line, read from the window with its colours: what stands there dim is a hint of Claude Code.
 HINT = re.compile(r'\x1b\[2m.*?(?:\x1b\[0m|$)')
 COLOUR = re.compile(r'\x1b\[[\d;]*m')
-ASIDE = 'C-s'  # puts a draft aside; Claude Code puts it back when the next words are sent
-IS_ASIDE = 'draft stashed'  # shown while something is; there is room for one, and the key then brings it back
 FOOTS = (  # the footer under the input line, in lower case: a mode or a hint shows there
     '? for shortcuts',
     'esc to interrupt',
@@ -62,8 +60,6 @@ OVERLAYS = (  # what a menu, a history search or the transcript says on the scre
     'esc to close', 'esc to cancel', 'esc to exit', 'enter to confirm', '←/→ to switch',
     'search prompts', 'showing detailed transcript',
 )  # fmt: skip
-PAUSE = 2.0  # seconds without a change: nobody is typing there now
-PATIENT = 15.0  # seconds that a message waits at most for somebody who is typing
 PASTED_KEPT = 100  # messages: more than can wait between two looks at the conversation
 LONG = ('tool_response', 'last_assistant_message')  # nobody reads these here
 
@@ -221,7 +217,7 @@ def box(screen: str) -> str | None:
         return line.removeprefix('❯').strip()
     if (
         line.startswith('!') and line[1:].strip()
-    ):  # shell mode: what is typed there is put aside before a message
+    ):  # shell mode with words in it: they stay there, and the message waits until they are gone
         return line
     return None  # shell mode with nothing typed would run a message as a command: it is not sent into
 
@@ -584,34 +580,23 @@ class Window:
         return ''
 
     def say(self, text: str) -> None:
-        """Nothing is sent while the window does not show its input line: a question, a menu or a search
-        waits to be answered, and the message comes after. Somebody may be typing there. What they typed is
-        put aside for a moment, and all of it goes in one command, so no key of theirs comes in between."""
+        """Sent only while the window shows an empty input line and Claude Code waits for input: nothing typed,
+        no question, menu, search or transcript open, and no turn running. Words somebody typed stay as they
+        are, and the message waits until they are sent or cleared. Nothing is put aside and nothing is cleared
+        for it. The paste and the Enter go in one command, after the last look at the window."""
         there = f'={self.name}:'
+        while not self._ready():
+            time.sleep(LOOK)
         tmux('load-buffer', '-b', self.name, '-', text=text)
-        aside = () if self._wait_to_send() else ('send-keys', '-t', there, ASIDE, ';')
-        paste = ('paste-buffer', '-p', '-d', '-b', self.name, '-t', there, ';')
-        tmux(*aside, *paste, 'send-keys', '-t', there, 'Enter')
+        tmux('paste-buffer', '-p', '-d', '-b', self.name, '-t', there, ';', 'send-keys', '-t', there, 'Enter')
         time.sleep(LOOK)  # their words are back before a next message looks for them
 
-    def _wait_to_send(self) -> bool:
-        """Waits until the input line shows, and nothing is typed in it for a moment, or somebody has typed
-        for PATIENT seconds. Waits without an end while no input line shows, and a window that is gone raises.
-        Answers whether a draft was put aside there already."""
-        began = since = time.monotonic()
-        before = None
-        while True:
-            screen = tmux('capture-pane', '-p', '-e', '-t', f'={self.name}:')
-            words, now = box(screen), time.monotonic()
-            if words is None:  # not for certain the input line: whatever is shown is answered first
-                began = since = now
-                before = None
-            else:
-                if words != before:
-                    before, since = words, now
-                if not words or now - since >= PAUSE or now - began >= PATIENT:
-                    return IS_ASIDE in COLOUR.sub('', screen)
-            time.sleep(LOOK)
+    def _ready(self) -> bool:
+        """Whether a message may go in now: the input line is empty and no turn runs. Claude Code's grey
+        suggestion in an empty line is not counted as typed, since `box` leaves out what is shown dim. A window
+        that is gone raises."""
+        screen = tmux('capture-pane', '-p', '-e', '-t', f'={self.name}:')
+        return box(screen) == '' and 'esc to interrupt' not in COLOUR.sub('', screen).lower()
 
     def heard(self) -> list[str]:
         """New lines for the runner. A turn's end comes after everything said in it."""
