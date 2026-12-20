@@ -89,12 +89,22 @@ def machines(store: Store) -> list[Row]:
     ]
 
 
+def _allows(one: Row, repos: list[Row], sees: Callable[[str], bool]) -> Row:
+    """The projects, of those somebody sees, that this machine's runner.toml allows, by the repositories it
+    reports. A runner that reports none says nothing of them, so there is no key."""
+    told = one['report'].get('repos')
+    if told is None:
+        return {}
+    return {'allows': [row['id'] for row in repos if sees(row['id']) and projects.allowed(row['repo'], told)]}
+
+
 def machines_for(store: Store, who: Who) -> list[Row]:
     """What somebody sees of them. The machines are the owner's: others see which are there and on, how full
     the plan is, and what is set up for their own projects."""
     every = machines(store)
+    repos = store.all("SELECT id, repo FROM projects WHERE repo != ''")
     if not who.bound:
-        return every
+        return [{**one, 'report': {**one['report'], **_allows(one, repos, lambda _: True)}} for one in every]
     if not who.roles:
         return []
     out = []
@@ -102,6 +112,7 @@ def machines_for(store: Store, who: Who) -> list[Row]:
         report = {k: v for k, v in one['report'].items() if k in ('agents', 'plan', 'runner')}
         setup = one['report'].get('setup') or {}
         report['setup'] = {k: v for k, v in setup.items() if who.sees(k)}
+        report.update(_allows(one, repos, who.sees))
         out.append({**{k: one[k] for k in ('id', 'name', 'kind', 'on', 'seen')}, 'report': report})
     return out
 
