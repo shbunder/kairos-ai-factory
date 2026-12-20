@@ -3,6 +3,7 @@
 Everything stays under the runner's own root. Checkouts the owner uses are never touched.
 """
 
+import hashlib
 import os
 import re
 import shutil
@@ -160,67 +161,47 @@ class Workspaces:
             self.throw_away(folder)
 
     def same_settings(self, project: str, base: str, folder: Path) -> None:
-        """Refuses unless the `.claude/settings*` files of this folder are those of the project's main branch.
-        Claude Code runs the hooks of such a file outside the permission checks, so a file that a branch
-        committed, or that stands here unversioned, would run them. What cannot be compared is refused too.
+        """Refuses unless the Claude settings of this folder are those of the project's main branch. Claude
+        Code runs the hooks of a `.claude/settings*` file outside the permission checks, so one that a branch
+        committed, or that stands here unversioned, would run them.
 
-        Names are compared without regard to capitals, as a Mac takes `.Claude` and `SETTINGS.json` for
-        `.claude` and `settings.json`; a name with capitals is refused on every system. The main branch is
-        what the last fetch of the repository had: every road to a session fetches first (`refresh`), so
-        `origin/<base>` is never older than that start."""
+        Each entry is kept with its exact name and its content: the id of a file, or what it is instead (a
+        link, a folder, or a file where a folder is). The two sets must be equal, and no name in them may
+        have capitals: a Mac takes `.Claude` and `SETTINGS.json` for `.claude` and `settings.json`, so such a
+        name is refused on every system. Nothing is matched to anything else. The main branch is what the last
+        fetch had: every road to a session fetches first (`refresh`), so `origin/<base>` is never older than
+        that start."""
         ref = f'origin/{_branch(base)}'
         try:
-            theirs, theirs_dirs = self._settings_on(self.clone(project), ref)
+            theirs = self._main_settings(self.clone(project), ref)
         except Refused:
             raise Refused(_cannot_compare(base)) from None
-        dirs = sorted({one.name for one in folder.iterdir() if _is_claude(one.name)} | theirs_dirs)
-        differ = [
-            f'{name} is written with capitals; the folder is {CLAUDE}' for name in dirs if name != CLAUDE
-        ]
-        now, here = self._settings_now(folder, dirs, base)
-        differ += here + _compare(now, theirs, base)
+        differ = _differ(_folder_settings(folder), theirs, base)
         if differ:
             raise Refused(_refuse(differ, base, _step(folder, base)))
 
-    def _settings_now(
-        self, folder: Path, dirs: list[str], base: str
-    ) -> tuple[dict[str, tuple[str, str]], list[str]]:
-        """The settings files here, by lower-case name: (name as it is, blob or what it is instead). And what
-        is wrong with a `.claude` folder that is a link."""
-        now: dict[str, tuple[str, str]] = {}
-        links: list[str] = []
-        for name in dirs:
-            path = folder / name
-            if path.is_symlink():
-                links.append(_differs(name, 'a link', '', base))
-            elif path.is_dir():
-                for one in path.iterdir():
-                    if _is_settings(one.name):
-                        now[one.name.lower()] = (one.name, self._settings_here(folder, one))
-        return now, links
-
-    def _settings_on(self, main: Path, ref: str) -> tuple[dict[str, str], set[str]]:
-        """The blob of each settings file that `ref` has directly in a `.claude` folder, and the names of
-        those folders, whatever their capitals: the top of the repository is listed for them."""
-        dirs = {one for one in self._git(main, 'ls-tree', '--name-only', ref).splitlines() if _is_claude(one)}
-        theirs: dict[str, str] = {}
-        for name in dirs:
-            for line in self._git(main, 'ls-tree', '-r', ref, '--', name).splitlines():
-                meta, path = line.split('\t', 1)
-                inside = path.removeprefix(f'{name}/')
-                if '/' not in inside and _is_settings(inside):
-                    theirs[inside] = meta.split()[2]
-        return theirs, dirs
-
-    def _settings_here(self, folder: Path, path: Path) -> str:
-        """The blob of this file, or what it is instead: a link, a folder, or '' for no file."""
-        if path.is_symlink():
-            return 'a link'
-        if path.is_dir():
-            return 'a folder'
-        if path.is_file():
-            return self._git(folder, 'hash-object', '--no-filters', str(path))
-        return ''
+    def _main_settings(self, main: Path, ref: str) -> set[tuple[str, str]]:
+        """The settings entries of `ref`: the `.claude` entry at the top of the repository, whatever its
+        capitals, and the files in it whose names begin with `settings`."""
+        found: set[tuple[str, str]] = set()
+        for line in self._git(main, 'ls-tree', '-z', ref).split('\0'):
+            if not line:
+                continue
+            meta, name = line.split('\t', 1)
+            mode, kind, blob = meta.split()
+            if not _is_claude(name):
+                continue
+            if kind != 'tree':
+                found.add((name, _kind(mode, kind) or 'a file'))
+                continue
+            for item in self._git(main, 'ls-tree', '-z', ref, '--', f'{name}/').split('\0'):
+                if not item:
+                    continue
+                meta, path = item.split('\t', 1)
+                mode, kind, blob = meta.split()
+                if _is_settings(path.rsplit('/', 1)[1]):
+                    found.add((path, _kind(mode, kind) or blob))
+        return found
 
     def branches(self, project: str, base: str) -> list[Row]:
         """Each branch, here or on the repository's server: how far from the main branch, and where."""
@@ -324,33 +305,64 @@ def _branch(name: str) -> str:
     return name
 
 
-def _compare(now: dict[str, tuple[str, str]], theirs: dict[str, str], base: str) -> list[str]:
-    """Each settings file here against main's, matched without regard to capitals. A name with capitals is
-    refused, so a match on the lower case is never taken for the file itself."""
+def _folder_settings(folder: Path) -> set[tuple[str, str]]:
+    """The settings entries of this folder, as `Workspaces._main_settings` has them for main."""
+    found: set[tuple[str, str]] = set()
+    for top in folder.iterdir():
+        if not _is_claude(top.name):
+            continue
+        if top.is_symlink():
+            found.add((top.name, 'a link'))
+        elif not top.is_dir():
+            found.add((top.name, 'a file'))
+        else:
+            for one in top.iterdir():
+                if not _is_settings(one.name):
+                    continue
+                name = f'{top.name}/{one.name}'
+                if one.is_symlink():
+                    found.add((name, 'a link'))
+                elif one.is_dir():
+                    found.add((name, 'a folder'))
+                elif one.is_file():
+                    found.add((name, _blob(one)))
+    return found
+
+
+def _blob(path: Path) -> str:
+    """The id git gives these bytes as a file: what `ls-tree` shows for it, without filters."""
+    data = path.read_bytes()
+    # Not for security: git's own id of a blob, to compare with the one `ls-tree` shows.
+    return hashlib.sha1(b'blob %d\0' % len(data) + data, usedforsecurity=False).hexdigest()
+
+
+def _kind(mode: str, kind: str) -> str:
+    """What a tree entry is instead of a file: a link, or a folder. Empty for a file."""
+    if mode == '120000':
+        return 'a link'
+    return 'a folder' if kind == 'tree' else ''
+
+
+def _differ(here: set[tuple[str, str]], theirs: set[tuple[str, str]], base: str) -> list[str]:
+    """What keeps the sets from being equal, and each name with capitals. Exact names are compared, so two
+    names that differ only in capitals are two entries, and each one that is not in both is named."""
     differ = [
-        f'.claude/{name} is written with capitals; the name has to be in lower case'
-        for name in sorted({n for n, _ in now.values()} | set(theirs))
+        f'{name} is written with capitals; the name has to be in lower case'
+        for name in sorted({name for name, _ in here | theirs})
         if name != name.lower()
     ]
-    want = {name.lower(): (name, blob) for name, blob in theirs.items()}
-    for key in sorted(now.keys() | want.keys()):
-        shown = (now.get(key) or want[key])[0]
-        have = now.get(key, ('', ''))[1]
-        main_has = want.get(key, ('', ''))[1]
-        if have != main_has:
-            differ.append(_differs(f'.claude/{shown}', have, main_has, base))
+    now, want = dict(here), dict(theirs)
+    for name in sorted({name for name, _ in here ^ theirs}):
+        have, main_has = now.get(name), want.get(name)
+        if have is None:
+            differ.append(f'{name} is missing here, and {base} has it')
+        elif have in ('a link', 'a folder', 'a file'):
+            differ.append(f'{name} is {have} here')
+        elif main_has is None:
+            differ.append(f'{name} is here, and {base} does not have it')
+        else:
+            differ.append(f'{name} differs from {base}')
     return differ
-
-
-def _differs(name: str, now: str, want: str, base: str) -> str:
-    """`now` and `want` are blobs, or '' for no file; `now` may also say what it is instead."""
-    if now in ('a link', 'a folder'):
-        return f'{name} is {now} here'
-    if not now:
-        return f'{name} is missing here, and {base} has it'
-    if not want:
-        return f'{name} is here, and {base} does not have it'
-    return f'{name} differs from {base}'
 
 
 def _is_claude(name: str) -> bool:
@@ -370,7 +382,7 @@ def _cannot_compare(base: str) -> str:
 
 
 def _step(folder: Path, base: str) -> str:
-    """The step that works for this kind of folder: each is made again or changed by hand."""
+    """The step that works for this kind of folder. Each one was followed by hand in the tests."""
     if folder.parent.name == ONCE:
         return (
             'This folder is kept for a session on a schedule. If it holds nothing you need, remove '
@@ -379,13 +391,15 @@ def _step(folder: Path, base: str) -> str:
         )
     if folder.parent.name == WORK:
         return (
-            f'If this branch is behind {base}, merge {base} into it and start again. Otherwise put back what '
-            f'{base} has in .claude on this branch (remove each file that {base} does not have), or have the '
-            f'owner bring the change to {base} by hand.'
+            f'If this branch is behind origin/{base}, run `git merge --no-edit origin/{base}` in {folder}, '
+            'and start again. Otherwise take each file out of this branch: delete one that is not committed, '
+            'and for one that is, remove it with `git rm` and commit. Or have the owner bring the change to '
+            f'{base} by hand.'
         )
     return (
-        f'Put back what {base} has in .claude here: remove each file here that {base} does not have, and '
-        f'restore the others. Or have the owner bring the change to {base} by hand.'
+        f'Put back what {base} has in .claude here: remove each file in it that {base} does not have, and '
+        'restore a changed one with `git checkout -- .claude`. Or have the owner bring the change to '
+        f'{base} by hand.'
     )
 
 

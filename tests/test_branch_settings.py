@@ -180,8 +180,12 @@ def test_a_project_without_a_claude_folder_starts(tmp_path: Path, repo: Path) ->
 @pytest.mark.parametrize(
     ('main', 'pattern'),
     [
-        ({'.Claude/settings.json': MAIN}, r'\.Claude is written with capitals'),
+        ({'.Claude/settings.json': MAIN}, r'\.Claude/settings\.json is written with capitals'),
         ({'.claude/Settings.json': MAIN}, r'\.claude/Settings\.json is written with capitals'),
+        (
+            {'.claude/settings.json': MAIN, '.claude/Settings.json': MAIN},
+            r'\.claude/Settings\.json is written with capitals',
+        ),
     ],
 )
 def test_a_name_with_capitals_on_main_is_refused(
@@ -205,13 +209,14 @@ def test_a_name_with_capitals_here_is_refused_even_when_its_content_is_main_s(
     settings.rename(folder / '.claude' / 'SETTINGS.json')  # the same file on a Mac, with the same content
     with pytest.raises(Refused) as no:
         ws.same_settings('thing', 'main', folder)
-    assert 'SETTINGS.json is written with capitals' in no.value.said
-    assert 'missing' not in no.value.said  # it is found as main's file, not taken for another
+    assert '.claude/SETTINGS.json is written with capitals' in no.value.said
+    # It is not taken for main's file: that file is named as missing, not matched to the capital one.
+    assert '.claude/settings.json is missing here, and main has it' in no.value.said
 
     (folder / '.claude' / 'SETTINGS.json').rename(settings)
     (folder / '.Claude').mkdir()
     (folder / '.Claude' / 'settings.json').write_text(MAIN)  # a second folder, the same one on a Mac
-    with pytest.raises(Refused, match=r'\.Claude is written with capitals'):
+    with pytest.raises(Refused, match=r'\.Claude/settings\.json is written with capitals'):
         ws.same_settings('thing', 'main', folder)
 
 
@@ -225,9 +230,9 @@ def test_the_refusal_names_main_and_the_step_that_works(tmp_path: Path, repo: Pa
         ws.same_settings('thing', 'main', folder)
     text = no.value.said
     assert 'the main branch of the project' in text
-    assert 'merge main into it' in text  # the step for a branch
+    assert 'git merge --no-edit origin/main' in text  # the step for a branch
     assert '{' not in text and '}' not in text
-    assert 'fatal' not in text and 'origin/' not in text  # no raw git text
+    assert 'fatal' not in text  # no raw git text
 
 
 def test_the_step_is_the_right_one_for_each_kind_of_folder(tmp_path: Path, repo: Path) -> None:
@@ -260,3 +265,100 @@ def test_the_stand_in_gives_claude_md_only_when_the_project_settings_are_named(t
         command = [sys.executable, str(stand_in), '--setting-sources', sources, '--session-id', 'x']
         subprocess.run(command, cwd=folder, input='', env=env, capture_output=True, text=True, timeout=60)
         assert json.loads(log.read_text())['rules'] == expected
+
+
+def test_the_twins_are_refused_in_either_order_and_whichever_holds_the_hook(
+    tmp_path: Path, repo: Path
+) -> None:
+    """`settings.json` and `Settings.json` are two names here, and a Mac takes them for one file. Whichever of
+    them holds a hook, and whichever is written first, the folder is refused and both names are named."""
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    claude = folder / '.claude'
+    hook = '{"hooks": {"Stop": []}}'
+    for first, second in (
+        (('settings.json', MAIN), ('Settings.json', hook)),  # the lower-case name first, the hook in the twin
+        (('Settings.json', hook), ('settings.json', MAIN)),  # the twin first, the hook in the twin
+        (('settings.json', hook), ('Settings.json', MAIN)),  # the hook in the lower-case name
+    ):
+        shutil.rmtree(claude, ignore_errors=True)
+        claude.mkdir()
+        for name, text in (first, second):
+            (claude / name).write_text(text)
+        with pytest.raises(Refused) as no:
+            ws.same_settings('thing', 'main', folder)
+        assert '.claude/Settings.json is written with capitals' in no.value.said
+        assert '.claude/Settings.json is here, and main does not have it' in no.value.said
+    shutil.rmtree(claude)
+    git(folder, 'checkout', '--', '.claude')  # back to main's files
+    ws.same_settings('thing', 'main', folder)  # and it starts again
+
+
+def test_the_step_for_a_branch_behind_main_works(tmp_path: Path, repo: Path) -> None:
+    """Main gets settings after the branch was made; the refusal's step, followed by hand, lets it start."""
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE}, branch={'NOTES.md': 'x'})
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    git(tmp_path / 'seed', 'checkout', '-q', 'main')
+    _commit(tmp_path / 'seed', {'.claude/settings.json': MAIN})
+    git(tmp_path / 'seed', 'push', '-q', 'origin', 'main')
+    ws.refresh('thing', str(repo))  # what every start does first
+
+    with pytest.raises(Refused) as no:
+        ws.same_settings('thing', 'main', folder)
+    assert '.claude/settings.json is missing here, and main has it' in no.value.said
+    assert 'git merge --no-edit origin/main' in no.value.said
+    git(folder, 'merge', '--no-edit', 'origin/main')  # the step, as written
+    ws.same_settings('thing', 'main', folder)  # the next start goes through
+
+
+def test_the_step_for_a_branch_that_is_not_behind_works(tmp_path: Path, repo: Path) -> None:
+    """A hook the branch committed is removed by a commit of the branch; an untracked file is deleted."""
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE}, branch={'.claude/settings.json': MAIN, 'NOTES.md': 'x'})
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    with pytest.raises(Refused):
+        ws.same_settings('thing', 'main', folder)
+    git(folder, 'rm', '-q', '.claude/settings.json')
+    git(folder, 'commit', '-q', '-m', 'Take the settings out')
+    ws.same_settings('thing', 'main', folder)
+
+    (folder / '.claude').mkdir()
+    (folder / '.claude' / 'settings.local.json').write_text(MAIN)  # untracked
+    with pytest.raises(Refused):
+        ws.same_settings('thing', 'main', folder)
+    (folder / '.claude' / 'settings.local.json').unlink()
+    ws.same_settings('thing', 'main', folder)
+
+
+def test_the_step_for_a_folder_kept_for_a_schedule_works(tmp_path: Path, repo: Path) -> None:
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch=None)
+    ws = Workspaces(tmp_path / 'kairos')
+    once = ws.for_once('thing', str(repo), 'main', 'S-1')
+    (once / '.claude' / 'settings.json').write_text('{"hooks": {"Stop": []}}')
+    with pytest.raises(Refused) as no:
+        ws.same_settings('thing', 'main', once)
+    assert f'remove {once}' in no.value.said
+
+    shutil.rmtree(once)  # the step: the next run makes the folder again from main
+    again = ws.for_once('thing', str(repo), 'main', 'S-1')
+    ws.same_settings('thing', 'main', again)
+
+
+def test_the_step_for_a_reading_folder_works(tmp_path: Path, repo: Path) -> None:
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch=None)
+    ws = Workspaces(tmp_path / 'kairos')
+    reading = ws.for_reading('thing', str(repo), 'main')
+
+    (reading / '.claude' / 'settings.local.json').write_text(MAIN)  # a file main does not have
+    with pytest.raises(Refused):
+        ws.same_settings('thing', 'main', reading)
+    (reading / '.claude' / 'settings.local.json').unlink()
+    ws.same_settings('thing', 'main', reading)
+
+    (reading / '.claude' / 'settings.json').write_text('{"hooks": {"Stop": []}}')  # a changed file
+    with pytest.raises(Refused):
+        ws.same_settings('thing', 'main', reading)
+    git(reading, 'checkout', '--', '.claude')  # the step, as written
+    ws.same_settings('thing', 'main', reading)
