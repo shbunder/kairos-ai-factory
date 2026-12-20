@@ -324,7 +324,8 @@ def counted(n: int, what: str) -> str:
 
 
 def overview(store: Store, who: Who) -> list[Row]:
-    """Every project this key may see, with how many tickets stand where and how many questions wait."""
+    """Every project this key may see, with how many tickets stand where and how many questions wait.
+    A gate is not counted: it is no work of its own, it stands for the tickets under it."""
     out = []
     for row in store.all('SELECT * FROM projects WHERE archived = 0 ORDER BY name'):
         if not who.sees(row['id']):
@@ -332,10 +333,18 @@ def overview(store: Store, who: Who) -> list[Row]:
         project = get(store, row['id'])
         column = {s['id']: s['column'] for s in project['settings']['states']}
         counts = dict.fromkeys(COLUMNS, 0)
+        stands = {}
         for line in store.all(
-            'SELECT state, COUNT(*) AS n FROM tickets WHERE project = ? GROUP BY state', row['id']
+            "SELECT state, COUNT(*) AS n FROM tickets WHERE project = ? AND type != 'gate' GROUP BY state",
+            row['id'],
         ):
             counts[column.get(line['state'], 'backlog')] += line['n']
+            stands[line['state']] = line['n']
+        active = [
+            {'id': s['id'], 'title': s['title'], 'n': stands[s['id']]}
+            for s in project['settings']['states']
+            if s['column'] == 'active' and stands.get(s['id'])
+        ]
         waiting = store.one(
             'SELECT COUNT(*) AS n FROM asks WHERE project = ? AND answered IS NULL', row['id']
         )
@@ -344,5 +353,13 @@ def overview(store: Store, who: Who) -> list[Row]:
             " AND state IN ('queued', 'starting', 'working')",
             row['id'],
         )
-        out.append({**project, 'counts': counts, 'asks': (waiting or {})['n'], 'busy': (busy or {})['n']})
+        out.append(
+            {
+                **project,
+                'counts': counts,
+                'active': active,
+                'asks': (waiting or {})['n'],
+                'busy': (busy or {})['n'],
+            }
+        )
     return out

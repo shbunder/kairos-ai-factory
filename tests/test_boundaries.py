@@ -313,3 +313,16 @@ def test_made_up_sign_ins_do_not_keep_the_hub_fetching(access: tuple[TestClient,
 def test_a_browser_asks_each_time_whether_the_page_changed(hub: Hub) -> None:
     for path in ('/', '/web/js/app.js', '/web/app.css', '/web/sdk.css'):
         assert hub.web.get(path).headers['cache-control'] == 'no-cache', path
+
+
+def test_the_overview_says_where_the_work_stands_and_counts_no_gate(store: Store, project: str) -> None:
+    tickets.add(store, OWNER, project, 'An idea')
+    tickets.add(store, OWNER, project, 'At work', state='building')
+    for title in ('Waits for its test', 'Waits too'):
+        tickets.add(store, OWNER, project, title, state='landed')
+    tickets.add(store, OWNER, project, 'Gate: the two', state='landed', type='gate')
+    tickets.add(store, OWNER, project, 'Finished', state='done')
+    (one,) = projects.overview(store, OWNER)
+    assert one['counts'] == {'backlog': 1, 'active': 3, 'closed': 1}
+    assert [(s['id'], s['n']) for s in one['active']] == [('building', 1), ('landed', 2)]
+    assert {s['title'] for s in one['active']} == {'Building', 'On main'}

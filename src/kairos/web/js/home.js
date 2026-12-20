@@ -44,9 +44,10 @@ export function Home({ overview }) {
 
 function Project({ p }) {
   const { backlog, active, closed } = p.counts;
+  const stands = p.active.map((s) => `${s.n} ${s.title}, `).join('');
   return html`<a class="proj" href=${`/p/${p.id}/board`}><div><h3>${p.name}</h3><div class="dim cut">${p.about}</div></div>
-    <div>${backlog + active + closed === 0 ? html`<div class="faint wide-only" style="font-size:12px">No tickets yet</div>` : html`<div class="split-bar" role="img" aria-label=${`${closed} closed, ${active} in progress, ${backlog} in the backlog`}>${closed > 0 && html`<i style=${`flex:${closed};background:var(--line-strong)`}></i>`}${active > 0 && html`<i style=${`flex:${active};background:var(--alive)`}></i>`}${backlog > 0 && html`<i style=${`flex:${backlog};background:var(--container)`}></i>`}</div>
-      <div class="dim wide-only" style="font-size:12px;margin-top:6px">${closed} closed, <span class=${active ? 'c-alive' : ''}>${active} in progress</span>, ${backlog} in the backlog</div>`}</div>
+    <div>${backlog + active + closed === 0 ? html`<div class="faint wide-only" style="font-size:12px">No tickets yet</div>` : html`<div class="split-bar" role="img" aria-label=${`${closed} closed, ${stands}${backlog} in the backlog`}>${closed > 0 && html`<i style=${`flex:${closed};background:var(--line-strong)`}></i>`}${p.active.map((s, i) => html`<i key=${s.id} style=${`flex:${s.n};background:var(--alive);opacity:${Math.max(1 - i * 0.3, 0.3)}`}></i>`)}${backlog > 0 && html`<i style=${`flex:${backlog};background:var(--container)`}></i>`}</div>
+      <div class="dim wide-only" style="font-size:12px;margin-top:6px">${closed} closed, <span class="c-alive">${stands}</span>${backlog} in the backlog</div>`}</div>
     <div class="row">${p.asks > 0 && html`<span class="chip bronze">${p.asks} for you</span>`}${p.busy > 0 && html`<span class="chip alive">${p.busy} at work</span>`}<${Icon} name="chevron-right" cls="faint" /></div></a>`;
 }
 
