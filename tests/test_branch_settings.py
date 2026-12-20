@@ -1,13 +1,15 @@
-"""Claude settings that a branch wrote run nothing: a session starts only where they are main's.
+"""Claude settings that a branch wrote run nothing: a session starts only where `.claude` is main's.
 
 A session reads the project's settings and CLAUDE.md (`--setting-sources project`), and so runs the hooks
-of `.claude/settings.json` in its folder. The runner therefore refuses to start where that file differs from
-the project's main branch. The stand-in for `claude` runs the SessionStart hooks of the settings it is told to
-read, and logs the CLAUDE.md it read, so the tests see both.
+of `.claude/settings.json` in its folder. The runner therefore refuses to start where `.claude` differs from
+the project's main branch, except for the folders that run nothing (`rules/`, `output-styles/`). The stand-in
+for `claude` runs the SessionStart hooks of the settings it is told to read, and logs the CLAUDE.md it read,
+so the tests see both.
 """
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +25,9 @@ from kairos.runner.workspace import Workspaces
 from kairos.who import OWNER
 
 RULE = 'House rule for the stand-in: the word is kairos.'
+MAIN = '{"hooks": {}}'
+HOOK = '{"hooks": {"Stop": []}}'
+MULTI = '{\n  "hooks": {}\n}\n'
 
 
 def _settings(mark: Path) -> str:
@@ -74,7 +79,7 @@ def test_a_hook_committed_on_a_branch_does_not_run(
             "SELECT error FROM jobs WHERE session = ? AND kind = 'start' AND error != ''", id
         )
     )
-    assert '.claude/settings.json is here, and main does not have it' in failed['error']
+    assert '.claude/settings.json is a file here, and main does not have it' in failed['error']
     assert it.started() == []  # no program was started in the folder
     assert not mark.exists()
 
@@ -93,21 +98,22 @@ def test_settings_that_main_has_start_and_run(go: Callable[..., Floor], tmp_path
     assert mark.exists()  # and main's hook runs, as before
 
 
-def test_the_folder_must_have_main_settings_and_no_others(tmp_path: Path, repo: Path) -> None:
-    main = '{"hooks": {}}'
-    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': main}, branch={'NOTES.md': 'x'})
+def test_the_folder_must_have_main_claude_and_no_others(tmp_path: Path, repo: Path) -> None:
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
     ws = Workspaces(tmp_path / 'kairos')
     folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
     settings = folder / '.claude' / 'settings.json'
     ws.same_settings('thing', 'main', folder)  # the same as main: it starts
 
     local = folder / '.claude' / 'settings.local.json'
-    local.write_text(main)  # not committed, and main does not have it
-    with pytest.raises(Refused, match=r'\.claude/settings\.local\.json is here, and main does not have it'):
+    local.write_text(MAIN)  # not committed, and main does not have it
+    with pytest.raises(
+        Refused, match=r'\.claude/settings\.local\.json is a file here, and main does not have it'
+    ):
         ws.same_settings('thing', 'main', folder)
     local.unlink()
 
-    settings.write_text('{"hooks": {"Stop": []}}')  # changed, and not committed
+    settings.write_text(HOOK)  # changed, and not committed
     with pytest.raises(Refused, match=r'\.claude/settings\.json differs from main'):
         ws.same_settings('thing', 'main', folder)
     git(folder, 'checkout', '--', '.claude')
@@ -119,7 +125,7 @@ def test_the_folder_must_have_main_settings_and_no_others(tmp_path: Path, repo: 
 
     settings.unlink()
     settings.symlink_to(folder / 'CLAUDE.md')  # a link is never main's file
-    with pytest.raises(Refused, match=r'\.claude/settings\.json is a link here'):
+    with pytest.raises(Refused, match=r'\.claude/settings\.json is a link here, and main has a file'):
         ws.same_settings('thing', 'main', folder)
     settings.unlink()
     git(folder, 'checkout', '--', '.claude')
@@ -137,23 +143,6 @@ def test_what_cannot_be_compared_does_not_start(tmp_path: Path, repo: Path) -> N
     assert 'fatal' not in no.value.said and 'origin/' not in no.value.said  # no raw git text
 
 
-MAIN = '{"hooks": {}}'
-
-
-def test_a_settings_file_git_ignores_is_refused(tmp_path: Path, repo: Path) -> None:
-    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
-    ws = Workspaces(tmp_path / 'kairos')
-    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
-    exclude = folder / git(folder, 'rev-parse', '--git-path', 'info/exclude')
-    exclude.parent.mkdir(parents=True, exist_ok=True)
-    exclude.write_text('.claude/settings.local.json\n')
-    (folder / '.claude' / 'settings.local.json').write_text(MAIN)
-    assert git(folder, 'status', '--porcelain') == ''  # git does not show it
-
-    with pytest.raises(Refused, match=r'\.claude/settings\.local\.json is here, and main does not have it'):
-        ws.same_settings('thing', 'main', folder)
-
-
 def test_a_claude_folder_that_is_a_link_is_refused(tmp_path: Path, repo: Path) -> None:
     _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
     ws = Workspaces(tmp_path / 'kairos')
@@ -164,7 +153,7 @@ def test_a_claude_folder_that_is_a_link_is_refused(tmp_path: Path, repo: Path) -
     shutil.rmtree(folder / '.claude')
     (folder / '.claude').symlink_to(elsewhere)
 
-    with pytest.raises(Refused, match=r'\.claude is a link here'):
+    with pytest.raises(Refused, match=r'\.claude is a link here, and main has a folder'):
         ws.same_settings('thing', 'main', folder)
 
 
@@ -177,46 +166,98 @@ def test_a_project_without_a_claude_folder_starts(tmp_path: Path, repo: Path) ->
     ws.same_settings('thing', 'main', folder)  # an empty one is no settings either
 
 
-@pytest.mark.parametrize(
-    ('main', 'pattern'),
-    [
-        ({'.Claude/settings.json': MAIN}, r'\.Claude/settings\.json is written with capitals'),
-        ({'.claude/Settings.json': MAIN}, r'\.claude/Settings\.json is written with capitals'),
-        (
-            {'.claude/settings.json': MAIN, '.claude/Settings.json': MAIN},
-            r'\.claude/Settings\.json is written with capitals',
-        ),
-    ],
-)
-def test_a_name_with_capitals_on_main_is_refused(
-    tmp_path: Path, repo: Path, main: dict[str, str], pattern: str
-) -> None:
-    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, **main}, branch=None)
+def test_a_folder_of_the_list_may_differ_from_main(tmp_path: Path, repo: Path) -> None:
+    """`rules/` and `output-styles/` are read as text and run nothing: a branch may add to them."""
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
     ws = Workspaces(tmp_path / 'kairos')
     folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    (folder / '.claude' / 'rules').mkdir()
+    (folder / '.claude' / 'rules' / 'house.md').write_text('Write short.')
+    (folder / '.claude' / 'output-styles').mkdir()
+    (folder / '.claude' / 'output-styles' / 'terse.md').write_text('Terse.')
+    ws.same_settings('thing', 'main', folder)  # it starts
 
-    with pytest.raises(Refused, match=pattern):
+
+def test_a_folder_not_on_the_list_is_refused(tmp_path: Path, repo: Path) -> None:
+    """Skills, commands and agents can define hooks and permissions, so a branch's one is refused."""
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    (folder / '.claude' / 'commands').mkdir()
+    (folder / '.claude' / 'commands' / 'go.md').write_text('Go.')
+    with pytest.raises(Refused, match=r'\.claude/commands is a folder here, and main does not have it'):
+        ws.same_settings('thing', 'main', folder)
+    shutil.rmtree(folder / '.claude' / 'commands')
+
+    (folder / '.claude' / 'rules').symlink_to(folder / 'NOTES.md')  # a link is not a folder of the list
+    with pytest.raises(Refused, match=r'\.claude/rules is a link here, and main does not have it'):
         ws.same_settings('thing', 'main', folder)
 
 
-def test_a_name_with_capitals_here_is_refused_even_when_its_content_is_main_s(
+def test_a_name_that_only_folds_to_settings_is_refused(tmp_path: Path, repo: Path) -> None:
+    """The long s folds to `s` in Unicode: such a name is not `settings.json`, and it is not main's."""
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    (folder / '.claude' / 'settings.json').write_text(MAIN)  # main's file, the same
+    ws.same_settings('thing', 'main', folder)
+
+    (folder / '.claude' / '\u017fettings.json').write_text(HOOK)
+    with pytest.raises(Refused, match=r'\u017fettings\.json is a file here, and main does not have it'):
+        ws.same_settings('thing', 'main', folder)
+
+
+def test_a_look_alike_of_claude_at_the_top_is_refused_unless_main_has_the_same(
     tmp_path: Path, repo: Path
 ) -> None:
     _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
     ws = Workspaces(tmp_path / 'kairos')
     folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
-    settings = folder / '.claude' / 'settings.json'
-    settings.rename(folder / '.claude' / 'SETTINGS.json')  # the same file on a Mac, with the same content
-    with pytest.raises(Refused) as no:
+    for name in ('.Claude', '.CLAUDE'):
+        (folder / name).mkdir()
+        (folder / name / 'settings.json').write_text(HOOK)
+        with pytest.raises(Refused, match=rf'{re.escape(name)}/settings\.json is a file here'):
+            ws.same_settings('thing', 'main', folder)
+        shutil.rmtree(folder / name)
+    (folder / '.CLAUDE').symlink_to(folder / 'NOTES.md')
+    with pytest.raises(Refused, match=r'\.CLAUDE is a link here, and main does not have it'):
         ws.same_settings('thing', 'main', folder)
-    assert '.claude/SETTINGS.json is written with capitals' in no.value.said
-    # It is not taken for main's file: that file is named as missing, not matched to the capital one.
-    assert '.claude/settings.json is missing here, and main has it' in no.value.said
+    (folder / '.CLAUDE').unlink()
+    ws.same_settings('thing', 'main', folder)  # and it starts again
 
-    (folder / '.claude' / 'SETTINGS.json').rename(settings)
-    (folder / '.Claude').mkdir()
-    (folder / '.Claude' / 'settings.json').write_text(MAIN)  # a second folder, the same one on a Mac
-    with pytest.raises(Refused, match=r'\.Claude/settings\.json is written with capitals'):
+
+def test_a_look_alike_that_main_has_the_same_starts(tmp_path: Path, repo: Path) -> None:
+    _seed(
+        tmp_path,
+        repo,
+        main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN, '.Claude/settings.json': MAIN},
+        branch=None,
+    )
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    ws.same_settings('thing', 'main', folder)
+
+
+def test_a_line_end_difference_is_let_through_and_a_content_one_is_not(tmp_path: Path, repo: Path) -> None:
+    """`eol=crlf` on main makes a checkout write CRLF; that is main's file, and it starts."""
+    _seed(
+        tmp_path,
+        repo,
+        main={
+            'CLAUDE.md': RULE,
+            '.gitattributes': '.claude/settings.json eol=crlf\n',
+            '.claude/settings.json': MULTI,
+        },
+        branch={'NOTES.md': 'x'},
+    )
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    settings = folder / '.claude' / 'settings.json'
+    assert settings.read_bytes() == MULTI.replace('\n', '\r\n').encode()  # the checkout wrote CRLF
+    ws.same_settings('thing', 'main', folder)
+
+    settings.write_bytes(MULTI.replace('{}', '{"Stop": []}').replace('\n', '\r\n').encode())
+    with pytest.raises(Refused, match=r'\.claude/settings\.json differs from main'):
         ws.same_settings('thing', 'main', folder)
 
 
@@ -230,7 +271,7 @@ def test_the_refusal_names_main_and_the_step_that_works(tmp_path: Path, repo: Pa
         ws.same_settings('thing', 'main', folder)
     text = no.value.said
     assert 'the main branch of the project' in text
-    assert 'git merge --no-edit origin/main' in text  # the step for a branch
+    assert 'rm -rf <entry>' in text  # the step for a branch
     assert '{' not in text and '}' not in text
     assert 'fatal' not in text  # no raw git text
 
@@ -241,11 +282,12 @@ def test_the_step_is_the_right_one_for_each_kind_of_folder(tmp_path: Path, repo:
 
     reading = ws.for_reading('thing', str(repo), 'main')
     (reading / '.claude' / 'settings.local.json').write_text(MAIN)
-    with pytest.raises(Refused, match=r'Put back what main has in \.claude here'):
+    with pytest.raises(Refused) as no:
         ws.same_settings('thing', 'main', reading)
+    assert f'In {reading}, for each entry named above' in no.value.said
 
     once = ws.for_once('thing', str(repo), 'main', 'S-1')
-    (once / '.claude' / 'settings.json').write_text('{"hooks": {"Stop": []}}')
+    (once / '.claude' / 'settings.json').write_text(HOOK)
     with pytest.raises(Refused) as no:
         ws.same_settings('thing', 'main', once)
     assert 'kept for a session on a schedule' in no.value.said
@@ -267,36 +309,62 @@ def test_the_stand_in_gives_claude_md_only_when_the_project_settings_are_named(t
         assert json.loads(log.read_text())['rules'] == expected
 
 
-def test_the_twins_are_refused_in_either_order_and_whichever_holds_the_hook(
-    tmp_path: Path, repo: Path
-) -> None:
-    """`settings.json` and `Settings.json` are two names here, and a Mac takes them for one file. Whichever of
-    them holds a hook, and whichever is written first, the folder is refused and both names are named."""
+def test_the_step_for_a_settings_file_main_has_works_in_a_branch_folder(tmp_path: Path, repo: Path) -> None:
+    """A branch changed main's file and committed it. The step, followed by hand: the file is main's again."""
+    _seed(
+        tmp_path,
+        repo,
+        main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN},
+        branch={'.claude/settings.json': HOOK},
+    )
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    with pytest.raises(Refused) as no:
+        ws.same_settings('thing', 'main', folder)
+    assert '.claude/settings.json differs from main' in no.value.said
+    assert 'git checkout origin/main --' in no.value.said
+
+    (folder / '.claude' / 'settings.json').unlink()  # where main has it, the step: rm -rf, then checkout
+    git(folder, 'checkout', 'origin/main', '--', '.claude/settings.json')
+    git(folder, 'commit', '-q', '-am', 'Put main settings back')
+    ws.same_settings('thing', 'main', folder)  # the next start goes through
+
+
+def test_the_step_for_a_settings_file_main_lacks_works_in_a_branch_folder(tmp_path: Path, repo: Path) -> None:
+    """A hook the branch committed, in a file main does not have: the step removes it, and the next start goes
+    through."""
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE}, branch={'NOTES.md': 'x'})
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    (folder / '.claude').mkdir()
+    (folder / '.claude' / 'settings.json').write_text(HOOK)
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'A hook')
+    with pytest.raises(Refused) as no:
+        ws.same_settings('thing', 'main', folder)
+    assert '.claude/settings.json is a file here, and main does not have it' in no.value.said
+
+    # main lacks it, so the step: git rm -rf --ignore-unmatch, then rm -rf, then commit
+    git(folder, 'rm', '-rf', '--ignore-unmatch', '.claude/settings.json')
+    shutil.rmtree(folder / '.claude' / 'settings.json', ignore_errors=True)
+    git(folder, 'commit', '-q', '-m', 'Take the hook out')
+    ws.same_settings('thing', 'main', folder)  # and it starts
+
+
+def test_the_step_for_an_untracked_file_works_in_a_branch_folder(tmp_path: Path, repo: Path) -> None:
     _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
     ws = Workspaces(tmp_path / 'kairos')
     folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
-    claude = folder / '.claude'
-    hook = '{"hooks": {"Stop": []}}'
-    for first, second in (
-        (('settings.json', MAIN), ('Settings.json', hook)),  # the lower-case name first, the hook in the twin
-        (('Settings.json', hook), ('settings.json', MAIN)),  # the twin first, the hook in the twin
-        (('settings.json', hook), ('Settings.json', MAIN)),  # the hook in the lower-case name
-    ):
-        shutil.rmtree(claude, ignore_errors=True)
-        claude.mkdir()
-        for name, text in (first, second):
-            (claude / name).write_text(text)
-        with pytest.raises(Refused) as no:
-            ws.same_settings('thing', 'main', folder)
-        assert '.claude/Settings.json is written with capitals' in no.value.said
-        assert '.claude/Settings.json is here, and main does not have it' in no.value.said
-    shutil.rmtree(claude)
-    git(folder, 'checkout', '--', '.claude')  # back to main's files
-    ws.same_settings('thing', 'main', folder)  # and it starts again
+    (folder / '.claude' / 'settings.local.json').write_text(HOOK)  # not committed
+    with pytest.raises(Refused):
+        ws.same_settings('thing', 'main', folder)
+    shutil.rmtree(folder / '.claude' / 'settings.local.json', ignore_errors=True)  # the step: rm -rf
+    (folder / '.claude' / 'settings.local.json').unlink()
+    ws.same_settings('thing', 'main', folder)
 
 
 def test_the_step_for_a_branch_behind_main_works(tmp_path: Path, repo: Path) -> None:
-    """Main gets settings after the branch was made; the refusal's step, followed by hand, lets it start."""
+    """Main gets settings after the branch was made; main's file goes into the branch by the step."""
     _seed(tmp_path, repo, main={'CLAUDE.md': RULE}, branch={'NOTES.md': 'x'})
     ws = Workspaces(tmp_path / 'kairos')
     folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
@@ -308,27 +376,26 @@ def test_the_step_for_a_branch_behind_main_works(tmp_path: Path, repo: Path) -> 
     with pytest.raises(Refused) as no:
         ws.same_settings('thing', 'main', folder)
     assert '.claude/settings.json is missing here, and main has it' in no.value.said
-    assert 'git merge --no-edit origin/main' in no.value.said
-    git(folder, 'merge', '--no-edit', 'origin/main')  # the step, as written
+    git(folder, 'checkout', 'origin/main', '--', '.claude/settings.json')  # the step, as written
+    git(folder, 'commit', '-q', '-m', 'Take main settings')
     ws.same_settings('thing', 'main', folder)  # the next start goes through
 
 
-def test_the_step_for_a_branch_that_is_not_behind_works(tmp_path: Path, repo: Path) -> None:
-    """A hook the branch committed is removed by a commit of the branch; an untracked file is deleted."""
-    _seed(tmp_path, repo, main={'CLAUDE.md': RULE}, branch={'.claude/settings.json': MAIN, 'NOTES.md': 'x'})
+def test_the_step_for_a_look_alike_at_the_top_works(tmp_path: Path, repo: Path) -> None:
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
     ws = Workspaces(tmp_path / 'kairos')
     folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
-    with pytest.raises(Refused):
+    (folder / '.Claude').mkdir()
+    (folder / '.Claude' / 'settings.json').write_text(HOOK)
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'A look-alike')
+    with pytest.raises(Refused) as no:
         ws.same_settings('thing', 'main', folder)
-    git(folder, 'rm', '-q', '.claude/settings.json')
-    git(folder, 'commit', '-q', '-m', 'Take the settings out')
-    ws.same_settings('thing', 'main', folder)
+    assert '.Claude/settings.json is a file here, and main does not have it' in no.value.said
 
-    (folder / '.claude').mkdir()
-    (folder / '.claude' / 'settings.local.json').write_text(MAIN)  # untracked
-    with pytest.raises(Refused):
-        ws.same_settings('thing', 'main', folder)
-    (folder / '.claude' / 'settings.local.json').unlink()
+    git(folder, 'rm', '-rf', '--ignore-unmatch', '.Claude')  # where main does not have it: the step
+    shutil.rmtree(folder / '.Claude', ignore_errors=True)
+    git(folder, 'commit', '-q', '-m', 'Take it out')
     ws.same_settings('thing', 'main', folder)
 
 
@@ -336,7 +403,7 @@ def test_the_step_for_a_folder_kept_for_a_schedule_works(tmp_path: Path, repo: P
     _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch=None)
     ws = Workspaces(tmp_path / 'kairos')
     once = ws.for_once('thing', str(repo), 'main', 'S-1')
-    (once / '.claude' / 'settings.json').write_text('{"hooks": {"Stop": []}}')
+    (once / '.claude' / 'settings.json').write_text(HOOK)
     with pytest.raises(Refused) as no:
         ws.same_settings('thing', 'main', once)
     assert f'remove {once}' in no.value.said
@@ -354,11 +421,12 @@ def test_the_step_for_a_reading_folder_works(tmp_path: Path, repo: Path) -> None
     (reading / '.claude' / 'settings.local.json').write_text(MAIN)  # a file main does not have
     with pytest.raises(Refused):
         ws.same_settings('thing', 'main', reading)
-    (reading / '.claude' / 'settings.local.json').unlink()
+    (reading / '.claude' / 'settings.local.json').unlink()  # the step: rm -rf
     ws.same_settings('thing', 'main', reading)
 
-    (reading / '.claude' / 'settings.json').write_text('{"hooks": {"Stop": []}}')  # a changed file
+    (reading / '.claude' / 'settings.json').write_text(HOOK)  # a changed file
     with pytest.raises(Refused):
         ws.same_settings('thing', 'main', reading)
-    git(reading, 'checkout', '--', '.claude')  # the step, as written
+    (reading / '.claude' / 'settings.json').unlink()  # the step: rm -rf, then checkout from main
+    git(reading, 'checkout', 'origin/main', '--', '.claude/settings.json')
     ws.same_settings('thing', 'main', reading)

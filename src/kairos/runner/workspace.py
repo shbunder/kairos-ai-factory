@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import threading
+import unicodedata
 from pathlib import Path
 
 from kairos.errors import Refused
@@ -22,10 +23,12 @@ _ID = re.compile(r'[a-z][a-z0-9-]*')  # a project
 
 ONCE = 'once'  # the folder with the copies that are thrown away
 WORK = 'work'  # the folder with one worktree per branch
-CLAUDE = '.claude'  # the folder of settings; on a Mac `.Claude` is the same folder
-SETTINGS = (
-    'settings'  # the files of .claude/ that Claude Code reads as settings: settings.json, settings.local.json
-)
+CLAUDE = '.claude'  # the folder of Claude's settings
+# What Claude Code keeps in .claude, reads as text when it starts, and runs nothing from: rules/ and
+# output-styles/. Skills, commands and agents can define hooks and permissions that act in a session, and
+# workflows/ runs code, so none of them is on the list. Looked up in the Claude Code docs, "The .claude
+# directory" (https://code.claude.com/docs/en/claude-directory).
+INERT = ('output-styles', 'rules')
 # Where git is told to push from such a copy: no address, and it says why.
 NO_PUSH = '/a-session-on-a-schedule-does-not-push'
 NO_PUSH_HOOK = '#!/bin/sh\necho "A session on a schedule does not push." >&2\nexit 1\n'
@@ -161,47 +164,58 @@ class Workspaces:
             self.throw_away(folder)
 
     def same_settings(self, project: str, base: str, folder: Path) -> None:
-        """Refuses unless the Claude settings of this folder are those of the project's main branch. Claude
-        Code runs the hooks of a `.claude/settings*` file outside the permission checks, so one that a branch
-        committed, or that stands here unversioned, would run them.
+        """Refuses unless what stands in this folder's `.claude`, and at the top under any name a file
+        system could take for it, is what main has there. Claude Code runs the hooks and settings of `.claude`
+        outside the permission checks, so a branch that changed them runs them. The folders on the list
+        (`INERT`) run nothing and are not compared; nothing inside them is read.
 
-        Each entry is kept with its exact name and its content: the id of a file, or what it is instead (a
-        link, a folder, or a file where a folder is). The two sets must be equal, and no name in them may
-        have capitals: a Mac takes `.Claude` and `SETTINGS.json` for `.claude` and `settings.json`, so such a
-        name is refused on every system. Nothing is matched to anything else. The main branch is what the last
-        fetch had: every road to a session fetches first (`refresh`), so `origin/<base>` is never older than
-        that start."""
+        Each entry is compared by its exact name and kind, and a file by its bytes, where only the line ends
+        may differ (CRLF against LF). No name is folded to match another, and no filter of git is used.
+        Main is what the last fetch had: every road to a session fetches first (`refresh`), so
+        `origin/<base>` is never older than that start."""
         ref = f'origin/{_branch(base)}'
         try:
-            theirs = self._main_settings(self.clone(project), ref)
-        except Refused:
+            theirs = self._main_claude(self.clone(project), ref)
+            here = _folder_claude(folder)
+        except (Refused, OSError, ValueError, subprocess.SubprocessError):
             raise Refused(_cannot_compare(base)) from None
-        differ = _differ(_folder_settings(folder), theirs, base)
+        differ = _differ(here, theirs, base)
         if differ:
             raise Refused(_refuse(differ, base, _step(folder, base)))
 
-    def _main_settings(self, main: Path, ref: str) -> set[tuple[str, str]]:
-        """The settings entries of `ref`: the `.claude` entry at the top of the repository, whatever its
-        capitals, and the files in it whose names begin with `settings`."""
-        found: set[tuple[str, str]] = set()
-        for line in self._git(main, 'ls-tree', '-z', ref).split('\0'):
+    def _main_claude(self, main: Path, ref: str) -> dict[str, tuple[str, str]]:
+        """What `ref` has under any name a file system could take for `.claude`, by path: its kind and, for a
+        file, the digest of its bytes. Read from git's objects, so no filter runs."""
+        out: dict[str, tuple[str, str]] = {}
+        for line in self._git(main, 'ls-tree', '-r', '-t', '-z', ref).split('\0'):
             if not line:
                 continue
-            meta, name = line.split('\t', 1)
-            mode, kind, blob = meta.split()
-            if not _is_claude(name):
+            meta, path = line.split('\t', 1)
+            mode, kind, sha = meta.split()
+            if not _is_claude_name(path.split('/')[0]) or _inside_inert(path):
                 continue
-            if kind != 'tree':
-                found.add((name, _kind(mode, kind) or 'a file'))
-                continue
-            for item in self._git(main, 'ls-tree', '-z', ref, '--', f'{name}/').split('\0'):
-                if not item:
-                    continue
-                meta, path = item.split('\t', 1)
-                mode, kind, blob = meta.split()
-                if _is_settings(path.rsplit('/', 1)[1]):
-                    found.add((path, _kind(mode, kind) or blob))
-        return found
+            if kind == 'tree':
+                out[path] = ('folder', '')
+            elif mode == '120000':
+                out[path] = ('link', self._object(main, sha).decode('utf-8', 'surrogateescape'))
+            elif kind == 'blob':
+                out[path] = ('file', _digest(self._object(main, sha)))
+            else:
+                out[path] = ('other', '')
+        return out
+
+    def _object(self, main: Path, sha: str) -> bytes:
+        """The bytes git stores for this object, as committed: no filter, so no line ends are changed."""
+        done = subprocess.run(
+            ['git', '-C', str(main), 'cat-file', 'blob', sha],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=300,
+            check=False,
+        )
+        if done.returncode:
+            raise Refused('git cat-file: an object could not be read')
+        return done.stdout
 
     def branches(self, project: str, base: str) -> list[Row]:
         """Each branch, here or on the repository's server: how far from the main branch, and where."""
@@ -305,72 +319,77 @@ def _branch(name: str) -> str:
     return name
 
 
-def _folder_settings(folder: Path) -> set[tuple[str, str]]:
-    """The settings entries of this folder, as `Workspaces._main_settings` has them for main."""
-    found: set[tuple[str, str]] = set()
+def _digest(data: bytes) -> str:
+    """The digest of the bytes with each CRLF as LF: the one difference let through, since `eol=crlf` writes
+    CRLF into a checkout while main holds LF."""
+    return hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
+
+
+def _fold(name: str) -> str:
+    return unicodedata.normalize('NFKC', name).casefold()
+
+
+def _is_claude_name(name: str) -> bool:
+    """Whether a file system could take this name for `.claude`: casefold, Unicode normalised, compared."""
+    return _fold(name) == _fold(CLAUDE)
+
+
+def _is_inert_folder(path: str) -> bool:
+    return path in {f'{CLAUDE}/{name}' for name in INERT}
+
+
+def _inside_inert(path: str) -> bool:
+    """Below a folder of the list: not read as settings, and so not compared."""
+    return any(path.startswith(f'{CLAUDE}/{name}/') for name in INERT)
+
+
+def _folder_claude(folder: Path) -> dict[str, tuple[str, str]]:
+    """What stands in this folder under any name a file system could take for `.claude`, by path, as
+    `Workspaces._main_claude` has main's."""
+    out: dict[str, tuple[str, str]] = {}
     for top in folder.iterdir():
-        if not _is_claude(top.name):
+        if _is_claude_name(top.name):
+            _entry(top, top.name, out)
+    return out
+
+
+def _entry(path: Path, rel: str, out: dict[str, tuple[str, str]]) -> None:
+    if path.is_symlink():
+        out[rel] = ('link', os.readlink(path))
+    elif path.is_dir():
+        out[rel] = ('folder', '')
+        if not _is_inert_folder(rel):
+            for child in sorted(path.iterdir()):
+                _entry(child, f'{rel}/{child.name}', out)
+    elif path.is_file():
+        out[rel] = ('file', _digest(path.read_bytes()))
+    else:
+        out[rel] = ('other', '')
+
+
+def _word(entry: tuple[str, str]) -> str:
+    return {'file': 'a file', 'link': 'a link', 'folder': 'a folder'}.get(entry[0], 'something else')
+
+
+def _differ(here: dict[str, tuple[str, str]], theirs: dict[str, tuple[str, str]], base: str) -> list[str]:
+    """Each path that is not the same on both sides, in words. A folder of the list, and `.claude` itself
+    when it is a real folder that main does not have as something else, are judged by their own entries."""
+    differ = []
+    for path in sorted(set(here) | set(theirs)):
+        have, want = here.get(path), theirs.get(path)
+        if have == want:
             continue
-        if top.is_symlink():
-            found.add((top.name, 'a link'))
-        elif not top.is_dir():
-            found.add((top.name, 'a file'))
-        else:
-            for one in top.iterdir():
-                if not _is_settings(one.name):
-                    continue
-                name = f'{top.name}/{one.name}'
-                if one.is_symlink():
-                    found.add((name, 'a link'))
-                elif one.is_dir():
-                    found.add((name, 'a folder'))
-                elif one.is_file():
-                    found.add((name, _blob(one)))
-    return found
-
-
-def _blob(path: Path) -> str:
-    """The id git gives these bytes as a file: what `ls-tree` shows for it, without filters."""
-    data = path.read_bytes()
-    # Not for security: git's own id of a blob, to compare with the one `ls-tree` shows.
-    return hashlib.sha1(b'blob %d\0' % len(data) + data, usedforsecurity=False).hexdigest()
-
-
-def _kind(mode: str, kind: str) -> str:
-    """What a tree entry is instead of a file: a link, or a folder. Empty for a file."""
-    if mode == '120000':
-        return 'a link'
-    return 'a folder' if kind == 'tree' else ''
-
-
-def _differ(here: set[tuple[str, str]], theirs: set[tuple[str, str]], base: str) -> list[str]:
-    """What keeps the sets from being equal, and each name with capitals. Exact names are compared, so two
-    names that differ only in capitals are two entries, and each one that is not in both is named."""
-    differ = [
-        f'{name} is written with capitals; the name has to be in lower case'
-        for name in sorted({name for name, _ in here | theirs})
-        if name != name.lower()
-    ]
-    now, want = dict(here), dict(theirs)
-    for name in sorted({name for name, _ in here ^ theirs}):
-        have, main_has = now.get(name), want.get(name)
+        if have == ('folder', '') and (_is_inert_folder(path) or (path == CLAUDE and want in (None, have))):
+            continue
         if have is None:
-            differ.append(f'{name} is missing here, and {base} has it')
-        elif have in ('a link', 'a folder', 'a file'):
-            differ.append(f'{name} is {have} here')
-        elif main_has is None:
-            differ.append(f'{name} is here, and {base} does not have it')
+            differ.append(f'{path} is missing here, and {base} has it')
+        elif want is None:
+            differ.append(f'{path} is {_word(have)} here, and {base} does not have it')
+        elif have[0] != want[0]:
+            differ.append(f'{path} is {_word(have)} here, and {base} has {_word(want)}')
         else:
-            differ.append(f'{name} differs from {base}')
+            differ.append(f'{path} differs from {base}')
     return differ
-
-
-def _is_claude(name: str) -> bool:
-    return name.lower() == CLAUDE
-
-
-def _is_settings(name: str) -> bool:
-    return name.lower().startswith(SETTINGS)
 
 
 def _cannot_compare(base: str) -> str:
@@ -382,7 +401,8 @@ def _cannot_compare(base: str) -> str:
 
 
 def _step(folder: Path, base: str) -> str:
-    """The step that works for this kind of folder. Each one was followed by hand in the tests."""
+    """The step that works for this kind of folder, for each entry the refusal names. Each is followed by hand
+    in the tests."""
     if folder.parent.name == ONCE:
         return (
             'This folder is kept for a session on a schedule. If it holds nothing you need, remove '
@@ -391,21 +411,22 @@ def _step(folder: Path, base: str) -> str:
         )
     if folder.parent.name == WORK:
         return (
-            f'If this branch is behind origin/{base}, run `git merge --no-edit origin/{base}` in {folder}, '
-            'and start again. Otherwise take each file out of this branch: delete one that is not committed, '
-            'and for one that is, remove it with `git rm` and commit. Or have the owner bring the change to '
-            f'{base} by hand.'
+            f'In {folder}, for each entry named above: where {base} has it, run `rm -rf <entry>` and then '
+            f'`git checkout origin/{base} -- <entry>`; where {base} does not, run '
+            '`git rm -rf --ignore-unmatch <entry>` and then `rm -rf <entry>`. Then commit what changed, if '
+            'anything, and start again. Or have '
+            f'the owner bring the change to {base} by hand.'
         )
     return (
-        f'Put back what {base} has in .claude here: remove each file in it that {base} does not have, and '
-        'restore a changed one with `git checkout -- .claude`. Or have the owner bring the change to '
-        f'{base} by hand.'
+        f'In {folder}, for each entry named above: run `rm -rf <entry>`, and where {base} has it, run '
+        f'`git checkout origin/{base} -- <entry>`. Then start again.'
     )
 
 
 def _refuse(differ: list[str], base: str, step: str) -> str:
     return (
         f'This folder has Claude settings that differ from {base}, the main branch of the project: '
-        f'{"; ".join(differ)}. Claude Code runs the hooks in such a file outside the permission checks, so '
-        f'no session starts here. {step}'
+        f'{"; ".join(differ)}. Claude Code runs the hooks and settings in .claude outside the permission '
+        'checks, '
+        f'so no session starts here. {step}'
     )
