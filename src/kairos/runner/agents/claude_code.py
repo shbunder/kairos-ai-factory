@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from kairos.errors import Refused
+from kairos.runner import reading
 from kairos.runner.agents import Heard, Order, claude_window
 from kairos.runner.config import without
 from kairos.runner.machine import ask
@@ -24,8 +25,9 @@ from kairos.store import Row
 
 # The orchestrator hands out the work; it has no hands of its own.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
-# A challenger reads its folder and nothing else: no web, which could send out what it read.
-CHALLENGER_TOOLS = 'Read,Glob,Grep'
+# A challenger has no tool of Claude Code's own: no file, shell or web tool. Its files come from one MCP
+# server, which serves one commit of the repository and nothing else (see reading.py). "" is none.
+CHALLENGER_TOOLS = ''
 # Where the plugin comes from, and the name it has once it is there.
 MARKETPLACE = 'shbunder/kairos-ai-factory'
 MARKETPLACE_NAME = 'kairos'
@@ -51,7 +53,11 @@ class ClaudeCode:
         tools.touch(mode=0o600)
         headers = {**order.headers, 'Authorization': f'Bearer {order.key}'}
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
-        tools.write_text(json.dumps({'mcpServers': {'kairos': kairos}}))
+        servers: Row = {'kairos': kairos}
+        if order.reads_only:  # the files of the commit it is given, from the runner's own clone
+            told = reading.command(order.folder / '.git', order.commit)
+            servers[reading.NAME] = {'type': 'stdio', 'command': told[0], 'args': told[1:]}
+        tools.write_text(json.dumps({'mcpServers': servers}))
         # A name somebody chose: at the start of an option's value, a dash would make it another option.
         name = ' '.join(order.name.split()).lstrip('- ') or order.role
         command = [
@@ -61,7 +67,7 @@ class ClaudeCode:
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
             '--permission-mode', order.permission_mode, '--append-system-prompt', order.role_text,
             '--setting-sources', 'project', '--settings',
-            json.dumps(self._settings(order.notes, order.folder if order.reads_only else None)),
+            json.dumps(self._settings(order.notes, reads=order.reads_only)),
             '--mcp-config', str(tools), '--strict-mcp-config',
         ]  # fmt: skip
         if order.most_cost:
@@ -74,22 +80,15 @@ class ClaudeCode:
             command += ['--model', order.model]
         return command
 
-    def _settings(self, notes: Path, folder: Path | None = None) -> Row:
+    def _settings(self, notes: Path, reads: bool = False) -> Row:
         # -I: a file in the folder it works in must not stand in for one of ours.
         told = shlex.quote(str(notes / claude_window.NOTED))
         command = f'"{sys.executable}" -I -m kairos.runner.approve {told}'
         approve = {'type': 'command', 'command': command, 'timeout': 43200}
         hooks: dict[str, list[Row]] = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
-        if (
-            folder is not None
-        ):  # a challenger looks only in its folder: decided before any permission is asked
-            inside = {
-                'type': 'command',
-                'command': f'"{sys.executable}" -I -m kairos.runner.confine {shlex.quote(str(folder))}',
-            }
-            hooks['PreToolUse'] = [{'matcher': 'Read|Glob|Grep', 'hooks': [inside]}]
+        allow = ['mcp__kairos'] + ([f'mcp__{reading.NAME}'] if reads else [])
         return {
-            'permissions': {'allow': ['mcp__kairos'], 'disableBypassPermissionsMode': 'disable'},
+            'permissions': {'allow': allow, 'disableBypassPermissionsMode': 'disable'},
             'hooks': hooks,
         }
 

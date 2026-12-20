@@ -18,7 +18,7 @@ import httpx
 from kairos import __version__
 from kairos.errors import Refused
 from kairos.projects import repo_key
-from kairos.runner import machine
+from kairos.runner import machine, reading
 from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config
 from kairos.runner.hold import hold
@@ -396,6 +396,12 @@ class Runner:
             folder = self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
         else:
             folder = self.spaces.for_reading(space, job['repo'], job['base'])
+        commit = ''
+        if job.get(
+            'reads_only', False
+        ):  # a challenger: the files of the newest main, served before it begins
+            commit = reading.tip(folder)
+            reading.probe(folder / '.git', commit)
         notes = self.config.root / 'sessions' / job['session']
         notes.mkdir(parents=True, exist_ok=True, mode=0o700)
         begun = notes / 'begun'
@@ -406,7 +412,7 @@ class Runner:
             headers=self.config.headers, environment=self.config.environment, model=job['model'],
             permission_mode=job['permission_mode'], resume=begun.exists(),
             first=first or kept.get('first', ''), lead=job.get('lead', job['role'] == 'orchestrator'),
-            reads_only=job.get('reads_only', False),
+            reads_only=job.get('reads_only', False), commit=commit,
             scheduled=scheduled, most_cost=job.get('most_cost', 0),
         )  # fmt: skip
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
