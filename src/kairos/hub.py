@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import socket
 import threading
 import time
@@ -53,6 +54,20 @@ POLICY = (
     "form-action 'self'; frame-ancestors 'none'"
 )
 
+MIB = 1024 * 1024
+# Every size a request body may have, in this one place. Over it, the answer is 413 and no route or key
+# looks at the body. 2 MiB covers any JSON the hub takes: a page of panels is 200,000 characters,
+# 1.2 MB at most.
+LARGEST_BODY = 2 * MIB
+# The roads that carry files, and the most they take. A picture is at most bring.LARGEST, and a form
+# around it takes another MiB. The bring bundle has no cap of its own, so it takes the picture ceiling;
+# see the decision recorded for KAI-205.
+BIGGER_BODIES = (
+    (re.compile(r'/api/agent/bring/[^/]+'), bring.LARGEST),
+    (re.compile(r'/api/agent/bring/[^/]+/picture'), bring.LARGEST + MIB),
+    (re.compile(r'/api/projects/[^/]+/files'), bring.LARGEST + MIB),
+)
+
 TEXT = {'text': str}
 
 type Json = Annotated[dict[str, Any], Body()]
@@ -96,6 +111,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     async def _refused(_: Request, no: Refused) -> JSONResponse:
         return JSONResponse({'said': no.said}, no.status)
 
+    hub.add_middleware(_Size)  # inside _Headers, so that the refusal gets its headers too
     hub.add_middleware(_Headers)
     hub.add_middleware(Front, settings=settings)
     _door_routes(hub, door, settings)
@@ -124,6 +140,81 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
         return HTMLResponse(page.first(WEB, hub.state.version), headers={'Cache-Control': 'no-cache'})
 
     return hub
+
+
+class _Size:
+    """Plain ASGI. A body over its size is refused before any route or key looks at it: at once when its
+    stated length is over, else at the first piece that takes it over, and no further is read. An answer
+    that has begun is left as it is."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] != 'http':
+            await self.app(scope, receive, send)
+            return
+        limit = _limit_for(scope['path'])
+        stated = _stated_length(scope)
+        if stated is not None and stated > limit:
+            await _too_large(scope, receive, send, limit)
+            return
+        meter = _Meter(limit, receive, send)
+        try:
+            await self.app(scope, meter.receive, meter.send)
+        except Exception:  # the route may fail on the cut-off body; that is no reason to answer 500
+            if not meter.cut:
+                raise
+        if meter.cut and not meter.begun:
+            await _too_large(scope, receive, send, limit)
+
+
+class _Meter:
+    """Counts what the route reads of the body, and cuts it off at the limit. What the route then answers is
+    dropped: the refusal is the answer."""
+
+    def __init__(self, limit: int, receive: Receive, send: Send) -> None:
+        self.limit, self._receive, self._send = limit, receive, send
+        self.read, self.cut, self.begun = 0, False, False
+
+    async def receive(self) -> Message:
+        if self.cut:
+            return {'type': 'http.disconnect'}
+        message = await self._receive()
+        if message['type'] == 'http.request':
+            self.read += len(message.get('body', b''))
+            if self.read > self.limit:
+                self.cut = True
+                return {'type': 'http.disconnect'}
+        return message
+
+    async def send(self, message: Message) -> None:
+        if self.cut and not self.begun:
+            return
+        if message['type'] == 'http.response.start':
+            self.begun = True
+        await self._send(message)
+
+
+def _limit_for(path: str) -> int:
+    return next((size for pattern, size in BIGGER_BODIES if pattern.fullmatch(path)), LARGEST_BODY)
+
+
+def _stated_length(scope: Scope) -> int | None:
+    """None when there is none, or it is not a number; the counting in `_Size` is what holds then."""
+    for name, value in scope['headers']:
+        if name == b'content-length':
+            return int(value) if value.isdigit() else None
+    return None
+
+
+async def _too_large(scope: Scope, receive: Receive, send: Send, limit: int) -> None:
+    answer = JSONResponse(
+        {'said': f'That is too large: this address takes at most {limit // MIB} MB.'},
+        413,
+        headers={'Connection': 'close'},
+    )
+    await answer(scope, receive, send)
 
 
 class _Headers:
