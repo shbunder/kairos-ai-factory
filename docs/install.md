@@ -68,7 +68,7 @@ This needs a key for Claude Code. The machine's own key only takes work, and you
 ## From outside, through Cloudflare
 
 1. A tunnel with `factory.example.com` to `http://localhost:7450`.
-2. Cloudflare Access in front: an application for the whole host name that lets in only your own address, and later the ones you invite.
+2. Cloudflare Access in front: an application for the whole host name that lets in only your own address, and later the ones you invite. Each name needs its own Access application. One application that covers two names lets a sign-in at one count at the other, and the hub takes any sign-in Access gives it as somebody's. A name the hub does not answer to gets *Not here*, whatever its sign-in.
 3. A way through for programs. For **runners**, a service token: make one in Access, add a policy with the action *Service Auth* for it to the application, and join with it. Nothing opens to the world:
 
    ```sh
