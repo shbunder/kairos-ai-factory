@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import re
 import socket
 import threading
 import time
@@ -55,18 +54,10 @@ POLICY = (
 )
 
 MIB = 1024 * 1024
-# Every size a request body may have, in this one place. Over it, the answer is 413 and no route or key
-# looks at the body. 2 MiB covers any JSON the hub takes: a page of panels is 200,000 characters,
-# 1.2 MB at most.
-LARGEST_BODY = 2 * MIB
-# The roads that carry files, and the most they take. A picture is at most bring.LARGEST, and a form
-# around it takes another MiB. The bring bundle has no cap of its own, so it takes the picture ceiling;
-# see the decision recorded for KAI-205.
-BIGGER_BODIES = (
-    (re.compile(r'/api/agent/bring/[^/]+'), bring.LARGEST),
-    (re.compile(r'/api/agent/bring/[^/]+/picture'), bring.LARGEST + MIB),
-    (re.compile(r'/api/projects/[^/]+/files'), bring.LARGEST + MIB),
-)
+# The one size every request body may have. Over it, the answer is 413 and no route or key looks at the body.
+# It is the largest picture (bring.LARGEST) and the form around it, so a document, a ticket, a bundle or a
+# runner's report of any size the factory takes passes the same test. See the decision recorded for KAI-205.
+LARGEST_BODY = bring.LARGEST + MIB
 
 TEXT = {'text': str}
 
@@ -155,7 +146,7 @@ class _Size:
         if scope['type'] != 'http':
             await self.app(scope, receive, send)
             return
-        limit = _limit_for(scope['path'])
+        limit = LARGEST_BODY
         stated = _stated_length(scope)
         if stated is not None and stated > limit:
             await _too_large(scope, receive, send, limit)
@@ -197,10 +188,6 @@ class _Meter:
         await self._send(message)
 
 
-def _limit_for(path: str) -> int:
-    return next((size for pattern, size in BIGGER_BODIES if pattern.fullmatch(path)), LARGEST_BODY)
-
-
 def _stated_length(scope: Scope) -> int | None:
     """None when there is none, or it is not a number; the counting in `_Size` is what holds then."""
     for name, value in scope['headers']:
@@ -211,7 +198,7 @@ def _stated_length(scope: Scope) -> int | None:
 
 async def _too_large(scope: Scope, receive: Receive, send: Send, limit: int) -> None:
     answer = JSONResponse(
-        {'said': f'That is too large: this address takes at most {limit // MIB} MB.'},
+        {'said': f'That is too large: this address takes at most {limit // MIB} MiB.'},
         413,
         headers={'Connection': 'close'},
     )
