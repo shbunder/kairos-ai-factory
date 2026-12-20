@@ -2,9 +2,11 @@
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Generator
@@ -41,22 +43,41 @@ REACHES = (
 
 def shelter(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The home folder, the runner's file and the data are in `folder`; what points at a hub is taken away.
+    tmux gets a folder of its own, short enough for its socket path, so no test reaches the default server.
     The fixture below makes this call for every test; a test may call it again with live values set."""
     home = folder / 'home'
     home.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv('HOME', str(home))
     monkeypatch.setenv('KAIROS_RUNNER', str(folder / 'runner.toml'))
-    for name in REACHES:  # the data folder is then the home folder's; no agent may see a KAIROS name
+    for name in (
+        *REACHES,
+        'CLAUDE_CONFIG_DIR',
+        'TMUX',
+    ):  # the data folder is then the home folder's; no agent may see a KAIROS name
         monkeypatch.delenv(name, raising=False)
+    # A tmux socket's path may be no longer than about 100 characters, and pytest's folders can be deeper.
+    monkeypatch.setenv('TMUX_TMPDIR', tempfile.mkdtemp(prefix='kt-', dir='/tmp'))
     return home
 
 
+def _end_tmux(folder: str) -> None:
+    """Ends the tmux server on this folder's own socket, if one is there, and clears the folder away."""
+    socket_path = Path(folder) / f'tmux-{os.getuid()}' / 'default'
+    if socket_path.exists() and shutil.which('tmux'):
+        subprocess.run(['tmux', '-S', str(socket_path), 'kill-server'], capture_output=True, timeout=30)
+    shutil.rmtree(folder, ignore_errors=True)
+
+
 @pytest.fixture(autouse=True)
-def own_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def own_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Path]:
     """No test reaches the live folder or the live hub, whatever it forgets, and whatever the environment
     holds. The home folder and the runner's file are in this test's folder, so a runner without a root, a `~`
     in a path, or a program a test starts all land here."""
-    return shelter(tmp_path, monkeypatch)
+    home = shelter(tmp_path, monkeypatch)
+    first = os.environ['TMUX_TMPDIR']
+    yield home
+    for folder in dict.fromkeys((first, os.environ['TMUX_TMPDIR'])):  # one a test set again is cleared too
+        _end_tmux(folder)
 
 
 @pytest.fixture
