@@ -78,6 +78,7 @@ function Setup({ project, machines }) {
   const line = (m) => {
     const found = (m.report.setup || {})[project.id];
     if (!m.on) return ['off', 'This machine is off.'];
+    if (!found && (m.report.allows || []).includes(project.id)) return ['wait', 'Allowed, not fetched yet. The runner fetches it on its next round.'];
     if (!found) return ['off', html`Not worked on here. To allow it, add <span class="mono">${project.repo}</span> to <span class="mono">repos</span> in <span class="mono">~/.config/kairos/runner.toml</span> on this machine and start the runner again.`];
     if (found.fetch) return ['bad', html`Cannot get the repository: <span class="mono">${found.fetch}</span>`];
     if (found.push) return ['bad', html`Can read but not push, so work done here would stay here. Give this machine a key for the repository's server, or a <span class="mono">[rewrite]</span> in its runner.toml. Git said: <span class="mono">${found.push}</span>`];
@@ -85,7 +86,7 @@ function Setup({ project, machines }) {
   };
   if (!project.repo) return html`<p class="faint">Give the address of the repository; then this page shows which machines can work on it.</p>`;
   return html`<section><h2 style="font-size:13px;margin-bottom:6px">On each machine</h2>${machines.length ? machines.map((m) => html`<div key=${m.id} style="padding:6px 0"><div class="row"><${Icon} name=${MACHINE[m.kind] || 'server'} size=${14} /><b>${m.name}</b><span class="faint">${m.report.runner ? `Kairos ${m.report.runner}` : ''}</span></div>
-    ${[line(m)].map(([how, text]) => html`<div class="row" style="align-items:flex-start;padding:3px 0 3px 22px;font-size:12.5px"><${Icon} name=${{ good: 'check', bad: 'triangle-alert', warn: 'triangle-alert', off: 'x' }[how]} size=${14} cls=${{ good: 'c-alive', bad: 'c-trouble', warn: 'c-bronze', off: 'faint' }[how]} /><span style="min-width:0;overflow-wrap:anywhere">${text}</span></div>`)}</div>`) : html`<p class="faint">No machine has joined yet.</p>`}</section>`;
+    ${[line(m)].map(([how, text]) => html`<div class="row" style="align-items:flex-start;padding:3px 0 3px 22px;font-size:12.5px"><${Icon} name=${{ good: 'check', bad: 'triangle-alert', wait: 'clock', off: 'x' }[how]} size=${14} cls=${{ good: 'c-alive', bad: 'c-trouble', wait: 'dim', off: 'faint' }[how]} /><span style="min-width:0;overflow-wrap:anywhere">${text}</span></div>`)}</div>`) : html`<p class="faint">No machine has joined yet.</p>`}</section>`;
 }
 
 // What an agent is told: the project's own text, or the one Kairos brings.

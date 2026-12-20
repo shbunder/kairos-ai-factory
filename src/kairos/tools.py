@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sdk, tickets
+from kairos import asks, bring, clock, decisions, docs, floor, projects, proven, screens, sdk, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -228,6 +228,19 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             'assignee': assignee,
         }  # fmt: skip
         return _brief(tickets.edit(store, who(), here(project), key, **fields))
+
+    @mcp.tool(annotations=change)
+    def mark_phase(phase: str) -> str:
+        """Says what this session does now, for the time its ticket shows: `checks` just before the project's
+        own check runs, and `working` when it is over. One call each. A wait for a person or a hold brings it
+        back to working by itself. A session that does not say it counts all its time as working."""
+        me = who()
+        if me.scheduled:
+            raise Refused('A session on a schedule adds findings and comments, and no more.')
+        if not me.session or me.reads_only:  # a challenger works on no ticket
+            raise Refused('Only a session that works on a ticket says its phase.')
+        clock.mark(store, me.session, phase)
+        return 'Noted.'
 
     @mcp.tool(annotations=change)
     def move_ticket(key: str, state: str, why: str = '', project: str = '') -> Row:

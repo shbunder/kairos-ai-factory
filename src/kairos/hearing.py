@@ -18,6 +18,10 @@ so it is for the next. These are its states:
 `passed`   It went along in the job of a next session. What becomes of it is what becomes of that job.
 
 An answer or an overturned decision for which no session can start yet is in no job: there `told` is 0.
+
+An answer to a permission question is words only when its program is gone before the hub hands it over. Then
+`floor.hello` makes it a `say` job, and that job marks it told (`asks.told`). Once the hub hands it over,
+it is no longer words.
 """
 
 from collections.abc import Iterable

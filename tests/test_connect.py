@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from conftest import Hub, listening, until
 from fastapi import FastAPI
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from kairos import __version__, floor
 from kairos.cli import main
@@ -48,13 +48,29 @@ def join(store: Store, address: str, *more: str, given: tuple[str, ...] = ()) ->
 
 
 def shows(text: str, secret: str) -> bool:
-    """Is any part of it there? Four characters in a row are a part."""
+    """Is any part of it there? Eight characters in a row are a part: four can stand in ordinary text by
+    chance, and then a check that fails now and then teaches people to run it again instead of looking."""
     part = secret.split('_', 2)[-1]
-    return any(part[at : at + 4] in text for at in range(len(part) - 3))
+    width = min(8, len(part))
+    return any(part[at : at + width] in text for at in range(len(part) - width + 1))
+
+
+def test_four_characters_of_a_key_in_ordinary_text_are_not_shown_but_a_part_is() -> None:
+    secret = 'kairos_agent_Ab3Cd4Ef5Gh6Jk7'
+    assert not shows('Ready: the words Cd4E and Ef5G stand here by chance', secret)
+    assert shows(f'the key {secret.split("_", 2)[-1][:8]} and more', secret)
+    assert shows(f'the key {secret}', secret)
 
 
 def asked(fake: Path) -> list[Row]:
     return [json.loads(line) for line in fake.read_text().splitlines()] if fake.exists() else []
+
+
+def _ctrl_c_works() -> None:
+    """A shell that runs this test in the background ignores SIGINT, and every program it starts inherits
+    that. Python then installs no KeyboardInterrupt, so Ctrl-C does nothing. In a terminal SIGINT is not
+    ignored, so this sets what a terminal gives the command."""
+    signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 def test_joining_prints_the_one_command_and_changes_nothing_in_claude_code(
@@ -108,16 +124,63 @@ def test_connecting_needs_a_machine_that_joined(fake: Path, runner_toml: Path) -
         run('connect', given=(WRONG,))
 
 
-def test_a_sign_in_in_front_of_the_factory_is_named(
-    store: Store, address: str, fake: Path, runner_toml: Path
+PAGE = '<html><body><h1>403 Forbidden</h1><p>The proxy says no.</p></body></html>'
+
+
+@pytest.mark.parametrize(
+    ('how', 'said', 'sign_in'),
+    [
+        ('page403', 'a sign-in may stand in front of it', True),
+        ('page409', 'not understood', False),
+        ('no json', 'not understood', False),
+        ('redirect', 'a redirect (307)', True),
+        ('hub words', 'Only a key made for Claude Code opens this.', False),
+    ],
+)
+def test_a_factory_that_refuses_the_key_is_one_plain_sentence(
+    how: str, said: str, sign_in: bool, store: Store, fake: Path, runner_toml: Path
 ) -> None:
+    def answer(path: str) -> Response:
+        if how == 'redirect':
+            return RedirectResponse('https://door.example.com')
+        if how == 'no json':
+            return HTMLResponse(PAGE, status_code=200)
+        if how == 'hub words':
+            return JSONResponse({'said': said}, status_code=403)
+        return HTMLResponse(PAGE, status_code=int(how[4:]))
+
     door = FastAPI()
-    door.get('/{path:path}')(lambda path: RedirectResponse('https://door.example.com'))
+    door.api_route('/{path:path}', methods=['GET', 'POST'])(answer)
+    key = make_key(store, 'agent', 'mac')
     with listening(door) as front:
         join(store, front)
-        with pytest.raises(SystemExit, match='a sign-in stands in front of it'):
-            run('connect', given=(WRONG,))
+        with pytest.raises(SystemExit) as no:
+            run('connect', given=(key,))
+    told = str(no.value.code)
+    assert_one_plain_sentence(told, key)
+    assert said in told
+    assert ('/mcp and /api/agent' in told and 'docs/install.md' in told) is sign_in
     assert asked(fake) == []
+
+
+def test_a_factory_that_cannot_be_reached_is_one_plain_sentence(
+    store: Store, fake: Path, runner_toml: Path
+) -> None:
+    join(store, 'http://127.0.0.1:1')  # nothing listens on port 1: the connection is refused
+    with pytest.raises(SystemExit) as no:
+        run('connect', given=(make_key(store, 'agent', 'mac'),))
+    told = str(no.value.code)
+    assert told == 'The factory cannot be reached from this machine: check its address.'
+    assert_one_plain_sentence(told, WRONG)
+    assert asked(fake) == []
+
+
+def assert_one_plain_sentence(told: str, key: str) -> None:
+    assert told and '\n' not in told and told.endswith('.'), told
+    assert told.count('. ') == 0, told
+    for raw in ('errno', 'refused', '<html', 'traceback', 'proxy says', 'forbidden', 'client error'):
+        assert raw not in told.lower(), told
+    assert not shows(told, key)
 
 
 def test_what_claude_code_says_is_told_unless_the_key_is_in_it(
@@ -164,8 +227,9 @@ def test_stopping_while_it_connects_is_one_sentence(
     command = [sys.executable, '-m', 'kairos.cli', 'connect', address]
     pipe = subprocess.PIPE
     with subprocess.Popen(
-        command, stdin=pipe, stdout=pipe, stderr=pipe, text=True, start_new_session=True
-    ) as one:
+        command, stdin=pipe, stdout=pipe, stderr=pipe, text=True, start_new_session=True,
+        preexec_fn=_ctrl_c_works,
+    ) as one:  # fmt: skip
         assert one.stdin
         one.stdin.write(f'{key}\n')
         one.stdin.flush()
@@ -256,7 +320,7 @@ def test_what_goes_in_a_header_is_asked_and_never_repeated(
 ) -> None:
     join(store, address, '--header', 'X-Door', '--header', 'X-Id', given=(f'{SECRET} ', 'one'))
     assert config.read(runner_toml).headers == {'X-Door': SECRET, 'X-Id': 'one'}
-    with pytest.raises(SystemExit, match='X-Door') as no:
+    with pytest.raises(SystemExit, match='What was given for a header cannot be sent') as no:
         join(store, address, '--again', '--header', 'X-Door', given=(f'{SECRET}\x00',))
     said = capsys.readouterr()
     assert not shows(f'{no.value}{said.out}{said.err}', SECRET)
@@ -289,15 +353,57 @@ def test_a_wrong_line_in_runner_toml_is_told_before_the_runner_logs_it(lines: st
     assert not shows(no.value.said, WRONG)
 
 
+# Every way config.py can refuse a file, with a made-up key put where the file's text can reach a sentence:
+# as a name, a table, a value, a header, a variable, an address, a key, and in a line that is not TOML.
+KEY_PLACES = {
+    'unknown name': '{P} = 1',
+    'unknown table': '[{P}]\nx = 1',
+    'header not text': '[headers]\n{P} = 1',
+    'header value unprintable': '[headers]\n{P} = "a\\u0001"',
+    'header name not a header': '[headers]\n"{P}:x" = "1"',
+    'wrong kind': 'room = "{P}"',
+    'environment not text': '[environment]\n{P} = 1',
+    'rewrite not text': '[rewrite]\n{P} = 1',
+    'pass_env not a name': 'pass_env = ["{P}-"]',
+    'not TOML': '{P} "unclosed',
+    'address': 'address = "{P}"',
+    'key': 'key = "{P}"',
+}
+PIECES = ('Vt3Kp5Rm8Yb2', 'Zq7-Xw9', 'Xw9_Vt3K', 'Rm8Yb2', 'Zq7Xw9')
+
+
+@pytest.mark.parametrize('place', list(KEY_PLACES))
+def test_no_sentence_of_runner_toml_shows_a_piece_of_a_key(place: str, runner_toml: Path) -> None:
+    """Each refusal is checked with the whole made-up key, and with each piece of it, put in the same place.
+    A key is refused as a key only when it has no prefix, so the key place is tried with the pieces alone."""
+    runner_toml.parent.mkdir(exist_ok=True)
+    address, key = 'address = "http://127.0.0.1:1"', f'key = "{WRONG}"'
+    for piece in PIECES if place == 'key' else (WRONG, *PIECES):
+        line = KEY_PLACES[place].replace('{P}', piece)
+        if place == 'address':
+            body = f'{line}\n{key}\n'
+        elif place == 'key':
+            body = f'{address}\n{line}\n'
+        else:
+            body = f'{address}\n{key}\n{line}\n'
+        runner_toml.write_text(body)
+        with pytest.raises(Refused) as no:
+            config.read(runner_toml)
+        said = no.value.said
+        assert piece not in said, said
+        assert not config.holds_key(said, WRONG), said
+        assert '\n' not in said, said
+
+
 @pytest.mark.parametrize(
     ('lines', 'why'),
     [
-        ('room = "3"', 'room is a whole number'),
-        ('room = true', 'room is a whole number'),
-        ('root = 3', 'root is text'),
-        ('repos = "github.com/me/*"', 'repos is a list'),
-        ('headers = "X-Test"', 'headers is a set of named values'),
-        ('[headers]\n"X-Test" = 12345', r'X-Test in \[headers\] .* between quotes'),
+        ('room = "3"', 'the line `room` must be a whole number, so write it without quotes'),
+        ('room = true', 'the line `room` must be a whole number'),
+        ('root = 3', 'the line `root` must be text, so write it between quotes'),
+        ('repos = "github.com/me/*"', 'the line `repos` must be a list, so write it in brackets'),
+        ('headers = "X-Test"', 'the line `headers` must be a set of named values'),
+        ('[headers]\n"X-Test" = 12345', r'a header in \[headers\] .* between quotes'),
         ('[environment]\nROOM = 3', r'\[environment\] .* between quotes'),
         ('[rewrite]\nthere = 3', r'\[rewrite\] .* between quotes'),
     ],
@@ -310,6 +416,35 @@ def test_a_line_of_the_wrong_type_in_runner_toml_is_named(lines: str, why: str, 
     assert str(runner_toml) in str(no.value)
     assert not shows(str(no.value), WRONG)
     assert '12345' not in str(no.value)
+
+
+@pytest.mark.parametrize(
+    ('lines', 'named'),
+    [
+        ('room = "3"', 'room'),
+        ('repos = "github.com/me/*"', 'repos'),
+        ('frob = 1', 'frob'),
+        (f'{WRONG} = 1', None),  # a name that may be a key is not shown
+        ('frob = 1\n[headers]\n"X-Test" = 12345', 'frob'),
+    ],
+)
+def test_a_wrong_line_is_named_in_one_sentence_that_says_what_to_do(
+    lines: str, named: str | None, runner_toml: Path
+) -> None:
+    runner_toml.parent.mkdir()
+    runner_toml.write_text(f'address = "http://127.0.0.1:1"\nkey = "{WRONG}"\n{lines}\n')
+    with pytest.raises(Refused) as no:
+        config.read(runner_toml)
+    said = no.value.said
+    assert said and '\n' not in said and said.endswith('.') and said.count('. ') == 0, said
+    assert str(runner_toml) in said
+    assert not shows(said, WRONG)
+    assert '12345' not in said
+    if named:
+        assert f'`{named}`' in said
+    else:
+        assert 'as it may be a key' in said
+    assert 'write it' in said or 'take it out' in said or 'take them out' in said, said
 
 
 def test_the_keys_are_not_in_what_a_log_may_show(runner_toml: Path) -> None:
