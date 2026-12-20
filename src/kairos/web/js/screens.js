@@ -1,6 +1,5 @@
 // The screens of a project: its links, and those it brought, which are panels of the kairos-sdk.
 import { Panels } from './panels.js';
-import { withLead } from './leads.js';
 import { html, useState, Icon, useData, act, go, day, Dialog, Problem, mayChange, mayRule } from './lib.js';
 
 export const KIND_ICON = { panels: 'layout-dashboard', links: 'link' };
@@ -46,8 +45,7 @@ export function Pages({ project }) {
   const here = (useData(`projects/${project.id}/screens`, project.id, ['screens']).data || []).filter((one) => !one.standard);
   const gone = useData(`projects/${project.id}/removed-screens`, project.id, ['screens']).data || [];
   const keeper = (one) => project.team.find((who) => who.id === one.settings.kept_by)?.name;
-  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Pages</h2><p class="dim" style="margin-bottom:6px">The agents make these, keep them true and remove them. Tell the orchestrator or Design what you want to see, and which agent keeps it. A page that was removed can come back.</p>
-    ${project.team.some((one) => one.lead && one.id === 'design') && html`<a class="btn" style="margin-bottom:10px" href=${withLead(`/p/${project.id}/settings/pages`, 'design')}><${Icon} name="plus" size=${14} />Ask Design for a page</a>`}
+  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Pages</h2><p class="dim" style="margin-bottom:6px">The agents make these, keep them true and remove them. Tell the orchestrator what you want to see, and which agent keeps it. A page that was removed can come back.</p>
     ${here.map((one) => html`<a class="row" key=${one.id} style="padding:5px 0" href=${`/p/${project.id}/screens/${one.id}`}><${Icon} name=${one.settings.icon || KIND_ICON[one.kind]} size=${15} cls="dim" /><b>${one.title}</b><span class="dim cut grow">${keeper(one) ? `Kept by ${keeper(one)}${one.settings.changes ? `: ${one.settings.changes}` : ''}` : 'No agent keeps this one'}</span></a>`)}
     ${gone.map((one) => html`<div class="row" key=${one.id} style="padding:5px 0"><${Icon} name="x" size=${15} cls="faint" /><span class="faint cut grow">${one.title}, removed ${day(one.removed)}</span><button type="button" class="btn quiet" aria-label=${`Bring back ${one.title}`} onClick=${() => act('POST', `projects/${project.id}/removed-screens/${one.id}`)}>Bring back</button></div>`)}</section>`;
 }

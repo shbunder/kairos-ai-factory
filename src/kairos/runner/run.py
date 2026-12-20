@@ -407,7 +407,7 @@ class Runner:
             scheduled=scheduled, most_cost=job.get('most_cost', 0),
         )  # fmt: skip
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
-            old.stop()  # two programs never follow the same work, nor are the same lead
+            old.stop()  # two programs never follow the same work, nor are the same orchestrator
         self.tell(job['session'], {'state': 'starting', 'folder': str(folder)})
         running = Running(agent, order, self.tell)
         fresh = begun.with_suffix('.new')

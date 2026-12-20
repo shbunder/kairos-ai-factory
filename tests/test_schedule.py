@@ -103,7 +103,7 @@ def test_the_list_is_empty_and_only_the_owner_changes_it(hub: Hub, people: Peopl
     'wrong',
     [
         {'name': ' '}, {'name': 'a\nb'}, {'role': 'nobody-wrote-it'}, {'role': 'orchestrator'},
-        {'role': 'architect'}, {'every': 'hour'}, {'day': 7}, {'every': 'month', 'day': 31},
+        {'every': 'hour'}, {'day': 7}, {'every': 'month', 'day': 31},
         {'every': 'month', 'day': 0}, {'at': '6:00'}, {'at': '24:00'}, {'zone': 'Nowhere/Here'},
         {'zone': '../passwd'}, {'machine': 'none'}, {'minutes': 0}, {'minutes': 2000}, {'cost': -1.0},
         {'cost': float('nan')},
@@ -357,7 +357,7 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
         'about': 'x', 'repo': 'https://github.com/a/b', 'project': project, 'path': 'design/x', 'body': 'x',
         'content': {'columns': []}, 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
         'new': [{'title': 'x'}],
-        'question': 'May I?', 'what': 'x', 'why': 'x', 'lead': 'design', 'answer': 'x',
+        'question': 'May I?', 'what': 'x', 'why': 'x', 'answer': 'x',
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     went = set()
@@ -370,7 +370,10 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
             told['id'] = store.all('SELECT id FROM sessions')[0]['id']
         ok, said = call(hub, tool.name, headers, **told)
         went |= {tool.name} if ok else set()
-        no = ('A session on a schedule adds', 'cannot add projects', 'does not change the rules')
+        no = (
+            'A session on a schedule adds', 'cannot add projects', 'does not change the rules',
+            'Only a session the owner opened by hand',
+        )  # fmt: skip
         assert ok or any(one in said for one in no), (tool.name, said)
     assert len(changing) > 15 and went == {'add_ticket', 'comment'}
     assert tickets.get(store, project, 'T-1')['state'] == 'ready'

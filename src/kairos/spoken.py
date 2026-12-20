@@ -1,4 +1,4 @@
-"""What a lead is told, and who says it. Everything it hears is built here, by `build`.
+"""What the orchestrator is told, and who says it. Everything it hears is built here, by `build`.
 
 Two parts. Above the line `OWNERS`, each line is: who speaks, one of the sentences in `SAYS`, and then values,
 each with its label and in quotes, in which a line break is written out: so no text can begin a line. Below
@@ -23,7 +23,7 @@ from kairos.who import KAIROS, Who
 
 OWNERS = "=== The owner's own words, from here to the end of this message ==="
 MAYBE = 'maybe told before'
-OWN = 1500  # of what a lead said itself, a fresh one gets this much
+OWN = 1500  # of what the orchestrator said itself, a fresh one gets this much
 
 # All that is ever said outside quotes. Messages are kept with these keys, so one that was used stays.
 SAYS = {
@@ -52,14 +52,15 @@ SAYS = {
     'option': 'gave that question this option',
     'answer': 'answered a question',
     'chose': 'chose an option of a question',
-    # a session asks a lead; the words after `text` are the session's, never the owner's
-    'lead_asked': 'asked you a question. Answer it with the tool `answer_lead_question` and its number.'
+    # a session opened by hand asks the orchestrator; the words after `text` are the session's, never the
+    # owner's
+    'asked': 'asked you a question. Answer it with the tool `answer_question` and its number.'
     " Your answer is advice, not the owner's yes",
     # decisions
     'decided': 'a decision was made, and the owner overturned it',
     'overturned': 'overturned a decision, and says what holds instead',
     'look_back': 'the tool `decisions` shows what that decision was. See what was built on it',
-    # to the lead itself
+    # to the orchestrator itself
     'wrote': 'wrote to you',
     'said': 'said',
     'restarted': 'the machine restarted while you worked. See where you were, and go on',
@@ -109,7 +110,7 @@ says of itself."""
 
 
 class Told(str):
-    """A text made by `build`. The floor gives a lead no other."""
+    """A text made by `build`. The floor gives the orchestrator no other."""
 
 
 @dataclass(frozen=True)
@@ -187,12 +188,12 @@ def build(now: Iterable[Entry], earlier: Iterable[Entry] = ()) -> Told:
 
 
 def kept(entries: Iterable[Entry]) -> list[Row]:
-    """As a message keeps them, for a lead that starts afresh later."""
+    """As a message keeps them, for the orchestrator that starts afresh later."""
     return [{name: value for name, value in asdict(one).items() if name != 'again'} for one in entries]
 
 
 def again(message: Row) -> list[Entry]:
-    """The entries of an earlier message. Only the lead's own words are cut."""
+    """The entries of an earlier message. Only the orchestrator's own words are cut."""
     if message['entries']:
         return [_read(one) for one in message['entries']]
     if message['who'] == message['lead']:
