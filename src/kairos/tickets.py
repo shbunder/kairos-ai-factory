@@ -304,6 +304,13 @@ def enters(
         _room(store, project, settings, state, key)
 
 
+def _may_group(store: Store, who: Who, what: str) -> None:
+    """A gate, and what a gate covers, is set by the orchestrator and by people. A session Kairos started
+    sets neither: it would make its own ticket a gate and take the others with it."""
+    if who.session is not None and not _is_lead(store, who):
+        raise Refused(f'Only the orchestrator and people {what}.', 403)
+
+
 def _check_covers(store: Store, project: str, key: str, type: str, covers: list[str]) -> None:
     if covers and type != 'gate':
         raise Refused('Only a gate covers other tickets.')
@@ -330,10 +337,12 @@ def add(
     state: str = '',
     quiet: bool = False,
     history: bool = False,
+    under: str = '',
     **fields: Any,
 ) -> Row:
     """`history`: it comes from an earlier board, so it may already stand where only the owner moves one.
-    That counts for a session the owner opened by hand, not for one Kairos started."""
+    That counts for a session the owner opened by hand, not for one Kairos started.
+    `under`: an open gate it is added under, such as a finding from a test. Any session may do that."""
     who.may_add(project)
     settings = projects.get(store, project)['settings']
     states = [s['id'] for s in settings['states']]
@@ -342,6 +351,8 @@ def add(
         raise Refused(f'{state} is not a state here. Choose from: {", ".join(states)}.')
     chosen = {k: v for k, v in fields.items() if k in EDITABLE and v is not None}
     _check_scheduled_adds(who, states[0], state, {**chosen, 'key': key})
+    if chosen.get('type') == 'gate' or chosen.get('covers'):
+        _may_group(store, who, 'make a ticket a gate, or say what a gate covers')
     if chosen.get('assignee'):
         _check_hands_out(store, who, project, {'assignee': ''})
     with store.change():
@@ -371,11 +382,30 @@ def add(
             **chosen,
         )
         store.index(project, 'ticket', key, f'{key} {title}', _text(chosen))
+        if under:
+            _cover(store, who, project, under, key)
         if not quiet:
             type = chosen.get('type', 'story')
             note(store, project, key, 'new', f'New {type}: {title}', who, title=title, type=type)
     store.tell(project, 'tickets')
     return get(store, project, key)
+
+
+def _cover(store: Store, who: Who, project: str, gate: str, key: str) -> None:
+    """Puts `key` under the open gate `gate`, as a test does: only the gate's list of what it covers grows."""
+    over = get(store, project, gate)
+    if over['type'] != 'gate' or gate in closed_keys(store, project):
+        raise Refused(f'{gate} is not an open gate.', 409)
+    covers = [*over['covers'], key]
+    _check_covers(store, project, gate, 'gate', covers)
+    store.set(
+        'tickets',
+        {'project': project, 'key': gate},
+        covers=covers,
+        version=over['version'] + 1,
+        updated=now(),
+    )
+    note(store, project, gate, 'edit', 'Changed covers', who)
 
 
 def _text(ticket: Row) -> str:
@@ -402,6 +432,8 @@ def edit(
         if chosen:
             _clean(store, project, chosen, key)
             after = {**ticket, **chosen}
+            if 'covers' in chosen or 'gate' in (ticket['type'], chosen.get('type')):
+                _may_group(store, who, 'make a ticket a gate, or say what a gate covers')
             _check_covers(store, project, key, after['type'], after['covers'])
             if 'assignee' in chosen:
                 _check_hands_out(store, who, project, ticket)
@@ -671,6 +703,10 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
         settings = projects.get(store, project)['settings']
         theirs = store.one('SELECT * FROM sessions WHERE id = ?', session)
         _check_can_have_one(who, project, theirs)
+        if theirs and theirs['ours'] and theirs['ticket'] not in (None, key):
+            raise Refused(
+                f'{theirs["ticket"]} is the ticket this session was started on, and it keeps it.', 409
+            )
         if who.session is None and who.bound:
             _check_theirs(store, who, session, theirs)
         left = [] if theirs and theirs['ours'] else _held(store, session, project, key)

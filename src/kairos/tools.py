@@ -183,11 +183,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             'priority': priority, 'blocked_by': blocked_by or [], 'covers': covers or [],
             'assignee': assignee,
         }  # fmt: skip
-        with store.change():
-            made = tickets.add(store, me, id, title, key, state, **fields)
-            if gate:
-                over = tickets.get(store, id, gate)
-                tickets.edit(store, me, id, gate, covers=[*over['covers'], made['key']])
+        made = tickets.add(store, me, id, title, key, state, under=gate, **fields)
         return _brief(made)
 
     @mcp.tool(annotations=change)

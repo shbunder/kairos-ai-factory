@@ -181,6 +181,7 @@ A gate is a ticket of the type `gate` that covers other tickets. It stands on th
 - A gate can be worked on once every ticket under it came as far as the gate stands. Until then it waits, and the board shows for which tickets.
 - Who works on a gate follows from where it stands: the project's setting *Who works on a gate*. The usual two: a `lander` puts the reviewed branches on the main branch together, and a `tester` then tests what landed.
 - A ticket under a gate closes only with its gate. When the gate is done, everything under it is done.
+- Only the orchestrator and people make a ticket a gate or say what a gate covers. Any session may add a ticket under an open gate, as a tester does with a finding from its test; that is the one way a session changes what a gate covers.
 - A test that finds something adds the finding under the same gate and moves the gate back. The gate waits until the finding is built, and is then landed and tested again. That is the loop.
 
 Which states a project has, and which role works where, is the project's own setting. What a lander or tester does exactly is the project's own document (`roles/lander`, `roles/tester`): one project tests after every merge, another once a night.
