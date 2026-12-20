@@ -211,6 +211,7 @@ HOPS = 5  # how many imports deep an @import may go, as Claude Code allows
 IMPORT = re.compile(r'(?<![\w@])@([^\s@]+)')  # `@path`, not in the middle of a word or an address
 TAKEN_BYTES = 64_000  # the most memory text a session is given, in bytes of the files of main
 TAKEN_FILES = 40  # the most files of main read for it: the memory files, their imports and nested ones
+SAY_BYTES = 2_000  # kept back from TAKEN_BYTES for the one closing sentence, which names what was left out
 
 
 def _prompt_file(order: Order) -> Path:
@@ -239,18 +240,12 @@ def _memory(main: Path | None, ref: str) -> str:
         if text is not None:
             parts.append(taken.expand(rel, text, (rel,)))
     for rel in taken.nested():
-        text = taken.take(rel)
+        head = f'The CLAUDE.md of {posixpath.dirname(rel)}, as main has it:\n\n'
+        text = taken.take(rel, extra=len(head.encode()))  # its heading counts against the cap too
         if text is not None:
-            parts.append(
-                f'The CLAUDE.md of {posixpath.dirname(rel)}, as main has it:\n\n'
-                + taken.expand(rel, text, (rel,))
-            )
+            parts.append(head + taken.expand(rel, text, (rel,)))
     if taken.left:
-        parts.append(
-            f'Not all of the memory of main is here: at most {TAKEN_FILES} files and '
-            f'{TAKEN_BYTES // 1000} KB are given, and these were left out, so they are not in your '
-            'instructions: ' + ', '.join(dict.fromkeys(taken.left)) + '.'
-        )
+        parts.append(taken.closing())
     return '\n\n'.join(parts)
 
 
@@ -272,6 +267,32 @@ class _Taken:
         self.count = 0
         self.left: list[str] = []
 
+    def closing(self) -> str:
+        """The one sentence at the end of the memory: what was left out, named as far as the room under
+        TAKEN_BYTES goes, and how many more were left out. The sentence is inside that limit too."""
+        names = list(dict.fromkeys(self.left))
+        says = (
+            f'Not all of the memory of main is here: at most {TAKEN_FILES} files and '
+            f'{TAKEN_BYTES // 1000} KB are given, and these were left out, so they are not in your '
+            'instructions'
+        )
+        room = (
+            TAKEN_BYTES
+            - self.size
+            - len(f'{says}, and {len(names)} more were left out, none of them named here.'.encode())
+        )
+        named = []
+        for name in names:
+            if len(name.encode()) + 2 > room:
+                break
+            room -= len(name.encode()) + 2
+            named.append(name)
+        more = len(names) - len(named)
+        if not named:
+            return f'{says}, and {more} more were left out, none of them named here.'
+        listed = ', '.join(named)
+        return f'{says}: {listed}' + (f', and {more} more were left out.' if more else '.')
+
     def nested(self) -> list[str]:
         """The CLAUDE.md files of the folders below the top, other than .claude's, in order."""
         return sorted(
@@ -280,13 +301,14 @@ class _Taken:
             if posixpath.basename(path) == 'CLAUDE.md' and '/' in path and not path.startswith('.claude/')
         )
 
-    def take(self, rel: str) -> str | None:
-        """The text of a file of main, or None when the caps leave it out: it is then named as left out."""
+    def take(self, rel: str, extra: int = 0) -> str | None:
+        """The text of a file of main, or None when the caps leave it out: it is then named as left out.
+        `extra` is the bytes of what is written around the text, such as its heading."""
         if self.count < TAKEN_FILES:
             data = _git(self.main, 'cat-file', 'blob', self.files[rel])
-            if self.size + len(data) <= TAKEN_BYTES:
+            if self.size + len(data) + extra <= TAKEN_BYTES - SAY_BYTES:
                 self.count += 1
-                self.size += len(data)
+                self.size += len(data) + extra
                 return data.decode('utf-8', 'replace')
         self.left.append(rel)
         return None

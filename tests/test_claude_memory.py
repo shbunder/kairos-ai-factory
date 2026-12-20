@@ -8,6 +8,7 @@ Each test here fails without the rule it names.
 """
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -15,7 +16,7 @@ import pytest
 
 from kairos.errors import Refused
 from kairos.runner.agents import Order
-from kairos.runner.agents.claude_code import TAKEN_BYTES, TAKEN_FILES, ClaudeCode, _memory
+from kairos.runner.agents.claude_code import SAY_BYTES, TAKEN_BYTES, TAKEN_FILES, ClaudeCode, _memory
 
 pytestmark = pytest.mark.usefixtures('own_folder')
 
@@ -249,12 +250,25 @@ def test_the_text_of_main_is_capped_and_one_sentence_says_what_was_left_out(tmp_
 
 
 def test_the_bytes_of_main_are_capped_too(tmp_path: Path) -> None:
-    files = {'CLAUDE.md': 'Big: BIGMARK-1301. ' + 'y' * (TAKEN_BYTES - 100)}
+    files = {'CLAUDE.md': 'Big: BIGMARK-1301. ' + 'y' * (TAKEN_BYTES - SAY_BYTES - 100)}
     files['sub/CLAUDE.md'] = 'Over: OVERMARK-1302. ' + 'z' * 500
     text = _memory(_main(tmp_path, files), 'HEAD')
 
     assert 'BIGMARK-1301' in text and 'OVERMARK-1302' not in text
     assert 'Not all of the memory of main is here' in text and 'sub/CLAUDE.md' in text
+
+
+def test_the_names_of_what_was_left_out_are_capped_too(tmp_path: Path) -> None:
+    # 300 nested files with long paths: 40 are taken, and the 260 left out would name more than 64 KB.
+    files = {f'd{n:03}/' + 'x' * 200 + '/' + 'y' * 100 + '/CLAUDE.md': f'Sub {n}.' for n in range(300)}
+    text = _memory(_main(tmp_path, files), 'HEAD')
+
+    assert len(text.encode()) <= TAKEN_BYTES  # the sentence is inside the same limit
+    tail = re.search(r'and (\d+) more were left out\.$', text)
+    assert tail is not None  # one closing sentence says how many more were left out
+    named = text.count('/CLAUDE.md')  # only the names of what was left out end so
+    assert named > 0 and named + int(tail.group(1)) == 300 - TAKEN_FILES
+    assert text.count('Not all of the memory of main is here') == 1
 
 
 def test_no_memory_is_an_empty_prompt(tmp_path: Path) -> None:
