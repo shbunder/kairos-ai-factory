@@ -115,6 +115,12 @@ def test_the_chat_is_one_log_and_one_box_under_the_orchestrators_name(files: Pat
     assert 'Talk' in json.loads(shown) and 'Conductor' in shown
 
 
+@pytest.mark.parametrize('role', ['member', 'guest'])
+def test_nobody_but_who_rules_gets_the_chat(files: Path, role: str) -> None:
+    ask = f"console.log(Chat({{ ...given, project: {{ ...given.project, role: '{role}' }} }}))"
+    assert in_files(files, ask) == 'null'
+
+
 def test_a_new_agent_gets_an_id_the_hub_takes(files: Path) -> None:
     ask = "const { idOf } = await import('./settings.js'); console.log(idOf(%s))"
     for name, id in (

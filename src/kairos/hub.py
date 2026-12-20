@@ -89,6 +89,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
 
     hub = FastAPI(title='Kairos', docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     hub.state.store = store
+    floor.end_former_leads(store)
     hub.state.door = door
     hub.state.version = page.version(WEB)
 

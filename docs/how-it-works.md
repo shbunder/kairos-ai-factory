@@ -284,7 +284,7 @@ A field of a ticket, a document or a message that is not of the type it must hav
 |---|---|---|
 | Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
-| Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, role texts, screens, sessions, a project's settings. Not: switch on that the orchestrator coordinates, change how freely they work, say which states are yours alone, change which decisions are yours, or say with which program, and so where, agents work |
+| Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, role texts, screens, sessions, a project's settings. Not: switch on that the orchestrator coordinates, change how freely they work, say which states are yours alone, or say with which program, and so where, agents work |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator takes no ticket itself, and has every ticket of the project, gates, sessions, and which agent a ticket is for. One on a schedule: only new findings and comments |
 
 **A key belongs to a person, and does no more than that person may.** A member makes and ends keys of their own for Claude Code, on the page. You see every key with whose it is, and can end each. Only you make a key for a machine.

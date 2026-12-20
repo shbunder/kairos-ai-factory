@@ -194,8 +194,6 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
         raise Refused(f'Unknown settings: {", ".join(sorted(unknown))}. Known: {", ".join(DEFAULTS)}.')
     _check_kinds(given)
     merged = {**before, **given}
-    if isinstance(merged['agents'], list):
-        merged['agents'] = _agents_now(merged['agents'])
     check_states(merged['states'])
     _check_agents(merged['agents'])
     _check_workers(merged)

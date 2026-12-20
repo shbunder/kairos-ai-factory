@@ -148,9 +148,10 @@ def test_an_agent_from_an_earlier_version_that_was_a_lead_is_left_out(store: Sto
     # The owner changes something else, and what is kept from then on is as it is read.
     projects.update(store, OWNER, project, settings={'check': 'make check'})
     assert store.one('SELECT settings FROM projects WHERE id = ?', project)['settings']['agents'] == today
-    # Nor does one come back in when it is sent.
-    sent = [*today, {'id': 'product', 'name': 'Product', 'lead': True, 'about': 'x', 'colour': 2}]
-    projects.update(store, OWNER, project, settings={'agents': sent})
+    # One that is sent as a lead today is refused, and not left out without a word.
+    sent = [*today, {'id': 'product', 'name': 'Product', 'lead': True}]
+    with pytest.raises(Refused, match='An agent has an id, a name'):
+        projects.update(store, OWNER, project, settings={'agents': sent})
     assert projects.get(store, project)['settings']['agents'] == today
 
 
@@ -194,12 +195,11 @@ def test_the_orchestrator_is_not_the_worker_of_a_state(store: Store, project: st
     assert projects.get(store, project)['settings'] == before
 
 
-def test_an_agent_with_tickets_does_not_go_when_it_is_sent_as_a_lead(store: Store, box: str) -> None:
+def test_an_agent_with_tickets_does_not_go(store: Store, box: str) -> None:
     tickets.add(store, OWNER, box, 'One', key='T-1', assignee='tester')
+    without = [one for one in agents(store) if one['id'] != 'tester']
     with pytest.raises(Refused, match='T-1 is still for tester'):
-        projects.update(
-            store, OWNER, box, settings={'agents': agents(store, tester={'lead': True}), 'gate_workers': {}}
-        )
+        projects.update(store, OWNER, box, settings={'agents': without, 'gate_workers': {}})
     assert 'tester' in ids(projects.get(store, box)['settings'])
 
 

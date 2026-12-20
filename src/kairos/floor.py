@@ -1279,6 +1279,20 @@ def tell_answers(store: Store) -> None:
                 asks.untake(store, ask['id'], str(nobody))
 
 
+def end_former_leads(store: Store) -> int:
+    """An earlier version had more agents to talk to, and an orchestrator for each person. Their sessions are
+    over, and their keys are dead: nothing they could do then holds for them today. Done when the hub starts;
+    says how many it ended."""
+    former = store.all(
+        "SELECT id FROM sessions WHERE lead_of IS NOT NULL AND (role != ? OR lead_of != '')"
+        " AND state NOT IN ('ended', 'failed')",
+        crew.ORCHESTRATOR,
+    )
+    for one in former:
+        end(store, one['id'], 'ended', 'Kairos has no such agent any more.')
+    return len(former)
+
+
 def is_lead(one: Row) -> bool:
     """A session of the orchestrator. It works for the whole project, and there is one at a time."""
     return one['lead_of'] is not None
@@ -2114,7 +2128,8 @@ def _tell_waiting(store: Store, project: str) -> None:
     """The questions of sessions that waited for the orchestrator are told once: when it is at work for
     another reason, or may be woken now. Until then they keep waiting, and a restart of the hub loses none."""
     for row in store.all(
-        'SELECT * FROM lead_questions WHERE project = ? AND lead = ? AND told IS NULL ORDER BY at',
+        "SELECT * FROM lead_questions WHERE project = ? AND lead = ? AND person = '' AND told IS NULL"
+        ' ORDER BY at',
         project,
         crew.ORCHESTRATOR,
     ):

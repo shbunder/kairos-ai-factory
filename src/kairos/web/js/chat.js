@@ -1,12 +1,14 @@
 // The one place on the page to talk to the orchestrator, with the log of what it was told and said. It runs as a
 // session on one of the machines.
-import { html, useRef, useState, useEffect, Icon, useData, act, Markdown, Say, ago } from './lib.js';
+import { html, useRef, useState, useEffect, Icon, useData, act, Markdown, Say, ago, mayRule } from './lib.js';
 import { orchestratorNow } from './orchestrator.js';
 
 const Shut = ({ close }) => html`<button class="tool" title="Close the chat" aria-label="Close the chat" onClick=${close}><${Icon} name="x" size=${15} /></button>`;
 
+// Only for whoever rules the project: the hub gives nobody else the log.
 export function Chat({ width, close, ...more }) {
-  const name = more.project.team.find((one) => one.id === 'orchestrator').name;
+  if (!mayRule(more.project)) return null;
+  const name = more.project.team.find((one) => one.id === 'orchestrator')?.name || 'Orchestrator';
   return html`<aside class="side panel" style=${`--chat:${width}px`} aria-label=${`The conversation with ${name}`}><div class="head"><h1 class="tab on">${name}</h1><span class="grow"></span><${Shut} close=${close} /></div><${Talk} name=${name} ...${more} /></aside>`;
 }
 
