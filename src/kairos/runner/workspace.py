@@ -20,6 +20,8 @@ _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
 _ID = re.compile(r'[a-z][a-z0-9-]*')  # a project
 
 ONCE = 'once'  # the folder with the copies that are thrown away
+WORK = 'work'  # the folder with one worktree per branch
+CLAUDE = '.claude'  # the folder of settings; on a Mac `.Claude` is the same folder
 SETTINGS = (
     'settings'  # the files of .claude/ that Claude Code reads as settings: settings.json, settings.local.json
 )
@@ -101,7 +103,7 @@ class Workspaces:
         """A folder of its own for this branch. The same branch always gets the same folder."""
         branch = _branch(branch)
         main = self.refresh(project, repo)
-        folder = self.root / project / 'work' / branch.replace('/', '--')
+        folder = self.root / project / WORK / branch.replace('/', '--')
         with self._lock:
             if (folder / '.git').exists():
                 return folder
@@ -158,41 +160,57 @@ class Workspaces:
             self.throw_away(folder)
 
     def same_settings(self, project: str, base: str, folder: Path) -> None:
-        """Refuses unless the `.claude/settings*` files of this folder are those of the project's main branch,
-        as the runner last fetched it. Claude Code runs the hooks of such a file outside the permission
-        checks, so a file that a branch committed, or that stands here unversioned, would run them. What
-        cannot be compared is refused too."""
+        """Refuses unless the `.claude/settings*` files of this folder are those of the project's main branch.
+        Claude Code runs the hooks of such a file outside the permission checks, so a file that a branch
+        committed, or that stands here unversioned, would run them. What cannot be compared is refused too.
+
+        Names are compared without regard to capitals, as a Mac takes `.Claude` and `SETTINGS.json` for
+        `.claude` and `settings.json`; a name with capitals is refused on every system. The main branch is
+        what the last fetch of the repository had: every road to a session fetches first (`refresh`), so
+        `origin/<base>` is never older than that start."""
         ref = f'origin/{_branch(base)}'
         try:
-            theirs = self._settings_on(self.clone(project), ref)
-        except Refused as no:
-            raise Refused(
-                f'The Claude settings of this folder cannot be compared with {base}, so no session starts'
-                f' here: {no.said}'
-            ) from None
-        here = folder / '.claude'
-        if here.is_symlink():
-            raise Refused(_refuse(['.claude is a link here'], base))
-        names = (
-            {one.name for one in here.iterdir() if one.name.startswith(SETTINGS)} if here.is_dir() else set()
-        )
-        differ = []
-        for name in sorted(names | set(theirs)):
-            now = self._settings_here(folder, here / name)
-            if now != theirs.get(name, ''):
-                differ.append(_differs(f'.claude/{name}', now, theirs.get(name, ''), base))
+            theirs, theirs_dirs = self._settings_on(self.clone(project), ref)
+        except Refused:
+            raise Refused(_cannot_compare(base)) from None
+        dirs = sorted({one.name for one in folder.iterdir() if _is_claude(one.name)} | theirs_dirs)
+        differ = [
+            f'{name} is written with capitals; the folder is {CLAUDE}' for name in dirs if name != CLAUDE
+        ]
+        now, here = self._settings_now(folder, dirs, base)
+        differ += here + _compare(now, theirs, base)
         if differ:
-            raise Refused(_refuse(differ, base))
+            raise Refused(_refuse(differ, base, _step(folder, base)))
 
-    def _settings_on(self, main: Path, ref: str) -> dict[str, str]:
-        """The blob of each settings file that `ref` has directly in .claude/."""
+    def _settings_now(
+        self, folder: Path, dirs: list[str], base: str
+    ) -> tuple[dict[str, tuple[str, str]], list[str]]:
+        """The settings files here, by lower-case name: (name as it is, blob or what it is instead). And what
+        is wrong with a `.claude` folder that is a link."""
+        now: dict[str, tuple[str, str]] = {}
+        links: list[str] = []
+        for name in dirs:
+            path = folder / name
+            if path.is_symlink():
+                links.append(_differs(name, 'a link', '', base))
+            elif path.is_dir():
+                for one in path.iterdir():
+                    if _is_settings(one.name):
+                        now[one.name.lower()] = (one.name, self._settings_here(folder, one))
+        return now, links
+
+    def _settings_on(self, main: Path, ref: str) -> tuple[dict[str, str], set[str]]:
+        """The blob of each settings file that `ref` has directly in a `.claude` folder, and the names of
+        those folders, whatever their capitals: the top of the repository is listed for them."""
+        dirs = {one for one in self._git(main, 'ls-tree', '--name-only', ref).splitlines() if _is_claude(one)}
         theirs: dict[str, str] = {}
-        for line in self._git(main, 'ls-tree', '-r', ref, '--', '.claude').splitlines():
-            meta, path = line.split('\t', 1)
-            name = path.removeprefix('.claude/')
-            if '/' not in name and name.startswith(SETTINGS):
-                theirs[name] = meta.split()[2]
-        return theirs
+        for name in dirs:
+            for line in self._git(main, 'ls-tree', '-r', ref, '--', name).splitlines():
+                meta, path = line.split('\t', 1)
+                inside = path.removeprefix(f'{name}/')
+                if '/' not in inside and _is_settings(inside):
+                    theirs[inside] = meta.split()[2]
+        return theirs, dirs
 
     def _settings_here(self, folder: Path, path: Path) -> str:
         """The blob of this file, or what it is instead: a link, a folder, or '' for no file."""
@@ -306,6 +324,24 @@ def _branch(name: str) -> str:
     return name
 
 
+def _compare(now: dict[str, tuple[str, str]], theirs: dict[str, str], base: str) -> list[str]:
+    """Each settings file here against main's, matched without regard to capitals. A name with capitals is
+    refused, so a match on the lower case is never taken for the file itself."""
+    differ = [
+        f'.claude/{name} is written with capitals; the name has to be in lower case'
+        for name in sorted({n for n, _ in now.values()} | set(theirs))
+        if name != name.lower()
+    ]
+    want = {name.lower(): (name, blob) for name, blob in theirs.items()}
+    for key in sorted(now.keys() | want.keys()):
+        shown = (now.get(key) or want[key])[0]
+        have = now.get(key, ('', ''))[1]
+        main_has = want.get(key, ('', ''))[1]
+        if have != main_has:
+            differ.append(_differs(f'.claude/{shown}', have, main_has, base))
+    return differ
+
+
 def _differs(name: str, now: str, want: str, base: str) -> str:
     """`now` and `want` are blobs, or '' for no file; `now` may also say what it is instead."""
     if now in ('a link', 'a folder'):
@@ -317,10 +353,45 @@ def _differs(name: str, now: str, want: str, base: str) -> str:
     return f'{name} differs from {base}'
 
 
-def _refuse(differ: list[str], base: str) -> str:
+def _is_claude(name: str) -> bool:
+    return name.lower() == CLAUDE
+
+
+def _is_settings(name: str) -> bool:
+    return name.lower().startswith(SETTINGS)
+
+
+def _cannot_compare(base: str) -> str:
     return (
-        f'This folder has Claude settings that differ from the main branch {base} of the project: '
-        f'{"; ".join(differ)}. Claude Code runs the hooks in such a file outside the permission checks, so'
-        ' no session starts here. Put back what {base} has in this folder (remove the file when {base} has'
-        f' none), or have the owner bring the change to {base} by hand.'
+        f'The Claude settings of this folder cannot be compared with {base}, so no session starts here: '
+        f'the branch {base} of the project could not be read. Check that this machine can reach the '
+        'repository and that the branch exists, then start again.'
+    )
+
+
+def _step(folder: Path, base: str) -> str:
+    """The step that works for this kind of folder: each is made again or changed by hand."""
+    if folder.parent.name == ONCE:
+        return (
+            'This folder is kept for a session on a schedule. If it holds nothing you need, remove '
+            f'{folder}: the next run of that session makes it again from the newest {base}. Work in it that '
+            'was never pushed goes with it.'
+        )
+    if folder.parent.name == WORK:
+        return (
+            f'If this branch is behind {base}, merge {base} into it and start again. Otherwise put back what '
+            f'{base} has in .claude on this branch (remove each file that {base} does not have), or have the '
+            f'owner bring the change to {base} by hand.'
+        )
+    return (
+        f'Put back what {base} has in .claude here: remove each file here that {base} does not have, and '
+        f'restore the others. Or have the owner bring the change to {base} by hand.'
+    )
+
+
+def _refuse(differ: list[str], base: str, step: str) -> str:
+    return (
+        f'This folder has Claude settings that differ from {base}, the main branch of the project: '
+        f'{"; ".join(differ)}. Claude Code runs the hooks in such a file outside the permission checks, so '
+        f'no session starts here. {step}'
     )
