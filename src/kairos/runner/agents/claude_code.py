@@ -12,9 +12,11 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order, claude_window
@@ -146,8 +148,11 @@ class ClaudeCode:
             out['trouble'] = 'Claude Code is signed out on this machine. Run: claude auth login'
         if ends := login.get('loginExpiresAt'):
             out['signed_in_until'] = datetime.fromisoformat(ends).timestamp()
-        out['plan'] = _plan(ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env))
-        out['windows'] = _windows(out['plan'], time.time())
+        now = time.time()
+        out['plan'] = _plan_lines(
+            ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env), now
+        )
+        out['windows'] = _windows(out['plan'], now)
         return out
 
     def connect(self, address: str, key: str) -> None:
@@ -246,41 +251,76 @@ WINDOWS = {
     'Current week (all models)': ('week', 'the weekly window', 7 * DAY),
     'Current session': ('five_hour', 'the five-hour window', 5 * 3600.0),
 }
+# What a reset reads as: `Dec 25, 2am (UTC)`, `Dec 25 at 3:30am (Europe/Brussels)`, or `6pm`. The month, the
+# day and the zone in brackets are each optional. The zone is an IANA name, or UTC.
 RESET = re.compile(
-    r'(?:([A-Za-z]{3}) (\d{1,2}), )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(UTC\))?', re.IGNORECASE
+    r'(?:([A-Za-z]{3}) (\d{1,2}),?(?: at)? )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^()]+)\))?',
+    re.IGNORECASE,
 )
 
 
+def _zone(name: str) -> tzinfo | None:
+    """The zone a reset names: `UTC`, or a name such as `Europe/Brussels`. None when this machine does not
+    know it."""
+    if name == 'UTC':
+        return UTC
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+
+
 def _when(text: str, now: float) -> int | None:
-    """`Dec 25, 2am (UTC)` as unix seconds. Claude Code gives no year: it is this year, or the next one when
-    that was half a year ago. `6pm` alone is the next such time of day after now. Without `(UTC)` the time is
-    this machine's."""
+    """`Dec 25, 2am (UTC)` or `Dec 25 at 3am (Europe/Brussels)` as unix seconds, on the zone's own clock with
+    its summer and winter time. Claude Code gives no year: it is the year that puts the reset nearest to now,
+    so a January reset read in December is the coming one. `6pm` alone is the next such time of day after now.
+    Without a zone the time is this machine's. None when the text is not a reset, or its zone or hour is not
+    one this machine can read."""
     found = RESET.fullmatch(text.strip())
     if found is None:
         return None
-    month, day, hour, minute, half = found.groups()
-    hour = int(hour) % 12 + (12 if half.lower() == 'pm' else 0)
-    zone = UTC if 'UTC' in text else None
-    if month is None:
-        at = datetime.fromtimestamp(now, zone).replace(
-            hour=hour, minute=int(minute or 0), second=0, microsecond=0
-        )
-        if at.timestamp() <= now:
-            at += timedelta(days=1)
-        return int(at.timestamp())
-    year = datetime.fromtimestamp(now, zone).year
-    try:
-        at = datetime(
-            year, datetime.strptime(month, '%b').month, int(day), hour, int(minute or 0), tzinfo=zone
-        )
-    except ValueError:
+    month, day, hour, minute, half, name = found.groups()
+    hour, minute = int(hour), int(minute or 0)
+    if not (1 <= hour <= 12 and minute < 60):
         return None
-    if at.timestamp() < now - HALF_A_YEAR:
-        at = at.replace(year=year + 1)
+    hour = hour % 12 + (12 if half.lower() == 'pm' else 0)
+    zone = _zone(name) if name else None
+    if name and zone is None:
+        return None
+    if month is None:
+        return _time_of_day(hour, minute, zone, now)
+    return _date(month, day, hour, minute, zone, now)
+
+
+def _time_of_day(hour: int, minute: int, zone: tzinfo | None, now: float) -> int:
+    at = datetime.fromtimestamp(now, zone).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if at.timestamp() <= now:
+        at += timedelta(days=1)
     return int(at.timestamp())
 
 
-HALF_A_YEAR = 182 * 86400.0
+def _date(month: str, day: str, hour: int, minute: int, zone: tzinfo | None, now: float) -> int | None:
+    try:
+        number = datetime.strptime(month, '%b').month
+    except ValueError:
+        return None
+    year = datetime.fromtimestamp(now, zone).year
+    options = []
+    for one in (year - 1, year, year + 1):
+        with suppress(ValueError):  # such as the 29th of February in a year without one
+            options.append(datetime(one, number, int(day), hour, minute, tzinfo=zone))
+    if not options:
+        return None
+    return int(min(options, key=lambda at: abs(at.timestamp() - now)).timestamp())
+
+
+def _plan_lines(text: str, now: float) -> list[Row]:
+    """The lines of the plan as the hub gets them, each with the unix time of its reset: None where the reset
+    cannot be read here. The hub names such a line, and it holds nothing."""
+    lines = _plan(text)
+    for line in lines:
+        line['reset_at'] = _when(line['resets'], now)
+    return lines
 
 
 def _windows(lines: list[Row], now: float) -> list[Row]:
