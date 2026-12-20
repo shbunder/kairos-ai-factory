@@ -57,9 +57,9 @@ class ClaudeCode:
             '--replay-user-messages',  # it repeats each message at the moment it reads it
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
             '--permission-mode', order.permission_mode, '--append-system-prompt', order.role_text,
-            # No file-based settings: a .claude/settings*.json committed on a branch runs nothing. The
-            # runner's own settings (--settings) still apply, and CLAUDE.md is read as before.
-            '--setting-sources', '', '--settings', json.dumps(self._settings(order.notes)),
+            # The project's own settings and CLAUDE.md. Its .claude/settings*.json are read only when they are
+            # those of the main branch: the runner refuses to start otherwise (Workspaces.same_settings).
+            '--setting-sources', 'project', '--settings', json.dumps(self._settings(order.notes)),
             '--mcp-config', str(tools), '--strict-mcp-config',
         ]  # fmt: skip
         if order.most_cost:

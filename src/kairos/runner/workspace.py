@@ -20,6 +20,9 @@ _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
 _ID = re.compile(r'[a-z][a-z0-9-]*')  # a project
 
 ONCE = 'once'  # the folder with the copies that are thrown away
+SETTINGS = (
+    'settings'  # the files of .claude/ that Claude Code reads as settings: settings.json, settings.local.json
+)
 # Where git is told to push from such a copy: no address, and it says why.
 NO_PUSH = '/a-session-on-a-schedule-does-not-push'
 NO_PUSH_HOOK = '#!/bin/sh\necho "A session on a schedule does not push." >&2\nexit 1\n'
@@ -154,6 +157,53 @@ class Workspaces:
         for folder in self.root.glob(f'*/{ONCE}/*'):
             self.throw_away(folder)
 
+    def same_settings(self, project: str, base: str, folder: Path) -> None:
+        """Refuses unless the `.claude/settings*` files of this folder are those of the project's main branch,
+        as the runner last fetched it. Claude Code runs the hooks of such a file outside the permission
+        checks, so a file that a branch committed, or that stands here unversioned, would run them. What
+        cannot be compared is refused too."""
+        ref = f'origin/{_branch(base)}'
+        try:
+            theirs = self._settings_on(self.clone(project), ref)
+        except Refused as no:
+            raise Refused(
+                f'The Claude settings of this folder cannot be compared with {base}, so no session starts'
+                f' here: {no.said}'
+            ) from None
+        here = folder / '.claude'
+        if here.is_symlink():
+            raise Refused(_refuse(['.claude is a link here'], base))
+        names = (
+            {one.name for one in here.iterdir() if one.name.startswith(SETTINGS)} if here.is_dir() else set()
+        )
+        differ = []
+        for name in sorted(names | set(theirs)):
+            now = self._settings_here(folder, here / name)
+            if now != theirs.get(name, ''):
+                differ.append(_differs(f'.claude/{name}', now, theirs.get(name, ''), base))
+        if differ:
+            raise Refused(_refuse(differ, base))
+
+    def _settings_on(self, main: Path, ref: str) -> dict[str, str]:
+        """The blob of each settings file that `ref` has directly in .claude/."""
+        theirs: dict[str, str] = {}
+        for line in self._git(main, 'ls-tree', '-r', ref, '--', '.claude').splitlines():
+            meta, path = line.split('\t', 1)
+            name = path.removeprefix('.claude/')
+            if '/' not in name and name.startswith(SETTINGS):
+                theirs[name] = meta.split()[2]
+        return theirs
+
+    def _settings_here(self, folder: Path, path: Path) -> str:
+        """The blob of this file, or what it is instead: a link, a folder, or '' for no file."""
+        if path.is_symlink():
+            return 'a link'
+        if path.is_dir():
+            return 'a folder'
+        if path.is_file():
+            return self._git(folder, 'hash-object', '--no-filters', str(path))
+        return ''
+
     def branches(self, project: str, base: str) -> list[Row]:
         """Each branch, here or on the repository's server: how far from the main branch, and where."""
         main = self.clone(project)
@@ -254,3 +304,23 @@ def _branch(name: str) -> str:
     if not _BRANCH.fullmatch(name) or '..' in name or name.endswith(('/', '.lock')):
         raise Refused(f'{name} is not a branch name.')
     return name
+
+
+def _differs(name: str, now: str, want: str, base: str) -> str:
+    """`now` and `want` are blobs, or '' for no file; `now` may also say what it is instead."""
+    if now in ('a link', 'a folder'):
+        return f'{name} is {now} here'
+    if not now:
+        return f'{name} is missing here, and {base} has it'
+    if not want:
+        return f'{name} is here, and {base} does not have it'
+    return f'{name} differs from {base}'
+
+
+def _refuse(differ: list[str], base: str) -> str:
+    return (
+        f'This folder has Claude settings that differ from the main branch {base} of the project: '
+        f'{"; ".join(differ)}. Claude Code runs the hooks in such a file outside the permission checks, so'
+        ' no session starts here. Put back what {base} has in this folder (remove the file when {base} has'
+        f' none), or have the owner bring the change to {base} by hand.'
+    )

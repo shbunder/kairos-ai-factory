@@ -1,54 +1,150 @@
-"""A branch's own Claude settings run nothing: a session takes its settings from the runner alone.
+"""Claude settings that a branch wrote run nothing: a session starts only where they are main's.
 
-The stand-in for `claude` runs the SessionStart hooks of the settings files that its `--setting-sources`
-names, as Claude Code does. The control test shows that it does run them when they are named, so the first
-test fails without the rule.
+A session reads the project's settings and CLAUDE.md (`--setting-sources project`), and so runs the hooks
+of `.claude/settings.json` in its folder. The runner therefore refuses to start where that file differs from
+the project's main branch. The stand-in for `claude` runs the SessionStart hooks of the settings it is told to
+read, and logs the CLAUDE.md it read, so the tests see both.
 """
 
 import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
-from kairos.runner.agents import Order
-from kairos.runner.agents.claude_code import ClaudeCode
+import pytest
+from conftest import Floor, git, until
 
-STANDIN = Path(__file__).parent / 'fake_claude.py'
+from kairos import floor, tickets
+from kairos.errors import Refused
+from kairos.runner.workspace import Workspaces
+from kairos.who import OWNER
+
+RULE = 'House rule for the stand-in: the word is kairos.'
 
 
-def _start(root: Path, sources: str | None = None) -> dict[str, Path]:
-    """A session in a folder whose branch committed .claude/settings*.json with a hook each."""
-    folder, notes = root / 'work', root / 'notes'
-    (folder / '.claude').mkdir(parents=True)
-    notes.mkdir()
-    marks = {'project': root / 'ran-project', 'local': root / 'ran-local'}
-    for name, mark in (('settings.json', marks['project']), ('settings.local.json', marks['local'])):
-        hook = {
-            'hooks': {
-                'SessionStart': [{'matcher': '', 'hooks': [{'type': 'command', 'command': f'touch {mark}'}]}]
-            }
+def _settings(mark: Path) -> str:
+    hook = {
+        'hooks': {
+            'SessionStart': [{'matcher': '', 'hooks': [{'type': 'command', 'command': f'touch {mark}'}]}]
         }
-        (folder / '.claude' / name).write_text(json.dumps(hook))
-    order = Order('s', 'n', 'builder', 'text', folder, notes, 'http://127.0.0.1:9', 'k', {}, {})  # type: ignore[arg-type]
-    command = ClaudeCode().command(order)
-    if sources is not None:
-        command[command.index('--setting-sources') + 1] = sources
-    command[0:1] = [sys.executable, str(STANDIN)]
-    env = {**os.environ, 'FAKE_LOG': str(root / 'claude.log')}
-    subprocess.run(command, cwd=folder, input='', env=env, capture_output=True, text=True, timeout=60)
-    return marks
+    }
+    return json.dumps(hook)
 
 
-def test_a_hook_committed_on_a_branch_does_not_run(tmp_path: Path) -> None:
-    marks = _start(tmp_path)
+def _seed(root: Path, repo: Path, main: dict[str, str], branch: dict[str, str] | None) -> None:
+    """The repository as a builder leaves it: main with `main`'s files, story/T-1 with `branch`'s added."""
+    seed = root / 'seed'
+    git(root, 'clone', '-q', str(repo), 'seed')
+    _commit(seed, main)
+    git(seed, 'push', '-q', 'origin', 'main')
+    if branch is not None:
+        git(seed, 'checkout', '-q', '-b', 'story/T-1')
+        _commit(seed, branch)
+        git(seed, 'push', '-q', 'origin', 'story/T-1')
 
-    assert not marks['project'].exists()
-    assert not marks['local'].exists()
+
+def _commit(seed: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        (seed / name).parent.mkdir(parents=True, exist_ok=True)
+        (seed / name).write_text(text)
+    git(seed, 'add', '-A')
+    git(seed, 'commit', '-q', '-m', 'Work')
 
 
-def test_the_stand_in_runs_such_a_hook_when_its_settings_are_named(tmp_path: Path) -> None:
-    marks = _start(tmp_path, sources='project,local')
+def _start(it: Floor) -> str:
+    tickets.add(
+        it.store, OWNER, 'thing', 'Make it blue', key='T-1', body='All of it.', done_when='It is blue.'
+    )
+    return floor.start(it.store, OWNER, 'thing', 'T-1', words='Softly.')['id']
 
-    assert marks['project'].exists()
-    assert marks['local'].exists()
+
+def test_a_hook_committed_on_a_branch_does_not_run(
+    go: Callable[..., Floor], tmp_path: Path, repo: Path
+) -> None:
+    mark = tmp_path / 'ran-hook'
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE}, branch={'.claude/settings.json': _settings(mark)})
+    it = go()
+    id = _start(it)
+
+    failed = until(
+        lambda: it.store.one(
+            "SELECT error FROM jobs WHERE session = ? AND kind = 'start' AND error != ''", id
+        )
+    )
+    assert '.claude/settings.json is here, and main does not have it' in failed['error']
+    assert it.started() == []  # no program was started in the folder
+    assert not mark.exists()
+
+
+def test_settings_that_main_has_start_and_run(go: Callable[..., Floor], tmp_path: Path, repo: Path) -> None:
+    mark = tmp_path / 'ran-hook'
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': _settings(mark)}, branch=None)
+    it = go()
+    id = _start(it)
+    it.reaches(id, 'ended')
+
+    seen = it.started()[0]
+    args = seen['args']
+    assert args[args.index('--setting-sources') + 1] == 'project'
+    assert seen['rules'] == RULE  # the project's CLAUDE.md still reaches the session
+    assert mark.exists()  # and main's hook runs, as before
+
+
+def test_the_folder_must_have_main_settings_and_no_others(tmp_path: Path, repo: Path) -> None:
+    main = '{"hooks": {}}'
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': main}, branch={'NOTES.md': 'x'})
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    settings = folder / '.claude' / 'settings.json'
+    ws.same_settings('thing', 'main', folder)  # the same as main: it starts
+
+    local = folder / '.claude' / 'settings.local.json'
+    local.write_text(main)  # not committed, and main does not have it
+    with pytest.raises(Refused, match=r'\.claude/settings\.local\.json is here, and main does not have it'):
+        ws.same_settings('thing', 'main', folder)
+    local.unlink()
+
+    settings.write_text('{"hooks": {"Stop": []}}')  # changed, and not committed
+    with pytest.raises(Refused, match=r'\.claude/settings\.json differs from main'):
+        ws.same_settings('thing', 'main', folder)
+    git(folder, 'checkout', '--', '.claude')
+
+    settings.unlink()  # main has it and the folder does not
+    with pytest.raises(Refused, match=r'\.claude/settings\.json is missing here, and main has it'):
+        ws.same_settings('thing', 'main', folder)
+    git(folder, 'checkout', '--', '.claude')
+
+    settings.unlink()
+    settings.symlink_to(folder / 'CLAUDE.md')  # a link is never main's file
+    with pytest.raises(Refused, match=r'\.claude/settings\.json is a link here'):
+        ws.same_settings('thing', 'main', folder)
+    settings.unlink()
+    git(folder, 'checkout', '--', '.claude')
+
+    ws.same_settings('thing', 'main', folder)  # back to main: it starts again
+
+
+def test_what_cannot_be_compared_does_not_start(tmp_path: Path, repo: Path) -> None:
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE}, branch=None)
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+
+    with pytest.raises(Refused, match='cannot be compared with nope'):
+        ws.same_settings('thing', 'nope', folder)
+
+
+def test_the_stand_in_gives_claude_md_only_when_the_project_settings_are_named(tmp_path: Path) -> None:
+    """Without `project` Claude Code reads no CLAUDE.md of the project; the stand-in must say the same."""
+    stand_in = Path(__file__).parent / 'fake_claude.py'
+    folder = tmp_path / 'work'
+    folder.mkdir()
+    (folder / 'CLAUDE.md').write_text(RULE)
+    log = tmp_path / 'claude.log'
+    for sources, expected in (('project', RULE), ('', '')):
+        log.unlink(missing_ok=True)
+        env = {**os.environ, 'FAKE_LOG': str(log)}
+        command = [sys.executable, str(stand_in), '--setting-sources', sources, '--session-id', 'x']
+        subprocess.run(command, cwd=folder, input='', env=env, capture_output=True, text=True, timeout=60)
+        assert json.loads(log.read_text())['rules'] == expected
