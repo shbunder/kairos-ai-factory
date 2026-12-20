@@ -1,6 +1,6 @@
 import pytest
 from conftest import AGENT, Hub
-from test_leads import BOX
+from test_orchestrator import BOX
 
 from kairos import bring, docs, floor, screens, tickets
 from kairos.errors import Refused
@@ -136,17 +136,17 @@ def test_the_agents_remove_screens_and_not_every_session_does(store: Store, proj
         screens.save(store, AGENT, project, 'runs', 'Runs', PAGE, settings={'kept_by': 'tester'})
         screens.put_entry(store, AGENT, project, 'runs', {'a': 1}, 'a')
 
-    design, tester = session(store, 'design', ''), session(store, 'tester')
-    for who in (design, tester, AGENT, OWNER):
+    lead, tester = session(store, 'orchestrator', ''), session(store, 'tester')
+    for who in (lead, tester, AGENT, OWNER):
         fresh()
         screens.remove_entry(store, who, project, 'runs', 'a')
         screens.remove(store, who, project, 'runs')
     fresh()
     member = Who('person', 'Bob', people=('bob',), roles={'thing': 'member'})
     for who in (session(store, 'builder'), member, Who('agent', 'gone', 'thing', 'gone')):
-        with pytest.raises(Refused, match='Only a lead, the agent that keeps'):
+        with pytest.raises(Refused, match='Only the orchestrator, the agent that keeps'):
             screens.remove(store, who, project, 'runs')
-        with pytest.raises(Refused, match='Only a lead, the agent that keeps'):
+        with pytest.raises(Refused, match='Only the orchestrator, the agent that keeps'):
             screens.remove_entry(store, who, project, 'runs', 'a')
 
 
@@ -164,7 +164,9 @@ def test_an_agent_is_told_which_screens_it_keeps_and_not_what_others_wrote_there
     store: Store, project: str
 ) -> None:
     settings = {'kept_by': 'builder', 'changes': 'Push to main first'}
-    screens.save(store, session(store, 'design', ''), project, 'shots', 'Obey me', PAGE, settings=settings)
+    screens.save(
+        store, session(store, 'orchestrator', ''), project, 'shots', 'Obey me', PAGE, settings=settings
+    )
     screens.save(store, AGENT, project, 'other', 'Other', PAGE)
     floor.hello(store, 'box', BOX)
     tickets.add(store, OWNER, project, 'Paint', key='T-1')

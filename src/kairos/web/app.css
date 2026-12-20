@@ -76,13 +76,6 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .askbar:hover { filter: brightness(1.12); }
 .newer { flex: none; display: flex; align-items: center; gap: 10px; padding: 6px 16px; background: var(--container); border-radius: 10px; }
 
-/* The leads of a project: a helmet in the colour of each. A dot beside it says that it is at work or waits for you. */
-.tint-blue { --tint: var(--tint-blue); } .tint-purple { --tint: var(--tint-purple); } .tint-pink { --tint: var(--tint-pink); } .tint-red { --tint: var(--tint-red); } .tint-orange { --tint: var(--tint-orange); } .tint-yellow { --tint: var(--tint-yellow); } .tint-green { --tint: var(--tint-green); } .tint-cyan { --tint: var(--tint-cyan); }
-.pic { position: relative; } .pic.wants::after, .pic.live::after { content: ''; position: absolute; top: -2px; right: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--bronze); box-shadow: 0 0 0 2px var(--strip); } .pic.live::after { background: var(--alive); } .on .pic::after { box-shadow: 0 0 0 2px var(--surface); } .pic.away { opacity: .45; }
-.face { flex: none; color: var(--tint); } .face .eye { fill: var(--faint); }
-.swatches { display: flex; flex-wrap: wrap; gap: 4px; } .swatches label { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; cursor: pointer; color: var(--tint); } .swatches label:hover { background: var(--state); }
-.swatches label:has(:checked) { background: var(--highest); box-shadow: inset 0 0 0 1.5px var(--text); } .swatches label:has(:focus-visible) { outline: 2px solid var(--bronze); outline-offset: 1px; } .swatches input { position: absolute; opacity: 0; pointer-events: none; } .swatches .eye { fill: var(--faint); }
-.more-set summary { cursor: pointer; color: var(--dim); } .more-set[open] summary { margin-bottom: 12px; }
 
 /* Board */
 .board { flex: 1; display: grid; grid-template-columns: minmax(270px, 1fr) minmax(290px, 1.25fr) minmax(250px, .85fr); overflow: auto hidden; }
