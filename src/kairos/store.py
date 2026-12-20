@@ -111,6 +111,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search
 
 # What a newer version added to tables that an older one already made.
 GROWN = (
+    # What a gate covered, in an earlier version. Only `tickets.end_gates` reads it, and empties it.
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
     # Why it did not close when a session last tried, and as which state: see proven.py.

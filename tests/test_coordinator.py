@@ -32,7 +32,7 @@ def answer(store: Store) -> None:
 
 
 def test_only_the_owner_lets_the_orchestrator_coordinate(store: Store, project: str) -> None:
-    with pytest.raises(Refused, match='Only the owner can change coordinator'):
+    with pytest.raises(Refused, match="Only the owner can change a project's settings"):
         projects.update(store, AGENT, 'thing', settings={'coordinator': True})
 
 

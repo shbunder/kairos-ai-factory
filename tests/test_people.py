@@ -776,10 +776,6 @@ def test_no_field_takes_a_value_of_another_type(people: People, project: str) ->
             Who('agent', 'x', project),
             {'tickets': [{'key': 'T-9', 'title': 'Nine', 'blocked_by': 'T-1'}]},
         )
-    with pytest.raises(Refused, match='covers is a list'):
-        bring.take(
-            store, Who('agent', 'x', project), {'tickets': [{'key': 'T-9', 'title': 'Nine', 'covers': 0}]}
-        )
 
 
 def test_the_fault_of_one_project_does_not_stop_the_clock_for_others(people: People, store: Store) -> None:

@@ -3,7 +3,7 @@ import { html, useState, useMemo, useRef, useEffect, Icon, whoIcon, useData, act
 import { Spent } from './time.js';
 
 const COLUMNS = { backlog: 'Backlog', active: 'In progress', closed: 'Closed' };
-const TYPE = { story: ['bookmark', 'Story'], bug: ['bug', 'Bug'], finding: ['lightbulb', 'Finding'], task: ['list-todo', 'Task'], gate: ['git-merge', 'Gate'] };
+const TYPE = { story: ['bookmark', 'Story'], bug: ['bug', 'Bug'], finding: ['lightbulb', 'Finding'], task: ['list-todo', 'Task'] };
 const FIRST_ROWS = 25;
 
 const PRIORITY = { 1: 'First', 2: 'Soon', 3: 'Normal', 4: 'Later', 5: 'Last' };
@@ -27,13 +27,11 @@ function Card({ ticket, session, column, drag, base }) {
   return html`<a class="card ${column} ${drag.key === ticket.key ? 'drag' : ''} ${drag.before === ticket.key ? 'above' : ''}" href=${`${base}/${ticket.key}`}
     draggable=${drag.able ? 'true' : 'false'} data-key=${ticket.key}
     onDragStart=${(e) => { e.dataTransfer.setData('text/plain', ticket.key); e.dataTransfer.effectAllowed = 'move'; drag.begin(ticket.key); }} onDragEnd=${drag.end}>
-    <div class="meta">${ticket.type !== 'story' && html`<span title=${word}><${Icon} name=${icon} size=${13} /></span>`}<span class="mono dim">${ticket.key}</span>${ticket.gate && html`<span class="row faint" style="gap:3px" title=${`Under the gate ${ticket.gate}: it is landed and tested with it, and closes with it`}><${Icon} name="git-merge" size=${12} />${ticket.gate}</span>`}<span class="grow"></span>
+    <div class="meta">${ticket.type !== 'story' && html`<span title=${word}><${Icon} name=${icon} size=${13} /></span>`}<span class="mono dim">${ticket.key}</span><span class="grow"></span>
       ${ticket.waits_for.length > 0 && ticket.why?.rule !== 'waits' && html`<span class="row c-trouble" style="gap:4px" title=${`Waits for ${ticket.waits_for.join(', ')}`}><${Icon} name="lock" size=${12} />${ticket.waits_for.length === 1 ? ticket.waits_for[0] : ticket.waits_for.length}</span>`}<${Priority} n=${ticket.priority} /></div>
     <div class="title">${ticket.title}</div>
-    ${ticket.type === 'gate' && column !== 'closed' && html`<div class="meta"><span>Over ${ticket.covers.length} ${ticket.covers.length === 1 ? 'ticket' : 'tickets'}${ticket.covers.length ? `, ${ticket.covers.filter((k) => !ticket.waits_for.includes(k)).length} of them here or further` : ''}</span></div>`}
     ${column !== 'closed' && (ticket.area || ticket.milestone) && html`<div class="meta">${ticket.milestone && html`<span>${ticket.milestone}</span>`}${ticket.milestone && ticket.area && html`<span>·</span>`}${ticket.area && html`<span>${ticket.area}</span>`}</div>`}
     ${ticket.at_ceiling > 0 && !ticket.why && html`<div class="meta c-trouble"><${Icon} name="triangle-alert" size=${12} /><span>Had ${ticket.at_ceiling} ${ticket.at_ceiling === 1 ? 'session' : 'sessions'}: no more start</span></div>`}
-    ${ticket.no_gate && html`<div class="meta c-trouble" title="On main under no gate: no tester starts on it, so it never reaches done"><${Icon} name="triangle-alert" size=${12} /><span>On main under no gate</span></div>`}
     ${ticket.unproven.why && html`<div class="meta c-trouble" title=${ticket.unproven.why}><${Icon} name="triangle-alert" size=${12} /><span>Did not close: not on the main branch</span></div>`}
     ${ticket.why?.rule !== 'person' && html`<${Has} has=${ticket.has} session=${session} column=${column} />`}
     <${Why} why=${ticket.why} size=${12} />
@@ -152,7 +150,6 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
   const starts = mayRule(project); // whose machine it is, Kairos cannot tell yet
   const state = states.find((s) => s.id === t.state);
   const live = sessions.find((s) => s.id === t.session);
-  const under = tickets.find((x) => x.key === t.key)?.gate;
   const change = async (fields) => { if (await act('PATCH', path, { ...fields, version: t.version })) again(); };
   const save = async () => { try { await call('PATCH', path, { ...editing, version: editing.version }); setEditing(null); again(); } catch (problem) { toast.say(problem.message, 'trouble'); } };
   const fact = (label, name, list) => html`<label class="lab"><span>${label}</span><input class="field" list=${`known-${name}`} value=${t[name]} placeholder="None" onChange=${(e) => change({ [name]: e.target.value.trim() })} /><datalist id=${`known-${name}`}>${list.map((v) => html`<option value=${v} />`)}</datalist></label>`;
@@ -175,10 +172,8 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
       : html`<div class="what"><h1>${t.title}</h1>
         ${t.time && html`<${Spent} time=${t.time} />`}
         ${now && html`<${Past} s=${now} ...${each} />`}
-        ${under && html`<div class="row dim" style="flex-wrap:wrap"><${Icon} name="git-merge" size=${14} />Under the gate <a class="chip mono" href=${`/p/${project.id}/board/${under}`}>${under}</a> and closes with it</div>`}
-        ${t.no_gate && html`<${NoGate} ticket=${t} project=${project} tickets=${tickets} path=${path} again=${again} writes=${writes} />`}
         ${!t.waits_for.length && !(t.why?.rule === 'ticket_full') && html`<${Why} why=${t.why} size=${14} />`}
-        ${t.waits_for.length > 0 && html`<div class="row c-trouble" style="flex-wrap:wrap"><${Icon} name="lock" size=${14} />${t.type === 'gate' ? 'Waits until these come as far as it stands:' : 'Cannot start before these close:'} ${t.waits_for.map((k) => html`<a class="chip mono" href=${`/p/${project.id}/board/${k}`}>${k}</a>`)}</div>`}
+        ${t.waits_for.length > 0 && html`<div class="row c-trouble" style="flex-wrap:wrap"><${Icon} name="lock" size=${14} />Cannot start before these close: ${t.waits_for.map((k) => html`<a class="chip mono" href=${`/p/${project.id}/board/${k}`}>${k}</a>`)}</div>`}
         ${t.at_ceiling > 0 && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} />Had ${t.at_ceiling} ${t.at_ceiling === 1 ? 'session' : 'sessions'}, the most this project allows on one ticket. No more start until ${starts ? 'you raise' : 'the owner raises'} the number in the project settings.</div>`}
         ${t.unproven.why && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} /><span class="grow" style="overflow-wrap:anywhere">A session wanted to close this. ${t.unproven.why} This goes by itself when that is no longer so.</span></div>`}
         ${t.body ? html`<${Markdown} text=${t.body} />` : html`<p class="faint">No text yet.</p>`}
@@ -190,7 +185,6 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
           <label class="lab"><span>Priority</span><select class="field" value=${t.priority} onChange=${(e) => change({ priority: Number(e.target.value) })}>${Object.entries(PRIORITY).map(([n, word]) => html`<option value=${n}>${word}</option>`)}</select></label>
           ${fact('Area', 'area', known('area'))}${fact('Milestone', 'milestone', known('milestone'))}
           <label class="lab"><span>Waits for</span><input class="field ${t.blocked_by.length ? 'mono' : ""}" value=${t.blocked_by.join(', ')} placeholder="Nothing" onChange=${(e) => change({ blocked_by: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>
-          ${t.type === 'gate' && html`<label class="lab"><span title="The tickets that are landed and tested together">Covers</span><input class="field ${t.covers.length ? 'mono' : ""}" value=${t.covers.join(', ')} placeholder="None yet" onChange=${(e) => change({ covers: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>`}
         </fieldset>
         <div class="rest">${before.length > 0 && html`<section class="part"><h2>${now ? 'Sessions before this one' : 'Sessions'}</h2>${before.map((s) => html`<${Past} key=${s.id} s=${s} ...${each} />`)}</section>`}
         <section class="part"><h2>What happened</h2>
@@ -199,24 +193,6 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
     </div></div>
     ${starting && html`<${Start} ticket=${t} project=${project} machines=${machines} close=${() => setStarting(false)} />`}
   </section>`;
-}
-
-// On main under no gate, no tester starts on it, so it never reaches done. Whoever may change it puts it under
-// a gate, or marks it done with a reason. Both go through the same rules as any other change.
-function NoGate({ ticket, project, tickets, path, again, writes }) {
-  const { states } = project.settings;
-  const open = tickets.filter((x) => x.type === 'gate' && states.find((s) => s.id === x.state)?.column !== 'closed');
-  const [pick, setPick] = useState(open[0]?.key || '');
-  const [why, setWhy] = useState('');
-  const chosen = open.find((x) => x.key === pick) || open[0];
-  const done = states.find((s) => s.column === 'closed');
-  const under = async () => { if (chosen && (await act('PATCH', `projects/${project.id}/tickets/${chosen.key}`, { covers: [...chosen.covers, ticket.key], version: chosen.version }))) again(); };
-  const finish = async () => { if (why.trim() && (await act('POST', `${path}/move`, { state: done.id, why: why.trim() }))) again(); };
-  return html`<div class="row c-trouble" style="flex-wrap:wrap"><${Icon} name="triangle-alert" size=${14} /><span class="grow" style="overflow-wrap:anywhere">On main under no gate. No tester starts on it, so it never reaches done.</span></div>
-    ${writes && html`<div class="form">
-      ${chosen && html`<div class="row" style="flex-wrap:wrap"><select class="field grow" aria-label="Gate" value=${chosen.key} onChange=${(e) => setPick(e.target.value)}>${open.map((x) => html`<option value=${x.key}>${x.key}: ${x.title}</option>`)}</select><button class="btn" onClick=${under}>Put under this gate</button></div>`}
-      <div class="row" style="flex-wrap:wrap"><input class="field grow" aria-label="Reason" placeholder="Why it is done, in one sentence" value=${why} onInput=${(e) => setWhy(e.target.value)} /><button class="btn" disabled=${!why.trim()} onClick=${finish}>Mark done</button></div>
-    </div>`}`;
 }
 
 // One session in the ticket's list: who, what was said last, and what can be done about it.

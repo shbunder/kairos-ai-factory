@@ -87,7 +87,7 @@ def test_a_key_of_a_member_does_nothing_that_is_the_owners(people: People, tools
     people.invite('bob', thing='member')
     key = bearer(theirs(people, 'bob'))
     for tool, given in (
-        ('change_project', {'settings': {'check': 'true'}}),
+        ('change_project', {'name': 'Theirs'}),
         ('write_document', {'path': 'roles/builder', 'body': 'x'}),
         ('move_ticket', {'key': 'T-1', 'state': 'done'}),
         ('add_ticket', {'title': 'x', 'state': 'done'}),
@@ -330,11 +330,7 @@ def test_a_session_no_machine_sees_is_at_work_as_long_as_it_has_a_ticket(
     assert floor.session(store, 'unseen')['state'] == 'ended'
     tickets.claim(store, who, project, 'T-1', 'unseen')
     assert floor.session(store, 'unseen')['state'] == 'working'
-    # Under a gate that passes, and for somebody who left, it is over too.
-    tickets.add(store, OWNER, project, 'Gate', key='T-9', type='gate', covers=['T-1'])
-    tickets.move(store, OWNER, project, 'T-1', 'landed')
-    tickets.move(store, OWNER, project, 'T-9', 'done')
-    assert floor.session(store, 'unseen')['state'] == 'ended'
+    # For somebody who left it is over too.
     tickets.add(store, OWNER, project, 'Last', key='T-3')
     tickets.claim(store, who, project, 'T-3', 'unseen')
     crew.let_into(store, OWNER, people.ids['bob'], project, 'guest')  # who has no tickets
@@ -394,7 +390,7 @@ def test_keys_from_before_this_are_the_owners_and_go_on_working(tmp_path: Path) 
     assert by_hand.by_hand and not by_hand.bound and by_hand.name == 'old'
     assert not started.bound
     projects.create(store, by_hand, 'thing', 'Thing')
-    docs.save(store, by_hand, 'thing', 'roles/builder', 'Build.')
+    docs.save(store, by_hand, 'thing', 'how-we-work', 'Build.')
     tickets.add(store, started, 'thing', 'One')
     store.close()
 
