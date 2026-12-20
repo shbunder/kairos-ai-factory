@@ -48,9 +48,18 @@ def join(store: Store, address: str, *more: str, given: tuple[str, ...] = ()) ->
 
 
 def shows(text: str, secret: str) -> bool:
-    """Is any part of it there? Four characters in a row are a part."""
+    """Is any part of it there? Eight characters in a row are a part: four can stand in ordinary text by
+    chance, and then a check that fails now and then teaches people to run it again instead of looking."""
     part = secret.split('_', 2)[-1]
-    return any(part[at : at + 4] in text for at in range(len(part) - 3))
+    width = min(8, len(part))
+    return any(part[at : at + width] in text for at in range(len(part) - width + 1))
+
+
+def test_four_characters_of_a_key_in_ordinary_text_are_not_shown_but_a_part_is() -> None:
+    secret = 'kairos_agent_Ab3Cd4Ef5Gh6Jk7'
+    assert not shows('Ready: the words Cd4E and Ef5G stand here by chance', secret)
+    assert shows(f'the key {secret.split("_", 2)[-1][:8]} and more', secret)
+    assert shows(f'the key {secret}', secret)
 
 
 def asked(fake: Path) -> list[Row]:
