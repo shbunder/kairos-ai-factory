@@ -86,3 +86,17 @@ def test_a_person_brings_an_earlier_board_in_as_it_stood(store: Store, project: 
     assert tickets.get(store, project, 'T-1')['state'] == 'done'
     with pytest.raises(Refused, match='Nobody adds a ticket in Done'):
         tickets.add(store, OWNER, project, 'New', key='T-2', state='done')
+
+
+def test_a_gate_may_not_pass_on_over_a_ticket_in_the_owners_state(store: Store, project: str) -> None:
+    """KAI-201: the gate moved by a session passes on to what is under it, and not over the owner's state."""
+    owners_state(store, project, 'landed')  # the last state before done: a gate's ticket waits there
+    tickets.add(store, OWNER, project, 'One', key='T-1', state='landed')
+    tickets.add(store, OWNER, project, 'Both', key='G-1', type='gate', covers=['T-1'])
+    tickets.move(store, OWNER, project, 'G-1', 'landed')
+    with pytest.raises(Refused, match='may not pass on'):
+        tickets.move(store, AGENT, project, 'G-1', 'done', 'Proven')
+    assert tickets.get(store, project, 'T-1')['state'] == 'landed'
+    assert tickets.get(store, project, 'G-1')['state'] == 'landed'
+    assert tickets.move(store, OWNER, project, 'G-1', 'done')['state'] == 'done'
+    assert tickets.get(store, project, 'T-1')['state'] == 'done'

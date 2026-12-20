@@ -345,6 +345,9 @@ def add(
     That counts for a session the owner opened by hand, not for one Kairos started.
     `under`: an open gate it is added under, such as a finding from a test. Any session may do that."""
     who.may_add(project)
+    history = history and (
+        who.owner or who.by_hand
+    )  # an earlier board: the owner's, or by hand, never a member's
     settings = projects.get(store, project)['settings']
     states = [s['id'] for s in settings['states']]
     state = state or states[0]
@@ -433,7 +436,7 @@ def edit(
         if chosen:
             _clean(store, project, chosen, key)
             after = {**ticket, **chosen}
-            if 'covers' in chosen or 'gate' in (ticket['type'], chosen.get('type')):
+            if 'covers' in chosen or ('type' in chosen and 'gate' in (ticket['type'], chosen['type'])):
                 _may_group(store, who, 'make a ticket a gate, or say what a gate covers')
             _check_covers(store, project, key, after['type'], after['covers'])
             if 'assignee' in chosen:
@@ -676,11 +679,16 @@ def passed_state(settings: Row) -> str:
 def _pass(store: Store, who: Who, project: str, gate: Row, target: Row) -> None:
     """A gate that passes takes everything under it along. `who`: whoever moved the gate."""
     closed = closed_keys(store, project)
+    owned = {s['id'] for s in projects.get(store, project)['settings']['states'] if s.get('owner')}
     for key in gate['covers']:
         if key not in closed:
             where = {'project': project, 'key': key}
             store.run('UPDATE tickets SET version = version + 1 WHERE project = ? AND key = ?', project, key)
             under = get(store, project, key)
+            if (
+                under['state'] in owned and not who.owner
+            ):  # a ticket in the owner's state, only the owner moves
+                raise Refused(f"{gate['key']} may not pass on: {key} is in a state of the owner's.", 403)
             enters(store, who, project, key, under['state'], target['id'])
             one = under['session']
             session = one if _is_away(store, one) else None
