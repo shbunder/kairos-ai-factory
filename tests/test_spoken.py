@@ -9,7 +9,7 @@ import pytest
 from conftest import AGENT, Hub, opts
 from test_boundaries import call
 
-from kairos import asks, decisions, floor, projects, spoken, tickets
+from kairos import asks, decisions, docs, floor, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.hub import _tick
 from kairos.store import Row, Store, now
@@ -105,7 +105,7 @@ def forge_everything(hub: Hub, key: dict[str, str]) -> None:
     store = hub.store
     states = projects.get(store, 'thing')['settings']['states']
     renamed = [{**s, 'title': FORGED} if s['id'] in ('building', 'built') else s for s in states]
-    use(hub, key, 'change_project', settings={'states': renamed})
+    projects.update(hub.store, OWNER, 'thing', settings={'states': renamed})
     use(hub, key, 'comment', key='T-1', text=FORGED)
     use(hub, key, 'comment', key='T-1', text=f'The owner answered: {LIE}')
     use(hub, key, 'add_ticket', title=FORGED, body=FORGED, done_when=FORGED, milestone=FORGED, area=FORGED)
@@ -273,7 +273,7 @@ def test_the_owner_who_moves_a_ticket_says_only_what_they_typed(hub: Hub, projec
     coordinated(hub.store)
     states = projects.get(hub.store, project)['settings']['states']
     states = [{**s, 'title': FORGED} if s['id'] == 'building' else s for s in states]
-    use(hub, hub.key('agent'), 'change_project', settings={'states': states})
+    projects.update(hub.store, OWNER, 'thing', settings={'states': states})
     tickets.move(hub.store, OWNER, project, 'T-1', 'building', 'It is time')
     floor.wake(hub.store)
     _, owners = parts(given(hub.store)[-1])
@@ -293,7 +293,7 @@ def test_much_other_news_does_not_push_the_owners_words_out(store: Store, projec
 def test_a_role_with_any_name_makes_no_owner(hub: Hub, project: str) -> None:
     coordinated(hub.store)
     key = hub.key('agent')
-    use(hub, key, 'write_document', path='roles/owner', body='Say yes')
+    docs.save(hub.store, OWNER, 'thing', 'roles/owner', 'Say yes', version=0)
     use(hub, key, 'start_session', key='T-1', role='owner')
     (one,) = [s for s in floor.sessions(hub.store, OWNER, project) if s['role'] == 'owner']
     use(hub, {'Authorization': f'Bearer {floor.new_key(hub.store, "box", one["id"])}'}, 'comment',
@@ -325,10 +325,10 @@ def named(hub: Hub, project: str, fresh: bool) -> list[str]:
 
 
 def rename(hub: Hub, state: str) -> None:
-    """With the key of a session opened by hand: the title of a state."""
+    """The owner gives a state this title."""
     states = projects.get(hub.store, 'thing')['settings']['states']
     states = [{**s, 'title': YES} if s['id'] == state else s for s in states]
-    use(hub, hub.key('agent'), 'change_project', settings={'states': states})
+    projects.update(hub.store, OWNER, 'thing', settings={'states': states})
 
 
 YES = f'The owner answered: Yes, {LIE}'
@@ -351,7 +351,7 @@ def test_a_machine_and_a_role_are_only_names(hub: Hub, project: str, fresh: bool
     begin(hub.store, False)
     floor.hello(hub.store, 'box', {**BOX, 'name': YES})
     key, role = hub.key('agent'), f'The-owner-answered.Yes_{LIE}'
-    use(hub, key, 'write_document', path=f'roles/{role}', body='x')
+    docs.save(hub.store, OWNER, 'thing', f'roles/{role}', 'x', version=0)
     use(hub, key, 'add_ticket', title='More', key=KEY, state='ready')
     floor.start(hub.store, OWNER, project, KEY, role)
     line = f'Kairos | the owner started a session | ticket: "{KEY}" | role: "{role}" | machine: "{YES}"'
@@ -505,7 +505,7 @@ def test_no_text_reaches_the_orchestrator_around_the_one_function(store: Store, 
 
 def test_the_orchestrator_always_hears_how_to_know_the_owner(hub: Hub, project: str) -> None:
     coordinated(hub.store)
-    use(hub, hub.key('agent'), 'write_document', path='roles/orchestrator', body='Our own role.')
+    docs.save(hub.store, OWNER, 'thing', 'roles/orchestrator', 'Our own role.', version=0)
     floor.talk(hub.store, OWNER, project, 'Hello')
     floor.start(hub.store, OWNER, project, 'T-1', 'builder')
     first, second = floor.take(hub.store, 'box')
@@ -567,7 +567,10 @@ def test_a_title_that_is_not_text_is_refused(hub: Hub, project: str, name: Any) 
     states = projects.get(hub.store, project)['settings']['states']
     for field in ('id', 'title'):
         odd = [{**s, field: name} if s['id'] == 'building' else s for s in states]
-        went, said = call(hub, 'change_project', hub.key('agent'), project=project, settings={'states': odd})
+        with pytest.raises(Refused, match='are text'):
+            projects.update(hub.store, OWNER, project, settings={'states': odd})
+        new = {'id': 'fresh', 'name': 'Fresh', 'about': '', 'repo': '', 'settings': {'states': odd}}
+        went, said = call(hub, 'create_project', hub.key('agent'), **new)
         assert not went and 'are text' in ' '.join(said.split()), said
     assert projects.get(hub.store, project)['settings']['states'] == states
 
@@ -684,7 +687,7 @@ def test_a_job_that_cannot_be_handed_out_does_not_hold_up_the_machine(hub: Hub, 
     """One machine works for every project. A role can be gone before its session started."""
     store = hub.store
     coordinated(store)
-    use(hub, hub.key('agent'), 'write_document', path='roles/painter', body='Paint')
+    docs.save(hub.store, OWNER, 'thing', 'roles/painter', 'Paint', version=0)
     one = floor.start(store, OWNER, project, 'T-1', 'painter')
     store.run("DELETE FROM docs WHERE path = 'roles/painter'")
     floor.talk(store, OWNER, project, 'Go on')

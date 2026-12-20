@@ -162,12 +162,6 @@ def _check_workers(settings: Row) -> None:
             raise Refused(f'The orchestrator takes no tickets. Choose another agent for {state}.')
 
 
-def _runs(settings: Row, agent: str | None) -> str:
-    """The coding agent that does this agent's work. It also says where that work goes."""
-    own = next((one.get('runs') for one in settings['agents'] if one['id'] == agent), '')
-    return own or settings['agent']
-
-
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
@@ -177,9 +171,6 @@ def _owners_rules(who: Who, before: Row, after: Row) -> None:
     for rule in rules:
         if before[rule] != after[rule]:
             who.only_owner(f'change {rule}')
-    for state in {*before['workers'], *after['workers']}:
-        if _runs(before, before['workers'].get(state)) != _runs(after, after['workers'].get(state)):
-            who.only_owner(f'give the work in {state} to an agent that works with another program')
     if {s['id'] for s in before['states'] if s.get('owner')} != {
         s['id'] for s in after['states'] if s.get('owner')
     }:
@@ -234,6 +225,8 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         who.only_owner("change a project's settings")
     if who.session is not None:
         raise Refused('A session does not change the rules it works under. The owner does.', 403)
+    if changes.get('settings'):  # also not a session the owner opened by hand: it works under them too
+        who.only_owner("change a project's settings")
     project = get(store, id)
     fields = {
         k: v for k, v in changes.items() if k in ('name', 'about', 'repo', 'archived') and v is not None
@@ -324,10 +317,17 @@ def overview(store: Store, who: Who) -> list[Row]:
         project = get(store, row['id'])
         column = {s['id']: s['column'] for s in project['settings']['states']}
         counts = dict.fromkeys(COLUMNS, 0)
+        stands = {}
         for line in store.all(
             'SELECT state, COUNT(*) AS n FROM tickets WHERE project = ? GROUP BY state', row['id']
         ):
             counts[column.get(line['state'], 'backlog')] += line['n']
+            stands[line['state']] = line['n']
+        active = [
+            {'id': s['id'], 'title': s['title'], 'n': stands[s['id']]}
+            for s in project['settings']['states']
+            if s['column'] == 'active' and stands.get(s['id'])
+        ]
         waiting = store.one(
             'SELECT COUNT(*) AS n FROM asks WHERE project = ? AND answered IS NULL', row['id']
         )
@@ -336,5 +336,13 @@ def overview(store: Store, who: Who) -> list[Row]:
             " AND state IN ('queued', 'starting', 'working')",
             row['id'],
         )
-        out.append({**project, 'counts': counts, 'asks': (waiting or {})['n'], 'busy': (busy or {})['n']})
+        out.append(
+            {
+                **project,
+                'counts': counts,
+                'active': active,
+                'asks': (waiting or {})['n'],
+                'busy': (busy or {})['n'],
+            }
+        )
     return out

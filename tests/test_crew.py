@@ -176,7 +176,7 @@ def test_an_agent_runs_where_it_is_told(store: Store, project: str) -> None:
 
 def test_the_owner_says_which_agents_there_are(store: Store, project: str) -> None:
     ready(store)
-    with pytest.raises(Refused, match='Only the owner can change agents'):
+    with pytest.raises(Refused, match="Only the owner can change a project's settings"):
         projects.update(store, AGENT, project, settings={'agents': crew(builder={'at_once': 50})})
     painter = {'id': 'painter', 'name': 'Painter'}
     projects.update(store, OWNER, project, settings={'agents': [*crew(), painter]})
