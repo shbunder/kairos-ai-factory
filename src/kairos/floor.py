@@ -71,7 +71,7 @@ def machines(store: Store) -> list[Row]:
             'on': now() - row['seen'] < ON,
             'name': row['report'].get('name') or row['id'],
             'kind': row['report'].get('kind') or 'server',
-            'old': row['report'].get('runner', __version__) != __version__,
+            'old': not _same_version(row['report'].get('runner', __version__), __version__),
         }
         for row in rows
     ]
@@ -101,6 +101,15 @@ def one_machine(store: Store, name: str) -> Row:
     return found
 
 
+def _same_version(has: str, want: str) -> bool:
+    """Whether a runner has the version of the factory. Both say their commit: then it must be the same
+    commit. A runner from before the commit was in the version says only the count, which is then all
+    there is to compare, so it keeps working as it did."""
+    if '+' in has and '+' in want:
+        return has == want
+    return has.split('+')[0] == want.split('+')[0]
+
+
 def check_version(store: Store, name: str, told: Row | None = None) -> None:
     """A runner works for the factory only with the version of Kairos the hub has: so each knows all the
     other says. `told`: what the runner says of itself when it starts. It is kept, so the page shows which
@@ -111,7 +120,7 @@ def check_version(store: Store, name: str, told: Row | None = None) -> None:
             row = {'seen': row['seen'] if row else 0, 'report': _kept(told)}
             store.put('machines', ('id',), id=name, **row)
     has = _fitting(row['report']).get('runner', '') if row else ''
-    if has != __version__:
+    if not _same_version(has, __version__):
         raise Refused(
             f'This machine has Kairos {has or "of a version it does not say"}, and the factory has'
             f' {__version__}. Bring the same one here: `uv tool upgrade kairos`, and start the runner again.',
