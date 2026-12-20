@@ -27,6 +27,8 @@ from kairos.runner.workspace import Workspaces
 from kairos.store import Row
 
 REPORT = 15.0
+# The pauses between the tries of one news for a session: about four minutes in all.
+TELLS = (1, 2, 5, 10, 30, 60, 60, 60)
 LOOK_AT_PLAN = 600.0
 FETCH = 180.0
 FULL_AGAIN = 1200.0  # a report too large is sent without its files; the full one is tried again this often
@@ -64,6 +66,12 @@ def say(text: str) -> None:
 
 def anything(_: Any) -> bool:
     return True
+
+
+def _merged(older: Row, newer: Row) -> Row:
+    """News of one session as one: the newer says what is new, and the lines of both keep their order."""
+    lines = [*older.get('lines', []), *newer.get('lines', [])]
+    return {**older, **newer, **({'lines': lines} if lines else {})}
 
 
 def is_row(body: Any) -> bool:
@@ -167,6 +175,8 @@ class Runner:
         self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
         self._keys: set[str] = {config.key}  # every key this runner was given: none may reach its log
         self._held = threading.Lock()  # one thread at a time reads or adds to the keys
+        self._standing: dict[str, Row] = {}  # news of a session that the hub did not get yet
+        self._standing_lock = threading.Lock()
         self.hub = httpx.Client(
             base_url=config.address,
             headers={**config.headers, 'Authorization': f'Bearer {config.key}'},
@@ -209,8 +219,10 @@ class Runner:
         return key
 
     def tell(self, session: str, news: Row) -> str:
-        """Reports on a session. A hub that is away for a moment loses nothing: this waits for it."""
-        for pause in (1, 2, 5, 10, 30, 60, 60, 60):
+        """Reports on a session. A hub that is away for a moment loses nothing: this waits for it. When it
+        stays away, the news is kept as the session's standing, and the next report tells it again."""
+        news = _merged(self._take_standing(session), news)
+        for pause in TELLS:
             try:
                 return self.post(f'sessions/{session}', news, shaped=has_state)['state']
             except (httpx.TransportError, httpx.HTTPStatusError, Unheard) as problem:
@@ -218,8 +230,31 @@ class Runner:
                     say(plain(problem))
                     return ''
                 if self.over.wait(pause):
-                    return ''
+                    break
+        self._keep_standing(session, news)
         return ''
+
+    def _take_standing(self, session: str) -> Row:
+        with self._standing_lock:
+            return self._standing.pop(session, {})
+
+    def _keep_standing(self, session: str, news: Row) -> None:
+        """The news that is not with the hub yet. Newer news of the session goes after it."""
+        with self._standing_lock:
+            self._standing[session] = _merged(news, self._standing.get(session, {}))
+
+    def _tell_standing(self) -> None:
+        """Tells the hub again what it did not get, once a round, and keeps what still does not arrive."""
+        with self._standing_lock:
+            pending, self._standing = self._standing, {}
+        for session, news in pending.items():
+            try:
+                self.post(f'sessions/{session}', news, shaped=has_state)
+            except (httpx.TransportError, httpx.HTTPStatusError, Unheard) as problem:
+                if isinstance(problem, httpx.HTTPStatusError) and problem.response.status_code < 500:
+                    say(plain(problem))  # the hub refuses it: no round would change that
+                    continue
+                self._keep_standing(session, news)
 
     def _fault(self, problem: BaseException) -> None:
         """A fault in this code, not an answer of the factory: its whole traceback goes to the runner's log.
@@ -463,6 +498,7 @@ class Runner:
         }
 
     def report(self) -> None:
+        self._tell_standing()
         with self._reports:
             told, looked = {**self.about(), 'branches': self._branches()}, time.time()
             if (others := self._others()) is not None:

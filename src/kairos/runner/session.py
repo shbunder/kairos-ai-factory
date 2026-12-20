@@ -50,7 +50,6 @@ class Running:
         self._over = False  # the hub has nothing more for it: when the program ends, so does the session
         self._stopped = False
         self._given: list[Given] = []
-        self._unsent: list[Row] = []  # lines the hub did not get yet
         self._well = False  # its last turn was no failure
         self._heard = 0
         self._in_turn = False  # the agent did something since its last turn ended
@@ -230,12 +229,9 @@ class Running:
         self._ended(code)
 
     def _send(self, news: Row) -> str:
-        """With the lines that did not arrive before, so the hub gets them in the order they were said."""
-        if lines := [*self._unsent, *news.get('lines', [])]:
-            news = {**news, 'lines': lines}
-        state = self.tell(self.id, news)
-        self._unsent = [] if state else [line for line in lines if line.get('mark')]
-        return state
+        """The runner keeps what the hub did not get, lines included, and tells it again: so nothing is sent
+        twice from here."""
+        return self.tell(self.id, news)
 
     def _watch_beside(self) -> None:
         while self._process.poll() is None:
