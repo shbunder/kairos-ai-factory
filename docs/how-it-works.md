@@ -257,7 +257,9 @@ It does **not** get the address of an SSH agent, the address of D-Bus or of the 
 
 A project or a machine that needs more names it. In `runner.toml`, `pass_env` lists variables of the machine's environment to hand on; `[environment]` gives values. The project's settings do not yet name variables: a project that needs one more than the list takes it from the machine, which the owner writes down.
 
-Every program the runner starts for a session takes this list: the first start, a wake-up, a session on a schedule, a session in Claude's cloud, and its window. The project's setup command is run by the session itself, so it has the same list.
+Every program the runner starts for a session takes this list: the first start, a wake-up, a session on a schedule, a session in Claude's cloud, its window, and the start check of a challenger's file server. The project's setup command is run by the session itself, so it has the same list. The window's script holds the values only until the window has read them: it removes itself before Claude starts, and a window opened again is written again from the runner's memory, so no value stays in the folder.
+
+The runner's own calls keep the runner's environment: its `git` that fetches a folder, and the `claude plugin` commands of `kairos connect`, which the person at the machine runs in their own environment.
 
 **What holds today, and what it costs.** The runner's own `git` that fetches a repository for a folder keeps the runner's environment, so the runner still fetches with its agent on a Mac. A session's `git push` gets the list and no agent. The settings page's check of pushing is tried with the same list, so it says what a session can do.
 

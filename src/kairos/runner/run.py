@@ -401,7 +401,7 @@ class Runner:
             'reads_only', False
         ):  # a challenger: the files of the newest main, served before it begins
             commit = reading.tip(folder)
-            reading.probe(folder / '.git', commit)
+            reading.probe(folder / '.git', commit, self.config.session_environment())
         notes = self.config.root / 'sessions' / job['session']
         notes.mkdir(parents=True, exist_ok=True, mode=0o700)
         begun = notes / 'begun'

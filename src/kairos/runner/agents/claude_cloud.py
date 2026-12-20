@@ -178,13 +178,12 @@ class Screen(Shown):
     def __init__(self, name: str, folder: Path, notes: Path, env: dict[str, str], command: list[str]) -> None:
         super().__init__(name)
         self.last = notes / f'{name}.txt'  # what it showed when its program had left
-        start = notes / f'{name}.sh'
-        start.touch(mode=0o700)
+        self.start = notes / f'{name}.sh'  # holds the values until the window has read them; see open()
         # tmux hands down what it was started with, which may hold another session's key. The window stays a
         # moment after the end, so that its last words can be read.
         whole = f'unset {" ".join(KEYS)}; {shlex.join(command)}; echo "kairos-left $?"; {self._keep()}'
-        start.write_text(script(env, ['sh', '-c', whole]))
-        self._open = ('-d', '-s', name, '-x', '200', '-y', '50', '-c', str(folder), 'sh', str(start))
+        self._script = script(env, ['sh', '-c', whole])
+        self._open = ('-d', '-s', name, '-x', '200', '-y', '50', '-c', str(folder), 'sh', str(self.start))
 
     def _keep(self) -> str:
         """Whoever opened this window may be gone when its program leaves."""
@@ -196,6 +195,10 @@ class Screen(Shown):
     def open(self) -> None:
         self.close()
         self.last.unlink(missing_ok=True)
+        # Written each time the window is opened, and removed by the script once it has read the values.
+        self.start.unlink(missing_ok=True)
+        self.start.touch(mode=0o700)
+        self.start.write_text(self._script)
         tmux('new-session', *self._open)
 
     def __enter__(self) -> Self:

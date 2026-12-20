@@ -10,18 +10,23 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from conftest import Floor, until
 
+from kairos import docs, floor, tickets
 from kairos.errors import Refused
 from kairos.runner import config as runner_config
+from kairos.runner import reading
 from kairos.runner.agents import Order, claude_window
 from kairos.runner.agents.claude_cloud import ClaudeCloud
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
 from kairos.runner.session import Running
+from kairos.who import OWNER
 
 # Made up: none of these is a value of a real machine.
 LEAKS = ('SSH_AUTH_SOCK', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'MADE_UP_SECRET')
@@ -124,6 +129,22 @@ def test_the_window_a_cloud_session_runs_in_has_none_of_them(
 
     assert 'KEPT=yes' in out
     assert 'SSH_AUTH_SOCK' not in out and 'MADE_UP_SECRET' not in out
+    assert not start.exists()  # the script removed itself once it had read the values
+
+
+def test_the_window_script_removes_itself_before_its_program_starts(
+    tmp_path: Path, runner_environment: None
+) -> None:
+    """The values are on disk only until the script has read them: the program already has them, and the
+    file is gone while the program runs."""
+    start = tmp_path / 'start.sh'
+    start.write_text(claude_window.script({'KEPT': 'made-up-value'}, ['sh', '-c', 'env']))
+    out = subprocess.run(
+        ['sh', str(start)], capture_output=True, text=True, env={'PATH': '/usr/bin:/bin'}
+    ).stdout
+
+    assert 'KEPT=made-up-value' in out
+    assert not start.exists()
 
 
 def test_a_session_woken_up_gets_none_of_them(tmp_path: Path, runner_environment: None, monkeypatch) -> None:
@@ -174,6 +195,7 @@ def test_no_value_the_window_gives_stands_on_a_command_line(tmp_path: Path, runn
     wrapper.chmod(0o755)
     start = tmp_path / 'start.sh'
     start.write_text(claude_window.script({'KEPT': made_up}, ['sh', '-c', 'env']))
+    text = start.read_text()  # read before it runs: the script removes itself
 
     out = subprocess.run(
         ['sh', str(start)], capture_output=True, text=True, env={'PATH': f'{bin}:/usr/bin:/bin'}
@@ -183,7 +205,6 @@ def test_no_value_the_window_gives_stands_on_a_command_line(tmp_path: Path, runn
     assert log.exists() and made_up not in log.read_text()  # ... and on no command line
     # The wrapper is on PATH only before the script clears it, so the text is checked as well: the value
     # is written only as an `export`, in the file that only the owner of the folder can read.
-    text = start.read_text()
     assert [line for line in text.splitlines() if made_up in line] == [f'export KEPT={shlex.quote(made_up)}']
 
 
@@ -204,6 +225,73 @@ def test_the_runners_own_calls_of_claude_are_given_the_list(
 
     assert len(asked) >= 4
     assert not [name for name in LEAKS if any(name in env for env in asked)]
+
+
+def test_the_runner_asks_claude_with_the_list_at_its_own_call_sites(
+    runner_environment: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through Runner._look_at_plan and Runner._others, as the runner makes them: the agent writes down what
+    it is given, and no name of the runner's environment is in it."""
+    written: list[dict[str, str]] = []
+
+    class Writes(ClaudeCode):
+        def state(self, environment: dict[str, str]) -> dict:
+            written.append(dict(environment))
+            return {}
+
+        def others(self, environment: dict[str, str]) -> list:
+            written.append(dict(environment))
+            return []
+
+    monkeypatch.delenv('SSL_CERT_FILE')  # the made-up file of the fixture is not there: a Runner reads it
+    runner = Runner(config(root=tmp_path / 'kairos'), {'claude-code': Writes()})
+    runner._look_at_plan()
+    assert runner._others() == []
+
+    assert len(written) == 2
+    assert all('PATH' in env for env in written)
+    assert not [name for name in LEAKS if any(name in env for env in written)]
+
+
+def test_the_challenger_file_server_is_started_with_the_list(
+    go: Callable[..., Floor], runner_environment: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start check of a challenger's file server is given what a session is given, and no more."""
+    given_to: list[dict[str, str]] = []
+    probe = reading.probe
+
+    def record(git_dir: Path, commit: str, given: dict[str, str]) -> None:
+        given_to.append(dict(given))
+        probe(git_dir, commit, given)
+
+    monkeypatch.setattr(reading, 'probe', record)
+    monkeypatch.delenv('SSL_CERT_FILE')  # the made-up file of the fixture is not there: a Runner reads it
+    it = go()
+    docs.save(it.store, OWNER, 'thing', 'decisions/one', 'We store the sessions in one table.')
+    floor.talk(it.store, OWNER, 'thing', 'please challenge it')
+    until(lambda: given_to)
+
+    assert len(given_to) == 1
+    assert 'PATH' in given_to[0]
+    assert not [name for name in LEAKS if name in given_to[0]]
+
+
+def test_a_session_started_for_a_ticket_gets_none_of_them(
+    go: Callable[..., Floor], runner_environment: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first start of a session, as the runner makes it: the program the fake Claude stands for is given
+    the list, and no agent, bus or secret of the runner's environment."""
+    monkeypatch.delenv('SSL_CERT_FILE')  # the made-up file of the fixture is not there: a Runner reads it
+    it = go()
+    tickets.add(
+        it.store, OWNER, 'thing', 'Make it blue', key='T-1', body='All of it.', done_when='It is blue.'
+    )
+    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    it.reaches(id, 'ended')
+
+    (seen,) = it.started()
+    assert not [name for name in LEAKS if name in seen['env']]
+    assert 'PATH' in seen['env']
 
 
 def test_a_machine_may_name_a_variable_to_hand_on(tmp_path: Path, runner_environment: None) -> None:

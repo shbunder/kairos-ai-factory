@@ -41,17 +41,20 @@ def _hash(value: Any) -> str:
 def script(environment: dict[str, str], command: list[str]) -> str:
     """What the window runs: Claude Code with exactly this environment, and no value on any command line. tmux
     hands down what its server had, which may be an agent or a bus of somebody's login, so the script first
-    starts itself again under `env -i` with nothing but a mark, and then sets what is given. The values are in
-    this file, which only the owner of the folder can read; a process list shows at most the script's path."""
+    starts itself again under `env -i` with nothing but a mark, and then sets what is given. The values are
+    in this file only until the script has read them: it removes itself before the program starts, so no
+    value is left in the folder. Writing it again (a window opened again) takes the values from the runner's
+    memory, not from this file."""
     lines = [
         '#!/bin/sh',
-        '# Only the owner of this folder can read this file: it holds what the session is given.',
+        '# Holds what the session is given until it has read it: then it removes itself.',
         'if [ "${KAIROS_CLEARED:-}" != 1 ]; then exec env -i KAIROS_CLEARED=1 sh "$0"; fi',
         'unset KAIROS_CLEARED',
     ]
     lines += [
         f'export {name}={shlex.quote(value)}' for name, value in environment.items() if name.isidentifier()
     ]
+    lines.append('rm -f -- "$0"  # the values are read: this file holds none of them any more')
     lines.append(shlex.join(['exec', *command]))
     return '\n'.join([*lines, ''])
 
