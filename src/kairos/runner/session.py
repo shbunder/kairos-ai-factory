@@ -275,7 +275,8 @@ class Running:
         self._program.unlink(missing_ok=True)
         with self._count:
             given, took = self._jobs(), self._jobs('took')
-        # A lead goes on in a next program. What this one surely did not hear is told again then, marked.
+        # The orchestrator goes on in a next program. What this one surely did not hear is told again
+        # then, marked.
         lost: Row = {'lost': [job for job in given if job and job not in took]} if self.order.lead else {}
         if self._over and not self._stopped:
             self.tell(self.id, {'state': 'idle', 'given': given, 'took': took})

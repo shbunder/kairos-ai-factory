@@ -2,9 +2,10 @@
 import { html, Strip, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast } from './lib.js';
 import { Machine } from './home.js';
 import { Schedule } from './schedule.js';
-import { Face } from './crew.js';
 import { Pages } from './screens.js';
-import { isLead, idOf } from './leadsetup.js';
+
+export const idOf = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 30).replace(/-+$/, '');
+const hasTickets = (one) => one.id !== 'orchestrator';
 
 const KAIROS = 'git+https://github.com/shbunder/kairos-ai-factory';
 
@@ -96,11 +97,6 @@ function RoleText({ project, one, close }) {
     <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!role?.text.trim()}>Save the text</button></div><//>`;
 }
 
-// Who you talk to. Each is set up in the same dialog as beside the page, and that is saved at once.
-const Leads = ({ project, setUp }) => html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">Each has a tab in the chat. The orchestrator is always there: it alone hears what happens on the board and hands tickets to the workers.</p>
-  ${project.team.filter((one) => one.lead).map((one) => html`<div class="row" key=${one.id} style="padding:5px 0"><${Face} who=${one} team=${project.team} size=${18} /><b>${one.name}</b><span class="dim cut grow">${one.about}</span><button type="button" class="btn quiet" aria-label=${`Set up ${one.name}`} onClick=${() => setUp(one.id)}>Set up</button></div>`)}
-  <button type="button" class="btn" style="margin-top:8px" onClick=${() => setUp('')}><${Icon} name="plus" size=${14} />Add a lead</button></section>`;
-
 function Workers({ project, s, set, machines }) {
   const [reading, setReading] = useState(null);
   const [name, setName] = useState('');
@@ -108,27 +104,27 @@ function Workers({ project, s, set, machines }) {
   const free = id && ![...s.agents, ...project.team].some((x) => x.id === id);
   const change = (one, fields) => set({ ...s, agents: s.agents.map((x) => (x === one ? { ...x, ...fields } : x)) });
   const add = () => { if (free) { set({ ...s, agents: [...s.agents, { id, name: name.trim(), machine: '', at_once: 0 }] }); setName(''); } };
-  return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">Each session is one run of one of them on one ticket. Model: a name Claude Code knows, such as sonnet or opus; empty is what that machine uses.</p>
-    <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Runs on</th><th>Works with</th><th>At once</th><th>Model</th><th></th><th></th></tr></thead><tbody>${s.agents.filter((one) => !isLead(one)).map((one) => html`<tr key=${one.id}>
+  return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">The orchestrator hands the tickets to the others and takes none itself. Every other session is one run of one agent on one ticket. Model: a name Claude Code knows, such as sonnet or opus; empty is what that machine uses.</p>
+    <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Runs on</th><th>Works with</th><th>At once</th><th>Model</th><th></th><th></th></tr></thead><tbody>${s.agents.map((one) => html`<tr key=${one.id}>
       <td><input class="field" style="width:150px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
       <td><select class="field" style="width:170px" aria-label=${`Where ${one.name} runs`} value=${one.machine || ''} onChange=${(e) => change(one, { machine: e.target.value })}><option value="">As the project</option>${machines.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</select></td>
       <td><select class="field" style="width:130px" aria-label=${`Coding agent of ${one.name}`} value=${one.runs || ''} onChange=${(e) => change(one, { runs: e.target.value })}><option value="">As the project</option>${[...new Set([...machines.flatMap((m) => m.report.agents || []), one.runs].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select></td>
-      <td><input class="field" type="number" min="0" style="width:76px" placeholder="Any" aria-label=${`How many ${one.name} does at once`} value=${one.at_once || ''} onInput=${(e) => change(one, { at_once: Number(e.target.value) })} /></td>
+      <td>${hasTickets(one) && html`<input class="field" type="number" min="0" style="width:76px" placeholder="Any" aria-label=${`How many ${one.name} does at once`} value=${one.at_once || ''} onInput=${(e) => change(one, { at_once: Number(e.target.value) })} />`}</td>
       <td><input class="field mono" style="width:120px" placeholder="The machine's" aria-label=${`Model of ${one.name}`} value=${one.model || ''} onInput=${(e) => change(one, { model: e.target.value.trim() })} /></td>
       <td><button type="button" class="btn quiet" onClick=${() => setReading(one)}>Role text</button></td>
-      <td><button type="button" class="tool" aria-label=${`Remove ${one.name}`} title="Remove" onClick=${() => set({ ...s, agents: s.agents.filter((x) => x !== one) })}><${Icon} name="x" size=${14} /></button></td></tr>`)}</tbody></table></div>
+      <td>${hasTickets(one) && html`<button type="button" class="tool" aria-label=${`Remove ${one.name}`} title="Remove" onClick=${() => set({ ...s, agents: s.agents.filter((x) => x !== one) })}><${Icon} name="x" size=${14} /></button>`}</td></tr>`)}</tbody></table></div>
     <div class="row" style="margin-top:8px"><input class="field" style="width:220px" aria-label="Name of a new worker" placeholder="Another worker, such as Translator" value=${name} onInput=${(e) => setName(e.target.value)} /><button type="button" class="btn" disabled=${!free} onClick=${add}><${Icon} name="plus" size=${14} />Add a worker</button></div>
     ${reading && html`<${RoleText} project=${project} one=${reading} close=${() => setReading(null)} />`}</section>`;
 }
 
-const Worker = ({ label, value, agents, set }) => html`<select class="field" style="width:130px" aria-label=${label} value=${value || ''} onChange=${(e) => set(e.target.value)}><option value="">Nobody</option>${agents.filter((one) => !isLead(one)).map((one) => html`<option value=${one.id}>${one.name}</option>`)}${value && !agents.some((one) => one.id === value) && html`<option value=${value}>${value}</option>`}</select>`;
+const Worker = ({ label, value, agents, set }) => html`<select class="field" style="width:130px" aria-label=${label} value=${value || ''} onChange=${(e) => set(e.target.value)}><option value="">Nobody</option>${agents.filter(hasTickets).map((one) => html`<option value=${one.id}>${one.name}</option>`)}${value && !agents.some((one) => one.id === value) && html`<option value=${value}>${value}</option>`}</select>`;
 
 // The two ceilings stay as they were typed until Save, also empty or halfway a number. The hub says what they must be.
 const number = (typed) => (typed === '' ? '' : Number(typed));
 
-const PARTS = [['', 'Project'], ['leads', 'Leads'], ['workers', 'Workers'], ['flow', 'Flow'], ['pages', 'Pages']];
+const PARTS = [['', 'Project'], ['agents', 'Agents'], ['flow', 'Flow'], ['pages', 'Pages']];
 
-export function ProjectSettings({ project, overview, refresh, part, setUp }) {
+export function ProjectSettings({ project, overview, refresh, part }) {
   const [s, set] = useState(project.settings);
   const [about, setAbout] = useState(project.about);
   const [repo, setRepo] = useState(project.repo);
@@ -137,12 +133,10 @@ export function ProjectSettings({ project, overview, refresh, part, setUp }) {
   const put = (name) => (e) => set({ ...s, [name]: e.target.value });
   const limit = (state, n) => { const at_most = { ...s.at_most }; if (n) at_most[state] = Number(n); else delete at_most[state]; set({ ...s, at_most }); };
   const worker = (state, role) => { const workers = { ...s.workers }; if (role) workers[state] = role; else delete workers[state]; set({ ...s, workers }); };
-  // The leads are as they were saved in their own dialog, also since this form opened.
-  const agents = [...project.settings.agents.filter(isLead), ...s.agents.filter((one) => !isLead(one))];
-  const save = async () => { setBusy(true); if (await act('PATCH', `projects/${project.id}`, { about, repo, settings: { ...s, agents, sessions_per_ticket: number(s.sessions_per_ticket), sessions_per_day: number(s.sessions_per_day) } })) toast.say('Saved'); refresh(); setBusy(false); };
+  const save = async () => { setBusy(true); if (await act('PATCH', `projects/${project.id}`, { about, repo, settings: { ...s, sessions_per_ticket: number(s.sessions_per_ticket), sessions_per_day: number(s.sessions_per_day), reserve: number(s.reserve) || 0 } })) toast.say('Saved'); refresh(); setBusy(false); };
   const at = PARTS.some(([id]) => id === part) ? part : '';
-  return html`<div class="head"><${Strip} label="Settings" open=${at}>${PARTS.map(([id, title]) => html`<a key=${id} class="tab ${at === id ? 'on' : ''}" aria-current=${at === id ? 'page' : undefined} href=${`/p/${project.id}/settings${id && `/${id}`}`}>${title}</a>`)}<//>${!['leads', 'pages'].includes(at) && html`<button class="btn main-act" disabled=${busy} onClick=${save}>Save</button>`}</div><div class="scroll"><div class="page"><div class="form ${['workers', 'flow'].includes(at) ? 'roomy' : ''}">
-    ${at === 'leads' && html`<${Leads} project=${project} setUp=${setUp} />`}${at === 'pages' && html`<${Pages} project=${project} />`}
+  return html`<div class="head"><${Strip} label="Settings" open=${at}>${PARTS.map(([id, title]) => html`<a key=${id} class="tab ${at === id ? 'on' : ''}" aria-current=${at === id ? 'page' : undefined} href=${`/p/${project.id}/settings${id && `/${id}`}`}>${title}</a>`)}<//>${at !== 'pages' && html`<button class="btn main-act" disabled=${busy} onClick=${save}>Save</button>`}</div><div class="scroll"><div class="page"><div class="form ${['agents', 'flow'].includes(at) ? 'roomy' : ''}">
+    ${at === 'pages' && html`<${Pages} project=${project} />`}
     ${at === '' && html`    <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => setAbout(e.target.value)} /></label>
     <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => setRepo(e.target.value)} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
     <${Setup} project=${project} machines=${overview.machines} />
@@ -151,12 +145,13 @@ export function ProjectSettings({ project, overview, refresh, part, setUp }) {
     <label class="lab"><span>Getting a fresh copy ready to work in</span><input class="field mono" placeholder="make setup" value=${s.setup} onInput=${put('setup')} /></label>
     <label class="lab"><span>The project's check, run before a ticket is called built</span><input class="field mono" placeholder="make check" value=${s.check} onInput=${put('check')} /></label>
     <label class="lab"><span>How finished work reaches the main branch</span><textarea class="field" rows="3" value=${s.land} onInput=${put('land')}></textarea></label>`}
-    ${at === 'workers' && html`    <${Workers} project=${project} s=${s} set=${set} machines=${overview.machines} />
+    ${at === 'agents' && html`    <${Workers} project=${project} s=${s} set=${set} machines=${overview.machines} />
     <${Schedule} project=${project} agents=${s.agents} machines=${overview.machines} Brief=${RoleText} />`}
     ${at === 'flow' && html`    <div class="row" style="padding:10px 0"><span class="grow"><b>The orchestrator coordinates</b><br /><span class="dim">Kairos tells the orchestrator what happens on the board. It hands out the work, groups it under gates and starts the tests. Kairos still keeps every limit.</span></span><${Switch} label="The orchestrator coordinates" on=${s.coordinator} set=${(coordinator) => set({ ...s, coordinator })} /></div>
     <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th><th>Who works on a gate</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td><td><${Worker} label=${`Who works on a gate in ${x.title}`} agents=${s.agents} value=${s.gate_workers[x.id]} set=${(role) => { const gate_workers = { ...s.gate_workers }; if (role) gate_workers[x.id] = role; else delete gate_workers[x.id]; set({ ...s, gate_workers }); }} /></td></tr>`)}</tbody></table></div></section>
     <p class="faint">A gate is a ticket over other tickets: work that is landed and tested as one. It is worked on once all of them came as far as it stands.</p>
     <div class="pair"><label class="lab"><span>Most sessions on one ticket, all roles together</span><input class="field" type="number" min="1" value=${s.sessions_per_ticket} onInput=${(e) => set({ ...s, sessions_per_ticket: e.target.value })} /></label>
-      <label class="lab"><span>Most sessions in 24 hours, those of the leads too</span><input class="field" type="number" min="1" value=${s.sessions_per_day} onInput=${(e) => set({ ...s, sessions_per_day: e.target.value })} /></label></div>`}
+      <label class="lab"><span>Most sessions in 24 hours, the orchestrator's too</span><input class="field" type="number" min="1" value=${s.sessions_per_day} onInput=${(e) => set({ ...s, sessions_per_day: e.target.value })} /></label></div>
+    <div class="pair"><label class="lab"><span>Reserve kept on the Claude plan, in percent of the weekly window (all models), the one Claude Code is seen to report. The five-hour window holds only once Claude Code reports it; a window it does not report holds nothing. The reserve shrinks to nothing at the reset. Nothing starts by itself or by the orchestrator while less is left. 0 is off</span><input class="field" type="number" min="0" max="100" value=${s.reserve} onInput=${(e) => set({ ...s, reserve: e.target.value })} /></label></div>${project.reserve_gap && html`<p class="c-bronze">${project.reserve_gap}</p>`}`}
   </div></div></div>`;
 }

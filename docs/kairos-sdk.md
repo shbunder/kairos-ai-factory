@@ -2,7 +2,7 @@
 
 What a project makes its own pages of. A page is panels in columns, as everywhere in Kairos. You do not write markup for it: you say which panels there are and what is in them, and Kairos draws them, in light and dark, on a screen and on a phone.
 
-You seldom write one yourself. Tell Design or the orchestrator what you want to see; they make it, say which agent keeps it true, and take it away when it is no longer needed. Bringing a project into Kairos makes its first ones.
+You seldom write one yourself. Tell the orchestrator what you want to see; it makes it, says which agent keeps it true, and takes it away when it is no longer needed. Bringing a project into Kairos makes its first ones.
 
 ## A page
 

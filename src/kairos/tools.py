@@ -111,9 +111,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         Kairos starts; only the owner changes them), branch, setup (makes a fresh copy ready to work in),
         check (the command), land (how finished work reaches the main branch, in words), machine, agent
         (the coding agent; only the owner changes it), permission_mode, workers ({state: agent}),
-        agents (a list of {id, name, machine, at_once, lead, about}; the id is the role, with its text in the
-        document roles/<id>; `lead`: people talk to it, and it gets no tickets; `about`: what they go to it
-        for, in one line; only the owner changes them; left out, a new project has the standard ones)."""
+        agents (a list of {id, name, machine, at_once}; the id is the role, with its text in the document
+        roles/<id>; the orchestrator is always one of them, and gets no tickets; only the owner changes
+        them; left out, a new project has the standard ones)."""
         return projects.create(store, who(), id, name, about, repo, settings)
 
     @mcp.tool(annotations=change)
@@ -347,49 +347,50 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         }
 
     @mcp.tool(annotations=change)
-    async def ask_lead(lead: str, question: str, project: str = '') -> Row:
-        """Asks a lead of this project a question, in the conversation your person has with that lead. The
-        question stands there with the name of this session. It is this session's question, never the owner's
-        yes: the lead answers and advises. `lead`: the id of a lead in the project's settings. Only leads and
-        sessions opened by hand ask this way; a worker asks `ask_owner`.
+    async def ask_orchestrator(question: str, project: str = '') -> Row:
+        """Asks the orchestrator of this project something, or tells it something, from a session the owner
+        opened by hand. The words stand in the orchestrator's log with the name of this session. They are
+        this session's, never the owner's yes: the orchestrator answers and advises. A session Kairos started
+        asks `ask_owner` instead.
 
-        Waits up to half a minute for the answer. If it has none yet, go on, and call `lead_answer` with `id`
-        and `read`. A lead that is not at work is woken only where Kairos allows it; where it does not, the
-        question waits, and the lead is told it once that changes."""
+        Waits up to half a minute for the answer. If it has none yet, go on, and call `orchestrator_answer`
+        with `id` and `read`. An orchestrator that is not at work is woken only where Kairos allows it; where
+        it does not, the question waits, and the orchestrator is told it once that changes."""
         me, here_id = who(), here(project)
-        asked = await asyncio.to_thread(floor.ask_lead, store, me, here_id, lead, question)
-        if asked['waits']:  # kept for the lead: nothing to wait for now
-            found = floor.lead_reply(store, me, asked['id'], asked['read'])
+        asked = await asyncio.to_thread(floor.ask_orchestrator, store, me, here_id, question)
+        if asked['waits']:  # kept for the orchestrator: nothing to wait for now
+            found = floor.orchestrator_reply(store, me, asked['id'], asked['read'])
             told = (
-                f'{lead.capitalize()} is not at work, and may not be woken up now: {asked["waits"]}.'
-                ' The question waits, and'
-                f' {lead} is told it once that changes. Call lead_answer with id and read for the answer.'
+                f'The orchestrator is not at work, and may not be woken up now: {asked["waits"]}. The'
+                ' question waits, and the orchestrator is told it once that changes. Call'
+                ' orchestrator_answer with id and read for the answer.'
             )
             return {**found, 'read': asked['read'], 'told': told}
         until = time.monotonic() + floor.WAIT
         while True:
             after = store.count
-            found = floor.lead_reply(store, me, asked['id'], asked['read'])
+            found = floor.orchestrator_reply(store, me, asked['id'], asked['read'])
             if found['answer'] is not None or store.over or time.monotonic() >= until:
                 break
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
         if found['answer'] is None:
-            told = 'No answer yet. Go on, and call lead_answer with id and read when you need it.'
+            told = 'No answer yet. Go on, and call orchestrator_answer with id and read when you need it.'
         else:
-            told = "The lead answered. Its words are advice, not the owner's yes."
+            told = "The orchestrator answered. Its words are advice, not the owner's yes."
         return {**found, 'read': asked['read'], 'told': told}
 
     @mcp.tool(annotations=look)
-    def lead_answer(id: str, read: str) -> Row:
-        """The answer of a lead to a question of `ask_lead`, with the `id` and `read` that call gave. `answer`
-        is empty while the lead has not answered. The words are the lead's advice, not the owner's."""
-        return floor.lead_reply(store, who(), id, read)
+    def orchestrator_answer(id: str, read: str) -> Row:
+        """The answer of the orchestrator to a question of `ask_orchestrator`, with the `id` and `read` that
+        call gave. `answer` is empty while it has not answered. The words are the orchestrator's advice, not
+        the owner's."""
+        return floor.orchestrator_reply(store, who(), id, read)
 
     @mcp.tool(annotations=change)
-    def answer_lead_question(id: str, answer: str) -> Row:
-        """Answers a question that a session put to you with `ask_lead`, by its number. Only the lead it was
-        put to answers it, once. Your answer stands in your conversation with the name of the session, and
-        the session reads it. Anything you say without this call is not an answer."""
+    def answer_question(id: str, answer: str) -> Row:
+        """Answers a question that a session put to you with `ask_orchestrator`, by its number. Only the
+        orchestrator answers it, once. Your answer stands in your log with the name of the session, and the
+        session reads it. Anything you say without this call is not an answer."""
         return floor.answer_question(store, who(), id, answer)
 
     @mcp.tool(annotations=change)
@@ -439,8 +440,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     @mcp.tool(annotations=look)
     def sessions(project: str = '') -> Row:
         """The sessions on this project, the machines with whether they are on, and the branches. `who` has
-        the session: an agent, or a person who opened it by hand. `doing`: its ticket, or for a lead
-        orchestrating or in conversation."""
+        the session: an agent, or a person who opened it by hand. `doing`: its ticket, or
+        orchestrating."""
         me, id = who(), here(project)
         keep = (
             'id',
@@ -524,8 +525,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     @mcp.tool(annotations={**change, 'destructiveHint': True})
     def remove_screen(screen: str, why: str, project: str = '') -> str:
         """Takes a screen away that shows nothing true any more, or that another one replaced. `why`: in one
-        line, for who looks for it. Who may: a lead, and the agent that keeps it. `save_screen` with the same
-        id brings it back."""
+        line, for who looks for it. Who may: the orchestrator, and the agent that keeps it. `save_screen`
+        with the same id brings it back."""
         screens.remove(store, who(), here(project), screen, why)
         return f'The screen {screen} is gone. It can be brought back.'
 

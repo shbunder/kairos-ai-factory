@@ -31,7 +31,7 @@ class Order:
     permission_mode: str = 'auto'
     resume: bool = False
     first: str = ''  # what it was asked when it began
-    lead: bool = False  # people talk to it, and it only reads: no shell, no editor
+    lead: bool = False  # it is the orchestrator, which only reads: no shell, no editor
     scheduled: bool = False  # nobody reads along, and nothing of what it does in its folder is kept
     most_cost: float = 0  # in dollars, as the agent counts it; it stops by itself there. 0: no such limit
 

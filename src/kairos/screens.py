@@ -108,8 +108,8 @@ def kept_by(store: Store, project: str, agent: str) -> list[str]:
 
 
 def _may_tidy(store: Store, who: Who, project: str, screen: Row) -> None:
-    """Taking something away is for those who look after the pages: a lead, the agent that keeps this one, and
-    the owner, also with a session opened by hand."""
+    """Taking something away is for those who look after the pages: the orchestrator, the agent that keeps
+    this one, and the owner, also with a session opened by hand."""
     who.may_change(project)
     if who.owner or who.by_hand:
         return
@@ -120,7 +120,9 @@ def _may_tidy(store: Store, who: Who, project: str, screen: Row) -> None:
         or not (one['lead_of'] is not None or one['role'] == screen['settings'].get('kept_by'))
     ):
         raise Refused(
-            'Only a lead, the agent that keeps this screen and the owner remove it, or what is on it.', 403
+            'Only the orchestrator, the agent that keeps this screen and the owner remove it, or what is on'
+            ' it.',
+            403,
         )
 
 
