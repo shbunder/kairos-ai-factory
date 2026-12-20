@@ -138,11 +138,15 @@ def test_no_session_kairos_started_makes_a_ticket_where_only_the_owner_may(
     assert not call(hub, 'add_ticket', key, **DONE)[0]
     assert not call(hub, 'add_tickets', key, new=[DONE])[0]
     to = upload(hub, project, key)
-    refused = hub.web.post(to, json={'tickets': [{**DONE, 'key': 'T-8', 'state': 'ready'}, DONE]})
+    refused = hub.web.post(to, json={'tickets': [DONE, {**DONE, 'key': 'T-8', 'state': 'ready'}]})
     assert refused.status_code == 403
     assert 'Only the owner' in refused.json()['said']
     assert [one['key'] for one in tickets.board(hub.store, OWNER, project)] == before
-    assert hub.web.post(to, json={'tickets': [{**DONE, 'state': 'built'}]}).json()['tickets'] == 1
+    later = hub.web.post(to, json={'tickets': [{**DONE, 'state': 'built'}]})
+    if role == 'builder':  # a worker adds in the first state only
+        assert later.status_code == 403 and 'in Idea only' in later.json()['said']
+    else:
+        assert later.json()['tickets'] == 1
 
 
 def test_a_session_opened_by_hand_still_brings_an_earlier_board_in(hub: Hub, project: str) -> None:

@@ -1,0 +1,53 @@
+"""One check for a ticket that enters a state: an add, a move, a start, a claim, and a gate that passes on.
+
+KAI-155: a session passes over no state that is the owner's; the owner may.
+KAI-201: a session Kairos started adds a ticket in the first state only, never in a closed one; a limit of a
+state counts for an add as for a move.
+"""
+
+import pytest
+
+from kairos import projects, tickets
+from kairos.errors import Refused
+from kairos.store import Store, now
+from kairos.who import OWNER, Who
+
+AGENT = Who('agent', 'a laptop')
+
+
+def seat(store: Store, id: str, role: str = 'builder', ticket: str | None = None) -> Who:
+    """A session Kairos started, and who it is at the door."""
+    store.add(
+        'sessions', id=id, project='thing', ticket=ticket, machine='m', role=role, state='working', ours=1,
+        started=now(), updated=now(),
+    )  # fmt: skip
+    return Who('agent', f'{role} {id}', 'thing', id)
+
+
+def test_a_session_adds_in_the_first_state_only(store: Store, project: str) -> None:
+    builder = seat(store, 'b')
+    tickets.add(store, builder, project, 'Found', key='T-1', type='finding')
+    with pytest.raises(Refused, match='adds a ticket in Idea only'):
+        tickets.add(store, builder, project, 'Found too', key='T-2', state='ready')
+    assert tickets.get(store, project, 'T-1')['state'] == 'idea'
+    lead = seat(store, 'o', 'orchestrator')
+    assert tickets.add(store, lead, project, 'Planned', key='T-3', state='ready')['state'] == 'ready'
+
+
+def test_nobody_a_session_started_adds_in_a_closed_state(store: Store, project: str) -> None:
+    for who in (seat(store, 'b'), seat(store, 'o', 'orchestrator')):
+        with pytest.raises(Refused, match='Nobody adds a ticket in Done'):
+            tickets.add(store, who, project, 'Finished', key='T-1', state='done')
+    assert tickets.board(store, OWNER, project) == []
+
+
+def test_a_limit_counts_for_an_add_as_for_a_move(store: Store, project: str) -> None:
+    for n in range(1, 5):  # Building takes four
+        tickets.add(store, OWNER, project, f'Work {n}', key=f'T-{n}', state='building')
+    lead = seat(store, 'o', 'orchestrator')
+    with pytest.raises(Refused, match='Building is full'):
+        tickets.add(store, lead, project, 'Five', key='T-5', state='building')
+    tickets.add(store, OWNER, project, 'Five', key='T-5')  # in Idea, where it may wait
+    with pytest.raises(Refused, match='Building is full'):
+        tickets.move(store, OWNER, project, 'T-5', 'building')
+    assert len(tickets.board(store, OWNER, project)) == 5
