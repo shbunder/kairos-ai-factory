@@ -72,10 +72,8 @@ def save(
 ) -> Row:
     """`version`: the one the change was made on; 0 for a new document."""
     who.may_change(project)
-    if path.startswith('roles/') and not (who.owner or who.by_hand):
-        raise Refused(
-            'Only the owner, or a session the owner opened by hand, changes what sessions are told.', 403
-        )
+    if path.startswith('roles/'):
+        who.only_owner('change what sessions are told')
     if is_rule(path) and who.session is not None:
         raise Refused(f'{path} says how the project works: only the owner and people change it.', 403)
     projects.get(store, project)

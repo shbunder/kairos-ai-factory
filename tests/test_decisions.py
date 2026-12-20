@@ -302,5 +302,8 @@ def test_a_session_records_and_reads_with_its_tools(hub: Hub, project: str) -> N
     assert not went  # there are no kinds of decision
     went, text = call(hub, 'decisions', key, project=project)
     assert went and 'Use one table' in text and 'kinds' not in text
-    went, text = call(hub, 'change_project', key, project=project, settings={'decision_kinds': []})
+    with pytest.raises(Refused, match='Unknown settings'):
+        projects.update(hub.store, OWNER, project, settings={'decision_kinds': []})
+    new = {'id': 'fresh', 'name': 'Fresh', 'about': '', 'repo': '', 'settings': {'decision_kinds': []}}
+    went, text = call(hub, 'create_project', key, **new)
     assert not went and 'Unknown settings' in text
