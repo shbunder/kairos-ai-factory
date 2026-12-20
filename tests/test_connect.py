@@ -66,6 +66,13 @@ def asked(fake: Path) -> list[Row]:
     return [json.loads(line) for line in fake.read_text().splitlines()] if fake.exists() else []
 
 
+def _ctrl_c_works() -> None:
+    """A shell that runs this test in the background ignores SIGINT, and every program it starts inherits
+    that. Python then installs no KeyboardInterrupt, so Ctrl-C does nothing. In a terminal SIGINT is not
+    ignored, so this sets what a terminal gives the command."""
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+
+
 def test_joining_prints_the_one_command_and_changes_nothing_in_claude_code(
     store: Store, address: str, fake: Path, runner_toml: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -173,8 +180,9 @@ def test_stopping_while_it_connects_is_one_sentence(
     command = [sys.executable, '-m', 'kairos.cli', 'connect', address]
     pipe = subprocess.PIPE
     with subprocess.Popen(
-        command, stdin=pipe, stdout=pipe, stderr=pipe, text=True, start_new_session=True
-    ) as one:
+        command, stdin=pipe, stdout=pipe, stderr=pipe, text=True, start_new_session=True,
+        preexec_fn=_ctrl_c_works,
+    ) as one:  # fmt: skip
         assert one.stdin
         one.stdin.write(f'{key}\n')
         one.stdin.flush()
