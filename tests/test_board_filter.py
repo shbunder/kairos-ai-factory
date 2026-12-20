@@ -1,4 +1,5 @@
-"""The filter box of the board is whole on the screen at phone width, at 390 pixels and at 320."""
+"""The filter box and New ticket of the board are whole on the screen at phone width, at 390 and 320 pixels,
+with the toolbar not scrolled. Fails on the page as it was, where New ticket sits past the edge."""
 
 from collections.abc import Callable
 
@@ -42,10 +43,12 @@ window.load = () => {};
 
 MEASURE = """(() => {
   const box = document.querySelector('.head .find').getBoundingClientRect();
+  const add = document.querySelector('.head button.main-act').getBoundingClientRect();
   const row = document.querySelector('.head');
   const head = row.getBoundingClientRect();
-  return { left: box.left, right: box.right, width: box.width, screen: innerWidth,
-           headRight: head.right, headScroll: row.scrollWidth - row.clientWidth };
+  return { left: box.left, right: box.right, width: box.width, height: box.height, screen: innerWidth,
+           headRight: head.right, headScroll: row.scrollWidth - row.clientWidth,
+           addLeft: add.left, addRight: add.right, addHeight: add.height };
 })()"""
 
 
@@ -56,7 +59,7 @@ def app_page(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @needs_chromium
 @pytest.mark.parametrize('width,height', [(390, 844), (320, 640)])
-def test_the_filter_box_is_whole_on_the_screen_at_phone_width(
+def test_the_filter_box_and_new_ticket_are_whole_on_the_screen_at_phone_width(
     browser: Callable[..., Browser],  # noqa: F811
     app_page: None,
     width: int,
@@ -64,8 +67,12 @@ def test_the_filter_box_is_whole_on_the_screen_at_phone_width(
 ) -> None:
     page = browser(width, height)
     page.wait('document.querySelector(".head .find input")')
+    page.wait('!!document.querySelector(".head button.main-act")')
     got = page.js(MEASURE)
-    assert got['left'] >= 0, got
-    assert got['right'] <= got['screen'], got
-    assert got['right'] <= got['headRight'], got
+    # Whole on the screen, and not only by scrolling the toolbar: nothing is cut off (page-design rule 11).
+    assert got['headScroll'] == 0, got
+    assert got['left'] >= 0 and got['right'] <= got['screen'], got
+    assert got['addLeft'] >= 0 and got['addRight'] <= got['screen'], got
+    assert got['right'] <= got['headRight'] and got['addRight'] <= got['headRight'], got
     assert got['width'] >= 120, got
+    assert got['height'] >= 44 and got['addHeight'] >= 44, got

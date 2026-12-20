@@ -86,7 +86,7 @@ export function Board({ project, part, sessions, asks, overview }) {
   const filtered = find || type || area || milestone;
   const open = part[0];
 
-  return html`${!open && html`<div class="head">
+  return html`${!open && html`<div class="head toolbar">
       <h1>Board</h1>
       <div class="find" style="max-width:240px"><${Icon} name="filter" size=${14} /><input aria-label="Filter the tickets" placeholder="Filter" value=${words} onInput=${(e) => setWords(e.target.value)} style="background:none;border:0;outline:0;width:100%;color:var(--text)" /></div>
       <${Pick} label="Type" value=${type} set=${setType} options=${Object.entries(TYPE).map(([id, [, word]]) => [id, word])} />

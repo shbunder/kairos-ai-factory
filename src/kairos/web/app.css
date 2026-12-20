@@ -219,7 +219,10 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
   .page { padding: 18px 16px 48px; } .doc { padding: 20px 16px 60px; } .log { padding: 14px 16px; }
   .proj { grid-template-columns: minmax(0, 1fr) max-content; gap: 8px 14px; } .proj .split-bar { grid-column: 1 / -1; grid-row: 2; }
   .hero { gap: 14px; } .hero h1 { font-size: 23px; line-height: 29px; }
-  .head .main-act { order: -1; } .head .find { order: -1; flex: 0 1 240px; min-width: 160px; height: 44px; } .head h1 { flex: none; } .head h1, .head .tool.phone-only { order: -2; }
+  .head .main-act { order: -1; } .head h1 { flex: none; } .head h1, .head .tool.phone-only { order: -2; }
+  /* A toolbar too wide for the phone takes a second line, so nothing is cut off (page-design rule 11). */
+  .head.toolbar { flex-wrap: wrap; row-gap: 8px; height: auto; min-height: 44px; overflow: visible; }
+  .head.toolbar .find { order: -1; flex: 1 1 160px; max-width: 240px; height: 44px; } .head.toolbar .main-act { min-height: 44px; }
   .head { overflow-x: auto; scrollbar-width: none; } .head > * { flex-shrink: 0; } .head > .cut, .head > .grow { flex-shrink: 1; } .veil { padding-top: 24px; }
 }
 
