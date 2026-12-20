@@ -1,6 +1,10 @@
 """The owner's reserve on the Claude plan: what Claude Code reports, as plain numbers, and what it holds."""
 
+from datetime import UTC, datetime
+from pathlib import Path
+
 import pytest
+from conftest import Hub
 
 from kairos import asks, docs, floor, projects, schedule, spoken, tickets
 from kairos.errors import Refused
@@ -393,3 +397,53 @@ def test_news_under_the_reserve_is_told_whole_before_the_questions_once_it_ends(
     assert len(question) == 1 and news[0]['at'] <= question[0]['at']  # the news first, then the question
     assert floor.wake(store) == []  # told once: nothing is kept any more
     assert said_to(store, 'design', 'Wake up?') == 1
+
+
+def test_the_label_says_which_window_holds_today(store: Store) -> None:
+    label = (Path(floor.__file__).parent / 'web' / 'js' / 'settings.js').read_text()
+    line = next(one for one in label.splitlines() if 'Reserve kept on the Claude plan' in one)
+    assert 'weekly window' in line and 'five-hour' in line
+    assert 'holds nothing' in line
+
+
+def test_a_reset_that_is_only_a_time_is_the_next_time_of_day() -> None:
+    at_five = datetime(2026, 12, 19, 17, 0).timestamp()
+    assert _when('6pm', at_five) == datetime(2026, 12, 19, 18, 0).timestamp()
+    assert (
+        _when('6pm', datetime(2026, 12, 19, 19, 0).timestamp()) == datetime(2026, 12, 20, 18, 0).timestamp()
+    )
+    utc = datetime(2026, 12, 19, 17, 0, tzinfo=UTC).timestamp()
+    assert _when('6pm (UTC)', utc) == datetime(2026, 12, 19, 18, 0, tzinfo=UTC).timestamp()
+
+
+def test_a_five_hour_line_with_only_a_time_is_read() -> None:
+    text = 'Current session: 40% used · resets 6pm'
+    (line,) = _plan(text)
+    assert line == {'title': 'Current session', 'percent': 40, 'resets': '6pm'}
+    (one,) = _windows(_plan(text), datetime(2026, 12, 19, 17, 0).timestamp())
+    assert (one['window'], one['used']) == ('five_hour', 40)
+
+
+def test_a_machine_with_no_readable_window_is_said_so_when_a_reserve_is_set(
+    store: Store, reserved: str
+) -> None:
+    machine(store)  # no window at all, as from an older runner
+    note = floor.reserve_gap(store, projects.get(store, reserved)['settings'])
+    assert note.startswith('The Claude plan on Box has no readable window')
+    assert '20%' in note and 'holds nothing' in note
+
+
+def test_no_note_when_there_is_a_reading_or_no_reserve_or_no_machine_on(store: Store, reserved: str) -> None:
+    settings = projects.get(store, reserved)['settings']
+    machine(store, window(used=10, left=3 * DAY))  # a reading: nothing to say
+    assert floor.reserve_gap(store, settings) == ''
+    assert floor.reserve_gap(store, {**settings, 'reserve': 0}) == ''  # the reserve is off
+    machine(store)
+    store.run('UPDATE machines SET seen = 0 WHERE id = ?', 'box')  # the machine is off: it holds nothing
+    assert floor.reserve_gap(store, settings) == ''
+
+
+def test_the_overview_carries_the_note_for_the_owner(hub: Hub, store: Store, reserved: str) -> None:
+    machine(store)
+    shown = hub.web.get('/api/overview').json()['projects'][0]
+    assert 'has no readable window' in shown['reserve_gap']

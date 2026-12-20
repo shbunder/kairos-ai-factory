@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -246,18 +246,28 @@ WINDOWS = {
     'Current week (all models)': ('week', 'the weekly window', 7 * DAY),
     'Current session': ('five_hour', 'the five-hour window', 5 * 3600.0),
 }
-RESET = re.compile(r'([A-Za-z]{3}) (\d{1,2}), (\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(UTC\))?', re.IGNORECASE)
+RESET = re.compile(
+    r'(?:([A-Za-z]{3}) (\d{1,2}), )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(UTC\))?', re.IGNORECASE
+)
 
 
 def _when(text: str, now: float) -> int | None:
     """`Dec 25, 2am (UTC)` as unix seconds. Claude Code gives no year: it is this year, or the next one when
-    that was half a year ago. Without `(UTC)` the time is this machine's."""
+    that was half a year ago. `6pm` alone is the next such time of day after now. Without `(UTC)` the time is
+    this machine's."""
     found = RESET.fullmatch(text.strip())
     if found is None:
         return None
     month, day, hour, minute, half = found.groups()
     hour = int(hour) % 12 + (12 if half.lower() == 'pm' else 0)
     zone = UTC if 'UTC' in text else None
+    if month is None:
+        at = datetime.fromtimestamp(now, zone).replace(
+            hour=hour, minute=int(minute or 0), second=0, microsecond=0
+        )
+        if at.timestamp() <= now:
+            at += timedelta(days=1)
+        return int(at.timestamp())
     year = datetime.fromtimestamp(now, zone).year
     try:
         at = datetime(
