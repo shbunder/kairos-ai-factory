@@ -29,6 +29,7 @@ from kairos.store import Row
 REPORT = 15.0
 LOOK_AT_PLAN = 600.0
 FETCH = 180.0
+FULL_AGAIN = 1200.0  # a report too large is sent without its files; the full one is tried again this often
 ASLEEP = 1800.0  # a quiet session's program is closed after this; a message on the page wakes it again
 UNKNOWN = (
     "The factory does not know this machine's key: make a new one under Settings, Let a machine join, "
@@ -162,6 +163,7 @@ class Runner:
         self._fetched: dict[str, float] = {}
         self._setup: dict[str, Row] = {}  # per repository: can this machine fetch it, and push to it
         self._projects: list[Row] = []
+        self._lean_since: float | None = None  # when the factory last refused the full report, if it did
         self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
         self._keys: set[str] = {config.key}  # every key this runner was given: none may reach its log
         self._held = threading.Lock()  # one thread at a time reads or adds to the keys
@@ -457,11 +459,40 @@ class Runner:
             told, looked = {**self.about(), 'branches': self._branches()}, time.time()
             if (others := self._others()) is not None:
                 told |= {'sessions': others, 'looked': looked}
-            told = self.post('report', told, shaped=is_report)
+            told = self._post_report(told)
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
             threading.Thread(target=self._look_at_plan, daemon=True).start()
+
+    def _post_report(self, told: Row) -> Row:
+        """The report as the factory takes it. Too large for it, the files each branch changes are left out,
+        and that is said once, so that the machine still reports. The full one is tried again now and then."""
+        lean = self._lean_since is not None and time.monotonic() - self._lean_since < FULL_AGAIN
+        if not lean:
+            try:
+                told = self.post('report', told, shaped=is_report)
+                self._lean_since = None
+                return told
+            except httpx.HTTPStatusError as problem:
+                if problem.response.status_code != 413:
+                    raise
+                if self._lean_since is None:
+                    size = len(json.dumps(told))
+                    say(
+                        f'the report of this machine is too large for the factory ({size / 2**20:.1f} MiB): '
+                        'the files each branch changes are left out of it, so that the machine still reports.'
+                    )
+                self._lean_since = time.monotonic()
+        branches = {id: [{**one, 'files': []} for one in rows] for id, rows in told['branches'].items()}
+        try:
+            return self.post('report', {**told, 'branches': branches}, shaped=is_report)
+        except httpx.HTTPStatusError as problem:
+            if problem.response.status_code != 413:
+                raise
+            raise Refused(
+                'The report of this machine is too large for the factory, even without its files.'
+            ) from None
 
     def _look_at_plan(self) -> None:
         state: Row = {}

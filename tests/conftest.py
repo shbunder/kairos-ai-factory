@@ -2,9 +2,11 @@
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Generator
@@ -31,16 +33,60 @@ REPO = 'https://github.com/someone/thing.git'
 AGENT = Who('agent', 'a laptop')
 
 
-@pytest.fixture(autouse=True)
-def own_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """No test reaches the live folder, whatever it forgets. The home folder and the runner's file are in
-    this test's folder, so a runner without a root, a `~` in a path, or a program a test starts all land here.
-    """
-    home = tmp_path / 'home'
-    home.mkdir()
-    monkeypatch.setenv('HOME', str(home))
-    monkeypatch.setenv('KAIROS_RUNNER', str(tmp_path / 'runner.toml'))
+# What the environment may hold that points at a live factory: its data, its hub, its keys, its doors.
+REACHES = (
+    'KAIROS_DATA', 'KAIROS_ADDRESS', 'KAIROS_KEY', 'KAIROS_HEADERS', 'KAIROS_ACCESS_TEAM',
+    'KAIROS_ACCESS_AUDIENCE', 'KAIROS_OWNER_EMAIL', 'CLAUDE_PLUGIN_OPTION_ADDRESS',
+    'CLAUDE_PLUGIN_OPTION_KEY',
+)  # fmt: skip
+
+
+def shelter(folder: Path, env: pytest.MonkeyPatch) -> Path:
+    """The home folder, the runner's file and the data are in `folder`; what points at a hub is taken away.
+    `env` is the patch that holds the change: the fixture's own, or a test's (a test that calls it again with
+    live values set, and whose undo then brings those back)."""
+    home = folder / 'home'
+    home.mkdir(parents=True, exist_ok=True)
+    env.setenv('HOME', str(home))
+    env.setenv('KAIROS_RUNNER', str(folder / 'runner.toml'))
+    for name in (
+        *REACHES,
+        'CLAUDE_CONFIG_DIR',
+        'TMUX',
+    ):  # the data folder is then the home folder's; no agent may see a KAIROS name
+        env.delenv(name, raising=False)
     return home
+
+
+def _end_tmux(folder: Path) -> None:
+    """Ends the tmux server on this folder's own socket, if one is there, and removes this folder only."""
+    socket_path = folder / f'tmux-{os.getuid()}' / 'default'
+    if socket_path.exists() and shutil.which('tmux'):
+        subprocess.run(['tmux', '-S', str(socket_path), 'kill-server'], capture_output=True, timeout=30)
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+@contextmanager
+def sheltered(folder: Path) -> Generator[Path]:
+    """A shelter of its own: its changes are in a patch that a test's own `monkeypatch.undo()` does not reach.
+    tmux gets the folder made here, short enough for its socket path, so no test reaches the default server.
+    When the shelter ends, only that folder's server is ended and only that folder is removed."""
+    tmux = Path(tempfile.mkdtemp(prefix='kt-', dir='/tmp'))  # a tmux socket's path has a length limit
+    try:
+        with pytest.MonkeyPatch.context() as env:
+            env.setenv('TMUX_TMPDIR', str(tmux))
+            yield shelter(folder, env)
+    finally:
+        _end_tmux(tmux)
+
+
+@pytest.fixture(autouse=True)
+def own_folder(tmp_path: Path) -> Generator[Path]:
+    """No test reaches the live folder or the live hub, whatever it forgets, and whatever the environment
+    holds. The home folder and the runner's file are in this test's folder, so a runner without a root, a `~`
+    in a path, or a program a test starts all land here."""
+    with sheltered(tmp_path) as home:
+        yield home
 
 
 @pytest.fixture
@@ -102,11 +148,13 @@ def access(
     )  # fmt: skip
 
     def sign(kid: str = 'one', **other: object) -> str:
+        """`exp=None` leaves the end out altogether: a token with no end."""
         says = {
             'email': 'Ada@example.com', 'aud': 'aud', 'iss': 'https://team.cloudflareaccess.com',
             'exp': time.time() + 60, **other,
         }  # fmt: skip
-        return jwt.encode(says, private, algorithm='RS256', headers={'kid': kid})
+        kept = {name: value for name, value in says.items() if value is not None}
+        return jwt.encode(kept, private, algorithm='RS256', headers={'kid': kid})
 
     return TestClient(make_hub(told, store, ticks=3600)), sign, fetched
 

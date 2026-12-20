@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import AGENT, Hub, Sign
+from conftest import AGENT, REPO, Hub, Sign
 from fastapi.testclient import TestClient
 
 from kairos import asks, docs, floor, projects, tickets
@@ -70,7 +70,7 @@ def test_a_machines_key_opens_no_tool_at_all(hub: Hub, project: str) -> None:
 
 def test_a_machine_cannot_take_over_a_session_by_reporting_it(store: Store, project: str) -> None:
     one = work(store, project, 'T-1')
-    by_hand = {'id': 'hand', 'name': 'Mine', 'state': 'working', 'folder': '/x'}
+    by_hand = {'id': 'hand', 'name': 'Mine', 'state': 'working', 'folder': '/x', 'repo': REPO}
     floor.report(store, 'box', {**BOX, 'sessions': [by_hand]})
     floor.report(
         store, 'thief', {**BOX, 'sessions': [{'id': one['id'], 'state': 'idle'}, {**by_hand, 'name': 'No'}]}

@@ -1,6 +1,7 @@
 """The whole way: a hub on a real port, a runner, git, and a program in Claude's place."""
 
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from conftest import Floor, git, until
 from kairos import __version__, asks, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.runner import config
-from kairos.runner.run import Runner, plain
+from kairos.runner.run import FULL_AGAIN, Runner, plain
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
 from kairos.who import OWNER, make_key, who_has
@@ -358,3 +359,46 @@ def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floo
     assert folder.exists()
     assert spaces.tidy('thing', 'main', ['story/T-1']) == ['story/T-1']
     assert not folder.exists()
+
+
+def test_a_report_too_large_for_the_factory_goes_without_its_files(
+    store: Store,
+    address: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Thousands of branches, each with its files, can be more than the factory takes. The machine still
+    reports without the files, and says why once; a report too large even so is refused in one sentence."""
+    key = make_key(store, 'machine', 'box')
+    told = config.Config(address, key, (), name='Box', kind='server', root=tmp_path, room='3')  # type: ignore[arg-type]
+    runner = Runner(told, {})
+    monkeypatch.setattr(runner, '_branches', lambda: {'thing': [{'name': 'story/T-1', 'files': ['a.py']}]})
+    sent: list[Row] = []
+    limit = {'files': True, 'all': False}
+
+    def factory(path: str, told: Row, shaped: Callable[[object], bool]) -> Row:
+        sent.append(told)
+        files = [b['files'] for rows in told['branches'].values() for b in rows]
+        if limit['all'] or (limit['files'] and files != [[]]):
+            too = httpx.Response(
+                413, json={'said': 'That is too large'}, request=httpx.Request('POST', address)
+            )
+            raise httpx.HTTPStatusError('too large', request=too.request, response=too)
+        return {'repos': []}
+
+    monkeypatch.setattr(runner, 'post', factory)
+    runner.report()  # the full one is refused: the report goes without its files, and that is said
+    assert [b['files'] for b in sent[1]['branches']['thing']] == [[]]
+    assert 'too large for the factory' in capsys.readouterr().out
+    runner.report()  # within the while the full one is not tried again
+    assert [len(told['branches']['thing'][0]['files']) for told in sent[2:]] == [0]
+    assert len(sent) == 3
+    runner._lean_since = time.monotonic() - FULL_AGAIN - 1  # the while is over: the full one is tried again
+    limit['files'] = False
+    runner.report()
+    assert sent[-1]['branches']['thing'][0]['files'] == ['a.py']
+    limit['all'] = True  # too large even without the files
+    runner._lean_since = None
+    with pytest.raises(Refused, match='too large for the factory, even without its files'):
+        runner.report()
