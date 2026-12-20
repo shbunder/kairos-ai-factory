@@ -108,7 +108,7 @@ def test_a_new_project_has_the_orchestrator_and_it_has_a_text(store: Store, proj
 def test_only_the_owner_changes_the_agents_and_only_the_orchestrator_has_no_tickets(
     store: Store, project: str
 ) -> None:
-    with pytest.raises(Refused, match='Only the owner can change agents'):
+    with pytest.raises(Refused, match="Only the owner can change a project's settings"):
         projects.update(store, AGENT, project, settings={'agents': agents(store, WRITER)})
     projects.update(store, OWNER, project, settings={'agents': agents(store, WRITER)})
     team = crew.team(store, projects.get(store, project))

@@ -325,7 +325,7 @@ A field of a ticket, a document or a message that is not of the type it must hav
 |---|---|---|
 | Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
-| Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, role texts, screens, sessions, a project's settings. Not: switch on that the orchestrator coordinates, change how freely they work, say which states are yours alone, or say with which program, and so where, agents work |
+| Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, screens, sessions, a new project. Not: change a project's settings, or what sessions are told |
 | Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator takes no ticket itself, and has every ticket of the project, gates, sessions, and which agent a ticket is for. One on a schedule: only new findings and comments |
 
 **A key belongs to a person, and does no more than that person may.** A member makes and ends keys of their own for Claude Code, on the page. You see every key with whose it is, and can end each. Only you make a key for a machine.
@@ -335,7 +335,7 @@ A field of a ticket, a document or a message that is not of the type it must hav
 - This is looked up at every request. What you take from somebody is gone from their keys, and from a session that is at work, at the next thing it asks the hub. What its program does on its machine without the hub, it does until it stops. Somebody you let go and invite again starts without keys.
 - The name of a machine stays with the person who had it first. A machine of somebody else than you does not work for the factory yet.
 
-**What agents are told is yours.** The documents under `roles/` are changed only by you on the page, and by a session you opened by hand. A session Kairos started is refused, whatever its role, the orchestrator too: it asks you. So are members, guests and machines. This holds for every way in: the tool, the page, and an address for bringing files in, which may do no more than the session that asked for it. It works for an hour, and ends sooner with the key it was made with: when that session is over, or when you end the key.
+**What agents are told is yours.** The documents under `roles/` are changed only by you, on the page. So are a project's settings. Every key but your own is refused: that of a session you opened by hand, of a session Kairos started, whatever its role, the orchestrator too, and of a member, a guest or a machine. A session asks you. This holds for every way in: the tool, the page, and an address for bringing files in, which may do no more than the session that asked for it. It works for an hour, and ends sooner with the key it was made with: when that session is over, or when you end the key.
 
 **A state marked for you is closed to new tickets too**, however they are made, and nobody adds a ticket in a closed state. A state with a limit takes no more tickets than the limit, for an add as for a move. The one exception is an earlier board brought in as it stood: through an address for bringing files that you made, or that a session you opened by hand made. A member's key or session, and a session Kairos started, get the limits like anybody else.
 
