@@ -148,11 +148,13 @@ def access(
     )  # fmt: skip
 
     def sign(kid: str = 'one', **other: object) -> str:
+        """`exp=None` leaves the end out altogether: a token with no end."""
         says = {
             'email': 'Ada@example.com', 'aud': 'aud', 'iss': 'https://team.cloudflareaccess.com',
             'exp': time.time() + 60, **other,
         }  # fmt: skip
-        return jwt.encode(says, private, algorithm='RS256', headers={'kid': kid})
+        kept = {name: value for name, value in says.items() if value is not None}
+        return jwt.encode(kept, private, algorithm='RS256', headers={'kid': kid})
 
     return TestClient(make_hub(told, store, ticks=3600)), sign, fetched
 
