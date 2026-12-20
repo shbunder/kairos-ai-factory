@@ -237,19 +237,23 @@ export function Dialog({ title, close, children, onSubmit }) {
     </div></div>`;
 }
 
-// One question, with its answers for whoever may give one.
+// One question, with its answers for whoever may give one. Once it is answered it folds to its line, and it stays
+// where it is (see stays.js). The keyboard focus goes to that line, since the buttons it had are gone.
 export function Ask({ ask, where }) {
   const [words, set] = useState('');
   const [busy, setBusy] = useState(false);
-  const answer = async (text) => { if (!text.trim()) return; setBusy(true); await act('POST', `asks/${ask.id}`, { answer: text }); setBusy(false); };
+  const card = useRef(null);
+  const sent = useRef(false);
+  useEffect(() => { if (sent.current && ask.on_its_way) { sent.current = false; card.current?.focus({ preventScroll: true }); } }, [ask.on_its_way]);
+  const answer = async (text) => { if (!text.trim()) return; sent.current = true; setBusy(true); const done = await act('POST', `asks/${ask.id}`, { answer: text }); setBusy(false); if (!done) sent.current = false; };
   const permission = ask.kind === 'permission';
-  if (ask.on_its_way) return html`<article class="ask">
+  if (ask.on_its_way) return html`<article class="ask" tabIndex=${-1} ref=${card}>
     <div class="row"><${Icon} name="hand" cls="c-bronze" /><span class="dim cut">${where ? `${where} · ` : ''}${ask.by} · ${ago(ask.at)}</span><span class="grow"></span>
       ${ask.ticket && html`<a class="chip mono" href=${`/p/${ask.project}/board/${ask.ticket}`}>${ask.ticket}</a>`}</div>
     <h3>${ask.question}</h3>
-    <p class="onway" role="status"><${Icon} name="clock" cls="c-bronze" /> Answered: ${ask.answer}. On its way: ${ask.waits || 'it waits for its session to take it'}.</p>
+    <p class="onway" role="status"><${Icon} name="clock" cls="c-bronze" /> Answered: ${ask.answer}. ${ask.heard ? 'A session heard it.' : `On its way: ${ask.waits || 'it waits for its session to take it'}.`}</p>
   </article>`;
-  return html`<article class="ask">
+  return html`<article class="ask" tabIndex=${-1} ref=${card}>
     <div class="row"><${Icon} name=${permission ? 'lock' : 'hand'} cls="c-bronze" /><span class="dim cut">${where ? `${where} · ` : ''}${ask.by} · ${ago(ask.at)}</span><span class="grow"></span>
       ${ask.ticket && html`<a class="chip mono" href=${`/p/${ask.project}/board/${ask.ticket}`}>${ask.ticket}</a>`}</div>
     <h3>${ask.question}</h3>
