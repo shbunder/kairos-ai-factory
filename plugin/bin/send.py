@@ -23,6 +23,10 @@ from typing import Any, NoReturn
 
 ADDRESS = re.compile(r'https?://[\w.:\[\]-]+(/[\w./~-]*)?/api/agent/bring/[\w-]+', re.ASCII)
 NEVER = 'The address goes in as the input, from a file, and never on the command line: it holds a key.'
+LARGEST = (
+    13 * 1024 * 1024
+)  # the most a request body may be: the hub's LARGEST_BODY; a test keeps the two equal
+CLOSED = (ConnectionResetError, BrokenPipeError)
 
 
 class Words(argparse.ArgumentParser):
@@ -45,10 +49,27 @@ def post(address: str, body: bytes, kind: str) -> Any:
         with urllib.request.urlopen(ask, timeout=120) as answer:  # noqa: S310
             return json.load(answer)
     except urllib.error.HTTPError as no:
+        if no.code == 413:
+            too_large()
         said = no.read().decode(errors='replace').replace(address.split('/bring/')[1].split('/')[0], '...')
         sys.exit(f'Not taken in: {said[:500]}')
     except urllib.error.URLError as no:
+        if isinstance(no.reason, CLOSED):
+            closed(body, no.reason)
         sys.exit(f'The factory cannot be reached: {no.reason}')
+    except CLOSED as no:  # the same, when urllib does not wrap it
+        closed(body, no)
+
+
+def closed(body: bytes, reason: object) -> NoReturn:
+    """The factory closes a body over its size before all of it is sent, and the answer is lost on the way."""
+    if len(body) > LARGEST:
+        too_large()
+    sys.exit(f'The factory closed the connection during the upload: {reason}')
+
+
+def too_large() -> NoReturn:
+    sys.exit(f'That is too large: the factory takes at most {LARGEST // (1024 * 1024)} MiB in one upload.')
 
 
 def name(path: Path) -> str:

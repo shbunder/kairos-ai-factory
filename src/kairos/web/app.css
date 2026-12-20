@@ -57,7 +57,8 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 /* What waits for the owner */
 .asks { display: grid; gap: 10px; }
 .ask { background: color-mix(in srgb, var(--bronze-deep) 40%, var(--low)); border-radius: 9px; padding: 12px 14px; display: grid; gap: 8px; }
-.ask h3 { font-size: 14px; font-weight: 600; text-wrap: pretty; }
+.ask h3 { font-size: 14px; font-weight: 600; text-wrap: pretty; overflow-wrap: anywhere; }
+.ask:focus-visible { outline: 2px solid var(--bronze); outline-offset: 2px; }
 .ask .advice { color: var(--dim); max-width: 78ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask pre { margin: 0; padding: 8px 10px; background: var(--lowest); border-radius: 6px; font: 12px/18px var(--mono); overflow: auto; max-height: 180px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The answers stand under each other, numbered, each with what it means: one click picks it. The last is your own words. */
@@ -71,6 +72,9 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .ask .advised { margin-left: 8px; font-size: 11px; font-weight: 500; color: var(--bronze); }
 .ask form.opt { align-items: center; } .ask form.opt input { flex: 1; min-width: 0; border: 0; background: none; outline: 0; padding: 0; }
 .ask .onway { display: flex; gap: 6px; align-items: baseline; color: var(--dim); }
+/* Answered: the answers keep their space, hidden and so not pressable; the line lies in that space (KAI-219). */
+.ask .answers.said { position: relative; } .ask .answers.said > :not(.onway) { visibility: hidden; }
+.ask .answers.said .onway { position: absolute; inset: 0; align-items: flex-start; padding: 10px 2px; }
 .ask .refused { color: var(--trouble); display: flex; gap: 6px; align-items: baseline; }
 .askbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 7px 16px; width: 100%; background: var(--bronze-deep); color: var(--bronze); font-weight: 500; }
 .askbar:hover { filter: brightness(1.12); }
