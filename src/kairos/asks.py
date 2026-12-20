@@ -134,6 +134,8 @@ def get(store: Store, id: str) -> Row:
 
 
 def waiting(store: Store, who: Who, project: str = '') -> list[Row]:
+    if who.reads_only:  # a challenger sees no question: those are the owner's, and the orchestrator's words
+        return []
     rows = store.all('SELECT * FROM asks WHERE answered IS NULL ORDER BY at')
     return [r for r in rows if (not project or r['project'] == project) and who.sees(r['project'])]
 

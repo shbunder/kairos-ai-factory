@@ -394,6 +394,17 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return floor.answer_question(store, who(), id, answer)
 
     @mcp.tool(annotations=change)
+    def challenge(document: str, question: str, project: str = '') -> Row:
+        """Asks for a fresh look at a document of this project, by a challenger that knows nothing of this
+        conversation. It gets the document and `question`, and nothing else. It looks for what is wrong or
+        missing, and changes nothing. Its findings come back to you, whole, as its words, once it is over.
+        `document`: the path of the document, such as decisions/one. Its findings are advice: say to the
+        owner which you agree with, which not, and why. Only the owner and the orchestrator ask this.
+        """
+        one = floor.challenge(store, who(), here(project), document, question)
+        return {k: one[k] for k in ('id', 'name', 'machine', 'state')}
+
+    @mcp.tool(annotations=change)
     def record_decision(
         what: str,
         why: str,
@@ -427,6 +438,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         that was the owner. If not, a member of the project answered, whose word is not the owner's."""
         me, ask = who(), asks.get(store, id)
         me.may_use(ask['project'])
+        if me.reads_only:  # a challenger sees no question, as `questions` shows it none
+            raise Refused('A challenger sees no question.', 403)
         return {
             **{k: ask[k] for k in ('question', 'answer', 'answered_by')},
             'by_owner': asks.by_owner(ask),

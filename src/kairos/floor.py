@@ -20,10 +20,22 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any
 
-from kairos import __version__, asks, crew, decisions, hearing, landed, projects, screens, spoken, tickets
+from kairos import (
+    __version__,
+    asks,
+    crew,
+    decisions,
+    docs,
+    hearing,
+    landed,
+    projects,
+    screens,
+    spoken,
+    tickets,
+)
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
-from kairos.who import GUEST, KAIROS, MEMBER, OWNER, Who, make_key, revoke, who_has
+from kairos.who import GUEST, KAIROS, MEMBER, OWNER, READ_ONLY, Who, make_key, revoke, who_has
 
 ON = 60.0  # a machine seen this many seconds ago is on
 # At work, or about to be: it has a place on its machine. One that is `waiting` for a person gave its place
@@ -356,11 +368,14 @@ def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
         " WHERE s.state NOT IN ('ended', 'failed') OR s.updated > ? ORDER BY s.updated DESC",
         now() - 3 * 86400,
     )
-    return [
+    shown = [
         crew.shown(store, crew.as_seen(who, r))
         for r in rows
         if (not project or r['project'] == project) and who.sees(r['project'])
     ]
+    if who.reads_only:  # a challenger sees its own session, and no words of any session, its own included
+        return [{**one, 'said': ''} for one in shown if one['id'] == who.session]
+    return shown
 
 
 def log(store: Store, who: Who, id: str) -> list[Row]:
@@ -735,7 +750,7 @@ def _no_role(here: Scene, wish: Wish) -> Reason | None:
         where = here.title[wish.ticket['state']]
         return Reason('nobody', f'No role works on a gate that stands in {where}. Name one.')
     try:
-        crew.check_worker(here.settings, wish.role)
+        crew.check_ticket_worker(here.settings, wish.role)
         here.once(role_text, here.store, here.id, wish.role)
     except Refused as no:
         return Reason('nobody', no.said)
@@ -1608,6 +1623,8 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
         revoke(store, session=id)
         hearing.over(store, id)
         _forget_permissions(store, one, 'The session ended')
+        if one['role'] == crew.CHALLENGER and one['state'] not in OVER:  # once: its end is told once
+            _tell_findings(store, one, state, why)
         if one['schedule'] is not None and one['state'] not in OVER:
             _note_run(store, one, state, why)
         if one['project'] and one['ticket']:
@@ -1734,6 +1751,9 @@ def _hear_lines(store: Store, one: Row, news: Row) -> None:
 def _hear_line(store: Store, one: Row, kind: str, text: str, mark: str = '') -> None:
     _log(store, one['id'], kind, text, mark=mark)
     if kind == 'said':
+        if one['role'] == crew.CHALLENGER:  # its findings are all its words, not only the last line
+            so_far = store.one('SELECT said FROM sessions WHERE id = ?', one['id'])['said']
+            text = f'{so_far}\n\n{text}' if so_far else text
         store.set('sessions', {'id': one['id']}, said=text)
         if is_lead(one):
             _keep(store, one['project'], crew.ORCHESTRATOR, text)
@@ -1867,6 +1887,7 @@ def _details(store: Store, one: Row) -> Row:
         'base': settings['branch'],
         'role': one['role'],
         'lead': is_lead(one),
+        'reads_only': one['role'] in READ_ONLY,  # it reads, and its tools say so
         'role_text': role_text(store, project['id'], one['role'])
         + (f'\n\n{spoken.RULE}' if is_lead(one) else '')
         + (f'\n\n{RUN_RULE}' if one['schedule'] is not None else _keeps(store, one)),
@@ -1909,7 +1930,7 @@ def new_key(store: Store, name: str, id: str) -> str:
         who = who_has(store, key)
         if who is None:
             raise Refused('Somebody behind this session was let go, so it does not start.', 403)
-        who.may_add(one['project'])
+        who.may_add(one['project'], reading=True)  # a challenger reads: its key is made as any session's
         return key
 
 
@@ -2027,6 +2048,104 @@ def _start_lead(store: Store, who: Who, project: str, entries: list[spoken.Entry
     id = str(uuid.uuid4())
     _add_session(store, who, id, project, place, lead, lead, '', lead=True)
     return _tell(store, session(store, id), 'start', '', entries, branch='', folder='')
+
+
+# A challenge: a fresh look at a document, by a worker that knows nothing of the conversation
+
+CHALLENGE_TO = 20000  # characters of the document a challenger is given; more is refused
+
+
+def challenge(store: Store, who: Who, project: str, document: str, question: str) -> Row:
+    """The owner, or the orchestrator, asks for a challenge of a document of the project. The challenger is a
+    worker with no ticket and no branch: it is given the document and `question`, and nothing of the
+    conversation. It changes nothing (see `who.READ_ONLY`). Its findings come to the orchestrator's log once
+    (see `_tell_findings`). It takes a place and counts for the limits, as any session does."""
+    _may_challenge(store, who, project)
+    question = question.strip()
+    if not question:
+        raise Refused('Say what the challenge is to look at.')
+    if len(question) > TO_LEAD:
+        raise Refused(f'The question has {len(question)} characters; {TO_LEAD} is the most.')
+    body = docs.get(store, who, project, document)['body']
+    if len(body) > CHALLENGE_TO:
+        raise Refused(
+            f'The document has {len(body)} characters; {CHALLENGE_TO} is the most a challenge gets.'
+        )
+    role, id = crew.CHALLENGER, str(uuid.uuid4())
+    with store.change():
+        _check_may_start(who)
+        role_text(store, project, role)  # one that nobody wrote yet does not start
+        here = Scene(store, project)
+        wish = Wish(NO_TICKET, who, role)
+        if why := _plan_holds(here, wish):
+            raise Refused(why.text, 409)
+        _check_agent(store, project, role)
+        _check_ceilings(store, project, None)
+        place, why = _place(here, wish)
+        if why:
+            raise Refused(why.text, 409)
+        _add_session(store, who, id, project, place, role, role, '')
+        _tell(store, session(store, id), 'start', _challenge_prompt(document, body, question), [],
+              branch='', folder='')  # fmt: skip
+    store.tell(project, 'sessions')
+    return session(store, id)
+
+
+def _may_challenge(store: Store, who: Who, project: str) -> None:
+    """Only the owner and the orchestrator. Not a worker, nor a member, nor a session opened by hand."""
+    who.may_change(project)
+    if who.owner and who.session is None:
+        return
+    if who.kind == 'agent' and who.session and session(store, who.session)['role'] == crew.ORCHESTRATOR:
+        return
+    raise Refused('Only the owner and the orchestrator ask for a challenge.', 403)
+
+
+def _challenge_prompt(document: str, body: str, question: str) -> str:
+    return f'Challenge this. The question: {question}\n\nThe document {document}:\n\n{body}'
+
+
+def _tell_findings(store: Store, one: Row, state: str, why: str) -> None:
+    """What a challenger says when it is over goes to the orchestrator's log and to the orchestrator, whole. A
+    challenger that ended without findings says so, once. Kept in `findings` until it may be told: nothing is
+    lost on a restart (see `_tell_waiting`)."""
+    if state == 'ended' and one['said']:
+        kind, words = 'challenged', one['said']
+    else:
+        kind, words = 'challenge_failed', ' '.join((why or 'no findings came out').split())[:600]
+    row = {'id': new_id(), 'project': one['project'], 'challenger': one['name'], 'kind': kind, 'words': words}
+    store.add('findings', **row, at=now(), woke=0, told=None)
+    _deliver_finding(store, one['project'], row)
+
+
+def _deliver_finding(store: Store, project: str, row: Row) -> None:
+    """To the orchestrator that is there now, or woken now where Kairos may: as a waiting question is."""
+    current = orchestrator(store, project)
+    at_work = bool(current and current['state'] in AT_WORK)
+    if not at_work and _wake_block(store, project):
+        return
+    with suppress(Refused):  # the plan holds, or the day is full: the next round tries again
+        _tell_finding(store, project, row, woke=not at_work)
+
+
+def _tell_finding(store: Store, project: str, row: Row, woke: bool) -> None:
+    """The findings are put to the orchestrator once, in its log with the name of the challenger."""
+    with store.change():
+        if store.run(
+            'UPDATE findings SET told = ?, woke = ? WHERE id = ? AND told IS NULL',
+            now(),
+            int(woke),
+            row['id'],
+        ):
+            words = row['words']
+            _to_lead(
+                store,
+                KAIROS,
+                project,
+                row['challenger'],
+                words,
+                [spoken.by(Who('agent', row['challenger']), row['kind'], words)],
+            )
 
 
 # Questions from a session opened by hand to the orchestrator, and its answer
@@ -2272,6 +2391,8 @@ def _tell_waiting(store: Store, project: str) -> None:
             _tell_question(store, KAIROS, project, row['id'], row['asker'], row['question'], woke=not at_work)
         except Refused:
             continue  # no machine is on, or the day is full: the next round tries again
+    for row in store.all('SELECT * FROM findings WHERE project = ? AND told IS NULL ORDER BY at', project):
+        _deliver_finding(store, project, row)
 
 
 TOLD = 'told'  # the name of the mark up to where the orchestrator was told what happened
@@ -2319,9 +2440,12 @@ def _wake_block(store: Store, project: str) -> str:
     before = store.all(
         "SELECT at FROM messages WHERE project = ? AND lead = ? AND person = '' AND who = 'Kairos' AND at > ?"
         " UNION ALL SELECT told AS at FROM lead_questions WHERE project = ? AND lead = ? AND person = ''"
-        ' AND woke = 1 AND told > ? ORDER BY at',
+        ' AND woke = 1 AND told > ?'
+        ' UNION ALL SELECT told AS at FROM findings WHERE project = ? AND woke = 1 AND told > ?'
+        ' ORDER BY at',
         project, crew.ORCHESTRATOR, now() - 3600,
         project, crew.ORCHESTRATOR, now() - 3600,
+        project, now() - 3600,
     )  # fmt: skip
     if len(before) >= TOLD_AN_HOUR:
         return 'it was woken too often in the last hour'

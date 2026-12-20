@@ -32,6 +32,8 @@ class Order:
     resume: bool = False
     first: str = ''  # what it was asked when it began
     lead: bool = False  # it is the orchestrator, which only reads: no shell, no editor
+    reads_only: bool = False  # a challenger: it changes nothing, and reads the files of `commit` only
+    commit: str = ''  # with `reads_only`: the commit of the repository whose files it reads (see reading.py)
     scheduled: bool = False  # nobody reads along, and nothing of what it does in its folder is kept
     most_cost: float = 0  # in dollars, as the agent counts it; it stops by itself there. 0: no such limit
 
