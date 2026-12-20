@@ -1,5 +1,6 @@
 """Why nobody works on a ticket: the board says the one reason, and starting a session goes by it too."""
 
+import gc
 import json
 import random
 import time
@@ -514,10 +515,15 @@ def test_reading_a_long_board_stays_quick(store: Store, project: str) -> None:
                 after = [f'A-{n - 1}'] if n > first else []
                 tickets.add(store, OWNER, project, 'Work', key=f'A-{n}', state='ready', blocked_by=after)
         tries = []
-        for _ in range(5):
-            began = time.process_time()
-            assert len(floor.board(store, OWNER, project)) >= last
-            tries.append(time.process_time() - began)
+        gc.collect()  # what earlier tests left is not timed as the board's; nor is a collection during a try
+        gc.disable()
+        try:
+            for _ in range(7):
+                began = time.process_time()
+                assert len(floor.board(store, OWNER, project)) >= last
+                tries.append(time.process_time() - began)
+        finally:
+            gc.enable()
         return min(tries)
 
     ready(store)
