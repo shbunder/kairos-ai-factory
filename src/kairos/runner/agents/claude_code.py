@@ -61,11 +61,11 @@ class ClaudeCode:
             '--output-format', 'stream-json',
             '--replay-user-messages',  # it repeats each message at the moment it reads it
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
-            '--permission-mode', order.permission_mode, '--append-system-prompt', order.role_text,
-            # The project's own settings and CLAUDE.md. Its .claude folder is read only where it is main's,
-            # apart from the folders that run nothing: the runner refuses to start otherwise
-            # (Workspaces.same_settings).
-            '--setting-sources', 'project', '--settings',
+            '--permission-mode', order.permission_mode, '--append-system-prompt', _prompt(order),
+            # No settings of the project or the user are read: a settings file's hooks would run, and a
+            # session could write one itself. Its CLAUDE.md comes in the prompt above. Skills and agents of
+            # .claude are not read either (checked with the real Claude, 2.1.352).
+            '--setting-sources', '', '--settings',
             json.dumps(self._settings(order.notes, reads=order.reads_only)),
             '--mcp-config', str(tools), '--strict-mcp-config',
         ]  # fmt: skip
@@ -197,6 +197,14 @@ class ClaudeCode:
             for one in listed
             if one.get('sessionId')
         ]
+
+
+def _prompt(order: Order) -> str:
+    """The role text, then the CLAUDE.md of the session's folder: the project's instructions, as the folder
+    has them. Claude Code reads a CLAUDE.md only together with the settings, which a session does not read."""
+    told = order.folder / 'CLAUDE.md'
+    project = told.read_text(errors='replace') if told.is_file() else ''
+    return '\n\n'.join(part for part in (order.role_text, project) if part)
 
 
 def _from_elsewhere() -> bool:
