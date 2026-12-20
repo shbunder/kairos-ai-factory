@@ -139,7 +139,7 @@ def test_a_gate_takes_along_only_what_is_on_main(store: Store, builder: Who) -> 
 
 def test_there_is_no_way_around_by_adding_or_editing(store: Store, builder: Who) -> None:
     sees(store)
-    with pytest.raises(Refused, match='not on main'):
+    with pytest.raises(Refused, match='Nobody adds a ticket in Done'):  # nobody adds in a closed state
         tickets.add(store, AGENT, 'thing', 'Two', state='done', branch='story/T-1')
     with pytest.raises(Refused, match='Only people take the branch'):
         tickets.edit(store, AGENT, 'thing', 'T-1', branch='')

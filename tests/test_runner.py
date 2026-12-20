@@ -343,6 +343,21 @@ def test_a_machine_that_can_read_but_not_push_says_so(go: Callable[..., Floor], 
     assert not git(repo, 'branch', '--list', 'kairos/try')  # trying sends nothing
 
 
+def test_the_setup_check_tries_the_push_as_a_session_does(go: Callable[..., Floor], repo: Path) -> None:
+    """What the settings page says a session can push is tried with what a session is given: here only the
+    session's list breaks the push, so the page must say so."""
+    broken = {
+        'GIT_CONFIG_COUNT': '1',
+        'GIT_CONFIG_KEY_0': f'url.{repo.parent}/nowhere-made-up/.pushInsteadOf',
+        'GIT_CONFIG_VALUE_0': str(repo),
+    }
+    it = go(environment=broken)
+    it.runner._fetched.clear()
+    it.runner.report()
+    it.runner.report()
+    assert _setup(it)['thing']['push'] and not _setup(it)['thing']['fetch']
+
+
 def _setup(it: Floor) -> Row:
     return next(m['report']['setup'] for m in floor.machines(it.store) if m['report'].get('setup'))
 

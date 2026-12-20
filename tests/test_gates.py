@@ -100,8 +100,10 @@ def test_who_works_on_a_gate_moves_what_is_under_it_and_nothing_else(store: Stor
     assert tickets.move(store, lander, 'thing', 'T-1', 'landed')['state'] == 'landed'
     with pytest.raises(Refused, match='This session works on G-1'):
         tickets.move(store, lander, 'thing', 'T-9', 'building')
-    found = tickets.add(store, lander, 'thing', 'It breaks', type='finding')
-    tickets.edit(store, lander, 'thing', 'G-1', covers=['T-1', 'T-2', found['key']])
+    with pytest.raises(Refused, match='Only the orchestrator and people'):
+        tickets.edit(store, lander, 'thing', 'G-1', covers=['T-1', 'T-2', 'T-9'])
+    found = tickets.add(store, lander, 'thing', 'It breaks', type='finding', under='G-1')
+    assert tickets.full(store, OWNER, 'thing', 'G-1')['covers'] == ['T-1', 'T-2', found['key']]
     assert tickets.full(store, OWNER, 'thing', 'G-1')['waits_for'] == [found['key']]
 
 

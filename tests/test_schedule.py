@@ -357,7 +357,7 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
         'about': 'x', 'repo': 'https://github.com/a/b', 'project': project, 'path': 'design/x', 'body': 'x',
         'content': {'columns': []}, 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
         'new': [{'title': 'x'}],
-        'question': 'May I?', 'what': 'x', 'why': 'x', 'answer': 'x',
+        'question': 'May I?', 'what': 'x', 'why': 'x', 'answer': 'x', 'document': 'design/x',
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     went = set()
@@ -411,7 +411,9 @@ def test_it_adds_no_double_of_what_is_open_or_was_given_up(box: Store) -> None:
         ('T-2', 'Two unused files', 'dropped'),
         ('T-3', 'A slow test', 'done'),
     ):
-        tickets.add(box, OWNER, 'thing', title, key=key, state=state, type='finding')
+        tickets.add(box, OWNER, 'thing', title, key=key, type='finding')
+        if state != 'idea':
+            tickets.move(box, OWNER, 'thing', key, state)
     me = as_run(box, run(box))
     with pytest.raises(Refused, match='T-1 says the same and is open'):
         tickets.add(box, me, 'thing', 'the readme is OLD', type='finding')
@@ -424,7 +426,8 @@ def test_it_adds_no_double_of_what_is_open_or_was_given_up(box: Store) -> None:
 
 def test_it_is_told_what_is_open_what_it_may_do_and_how_much(box: Store) -> None:
     tickets.add(box, OWNER, 'thing', 'The README is old', key='T-1', type='finding')
-    tickets.add(box, OWNER, 'thing', 'Done long ago', key='T-2', state='done')
+    tickets.add(box, OWNER, 'thing', 'Done long ago', key='T-2')
+    tickets.move(box, OWNER, 'thing', 'T-2', 'done')
     run(box, minutes=45, cost=2.5)
     (job,) = floor.take(box, 'box')
     for part in (
