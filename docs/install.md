@@ -33,6 +33,18 @@ systemctl --user enable --now kairos-runner
 | `name`, `kind` | Another name for the machine; `server`, `laptop` or `computer` |
 | `[headers]` | Sent with every call, for a door in front of the hub |
 | `[environment]` | Given to the coding agent, like `ANTHROPIC_API_KEY` to use an API key instead of a Claude plan |
+| `pass_env` | Names of variables of this machine's own environment that sessions are given too. Nothing by default. A Mac whose push over SSH needs the agent (a key with a passphrase) may name `SSH_AUTH_SOCK` here, and then every session on it gets your SSH agent. See *What a session gets* in `how-it-works.md` |
+
+A session is given the list in *What a session gets* in `how-it-works.md`, and no more. Variables people most often miss, and that a session does not get unless the machine names them in `pass_env`:
+
+- `SSH_AUTH_SOCK`: the address of the SSH agent, for a push over SSH with a key that has a passphrase, as on a Mac.
+- `GH_TOKEN` and `GITHUB_TOKEN`: `gh`, and git over `https` with a token.
+- `GIT_SSH_COMMAND`: an `ssh` other than the default one.
+- `DOCKER_HOST`: a Docker that is not the default socket.
+- `DISPLAY` and `WAYLAND_DISPLAY`: a browser that a project's tests open on the screen.
+- `LD_LIBRARY_PATH`: libraries a project's tests load from a folder of their own.
+
+A variable a project needs that is not on this list is named here, by the owner, in `pass_env`, and then every session on the machine gets it.
 
 A session can do on a machine what its user can. If that user also holds things a session should never reach, make a user of its own for the runner.
 

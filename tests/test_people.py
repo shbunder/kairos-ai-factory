@@ -207,7 +207,9 @@ def test_search_gives_a_key_that_two_projects_have_the_state_it_has_in_ones_own(
     people: People, project: str, other: str
 ) -> None:
     for where, state in ((project, 'idea'), (other, 'done')):
-        tickets.add(people.store, OWNER, where, 'A slow boat', key='X-1', state=state)
+        tickets.add(people.store, OWNER, where, 'A slow boat', key='X-1')
+        if state != 'idea':  # a ticket reaches a closed state by a move, not by an add
+            tickets.move(people.store, OWNER, where, 'X-1', state)
     for role in ('member', 'guest'):
         for where, state in ((project, 'idea'), (other, 'done')):
             web = people.invite(f'{role}-{where}', **{where: role})

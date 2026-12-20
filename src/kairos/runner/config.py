@@ -4,6 +4,7 @@ import json
 import os
 import re
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,11 +16,26 @@ from kairos.projects import allowed
 
 KEY = re.compile(r'kairos_(?:owner|machine|agent)_([A-Za-z0-9_-]+)')
 HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+VARIABLE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+
+# What a session is given of the runner's environment, and nothing else of it: the way to find programs, a
+# home for the sign-in of Claude Code, the way out to the internet and the certificates a machine trusts.
+# Not the address of an SSH agent, not D-Bus, not a key or a secret somebody exported. A project or a machine
+# that needs more names it in runner.toml, as `pass_env`, or in `environment`, and the owner chose that.
+SESSION_NAMES = (
+    'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'TZ', 'TMPDIR',
+    'TMUX_TMPDIR',  # where tmux keeps its socket: a window of a cloud session reads its own words there
+    'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME',
+    'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY',
+    'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy',
+    'SSL_CERT_FILE', 'SSL_CERT_DIR', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'NODE_EXTRA_CA_CERTS',
+    'GIT_SSL_CAINFO',
+)  # fmt: skip
 
 # What each line of runner.toml must be. In the last three, every value is text.
 SHAPE = {
     'address': str, 'key': str, 'repos': [str], 'name': str, 'kind': str, 'root': str, 'room': int,
-    'agents': [str], 'rewrite': dict, 'headers': dict, 'environment': dict,
+    'agents': [str], 'rewrite': dict, 'headers': dict, 'environment': dict, 'pass_env': [str],
 }  # fmt: skip
 
 
@@ -50,6 +66,14 @@ def an_address(text: str) -> str:
     return text.rstrip('/')
 
 
+def a_variable(text: str) -> str:
+    if not VARIABLE.fullmatch(text) or text.startswith('KAIROS_'):
+        raise Refused(
+            'pass_env takes the plain names of variables, like SSH_AUTH_SOCK, and never a Kairos one.'
+        )
+    return text
+
+
 def a_header_name(text: str) -> str:
     if not HEADER.fullmatch(text) or KEY.fullmatch(text):
         raise Refused('A header is given by its name only, like X-Door. What goes in it is asked for.')
@@ -75,7 +99,9 @@ def without(text: str, key: str) -> str:
 @dataclass(frozen=True)
 class Config:
     """`repos`: which repositories may be worked on here, like github.com/me/*. `headers`: sent with every
-    call, for a door in front of the hub. `environment`: given to the coding agent, like an API key."""
+    call, for a door in front of the hub. `environment`: given to the coding agent, like an API key.
+    `pass_env`: names of variables of this machine's own environment that sessions are given too, such as
+    SSH_AUTH_SOCK for a Mac that pushes over SSH. See `session_environment`."""
 
     address: str
     key: str = field(repr=False)
@@ -90,9 +116,17 @@ class Config:
     rewrite: dict[str, str] = field(default_factory=dict)
     headers: dict[str, str] = field(default_factory=dict, repr=False)
     environment: dict[str, str] = field(default_factory=dict, repr=False)
+    pass_env: tuple[str, ...] = ()
 
     def allows(self, repo: str) -> bool:
         return allowed(repo, self.repos)
+
+    def session_environment(self, environ: Mapping[str, str] | None = None) -> dict[str, str]:
+        """What every session is given: SESSION_NAMES and `pass_env` from this machine's environment, then the
+        values of `environment`. Every program the runner starts for a session takes this, and no other."""
+        environ = os.environ if environ is None else environ
+        names = (*SESSION_NAMES, *self.pass_env)
+        return {**{name: environ[name] for name in names if name in environ}, **self.environment}
 
 
 def read(path: Path) -> Config:
@@ -127,6 +161,7 @@ def read(path: Path) -> Config:
             'address': an_address(told['address']),
             'key': a_key(told['key']),
             'headers': {a_header_name(k): a_header(k, v) for k, v in told.get('headers', {}).items()},
+            'pass_env': tuple(a_variable(name) for name in told.get('pass_env', [])),
         }
     except Refused as no:
         raise Refused(f'{path}: {no.said}') from None

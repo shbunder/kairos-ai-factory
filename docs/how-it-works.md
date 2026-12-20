@@ -100,6 +100,8 @@ You press *Start a session* on a ticket, or the orchestrator uses its tool `star
 3. The session works with the factory's tools: it reads the ticket, asks you a question, moves the ticket on.
 4. When its turn is over and it asked nothing, the session is finished, its key is dead, and the ticket is free for the next role. If it did ask something, it waits; your answer goes to it.
 
+**What a project's settings are.** A session reads the project's CLAUDE.md and the `.claude` folder in its own folder, as Claude Code reads them. Claude Code runs the hooks and settings in there outside the permission checks, so every start and wake-up first compares that folder with the project's main branch, as the runner last fetched it. A session starts only where they agree: each entry is compared by its exact name and kind, and a file by its bytes, where only the line ends may differ (CRLF against LF). Two folders may differ from main, because Claude Code reads them as text and runs nothing from them at its start: `rules/` and `output-styles/`. Skills, commands, agents and workflows can set permissions or run code, so a branch that changes any of them is not worked on by a session until that change is on main. The same holds for anything at the top of the repository that a file system could take for `.claude` (such as `.Claude`), and for a link or a file in place of the folder. Where something differs, the session does not start, and the refusal names each entry and the step that works for that folder: in a branch's folder, bring main's version of an entry back with `git checkout origin/main -- <entry>`, or remove an entry main lacks with `git rm -rf`, then commit; for a folder kept for a session on a schedule, remove the folder, and the next start makes it again from main. A message to a session that is still running is not compared: settings a running session writes take effect at once in that session, and the guard sees them only at its next start.
+
 What you say about a ticket reaches the session that has it now. A question a session asks, and its answer, stand on its ticket, also when the session did not name it. When the session that asked was stopped or lost its ticket, the answer goes to the one that has the ticket now, or to the next one on it. A session that is being stopped refuses a message and says why. Messages, answers and the words given at a start that no session surely took are told to the next session on that ticket, by the same table.
 
 A session that waits for you, for an answer or a permission, keeps its folder but gives up its place on the machine, so other work goes on. As many may wait this way as the machine has places; what waits beyond that takes a place again. So a machine with room for 3 has at most 3 at work, and starts nothing new when that would leave more than 6 open. When you answer and every place is taken, the hub keeps your answer, and the session goes on as soon as there is a place, before anything new starts on that machine. The same holds for a session that ended and that you wake up.
@@ -168,6 +170,7 @@ A ticket can name others it waits for. The hub has one rule for when those are o
 There is one way to the owner: a question, asked with the tool `ask_owner`. The owner's answer is the decision. What a session decides itself it writes down with `record_decision`: what it decided, why, and what else it could have done. That tool asks nobody and refuses nothing.
 
 - **The owner's to decide**, as every session is told: what users notice, what cannot be undone, a change to what "done" means, putting a new version live, spending real money, deleting data, installing a new Kairos.
+- **How the project works** (the document `how-we-work`) changes only by the owner, by people the owner invited, or by a session the owner opened by hand. A session Kairos started, the orchestrator too, is refused a change to it under any of these names: in another case, with capitals, spaces or underscores where the name has dashes, with a `.md` ending, under a folder of that name, or with a first part that begins with `how-we-work`. This holds on the page, by a tool, and through an address for bringing files. A name with a Cyrillic or Greek letter that looks the same is not refused, but no agent reads it as the rules: the orchestrator is told the exact path. A builder or reviewer names it in its report or comment instead of correcting it.
 - **Only the owner answers a question**, unless the session said that a member of the project may answer it too. That is for questions about the work itself, never for what is the owner's to decide.
 - **The session judges which it is.** The hub reads nothing into the words: a choice a session wrote down that was the owner's is not caught, but the owner sees it on the page *Decisions* and can overturn it.
 - **The owner gets a question, not a note.** Every question of a session, also one asked with `ask_owner`, is one question of at most 200 characters, with two to four answers to pick from, the advised one first, and at most 400 characters of advice. An answer of `ask_owner` is a label of a few words with one sentence under it that says what happens when you pick it. The card shows them under each other, numbered, and the last line is for your own words. The hub gives anything else back to the session, and also a question or an answer with a name from the code in it. Beyond that it checks the form only: whether the words are clear is up to the session, which is told how to write them.
@@ -182,6 +185,8 @@ A gate is a ticket of the type `gate` that covers other tickets. It stands on th
 - A gate can be worked on once every ticket under it came as far as the gate stands. Until then it waits, and the board shows for which tickets.
 - Who works on a gate follows from where it stands: the project's setting *Who works on a gate*. The usual two: a `lander` puts the reviewed branches on the main branch together, and a `tester` then tests what landed.
 - A ticket under a gate closes only with its gate. When the gate is done, everything under it is done.
+- Only the orchestrator and people make a ticket a gate or say what a gate covers. Any session may add a ticket under an open gate, as a tester does with a finding from its test; that is the one way a session changes what a gate covers. A session Kairos started may still change a gate's title and text.
+- A gate that passes on takes the tickets under it along. Neither a session nor a member can pass it on over a ticket that stands in a state marked for you: only you move that one.
 - A test that finds something adds the finding under the same gate and moves the gate back. The gate waits until the finding is built, and is then landed and tested again. That is the loop.
 
 Which states a project has, and which role works where, is the project's own setting. What a lander or tester does exactly is the project's own document (`roles/lander`, `roles/tester`): one project tests after every merge, another once a night.
@@ -244,6 +249,35 @@ What is different there:
 - What you write to it on the Kairos page reaches it as a message from a script, not as words of your own.
 - It reaches only the internet addresses that your cloud environment at claude.ai allows.
 
+## What a session gets
+
+A session is given a short list of the runner's environment, and nothing else of it. The list is `SESSION_NAMES` in `src/kairos/runner/config.py`:
+
+- **The way to programs and to its home:** `PATH`, `HOME` (on Linux Claude Code keeps its sign-in in `~/.claude`; on a Mac it is in the Keychain, and that a session reaches it with no variable was not tried; git and uv find their settings under `HOME`), `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TMUX_TMPDIR`, and the `XDG_*` folders for config, cache, data and state.
+- **Language and terminal:** `LANG`, `LC_*`, `TERM`, `TZ`.
+- **The way out to the internet:** the proxy addresses (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and `ALL_PROXY`, in both cases) and the certificate files a machine trusts (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` and the like).
+- **What the factory gives the session:** its own key and the hub's address, and nothing else of the hub.
+
+It does **not** get the address of an SSH agent, the address of D-Bus or of the session bus, `XDG_RUNTIME_DIR`, any `CLAUDE` or `ANTHROPIC_` name, or any other variable a person exported in the runner's environment. None of these is given. `tests/test_started_programs.py` starts each program on each road with made-up values in the runner's environment, and reads what the program really got; it also fails when the runner starts a program that the test does not name. `tests/test_session_environment.py` has the rest.
+
+A project or a machine that needs more names it. In `runner.toml`, `pass_env` lists variables of the machine's environment to hand on; `[environment]` gives values. The project's settings do not yet name variables: a project that needs one more than the list takes it from the machine, which the owner writes down.
+
+Every program the runner starts for a session takes this list: the first start, a wake-up, a session on a schedule, a session in Claude's cloud and the helper that follows it, the git and `claude -p --cloud` that helper runs, the tmux server and window that run a cloud session, and the start check of a challenger's file server. The tmux server is started with the list, so a window that a session opens from inside its own window gets the same list and not the runner's. The two looks at Claude Code (its version, sign-in, plan and sessions) are asked with the list too. The window's script holds the values only until the window has read them: it removes itself before Claude starts, and a window opened again is written again from the runner's memory, so no value stays in the folder.
+
+The runner's own programs keep the runner's environment, as before, because they act for the owner and not for a session:
+
+- its `git` that clones and fetches each project's repository, so the runner fetches with its own sign-in;
+- its `git` that reads the address and branch of a session's folder, and the `git` that asks whether a branch merges into main;
+- the `claude plugin` commands of `kairos connect`, which the person at the machine runs in their own environment;
+- the facts of the machine, such as its name and whether it is a laptop.
+
+**What holds today, and what it costs.** The runner's own `git` that clones and fetches a project's repository keeps the runner's environment, so the runner still fetches with its agent on a Mac. A session's `git push` gets the list and no agent. The settings page's check of pushing is tried with the same list, so it says what a session can do.
+
+- *On the server*, a push over SSH takes the key file in the owner's `~/.ssh`, which needs no agent. A push to a repository on the same machine works, as the test shows. A dry-run push to GitHub over SSH, with only `PATH` and `HOME` in the environment, went through; a real push was not made.
+- *On a Mac*, not tried: there is no Mac here. Read from how `ssh` works, not run: a key file with no passphrase is used without the agent, so its push works; a key with a passphrase needs the agent. Without `pass_env = ["SSH_AUTH_SOCK"]` in `runner.toml`, a push that needs the agent fails, and the session says so. A cloud session whose branch push fails does not start. Naming `SSH_AUTH_SOCK` makes the agent push work, and then every session on that machine has the agent, which is what this list takes away. That choice is the owner's. A push over `https`, with a credential helper that reads the Keychain, is the other way; not tried.
+
+Until a session has its own git credential (KAI-228), this is the trade: a Mac that pushes over SSH gives sessions the agent by naming it, or its sessions cannot push.
+
 ## The interfaces
 
 Four, each small and replaceable:
@@ -299,7 +333,7 @@ A field of a ticket, a document or a message that is not of the type it must hav
 
 **What agents are told is yours.** The documents under `roles/` are changed only by you on the page, and by a session you opened by hand. A session Kairos started is refused, whatever its role, the orchestrator too: it asks you. So are members, guests and machines. This holds for every way in: the tool, the page, and an address for bringing files in, which may do no more than the session that asked for it. It works for an hour, and ends sooner with the key it was made with: when that session is over, or when you end the key.
 
-**A state marked for you is closed to new tickets too**, however they are made. There is one exception: a session you opened by hand may bring in the tickets of an earlier board through such an address, and those may already stand there.
+**A state marked for you is closed to new tickets too**, however they are made, and nobody adds a ticket in a closed state. A state with a limit takes no more tickets than the limit, for an add as for a move. The one exception is an earlier board brought in as it stood: through an address for bringing files that you made, or that a session you opened by hand made. A member's key or session, and a session Kairos started, get the limits like anybody else.
 
 Kairos knows a session opened by hand by its key: one for Claude Code, made under Settings. It does not see who uses that key, so whoever has it counts as you. Keep it off a machine or an account that others use.
 

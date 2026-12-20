@@ -236,7 +236,9 @@ def test_what_nobody_can_lift_by_hand_goes_first(store: Store, project: str) -> 
 def test_only_what_waits_for_an_agent_says_why(store: Store, project: str) -> None:
     ready(store)
     for state in ('idea', 'building', 'built', 'landed', 'done'):
-        tickets.add(store, OWNER, project, 'Work', key=f'T-{state}', state=state)
+        tickets.add(store, OWNER, project, 'Work', key=f'T-{state}')
+        if state != 'idea':
+            tickets.move(store, OWNER, project, f'T-{state}', state)
     says = {key for key, row in board(store).items() if row['why']}
     assert says == {'T-1', 'T-building', 'T-built'}  # an idea is not to start, and nobody is next on landed
 

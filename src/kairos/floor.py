@@ -747,9 +747,9 @@ def _for_a_person(here: Scene, wish: Wish) -> Reason | None:
 def _owner_moves_it(here: Scene, wish: Wish) -> Reason | None:
     if here.column[wish.ticket['state']] != 'backlog':
         return None  # it stays where it is
-    try:
-        tickets.check_owners_state(
-            wish.who, next(s for s in here.settings['states'] if s['id'] == here.first)
+    try:  # the limit of the state is `_no_place_in_state`'s to say
+        tickets.enters(
+            here.store, wish.who, here.id, wish.ticket['key'], wish.ticket['state'], here.first, room=False
         )
     except Refused as no:
         return Reason('owner', f'{no.said} So the owner starts it, or moves it there.')

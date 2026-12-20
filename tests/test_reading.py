@@ -241,12 +241,12 @@ def test_a_program_that_takes_too_long_is_killed_and_refused(
 def test_the_runner_finds_the_newest_commit_and_the_server_starts(made: Path) -> None:
     commit = reading.tip(made)
     assert commit == sha(made)
-    reading.probe(made / '.git', commit)  # does not raise: the server starts and says its tools
+    reading.probe(made / '.git', commit, {})  # does not raise: the server starts and says its tools
 
 
 def test_a_server_that_cannot_serve_refuses_the_probe(made: Path) -> None:
     with pytest.raises(Refused, match='does not begin'):
-        reading.probe(made / '.git', 'b' * 40)
+        reading.probe(made / '.git', 'b' * 40, {})
 
 
 def test_the_tools_are_three_and_answer_through_the_protocol(made: Path) -> None:
@@ -273,7 +273,7 @@ def test_a_server_that_says_exactly_the_three_tools_passes_the_start_check(
 ) -> None:
     told = [sys.executable, '-I', str(FAKE), *named]
     monkeypatch.setattr(reading, 'command', lambda git_dir, commit: told)
-    reading.probe(made / '.git', sha(made))  # does not raise
+    reading.probe(made / '.git', sha(made), {})  # does not raise
 
 
 @pytest.mark.parametrize(
@@ -292,7 +292,7 @@ def test_a_server_that_names_other_fewer_none_or_one_more_tool_is_refused(
     told = [sys.executable, '-I', str(FAKE), *named]
     monkeypatch.setattr(reading, 'command', lambda git_dir, commit: told)
     with pytest.raises(Refused, match='does not begin'):
-        reading.probe(made / '.git', sha(made))
+        reading.probe(made / '.git', sha(made), {})
 
 
 def test_a_program_that_outlasts_the_limit_is_ended_and_refused_within_a_bound(

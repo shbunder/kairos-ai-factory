@@ -4,7 +4,6 @@ The sign-in is never read, copied or sent anywhere.
 """
 
 import json
-import os
 import re
 import shlex
 import shutil
@@ -38,11 +37,6 @@ STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
 
 
-def _clean_environment() -> dict[str, str]:
-    """Without what a surrounding Claude session or a forgotten key would leave behind."""
-    return {k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE', 'ANTHROPIC_'))}
-
-
 class ClaudeCode:
     id = 'claude-code'
     far = False
@@ -68,6 +62,9 @@ class ClaudeCode:
             '--replay-user-messages',  # it repeats each message at the moment it reads it
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
             '--permission-mode', order.permission_mode, '--append-system-prompt', order.role_text,
+            # The project's own settings and CLAUDE.md. Its .claude folder is read only where it is main's,
+            # apart from the folders that run nothing: the runner refuses to start otherwise
+            # (Workspaces.same_settings).
             '--setting-sources', 'project', '--settings',
             json.dumps(self._settings(order.notes, reads=order.reads_only)),
             '--mcp-config', str(tools), '--strict-mcp-config',
@@ -95,8 +92,8 @@ class ClaudeCode:
         }
 
     def environment(self, order: Order) -> dict[str, str]:
+        # What the session is given is order.environment, made by Config.session_environment: nothing else.
         return {
-            **_clean_environment(),
             **order.environment,
             'KAIROS_ADDRESS': order.hub,
             'KAIROS_KEY': order.key,
@@ -153,8 +150,8 @@ class ClaudeCode:
     def farewell(self, owner: bool) -> str:
         return ''
 
-    def state(self) -> Row:
-        env = _clean_environment()
+    def state(self, environment: dict[str, str]) -> Row:
+        env = environment  # what a session is given: no agent, no bus, no secret of the runner
         out: Row = {'version': ask('claude', '--version', env=env)}
         login = _json(ask('claude', 'auth', 'status', '--json', env=env)) or {}
         if login.get('loggedIn') is False:
@@ -184,8 +181,8 @@ class ClaudeCode:
         _plugin('update', PLUGIN)
         _plugin('configure', PLUGIN, '--values-stdin', given=json.dumps({'address': address, 'key': key}))
 
-    def others(self) -> list[Row] | None:
-        listed = _json(ask('claude', 'agents', '--json', env=_clean_environment()))
+    def others(self, environment: dict[str, str]) -> list[Row] | None:
+        listed = _json(ask('claude', 'agents', '--json', env=environment))
         if listed is None:
             return None
         return [

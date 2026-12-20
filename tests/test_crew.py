@@ -265,8 +265,10 @@ def test_a_session_opened_by_hand_that_goes_on_frees_the_ticket_it_had(
 def test_a_session_kairos_started_holds_its_ticket_until_it_stops(store: Store, project: str) -> None:
     ready(store, 'T-1', 'T-2')
     id = floor.start(store, OWNER, project, 'T-1')['id']
-    tickets.claim(store, AGENT, project, 'T-2', id)
+    with pytest.raises(Refused, match='keeps it'):  # a session Kairos started never changes its ticket
+        tickets.claim(store, AGENT, project, 'T-2', id)
     assert tickets.get(store, project, 'T-1')['session'] == id
+    assert floor.session(store, id)['ticket'] == 'T-1'
 
 
 def test_a_key_for_one_project_does_not_free_a_ticket_of_another(store: Store, project: str) -> None:
