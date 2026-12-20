@@ -61,6 +61,10 @@ DEFAULTS: Row = {
     'gate_workers': {'landed': 'tester'},
     # The orchestrator hears what happens on the board and hands out the work itself.
     'coordinator': False,
+    # What the orchestrator, and a session the owner opened, may put on the schedule: so many lines in all,
+    # that together cost at most so many dollars a day. 0 lines: only the owner changes the schedule.
+    'schedule_lines': 0,
+    'schedule_dollars': 0,
 }
 
 CEILINGS = {
@@ -118,6 +122,8 @@ def _check_kinds(given: Row) -> None:
             raise Refused(f'The setting {name} is like {DEFAULTS[name]!r}.')
     if not 0 <= given.get('reserve', 0) <= 100:
         raise Refused('The setting reserve is a percentage from 0 to 100. 0 is off.')
+    if not all(0 <= given.get(name, 0) <= 1000 for name in ('schedule_lines', 'schedule_dollars')):
+        raise Refused('The settings schedule_lines and schedule_dollars are whole numbers from 0 to 1000.')
     numbers = given.get('at_most', {}).values()
     if any(type(number) is not int or number < 0 for number in numbers):
         raise Refused('The setting at_most holds whole numbers.')
@@ -179,7 +185,7 @@ def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
         'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents', 'agent',
-        'reserve',
+        'reserve', 'schedule_lines', 'schedule_dollars',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:

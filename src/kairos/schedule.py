@@ -1,11 +1,13 @@
 """Sessions on a schedule: the regular upkeep of a project, without a ticket somebody wrote that day.
 
-Each line of the list says which role, how often, on which machine and the most it may use. Only the owner
-changes it. `due` is the next time. It moves on only when a session started: so one that was missed, or had
-to wait for a place, is done once, however often its time came by meanwhile.
+Each line of the list says which role, what to look for, how often, on which machine and the most it may
+use. The owner changes it, and within what the owner allows in the project's settings the orchestrator and a
+session the owner opened. `due` is the next time. It moves on only when a session started: so one that was
+missed, or had to wait for a place, is done once, however often its time came by meanwhile.
 
 What keeps one from starting is said in floor.py, with the same limits as for a ticket. What one may do is
-said in who.py and tickets.py: it adds findings and comments.
+said in who.py and tickets.py: it adds findings and comments, and no more findings than its line says. A
+finding of it that nobody took up is given up here, after the days of its line.
 """
 
 import re
@@ -22,9 +24,11 @@ from kairos.who import KAIROS, OWNER, Who
 
 # `day`: of the week, 0 is Monday, or of the month. `at`: such as 06:30, in the time zone `zone`. `machine`:
 # empty is where the role or the project runs. `cost`: in dollars, as Claude counts it; 0 is no such limit.
+# `look`: what this one looks for, beside what its role says. `findings`: the most one session of it adds.
+# `days`: after so many a finding of it that nobody took up is given up; 0 is never.
 SHAPE: Shape = {
-    'name': str, 'role': str, 'every': str, 'day': int, 'at': str, 'zone': str, 'machine': str,
-    'minutes': int, 'cost': float,
+    'name': str, 'role': str, 'look': str, 'every': str, 'day': int, 'at': str, 'zone': str, 'machine': str,
+    'minutes': int, 'cost': float, 'findings': int, 'days': int,
 }  # fmt: skip
 A_WEEK = {'day': 7.0, 'week': 1.0, 'month': 12 * 7 / 365.25}
 DAYS = {'day': range(1), 'week': range(7), 'month': range(1, 29)}  # every month has those
@@ -36,8 +40,14 @@ START: Row = {
     'machine': '',
     'minutes': 60,
     'cost': 0.0,
+    'look': '',
+    'findings': 1,
+    'days': 7,
 }
 LONGEST = 24 * 60
+LOOK = 4000  # signs of what to look for
+FINDINGS = 5  # the most one session adds, whatever its line says
+DAYS_KEPT = 90
 WHEN = ('every', 'day', 'at', 'zone')
 
 
@@ -50,9 +60,15 @@ def every(store: Store, who: Who, project: str) -> Row:
     who.may_use(project)
     projects.get(store, project)
     lines = store.all('SELECT * FROM schedule WHERE project = ? ORDER BY made, rowid', project)
+    settings = projects.get(store, project)['settings']
     return {
-        'lines': [{**line, 'why': _why(store, who, line), 'last': _last(store, line)} for line in lines],
+        'lines': [
+            {**line, 'why': _why(store, who, line), 'stuck': _stuck(store, line), 'last': _last(store, line)}
+            for line in lines
+        ],
         'a_week': round(sum(A_WEEK[line['every']] for line in lines), 2),
+        'a_day': round(_a_day(lines), 2),
+        'agents': {'lines': settings['schedule_lines'], 'dollars': settings['schedule_dollars']},
     }
 
 
@@ -65,6 +81,12 @@ def _why(store: Store, who: Who, line: Row) -> str:
         return no.said
     why = floor.why_no_run(store, line)
     return why.told(who) if why else 'It starts in a moment.'
+
+
+def _stuck(store: Store, line: Row) -> bool:
+    """It waits for somebody to say: try it again."""
+    why = floor.why_no_run(store, line) if line['due'] <= now() else None
+    return why is not None and why.rule == 'failing'
 
 
 def _last(store: Store, line: Row) -> Row | None:
@@ -88,13 +110,14 @@ def get(store: Store, project: str, id: str) -> Row:
 
 
 def add(store: Store, who: Who, project: str, given: Row) -> Row:
-    _only_owner(who)
-    projects.get(store, project)
+    _may_change(store, who, project)
     line = {'name': '', 'role': '', **START, **{k: v for k, v in given.items() if k in SHAPE}}
     _check(store, project, line)
     id = new_id()
     with store.change():
-        store.add('schedule', project=project, id=id, **line, due=next_time(line, now()), made=now())
+        _check_allowed(store, who, project, [*_lines(store, project), line], line)
+        by = 'the owner' if who.owner else who.name
+        store.add('schedule', project=project, id=id, **line, by=by, due=next_time(line, now()), made=now())
         tickets.note(store, project, None, 'project', f'On the schedule now: {_said(line)}', who)
     store.tell(project, 'schedule')
     return get(store, project, id)
@@ -102,13 +125,15 @@ def add(store: Store, who: Who, project: str, given: Row) -> Row:
 
 def change(store: Store, who: Who, project: str, id: str, given: Row) -> Row:
     """A session that is at work keeps the limits it started with."""
-    _only_owner(who)
+    _may_change(store, who, project)
     with store.change():
         before = get(store, project, id)
         chosen = {k: v for k, v in given.items() if k in SHAPE and v != before[k]}
         if chosen:
             line = {**before, **chosen}
             _check(store, project, line)
+            others = [one for one in _lines(store, project) if one['id'] != id]
+            _check_allowed(store, who, project, [*others, line], line)
             if set(chosen) & set(WHEN):  # a time that was missed on the old plan is not caught up with
                 chosen['due'] = next_time(line, now())
             store.set('schedule', {'project': project, 'id': id}, **chosen)
@@ -119,16 +144,96 @@ def change(store: Store, who: Who, project: str, id: str, given: Row) -> Row:
 
 def remove(store: Store, who: Who, project: str, id: str) -> None:
     """A session of it that is at work goes on, within its limits."""
-    _only_owner(who)
+    _may_change(store, who, project)
     with store.change():
         line = get(store, project, id)
+        _check_allowed(store, who, project, [], None)
         store.run('DELETE FROM schedule WHERE project = ? AND id = ?', project, id)
         tickets.note(store, project, None, 'project', f'Off the schedule: {line["name"]}', who)
     store.tell(project, 'schedule')
 
 
-def _only_owner(who: Who) -> None:
-    who.only_owner('change which sessions are on a schedule')
+def again(store: Store, who: Who, project: str, id: str) -> Row:
+    """One that failed too often in a row may start again: what failed before now no longer counts."""
+    _may_change(store, who, project)
+    with store.change():
+        line = get(store, project, id)
+        _check_allowed(store, who, project, [], None)
+        store.set('schedule', {'project': project, 'id': id}, again=now())
+        tickets.note(store, project, None, 'project', f'{line["name"]} may start again', who)
+    store.tell(project, 'schedule')
+    return get(store, project, id)
+
+
+def put(store: Store, who: Who, project: str, name: str, given: Row, off: bool = False) -> Row:
+    """For a tool: the line of that name is put on, changed, or taken off. Then the list as it is."""
+    who.may_change(project)  # a tool that changes: so not for a session on a schedule, also to read
+    if name.strip():
+        same = [one for one in _lines(store, project) if one['name'] == name]
+        if off and not same:
+            raise missing('That line of the schedule')
+        if off:
+            remove(store, who, project, same[0]['id'])
+        elif same:
+            change(store, who, project, same[0]['id'], given)
+        else:
+            add(store, who, project, {**given, 'name': name})
+    return every(store, who, project)
+
+
+def _lines(store: Store, project: str) -> list[Row]:
+    return store.all('SELECT * FROM schedule WHERE project = ? ORDER BY made, rowid', project)
+
+
+def _a_day(lines: list[Row]) -> float:
+    """What the list may cost in a day at the most, in dollars: of the lines that say an amount."""
+    return sum(line['cost'] * A_WEEK[line['every']] / 7 for line in lines)
+
+
+def _may_change(store: Store, who: Who, project: str) -> None:
+    """The owner. And, as far as the owner's settings go: the orchestrator and a session the owner opened."""
+    projects.get(store, project)
+    if who.owner:
+        return
+    who.may_change(project)
+    mine = store.one('SELECT role FROM sessions WHERE id = ?', who.session) if who.session else None
+    if not (who.by_hand or (mine and mine['role'] == crew.ORCHESTRATOR)):
+        raise Refused(
+            'Only the owner, the orchestrator and a session the owner opened change which sessions are on'
+            ' a schedule.',
+            403,
+        )
+
+
+def _check_allowed(store: Store, who: Who, project: str, lines: list[Row], line: Row | None) -> None:
+    """What anybody but the owner leaves on the list stays within the owner's two numbers. `lines`: the list
+    as it would be. `line`: the one that is new or changed."""
+    if who.owner:
+        return
+    settings = projects.get(store, project)['settings']
+    most, dollars = settings['schedule_lines'], settings['schedule_dollars']
+    if not most:
+        raise Refused(
+            "Only the owner changes the schedule of this project. In the project's settings the owner can"
+            ' let agents keep some lines on it.',
+            403,
+        )
+    if line is None:
+        return
+    if len(lines) > most:
+        raise Refused(
+            f'That would be {projects.counted(len(lines), "line")} on the schedule, and the owner lets agents'
+            f' keep it at {most} at the most. Take one off, or ask the owner.',
+            409,
+        )
+    if not line['cost']:
+        raise Refused('Say the most one session of it may cost in dollars. Only the owner leaves that open.')
+    if (a_day := _a_day(lines)) > dollars:
+        raise Refused(
+            f'With this the schedule may cost ${a_day:.2f} a day, and the owner lets agents keep it at'
+            f' ${dollars} a day at the most. Make it cheaper or less often, or ask the owner.',
+            409,
+        )
 
 
 def _said(line: Row) -> str:
@@ -157,6 +262,18 @@ def _check(store: Store, project: str, line: Row) -> None:
         raise Refused(f'The most minutes is a whole number from 1 to {LONGEST}.')
     if not 0 <= line['cost'] <= 10_000:  # also no number at all
         raise Refused('The most it may cost is an amount in dollars, or 0 for no such limit.')
+    _check_findings(line)
+
+
+def _check_findings(line: Row) -> None:
+    if len(line['look']) > LOOK:
+        raise Refused(
+            f'What it looks for is at most {LOOK} characters. More belongs in the text of its role.'
+        )
+    if not 1 <= line['findings'] <= FINDINGS:
+        raise Refused(f'The most findings of one session is a whole number from 1 to {FINDINGS}.')
+    if not 0 <= line['days'] <= DAYS_KEPT:
+        raise Refused(f'The days a finding waits to be taken up is 0, for ever, to {DAYS_KEPT}.')
 
 
 # When
@@ -223,6 +340,32 @@ def tell_reasons(store: Store, told: dict[str, list[tuple[str, str]]]) -> None:
             if said != told.get(project, []):
                 told[project] = said
                 store.tell(project, 'schedule')
+
+
+def give_up(store: Store) -> list[str]:
+    """One round: a finding of a session on a schedule that nobody took up in the days of its line is given
+    up. Taken up: it left the first state, or somebody wrote something on it. Without a state for what is
+    given up, and once its line is off the list, it stays."""
+    gone = []
+    for row in store.all(
+        'SELECT t.project, t.key, l.days, l.name FROM tickets t JOIN sessions s ON s.id = t.found_by'
+        ' JOIN schedule l ON l.project = s.project AND l.id = s.schedule JOIN projects p ON p.id = t.project'
+        " WHERE t.found_by != '' AND l.days > 0 AND p.archived = 0 AND t.created <= ? - l.days * 86400.0",
+        now(),
+    ):
+        project, key = row['project'], row['key']
+        with floor.apart(project), store.change():
+            states = projects.get(store, project)['settings']['states']
+            closed = [state['id'] for state in states if state['column'] == 'closed']
+            written = store.one(
+                "SELECT 1 FROM activity WHERE project = ? AND ticket = ? AND kind != 'new'", project, key
+            )
+            if len(closed) < 2 or written:  # a ticket that moved has that written on it
+                continue
+            why = f'Nobody took it up in {projects.counted(row["days"], "day")}, so Kairos gave it up.'
+            tickets.move(store, KAIROS, project, key, closed[-1], why)
+            gone.append(key)
+    return gone
 
 
 def hold(store: Store) -> None:

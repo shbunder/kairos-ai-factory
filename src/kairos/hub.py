@@ -165,6 +165,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
         steps = (
             proven.settle,
             schedule.hold,
+            schedule.give_up,
             schedule.start,  # before the tickets, which would take each place that comes free
             floor.wake,
             floor.tell_ceilings,
@@ -615,6 +616,10 @@ def _schedule_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def remove(project: str, id: str, who: Who = owner) -> Row:
         schedule.remove(store, who, project, id)
         return {'ok': True}
+
+    @hub.post(base + '/{id}/again')
+    def again(project: str, id: str, who: Who = owner) -> Row:
+        return schedule.again(store, who, project, id)
 
 
 def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:

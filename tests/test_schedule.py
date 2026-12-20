@@ -75,7 +75,8 @@ def box(store: Store, project: str) -> Store:
 
 def test_the_list_is_empty_and_only_the_owner_changes_it(hub: Hub, people: People, project: str) -> None:
     store, path = hub.store, f'/api/projects/{project}/schedule'
-    assert hub.web.get(path).json() == {'lines': [], 'a_week': 0}
+    empty = {'lines': [], 'a_week': 0, 'a_day': 0, 'agents': {'lines': 0, 'dollars': 0}}
+    assert hub.web.get(path).json() == empty
     docs.save(store, OWNER, project, 'roles/docs-check', 'Look.')
     given = {'name': 'Docs check', 'role': 'docs-check'}
     ada = people.invite('bob', thing='member')
@@ -412,7 +413,7 @@ def test_it_adds_no_double_of_what_is_open_or_was_given_up(box: Store) -> None:
         ('T-3', 'A slow test', 'done'),
     ):
         tickets.add(box, OWNER, 'thing', title, key=key, state=state, type='finding')
-    me = as_run(box, run(box))
+    me = as_run(box, run(box, findings=2))
     with pytest.raises(Refused, match='T-1 says the same and is open'):
         tickets.add(box, me, 'thing', 'the readme is OLD', type='finding')
     with pytest.raises(Refused, match='T-2 says the same and was given up'):
@@ -734,3 +735,194 @@ def test_the_clock_of_the_hub_starts_and_stops_them(store: Store, project: str, 
         floor.take(store, 'box')
         store.run('UPDATE sessions SET started = started - 7200')
         until(lambda: floor.session(store, one['id'])['most'].get('reached'))
+
+
+# How many findings, and what becomes of one nobody takes up
+
+
+def found(store: Store, one: Row, *titles: str) -> list[str]:
+    me = as_run(store, one)
+    return [tickets.add(store, me, 'thing', title, type='finding')['key'] for title in titles]
+
+
+def test_one_session_adds_as_many_findings_as_its_line_says_and_no_more(box: Store) -> None:
+    one = run(box)  # one finding, unless the line says more
+    assert found(box, one, 'The README is old') == ['T-1']
+    with pytest.raises(Refused, match='added 1 finding, the most for one session of its line'):
+        found(box, one, 'A link is dead')
+    tickets.comment(box, as_run(box, one), 'thing', 'T-1', 'And a link in it is dead.')  # that it still may
+    floor.end(box, one['id'], 'ended')
+    box.run('UPDATE schedule SET findings = 3, due = ?', now())
+    (id,) = schedule.start(box)
+    again = floor.session(box, id)
+    assert len(found(box, again, 'A link is dead', 'Two unused files', 'A slow test')) == 3
+    with pytest.raises(Refused, match='added 3 findings'):
+        found(box, again, 'One more')
+    for n in (0, 6):
+        with pytest.raises(Refused, match='from 1 to 5'):
+            schedule.change(box, OWNER, 'thing', again['schedule'], {'findings': n})
+
+
+def test_it_does_not_start_while_ten_of_its_findings_stand_where_they_were_put(box: Store) -> None:
+    one = run(box, findings=5)
+    box.run("UPDATE sessions SET most = json_set(most, '$.findings', 99) WHERE id = ?", one['id'])
+    keys = found(box, one, *(f'Finding number {n}' for n in range(10)))
+    floor.end(box, one['id'], 'ended')
+    box.run('UPDATE schedule SET due = ?', now() - 60)
+    assert schedule.start(box) == []
+    assert why(box) == '10 of its findings still stand in Idea: it can start when fewer than 10 do.'
+    tickets.move(box, OWNER, 'thing', keys[0], 'ready')  # somebody took one up
+    assert len(schedule.start(box)) == 1
+
+
+def test_one_that_failed_three_times_in_a_row_waits_until_somebody_says_try_again(box: Store) -> None:
+    one = line(box)
+    for _ in range(3):
+        box.run('UPDATE schedule SET due = ?', now() - 60)
+        (id,) = schedule.start(box)
+        floor.end(box, id, 'failed', 'out of memory')
+    box.run('UPDATE schedule SET due = ?', now() - 60)
+    assert schedule.start(box) == []
+    assert (
+        why(box)
+        == 'It failed 3 times in a row: it can start when somebody says on the schedule to try it again.'
+    )
+    time.sleep(0.01)
+    schedule.again(box, OWNER, 'thing', one['id'])
+    assert happened(box, 'project')[-1] == 'Docs check may start again'
+    (id,) = schedule.start(box)
+    floor.end(box, id, 'ended')  # one that went well in between: the count begins anew
+    for _ in range(2):
+        box.run('UPDATE schedule SET due = ?', now() - 60)
+        (id,) = schedule.start(box)
+        floor.end(box, id, 'failed', 'out of memory')
+    box.run('UPDATE schedule SET due = ?', now() - 60)
+    assert len(schedule.start(box)) == 1
+
+
+def test_a_finding_nobody_took_up_is_given_up_after_the_days_of_its_line(box: Store) -> None:
+    one = run(box, findings=4, days=7)
+    stale, moved, written, fresh = found(box, one, 'Stale', 'Moved on', 'Written on', 'Fresh')
+    tickets.add(box, OWNER, 'thing', 'By the owner', key='T-9', type='finding')
+    floor.end(box, one['id'], 'ended')
+    assert schedule.give_up(box) == []  # none is seven days old
+    box.run("UPDATE tickets SET created = ? WHERE key != 'T-4'", now() - 8 * 24 * HOUR)
+    tickets.move(box, OWNER, 'thing', moved, 'ready')
+    tickets.comment(box, OWNER, 'thing', written, 'I will look at this.')
+    assert schedule.give_up(box) == [stale]
+    assert tickets.get(box, 'thing', stale)['state'] == 'dropped'
+    said = box.all("SELECT text, by FROM activity WHERE ticket = ? AND kind = 'move'", stale)[-1]
+    assert 'Nobody took it up in 7 days, so Kairos gave it up.' in said['text']
+    states = {key: tickets.get(box, 'thing', key)['state'] for key in (moved, written, fresh, 'T-9')}
+    assert states == {moved: 'ready', written: 'idea', fresh: 'idea', 'T-9': 'idea'}
+    assert schedule.give_up(box) == []  # once
+
+    box.run("UPDATE tickets SET created = ? WHERE key = 'T-4'", now() - 8 * 24 * HOUR)
+    schedule.change(box, OWNER, 'thing', one['schedule'], {'days': 0})  # never
+    assert schedule.give_up(box) == []
+    with pytest.raises(Refused, match='0, for ever, to 90'):
+        schedule.change(box, OWNER, 'thing', one['schedule'], {'days': 91})
+
+
+def test_a_project_without_a_state_for_what_is_given_up_keeps_such_a_finding(box: Store) -> None:
+    states = [s for s in projects.get(box, 'thing')['settings']['states'] if s['id'] != 'dropped']
+    projects.update(box, OWNER, 'thing', settings={'states': states})
+    one = run(box)
+    (key,) = found(box, one, 'Stale')
+    box.run('UPDATE tickets SET created = ?', now() - 8 * 24 * HOUR)
+    assert schedule.give_up(box) == []
+    assert tickets.get(box, 'thing', key)['state'] == 'idea'
+
+
+def test_it_is_told_what_to_look_for_how_many_to_add_and_to_show_what_it_adds(box: Store) -> None:
+    line(box, look='Documents that say what no longer holds.', findings=2)
+    schedule.start(box)
+    (job,) = floor.take(box, 'box')
+    assert 'What to look for, as the owner wrote it on the schedule:\nDocuments that say' in job['prompt']
+    assert 'You add at most 2 findings: Kairos refuses more.' in job['prompt']
+    assert 'To add none is a good end' in job['prompt']
+    assert 'You add only what you have shown.' in job['role_text']
+    with pytest.raises(Refused, match='at most 4000 characters'):
+        line(box, name='Long', look='x' * 4001)
+
+
+# Who else changes the list, and how far
+
+
+def orchestrator(store: Store) -> Who:
+    floor.talk(store, OWNER, 'thing', 'Hello')
+    one = floor.orchestrator(store, 'thing') or pytest.fail('the orchestrator is not there')
+    return Who('agent', 'orchestrator', 'thing', one['id'])
+
+
+def test_agents_change_the_list_only_as_far_as_the_owner_lets_them(box: Store) -> None:
+    docs.save(box, OWNER, 'thing', 'roles/docs-check', 'See whether the documents hold.')
+    given = {'name': 'Dead links', 'role': 'docs-check', 'every': 'day', 'cost': 2.0}
+    lead = orchestrator(box)
+    for who in (AGENT, lead):  # as it comes, the list is the owner's alone
+        with pytest.raises(Refused, match='Only the owner changes the schedule of this project'):
+            schedule.add(box, who, 'thing', given)
+    for name in ('schedule_lines', 'schedule_dollars'):  # and so are the two numbers
+        with pytest.raises(Refused, match='Only the owner'):
+            projects.update(box, AGENT, 'thing', settings={name: 5})
+    projects.update(box, OWNER, 'thing', settings={'schedule_lines': 2, 'schedule_dollars': 3})
+
+    with pytest.raises(Refused, match='Say the most one session of it may cost'):
+        schedule.add(box, lead, 'thing', {**given, 'cost': 0.0})
+    one = schedule.add(box, lead, 'thing', given)
+    assert (one['by'], one['findings'], one['days']) == ('orchestrator', 1, 7)
+    with pytest.raises(
+        Refused, match=r'may cost \$4.00 a day, and the owner lets agents keep it at \$3 a day'
+    ):
+        schedule.add(box, AGENT, 'thing', {**given, 'name': 'More'})
+    with pytest.raises(Refused, match=r'may cost \$3.50 a day'):
+        schedule.change(box, lead, 'thing', one['id'], {'cost': 3.5})
+    schedule.add(box, AGENT, 'thing', {**given, 'name': 'Weekly', 'every': 'week'})
+    with pytest.raises(Refused, match='That would be 3 lines on the schedule'):
+        schedule.add(box, lead, 'thing', {**given, 'name': 'Third', 'cost': 0.1})
+    schedule.add(box, OWNER, 'thing', {**given, 'name': 'Third', 'cost': 0.0})  # the owner is held by neither
+    schedule.remove(box, lead, 'thing', one['id'])
+    assert [each['name'] for each in schedule.every(box, OWNER, 'thing')['lines']] == ['Weekly', 'Third']
+
+    worker = as_run(box, run(box, name='Runs'))
+    builder = Who('agent', 'builder T-1', 'thing', _a_builder(box))
+    for who in (worker, builder):
+        with pytest.raises(Refused, match=r'A session on a schedule adds|Only the owner, the orchestrator'):
+            schedule.add(box, who, 'thing', {**given, 'name': 'Mine'})
+
+
+def _a_builder(store: Store) -> str:
+    tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    return floor.start(store, OWNER, 'thing', 'T-1')['id']
+
+
+def listed(said: str) -> Row:
+    """What the tool gave back."""
+    return json.loads(said)['structuredContent']
+
+
+def lines(said: str) -> list[Row]:
+    return listed(said)['lines']
+
+
+def test_the_tool_reads_the_list_and_puts_a_line_on_changes_it_and_takes_it_off(
+    hub: Hub, project: str
+) -> None:
+    store = hub.store
+    floor.hello(store, 'box', BOX)
+    docs.save(store, OWNER, project, 'roles/docs-check', 'See whether the documents hold.')
+    projects.update(store, OWNER, project, settings={'schedule_lines': 1, 'schedule_dollars': 5})
+    key = hub.key('agent')
+    ok, said = call(hub, 'schedule', key, project=project)
+    assert ok and listed(said)['agents'] == {'lines': 1, 'dollars': 5}
+    told = {'name': 'Dead links', 'role': 'docs-check', 'look': 'Links that go nowhere.', 'cost': 1}
+    ok, said = call(hub, 'schedule', key, project=project, **told)
+    (one,) = lines(said)
+    assert ok and (one['look'], one['cost'], one['every']) == ('Links that go nowhere.', 1.0, 'week')
+    ok, said = call(hub, 'schedule', key, project=project, name='Dead links', every='day', findings=3)
+    assert ok and [(each['every'], each['findings']) for each in lines(said)] == [('day', 3)]
+    ok, said = call(hub, 'schedule', key, project=project, name='Second', role='docs-check', cost=1)
+    assert not ok and 'That would be 2 lines' in said
+    ok, said = call(hub, 'schedule', key, project=project, name='Dead links', remove=True)
+    assert ok and lines(said) == []
+    assert not call(hub, 'schedule', key, project=project, name='Dead links', remove=True)[0]
