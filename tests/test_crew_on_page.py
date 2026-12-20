@@ -13,7 +13,6 @@ from test_leads import FOUR, agents
 from kairos import crew, projects
 from kairos.errors import Refused
 from kairos.hub import WEB
-from kairos.runner.agents import claude_code
 from kairos.store import Store
 from kairos.who import OWNER
 
@@ -49,9 +48,8 @@ def test_each_lead_has_a_colour_and_the_owner_chooses_another(hub: Hub, project:
         )
 
 
-def test_every_colour_is_there_on_the_page_in_light_and_dark_and_in_claude() -> None:
+def test_every_colour_is_there_on_the_page_in_light_and_dark() -> None:
     assert page('COLOURS') == list(projects.COLOURS)
-    assert set(projects.COLOURS) == claude_code.COLOURS
     dark, light = (WEB / 'sdk.css').read_text().split(':root[data-theme=light]')
     for one in projects.COLOURS:
         assert f'--tint-{one}:' in dark

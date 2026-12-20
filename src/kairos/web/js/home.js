@@ -1,7 +1,7 @@
 // The whole floor: what waits for you, every project, every machine.
 import { Talos } from './talos.js';
 import { Run } from './sessions.js';
-import { html, useState, Icon, MACHINE, act, go, ago, day, Ask, Copy, Dialog, whatShows, atWork } from './lib.js';
+import { html, useState, Icon, MACHINE, act, go, ago, day, Ask, Copy, Dialog, atWork } from './lib.js';
 
 // `kairos`: the factory's own version. With it, the card also says which version the runner has.
 export function Machine({ m, kairos }) {
@@ -12,7 +12,6 @@ export function Machine({ m, kairos }) {
     <div class="row" style="gap:12px"><span class="logo"><${Icon} name=${MACHINE[m.kind] || 'server'} size=${22} width=${1.4} /></span><div class="grow"><h3 class="cut">${m.name}</h3><div class="row dim" style="gap:6px;font-size:12px"><span class="dot ${m.on ? 'on' : 'off'}"></span><span class="cut">${m.on ? m.report.system || 'On' : m.seen ? `Off, last seen ${ago(m.seen)}` : 'Never seen'}</span></div></div></div>
     ${plan.map((p) => html`<div class="meter ${p.percent >= 90 ? 'full' : p.percent >= 75 ? 'high' : ''}"><div class="row"><span class="cut grow">${p.title.replace('Current ', '').replace(/^./, (c) => c.toUpperCase())}</span><span>${p.percent}%</span></div><i><b style=${`width:${Math.min(100, p.percent)}%`}></b></i>${p.resets && html`<small>Starts again ${p.resets}</small>`}</div>`)}
     ${m.report.trouble && html`<p class="c-trouble">${m.report.trouble}</p>`}
-    ${m.on && m.report.shows !== undefined && html`<p class="row faint" style="align-items:flex-start;font-size:12px"><${Icon} name="smartphone" size=${14} /><span>${whatShows(m.report)}</span></p>`}
     ${days < 7 && html`<p class="row ${days < 3 ? 'c-trouble' : 'c-bronze'}" style="align-items:flex-start"><${Icon} name="key-round" size=${14} /><span>The Claude sign-in here ends ${day(ends)}. On this machine, run: <span class="mono">claude auth login</span></span></p>`}
     ${kairos && m.report.runner && (m.old
       ? html`<div class="c-bronze"><p class="row" style="align-items:flex-start"><${Icon} name="triangle-alert" size=${14} /><span>It has Kairos ${m.report.runner}, and the factory has ${kairos}. It gets no work until it has the same. On this machine, run this, and then stop its runner and start it again:</span></p><${Copy} text="uv tool upgrade kairos" /></div>`
@@ -36,7 +35,7 @@ export function Home({ overview }) {
     ${(asks.length > 0 || overview.on_its_way?.length > 0) && html`<div class="asks">${[...asks, ...(overview.on_its_way || [])].map((a) => html`<${Ask} key=${a.id} ask=${a} where=${names[a.project]} />`)}</div>`}
     <section class="sec"><h2>Projects<span class="grow"></span>${me.owner && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a project</button>`}</h2>
       ${projects.length ? projects.map((p) => html`<${Project} key=${p.id} p=${p} />`) : html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}</section>
-    ${me.owner && decided.length > 0 && html`<section class="sec"><h2>Decisions in the last seven days</h2>${decided.map((p) => html`<a key=${p.id} class="item row" style="display:flex;gap:16px" href=${`/p/${p.id}/decisions`}><span class="name grow cut">${p.name}</span><span class=${p.week.sent ? 'c-bronze' : 'dim'}>${p.week.sent} sent to you</span><span class="dim">${p.week.alone} decided without you</span><${Icon} name="chevron-right" size=${14} cls="faint" /></a>`)}</section>`}
+    ${me.owner && decided.length > 0 && html`<section class="sec"><h2>Decisions in the last seven days</h2>${decided.map((p) => html`<a key=${p.id} class="item row" style="display:flex;gap:16px" href=${`/p/${p.id}/decisions`}><span class="name grow cut">${p.name}</span><span class=${p.week.sent ? 'c-bronze' : 'dim'}>${p.week.sent} asked of you</span><span class="dim">${p.week.alone} decided without you</span><${Icon} name="chevron-right" size=${14} cls="faint" /></a>`)}</section>`}
     ${runs('At work now', busy)}${runs('Waiting for an answer or a place', resting)}
     <section class="sec"><h2>Machines</h2><div class="machines">${machines.map((m) => html`<${Machine} key=${m.id} m=${m} />`)}</div>
       ${!machines.length && me.owner && html`<div class="empty"><p>Work happens on your own machines. Let the first one join in <a class="c-bronze" href="/settings">Settings</a>.</p></div>`}</section>

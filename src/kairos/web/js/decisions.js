@@ -2,7 +2,7 @@
 import { html, useState, useEffect, Icon, whoIcon, useData, call, act, ago, moment, toast, Dialog, Problem, mayRule } from './lib.js';
 
 const PAGE = 200; // as many as the hub gives at once
-const SHOW = (owner) => [['all', 'All', () => true], ['alone', owner ? 'Decided without you' : 'Decided without the owner', (d) => !d.sent && d.by.kind !== 'person'], ['sent', owner ? 'Sent to you' : 'Sent to the owner', (d) => d.sent]];
+const SHOW = (owner) => [['all', 'All', () => true], ['alone', owner ? 'Decided without you' : 'Decided without the owner', (d) => !d.ask && d.by.kind !== 'person'], ['sent', owner ? 'Asked of you' : 'Asked of the owner', (d) => d.ask]];
 const makerIcon = (who) => (who.kind === 'rule' ? 'shield' : whoIcon(who));
 
 function Overturn({ d, close, again }) {
@@ -26,8 +26,7 @@ function Decision({ d, project, overturn }) {
     ${d.state === 'overturned' && html`<p><b>${owner ? 'You' : 'The owner'} overturned this ${ago(d.overturned)}. Instead:</b> ${d.instead}</p>`}
     <div class="row meta">${d.decided_by ? html`<span class="row"><${Icon} name=${makerIcon(d.decided_by)} size=${14} />Decided by <b>${d.decided_by.name}</b></span>` : html`<span class="chip bronze">Waits for ${owner ? 'your answer' : 'the owner'}</span>`}
       ${(!d.decided_by || d.decided_by.name !== d.by.name) && html`<span>${d.state === 'overturned' ? 'First decided' : 'Brought'} by ${d.by.name}</span>`}
-      ${d.ticket && html`<a class="chip mono" href=${`/p/${project.id}/board/${d.ticket}`}>${d.ticket}</a>`}${d.kind && html`<span>${d.kind}</span>`}<span title=${moment(d.at)}>${ago(d.at)}</span></div>
-    ${d.sent && html`<p class="faint">Why it came to ${owner ? 'you' : 'the owner'}. ${d.sent}</p>`}</article>`;
+      ${d.ticket && html`<a class="chip mono" href=${`/p/${project.id}/board/${d.ticket}`}>${d.ticket}</a>`}<span title=${moment(d.at)}>${ago(d.at)}</span></div></article>`;
 }
 
 export function Decisions({ project }) {
@@ -45,8 +44,8 @@ export function Decisions({ project }) {
   const rows = [...data, ...older];
   const next = async () => { try { const found = await call('GET', `${path}?before=${rows.at(-1).at}`); setOlder([...older, ...found]); setMore(found.length === PAGE); } catch (problem) { toast.say(problem.message, 'trouble'); } };
   const shown = rows.filter(lists.find(([id]) => id === show)[2]);
-  return html`<div class="head"><h1>Decisions</h1><span class="grow"></span>${owner && html`<a class="btn quiet" href=${`/p/${project.id}/settings/flow`}><${Icon} name="sliders-horizontal" size=${14} />Change which are yours</a>`}</div><div class="scroll"><div class="page" style="max-width:820px">
-    <p class="dim">In the last seven days: ${project.week.sent} sent to ${owner ? 'you' : 'the owner'}, ${project.week.alone} decided without ${owner ? 'you' : 'the owner'}.</p>
+  return html`<div class="head"><h1>Decisions</h1><span class="grow"></span></div><div class="scroll"><div class="page" style="max-width:820px">
+    <p class="dim">In the last seven days: ${project.week.sent} asked of ${owner ? 'you' : 'the owner'}, ${project.week.alone} decided without ${owner ? 'you' : 'the owner'}.</p>
     ${rows.length > 0 && html`<div class="row" role="group" aria-label="Which decisions" style="margin:14px 0 4px;flex-wrap:wrap">${lists.map(([id, title]) => html`<button class="btn ${show === id ? '' : 'quiet'}" aria-pressed=${String(show === id)} onClick=${() => setShow(id)}>${title}</button>`)}</div>`}
     ${shown.map((d) => html`<${Decision} key=${d.id} d=${d} project=${project} overturn=${setOpen} />`)}
     ${!shown.length && html`<div class="empty"><h2>${rows.length ? 'None of these' : 'No decisions yet'}</h2><p>${rows.length ? 'Choose another list above.' : 'When an agent faces a choice, it writes down here what it decided and why. What is the owner\'s to decide goes to the owner as a question first.'}</p></div>`}

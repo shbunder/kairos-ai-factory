@@ -113,8 +113,6 @@ GROWN = (
     # Where the agent's own app shows a session, and the name it has there.
     ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
     ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),
-    # Why it does not show there, as it was started: a word of floor.HIDDEN. Empty: it is to show.
-    ('sessions', 'hidden', "TEXT NOT NULL DEFAULT ''"),
     # The tickets a session opened by hand had before, as project/key.
     ('sessions', 'earlier', "TEXT NOT NULL DEFAULT '[]'"),
     # Its work goes on, or may go on, outside its machine. Only its runner says when that is over.
@@ -134,6 +132,10 @@ GROWN = (
     # The option of a question that is advised, and why the last answer was taken back: see asks.py.
     ('asks', 'advised', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'refused', "TEXT NOT NULL DEFAULT ''"),
+    # 1: a member of the project may answer it too. What is the owner's to decide stays 0.
+    ('asks', 'members', 'INTEGER NOT NULL DEFAULT 0'),
+    # What each option means, in the order of `options`: one sentence under its label on the card.
+    ('asks', 'explains', "TEXT NOT NULL DEFAULT '[]'"),
     # On its way: the job that brings the answer: see floor.on_its_way. `waits` is no longer read or written.
     ('asks', 'job', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'waits', "TEXT NOT NULL DEFAULT ''"),
@@ -182,6 +184,7 @@ JSON_FIELDS = {
     'data',
     'earlier',
     'entries',
+    'explains',
     'most',
     'names',
     'options',

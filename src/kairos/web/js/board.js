@@ -1,5 +1,5 @@
 // The board: every ticket in three columns, grouped by state. Drag one to change its state or its place.
-import { html, useState, useMemo, useRef, useEffect, Icon, whoIcon, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Open, whyNoLink, Dialog, Problem, toast, mayChange, mayRule } from './lib.js';
+import { html, useState, useMemo, useRef, useEffect, Icon, whoIcon, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Open, Dialog, Problem, toast, mayChange, mayRule } from './lib.js';
 
 const COLUMNS = { backlog: 'Backlog', active: 'In progress', closed: 'Closed' };
 const TYPE = { story: ['bookmark', 'Story'], bug: ['bug', 'Bug'], finding: ['lightbulb', 'Finding'], task: ['list-todo', 'Task'], gate: ['git-merge', 'Gate'] };
@@ -224,7 +224,7 @@ function Past({ s, project, machines, ticket, free, again }) {
   const words = s.state === 'failed' ? s.waiting : s.said;
   return html`<div class="item run"><a class="over" href=${`/p/${project.id}/sessions/${s.id}`} aria-label=${`${s.who.name}, ${STATE_WORDS[s.state]}`}></a>
     <${Status} state=${s.state} /><span class="name">${s.who.name}</span><small class="grow">${s.ours ? '' : 'by hand, '}${STATE_WORDS[s.state].toLowerCase()}, ${over ? ago(s.updated) : `since ${moment(s.started)}`}, ${s.machine ? `on ${machines.find((m) => m.id === s.machine)?.name || s.machine}` : 'on their own computer'}</small>
-    ${s.address ? html`<${Open} s=${s} quiet />` : html`<small class="nolink" title=${whyNoLink(s, machines)}>${s.ours ? 'No link' : 'By hand'}</small>`}
+    ${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}
     ${s.ours === 1 && !over && mayChange(project) && html`<button class="btn quiet stop" disabled=${busy} onClick=${() => does(`sessions/${s.id}/stop`)}><${Icon} name="circle-stop" size=${13} />Stop</button>`}
     ${s.ours === 1 && over && free && mayRule(project) && html`<button class="btn quiet" disabled=${busy} title=${`Starts ${s.who.name} on ${ticket} once more`} onClick=${() => does(`projects/${project.id}/tickets/${ticket}/start`, { role: s.role })}><${Icon} name="refresh-cw" size=${13} />Try again</button>`}
     ${words && html`<div class="dim cut" style="flex:1 0 100%">${words}</div>`}</div>`;

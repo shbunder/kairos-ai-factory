@@ -17,7 +17,6 @@ from kairos.store import Row
 
 NOTHING_FOLLOWS = 30.0
 BESIDE = 0.4  # seconds between looks at what the agent's helpers noted
-STOPPED = 'Somebody stopped it where the app shows it. It waits for what you say next.'
 PATIENCE = 10.0  # for a program to end by itself, before it is killed
 PROGRAM = 'program'  # in its notes while its program runs: the number of that
 
@@ -36,17 +35,15 @@ class Given:
 
 
 class Running:
-    """`tell` reports to the hub and answers the state the session is in now. `quiet`: it is opened without
-    words, to be there when somebody says something."""
+    """`tell` reports to the hub and answers the state the session is in now."""
 
-    def __init__(self, agent: CodingAgent, order: Order, tell: Tell, quiet: bool = False) -> None:
+    def __init__(self, agent: CodingAgent, order: Order, tell: Tell) -> None:
         self.id = order.session
         self.agent = agent
         self.order = order
         self.tell = tell
         self.trouble: str | None = None  # '' after a good turn; None before any
-        self._quiet: float | None = time.monotonic() if quiet else None
-        self.up = threading.Event()  # its app shows it, or its program is gone
+        self._quiet: float | None = None
         self.away = False  # its work goes on outside this machine
         self._cost = 0.0
         self._closing = False
@@ -210,8 +207,6 @@ class Running:
             self.close()
 
     def _elsewhere(self, heard: Heard) -> Row:
-        if heard.at_work is not None:
-            return self._here(heard.at_work, heard.settled)
         if heard.away is None:
             return {}
         self.away = bool(heard.away)
@@ -221,38 +216,21 @@ class Running:
             return {'away': True, 'state': 'waiting', 'waiting': heard.doubt}
         return {'away': True, 'state': 'working'} if self.away else {'away': False}
 
-    def _here(self, at_work: bool, settled: list[str]) -> Row:
-        """Somebody was at this session where the app shows it: spoke to it, answered it, or stopped it.
-        `settled`: the questions that were closed there."""
-        closed: Row = {'settled': settled} if settled else {}
-        if at_work:
-            self._quiet = None
-            return {'state': 'working', **closed}
-        with self._count:
-            for one in self._given:
-                one.over = True  # that turn never ends
-        self._quiet = time.monotonic()
-        return {'state': 'waiting', 'waiting': STOPPED, **closed}
-
     def _listen(self) -> None:
         for line in self._process.stdout or ():
             heard = self.agent.read(line)
-            if heard.address:
-                self.up.set()
-            else:  # where its app shows it is no sign of a next turn
+            if not heard.address:  # where its app shows it is no sign of a next turn
                 self._heard += 1
             self._signs(heard)
             with self._telling:
                 if news := self._news(heard):
                     self._heed(self._send({**news, 'took': self._jobs('took')}))
         code = self._process.wait()
-        self.up.set()
         self._hear_beside()
         self._ended(code)
 
     def _send(self, news: Row) -> str:
-        """With the lines that did not arrive before. The hub keeps how far it was told of the
-        conversation, so nothing may be told past what it did not get."""
+        """With the lines that did not arrive before, so the hub gets them in the order they were said."""
         if lines := [*self._unsent, *news.get('lines', [])]:
             news = {**news, 'lines': lines}
         state = self.tell(self.id, news)
@@ -282,8 +260,6 @@ class Running:
         if heard.lines:
             mark = {'mark': heard.mark} if heard.mark else {}
             news['lines'] = [{**line, **mark} for line in heard.lines]
-        if heard.cut:
-            news['cut'] = True
         if heard.address:
             news |= {'address': heard.address, 'seen_as': heard.seen_as}
         news |= self._elsewhere(heard)
@@ -304,7 +280,6 @@ class Running:
         if self._over and not self._stopped:
             self.tell(self.id, {'state': 'idle', 'given': given, 'took': took})
         elif not self._closing:
-            self.agent.clear(self.id)
             why = self.why() or f'The program stopped by itself ({code}).'
             if self.order.lead and self.quiet_since is not None and not self._in_turn:
                 # Nothing is lost: it opens again with its conversation.

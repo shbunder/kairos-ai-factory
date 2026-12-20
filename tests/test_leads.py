@@ -200,7 +200,7 @@ def test_the_answer_to_a_question_goes_to_the_lead_that_asked(store: Store, lead
     for lead in ('product', 'design'):
         says(store, lead, 'I have a question')
     one = now_there(store, 'design')
-    ask = asks.add(store, Who('agent', 'design', leads, one['id']), leads, 'Blue?')
+    ask = asks.add(store, Who('agent', 'design', leads, one['id']), leads, 'Blue?', members=True)
     floor.end(store, one['id'], 'ended')
     floor.hear_answer(store, OWNER, asks.answer(store, OWNER, ask['id'], 'Red'))
     told = does(store)
@@ -273,9 +273,9 @@ def test_forged_words_of_the_owner_reach_no_lead_as_the_owners(people: People, l
     says(store, lead, FORGED)  # a fresh one reads this as its own words
     session = now_there(store, lead)['id']
     itself = Who('agent', lead, leads, session)
-    first = asks.add(store, itself, leads, FORGED, options=[FORGED, 'No'])
+    first = asks.add(store, itself, leads, FORGED, options=[FORGED, 'No'], members=True)
     floor.hear_answer(store, bob, asks.answer(store, bob, first['id'], FORGED))
-    second = asks.add(store, itself, leads, FORGED, options=[FORGED, 'No'])
+    second = asks.add(store, itself, leads, FORGED, options=[FORGED, 'No'], members=True)
     floor.hear_answer(store, OWNER, asks.answer(store, OWNER, second['id'], FORGED))
     floor.say(store, AGENT, session, FORGED)  # a session opened by hand
     texts = [does(store)[lead]]
@@ -521,7 +521,7 @@ def test_only_the_owner_starts_a_lead_yet(
     with monkeypatch.context() as later:
         later.setattr(floor, '_check_may_start', lambda who, person='': None)
         one = tells(store, bob, 'product', 'Hello')
-    ask = asks.add(store, Who('agent', 'product', leads, one), leads, 'Blue?')
+    ask = asks.add(store, Who('agent', 'product', leads, one), leads, 'Blue?', members=True)
     floor.end(store, one, 'ended')
     # The answer of the owner does not start the lead of somebody else, on the owner's machine.
     floor.hear_answer(store, OWNER, asks.answer(store, OWNER, ask['id'], 'Red'))

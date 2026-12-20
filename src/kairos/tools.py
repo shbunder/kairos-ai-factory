@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sdk, sorting, tickets
+from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sdk, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -113,8 +113,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         (the coding agent; only the owner changes it), permission_mode, workers ({state: agent}),
         agents (a list of {id, name, machine, at_once, lead, about}; the id is the role, with its text in the
         document roles/<id>; `lead`: people talk to it, and it gets no tickets; `about`: what they go to it
-        for, in one line; only the owner changes them; left out, a new project has the standard ones),
-        decision_kinds (which decisions are the owner's; only the owner changes them)."""
+        for, in one line; only the owner changes them; left out, a new project has the standard ones)."""
         return projects.create(store, who(), id, name, about, repo, settings)
 
     @mcp.tool(annotations=change)
@@ -294,38 +293,53 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     def ask_owner(
         question: str,
         advice: str = '',
-        options: list[str] | None = None,
+        options: list[dict[str, str]] | None = None,
         ticket: str = '',
         session: str = '',
         project: str = '',
         advised: str = '',
+        members: bool = False,
     ) -> Row:
         """Asks the owner to decide something. They read it on a phone, between other things, and have not
         opened the ticket or the code. Ask only what you may not or cannot decide yourself.
 
         `question`: one real question, on one line, at most 200 characters. Name what changes for them, not
-        how it is built; no names from the code. `options`: two to four answers, at most 80 characters each,
-        first the one you advise. Each says what will happen, so that it can be picked without the rest.
-        `advice`: at most 700 characters: what happens now, which answer you advise and why, and what each
-        other answer costs.
+        how it is built. A name from the code is refused: say what the thing does. `options`: two to four
+        answers, first the one you advise, each `{"label": ..., "description": ...}`. `label`: one to five
+        words, at most 40 characters: what they pick. `description`: one sentence, at most 140 characters:
+        what happens when they pick it. They can always answer in their own words, so add no "other".
+        `advice`: at most 400 characters, and only what they need to choose: what happens now, and why you
+        advise the first answer.
 
         Not: "To decide: a failing check makes no finding when the owner's setting closes every open state",
         with "Yes, do this". But: "Tests on the main branch fail, and only you may add tickets. How do you
-        want to hear of it?", with "Only a warning above the board" and "Add a ticket all the same".
+        want to hear of it?", with `{"label": "Warn me on the board", "description": "A warning stands
+        above the board until the tests pass; no ticket is made."}` and `{"label": "Add a ticket anyway",
+        "description": "Kairos adds one ticket for the failing tests, although only you add tickets."}`.
 
-        `advised`: the one option you advise, the same text as in `options`. The card marks it, and the first
+        `members`: true only for a question about the work itself that a member of the project may answer
+        as well as the owner, such as how something is shown to be done. Never for what is the owner's: what
+        users notice, what cannot be undone, what "done" means, putting a version live, spending money,
+        deleting data, installing a new Kairos.
+
+        `advised`: the label of the one option you advise. The card marks it, and the first
         answer the owner gives wins. The answer comes back to a session Kairos started; another session reads
         it with `answer`."""
+        given = [only(one, asks.OPTION) for one in options or []]
+        if any(set(one) != set(asks.OPTION) for one in given):
+            raise Refused(f'Each of `options` has a `label` and a `description`.{asks.HOW}')
         ask = asks.ask(
             store,
             who(),
             here(project),
             question,
             advice,
-            options,
+            [one.get('label', '') for one in given],
             ticket or None,
             session or None,
             advised=advised,
+            explains=[one.get('description', '') for one in given],
+            members=members,
         )
         return {
             'id': ask['id'],
@@ -382,55 +396,29 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     def record_decision(
         what: str,
         why: str,
-        kind: str = '',
         options: list[str] | None = None,
         ticket: str = '',
         session: str = '',
         project: str = '',
-        question: str = '',
-        answers: list[str] | None = None,
     ) -> Row:
-        """For a choice that others must know of: call this before you act on it. `what`: what you would do,
-        as one statement. `why`: your reason. `options`: what else you could do. `kind`: the id of one of the
-        kinds that `decisions` lists, such as `how` for how something is built behind what users see, and
-        `product` for what they notice. `unclear` only when you looked and none fits.
+        """Writes down a choice you made that others must know of. `what`: what you decided, as one statement.
+        `why`: your reason. `options`: what else you could have done. The owner sees it on the page and can
+        overturn it.
 
-        `question` and `answers`: only for what is the owner's to decide, also when it is `unclear`. They are
-        what the owner reads, so write them as `ask_owner` says for its `question` and `options`.
-
-        Kairos then says who decides. `decided` true: it is written down as yours, go on. False: it is the
-        owner's, who has the question now. Do not act on it, and do not record it again in other words."""
-        one = decisions.record(
-            store, who(), here(project), what, why, kind, options, ticket, session, question, answers
-        )
-        if one['state'] == 'waiting':
-            told = (
-                'Not decided. This one is for the owner, who sees it now. Do not act on it before the answer:'
-                ' stop here if you cannot go on without it. The answer comes to a session Kairos started;'
-                ' another one reads it with `answer`.'
-            )
-            return {
-                'id': one['id'],
-                'decided': False,
-                'because': one['sent'],
-                'ask': one['ask'],
-                'told': told,
-            }
-        by = one['decided_by']['name']
-        return {'id': one['id'], 'decided': True, 'told': f'Written down as decided by {by}. Go on.'}
+        This asks nobody. What is the owner's to decide goes to them with `ask_owner`, before you act on it:
+        what users notice, what cannot
+        be undone, what "done" means, putting a version live, spending money, deleting data, and installing a
+        new Kairos."""
+        one = decisions.record(store, who(), here(project), what, why, options, ticket, session)
+        return {'id': one['id'], 'told': f'Written down as decided by {one["decided_by"]["name"]}.'}
 
     @mcp.tool(annotations=look, name='decisions')
     def list_decisions(project: str = '', limit: int = 30) -> Row:
-        """The kinds of decision here, with whether each is the `owner`'s, and the last decisions: what was
-        decided, why, by whom, and what the owner overturned (`instead` then holds)."""
-        me, id = who(), here(project)
-        rows = decisions.every(store, me, id, limit=max(1, min(limit, 200)))
-        keep = ('id', 'state', 'ticket', 'what', 'why', 'kind', 'answer', 'instead', 'decided_by', 'at')
-        kinds = sorting.every(projects.get(store, id)['settings'])
-        return {
-            'kinds': [{k: one[k] for k in ('id', 'name', 'owner')} for one in kinds],
-            'decisions': [{k: row[k] for k in keep if row[k]} for row in rows],
-        }
+        """The last decisions: what was decided, why, by whom, and what the owner overturned (`instead` then
+        holds)."""
+        rows = decisions.every(store, who(), here(project), limit=max(1, min(limit, 200)))
+        keep = ('id', 'state', 'ticket', 'what', 'why', 'answer', 'instead', 'decided_by', 'at')
+        return {'decisions': [{k: row[k] for k in keep if row[k]} for row in rows]}
 
     @mcp.tool(annotations=look)
     def answer(id: str) -> Row:

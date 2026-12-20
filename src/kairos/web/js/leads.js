@@ -2,7 +2,7 @@
 // test can run it.
 
 // The colours a lead can have, in the order in which they are shown to choose from. Each is a class in app.css, such as
-// tint-pink, and has the same name in the Claude app: so a lead looks the same in both.
+// tint-pink.
 export const COLOURS = ['blue', 'purple', 'pink', 'red', 'orange', 'yellow', 'green', 'cyan'];
 
 const OVER = ['ended', 'failed'];

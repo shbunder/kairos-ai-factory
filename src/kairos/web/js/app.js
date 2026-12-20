@@ -142,7 +142,7 @@ function App() {
     n.onclick = () => { focus(); go('/'); };
   });
 
-  if (error && !overview) return html`<div class="door"><div class="empty"><h2>Kairos cannot be reached</h2><p>${error.message}</p><button class="btn" onClick=${again}>Try again</button></div></div>`;
+  if (error && !overview) return html`<div class="door"><div class="empty broken"><h2>Kairos cannot be reached</h2><p>${error.message}</p><button class="btn" onClick=${again}>Try again</button></div></div>`;
   if (!overview) return null;
   const sessions = overview.sessions;
   const mine = project ? sessions.filter((s) => s.project === project.id) : [];

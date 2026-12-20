@@ -62,7 +62,7 @@ def agent(settings: Row, id: str) -> Row:
     listed = next((one for one in settings['agents'] if one['id'] == id), {})
     fixed = ALWAYS.get(id, {})
     lead = {**listed, **fixed}.get('lead', False)
-    quiet = {'machine': '', 'at_once': 0, 'model': '', 'shown': lead}  # workers work unseen
+    quiet = {'machine': '', 'at_once': 0, 'model': ''}
     return {
         'kind': 'agent',
         'id': id,

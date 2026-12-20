@@ -244,7 +244,7 @@ def go(store: Store, address: str, repo: Path, tmp_path: Path, fake: Path) -> Ge
             'root': tmp_path / 'kairos',
             **more,
         }
-        runner = Runner(Config(address, key, name='Big Box', kind='server', **{'show': False, **told}))  # type: ignore[arg-type]
+        runner = Runner(Config(address, key, name='Big Box', kind='server', **told))  # type: ignore[arg-type]
         thread = threading.Thread(target=runner.run)
         thread.start()
         threads.append((runner, thread))
@@ -261,3 +261,10 @@ def _reported(store: Store, runner: Runner) -> list[Row]:
     if runner._state and not any(m['report'].get('plan') for m in floor.machines(store)):
         runner.report()
     return floor.machines(store)
+
+
+def opts(*labels: str) -> list[dict[str, str]]:
+    """Answers as `ask_owner` takes them: a label, and a sentence that says what happens."""
+    return [
+        {'label': label, 'description': f'Then it is {label.strip().lower() or "so"}.'} for label in labels
+    ]
