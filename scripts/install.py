@@ -95,7 +95,7 @@ def install() -> None:
             target = _make_version(wheel, constraints, version)
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        before = _before_of(_in_use())
+        before = _in_use()  # the version in use now: the one before the new one, whatever kind it is
         _break_at('switch')
         _switch(target)
         _prune(target, before)

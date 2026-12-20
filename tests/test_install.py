@@ -434,6 +434,7 @@ def test_the_first_install_from_plain_uv_is_kept_and_back_starts_it(world: dict[
     done = _make(world, 'install')
     assert done.returncode == 0, _out(done)
     assert plain.read_bytes() == before, 'the plain install is not written to'
+    assert f'The version before it, {plain}, is kept' in _out(done)
     assert _running(world) == _expected(Path(world['work']))
     assert _make(world, 'back').returncode == 0
     assert _in_use(world) == plain
