@@ -906,11 +906,13 @@ def _window_holds(percent: int, machine: str, line: Row, at: float) -> Reason | 
         return None
     until = datetime.fromtimestamp(line['resets']).strftime('%b %d, %H:%M')
     old = '' if fresh else f' The reading is {int((at - line["seen"]) // 60)} minutes old.'
+    # The percent is the owner's setting; what it is now is smaller towards the reset, and never shown as 0%.
+    now_is = 'less than 1%' if reserve < 1 else f'{reserve:.0f}%'
     return Reason(
         'reserve',
-        f'The Claude plan on {machine} has {left:.0f}% left of {line.get("label", "the window")}, and the'
-        f' reserve the owner keeps is {reserve:.0f}% now. Until it resets, on {until}, nothing starts by'
-        f' itself or by the orchestrator.{old}',
+        f'The Claude plan on {machine} has {left:.0f}% left of {line.get("label", "the window")}. The reserve'
+        f' the owner keeps is {percent}%, and it shrinks towards the reset: now it is {now_is}.'
+        f' Until it resets, on {until}, nothing starts by itself or by the orchestrator.{old}',
     )
 
 

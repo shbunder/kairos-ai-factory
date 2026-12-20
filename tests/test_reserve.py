@@ -296,7 +296,7 @@ def test_a_reading_that_was_under_the_reserve_when_read_holds_after_it_ages(
         floor.Scene(store, 'thing'), floor.Wish(tickets.get(store, 'thing', 'T-1'), KAIROS, 'builder')
     )
     assert said is not None and said.rule == 'reserve'
-    assert 'the reserve the owner keeps is 14% now' in said.text
+    assert 'The reserve the owner keeps is 20%, and it shrinks towards the reset: now it is 14%.' in said.text
 
 
 def test_the_length_the_runner_sends_is_the_one_the_reserve_shrinks_by(store: Store, reserved: str) -> None:
@@ -568,3 +568,23 @@ def test_a_reset_that_has_passed_is_never_named_as_still_to_come(store: Store, r
     assert floor._plan_holds(floor.Scene(store, reserved), None) is None
     machine(store, window(used=95, left=-60))  # a reserve whose window has reset
     assert kairos_rule(store) is None
+
+
+def test_the_reserve_is_named_by_the_percent_the_owner_set_and_shrinks_towards_the_reset(
+    store: Store, reserved: str
+) -> None:
+    machine(store, window(used=95, left=3 * DAY))  # 3 of 7 days left: 20 * 3 / 7 is about 9%
+    said = floor.board(store, OWNER, 'thing')[0]['why']
+    assert (
+        'The reserve the owner keeps is 20%, and it shrinks towards the reset: now it is 9%.' in said['text']
+    )
+
+
+def test_a_reserve_that_is_on_is_never_said_to_be_0_percent(store: Store, reserved: str) -> None:
+    machine(store, window(used=100, left=3600))  # nothing left, and the reserve is a tenth of a percent
+    said = floor.board(store, OWNER, 'thing')[0]['why']
+    assert said['rule'] == 'reserve'
+    assert (
+        'now it is less than 1%.' in said['text']
+    )  # the plan's own '0% left' is true; the reserve is not 0%
+    assert 'now it is 0%' not in said['text']
