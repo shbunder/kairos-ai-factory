@@ -9,6 +9,9 @@ from kairos.tickets import note
 from kairos.who import Who
 
 _PATH = re.compile(r'[A-Za-z0-9][\w.-]*(/[A-Za-z0-9][\w.-]*)*')
+# The documents that say how a project works, which the role texts call rules. A session Kairos started, the
+# orchestrator too, is refused a change to them; a person changes them, and so does a session opened by hand.
+RULES = ('how-we-work',)
 
 
 def tree(store: Store, who: Who, project: str) -> list[Row]:
@@ -58,6 +61,8 @@ def save(
         raise Refused(
             'Only the owner, or a session the owner opened by hand, changes what sessions are told.', 403
         )
+    if path in RULES and who.session is not None:
+        raise Refused(f'{path} says how the project works: only the owner and people change it.', 403)
     projects.get(store, project)
     if not _PATH.fullmatch(path) or '..' in path:
         raise Refused('A document path is like design/how-it-looks: letters, digits, dashes and slashes.')
