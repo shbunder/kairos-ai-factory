@@ -155,17 +155,16 @@ def hello(store: Store, name: str, told: Row) -> None:
             " OR id IN (SELECT session FROM asks WHERE kind = 'permission' AND answered IS NULL))",
             name,
         ):
+            unheard = _unheard_answers(store, cut_off['id'])  # answers its program never took
             # Held, it was about to hear that it may, and the program that asked is gone. Starting, it was
             # given its words, and nothing was heard of it since. Unless it still gets words now.
             if cut_off['state'] in ('held', 'starting', 'queued') and hearing.waits(store, cut_off['id']):
+                _restart_words(store, name, cut_off, unheard, restarted=False)  # what it never had goes along
                 continue
             _forget_permissions(store, cut_off, 'The machine restarted')
             if leaving(store, cut_off['id']):
                 continue  # it only has to hear that it stops
-            lead = is_lead(cut_off)
-            said = [spoken.by(KAIROS, 'restarted')] if lead else []
-            text = spoken.build(said) if lead else RESTARTED
-            _job(store, name, 'say', cut_off['id'], {'text': text}, _kept_words(said, here=True))
+            _restart_words(store, name, cut_off, unheard, restarted=True)
             state = 'held' if cut_off['state'] in ('waiting', 'held') else 'starting'
             store.set('sessions', {'id': cut_off['id']}, state=state, waiting='', updated=now())
         # Work that goes on elsewhere was not cut off: the runner only has to look at it again.
@@ -175,6 +174,59 @@ def hello(store: Store, name: str, told: Row) -> None:
         ):
             _job(store, name, 'look', one['id'], {})
     store.tell('', 'machines')
+
+
+def _unheard_answers(store: Store, id: str) -> list[Row]:
+    """The owner's answers to permission questions of this session that its program never took. The hub gives
+    an answer to the hook of the program once the session is not held, and marks it then (`handed`). So what
+    is still unmarked was never handed over, and a restart ends the hook that waits for it."""
+    return store.all(
+        "SELECT * FROM asks WHERE session = ? AND kind = 'permission' AND answered IS NOT NULL"
+        " AND answered_by != '' AND told = 0 ORDER BY answered",
+        id,
+    )
+
+
+def _restart_words(store: Store, name: str, one: Row, unheard: list[Row], restarted: bool) -> None:
+    """What a session hears of a restart of its machine: that it restarted, and the answers to its permission
+    questions that its program never took. Those are words now, since the hook that was to take them is gone.
+    Each answer is marked as told by this job, so the hub offers it once; the words go on to the next session
+    on the ticket as any words do."""
+    if not (restarted or unheard):
+        return
+    for ask in unheard:
+        _log(
+            store, one['id'], 'trouble',
+            f'The machine restarted before the answer to {spoken._quoted(ask["question"])}'
+            ' reached its program: the answer is given to it as words, and the request did not run.',
+        )  # fmt: skip
+    if is_lead(one):
+        said = [spoken.by(KAIROS, 'restarted')] if restarted else []
+        answers = [_answer_entry(ask) for ask in unheard]
+        text: Any = spoken.build([*said, *answers])
+        # What the orchestrator is told is built from these, so they are kept whole.
+        kept = _kept_words(said, here=True) + _kept_words(answers)
+    else:
+        answers = [_answer_words(ask) for ask in unheard]
+        text = '\n\n'.join([*([RESTARTED] if restarted else []), *answers])
+        kept = _kept_words(answers)
+    job = _job(store, name, 'say', one['id'], {'text': text}, kept)
+    for ask in unheard:
+        store.set('asks', {'id': ask['id']}, told=1, job=job)
+
+
+def _answer_words(ask: Row) -> str:
+    """A permission's answer, as words for the session that asked, which must go on without the request."""
+    return (
+        f'The owner answered {spoken._quoted(ask["question"])} with: {ask["answer"]}\n'
+        'That answer did not reach the program that asked: the machine restarted first, so the request did'
+        ' not run. Ask again if you still need it.'
+    )
+
+
+def _answer_entry(ask: Row) -> spoken.Entry:
+    """The same for the orchestrator, which is told what its owner or member said in its own message."""
+    return spoken.by(OWNER, 'answer', ask['answer'], question=ask['question'])
 
 
 def leave(store: Store, name: str) -> None:
@@ -1665,6 +1717,12 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
                 )
     store.tell(one['project'] or '', 'sessions')
     store.tell(one['project'] or '', 'asks')
+
+
+def handed(store: Store, ask: Row) -> None:
+    """The hub gave a permission's answer to the program that asked: so it is no longer for words."""
+    if ask['kind'] == 'permission':
+        store.set('asks', {'id': ask['id']}, told=1)
 
 
 def _forget_permissions(store: Store, one: Row, why: str, only: list[str] | None = None) -> None:
