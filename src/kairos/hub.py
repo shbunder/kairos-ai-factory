@@ -24,6 +24,7 @@ from kairos import (
     asks,
     bring,
     byhand,
+    clock,
     crew,
     decisions,
     docs,
@@ -79,6 +80,7 @@ class Server(uvicorn.Server):
 
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
+    clock.beat(store, first=True)  # the time since the last moment the hub was seen at work is not measured
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
 
@@ -241,6 +243,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
     waits: dict[str, list[tuple[str, str]]] = {}
     while not over.wait(every):
         steps = (
+            clock.beat,  # first: a stretch since the last beat is a gap, before the steps write anything
             proven.settle,
             schedule.hold,
             schedule.start,  # before the tickets, which would take each place that comes free
@@ -636,6 +639,11 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
     person = _person(door)
 
+    @hub.get('/api/projects/{project}/time')
+    def time_per_week(project: str, who: Who = person) -> list[Row]:
+        who.may_use(project)
+        return clock.weeks(store, project)
+
     @hub.get('/api/projects/{project}/sessions')
     def all(project: str, who: Who = person) -> list[Row]:
         return floor.sessions(store, who, project)
@@ -765,6 +773,8 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
             held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
             if (row['answered'] is not None and not held) or store.over or time.monotonic() > until:
                 settled = row['answer'] == asks.ELSEWHERE and not row['answered_by']
+                if row['answered'] is not None and not held:
+                    floor.handed(store, row)  # from now on the answer is the program's, not words for it
                 return {'answer': None if held else row['answer'], **({'settled': True} if settled else {})}
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
 

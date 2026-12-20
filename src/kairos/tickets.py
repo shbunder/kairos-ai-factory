@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from kairos import crew, landed, projects
+from kairos import clock, crew, landed, projects
 from kairos.errors import Refused, missing
 from kairos.given import Shape
 from kairos.store import Row, Store, now
@@ -84,6 +84,7 @@ def full(store: Store, who: Who, project: str, key: str) -> Row:
     ticket['sessions'] = [crew.shown(store, crew.as_seen(who, row)) for row in rows]
     live = next((row for row in rows if row['id'] == ticket['session']), None)
     ticket['has'] = crew.has(store, projects.get(store, project)['settings'], ticket, live)
+    ticket['time'] = clock.of_ticket(store, project, key)
     ticket['waits_for'] = open_blockers(store, project, ticket)
     ticket['at_ceiling'] = at_ceiling(store, project).get(key, 0)
     ticket['no_gate'] = key in without_gate(store, project)
@@ -736,7 +737,14 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
             _put_down(store, before['project'], before['ticket'])
         if not (theirs and theirs['ours']):
             _by_hand(store, who, project, session, theirs)
-        store.run('UPDATE sessions SET ticket = ?, project = ? WHERE id = ?', key, project, session)
+        clock.around(
+            store,
+            'id = ?',
+            (session,),
+            lambda: store.run(
+                'UPDATE sessions SET ticket = ?, project = ? WHERE id = ?', key, project, session
+            ),
+        )
     store.tell(project, 'tickets')
     store.tell(project, 'sessions')
     return get(store, project, key)

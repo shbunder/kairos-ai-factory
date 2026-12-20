@@ -7,7 +7,7 @@ reached.
 
 import re
 
-from kairos import hearing, projects, tickets
+from kairos import clock, hearing, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, MEMBER, Who
@@ -182,12 +182,18 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         else:
             # It goes on when its machine has a place: see `let_on` in floor.py. With another such question
             # open it still waits.
-            store.run(
-                "UPDATE sessions SET state = 'held', waiting = '', updated = ?"
-                " WHERE id = ? AND state = 'waiting' AND NOT EXISTS (SELECT 1 FROM asks"
-                " WHERE session = sessions.id AND kind = 'permission' AND answered IS NULL)",
-                now(), ask['session'],
-            )  # fmt: skip
+            clock.around(
+                store,
+                'id = ?',
+                (ask['session'],),
+                lambda: store.run(
+                    "UPDATE sessions SET state = 'held', waiting = '', updated = ?"
+                    " WHERE id = ? AND state = 'waiting' AND NOT EXISTS (SELECT 1 FROM asks"
+                    " WHERE session = sessions.id AND kind = 'permission' AND answered IS NULL)",
+                    now(),
+                    ask['session'],
+                ),
+            )
             store.tell(ask['project'], 'sessions')
     store.tell(ask['project'], 'asks')
     return get(store, id)
