@@ -115,7 +115,7 @@ def world(own_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setenv('PATH', f'{bin_dir}{os.pathsep}{os.environ["PATH"]}')
     monkeypatch.setenv('UV_TOOL_DIR', str(tools))
     monkeypatch.setenv('KAIROS_DATA', str(data))
-    monkeypatch.setenv('KAIROS_RESTART', f'{sys.executable} {stand_in} {tmp_path / "restart.log"}')
+    monkeypatch.setenv('INSTALL_RESTART', f'{sys.executable} {stand_in} {tmp_path / "restart.log"}')
     monkeypatch.setenv('FAKE_LOG', str(tmp_path / 'uv.log'))
     monkeypatch.setenv('PYTHONDONTWRITEBYTECODE', '1')
     monkeypatch.delenv('FAKE_UV_FAIL', raising=False)
