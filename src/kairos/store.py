@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS lead_questions (
   id TEXT PRIMARY KEY, project TEXT NOT NULL, lead TEXT NOT NULL, person TEXT NOT NULL,
   asker TEXT NOT NULL, asker_lead TEXT NOT NULL, question TEXT NOT NULL,
   read_hash TEXT NOT NULL, woke INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL,
-  told REAL, answer TEXT, answered REAL);  -- told: when it was put to the lead; NULL while it waits
+  told REAL, answer TEXT, answered REAL);  -- told: when it was put to the orchestrator; NULL while it waits
 CREATE INDEX IF NOT EXISTS lead_questions_by_person ON lead_questions (project, person, at);
 CREATE VIRTUAL TABLE IF NOT EXISTS search
   USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
@@ -143,7 +143,7 @@ GROWN = (
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
     # What somebody said in it: see hearing.py.
     ('jobs', 'entries', "TEXT NOT NULL DEFAULT 'null'"),
-    # The job that brings it to the lead.
+    # The job that brings it to the orchestrator.
     ('messages', 'job', "TEXT NOT NULL DEFAULT ''"),
     # Whether an answer went on its way to a session. What is older than this counts as told.
     ('asks', 'told', 'INTEGER NOT NULL DEFAULT 1'),
@@ -164,7 +164,7 @@ GROWN = (
     ('sessions', 'people', "TEXT NOT NULL DEFAULT '[]'"),
     # Of one opened by hand: whose key it took its ticket with. Empty: the owner's. NULL: not known.
     ('sessions', 'person', 'TEXT'),
-    # Of a lead: whose conversation this session is; empty is the owner's. NULL: a worker, or opened by hand.
+    # Empty: a session of the orchestrator. NULL: a worker, or opened by hand.
     ('sessions', 'lead_of', 'TEXT'),
     # Of one on a schedule: which line of that list it is, and what it may use: `minutes`, `cost`, and
     # `reached` once it used all of one. NULL: it is not on a schedule.
@@ -172,7 +172,7 @@ GROWN = (
     ('sessions', 'most', "TEXT NOT NULL DEFAULT '{}'"),
     # The session on a schedule that added it.
     ('tickets', 'found_by', "TEXT NOT NULL DEFAULT ''"),
-    # The lead this conversation is with. There was one before this.
+    # Always the orchestrator today. An earlier version had more agents to talk to.
     ('messages', 'lead', "TEXT NOT NULL DEFAULT 'orchestrator'"),
     # And of whom: somebody the owner invited. Empty, as all from before this: the owner.
     ('messages', 'person', "TEXT NOT NULL DEFAULT ''"),

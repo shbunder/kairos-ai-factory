@@ -317,7 +317,7 @@ def test_every_way_that_starts_or_wakes_a_session_for_the_factory_is_held_under_
             store, 'thing', [spoken.by(KAIROS, 'news')]
         ),
         'Kairos starts the orchestrator with a message': lambda: floor._to_lead(
-            store, KAIROS, floor.Talk('thing'), 'Kairos', 'Hello', [spoken.by(KAIROS, 'news')]
+            store, KAIROS, 'thing', 'Kairos', 'Hello', [spoken.by(KAIROS, 'news')]
         ),
         'the orchestrator says to a stopped session': lambda: floor.say(store, boss, 'asker', 'Go on'),
         'the orchestrator says to an idle session': lambda: floor.say(store, boss, 'idle-one', 'Go on'),
@@ -354,37 +354,35 @@ def test_news_under_the_reserve_is_kept_and_told_once_and_whole(store: Store, re
     assert floor.wake(store) == []  # told once: nothing is kept any more
 
 
-def said_to(store: Store, lead: str, text: str) -> int:
-    """How many times the conversation with this lead holds this text."""
-    return sum(1 for m in floor.thread(store, OWNER, 'thing', lead) if m['text'] == text)
+def said_to(store: Store, text: str) -> int:
+    """How many times the orchestrator's log holds this text."""
+    return sum(1 for m in floor.thread(store, OWNER, 'thing') if m['text'] == text)
 
 
 def test_a_question_under_the_reserve_waits_and_is_told_once_when_the_reserve_ends(
     store: Store, reserved: str
 ) -> None:
-    docs.save(store, OWNER, 'thing', 'roles/design', 'You are design.')
     machine(store, window(used=95, left=3 * DAY))
-    asked = floor.ask_lead(store, HAND, 'thing', 'design', 'Wake up?')  # kept, not refused
+    asked = floor.ask_orchestrator(store, HAND, 'thing', 'Wake up?')  # kept, not refused
     assert 'reserve' in asked['waits'], asked  # the session is told that it waits for the reserve
-    assert floor.lead_now(store, floor.Talk('thing', 'design')) is None
+    assert floor.orchestrator(store, 'thing') is None
     floor.wake(store)  # the reserve still holds: nothing is told, nothing woken
-    assert floor.lead_now(store, floor.Talk('thing', 'design')) is None
-    assert said_to(store, 'design', 'Wake up?') == 0
+    assert floor.orchestrator(store, 'thing') is None
+    assert said_to(store, 'Wake up?') == 0
     machine(store, window(used=10, left=3 * DAY))
-    floor.wake(store)  # the reserve has ended: the lead is woken, and told the question once
-    assert said_to(store, 'design', 'Wake up?') == 1
+    floor.wake(store)  # the reserve has ended: the orchestrator is woken, and told the question once
+    assert said_to(store, 'Wake up?') == 1
     floor.wake(store)
-    assert said_to(store, 'design', 'Wake up?') == 1
+    assert said_to(store, 'Wake up?') == 1
 
 
 def test_news_under_the_reserve_is_told_whole_before_the_questions_once_it_ends(
     store: Store, reserved: str
 ) -> None:
-    docs.save(store, OWNER, 'thing', 'roles/design', 'You are design.')
     projects.update(store, OWNER, 'thing', settings={'coordinator': True})
     floor.wake(store)  # what was there before is not news
     machine(store, window(used=95, left=3 * DAY))
-    floor.ask_lead(store, HAND, 'thing', 'design', 'Wake up?')
+    floor.ask_orchestrator(store, HAND, 'thing', 'Wake up?')
     tickets.comment(store, AGENT, 'thing', 'T-1', 'First news')
     assert floor.wake(store) == []
     tickets.comment(store, AGENT, 'thing', 'T-1', 'Second news')
@@ -393,10 +391,10 @@ def test_news_under_the_reserve_is_told_whole_before_the_questions_once_it_ends(
     assert floor.wake(store) == ['thing']
     news = [m for m in floor.thread(store, OWNER, 'thing') if m['who'] == 'Kairos']
     assert len(news) == 1 and 'First news' in news[0]['text'] and 'Second news' in news[0]['text']
-    question = [m for m in floor.thread(store, OWNER, 'thing', 'design') if m['text'] == 'Wake up?']
+    question = [m for m in floor.thread(store, OWNER, 'thing') if m['text'] == 'Wake up?']
     assert len(question) == 1 and news[0]['at'] <= question[0]['at']  # the news first, then the question
     assert floor.wake(store) == []  # told once: nothing is kept any more
-    assert said_to(store, 'design', 'Wake up?') == 1
+    assert said_to(store, 'Wake up?') == 1
 
 
 def test_the_label_says_which_window_holds_today(store: Store) -> None:

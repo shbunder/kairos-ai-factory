@@ -70,7 +70,7 @@ class ClaudeCloud(ClaudeCode):
 
     def command(self, order: Order) -> list[str]:
         if order.lead:
-            raise Refused("A lead needs the factory's tools, and the cloud does not have them.")
+            raise Refused("The orchestrator needs the factory's tools, and the cloud does not have them.")
         if order.permission_mode not in MODES:
             raise Refused(
                 f'In the cloud a session cannot ask you. Its permission mode is {" or ".join(MODES)}.'

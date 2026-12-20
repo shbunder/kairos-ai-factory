@@ -22,7 +22,7 @@ from kairos.runner.config import without
 from kairos.runner.machine import ask
 from kairos.store import Row
 
-# A lead talks with people; it has no hands of its own.
+# The orchestrator hands out the work; it has no hands of its own.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
 # Where the plugin comes from, and the name it has once it is there.
 MARKETPLACE = 'shbunder/kairos-ai-factory'

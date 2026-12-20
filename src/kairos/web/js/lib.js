@@ -3,7 +3,7 @@ import { html, useState, useEffect, useRef, useCallback } from '../vendor/preact
 import { marked } from '../vendor/marked.js';
 import DOMPurify from '../vendor/purify.js';
 import { ICONS } from '../vendor/icons.js';
-import { keepLead } from './leads.js';
+import { keepChat } from './orchestrator.js';
 import { typed, type, send, onTyped } from './typed.js';
 
 export * from '../vendor/preact-htm.js';
@@ -28,7 +28,7 @@ export const Helmet = ({ size = 24, colour = 'currentColor' }) => {
 };
 
 export const MACHINE = { server: 'server', laptop: 'laptop', computer: 'monitor' };
-export const ROLE = { builder: 'hammer', reviewer: 'scan-eye', tester: 'flask-conical', lander: 'git-merge', orchestrator: 'compass', product: 'target', design: 'palette' };
+export const ROLE = { builder: 'hammer', reviewer: 'scan-eye', tester: 'flask-conical', lander: 'git-merge', orchestrator: 'compass' };
 
 // An agent or a person: whoever has a session or a ticket.
 export const whoIcon = (who) => (who?.kind === 'person' ? 'user' : ROLE[who?.id] || 'bot');
@@ -167,7 +167,7 @@ export function useData(path, project = '', topics = []) {
 // not when `exactly` this address is meant, as to close it.
 export function go(to, replace = false, exactly = false) {
   const now = location.pathname + location.search;
-  if (!exactly && innerWidth > 760) to = keepLead(to, now);
+  if (!exactly && innerWidth > 760) to = keepChat(to, now);
   if (to === now) return;
   history[replace ? 'replaceState' : 'pushState'](null, '', to);
   dispatchEvent(new PopStateEvent('popstate'));
@@ -176,7 +176,7 @@ export function useAddress() {
   const [now, set] = useState(location.pathname + location.search);
   useEffect(() => { const moved = () => set(location.pathname + location.search); addEventListener('popstate', moved); return () => removeEventListener('popstate', moved); }, []);
   const { pathname, searchParams } = new URL(now, location.origin);
-  return { at: pathname.split('/').filter(Boolean).map(decodeURIComponent), here: now, talking: searchParams.get('lead') };
+  return { at: pathname.split('/').filter(Boolean).map(decodeURIComponent), here: now, talking: searchParams.has('chat') };
 }
 addEventListener('click', (event) => {
   const link = event.target.closest?.('a[href^="/"]');

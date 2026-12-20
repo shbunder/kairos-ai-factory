@@ -104,6 +104,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
 
     hub = FastAPI(title='Kairos', docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     hub.state.store = store
+    floor.end_former_leads(store)
     hub.state.door = door
     hub.state.version = page.version(WEB)
 
@@ -372,10 +373,6 @@ def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -
         given = only(told, {'address': str, 'name': str})
         return crew.invite(store, who, given.get('address', ''), given.get('name', ''), settings.owner_email)
 
-    @hub.post('/api/projects/{project}/leads')
-    def add_leads(project: str, told: Json, who: Who = owner) -> Row:
-        return crew.add_leads(store, who, project, only(told, {'lead': str}).get('lead', ''))
-
     @hub.put('/api/people/{id}/projects/{project}')
     def let_into(id: str, project: str, told: Json, who: Who = owner) -> Row:
         crew.let_into(store, who, id, project, only(told, {'role': str}).get('role', ''))
@@ -399,13 +396,6 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 {
                     **p,
                     'team': crew.team(store, p),
-                    'missing_leads': [
-                        {
-                            k: crew.agent({'agents': [one]}, one['id'])[k]
-                            for k in ('id', 'name', 'about', 'colour')
-                        }
-                        for one in crew.missing_leads(p['settings'])
-                    ],
                     'role': who.roles.get(p['id'], 'owner'),
                     'week': decisions.week(store, p['id']),
                     'reserve_gap': floor.reserve_gap(store, p['settings']) if who.owner else '',
@@ -686,12 +676,12 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return floor.branches(store, who, project)
 
     @hub.get('/api/projects/{project}/thread')
-    def thread(project: str, lead: str = crew.ORCHESTRATOR, who: Who = person) -> Row:
-        return floor.conversation(store, who, project, lead)
+    def thread(project: str, who: Who = owner) -> Row:
+        return floor.conversation(store, who, project)
 
     @hub.post('/api/projects/{project}/thread')
-    def talk(project: str, told: Json, lead: str = crew.ORCHESTRATOR, who: Who = owner) -> Row:
-        floor.talk(store, who, project, only(told, TEXT).get('text', ''), lead)
+    def talk(project: str, told: Json, who: Who = owner) -> Row:
+        floor.talk(store, who, project, only(told, TEXT).get('text', ''))
         return {'ok': True}
 
 
