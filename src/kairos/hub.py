@@ -24,6 +24,7 @@ from kairos import (
     asks,
     bring,
     byhand,
+    clock,
     crew,
     decisions,
     docs,
@@ -53,6 +54,12 @@ POLICY = (
     "form-action 'self'; frame-ancestors 'none'"
 )
 
+MIB = 1024 * 1024
+# The one size every request body may have. Over it, the answer is 413 and no route or key looks at the body.
+# It is the largest picture (bring.LARGEST) and the form around it, so a document, a ticket, a bundle or a
+# runner's report of any size the factory takes passes the same test. See the decision recorded for KAI-205.
+LARGEST_BODY = bring.LARGEST + MIB
+
 TEXT = {'text': str}
 
 type Json = Annotated[dict[str, Any], Body()]
@@ -73,6 +80,7 @@ class Server(uvicorn.Server):
 
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
+    clock.beat(store, first=True)  # the time since the last moment the hub was seen at work is not measured
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
 
@@ -97,6 +105,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     async def _refused(_: Request, no: Refused) -> JSONResponse:
         return JSONResponse({'said': no.said}, no.status)
 
+    hub.add_middleware(_Size)  # inside _Headers, so that the refusal gets its headers too
     hub.add_middleware(_Headers)
     hub.add_middleware(Front, settings=settings)
     _door_routes(hub, door, settings)
@@ -125,6 +134,77 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
         return HTMLResponse(page.first(WEB, hub.state.version), headers={'Cache-Control': 'no-cache'})
 
     return hub
+
+
+class _Size:
+    """Plain ASGI. A body over its size is refused before any route or key looks at it: at once when its
+    stated length is over, else at the first piece that takes it over, and no further is read. An answer
+    that has begun is left as it is."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] != 'http':
+            await self.app(scope, receive, send)
+            return
+        limit = LARGEST_BODY
+        stated = _stated_length(scope)
+        if stated is not None and stated > limit:
+            await _too_large(scope, receive, send, limit)
+            return
+        meter = _Meter(limit, receive, send)
+        try:
+            await self.app(scope, meter.receive, meter.send)
+        except Exception:  # the route may fail on the cut-off body; that is no reason to answer 500
+            if not meter.cut:
+                raise
+        if meter.cut and not meter.begun:
+            await _too_large(scope, receive, send, limit)
+
+
+class _Meter:
+    """Counts what the route reads of the body, and cuts it off at the limit. What the route then answers is
+    dropped: the refusal is the answer."""
+
+    def __init__(self, limit: int, receive: Receive, send: Send) -> None:
+        self.limit, self._receive, self._send = limit, receive, send
+        self.read, self.cut, self.begun = 0, False, False
+
+    async def receive(self) -> Message:
+        if self.cut:
+            return {'type': 'http.disconnect'}
+        message = await self._receive()
+        if message['type'] == 'http.request':
+            self.read += len(message.get('body', b''))
+            if self.read > self.limit:
+                self.cut = True
+                return {'type': 'http.disconnect'}
+        return message
+
+    async def send(self, message: Message) -> None:
+        if self.cut and not self.begun:
+            return
+        if message['type'] == 'http.response.start':
+            self.begun = True
+        await self._send(message)
+
+
+def _stated_length(scope: Scope) -> int | None:
+    """None when there is none, or it is not a number; the counting in `_Size` is what holds then."""
+    for name, value in scope['headers']:
+        if name == b'content-length':
+            return int(value) if value.isdigit() else None
+    return None
+
+
+async def _too_large(scope: Scope, receive: Receive, send: Send, limit: int) -> None:
+    answer = JSONResponse(
+        {'said': f'That is too large: this address takes at most {limit // MIB} MiB.'},
+        413,
+        headers={'Connection': 'close'},
+    )
+    await answer(scope, receive, send)
 
 
 class _Headers:
@@ -163,6 +243,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
     waits: dict[str, list[tuple[str, str]]] = {}
     while not over.wait(every):
         steps = (
+            clock.beat,  # first: a stretch since the last beat is a gap, before the steps write anything
             proven.settle,
             schedule.hold,
             schedule.give_up,
@@ -559,6 +640,11 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
     person = _person(door)
 
+    @hub.get('/api/projects/{project}/time')
+    def time_per_week(project: str, who: Who = person) -> list[Row]:
+        who.may_use(project)
+        return clock.weeks(store, project)
+
     @hub.get('/api/projects/{project}/sessions')
     def all(project: str, who: Who = person) -> list[Row]:
         return floor.sessions(store, who, project)
@@ -692,6 +778,8 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
             held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
             if (row['answered'] is not None and not held) or store.over or time.monotonic() > until:
                 settled = row['answer'] == asks.ELSEWHERE and not row['answered_by']
+                if row['answered'] is not None and not held:
+                    floor.handed(store, row)  # from now on the answer is the program's, not words for it
                 return {'answer': None if held else row['answer'], **({'settled': True} if settled else {})}
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
 

@@ -18,9 +18,9 @@ import httpx
 from kairos import __version__
 from kairos.errors import Refused
 from kairos.projects import repo_key
-from kairos.runner import machine
+from kairos.runner import machine, reading
 from kairos.runner.agents import CodingAgent, Order, agents
-from kairos.runner.config import KEY, Config
+from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
 from kairos.runner.session import Running, end_left_behind
 from kairos.runner.workspace import Workspaces
@@ -29,6 +29,7 @@ from kairos.store import Row
 REPORT = 15.0
 LOOK_AT_PLAN = 600.0
 FETCH = 180.0
+FULL_AGAIN = 1200.0  # a report too large is sent without its files; the full one is tried again this often
 ASLEEP = 1800.0  # a quiet session's program is closed after this; a message on the page wakes it again
 UNKNOWN = (
     "The factory does not know this machine's key: make a new one under Settings, Let a machine join, "
@@ -40,8 +41,14 @@ NOT_UNDERSTOOD = (
 )
 REDIRECTED = (
     'The factory answered with a redirect ({code}), not with its own words: its address may be an old one, '
-    'or a proxy sends it on. Check the address this runner is joined to.'
+    'or a sign-in or proxy sends it on; /mcp and /api/agent must be open to programs there, see '
+    '"From outside" in docs/install.md.'
 )
+SIGN_IN = (
+    'The factory answers {code} with a page, not with its own words, so a sign-in may stand in front of it; '
+    '/mcp and /api/agent must be open to programs there, see "From outside" in docs/install.md.'
+)
+SHORT = 200  # the most characters of the factory's own words that are shown: one line
 NO_NAME = (
     "The factory's address was not found from this machine, so it keeps trying: check the address this "
     'runner is joined to.'
@@ -49,6 +56,11 @@ NO_NAME = (
 NO_TRUST = (
     "This machine does not trust the factory's certificate, so it keeps trying: check the certificate of "
     'the factory, and of any proxy before it.'
+)
+NO_NAME_ONCE = "The factory's address was not found from this machine: check the address of the factory."
+NO_TRUST_ONCE = (
+    "This machine does not trust the factory's certificate: check the certificate of the factory, and of any "
+    'proxy before it.'
 )
 
 
@@ -97,45 +109,62 @@ def causes(problem: BaseException) -> list[BaseException]:
     return out
 
 
-def unreached(problem: httpx.TransportError) -> str:
+def unreached(problem: httpx.TransportError, retrying: bool = True) -> str:
     """Why no connection to the factory was made, in one sentence that points at the cause."""
     found = causes(problem)
     if any(isinstance(one, socket.gaierror) for one in found):
-        return NO_NAME
+        return NO_NAME if retrying else NO_NAME_ONCE
     if any(isinstance(one, ssl.SSLError) for one in found):
-        return NO_TRUST
+        return NO_TRUST if retrying else NO_TRUST_ONCE
+    if not retrying:
+        return 'The factory cannot be reached from this machine: check its address.'
     return 'The factory cannot be reached from this machine, so it keeps trying: check its address.'
 
 
-def plain(problem: BaseException) -> str:
+def plain(problem: BaseException, retrying: bool = True) -> str:
     """What a person is shown for a failure with the factory or on this machine: the hub's own words when the
     answer is the hub's, else one sentence on what is wrong. Never the error's own text: it holds the address,
-    a page of somebody else's, or a key."""
+    a page of somebody else's, or a key. `retrying` is False for a command that stops at the failure, so the
+    sentence does not say that this machine keeps trying."""
     if isinstance(problem, Refused):
         return problem.said
     if isinstance(problem, httpx.HTTPStatusError):
-        code = problem.response.status_code
-        try:
-            said = problem.response.json()['said']
-        except (ValueError, KeyError, TypeError):
-            said = ''
-        if isinstance(said, str) and said:
-            return said
-        if code >= 500:
-            return (
-                f'The factory failed ({code}, with no words of its own): look at it and any proxy before it.'
-            )
-        return (
-            f"The factory's answer was not understood ({code}, no words of its own): look at any proxy "
-            'between this machine and it.'
-        )
+        return _status(problem)
     if isinstance(problem, httpx.TimeoutException):
+        if not retrying:
+            return 'The factory did not answer in time.'
         return 'The factory did not answer in time, so this machine keeps trying.'
     if isinstance(problem, httpx.TransportError):
-        return unreached(problem)
+        return unreached(problem, retrying)
     if isinstance(problem, json.JSONDecodeError):
         return NOT_UNDERSTOOD
     return f'This machine failed ({type(problem).__name__}).'
+
+
+def _status(problem: httpx.HTTPStatusError) -> str:
+    """An answer that is not a success. The factory's own words are shown only when they are one short line of
+    printable text that holds no piece of the key that was sent; otherwise one sentence with the status."""
+    answer = problem.response
+    code = answer.status_code
+    try:
+        body = answer.json()
+    except ValueError:  # no JSON at all: a page
+        body = None
+    said = body.get('said') if isinstance(body, dict) else None
+    key = problem.request.headers.get('Authorization', '').removeprefix('Bearer ')
+    fit = isinstance(said, str) and bool(said) and len(said) <= SHORT and said.isprintable()
+    if fit and not holds_key(said, key):
+        return said
+    if 300 <= code < 400:
+        return REDIRECTED.format(code=code)
+    if code in (401, 403) and body is None:
+        return SIGN_IN.format(code=code)
+    if code >= 500:
+        return f'The factory failed ({code}, with no words of its own): look at it and any proxy before it.'
+    return (
+        f"The factory's answer was not understood ({code}, no words of its own): look at any proxy "
+        'between this machine and it.'
+    )
 
 
 class Runner:
@@ -162,6 +191,7 @@ class Runner:
         self._fetched: dict[str, float] = {}
         self._setup: dict[str, Row] = {}  # per repository: can this machine fetch it, and push to it
         self._projects: list[Row] = []
+        self._lean_since: float | None = None  # when the factory last refused the full report, if it did
         self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
         self._keys: set[str] = {config.key}  # every key this runner was given: none may reach its log
         self._held = threading.Lock()  # one thread at a time reads or adds to the keys
@@ -353,7 +383,7 @@ class Runner:
         order = Order(
             session=session, name='', role='', role_text='', folder=Path(kept['folder']),
             notes=self.config.root / 'sessions' / session, hub='', key='', headers={},
-            environment=self.config.environment, resume=True,
+            environment=self.config.session_environment(), resume=True,
         )  # fmt: skip
         agent = self._known[kept['agent']]
         return (agent, order) if agent.away(order) else None
@@ -394,6 +424,14 @@ class Runner:
             folder = self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
         else:
             folder = self.spaces.for_reading(space, job['repo'], job['base'])
+        # Every start and wake-up: a session never runs the settings a branch wrote, unless main has them too.
+        self.spaces.same_settings(space, job['base'], folder)
+        commit = ''
+        if job.get(
+            'reads_only', False
+        ):  # a challenger: the files of the newest main, served before it begins
+            commit = reading.tip(folder)
+            reading.probe(folder / '.git', commit, self.config.session_environment())
         notes = self.config.root / 'sessions' / job['session']
         notes.mkdir(parents=True, exist_ok=True, mode=0o700)
         begun = notes / 'begun'
@@ -401,9 +439,10 @@ class Runner:
         order = Order(
             session=job['session'], name=job.get('called') or job['name'], role=job['role'],
             role_text=job['role_text'], folder=folder, notes=notes, hub=self.config.address, key=key['key'],
-            headers=self.config.headers, environment=self.config.environment, model=job['model'],
+            headers=self.config.headers, environment=self.config.session_environment(), model=job['model'],
             permission_mode=job['permission_mode'], resume=begun.exists(),
             first=first or kept.get('first', ''), lead=job.get('lead', job['role'] == 'orchestrator'),
+            reads_only=job.get('reads_only', False), commit=commit,
             scheduled=scheduled, most_cost=job.get('most_cost', 0),
         )  # fmt: skip
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
@@ -456,22 +495,53 @@ class Runner:
             told, looked = {**self.about(), 'branches': self._branches()}, time.time()
             if (others := self._others()) is not None:
                 told |= {'sessions': others, 'looked': looked}
-            told = self.post('report', told, shaped=is_report)
+            told = self._post_report(told)
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
             threading.Thread(target=self._look_at_plan, daemon=True).start()
 
+    def _post_report(self, told: Row) -> Row:
+        """The report as the factory takes it. Too large for it, the files each branch changes are left out,
+        and that is said once, so that the machine still reports. The full one is tried again now and then."""
+        lean = self._lean_since is not None and time.monotonic() - self._lean_since < FULL_AGAIN
+        if not lean:
+            try:
+                told = self.post('report', told, shaped=is_report)
+                self._lean_since = None
+                return told
+            except httpx.HTTPStatusError as problem:
+                if problem.response.status_code != 413:
+                    raise
+                if self._lean_since is None:
+                    size = len(json.dumps(told))
+                    say(
+                        f'the report of this machine is too large for the factory ({size / 2**20:.1f} MiB): '
+                        'the files each branch changes are left out of it, so that the machine still reports.'
+                    )
+                self._lean_since = time.monotonic()
+        branches = {id: [{**one, 'files': []} for one in rows] for id, rows in told['branches'].items()}
+        try:
+            return self.post('report', {**told, 'branches': branches}, shaped=is_report)
+        except httpx.HTTPStatusError as problem:
+            if problem.response.status_code != 413:
+                raise
+            raise Refused(
+                'The report of this machine is too large for the factory, even without its files.'
+            ) from None
+
     def _look_at_plan(self) -> None:
         state: Row = {}
+        given = self.config.session_environment()  # the probes of Claude Code are asked as a session is given
         for agent in self.agents.values():
-            state |= agent.state()
+            state |= agent.state(given)
         self._state = state
 
     def _others(self) -> list[Row] | None:
         out = []
+        given = self.config.session_environment()
         for agent in self.agents.values():
-            listed = agent.others()
+            listed = agent.others(given)
             if listed is None:
                 return None
             for one in listed:
@@ -491,7 +561,10 @@ class Runner:
                     self._fetched[project['id']] = time.monotonic()
                     self._setup[project['id']] = {'fetch': 'not tried yet', 'push': ''}
                     self.spaces.refresh(project['id'], project['repo'])
-                    self._setup[project['id']] = {'fetch': '', 'push': self.spaces.cannot_push(project['id'])}
+                    self._setup[project['id']] = {
+                        'fetch': '',
+                        'push': self.spaces.cannot_push(project['id'], self.config.session_environment()),
+                    }
                     for gone in self.spaces.tidy(project['id'], project['branch'], project['closed']):
                         say(f'{project["id"]}: removed the folder of the finished branch {gone}')
                 out[project['id']] = self.spaces.branches(project['id'], project['branch'])

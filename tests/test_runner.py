@@ -1,6 +1,7 @@
 """The whole way: a hub on a real port, a runner, git, and a program in Claude's place."""
 
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from conftest import Floor, git, until
 from kairos import __version__, asks, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.runner import config
-from kairos.runner.run import Runner, plain
+from kairos.runner.run import FULL_AGAIN, Runner, plain
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
 from kairos.who import OWNER, make_key, who_has
@@ -20,8 +21,11 @@ from kairos.who import OWNER, make_key, who_has
 def test_a_machine_shows_its_own_name_and_plan(go: Callable[..., Floor]) -> None:
     place = floor.machines(go().store)[0]
     assert (place['id'], place['name'], place['kind'], place['on']) == ('box', 'Big Box', 'server', True)
-    plan = [{'title': 'Current week (all models)', 'percent': 78, 'resets': 'Dec 18, 2am (UTC)'}]
-    assert place['report']['plan'] == plan
+    (line,) = place['report']['plan']
+    assert {k: line[k] for k in ('title', 'percent', 'resets')} == {
+        'title': 'Current week (all models)', 'percent': 78, 'resets': 'Dec 18, 2am (UTC)',
+    }  # fmt: skip
+    assert type(line['reset_at']) is int  # the year is the one nearest to the day the test runs
     assert place['report']['agents'] == ['claude-code']
     assert place['report']['signed_in_until'] == 1893456000
 
@@ -339,6 +343,21 @@ def test_a_machine_that_can_read_but_not_push_says_so(go: Callable[..., Floor], 
     assert not git(repo, 'branch', '--list', 'kairos/try')  # trying sends nothing
 
 
+def test_the_setup_check_tries_the_push_as_a_session_does(go: Callable[..., Floor], repo: Path) -> None:
+    """What the settings page says a session can push is tried with what a session is given: here only the
+    session's list breaks the push, so the page must say so."""
+    broken = {
+        'GIT_CONFIG_COUNT': '1',
+        'GIT_CONFIG_KEY_0': f'url.{repo.parent}/nowhere-made-up/.pushInsteadOf',
+        'GIT_CONFIG_VALUE_0': str(repo),
+    }
+    it = go(environment=broken)
+    it.runner._fetched.clear()
+    it.runner.report()
+    it.runner.report()
+    assert _setup(it)['thing']['push'] and not _setup(it)['thing']['fetch']
+
+
 def _setup(it: Floor) -> Row:
     return next(m['report']['setup'] for m in floor.machines(it.store) if m['report'].get('setup'))
 
@@ -358,3 +377,46 @@ def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floo
     assert folder.exists()
     assert spaces.tidy('thing', 'main', ['story/T-1']) == ['story/T-1']
     assert not folder.exists()
+
+
+def test_a_report_too_large_for_the_factory_goes_without_its_files(
+    store: Store,
+    address: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Thousands of branches, each with its files, can be more than the factory takes. The machine still
+    reports without the files, and says why once; a report too large even so is refused in one sentence."""
+    key = make_key(store, 'machine', 'box')
+    told = config.Config(address, key, (), name='Box', kind='server', root=tmp_path, room='3')  # type: ignore[arg-type]
+    runner = Runner(told, {})
+    monkeypatch.setattr(runner, '_branches', lambda: {'thing': [{'name': 'story/T-1', 'files': ['a.py']}]})
+    sent: list[Row] = []
+    limit = {'files': True, 'all': False}
+
+    def factory(path: str, told: Row, shaped: Callable[[object], bool]) -> Row:
+        sent.append(told)
+        files = [b['files'] for rows in told['branches'].values() for b in rows]
+        if limit['all'] or (limit['files'] and files != [[]]):
+            too = httpx.Response(
+                413, json={'said': 'That is too large'}, request=httpx.Request('POST', address)
+            )
+            raise httpx.HTTPStatusError('too large', request=too.request, response=too)
+        return {'repos': []}
+
+    monkeypatch.setattr(runner, 'post', factory)
+    runner.report()  # the full one is refused: the report goes without its files, and that is said
+    assert [b['files'] for b in sent[1]['branches']['thing']] == [[]]
+    assert 'too large for the factory' in capsys.readouterr().out
+    runner.report()  # within the while the full one is not tried again
+    assert [len(told['branches']['thing'][0]['files']) for told in sent[2:]] == [0]
+    assert len(sent) == 3
+    runner._lean_since = time.monotonic() - FULL_AGAIN - 1  # the while is over: the full one is tried again
+    limit['files'] = False
+    runner.report()
+    assert sent[-1]['branches']['thing'][0]['files'] == ['a.py']
+    limit['all'] = True  # too large even without the files
+    runner._lean_since = None
+    with pytest.raises(Refused, match='too large for the factory, even without its files'):
+        runner.report()

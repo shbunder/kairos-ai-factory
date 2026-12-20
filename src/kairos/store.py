@@ -9,10 +9,12 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+from kairos import clock
 
 type Row = dict[str, Any]
 
@@ -98,6 +100,11 @@ CREATE TABLE IF NOT EXISTS lead_questions (
   read_hash TEXT NOT NULL, woke INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL,
   told REAL, answer TEXT, answered REAL);  -- told: when it was put to the orchestrator; NULL while it waits
 CREATE INDEX IF NOT EXISTS lead_questions_by_person ON lead_questions (project, person, at);
+CREATE TABLE IF NOT EXISTS findings (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, challenger TEXT NOT NULL, kind TEXT NOT NULL,
+  words TEXT NOT NULL, at REAL NOT NULL, woke INTEGER NOT NULL DEFAULT 0,
+  told REAL);  -- what a challenger said, for the orchestrator; told: when put to it, NULL while it waits
+CREATE INDEX IF NOT EXISTS findings_by_project ON findings (project, told);
 CREATE VIRTUAL TABLE IF NOT EXISTS search
   USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
 """
@@ -234,7 +241,7 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute('PRAGMA journal_mode=WAL')
         self._db.execute('PRAGMA synchronous=NORMAL')
-        self._db.executescript(SCHEMA)
+        self._db.executescript(SCHEMA + clock.SCHEMA)
         for table, column, kind in GROWN:
             if column not in {row['name'] for row in self._db.execute(f'PRAGMA table_info({table})')}:
                 self._db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {kind}')
@@ -259,17 +266,27 @@ class Store:
                 yield
             except BaseException:
                 self._depth -= 1
-                if outer:
-                    self._db.execute('ROLLBACK')
-                else:
-                    self._db.execute(f'ROLLBACK TO {point}')
-                    self._db.execute(f'RELEASE {point}')
+                # A full disk makes SQLite roll the whole transaction back by itself: nothing is left to undo.
+                if self._db.in_transaction:
+                    if outer:
+                        self._db.execute('ROLLBACK')
+                    else:
+                        self._db.execute(f'ROLLBACK TO {point}')
+                        self._db.execute(f'RELEASE {point}')
                 raise
             self._depth -= 1
             if outer:
                 self._db.execute('COMMIT')
             else:
                 self._db.execute(f'RELEASE {point}')
+
+    def changing(self) -> bool:
+        """Whether a change is open, so that a write made now is not alone in its transaction."""
+        return self._depth > 0
+
+    def standing(self) -> bool:
+        """Whether the transaction still stands: a full disk may roll it back under a failing statement."""
+        return self._db.in_transaction
 
     def run(self, sql: str, *values: Any) -> int:
         """How many rows it changed."""
@@ -285,15 +302,23 @@ class Store:
             row = self._db.execute(sql, values).fetchone()
         return _read(row) if row else None
 
+    def _watched[T](self, table: str, where: str, values: tuple[Any, ...], write: Callable[[], T]) -> T:
+        """A write to a table. A session's goes through `clock.around`, which keeps its times."""
+        return clock.around(self, where, values, write) if table == 'sessions' else write()
+
     def add(self, table: str, **fields: Any) -> int:
         names = ', '.join(fields)
         marks = ', '.join('?' * len(fields))
-        with self._lock:
-            done = self._db.execute(
-                f'INSERT INTO {table} ({names}) VALUES ({marks})',  # noqa: S608 - names come from the code
-                [_write(name, value) for name, value in fields.items()],
-            )
-            return done.lastrowid or 0
+
+        def write() -> int:
+            with self._lock:
+                done = self._db.execute(
+                    f'INSERT INTO {table} ({names}) VALUES ({marks})',  # noqa: S608 - names come from the code
+                    [_write(name, value) for name, value in fields.items()],
+                )
+                return done.lastrowid or 0
+
+        return self._watched(table, 'id = ?', (fields.get('id'),), write)
 
     def put(self, table: str, keys: Iterable[str], **fields: Any) -> None:
         """Adds the row, or changes the one with these keys."""
@@ -301,21 +326,31 @@ class Store:
         names = ', '.join(fields)
         marks = ', '.join('?' * len(fields))
         changes = ', '.join(f'{name} = excluded.{name}' for name in fields if name not in keys)
-        with self._lock:
-            self._db.execute(
-                f'INSERT INTO {table} ({names}) VALUES ({marks}) '  # noqa: S608 - names come from the code
-                f'ON CONFLICT ({", ".join(keys)}) DO UPDATE SET {changes}',
-                [_write(name, value) for name, value in fields.items()],
-            )
+
+        def write() -> None:
+            with self._lock:
+                self._db.execute(
+                    f'INSERT INTO {table} ({names}) VALUES ({marks}) '  # noqa: S608 - names come from the code
+                    f'ON CONFLICT ({", ".join(keys)}) DO UPDATE SET {changes}',
+                    [_write(name, value) for name, value in fields.items()],
+                )
+
+        self._watched(
+            table, ' AND '.join(f'{key} = ?' for key in keys), tuple(fields.get(k) for k in keys), write
+        )
 
     def set(self, table: str, where: Row, **fields: Any) -> int:
         changes = ', '.join(f'{name} = ?' for name in fields)
         which = ' AND '.join(f'{name} = ?' for name in where)
-        return self.run(
-            f'UPDATE {table} SET {changes} WHERE {which}',  # noqa: S608 - names come from the code
-            *[_write(name, value) for name, value in fields.items()],
-            *where.values(),
-        )
+
+        def write() -> int:
+            return self.run(
+                f'UPDATE {table} SET {changes} WHERE {which}',  # noqa: S608 - names come from the code
+                *[_write(name, value) for name, value in fields.items()],
+                *where.values(),
+            )
+
+        return self._watched(table, which, tuple(where.values()), write)
 
     def index(self, project: str, kind: str, ref: str, title: str, body: str) -> None:
         self.run('DELETE FROM search WHERE project = ? AND kind = ? AND ref = ?', project, kind, ref)

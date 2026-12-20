@@ -1,5 +1,6 @@
 """Why nobody works on a ticket: the board says the one reason, and starting a session goes by it too."""
 
+import gc
 import json
 import random
 import time
@@ -236,7 +237,9 @@ def test_what_nobody_can_lift_by_hand_goes_first(store: Store, project: str) -> 
 def test_only_what_waits_for_an_agent_says_why(store: Store, project: str) -> None:
     ready(store)
     for state in ('idea', 'building', 'built', 'landed', 'done'):
-        tickets.add(store, OWNER, project, 'Work', key=f'T-{state}', state=state)
+        tickets.add(store, OWNER, project, 'Work', key=f'T-{state}')
+        if state != 'idea':
+            tickets.move(store, OWNER, project, f'T-{state}', state)
     says = {key for key, row in board(store).items() if row['why']}
     assert says == {'T-1', 'T-building', 'T-built'}  # an idea is not to start, and nobody is next on landed
 
@@ -512,10 +515,15 @@ def test_reading_a_long_board_stays_quick(store: Store, project: str) -> None:
                 after = [f'A-{n - 1}'] if n > first else []
                 tickets.add(store, OWNER, project, 'Work', key=f'A-{n}', state='ready', blocked_by=after)
         tries = []
-        for _ in range(5):
-            began = time.process_time()
-            assert len(floor.board(store, OWNER, project)) >= last
-            tries.append(time.process_time() - began)
+        gc.collect()  # what earlier tests left is not timed as the board's; nor is a collection during a try
+        gc.disable()
+        try:
+            for _ in range(7):
+                began = time.process_time()
+                assert len(floor.board(store, OWNER, project)) >= last
+                tries.append(time.process_time() - began)
+        finally:
+            gc.enable()
         return min(tries)
 
     ready(store)

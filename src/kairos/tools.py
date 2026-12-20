@@ -9,7 +9,20 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, decisions, docs, floor, projects, proven, schedule, screens, sdk, tickets
+from kairos import (
+    asks,
+    bring,
+    clock,
+    decisions,
+    docs,
+    floor,
+    projects,
+    proven,
+    schedule,
+    screens,
+    sdk,
+    tickets,
+)  # fmt: skip
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -174,7 +187,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
         A gate is a ticket over the tickets it `covers`: work that is landed and tested as one. It can be
         worked on once all of them came as far as the gate stands, and when it is done they are done with
-        it. `gate` puts a new ticket under a gate that is there, such as a finding from its test.
+        it. `gate` puts a new ticket under a gate that is there, such as a finding from its test: any session
+        may do that. Only the orchestrator and people make a gate, or say what a gate covers. A session Kairos
+        started adds in the first state only. Nobody adds in a closed state, or past a state's limit.
         `assignee`: who it is for: an agent's id, or a person's, such as `@owner`. Left out, where
         it stands says who is next."""
         me, id = who(), here(project)
@@ -183,11 +198,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             'priority': priority, 'blocked_by': blocked_by or [], 'covers': covers or [],
             'assignee': assignee,
         }  # fmt: skip
-        with store.change():
-            made = tickets.add(store, me, id, title, key, state, **fields)
-            if gate:
-                over = tickets.get(store, id, gate)
-                tickets.edit(store, me, id, gate, covers=[*over['covers'], made['key']])
+        made = tickets.add(store, me, id, title, key, state, under=gate, **fields)
         return _brief(made)
 
     @mcp.tool(annotations=change)
@@ -221,8 +232,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         project: str = '',
     ) -> Row:
         """Changes what a ticket says. Only what you give changes. `covers`: all tickets under a gate.
-        `assignee`: who it is for: an agent's id, a person's such as `@owner`, or '' for whoever is next
-        where it stands."""
+        Only the orchestrator and people set `type` to or from gate, or `covers`; a session Kairos started is
+        refused both, and may still change a gate's title and text. `assignee`: who it is for: an agent's
+        id, a person's such as `@owner`, or '' for whoever is next where it stands."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
             'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch, 'covers': covers,
@@ -231,10 +243,25 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return _brief(tickets.edit(store, who(), here(project), key, **fields))
 
     @mcp.tool(annotations=change)
+    def mark_phase(phase: str) -> str:
+        """Says what this session does now, for the time its ticket shows: `checks` just before the project's
+        own check runs, and `working` when it is over. One call each. A wait for a person or a hold brings it
+        back to working by itself. A session that does not say it counts all its time as working."""
+        me = who()
+        if me.scheduled:
+            raise Refused('A session on a schedule adds findings and comments, and no more.')
+        if not me.session or me.reads_only:  # a challenger works on no ticket
+            raise Refused('Only a session that works on a ticket says its phase.')
+        clock.mark(store, me.session, phase)
+        return 'Noted.'
+
+    @mcp.tool(annotations=change)
     def move_ticket(key: str, state: str, why: str = '', project: str = '') -> Row:
         """Moves a ticket to another state, with one plain sentence on why or how it was proven. To
         close one, that sentence is needed and its branch must be on the main branch, as a machine sees it. If
-        not, this says why, and the ticket shows it until that is gone."""
+        not, this says why, and the ticket shows it until that is gone. A state the owner marks is the
+        owner's: only the owner moves a ticket into it or past it, and a gate that passes on does not take a
+        ticket out of one."""
         return _brief(proven.move(store, who(), here(project), key, state, why))
 
     @mcp.tool(annotations=change)
@@ -394,6 +421,17 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return floor.answer_question(store, who(), id, answer)
 
     @mcp.tool(annotations=change)
+    def challenge(document: str, question: str, project: str = '') -> Row:
+        """Asks for a fresh look at a document of this project, by a challenger that knows nothing of this
+        conversation. It gets the document and `question`, and nothing else. It looks for what is wrong or
+        missing, and changes nothing. Its findings come back to you, whole, as its words, once it is over.
+        `document`: the path of the document, such as decisions/one. Its findings are advice: say to the
+        owner which you agree with, which not, and why. Only the owner and the orchestrator ask this.
+        """
+        one = floor.challenge(store, who(), here(project), document, question)
+        return {k: one[k] for k in ('id', 'name', 'machine', 'state')}
+
+    @mcp.tool(annotations=change)
     def record_decision(
         what: str,
         why: str,
@@ -427,6 +465,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         that was the owner. If not, a member of the project answered, whose word is not the owner's."""
         me, ask = who(), asks.get(store, id)
         me.may_use(ask['project'])
+        if me.reads_only:  # a challenger sees no question, as `questions` shows it none
+            raise Refused('A challenger sees no question.', 403)
         return {
             **{k: ask[k] for k in ('question', 'answer', 'answered_by')},
             'by_owner': asks.by_owner(ask),
@@ -509,7 +549,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         owner lets you keep on it. With `name`: puts that line on, or changes the one of that name; with
         `remove` takes it off.
 
-        `role`: an agent of the project that has a role text, such as tester. `look`: what this one looks
+        `role`: an agent of the project that has a role text. `look`: what this one looks
         for, in plain words. `every`: day, week or month; `day`: 0 (Monday) to 6, or 1 to 28 of the month;
         `at`: like 06:30, in the time zone `zone`. `minutes` and `cost` (dollars): the most one session of
         it uses; you must give a cost. `findings`: the most one session adds, 1 to 5. `days`: after so many

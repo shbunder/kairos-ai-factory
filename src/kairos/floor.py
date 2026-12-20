@@ -14,16 +14,28 @@ from collections import Counter
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import cached_property
 from itertools import groupby
 from pathlib import Path
 from typing import Any
 
-from kairos import __version__, asks, crew, decisions, hearing, landed, projects, screens, spoken, tickets
+from kairos import (
+    __version__,
+    asks,
+    crew,
+    decisions,
+    docs,
+    hearing,
+    landed,
+    projects,
+    screens,
+    spoken,
+    tickets,
+)
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
-from kairos.who import GUEST, KAIROS, MEMBER, OWNER, Who, make_key, revoke, who_has
+from kairos.who import GUEST, KAIROS, MEMBER, OWNER, READ_ONLY, Who, make_key, revoke, who_has
 
 ON = 60.0  # a machine seen this many seconds ago is on
 # At work, or about to be: it has a place on its machine. One that is `waiting` for a person gave its place
@@ -77,12 +89,22 @@ def machines(store: Store) -> list[Row]:
     ]
 
 
+def _allows(one: Row, repos: list[Row], sees: Callable[[str], bool]) -> Row:
+    """The projects, of those somebody sees, that this machine's runner.toml allows, by the repositories it
+    reports. A runner that reports none says nothing of them, so there is no key."""
+    told = one['report'].get('repos')
+    if told is None:
+        return {}
+    return {'allows': [row['id'] for row in repos if sees(row['id']) and projects.allowed(row['repo'], told)]}
+
+
 def machines_for(store: Store, who: Who) -> list[Row]:
     """What somebody sees of them. The machines are the owner's: others see which are there and on, how full
     the plan is, and what is set up for their own projects."""
     every = machines(store)
+    repos = store.all("SELECT id, repo FROM projects WHERE repo != ''")
     if not who.bound:
-        return every
+        return [{**one, 'report': {**one['report'], **_allows(one, repos, lambda _: True)}} for one in every]
     if not who.roles:
         return []
     out = []
@@ -90,6 +112,7 @@ def machines_for(store: Store, who: Who) -> list[Row]:
         report = {k: v for k, v in one['report'].items() if k in ('agents', 'plan', 'runner')}
         setup = one['report'].get('setup') or {}
         report['setup'] = {k: v for k, v in setup.items() if who.sees(k)}
+        report.update(_allows(one, repos, who.sees))
         out.append({**{k: one[k] for k in ('id', 'name', 'kind', 'on', 'seen')}, 'report': report})
     return out
 
@@ -132,17 +155,16 @@ def hello(store: Store, name: str, told: Row) -> None:
             " OR id IN (SELECT session FROM asks WHERE kind = 'permission' AND answered IS NULL))",
             name,
         ):
+            unheard = _unheard_answers(store, cut_off['id'])  # answers its program never took
             # Held, it was about to hear that it may, and the program that asked is gone. Starting, it was
             # given its words, and nothing was heard of it since. Unless it still gets words now.
             if cut_off['state'] in ('held', 'starting', 'queued') and hearing.waits(store, cut_off['id']):
+                _restart_words(store, name, cut_off, unheard, restarted=False)  # what it never had goes along
                 continue
             _forget_permissions(store, cut_off, 'The machine restarted')
             if leaving(store, cut_off['id']):
                 continue  # it only has to hear that it stops
-            lead = is_lead(cut_off)
-            said = [spoken.by(KAIROS, 'restarted')] if lead else []
-            text = spoken.build(said) if lead else RESTARTED
-            _job(store, name, 'say', cut_off['id'], {'text': text}, _kept_words(said, here=True))
+            _restart_words(store, name, cut_off, unheard, restarted=True)
             state = 'held' if cut_off['state'] in ('waiting', 'held') else 'starting'
             store.set('sessions', {'id': cut_off['id']}, state=state, waiting='', updated=now())
         # Work that goes on elsewhere was not cut off: the runner only has to look at it again.
@@ -152,6 +174,59 @@ def hello(store: Store, name: str, told: Row) -> None:
         ):
             _job(store, name, 'look', one['id'], {})
     store.tell('', 'machines')
+
+
+def _unheard_answers(store: Store, id: str) -> list[Row]:
+    """The owner's answers to permission questions of this session that its program never took. The hub gives
+    an answer to the hook of the program once the session is not held, and marks it then (`handed`). So what
+    is still unmarked was never handed over, and a restart ends the hook that waits for it."""
+    return store.all(
+        "SELECT * FROM asks WHERE session = ? AND kind = 'permission' AND answered IS NOT NULL"
+        " AND answered_by != '' AND told = 0 ORDER BY answered",
+        id,
+    )
+
+
+def _restart_words(store: Store, name: str, one: Row, unheard: list[Row], restarted: bool) -> None:
+    """What a session hears of a restart of its machine: that it restarted, and the answers to its permission
+    questions that its program never took. Those are words now, since the hook that was to take them is gone.
+    Each answer is marked as told by this job, so the hub offers it once; the words go on to the next session
+    on the ticket as any words do."""
+    if not (restarted or unheard):
+        return
+    for ask in unheard:
+        _log(
+            store, one['id'], 'trouble',
+            f'The machine restarted before the answer to {spoken._quoted(ask["question"])}'
+            ' reached its program: the answer is given to it as words, and the request did not run.',
+        )  # fmt: skip
+    if is_lead(one):
+        said = [spoken.by(KAIROS, 'restarted')] if restarted else []
+        answers = [_answer_entry(ask) for ask in unheard]
+        text: Any = spoken.build([*said, *answers])
+        # What the orchestrator is told is built from these, so they are kept whole.
+        kept = _kept_words(said, here=True) + _kept_words(answers)
+    else:
+        answers = [_answer_words(ask) for ask in unheard]
+        text = '\n\n'.join([*([RESTARTED] if restarted else []), *answers])
+        kept = _kept_words(answers)
+    job = _job(store, name, 'say', one['id'], {'text': text}, kept)
+    for ask in unheard:
+        store.set('asks', {'id': ask['id']}, told=1, job=job)
+
+
+def _answer_words(ask: Row) -> str:
+    """A permission's answer, as words for the session that asked, which must go on without the request."""
+    return (
+        f'The owner answered {spoken._quoted(ask["question"])} with: {ask["answer"]}\n'
+        'That answer did not reach the program that asked: the machine restarted first, so the request did'
+        ' not run. Ask again if you still need it.'
+    )
+
+
+def _answer_entry(ask: Row) -> spoken.Entry:
+    """The same for the orchestrator, which is told what its owner or member said in its own message."""
+    return spoken.by(OWNER, 'answer', ask['answer'], question=ask['question'])
 
 
 def leave(store: Store, name: str) -> None:
@@ -170,7 +245,10 @@ def leave(store: Store, name: str) -> None:
 
 def _is_plan(value: Any) -> bool:
     return type(value) is list and all(
-        type(line) is dict and type(line.get('percent', 0)) in (int, float) for line in value
+        type(line) is dict
+        and type(line.get('percent', 0)) in (int, float)
+        and type(line.get('reset_at')) in (int, float, type(None))
+        for line in value
     )
 
 
@@ -248,6 +326,8 @@ def _see_sessions(store: Store, name: str, seen: list[Row], looked: float) -> No
         # It belongs where its ticket is; without one, where its folder is.
         has = store.one('SELECT key, project FROM tickets WHERE session = ?', one['id'])
         project = {'id': has['project']} if has else projects.by_repo(store, one.get('repo') or '')
+        if old is None and project is None:  # a trial in a scratch folder: no project, no ticket, no row
+            continue
         new = {
             'name': one.get('name') or '', 'state': one['state'], 'waiting': one.get('waiting') or '',
             'folder': one.get('folder') or '', 'branch': one.get('branch') or '',
@@ -351,11 +431,14 @@ def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
         " WHERE s.state NOT IN ('ended', 'failed') OR s.updated > ? ORDER BY s.updated DESC",
         now() - 3 * 86400,
     )
-    return [
+    shown = [
         crew.shown(store, crew.as_seen(who, r))
         for r in rows
         if (not project or r['project'] == project) and who.sees(r['project'])
     ]
+    if who.reads_only:  # a challenger sees its own session, and no words of any session, its own included
+        return [{**one, 'said': ''} for one in shown if one['id'] == who.session]
+    return shown
 
 
 def log(store: Store, who: Who, id: str) -> list[Row]:
@@ -756,9 +839,9 @@ def _for_a_person(here: Scene, wish: Wish) -> Reason | None:
 def _owner_moves_it(here: Scene, wish: Wish) -> Reason | None:
     if here.column[wish.ticket['state']] != 'backlog':
         return None  # it stays where it is
-    try:
-        tickets.check_owners_state(
-            wish.who, next(s for s in here.settings['states'] if s['id'] == here.first)
+    try:  # the limit of the state is `_no_place_in_state`'s to say
+        tickets.enters(
+            here.store, wish.who, here.id, wish.ticket['key'], wish.ticket['state'], here.first, room=False
         )
     except Refused as no:
         return Reason('owner', f'{no.said} So the owner starts it, or moves it there.')
@@ -770,7 +853,7 @@ def _no_role(here: Scene, wish: Wish) -> Reason | None:
         where = here.title[wish.ticket['state']]
         return Reason('nobody', f'No role works on a gate that stands in {where}. Name one.')
     try:
-        crew.check_worker(here.settings, wish.role)
+        crew.check_ticket_worker(here.settings, wish.role)
         here.once(role_text, here.store, here.id, wish.role)
     except Refused as no:
         return Reason('nobody', no.said)
@@ -840,6 +923,15 @@ def _is_archived(here: Scene, wish: Wish) -> Reason | None:
 FRESH = 1200.0  # seconds: a runner reads the plan every ten minutes, so older numbers are old
 
 
+def reading_counts(reset: float | None, at: float) -> bool:
+    """Whether a reading of a window of the plan still counts at `at`, for the reserve and for the plan nearly
+    used up: until the reset of that window has come. After it, what was read says nothing of the window any
+    more, and nothing holds on it, until the next reading arrives. That reading may show the plan still full:
+    then the rules hold again from that reading on, and work that started before it is not stopped. A reset
+    that is not known (None) counts as before."""
+    return reset is None or reset > at
+
+
 def _by_the_factory(store: Store, who: Who) -> bool:
     """Kairos itself, or the orchestrator that hands work out. Not the owner, who starts what they choose."""
     if who.kind == KAIROS.kind:
@@ -862,7 +954,7 @@ def _plan_holds(here: Scene, wish: Wish | None) -> Reason | None:
     ):
         return None
     for place in here.machines:
-        if place['on'] and (line := _full_line(place)):
+        if place['on'] and (line := _full_line(place, now())):
             which = f' ({line["title"]})' if line.get('title') else ''
             until = f'that is set back, {line["resets"]}' if line.get('resets') else 'there is room again'
             return Reason(
@@ -875,21 +967,29 @@ def _plan_holds(here: Scene, wish: Wish | None) -> Reason | None:
 
 
 def reserve_gap(store: Store, settings: Row) -> str:
-    """Said on the board and the settings page: while a reserve is set, a machine that is on and gives no
-    readable window holds nothing, so the reserve does not hold there. '' when there is nothing to say."""
+    """Said on the board and the settings page, while a reserve is set: a machine that is on and gives no
+    readable window holds nothing, so the reserve does not hold there; and a reset of its plan that the runner
+    could not read is named, with the machine. '' when there is nothing to say."""
     percent = settings['reserve']
     if not percent:
         return ''
+    on = [m for m in machines(store) if m['on']]
     names = [
-        m['name'] for m in machines(store)
-        if m['on'] and not any(line.get('length') for line in m['report'].get('windows') or [])
-    ]  # fmt: skip
-    if not names:
-        return ''
-    who = names[0] if len(names) == 1 else f'{", ".join(names[:-1])} and {names[-1]}'
-    plan = 'The Claude plan' if len(names) == 1 else 'The Claude plans'
-    holds = 'has no readable window' if len(names) == 1 else 'have no readable window'
-    return f'{plan} on {who} {holds}, so the reserve of {percent}% holds nothing there.'
+        m['name'] for m in on if not any(line.get('length') for line in m['report'].get('windows') or [])
+    ]
+    said = []
+    if names:
+        who = names[0] if len(names) == 1 else f'{", ".join(names[:-1])} and {names[-1]}'
+        plan = 'The Claude plan' if len(names) == 1 else 'The Claude plans'
+        holds = 'has no readable window' if len(names) == 1 else 'have no readable window'
+        said.append(f'{plan} on {who} {holds}, so the reserve of {percent}% holds nothing there.')
+    for m in on:
+        for line in m['report'].get('plan') or []:
+            if line.get('resets') and 'reset_at' in line and line['reset_at'] is None:
+                said.append(
+                    f'Kairos cannot read the reset of {line["title"]} on {m["name"]}: "{line["resets"]}".'
+                )
+    return ' '.join(said)
 
 
 def _reserve(here: Scene, wish: Wish | None) -> Reason | None:
@@ -913,7 +1013,7 @@ def _reserve(here: Scene, wish: Wish | None) -> Reason | None:
 
 def _window_holds(percent: int, machine: str, line: Row, at: float) -> Reason | None:
     """`length` is how long the window lasts, as the runner names it. Without it, nothing holds."""
-    if line['resets'] <= at or not line.get('length'):
+    if not reading_counts(line['resets'], at) or not line.get('length'):
         return None
     fresh = at - line['seen'] <= FRESH
     # An old reading is held to what it was when it was read: then it was under the reserve or it was not.
@@ -924,11 +1024,13 @@ def _window_holds(percent: int, machine: str, line: Row, at: float) -> Reason | 
         return None
     until = datetime.fromtimestamp(line['resets']).strftime('%b %d, %H:%M')
     old = '' if fresh else f' The reading is {int((at - line["seen"]) // 60)} minutes old.'
+    # The percent is the owner's setting; what it is now is smaller towards the reset, and never shown as 0%.
+    now_is = 'less than 1%' if reserve < 1 else f'{reserve:.0f}%'
     return Reason(
         'reserve',
-        f'The Claude plan on {machine} has {left:.0f}% left of {line.get("label", "the window")}, and the'
-        f' reserve the owner keeps is {reserve:.0f}% now. Until it resets, on {until}, nothing starts by'
-        f' itself or by the orchestrator.{old}',
+        f'The Claude plan on {machine} has {left:.0f}% left of {line.get("label", "the window")}. The reserve'
+        f' the owner keeps is {percent}%, and it shrinks towards the reset: now it is {now_is}.'
+        f' Until it resets, on {until}, nothing starts by itself or by the orchestrator.{old}',
     )
 
 
@@ -1045,12 +1147,25 @@ def _run_prompt(here: Scene, line: Row) -> str:
     older_ones = projects.counted(len(open) - KNOWN, 'older one')
     more = f'\nAnd {older_ones}, to be found with `search`.' if len(open) > KNOWN else ''
     cost = f', and ${line["cost"]:g} at API prices as Claude counts it' if line['cost'] else ''
+    before = here.store.all(
+        'SELECT started FROM sessions WHERE project = ? AND schedule = ? ORDER BY started DESC LIMIT 2',
+        here.id,
+        line['id'],
+    )[1:]  # the newest is this one
+    last = datetime.fromtimestamp(before[0]['started'], UTC) if before else None
+    since = (
+        f'The one before this started on {last:%d %B %Y at %H:%M}'
+        f' UTC: what came onto {settings["branch"]} after that, nobody of this line has looked at.'
+        if last
+        else 'This is the first session of this line.'
+    )
     parts = [
         f'You are the session on a schedule called {line["name"]}. Nobody wrote a ticket for this and nobody'
         ' reads along. Do once what your role says, and stop.',
         f'What to look for, as {line["by"] or "the owner"} wrote it on the schedule:\n{line["look"]}'
         if line['look'].strip()
         else '',
+        since,
         f'You work in a copy of the repository that is thrown away, on the newest {settings["branch"]}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
         f"The project's check: {settings['check']}" if settings['check'] else '',
@@ -1633,6 +1748,8 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
         revoke(store, session=id)
         hearing.over(store, id)
         _forget_permissions(store, one, 'The session ended')
+        if one['role'] == crew.CHALLENGER and one['state'] not in OVER:  # once: its end is told once
+            _tell_findings(store, one, state, why)
         if one['schedule'] is not None and one['state'] not in OVER:
             _note_run(store, one, state, why)
         if one['project'] and one['ticket']:
@@ -1662,6 +1779,12 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
                 )
     store.tell(one['project'] or '', 'sessions')
     store.tell(one['project'] or '', 'asks')
+
+
+def handed(store: Store, ask: Row) -> None:
+    """The hub gave a permission's answer to the program that asked: so it is no longer for words."""
+    if ask['kind'] == 'permission':
+        store.set('asks', {'id': ask['id']}, told=1)
 
 
 def _forget_permissions(store: Store, one: Row, why: str, only: list[str] | None = None) -> None:
@@ -1759,6 +1882,9 @@ def _hear_lines(store: Store, one: Row, news: Row) -> None:
 def _hear_line(store: Store, one: Row, kind: str, text: str, mark: str = '') -> None:
     _log(store, one['id'], kind, text, mark=mark)
     if kind == 'said':
+        if one['role'] == crew.CHALLENGER:  # its findings are all its words, not only the last line
+            so_far = store.one('SELECT said FROM sessions WHERE id = ?', one['id'])['said']
+            text = f'{so_far}\n\n{text}' if so_far else text
         store.set('sessions', {'id': one['id']}, said=text)
         if is_lead(one):
             _keep(store, one['project'], crew.ORCHESTRATOR, text)
@@ -1892,6 +2018,7 @@ def _details(store: Store, one: Row) -> Row:
         'base': settings['branch'],
         'role': one['role'],
         'lead': is_lead(one),
+        'reads_only': one['role'] in READ_ONLY,  # it reads, and its tools say so
         'role_text': role_text(store, project['id'], one['role'])
         + (f'\n\n{spoken.RULE}' if is_lead(one) else '')
         + (f'\n\n{RUN_RULE}' if one['schedule'] is not None else _keeps(store, one)),
@@ -1934,7 +2061,7 @@ def new_key(store: Store, name: str, id: str) -> str:
         who = who_has(store, key)
         if who is None:
             raise Refused('Somebody behind this session was let go, so it does not start.', 403)
-        who.may_add(one['project'])
+        who.may_add(one['project'], reading=True)  # a challenger reads: its key is made as any session's
         return key
 
 
@@ -2052,6 +2179,104 @@ def _start_lead(store: Store, who: Who, project: str, entries: list[spoken.Entry
     id = str(uuid.uuid4())
     _add_session(store, who, id, project, place, lead, lead, '', lead=True)
     return _tell(store, session(store, id), 'start', '', entries, branch='', folder='')
+
+
+# A challenge: a fresh look at a document, by a worker that knows nothing of the conversation
+
+CHALLENGE_TO = 20000  # characters of the document a challenger is given; more is refused
+
+
+def challenge(store: Store, who: Who, project: str, document: str, question: str) -> Row:
+    """The owner, or the orchestrator, asks for a challenge of a document of the project. The challenger is a
+    worker with no ticket and no branch: it is given the document and `question`, and nothing of the
+    conversation. It changes nothing (see `who.READ_ONLY`). Its findings come to the orchestrator's log once
+    (see `_tell_findings`). It takes a place and counts for the limits, as any session does."""
+    _may_challenge(store, who, project)
+    question = question.strip()
+    if not question:
+        raise Refused('Say what the challenge is to look at.')
+    if len(question) > TO_LEAD:
+        raise Refused(f'The question has {len(question)} characters; {TO_LEAD} is the most.')
+    body = docs.get(store, who, project, document)['body']
+    if len(body) > CHALLENGE_TO:
+        raise Refused(
+            f'The document has {len(body)} characters; {CHALLENGE_TO} is the most a challenge gets.'
+        )
+    role, id = crew.CHALLENGER, str(uuid.uuid4())
+    with store.change():
+        _check_may_start(who)
+        role_text(store, project, role)  # one that nobody wrote yet does not start
+        here = Scene(store, project)
+        wish = Wish(NO_TICKET, who, role)
+        if why := _plan_holds(here, wish):
+            raise Refused(why.text, 409)
+        _check_agent(store, project, role)
+        _check_ceilings(store, project, None)
+        place, why = _place(here, wish)
+        if why:
+            raise Refused(why.text, 409)
+        _add_session(store, who, id, project, place, role, role, '')
+        _tell(store, session(store, id), 'start', _challenge_prompt(document, body, question), [],
+              branch='', folder='')  # fmt: skip
+    store.tell(project, 'sessions')
+    return session(store, id)
+
+
+def _may_challenge(store: Store, who: Who, project: str) -> None:
+    """Only the owner and the orchestrator. Not a worker, nor a member, nor a session opened by hand."""
+    who.may_change(project)
+    if who.owner and who.session is None:
+        return
+    if who.kind == 'agent' and who.session and session(store, who.session)['role'] == crew.ORCHESTRATOR:
+        return
+    raise Refused('Only the owner and the orchestrator ask for a challenge.', 403)
+
+
+def _challenge_prompt(document: str, body: str, question: str) -> str:
+    return f'Challenge this. The question: {question}\n\nThe document {document}:\n\n{body}'
+
+
+def _tell_findings(store: Store, one: Row, state: str, why: str) -> None:
+    """What a challenger says when it is over goes to the orchestrator's log and to the orchestrator, whole. A
+    challenger that ended without findings says so, once. Kept in `findings` until it may be told: nothing is
+    lost on a restart (see `_tell_waiting`)."""
+    if state == 'ended' and one['said']:
+        kind, words = 'challenged', one['said']
+    else:
+        kind, words = 'challenge_failed', ' '.join((why or 'no findings came out').split())[:600]
+    row = {'id': new_id(), 'project': one['project'], 'challenger': one['name'], 'kind': kind, 'words': words}
+    store.add('findings', **row, at=now(), woke=0, told=None)
+    _deliver_finding(store, one['project'], row)
+
+
+def _deliver_finding(store: Store, project: str, row: Row) -> None:
+    """To the orchestrator that is there now, or woken now where Kairos may: as a waiting question is."""
+    current = orchestrator(store, project)
+    at_work = bool(current and current['state'] in AT_WORK)
+    if not at_work and _wake_block(store, project):
+        return
+    with suppress(Refused):  # the plan holds, or the day is full: the next round tries again
+        _tell_finding(store, project, row, woke=not at_work)
+
+
+def _tell_finding(store: Store, project: str, row: Row, woke: bool) -> None:
+    """The findings are put to the orchestrator once, in its log with the name of the challenger."""
+    with store.change():
+        if store.run(
+            'UPDATE findings SET told = ?, woke = ? WHERE id = ? AND told IS NULL',
+            now(),
+            int(woke),
+            row['id'],
+        ):
+            words = row['words']
+            _to_lead(
+                store,
+                KAIROS,
+                project,
+                row['challenger'],
+                words,
+                [spoken.by(Who('agent', row['challenger']), row['kind'], words)],
+            )
 
 
 # Questions from a session opened by hand to the orchestrator, and its answer
@@ -2221,10 +2446,16 @@ def apart(project: str) -> Generator[None]:
         print(f'kairos: a round of the clock failed for {project}: {problem!r}', flush=True)
 
 
-def _full_line(place: Row) -> Row | None:
-    """The first limit of the plan on this machine that is nearly used up."""
+def _full_line(place: Row, at: float) -> Row | None:
+    """The first limit of the plan on this machine that is nearly used up, and whose reading still counts."""
     lines = place['report'].get('plan') or []
-    return next((line for line in lines if line.get('percent', 0) >= PLAN_FULL), None)
+    return next(
+        (
+            line for line in lines
+            if line.get('percent', 0) >= PLAN_FULL and reading_counts(line.get('reset_at'), at)
+        ),
+        None,
+    )  # fmt: skip
 
 
 # The orchestrator as coordinator
@@ -2291,6 +2522,8 @@ def _tell_waiting(store: Store, project: str) -> None:
             _tell_question(store, KAIROS, project, row['id'], row['asker'], row['question'], woke=not at_work)
         except Refused:
             continue  # no machine is on, or the day is full: the next round tries again
+    for row in store.all('SELECT * FROM findings WHERE project = ? AND told IS NULL ORDER BY at', project):
+        _deliver_finding(store, project, row)
 
 
 TOLD = 'told'  # the name of the mark up to where the orchestrator was told what happened
@@ -2338,9 +2571,12 @@ def _wake_block(store: Store, project: str) -> str:
     before = store.all(
         "SELECT at FROM messages WHERE project = ? AND lead = ? AND person = '' AND who = 'Kairos' AND at > ?"
         " UNION ALL SELECT told AS at FROM lead_questions WHERE project = ? AND lead = ? AND person = ''"
-        ' AND woke = 1 AND told > ? ORDER BY at',
+        ' AND woke = 1 AND told > ?'
+        ' UNION ALL SELECT told AS at FROM findings WHERE project = ? AND woke = 1 AND told > ?'
+        ' ORDER BY at',
         project, crew.ORCHESTRATOR, now() - 3600,
         project, crew.ORCHESTRATOR, now() - 3600,
+        project, now() - 3600,
     )  # fmt: skip
     if len(before) >= TOLD_AN_HOUR:
         return 'it was woken too often in the last hour'

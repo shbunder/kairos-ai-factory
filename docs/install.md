@@ -33,6 +33,18 @@ systemctl --user enable --now kairos-runner
 | `name`, `kind` | Another name for the machine; `server`, `laptop` or `computer` |
 | `[headers]` | Sent with every call, for a door in front of the hub |
 | `[environment]` | Given to the coding agent, like `ANTHROPIC_API_KEY` to use an API key instead of a Claude plan |
+| `pass_env` | Names of variables of this machine's own environment that sessions are given too. Nothing by default. A Mac whose push over SSH needs the agent (a key with a passphrase) may name `SSH_AUTH_SOCK` here, and then every session on it gets your SSH agent. See *What a session gets* in `how-it-works.md` |
+
+A session is given the list in *What a session gets* in `how-it-works.md`, and no more. Variables people most often miss, and that a session does not get unless the machine names them in `pass_env`:
+
+- `SSH_AUTH_SOCK`: the address of the SSH agent, for a push over SSH with a key that has a passphrase, as on a Mac.
+- `GH_TOKEN` and `GITHUB_TOKEN`: `gh`, and git over `https` with a token.
+- `GIT_SSH_COMMAND`: an `ssh` other than the default one.
+- `DOCKER_HOST`: a Docker that is not the default socket.
+- `DISPLAY` and `WAYLAND_DISPLAY`: a browser that a project's tests open on the screen.
+- `LD_LIBRARY_PATH`: libraries a project's tests load from a folder of their own.
+
+A variable a project needs that is not on this list is named here, by the owner, in `pass_env`, and then every session on the machine gets it.
 
 A session can do on a machine what its user can. If that user also holds things a session should never reach, make a user of its own for the runner.
 
@@ -68,7 +80,7 @@ This needs a key for Claude Code. The machine's own key only takes work, and you
 ## From outside, through Cloudflare
 
 1. A tunnel with `factory.example.com` to `http://localhost:7450`.
-2. Cloudflare Access in front: an application for the whole host name that lets in only your own address, and later the ones you invite.
+2. Cloudflare Access in front: an application for the whole host name that lets in only your own address, and later the ones you invite. Each host name needs its own Access application. One application that covers two host names lets a sign-in at one count at the other, and the hub takes any sign-in Access gives it as somebody's. The one exception is the plugin's application in step 3. A name the hub does not answer to gets *Not here*, whatever its sign-in.
 3. A way through for programs. For **runners**, a service token: make one in Access, add a policy with the action *Service Auth* for it to the application, and join with it. Nothing opens to the world:
 
    ```sh
@@ -78,7 +90,7 @@ This needs a key for Claude Code. The machine's own key only takes work, and you
 
    It asks for the machine's key, then for the ID and the secret of the token.
 
-   The **plugin** on another machine (see `kairos connect` above) cannot send a service token yet. It needs a second Access application with the policy *Bypass* for the paths `/mcp` and `/api/agent`. Programs go there with a Kairos key of their own; without one they get nothing.
+   The **plugin** on another machine (see `kairos connect` above) cannot send a service token yet. So it is the one exception to step 2: a second Access application on the same host name, with the policy *Bypass* for the paths `/mcp` and `/api/agent`. Programs go there with a Kairos key of their own; without one they get nothing.
 4. `~/.config/kairos/hub.env`, then `systemctl --user restart kairos-hub`:
 
 ```sh

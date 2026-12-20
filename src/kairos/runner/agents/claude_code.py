@@ -4,7 +4,6 @@ The sign-in is never read, copied or sent anywhere.
 """
 
 import json
-import os
 import re
 import shlex
 import shutil
@@ -12,11 +11,14 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from kairos.errors import Refused
+from kairos.runner import reading
 from kairos.runner.agents import Heard, Order, claude_window
 from kairos.runner.config import without
 from kairos.runner.machine import ask
@@ -24,17 +26,15 @@ from kairos.store import Row
 
 # The orchestrator hands out the work; it has no hands of its own.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
+# A challenger has no tool of Claude Code's own: no file, shell or web tool. Its files come from one MCP
+# server, which serves one commit of the repository and nothing else (see reading.py). "" is none.
+CHALLENGER_TOOLS = ''
 # Where the plugin comes from, and the name it has once it is there.
 MARKETPLACE = 'shbunder/kairos-ai-factory'
 MARKETPLACE_NAME = 'kairos'
 PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
-
-
-def _clean_environment() -> dict[str, str]:
-    """Without what a surrounding Claude session or a forgotten key would leave behind."""
-    return {k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE', 'ANTHROPIC_'))}
 
 
 class ClaudeCode:
@@ -49,7 +49,11 @@ class ClaudeCode:
         tools.touch(mode=0o600)
         headers = {**order.headers, 'Authorization': f'Bearer {order.key}'}
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
-        tools.write_text(json.dumps({'mcpServers': {'kairos': kairos}}))
+        servers: Row = {'kairos': kairos}
+        if order.reads_only:  # the files of the commit it is given, from the runner's own clone
+            told = reading.command(order.folder / '.git', order.commit)
+            servers[reading.NAME] = {'type': 'stdio', 'command': told[0], 'args': told[1:]}
+        tools.write_text(json.dumps({'mcpServers': servers}))
         # A name somebody chose: at the start of an option's value, a dash would make it another option.
         name = ' '.join(order.name.split()).lstrip('- ') or order.role
         command = [
@@ -57,31 +61,39 @@ class ClaudeCode:
             '--output-format', 'stream-json',
             '--replay-user-messages',  # it repeats each message at the moment it reads it
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
-            '--permission-mode', order.permission_mode, '--append-system-prompt', order.role_text,
-            '--setting-sources', 'project', '--settings', json.dumps(self._settings(order.notes)),
+            '--permission-mode', order.permission_mode, '--append-system-prompt', _prompt(order),
+            # No settings of the project or the user are read: a settings file's hooks would run, and a
+            # session could write one itself. Its CLAUDE.md comes in the prompt above. Skills and agents of
+            # .claude are not read either (checked with the real Claude, 2.1.352).
+            '--setting-sources', '', '--settings',
+            json.dumps(self._settings(order.notes, reads=order.reads_only)),
             '--mcp-config', str(tools), '--strict-mcp-config',
         ]  # fmt: skip
         if order.most_cost:
             command += ['--max-budget-usd', f'{order.most_cost:.2f}']
         if order.lead:
             command += ['--tools', READ_ONLY]
+        if order.reads_only:
+            command += ['--tools', CHALLENGER_TOOLS]
         if order.model:
             command += ['--model', order.model]
         return command
 
-    def _settings(self, notes: Path) -> Row:
+    def _settings(self, notes: Path, reads: bool = False) -> Row:
         # -I: a file in the folder it works in must not stand in for one of ours.
         told = shlex.quote(str(notes / claude_window.NOTED))
         command = f'"{sys.executable}" -I -m kairos.runner.approve {told}'
         approve = {'type': 'command', 'command': command, 'timeout': 43200}
+        hooks: dict[str, list[Row]] = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
+        allow = ['mcp__kairos'] + ([f'mcp__{reading.NAME}'] if reads else [])
         return {
-            'permissions': {'allow': ['mcp__kairos'], 'disableBypassPermissionsMode': 'disable'},
-            'hooks': {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]},
+            'permissions': {'allow': allow, 'disableBypassPermissionsMode': 'disable'},
+            'hooks': hooks,
         }
 
     def environment(self, order: Order) -> dict[str, str]:
+        # What the session is given is order.environment, made by Config.session_environment: nothing else.
         return {
-            **_clean_environment(),
             **order.environment,
             'KAIROS_ADDRESS': order.hub,
             'KAIROS_KEY': order.key,
@@ -138,16 +150,19 @@ class ClaudeCode:
     def farewell(self, owner: bool) -> str:
         return ''
 
-    def state(self) -> Row:
-        env = _clean_environment()
+    def state(self, environment: dict[str, str]) -> Row:
+        env = environment  # what a session is given: no agent, no bus, no secret of the runner
         out: Row = {'version': ask('claude', '--version', env=env)}
         login = _json(ask('claude', 'auth', 'status', '--json', env=env)) or {}
         if login.get('loggedIn') is False:
             out['trouble'] = 'Claude Code is signed out on this machine. Run: claude auth login'
         if ends := login.get('loginExpiresAt'):
             out['signed_in_until'] = datetime.fromisoformat(ends).timestamp()
-        out['plan'] = _plan(ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env))
-        out['windows'] = _windows(out['plan'], time.time())
+        now = time.time()
+        out['plan'] = _plan_lines(
+            ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env), now
+        )
+        out['windows'] = _windows(out['plan'], now)
         return out
 
     def connect(self, address: str, key: str) -> None:
@@ -166,8 +181,8 @@ class ClaudeCode:
         _plugin('update', PLUGIN)
         _plugin('configure', PLUGIN, '--values-stdin', given=json.dumps({'address': address, 'key': key}))
 
-    def others(self) -> list[Row] | None:
-        listed = _json(ask('claude', 'agents', '--json', env=_clean_environment()))
+    def others(self, environment: dict[str, str]) -> list[Row] | None:
+        listed = _json(ask('claude', 'agents', '--json', env=environment))
         if listed is None:
             return None
         return [
@@ -182,6 +197,14 @@ class ClaudeCode:
             for one in listed
             if one.get('sessionId')
         ]
+
+
+def _prompt(order: Order) -> str:
+    """The role text, then the CLAUDE.md of the session's folder: the project's instructions, as the folder
+    has them. Claude Code reads a CLAUDE.md only together with the settings, which a session does not read."""
+    told = order.folder / 'CLAUDE.md'
+    project = told.read_text(errors='replace') if told.is_file() else ''
+    return '\n\n'.join(part for part in (order.role_text, project) if part)
 
 
 def _from_elsewhere() -> bool:
@@ -246,41 +269,76 @@ WINDOWS = {
     'Current week (all models)': ('week', 'the weekly window', 7 * DAY),
     'Current session': ('five_hour', 'the five-hour window', 5 * 3600.0),
 }
+# What a reset reads as: `Dec 25, 2am (UTC)`, `Dec 25 at 3:30am (Europe/Brussels)`, or `6pm`. The month, the
+# day and the zone in brackets are each optional. The zone is an IANA name, or UTC.
 RESET = re.compile(
-    r'(?:([A-Za-z]{3}) (\d{1,2}), )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(UTC\))?', re.IGNORECASE
+    r'(?:([A-Za-z]{3}) (\d{1,2}),?(?: at)? )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^()]+)\))?',
+    re.IGNORECASE,
 )
 
 
+def _zone(name: str) -> tzinfo | None:
+    """The zone a reset names: `UTC`, or a name such as `Europe/Brussels`. None when this machine does not
+    know it."""
+    if name == 'UTC':
+        return UTC
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+
+
 def _when(text: str, now: float) -> int | None:
-    """`Dec 25, 2am (UTC)` as unix seconds. Claude Code gives no year: it is this year, or the next one when
-    that was half a year ago. `6pm` alone is the next such time of day after now. Without `(UTC)` the time is
-    this machine's."""
+    """`Dec 25, 2am (UTC)` or `Dec 25 at 3am (Europe/Brussels)` as unix seconds, on the zone's own clock with
+    its summer and winter time. Claude Code gives no year: it is the year that puts the reset nearest to now,
+    so a January reset read in December is the coming one. `6pm` alone is the next such time of day after now.
+    Without a zone the time is this machine's. None when the text is not a reset, or its zone or hour is not
+    one this machine can read."""
     found = RESET.fullmatch(text.strip())
     if found is None:
         return None
-    month, day, hour, minute, half = found.groups()
-    hour = int(hour) % 12 + (12 if half.lower() == 'pm' else 0)
-    zone = UTC if 'UTC' in text else None
-    if month is None:
-        at = datetime.fromtimestamp(now, zone).replace(
-            hour=hour, minute=int(minute or 0), second=0, microsecond=0
-        )
-        if at.timestamp() <= now:
-            at += timedelta(days=1)
-        return int(at.timestamp())
-    year = datetime.fromtimestamp(now, zone).year
-    try:
-        at = datetime(
-            year, datetime.strptime(month, '%b').month, int(day), hour, int(minute or 0), tzinfo=zone
-        )
-    except ValueError:
+    month, day, hour, minute, half, name = found.groups()
+    hour, minute = int(hour), int(minute or 0)
+    if not (1 <= hour <= 12 and minute < 60):
         return None
-    if at.timestamp() < now - HALF_A_YEAR:
-        at = at.replace(year=year + 1)
+    hour = hour % 12 + (12 if half.lower() == 'pm' else 0)
+    zone = _zone(name) if name else None
+    if name and zone is None:
+        return None
+    if month is None:
+        return _time_of_day(hour, minute, zone, now)
+    return _date(month, day, hour, minute, zone, now)
+
+
+def _time_of_day(hour: int, minute: int, zone: tzinfo | None, now: float) -> int:
+    at = datetime.fromtimestamp(now, zone).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if at.timestamp() <= now:
+        at += timedelta(days=1)
     return int(at.timestamp())
 
 
-HALF_A_YEAR = 182 * 86400.0
+def _date(month: str, day: str, hour: int, minute: int, zone: tzinfo | None, now: float) -> int | None:
+    try:
+        number = datetime.strptime(month, '%b').month
+    except ValueError:
+        return None
+    year = datetime.fromtimestamp(now, zone).year
+    options = []
+    for one in (year - 1, year, year + 1):
+        with suppress(ValueError):  # such as the 29th of February in a year without one
+            options.append(datetime(one, number, int(day), hour, minute, tzinfo=zone))
+    if not options:
+        return None
+    return int(min(options, key=lambda at: abs(at.timestamp() - now)).timestamp())
+
+
+def _plan_lines(text: str, now: float) -> list[Row]:
+    """The lines of the plan as the hub gets them, each with the unix time of its reset: None where the reset
+    cannot be read here. The hub names such a line, and it holds nothing."""
+    lines = _plan(text)
+    for line in lines:
+        line['reset_at'] = _when(line['resets'], now)
+    return lines
 
 
 def _windows(lines: list[Row], now: float) -> list[Row]:

@@ -8,6 +8,8 @@ import re
 import shutil
 import subprocess
 import threading
+import unicodedata
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from kairos.errors import Refused
@@ -20,6 +22,14 @@ _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
 _ID = re.compile(r'[a-z][a-z0-9-]*')  # a project
 
 ONCE = 'once'  # the folder with the copies that are thrown away
+WORK = 'work'  # the folder with one worktree per branch
+CLAUDE = '.claude'  # the folder of Claude's settings
+# What Claude Code keeps in .claude, reads as text when it starts, and runs nothing from: rules/ and
+# output-styles/. Skills, commands and agents can define hooks and permissions that act in a session, and
+# workflows/ runs code, so none of them is on the list. Looked up in the Claude Code docs, "The .claude
+# directory" (https://code.claude.com/docs/en/claude-directory). A session started by the runner reads none
+# of these (`--setting-sources` is empty, see claude_code.py); the folder is still kept as main has it.
+INERT = ('output-styles', 'rules')
 # Where git is told to push from such a copy: no address, and it says why.
 NO_PUSH = '/a-session-on-a-schedule-does-not-push'
 NO_PUSH_HOOK = '#!/bin/sh\necho "A session on a schedule does not push." >&2\nexit 1\n'
@@ -35,7 +45,11 @@ class Workspaces:
         self._adds: dict[tuple[str, str], bool] = {}
         self._landed: set[str] = set()  # commits whose work was seen on the main branch: it stays there
 
-    def _git(self, folder: Path, *words: str, wait: float = 300) -> str:
+    def _git(
+        self, folder: Path, *words: str, wait: float = 300, environ: Mapping[str, str] | None = None
+    ) -> str:
+        """`environ`: what git runs with. The runner's own by default; a check of what a session can do passes
+        what a session is given, so that it asks the way a session asks."""
         own = [
             part for given, used in self.rewrite.items() for part in ('-c', f'url.{used}.insteadOf={given}')
         ]
@@ -45,7 +59,11 @@ class Workspaces:
             text=True,
             timeout=wait,
             stdin=subprocess.DEVNULL,
-            env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_ALLOW_PROTOCOL': PROTOCOLS},
+            env={
+                **(os.environ if environ is None else environ),
+                'GIT_TERMINAL_PROMPT': '0',
+                'GIT_ALLOW_PROTOCOL': PROTOCOLS,
+            },
         )
         if done.returncode:
             raise Refused(f'git {words[0]}: {done.stderr.strip()[-600:]}')
@@ -68,9 +86,9 @@ class Workspaces:
             self._git(folder, 'fetch', '--quiet', '--prune', 'origin')
         return folder
 
-    def cannot_push(self, project: str) -> str:
-        """Why a session here could not push its work, or nothing. Asks the repository's server and sends
-        nothing."""
+    def cannot_push(self, project: str, environ: Mapping[str, str]) -> str:
+        """Why a session here could not push its work, or nothing. `environ` is what a session is given, so
+        the push is tried the way a session's is. Asks the repository's server and sends nothing."""
         try:
             self._git(
                 self.clone(project),
@@ -80,6 +98,7 @@ class Workspaces:
                 'origin',
                 'HEAD:refs/heads/kairos/try',
                 wait=60,
+                environ=environ,
             )
         except Refused as no:
             return no.said
@@ -98,7 +117,7 @@ class Workspaces:
         """A folder of its own for this branch. The same branch always gets the same folder."""
         branch = _branch(branch)
         main = self.refresh(project, repo)
-        folder = self.root / project / 'work' / branch.replace('/', '--')
+        folder = self.root / project / WORK / branch.replace('/', '--')
         with self._lock:
             if (folder / '.git').exists():
                 return folder
@@ -153,6 +172,65 @@ class Workspaces:
         """What a runner that is gone left. No program works there any more."""
         for folder in self.root.glob(f'*/{ONCE}/*'):
             self.throw_away(folder)
+
+    def same_settings(self, project: str, base: str, folder: Path) -> None:
+        """Refuses unless what stands in this folder's `.claude`, and at the top under any name a file
+        system could take for it, is what main has there. Claude Code runs the hooks and settings of `.claude`
+        outside the permission checks, so a branch that changed them runs them. The folders on the list
+        (`INERT`) run nothing and are not compared; nothing inside them is read.
+
+        Each entry is compared by its exact name and kind, and a file by the object git would store for it.
+        Git's own filters run on the folder's copy (line ends, and what the folder's attributes say), so a
+        difference in line ends alone counts only where git stores it. No name is folded to match another.
+        Main is what the last fetch had: every road to a session fetches first (`refresh`), so
+        `origin/<base>` is never older than that start."""
+        ref = f'origin/{_branch(base)}'
+        try:
+            theirs = self._main_claude(self.clone(project), ref)
+            here = _folder_claude(folder, lambda rel: self._stored(folder, rel))
+        except (Refused, OSError, ValueError, subprocess.SubprocessError):
+            raise Refused(_cannot_compare(base)) from None
+        differ = _differ(here, theirs, base)
+        if differ:
+            raise Refused(_refuse(differ, base, _step(folder, base)))
+
+    def _stored(self, folder: Path, rel: str) -> str:
+        """The object id git stores for this file of the folder, with git's filters run as on a commit."""
+        return self._git(folder, 'hash-object', f'--path={rel}', '--', rel)
+
+    def _main_claude(self, main: Path, ref: str) -> dict[str, tuple[str, str]]:
+        """What `ref` has under any name a file system could take for `.claude`, by path: its kind and, for a
+        file, the object id git stores for it. Read from git's tree, so no filter runs."""
+        out: dict[str, tuple[str, str]] = {}
+        for line in self._git(main, 'ls-tree', '-r', '-t', '-z', ref).split('\0'):
+            if not line:
+                continue
+            meta, path = line.split('\t', 1)
+            mode, kind, sha = meta.split()
+            if not _is_claude_name(path.split('/')[0]) or _inside_inert(path):
+                continue
+            if kind == 'tree':
+                out[path] = ('folder', '')
+            elif mode == '120000':
+                out[path] = ('link', self._object(main, sha).decode('utf-8', 'surrogateescape'))
+            elif kind == 'blob':
+                out[path] = ('file', sha)
+            else:
+                out[path] = ('other', '')
+        return out
+
+    def _object(self, main: Path, sha: str) -> bytes:
+        """The bytes git stores for this object, as committed: no filter, so no line ends are changed."""
+        done = subprocess.run(
+            ['git', '-C', str(main), 'cat-file', 'blob', sha],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=300,
+            check=False,
+        )
+        if done.returncode:
+            raise Refused('git cat-file: an object could not be read')
+        return done.stdout
 
     def branches(self, project: str, base: str) -> list[Row]:
         """Each branch, here or on the repository's server: how far from the main branch, and where."""
@@ -254,3 +332,110 @@ def _branch(name: str) -> str:
     if not _BRANCH.fullmatch(name) or '..' in name or name.endswith(('/', '.lock')):
         raise Refused(f'{name} is not a branch name.')
     return name
+
+
+def _fold(name: str) -> str:
+    return unicodedata.normalize('NFKC', name).casefold()
+
+
+def _is_claude_name(name: str) -> bool:
+    """Whether a file system could take this name for `.claude`: casefold, Unicode normalised, compared."""
+    return _fold(name) == _fold(CLAUDE)
+
+
+def _is_inert_folder(path: str) -> bool:
+    return path in {f'{CLAUDE}/{name}' for name in INERT}
+
+
+def _inside_inert(path: str) -> bool:
+    """Below a folder of the list: not read as settings, and so not compared."""
+    return any(path.startswith(f'{CLAUDE}/{name}/') for name in INERT)
+
+
+def _folder_claude(folder: Path, stored: Callable[[str], str]) -> dict[str, tuple[str, str]]:
+    """What stands in this folder under any name a file system could take for `.claude`, by path, as
+    `Workspaces._main_claude` has main's. `stored` gives the object id of a file, by its path in the
+    folder."""
+    out: dict[str, tuple[str, str]] = {}
+    for top in folder.iterdir():
+        if _is_claude_name(top.name):
+            _entry(top, top.name, out, stored)
+    return out
+
+
+def _entry(path: Path, rel: str, out: dict[str, tuple[str, str]], stored: Callable[[str], str]) -> None:
+    if path.is_symlink():
+        out[rel] = ('link', os.readlink(path))
+    elif path.is_dir():
+        out[rel] = ('folder', '')
+        if not _is_inert_folder(rel):
+            for child in sorted(path.iterdir()):
+                _entry(child, f'{rel}/{child.name}', out, stored)
+    elif path.is_file():
+        out[rel] = ('file', stored(rel))
+    else:
+        out[rel] = ('other', '')
+
+
+def _word(entry: tuple[str, str]) -> str:
+    return {'file': 'a file', 'link': 'a link', 'folder': 'a folder'}.get(entry[0], 'something else')
+
+
+def _differ(here: dict[str, tuple[str, str]], theirs: dict[str, tuple[str, str]], base: str) -> list[str]:
+    """Each path that is not the same on both sides, in words. A folder of the list, and `.claude` itself
+    when it is a real folder that main does not have as something else, are judged by their own entries."""
+    differ = []
+    for path in sorted(set(here) | set(theirs)):
+        have, want = here.get(path), theirs.get(path)
+        if have == want:
+            continue
+        if have == ('folder', '') and (_is_inert_folder(path) or (path == CLAUDE and want in (None, have))):
+            continue
+        if have is None:
+            differ.append(f'{path} is missing here, and {base} has it')
+        elif want is None:
+            differ.append(f'{path} is {_word(have)} here, and {base} does not have it')
+        elif have[0] != want[0]:
+            differ.append(f'{path} is {_word(have)} here, and {base} has {_word(want)}')
+        else:
+            differ.append(f'{path} differs from {base}')
+    return differ
+
+
+def _cannot_compare(base: str) -> str:
+    return (
+        f'The Claude settings of this folder cannot be compared with {base}, so no session starts here: '
+        f'the branch {base} of the project could not be read. Check that this machine can reach the '
+        'repository and that the branch exists, then start again.'
+    )
+
+
+def _step(folder: Path, base: str) -> str:
+    """The step that works for this kind of folder, for each entry the refusal names. Each is followed by hand
+    in the tests."""
+    if folder.parent.name == ONCE:
+        return (
+            'This folder is kept for a session on a schedule. If it holds nothing you need, remove '
+            f'{folder}: the next run of that session makes it again from the newest {base}. Work in it that '
+            'was never pushed goes with it.'
+        )
+    if folder.parent.name == WORK:
+        return (
+            f'In {folder}, for each entry named above: where {base} has it, run `rm -rf <entry>` and then '
+            f'`git checkout origin/{base} -- <entry>`; where {base} does not, run '
+            '`git rm -rf --ignore-unmatch <entry>` and then `rm -rf <entry>`. Then commit what changed, if '
+            'anything, and start again. Or have '
+            f'the owner bring the change to {base} by hand.'
+        )
+    return (
+        f'In {folder}, for each entry named above: run `rm -rf <entry>`, and where {base} has it, run '
+        f'`git checkout origin/{base} -- <entry>`. Then start again.'
+    )
+
+
+def _refuse(differ: list[str], base: str, step: str) -> str:
+    return (
+        f'This folder has Claude settings that differ from {base}, the main branch of the project: '
+        f'{"; ".join(differ)}. A session reads nothing from .claude, but the runner keeps that folder as '
+        f'main has it, so no session starts here. {step}'
+    )

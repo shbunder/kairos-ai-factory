@@ -24,3 +24,16 @@ def test_another_name_finds_nothing(store: Store, tmp_path: Path, name: str) -> 
 )
 def test_its_own_names_open_it(store: Store, tmp_path: Path, name: str) -> None:
     assert web(store, tmp_path).get('/api/health', headers={'host': name}).json() == {'ok': True}
+
+
+def test_a_name_that_is_not_its_own_passes_on_no_sign_in(store: Store, tmp_path: Path) -> None:
+    """Nothing is passed on to another program, so the sign-in of a front name never reaches one. The
+    hub itself reads the sign-in from its own name only."""
+    told = {
+        'cf-access-jwt-assertion': 'made.up.token',
+        'Authorization': 'Bearer kairos_owner_made_up',
+        'Cookie': 'CF_Authorization=made.up; kairos=made.up',
+    }
+    answer = web(store, tmp_path).get('/api/health', headers={'host': 'other.example.com', **told})
+    assert answer.status_code == 404
+    assert answer.text == 'Not here.'

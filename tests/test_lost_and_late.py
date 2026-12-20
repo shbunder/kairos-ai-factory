@@ -1,5 +1,6 @@
 """What happens when news is late, gets lost, or comes at the same time as other news."""
 
+import os
 import socket
 import subprocess
 import sys
@@ -120,9 +121,9 @@ def test_a_program_that_cannot_tell_is_not_an_empty_list(
     fake: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert ClaudeCode().others() == []
+    assert ClaudeCode().others(dict(os.environ)) == []
     monkeypatch.setenv('FAKE_AGENTS', 'not what you expect')
-    assert ClaudeCode().others() is None
+    assert ClaudeCode().others(dict(os.environ)) is None
 
 
 def test_stopping_the_runner_fails_no_session(go: Callable[..., Floor]) -> None:

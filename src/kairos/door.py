@@ -97,10 +97,14 @@ class Door:
         try:
             key = self._access_key(team, str(jwt.get_unverified_header(token).get('kid')))
             told = jwt.decode(
-                token, key, algorithms=['RS256'], audience=self.settings.access_audience, issuer=team
-            )
+                token, key, algorithms=['RS256'], audience=self.settings.access_audience, issuer=team,
+                options={'require': ['exp']},
+            )  # fmt: skip
         except jwt.PyJWTError:
             return ''
+        end = told.get('exp')
+        if isinstance(end, bool) or not isinstance(end, int | float):
+            return ''  # an end that is not a number: nobody can say when this sign-in stops
         return one_spelling(str(told.get('email') or ''))
 
     def who(self, request: Request) -> Who:

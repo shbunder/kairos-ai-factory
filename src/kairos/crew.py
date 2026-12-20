@@ -7,12 +7,15 @@ A session is one run of one agent. A session somebody opened by hand is that per
 
 import re
 
-from kairos import projects
+from kairos import clock, projects
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import MEMBER, ROLES, Who, one_spelling
 
 ORCHESTRATOR = projects.ORCHESTRATOR  # hands tickets to the workers, and hears the board
+CHALLENGER = (
+    'challenger'  # a worker that gives a fresh look at a document: no ticket, no schedule, changes nothing
+)
 PERSON = '@'  # an assignee that begins with this is a person, so no agent's id looks like one
 OWNER = {'kind': 'person', 'id': '@owner', 'name': 'The owner'}
 
@@ -62,6 +65,13 @@ def called(project: Row, session: Row) -> str:
 def check_worker(settings: Row, id: str) -> None:
     if agent(settings, id)['lead']:
         raise Refused('The orchestrator works for the whole project, not on a ticket.')
+
+
+def check_ticket_worker(settings: Row, id: str) -> None:
+    """For a session that is given a ticket. A challenger is never one: it is asked for on a document."""
+    check_worker(settings, id)
+    if id == CHALLENGER:
+        raise Refused('A challenger is asked for on a document, not on a ticket.', 403)
 
 
 def program(settings: Row, id: str) -> str:
@@ -219,12 +229,17 @@ def _put_down_all(store: Store, id: str, project: str) -> None:
         project,
         id,
     )
-    store.run(
-        "UPDATE sessions SET ticket = NULL, state = CASE machine WHEN '' THEN 'ended' ELSE state END,"
-        ' updated = ? WHERE ours = 0 AND person = ? AND project = ?',
-        now(),
-        id,
-        project,
+    clock.around(
+        store,
+        'ours = 0 AND person = ? AND project = ?',
+        (id, project),
+        lambda: store.run(
+            "UPDATE sessions SET ticket = NULL, state = CASE machine WHEN '' THEN 'ended' ELSE state END,"
+            ' updated = ? WHERE ours = 0 AND person = ? AND project = ?',
+            now(),
+            id,
+            project,
+        ),
     )
     store.tell(project, 'tickets')
     store.tell(project, 'sessions')

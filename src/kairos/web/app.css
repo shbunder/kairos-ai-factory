@@ -57,7 +57,8 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 /* What waits for the owner */
 .asks { display: grid; gap: 10px; }
 .ask { background: color-mix(in srgb, var(--bronze-deep) 40%, var(--low)); border-radius: 9px; padding: 12px 14px; display: grid; gap: 8px; }
-.ask h3 { font-size: 14px; font-weight: 600; text-wrap: pretty; }
+.ask h3 { font-size: 14px; font-weight: 600; text-wrap: pretty; overflow-wrap: anywhere; }
+.ask:focus-visible { outline: 2px solid var(--bronze); outline-offset: 2px; }
 .ask .advice { color: var(--dim); max-width: 78ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask pre { margin: 0; padding: 8px 10px; background: var(--lowest); border-radius: 6px; font: 12px/18px var(--mono); overflow: auto; max-height: 180px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The answers stand under each other, numbered, each with what it means: one click picks it. The last is your own words. */
@@ -71,6 +72,9 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .ask .advised { margin-left: 8px; font-size: 11px; font-weight: 500; color: var(--bronze); }
 .ask form.opt { align-items: center; } .ask form.opt input { flex: 1; min-width: 0; border: 0; background: none; outline: 0; padding: 0; }
 .ask .onway { display: flex; gap: 6px; align-items: baseline; color: var(--dim); }
+/* Answered: the answers keep their space, hidden and so not pressable; the line lies in that space (KAI-219). */
+.ask .answers.said { position: relative; } .ask .answers.said > :not(.onway) { visibility: hidden; }
+.ask .answers.said .onway { position: absolute; inset: 0; align-items: flex-start; padding: 10px 2px; }
 .ask .refused { color: var(--trouble); display: flex; gap: 6px; align-items: baseline; }
 .askbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 7px 16px; width: 100%; background: var(--bronze-deep); color: var(--bronze); font-weight: 500; }
 .askbar:hover { filter: brightness(1.12); }
@@ -216,6 +220,9 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
   .proj { grid-template-columns: minmax(0, 1fr) max-content; gap: 8px 14px; } .proj .split-bar { grid-column: 1 / -1; grid-row: 2; }
   .hero { gap: 14px; } .hero h1 { font-size: 23px; line-height: 29px; }
   .head .main-act { order: -1; } .head h1 { flex: none; } .head h1, .head .tool.phone-only { order: -2; }
+  /* A toolbar too wide for the phone takes a second line, so nothing is cut off (page-design rule 11). */
+  .head.toolbar { flex-wrap: wrap; row-gap: 8px; height: auto; min-height: 44px; overflow: visible; }
+  .head.toolbar .find { order: -1; flex: 1 1 160px; max-width: 240px; height: 44px; } .head.toolbar .main-act { min-height: 44px; }
   .head { overflow-x: auto; scrollbar-width: none; } .head > * { flex-shrink: 0; } .head > .cut, .head > .grow { flex-shrink: 1; } .veil { padding-top: 24px; }
 }
 
@@ -236,3 +243,9 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .msg.told { font-size: 12px; color: var(--faint); }
 .msg.told summary { cursor: pointer; }
 .msg.told div { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--line); }
+
+/* Where the time went: one line on a ticket, one line a week on the project's page (time.js). */
+.spent { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--dim); margin: -6px 0 16px; overflow-wrap: anywhere; }
+.spent b { font-weight: 500; color: var(--faint); }
+.week { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 6px 0; font-size: 14px; }
+.week .spent { margin: 0; }
