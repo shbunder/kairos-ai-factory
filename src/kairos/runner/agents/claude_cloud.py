@@ -29,7 +29,7 @@ from typing import Any, Self
 
 from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order
-from kairos.runner.agents.claude_code import ClaudeCode, _clean_environment
+from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.agents.claude_window import PLACE, plain, read, said, script, text_of, tmux, trust_step
 from kairos.store import Row
 
@@ -82,8 +82,7 @@ class ClaudeCloud(ClaudeCode):
         return [sys.executable, '-I', '-m', __name__, *place]
 
     def environment(self, order: Order) -> dict[str, str]:
-        clean = {k: v for k, v in _clean_environment().items() if k not in KEYS}
-        return {**clean, **order.environment}
+        return {k: v for k, v in order.environment.items() if k not in KEYS}
 
     def beside(self, order: Order) -> Callable[[], list[str]]:
         return list  # the cloud cannot ask
@@ -103,13 +102,13 @@ class ClaudeCloud(ClaudeCode):
     def farewell(self, owner: bool) -> str:
         return json.dumps({'stop': True, 'owner': owner})
 
-    def state(self) -> Row:
+    def state(self, environment: dict[str, str]) -> Row:
         return {}  # the sign-in and the plan are those of Claude Code on this machine
 
     def connect(self, address: str, key: str) -> None:
         """Nothing: the sessions a person opens on this machine are Claude Code's own."""
 
-    def others(self) -> list[Row]:
+    def others(self, environment: dict[str, str]) -> list[Row]:
         return []
 
 
@@ -179,13 +178,13 @@ class Screen(Shown):
     def __init__(self, name: str, folder: Path, notes: Path, env: dict[str, str], command: list[str]) -> None:
         super().__init__(name)
         self.last = notes / f'{name}.txt'  # what it showed when its program had left
-        start = notes / f'{name}.sh'
-        start.touch(mode=0o700)
+        self.start = notes / f'{name}.sh'  # holds the values until the window has read them; see open()
         # tmux hands down what it was started with, which may hold another session's key. The window stays a
         # moment after the end, so that its last words can be read.
         whole = f'unset {" ".join(KEYS)}; {shlex.join(command)}; echo "kairos-left $?"; {self._keep()}'
-        start.write_text(script(env, ['sh', '-c', whole]))
-        self._open = ('-d', '-s', name, '-x', '200', '-y', '50', '-c', str(folder), 'sh', str(start))
+        self._script = script(env, ['sh', '-c', whole])
+        self._open = ('-d', '-s', name, '-x', '200', '-y', '50', '-c', str(folder), 'sh', str(self.start))
+        self._given = env  # what the tmux server is started with, if none is there yet
 
     def _keep(self) -> str:
         """Whoever opened this window may be gone when its program leaves."""
@@ -197,7 +196,11 @@ class Screen(Shown):
     def open(self) -> None:
         self.close()
         self.last.unlink(missing_ok=True)
-        tmux('new-session', *self._open)
+        # Written each time the window is opened, and removed by the script once it has read the values.
+        self.start.unlink(missing_ok=True)
+        self.start.touch(mode=0o700)
+        self.start.write_text(self._script)
+        tmux('new-session', *self._open, env=self._given)
 
     def __enter__(self) -> Self:
         self.open()

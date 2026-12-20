@@ -14,7 +14,7 @@ import pytest
 from conftest import shelter, sheltered
 
 from kairos.runner import config
-from kairos.runner.agents.claude_code import ClaudeCode, _clean_environment
+from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
 from kairos.settings import Settings
@@ -76,7 +76,7 @@ def test_a_live_folder_and_a_live_hub_in_the_environment_are_taken_away(
         not {'KAIROS_DATA', 'KAIROS_ADDRESS', 'KAIROS_KEY', 'KAIROS_HEADERS', 'CLAUDE_PLUGIN_OPTION_ADDRESS'}
         & os.environ.keys()
     )
-    assert str(live) not in str(_clean_environment().values())
+    assert str(live) not in str(Config('http://127.0.0.1:9', 'kairos_machine_k3y', ()).session_environment())
 
 
 def test_a_test_gets_a_tmux_folder_of_its_own_and_ends_its_server_there(tmp_path: Path) -> None:
@@ -126,7 +126,8 @@ def test_the_claude_agent_lists_others_with_no_live_folder_or_key(
     own = tmp_path / 'own'
     shelter(own, monkeypatch)
 
-    assert ClaudeCode().others() == []
+    given = Config('http://127.0.0.1:9', 'kairos_machine_k3y', ()).session_environment()
+    assert ClaudeCode().others(given) == []
 
     seen = _recorded(log)
     assert seen['HOME'] == str(own / 'home')
@@ -141,7 +142,11 @@ def test_the_runners_report_of_others_runs_the_same_clean_call(
     monkeypatch.setenv('ANTHROPIC_API_KEY', 'left behind')
     own = tmp_path / 'own'
     home = shelter(own, monkeypatch)
-    runner = SimpleNamespace(agents={'claude-code': ClaudeCode()}, running={})
+    runner = SimpleNamespace(
+        agents={'claude-code': ClaudeCode()},
+        running={},
+        config=Config('http://127.0.0.1:9', 'kairos_machine_k3y', ()),
+    )
 
     assert Runner._others(runner) == []  # type: ignore[arg-type]
 

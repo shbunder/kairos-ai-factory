@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 
 from fastmcp import Client, FastMCP
@@ -73,13 +74,14 @@ def tip(folder: Path) -> str:
     return commit
 
 
-def probe(git_dir: Path, commit: str) -> None:
-    """Starts the server as Claude Code will, and asks it for its tools. Refused when it does not answer: then
-    no challenger begins, and the orchestrator is told why."""
+def probe(git_dir: Path, commit: str, given: Mapping[str, str]) -> None:
+    """Starts the server as Claude Code will, with what a session is given (`given`), and asks it for its
+    tools. Refused when it does not answer: then no challenger begins, and the orchestrator is told why."""
     told = command(git_dir, commit)
 
     async def asked() -> set[str]:
-        async with Client(StdioTransport(command=told[0], args=told[1:])) as client:
+        transport = StdioTransport(command=told[0], args=told[1:], env=dict(given))
+        async with Client(transport) as client:
             return {one.name for one in await client.list_tools()}
 
     try:
