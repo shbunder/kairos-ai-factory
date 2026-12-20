@@ -118,7 +118,7 @@ def said(words: list[Any], here: bool = False) -> list[Row]:
 
 def gather(store: Store, one: Row, job: Row) -> None:
     """What was said before and no session surely heard goes along in this job, the oldest first. It was meant
-    for whoever has this ticket; for a lead, who has none, for the next one in the same conversation."""
+    for whoever has this ticket; for the orchestrator, which has none, for the next orchestrator."""
     which = 's.project = ? AND s.ticket IS ? AND (s.ticket IS NOT NULL OR s.role = ?) AND s.lead_of IS ?'
     missed = store.all(
         'SELECT j.* FROM jobs j JOIN sessions s ON s.id = j.session'  # noqa: S608 - our own words

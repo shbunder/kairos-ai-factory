@@ -16,16 +16,7 @@ CHANGE: Shape = {
     'name': str, 'about': str, 'repo': str, 'archived': bool, 'settings': dict,
 }  # fmt: skip
 COLUMNS = ('backlog', 'active', 'closed')
-# By which people know a lead, on the page and in its agent's own app.
-COLOURS = ('blue', 'purple', 'pink', 'red', 'orange', 'yellow', 'green', 'cyan')
-
-# The leads a project starts with, beside the orchestrator. One from before gets them when its owner asks:
-# see `crew.add_leads`.
-LEADS: list[Row] = [
-    {'id': 'product', 'name': 'Product', 'machine': '', 'at_once': 0, 'lead': True},
-    {'id': 'design', 'name': 'Design', 'machine': '', 'at_once': 0, 'lead': True},
-    {'id': 'architect', 'name': 'Architect', 'machine': '', 'at_once': 0, 'lead': True},
-]
+ORCHESTRATOR = 'orchestrator'  # the one agent that works for the whole project and hands out the tickets
 
 DEFAULTS: Row = {
     'prefix': '',
@@ -42,6 +33,9 @@ DEFAULTS: Row = {
     # The most sessions Kairos starts: on one ticket, all roles together, and in any 24 hours.
     'sessions_per_ticket': 6,
     'sessions_per_day': 20,
+    # The owner's reserve on each window of the Claude plan, in percent: while less is left than this, nothing
+    # starts by itself or by the orchestrator. It shrinks to nothing at the reset. 0 is off.
+    'reserve': 0,
     'branch': 'main',
     'setup': '',
     'check': '',
@@ -52,12 +46,9 @@ DEFAULTS: Row = {
     # Who works here. The id is the role: its text is the document roles/<id>, or the factory's own.
     # `machine`: where it runs, if not where the project does. `at_once`: 0 is as many as there is room for.
     # `model`: which model it thinks with; none is what the machine uses. `runs`: the coding
-    # agent it works with, if not the project's. `lead`: people talk to it, and it has no tickets; the
-    # orchestrator always is one, and the others are workers unless this says so. `about`: what people go to
-    # a lead for, in one line; left out, the known leads have one (`crew.ABOUT`).
+    # agent it works with, if not the project's. The orchestrator has no tickets; all others are workers.
     'agents': [
-        {'id': 'orchestrator', 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
-        *LEADS,
+        {'id': ORCHESTRATOR, 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
         {'id': 'builder', 'name': 'Builder', 'machine': '', 'at_once': 0},
         {'id': 'reviewer', 'name': 'Reviewer', 'machine': '', 'at_once': 0},
         {'id': 'tester', 'name': 'QA', 'machine': '', 'at_once': 0},
@@ -125,6 +116,8 @@ def _check_kinds(given: Row) -> None:
     for name, value in given.items():
         if type(value) is not type(DEFAULTS[name]):
             raise Refused(f'The setting {name} is like {DEFAULTS[name]!r}.')
+    if not 0 <= given.get('reserve', 0) <= 100:
+        raise Refused('The setting reserve is a percentage from 0 to 100. 0 is off.')
     numbers = given.get('at_most', {}).values()
     if any(type(number) is not int or number < 0 for number in numbers):
         raise Refused('The setting at_most holds whole numbers.')
@@ -140,20 +133,10 @@ def _check_how_it_works(one: Row) -> None:
         raise Refused('The model of an agent is one word, or nothing for what the machine uses.')
     if not isinstance(one.get('runs', ''), str) or not re.fullmatch(r'[a-z0-9-]{0,40}', one.get('runs', '')):
         raise Refused("What an agent runs is the name of a coding agent, or nothing for the project's.")
-    if type(one.get('lead', False)) is not bool:
-        raise Refused('Whether an agent is a lead is yes or no.')
-    about = one.get('about', '')
-    if not isinstance(about, str) or len(about) > 80 or not about.isprintable():
-        raise Refused('What people go to a lead for is one line of at most 80 characters.')
-    if one.get('colour', '') not in ('', *COLOURS):
-        raise Refused(f'The colour of a lead is one of: {", ".join(COLOURS)}.')
-    if one.get('id') == 'orchestrator' and not one.get('lead', True):
-        raise Refused('The orchestrator is always a lead.')
-    if one.get('id') == 'you' and one.get('lead'):  # in a conversation that is the person
-        raise Refused('A lead has another id than `you`.')
 
 
-KNOWN = {'id', 'name', 'machine', 'at_once', 'model', 'runs', 'lead', 'about', 'colour'}
+KNOWN = {'id', 'name', 'machine', 'at_once', 'model', 'runs'}
+GONE = {'shown', 'lead', 'about', 'colour'}  # what an earlier version kept with an agent
 
 
 def _check_agents(agents: list[Row]) -> None:
@@ -163,13 +146,12 @@ def _check_agents(agents: list[Row]) -> None:
     ):
         raise Refused('The setting agents is a list, each with an id and a name, which are text.')
     ids = [one.get('id', '') for one in agents]
-    if len(set(ids)) != len(ids) or 'orchestrator' not in ids:
+    if len(set(ids)) != len(ids) or ORCHESTRATOR not in ids:
         raise Refused('Each agent has an id of its own, and one of them is the orchestrator.')
     for one in agents:
         if set(one) - KNOWN:
             raise Refused(
-                'An agent has an id, a name, a machine, how many it does at_once, a model, runs, lead,'
-                ' about and colour.'
+                'An agent has an id, a name, a machine, how many it does at_once, a model and runs.'
             )
         _check_how_it_works(one)
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', one.get('id', '')):
@@ -181,11 +163,10 @@ def _check_agents(agents: list[Row]) -> None:
 
 
 def _check_workers(settings: Row) -> None:
-    leads = {one['id'] for one in settings['agents'] if one.get('lead')}
     for name in ('workers', 'gate_workers'):
         for state, agent in settings[name].items():
-            if agent in leads:
-                raise Refused(f'{agent} is a lead, and takes no tickets. Choose another agent for {state}.')
+            if agent == ORCHESTRATOR:
+                raise Refused(f'The orchestrator takes no tickets. Choose another agent for {state}.')
 
 
 def _runs(settings: Row, agent: str | None) -> str:
@@ -198,6 +179,7 @@ def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
         'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents', 'agent',
+        'reserve',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
@@ -218,11 +200,6 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
         raise Refused(f'Unknown settings: {", ".join(sorted(unknown))}. Known: {", ".join(DEFAULTS)}.')
     _check_kinds(given)
     merged = {**before, **given}
-    if isinstance(merged['agents'], list):  # `shown` is what an earlier version kept
-        merged['agents'] = [
-            {k: v for k, v in one.items() if k != 'shown'} if isinstance(one, dict) else one
-            for one in merged['agents']
-        ]
     check_states(merged['states'])
     _check_agents(merged['agents'])
     _check_workers(merged)
@@ -305,7 +282,7 @@ def _states_in_use(store: Store, id: str, states: list[Row]) -> None:
 def _agents_in_use(store: Store, id: str, settings: Row) -> None:
     """An agent that still has tickets stays, and stays a worker. `@`: people are not in this list."""
     closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
-    there = {one['id'] for one in settings['agents'] if not one.get('lead')}
+    there = {one['id'] for one in settings['agents'] if one['id'] != ORCHESTRATOR}
     there |= {*settings['workers'].values(), *settings['gate_workers'].values()}
     for row in store.all('SELECT key, state, assignee FROM tickets WHERE project = ?', id):
         given = row['assignee']
@@ -319,7 +296,18 @@ def get(store: Store, id: str) -> Row:
         raise missing(f'The project {id}')
     # A setting that Kairos no longer has may still be kept with a project: it is left out.
     settings = {**DEFAULTS, **row['settings']}
+    settings['agents'] = _agents_now(settings['agents'])
     return {**row, 'settings': {name: settings[name] for name in DEFAULTS}}
+
+
+def _agents_now(agents: list[Any]) -> list[Any]:
+    """The agents as Kairos has them today. An earlier version had more agents to talk to beside the
+    orchestrator, marked `lead`: those are left out, with what it kept about them."""
+    return [
+        {k: v for k, v in one.items() if k not in GONE} if isinstance(one, dict) else one
+        for one in agents
+        if not (isinstance(one, dict) and one.get('lead') and one.get('id') != ORCHESTRATOR)
+    ]
 
 
 def by_repo(store: Store, url: str) -> Row | None:

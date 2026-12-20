@@ -1,8 +1,8 @@
 """The crew of a project: its agents and the people beside them. Who can have a ticket, and who has it.
 
-An agent is a name with a role: the text in the document roles/<id>, or the factory's own. People talk to a
-lead, which works for the whole project; every other agent is a worker, and works on tickets. A session is
-one run of one agent. A session somebody opened by hand is that person at work.
+An agent is a name with a role: the text in the document roles/<id>, or the factory's own. The orchestrator
+works for the whole project and hands out the tickets; every other agent is a worker, and works on tickets.
+A session is one run of one agent. A session somebody opened by hand is that person at work.
 """
 
 import re
@@ -12,19 +12,7 @@ from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import MEMBER, ROLES, Who, one_spelling
 
-ORCHESTRATOR = 'orchestrator'  # the one lead that hands tickets to the workers, and hears the board
-PRODUCT = 'product'  # the one other lead that changes and moves tickets; the rest add them and comment
-ALWAYS = {ORCHESTRATOR: {'lead': True}}  # whatever the settings say
-# What people go to a lead for: one line on the page. A project can say it in its own words.
-ABOUT = {
-    ORCHESTRATOR: 'Priorities, how things stand',
-    PRODUCT: 'Something new, or a result',
-    'design': 'Screens, flows, wireframes',
-    'architect': 'How it is built, or a review',
-}
-# Until the project chooses another one. Those it adds itself share what is left.
-COLOURS = {ORCHESTRATOR: 'blue', PRODUCT: 'purple', 'design': 'pink', 'architect': 'green'}
-MORE_COLOURS = [one for one in projects.COLOURS if one not in COLOURS.values()]
+ORCHESTRATOR = projects.ORCHESTRATOR  # hands tickets to the workers, and hears the board
 PERSON = '@'  # an assignee that begins with this is a person, so no agent's id looks like one
 OWNER = {'kind': 'person', 'id': '@owner', 'name': 'The owner'}
 
@@ -58,27 +46,10 @@ def holder(store: Store, settings: Row, assignee: str) -> Row:
 
 def agent(settings: Row, id: str) -> Row:
     """One that is not in the project's list, such as a role from before there were agents, still has a
-    name."""
+    name. `lead`: it is the orchestrator, which has no tickets."""
     listed = next((one for one in settings['agents'] if one['id'] == id), {})
-    fixed = ALWAYS.get(id, {})
-    lead = {**listed, **fixed}.get('lead', False)
     quiet = {'machine': '', 'at_once': 0, 'model': ''}
-    return {
-        'kind': 'agent',
-        'id': id,
-        'name': id.capitalize(),
-        **quiet,
-        'lead': False,
-        **listed,
-        'about': listed.get('about') or ABOUT.get(id, ''),
-        'colour': (listed.get('colour') or colour(id)) if lead else '',
-        **fixed,
-    }
-
-
-def colour(id: str) -> str:
-    """By its id, so that it keeps it, whoever comes or goes."""
-    return COLOURS.get(id) or MORE_COLOURS[sum(id.encode()) % len(MORE_COLOURS)]
+    return {'kind': 'agent', 'id': id, 'name': id.capitalize(), **quiet, **listed, 'lead': id == ORCHESTRATOR}
 
 
 def called(project: Row, session: Row) -> str:
@@ -90,12 +61,7 @@ def called(project: Row, session: Row) -> str:
 
 def check_worker(settings: Row, id: str) -> None:
     if agent(settings, id)['lead']:
-        raise Refused(f'The agent {id} is a lead: it works for the whole project, not on a ticket.')
-
-
-def check_lead(settings: Row, id: str) -> None:
-    if not agent(settings, id)['lead']:
-        raise Refused(f'This project has no lead {id}.', 404)
+        raise Refused('The orchestrator works for the whole project, not on a ticket.')
 
 
 def program(settings: Row, id: str) -> str:
@@ -107,24 +73,6 @@ def agents(settings: Row) -> list[Row]:
     workers = [*settings['workers'].values(), *settings['gate_workers'].values()]
     ids = dict.fromkeys([one['id'] for one in settings['agents']] + [one for one in workers if one])
     return [agent(settings, id) for id in ids]
-
-
-def missing_leads(settings: Row) -> list[Row]:
-    """The leads of a new project that this one does not have. An id that is in use, also by a worker, is
-    the project's own and stays what it is."""
-    here = {one['id'] for one in agents(settings)}
-    return [one for one in projects.LEADS if one['id'] not in here]
-
-
-def add_leads(store: Store, who: Who, project: str, lead: str = '') -> Row:
-    """Gives a project the leads of a new one that it misses, or only `lead`. Its own agents and role texts
-    stay as they were."""
-    who.only_owner('add leads to a project')
-    with store.change():
-        settings = projects.get(store, project)['settings']
-        if more := [one for one in missing_leads(settings) if lead in ('', one['id'])]:
-            projects.update(store, who, project, settings={'agents': [*settings['agents'], *more]})
-    return projects.get(store, project)
 
 
 def team(store: Store, project: Row) -> list[Row]:
@@ -156,8 +104,8 @@ def who_is(store: Store, settings: Row, session: Row | None) -> Row:
 
 
 def shown(store: Store, session: Row) -> Row:
-    """A session with whose it is, and what it does: its ticket, `orchestrating` or `in
-    conversation` for a lead, its name on the schedule, or nothing. `called`: its name as the agent's own
+    """A session with whose it is, and what it does: its ticket, `orchestrating`, its name on the
+    schedule, or nothing. `called`: its name as the agent's own
     app has it from its next start on. One opened by hand without a name is called after whose it is."""
     project = projects.get(store, session['project']) if session['ours'] else {}
     settings = project.get('settings', {})
@@ -165,7 +113,7 @@ def shown(store: Store, session: Row) -> Row:
     if session['schedule'] is not None:
         doing = session['name']
     if session['lead_of'] is not None:
-        doing = 'orchestrating' if session['role'] == ORCHESTRATOR else 'in conversation'
+        doing = 'orchestrating'
     who = who_is(store, settings, session)
     name = called(project, session) if project else session['name'] or who['name']
     return {**session, 'who': who, 'doing': doing, 'called': name}
