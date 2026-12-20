@@ -10,6 +10,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -564,6 +565,45 @@ def test_a_failure_in_keeping_the_time_does_not_stop_the_write(
         caplog.at_level(logging.WARNING),
     ):
         store.set('sessions', {'id': 's1'}, state='waiting')
+    assert store.one('SELECT state FROM sessions WHERE id = ?', 's1')['state'] == 'waiting'
+    assert len(warnings(caplog)) == 1
+    at[0] = T0 + 30
+    got = clock.of_ticket(store, 'thing', 'T-1')
+    assert (got['working'], got['gap'], got['waiting']) == (10, 20, 0)
+
+
+def test_a_full_disk_under_the_span_still_makes_the_state_change_alone(
+    store: Store, at: list[float], project: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """On a full disk SQLite rolls the whole transaction back under the span's insert, and the state change
+    with it. A change made alone is then made once more without keeping its time: the state stands, the time
+    since the last moment kept is not measured, and the failure is logged once. The disk has room again for
+    that retry."""
+    clock.beat(store)
+    session(store, 's1', 'working')
+    tick_to(store, at, T0 + 10)
+    pages = store.one('PRAGMA page_count')['page_count']  # a limit of its own, on this made-up database
+    store.run('CREATE TABLE filler (v TEXT)')
+    real_open, tried = clock._open, []
+
+    def full_disk(*args: Any) -> None:
+        if tried:
+            return real_open(*args)  # the disk has room again
+        tried.append(args)
+        store.run(f'PRAGMA max_page_count = {pages}')
+        try:
+            for _ in range(200):
+                store.run('INSERT INTO filler (v) VALUES (?)', 'x' * 1000)
+        finally:
+            store.run('PRAGMA max_page_count = 1073741823')
+        raise AssertionError('the limit of the made-up database did not fill')
+
+    with (
+        mock.patch.object(clock, '_open', side_effect=full_disk),
+        caplog.at_level(logging.WARNING),
+    ):
+        store.set('sessions', {'id': 's1'}, state='waiting')
+    assert len(tried) == 1
     assert store.one('SELECT state FROM sessions WHERE id = ?', 's1')['state'] == 'waiting'
     assert len(warnings(caplog)) == 1
     at[0] = T0 + 30

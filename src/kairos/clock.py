@@ -5,8 +5,8 @@ the hub was not running, or the time of a session was changed by an older Kairos
 Every write that changes a session goes through `around`: the write is made first, and then, in a
 savepoint of its own, the sessions are read before and after it and their spans are closed and opened. A
 failure in keeping the time never undoes the write; the stretch is then marked not measured and the
-failure is logged once. No trigger does this, so an older Kairos can still read and write the same
-database.
+failure is logged once. On a full disk SQLite rolls the whole transaction back, the write with it: see
+`around`. No trigger does this, so an older Kairos can still read and write the same database.
 
 A span is one of `work` (starting or working), `person` (waits for you), `held` (queued or held for a free
 place, or waiting while its machine is away), `checks` (lies over a `work` span: the project's check
@@ -29,6 +29,7 @@ Time is seconds, kept as whole numbers per part, so the parts of a ticket add up
 from __future__ import annotations
 
 import logging
+import sqlite3
 import time
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
@@ -144,31 +145,65 @@ def _sure(store: Store) -> float:
     return row['at'] if row is not None else _at(store)
 
 
-def _keeping[R](store: Store, fn: Callable[[], R]) -> tuple[bool, R | None]:
+class _Lost(Exception):
+    """The database rolled the whole change back under a failing statement (a full disk does that), so nothing
+    of the change stands. `error` is the error of that statement: the true one."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
+def _keeping[R](store: Store, fn: Callable[[], R]) -> tuple[bool, R | None, BaseException | None]:
     """Runs `fn` in a savepoint of its own. When it fails, what it did is undone, the failure is logged, and
-    the result says so: the time is then marked as not measured, and the write it belongs to still stands."""
+    the result says so: the time is then marked as not measured, and the write it belongs to still stands
+    (unless the database rolled that back too, see `_standing`)."""
     try:
         with store.change():
-            return True, fn()
-    except Exception:
+            return True, fn(), None
+    except Exception as error:
         logger.warning(
             'Kairos could not keep the time of a session; that stretch is not measured', exc_info=True
         )
-        return False, None
+        return False, None, error
+
+
+def _standing(store: Store, error: BaseException | None) -> None:
+    """Once a statement failed, the transaction may be gone: nothing more may run in what is left of it. Then
+    the change is lost, and `_Lost` says so with the error that lost it."""
+    if not store.standing():
+        raise _Lost(error or sqlite3.OperationalError('the database rolled the change back'))
 
 
 def around[R](store: Store, where: str, values: tuple[Any, ...], write: Callable[[], R]) -> R:
     """The one way a session is written: `Store` does it for the `sessions` table, and the few raw writes name
     their own sessions. `where` is the condition that finds the sessions the write may change, with its
-    values, and `write` makes the change. The write is made first and stands whatever happens to the time."""
+    values, and `write` makes the change. The write is made first and stands whatever happens to the time.
+
+    On a full disk SQLite may roll the whole transaction back under the span's insert, the write with it. A
+    write made alone (no change around it) is then made once more, without keeping its time; the time is then
+    not measured, as any change nobody kept. Inside a larger change the true error is raised, and that change
+    fails whole: nothing of it stands, and nothing is left half done."""
+    alone = not store.changing()
+    try:
+        with store.change():
+            read_ok, read, error = _keeping(store, lambda: _read(store, where, values))
+            _standing(store, error)
+            done = write()
+            kept = False
+            if read_ok:
+                kept, _, error = _keeping(store, lambda: _keep(store, where, values, *read))  # type: ignore[misc]
+                _standing(store, error)
+            if not kept:
+                seen, before = read if read_ok and read else (None, None)  # type: ignore[misc]
+                _, _, error = _keeping(store, lambda: _fault(store, seen, before))
+                _standing(store, error)
+            return done
+    except _Lost as lost:
+        if not alone:
+            raise lost.error from None
     with store.change():
-        ok, read = _keeping(store, lambda: _read(store, where, values))
-        done = write()
-        kept_ = ok and _keeping(store, lambda: _keep(store, where, values, *read))[0]  # type: ignore[misc]
-        if not kept_:
-            seen, before = read if ok and read else (None, None)  # type: ignore[misc]
-            _keeping(store, lambda: _fault(store, seen, before))
-    return done
+        return write()
 
 
 def _read(store: Store, where: str, values: tuple[Any, ...]) -> tuple[set[str], dict[str, Row]]:

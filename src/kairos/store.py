@@ -258,17 +258,27 @@ class Store:
                 yield
             except BaseException:
                 self._depth -= 1
-                if outer:
-                    self._db.execute('ROLLBACK')
-                else:
-                    self._db.execute(f'ROLLBACK TO {point}')
-                    self._db.execute(f'RELEASE {point}')
+                # A full disk makes SQLite roll the whole transaction back by itself: nothing is left to undo.
+                if self._db.in_transaction:
+                    if outer:
+                        self._db.execute('ROLLBACK')
+                    else:
+                        self._db.execute(f'ROLLBACK TO {point}')
+                        self._db.execute(f'RELEASE {point}')
                 raise
             self._depth -= 1
             if outer:
                 self._db.execute('COMMIT')
             else:
                 self._db.execute(f'RELEASE {point}')
+
+    def changing(self) -> bool:
+        """Whether a change is open, so that a write made now is not alone in its transaction."""
+        return self._depth > 0
+
+    def standing(self) -> bool:
+        """Whether the transaction still stands: a full disk may roll it back under a failing statement."""
+        return self._db.in_transaction
 
     def run(self, sql: str, *values: Any) -> int:
         """How many rows it changed."""
