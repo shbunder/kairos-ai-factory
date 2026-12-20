@@ -18,7 +18,7 @@ history.replaceState({}, '', '/p/thing/board');
 const one = (n, area, milestone) => ({
   key: `T-${n}`, title: `A ticket with a fairly long title, number ${n}`, type: 'story', state: 'backlog',
   area, milestone, priority: 3, body: '', done_when: '', branch: '', session: '', assignee: '', has: null,
-  blocked_by: [], covers: [], waits_for: [], sessions: [], gate: null, unproven: {}, needs_test: 0,
+  blocked_by: [], waits_for: [], sessions: [], unproven: {}, needs_test: 0,
   activity: [], ask: null, updated: 0, created: 0,
 });
 const tickets = [one(1, 'web', 'v1'), one(2, 'machines', 'v2')];

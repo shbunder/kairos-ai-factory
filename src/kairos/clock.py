@@ -1,5 +1,5 @@
-"""Where the time of a ticket went: per session, how long it worked, ran the project's checks, landed, waited
-for a person, or was held for a place or its machine away. Also what was not measured: the stretches when
+"""Where the time of a ticket went: per session, how long it worked, ran the project's checks, waited for a
+person, or was held for a place or its machine away. Also what was not measured: the stretches when
 the hub was not running, or the time of a session was changed by an older Kairos that does not keep spans.
 
 Every write that changes a session goes through `around`: the write is made first, and then, in a
@@ -13,7 +13,7 @@ place, or waiting while its machine is away), `checks` (lies over a `work` span:
 runs), `gap` (not measured) and `over` (ended or failed: kept nowhere, so it is not written). A session
 that Kairos never recorded (one from before this was kept) has no spans, and is counted as unmeasured,
 never guessed. A session that marks its checks with `mark_phase` (one call) has them counted apart; any
-change of its state brings the phase back to working. A lander's remaining work time is landing.
+change of its state brings the phase back to working.
 
 The hub's time is the clock's, but never less than the highest moment the hub has kept
 (`clock_beat.high`): a clock that goes back stands still until it passes that moment, so no stretch is
@@ -42,15 +42,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-LANDER = 'lander'  # the role that lands: all its work, but the checks, is landing
 PHASES = ('checks', 'working')  # what `mark_phase` may say: `working` closes the checks span
-PARTS = (
-    'working',
-    'checks',
-    'landing',
-    'waiting',
-    'held',
-)  # the parts of a ticket's time, in the order shown
+PARTS = ('working', 'checks', 'waiting', 'held')  # the parts of a ticket's time, in the order shown
 TIME = (*PARTS, 'gap')  # and what was not measured
 BEAT_EVERY = 10.0  # the hub writes its last moment at work at most this often
 GAP = 60.0  # more seconds than this since the last moment: the hub was not seen, the time is not measured
@@ -71,10 +64,7 @@ DROP TRIGGER IF EXISTS clock_session_new;
 DROP TRIGGER IF EXISTS clock_session_moved;
 """
 
-SPANS = (
-    "SELECT c.session, c.kind, c.start, c.end, COALESCE(s.role, '') AS role FROM clock c"
-    ' LEFT JOIN sessions s ON s.id = c.session'
-)
+SPANS = 'SELECT c.session, c.kind, c.start, c.end FROM clock c'
 
 
 def now() -> float:
@@ -422,7 +412,7 @@ def _tally(rows: Iterable[Row], lo: float, hi: float, at: float) -> dict[str, in
         )  # the spans of one kind do not overlap, so this is the time of the checks within the work
         rest = sum(b - a for a, b in work) - inside
         total['checks'] += inside
-        total['landing' if spans[0]['role'] == LANDER else 'working'] += rest
+        total['working'] += rest
         total['waiting'] += sum(b - a for a, b in _clipped(spans, 'person', lo, hi, at))
         total['held'] += sum(b - a for a, b in _clipped(spans, 'held', lo, hi, at))
         total['gap'] += sum(b - a for a, b in _clipped(spans, 'gap', lo, hi, at))

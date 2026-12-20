@@ -330,7 +330,7 @@ def test_a_length_that_is_not_a_positive_number_is_refused(store: Store, project
 
 
 def test_only_the_owner_sets_the_reserve(store: Store, project: str) -> None:
-    """Sessions may change other settings of the project; this one is the owner's to say."""
+    """Also not in a project a session makes itself."""
     with pytest.raises(Refused, match='Only the owner'):
         projects.update(
             store, Who('agent', 'Builder'), project, settings={'reserve': 5, 'check': 'make check'}

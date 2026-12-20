@@ -25,7 +25,6 @@ DEFAULTS: Row = {
         {'id': 'ready', 'title': 'Ready', 'column': 'backlog'},
         {'id': 'building', 'title': 'Building', 'column': 'active'},
         {'id': 'built', 'title': 'Built', 'column': 'active'},
-        {'id': 'landed', 'title': 'On main', 'column': 'active'},
         {'id': 'done', 'title': 'Done', 'column': 'closed'},
         {'id': 'dropped', 'title': 'Dropped', 'column': 'closed'},
     ],
@@ -51,14 +50,10 @@ DEFAULTS: Row = {
         {'id': ORCHESTRATOR, 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
         {'id': 'builder', 'name': 'Builder', 'machine': '', 'at_once': 0},
         {'id': 'reviewer', 'name': 'Reviewer', 'machine': '', 'at_once': 0},
-        {'id': 'tester', 'name': 'QA', 'machine': '', 'at_once': 0},
-        {'id': 'lander', 'name': 'Lander', 'machine': '', 'at_once': 0},
     ],
     'permission_mode': 'auto',
     # Which role works on a ticket that stands here.
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
-    # The same for a gate: a ticket over other tickets, worked on once they all came as far as it stands.
-    'gate_workers': {'landed': 'tester'},
     # The orchestrator hears what happens on the board and hands out the work itself.
     'coordinator': False,
 }
@@ -121,9 +116,8 @@ def _check_kinds(given: Row) -> None:
     numbers = given.get('at_most', {}).values()
     if any(type(number) is not int or number < 0 for number in numbers):
         raise Refused('The setting at_most holds whole numbers.')
-    for name in ('workers', 'gate_workers'):
-        if not all(isinstance(value, str) for value in given.get(name, {}).values()):
-            raise Refused(f'The setting {name} holds names.')
+    if not all(isinstance(value, str) for value in given.get('workers', {}).values()):
+        raise Refused('The setting workers holds names.')
 
 
 def _check_how_it_works(one: Row) -> None:
@@ -163,16 +157,9 @@ def _check_agents(agents: list[Row]) -> None:
 
 
 def _check_workers(settings: Row) -> None:
-    for name in ('workers', 'gate_workers'):
-        for state, agent in settings[name].items():
-            if agent == ORCHESTRATOR:
-                raise Refused(f'The orchestrator takes no tickets. Choose another agent for {state}.')
-
-
-def _runs(settings: Row, agent: str | None) -> str:
-    """The coding agent that does this agent's work. It also says where that work goes."""
-    own = next((one.get('runs') for one in settings['agents'] if one['id'] == agent), '')
-    return own or settings['agent']
+    for state, agent in settings['workers'].items():
+        if agent == ORCHESTRATOR:
+            raise Refused(f'The orchestrator takes no tickets. Choose another agent for {state}.')
 
 
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
@@ -184,10 +171,6 @@ def _owners_rules(who: Who, before: Row, after: Row) -> None:
     for rule in rules:
         if before[rule] != after[rule]:
             who.only_owner(f'change {rule}')
-    for name in ('workers', 'gate_workers'):
-        for state in {*before[name], *after[name]}:
-            if _runs(before, before[name].get(state)) != _runs(after, after[name].get(state)):
-                who.only_owner(f'give the work in {state} to an agent that works with another program')
     if {s['id'] for s in before['states'] if s.get('owner')} != {
         s['id'] for s in after['states'] if s.get('owner')
     }:
@@ -242,6 +225,8 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         who.only_owner("change a project's settings")
     if who.session is not None:
         raise Refused('A session does not change the rules it works under. The owner does.', 403)
+    if changes.get('settings'):  # also not a session the owner opened by hand: it works under them too
+        who.only_owner("change a project's settings")
     project = get(store, id)
     fields = {
         k: v for k, v in changes.items() if k in ('name', 'about', 'repo', 'archived') and v is not None
@@ -283,7 +268,7 @@ def _agents_in_use(store: Store, id: str, settings: Row) -> None:
     """An agent that still has tickets stays, and stays a worker. `@`: people are not in this list."""
     closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
     there = {one['id'] for one in settings['agents'] if one['id'] != ORCHESTRATOR}
-    there |= {*settings['workers'].values(), *settings['gate_workers'].values()}
+    there |= {*settings['workers'].values()}
     for row in store.all('SELECT key, state, assignee FROM tickets WHERE project = ?', id):
         given = row['assignee']
         if given and not given.startswith('@') and given not in there and row['state'] not in closed:
@@ -332,10 +317,17 @@ def overview(store: Store, who: Who) -> list[Row]:
         project = get(store, row['id'])
         column = {s['id']: s['column'] for s in project['settings']['states']}
         counts = dict.fromkeys(COLUMNS, 0)
+        stands = {}
         for line in store.all(
             'SELECT state, COUNT(*) AS n FROM tickets WHERE project = ? GROUP BY state', row['id']
         ):
             counts[column.get(line['state'], 'backlog')] += line['n']
+            stands[line['state']] = line['n']
+        active = [
+            {'id': s['id'], 'title': s['title'], 'n': stands[s['id']]}
+            for s in project['settings']['states']
+            if s['column'] == 'active' and stands.get(s['id'])
+        ]
         waiting = store.one(
             'SELECT COUNT(*) AS n FROM asks WHERE project = ? AND answered IS NULL', row['id']
         )
@@ -344,5 +336,13 @@ def overview(store: Store, who: Who) -> list[Row]:
             " AND state IN ('queued', 'starting', 'working')",
             row['id'],
         )
-        out.append({**project, 'counts': counts, 'asks': (waiting or {})['n'], 'busy': (busy or {})['n']})
+        out.append(
+            {
+                **project,
+                'counts': counts,
+                'active': active,
+                'asks': (waiting or {})['n'],
+                'busy': (busy or {})['n'],
+            }
+        )
     return out

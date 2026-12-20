@@ -65,7 +65,7 @@ def test_each_state_of_a_session_is_its_own_span(store: Store, at: list[float], 
     at[0] = T0 + 60
     put_state(store, 's1', 'ended')
     got = clock.of_ticket(store, 'thing', 'T-1')
-    assert (got['working'], got['waiting'], got['held'], got['checks'], got['landing']) == (40, 20, 0, 0, 0)
+    assert (got['working'], got['waiting'], got['held'], got['checks']) == (40, 20, 0, 0)
 
 
 def test_a_session_held_for_a_place_is_held_not_working(store: Store, at: list[float], project: str) -> None:
@@ -164,20 +164,6 @@ def test_checks_left_open_do_not_reach_the_next_run_of_the_session(
     assert (got['checks'], got['working']) == (10, 10 + 50)
 
 
-def test_a_lander_has_its_time_as_landing_except_the_checks(
-    store: Store, at: list[float], project: str
-) -> None:
-    session(store, 'l1', 'working', role='lander')
-    at[0] = T0 + 40
-    clock.mark(store, 'l1', 'checks')
-    at[0] = T0 + 50
-    clock.mark(store, 'l1', 'working')
-    at[0] = T0 + 60
-    put_state(store, 'l1', 'ended')
-    got = clock.of_ticket(store, 'thing', 'T-1')
-    assert (got['landing'], got['checks'], got['working']) == (50, 10, 0)
-
-
 def test_a_session_from_before_the_hub_kept_times_is_unmeasured_not_guessed(
     store: Store, at: list[float], project: str
 ) -> None:
@@ -190,7 +176,7 @@ def test_a_session_from_before_the_hub_kept_times_is_unmeasured_not_guessed(
     at[0] = T0 + 100
     got = clock.of_ticket(store, 'thing', 'T-1')
     assert got['unmeasured'] == 1
-    assert (got['working'], got['waiting'], got['held'], got['checks'], got['landing']) == (0, 0, 0, 0, 0)
+    assert (got['working'], got['waiting'], got['held'], got['checks']) == (0, 0, 0, 0)
     assert store.one('SELECT COUNT(*) AS n FROM clock WHERE session = ?', 's1')['n'] == 0
 
 
@@ -206,7 +192,7 @@ def test_a_session_that_never_marks_its_checks_counts_all_as_working(
 
 def test_the_parts_of_a_ticket_add_up_across_sessions(store: Store, at: list[float], project: str) -> None:
     session(store, 's1', 'working')  # builds: checks 13 to 29, working to 47
-    session(store, 's2', 'waiting', role='lander')  # waits for a person until 31, then lands until 47
+    session(store, 's2', 'waiting', role='reviewer')  # waits for a person until 31, then works until 47
     at[0] = T0 + 13
     clock.mark(store, 's1', 'checks')
     at[0] = T0 + 29
@@ -217,7 +203,7 @@ def test_the_parts_of_a_ticket_add_up_across_sessions(store: Store, at: list[flo
     put_state(store, 's1', 'ended')
     put_state(store, 's2', 'ended')
     got = clock.of_ticket(store, 'thing', 'T-1')
-    assert (got['working'], got['checks'], got['landing'], got['waiting'], got['held']) == (31, 16, 16, 31, 0)
+    assert (got['working'], got['checks'], got['waiting'], got['held']) == (31 + 16, 16, 31, 0)
     # Both sessions ran 47 seconds each, so the parts add up to all of it.
     assert sum(got[part] for part in clock.PARTS) == 47 + 47
 
@@ -751,7 +737,7 @@ class Run:
         self.ticket[id] = self.rng.choice(['T-1', 'T-2'])
         self.store.add(
             'sessions', id=id, project='thing', ticket=self.ticket[id], machine='box',
-            role=self.rng.choice(['builder', 'lander']), state=state, started=self.reading,
+            role=self.rng.choice(['builder', 'reviewer']), state=state, started=self.reading,
             updated=self.reading, ours=1,
         )  # fmt: skip
         self.state[id], self.real[id], self.working[id] = state, 0.0, 0.0
@@ -789,7 +775,7 @@ class Run:
         tolerance = len(clock.TIME)  # each part is a whole number of seconds
         assert all(got[part] >= 0 for part in clock.TIME), got
         assert sum(got[part] for part in clock.TIME) <= real + tolerance, (got, real)
-        assert got['working'] + got['checks'] + got['landing'] <= working + tolerance, (got, working)
+        assert got['working'] + got['checks'] <= working + tolerance, (got, working)
 
 
 def test_random_runs_never_count_more_than_the_real_time(

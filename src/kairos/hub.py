@@ -98,6 +98,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     hub = FastAPI(title='Kairos', docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     hub.state.store = store
     floor.end_former_leads(store)
+    floor.end_gates(store)
     hub.state.door = door
     hub.state.version = page.version(WEB)
 
@@ -251,7 +252,6 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             floor.tell_ceilings,
             floor.tell_overturned,
             floor.tell_answers,
-            floor.tell_no_gate,
             byhand.tidy,
         )
         for step in steps:

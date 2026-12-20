@@ -632,7 +632,7 @@ def start(
         if why := why_not(here, wish):
             raise Refused(why.told(who), 409)
         settings, role, place = here.settings, wish.role, _place(here, wish)[0]
-        branch = ticket['branch'] or f'{"gate" if ticket["type"] == "gate" else "story"}/{key}'
+        branch = ticket['branch'] or f'story/{key}'
         _add_session(store, who, id, project, place, role, f'{role} {key}', branch)
         tickets.claim(store, OWNER, project, key, id, asked=who)
         store.set('tickets', {'project': project, 'key': key}, branch=branch)
@@ -784,17 +784,12 @@ def _stands_nowhere(here: Scene, wish: Wish) -> Reason | None:
 
 def _waits(here: Scene, wish: Wish) -> Reason | None:
     ticket = wish.ticket
-    goes_to = here.first if here.column[ticket['state']] == 'backlog' else ticket['state']
-    waits = tickets.open_blockers(here.store, here.id, ticket, goes_to, here.stands)
+    waits = tickets.open_blockers(here.store, here.id, ticket, here.stands)
     if not waits:
         return None
     if gone := [key for key in waits if key not in here.stands.state]:
         return Reason('waits', f'{ticket["key"]} waits for {", ".join(gone)}, which does not exist.')
-    blocks = ', '.join(key for key in waits if key in ticket['blocked_by'])
-    under = ', '.join(key for key in waits if key not in ticket['blocked_by'])
-    parts = [f'for {blocks} to be done'] if blocks else []
-    parts += [f'for {under} to come as far as {here.title[goes_to]}'] if under else []
-    return Reason('waits', f'{ticket["key"]} waits {" and ".join(parts)}.')
+    return Reason('waits', f'{ticket["key"]} waits for {", ".join(waits)} to be done.')
 
 
 def _for_a_person(here: Scene, wish: Wish) -> Reason | None:
@@ -818,9 +813,6 @@ def _owner_moves_it(here: Scene, wish: Wish) -> Reason | None:
 
 
 def _no_role(here: Scene, wish: Wish) -> Reason | None:
-    if not wish.role:
-        where = here.title[wish.ticket['state']]
-        return Reason('nobody', f'No role works on a gate that stands in {where}. Name one.')
     try:
         crew.check_ticket_worker(here.settings, wish.role)
         here.once(role_text, here.store, here.id, wish.role)
@@ -1285,16 +1277,8 @@ def _worker(settings: Row, ticket: Row) -> str:
 
 
 def _role_for(settings: Row, ticket: Row) -> str:
-    """Who gets it when nobody is named: also one that a person has and hands on. None for a gate on which
-    nobody works where it stands."""
-    role = _worker(settings, ticket) or crew.by_state(settings, ticket)
-    return role or ('' if ticket['type'] == 'gate' else 'builder')
-
-
-def _under(store: Store, gate: Row) -> str:
-    rows = [tickets.get(store, gate['project'], key) for key in gate['covers']]
-    lines = [f'- {r["key"]} ({r["state"]}, branch {r["branch"] or "none"}): {r["title"]}' for r in rows]
-    return 'This ticket is a gate. Under it:\n' + '\n'.join(lines) if lines else ''
+    """Who gets it when nobody is named: also one that a person has and hands on."""
+    return _worker(settings, ticket) or crew.by_state(settings, ticket) or 'builder'
 
 
 def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str) -> str:
@@ -1303,7 +1287,6 @@ def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str) -> str:
         f'Your ticket is {ticket["key"]}: {ticket["title"]}',
         ticket['body'],
         f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
-        _under(store, ticket),
         f'You are on the branch {ticket["branch"]}; the main branch is {settings["branch"]}.',
         f'States a ticket goes through: {states}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
@@ -1501,6 +1484,20 @@ def end_former_leads(store: Store) -> int:
     for one in former:
         end(store, one['id'], 'ended', 'Kairos has no such agent any more.')
     return len(former)
+
+
+def end_gates(store: Store) -> int:
+    """An earlier version had gates, with a lander and a tester at work on them. A session Kairos started on
+    a gate is over, and then the gates themselves end: see `tickets.end_gates`. Done when the hub starts;
+    says how many gates it ended."""
+    on_gates = store.all(
+        'SELECT s.id, s.project FROM sessions s JOIN tickets t ON t.project = s.project AND t.key = s.ticket'
+        " WHERE t.type = 'gate' AND s.ours = 1 AND s.state NOT IN ('ended', 'failed')"
+    )
+    for one in on_gates:
+        with apart(one['project']):
+            end(store, one['id'], 'ended', tickets.NO_GATES)
+    return tickets.end_gates(store)
 
 
 def is_lead(one: Row) -> bool:
@@ -2104,13 +2101,11 @@ def _tell_lead(store: Store, who: Who, project: str, by: str, text: str, entries
     """To the orchestrator that is there now; without one, a fresh one starts. Never to one that is over:
     that one stays so. Answers the job."""
     with store.change():
-        entries, no_gate = _with_no_gate(store, project, entries)
         if one := orchestrator(store, project):
             job = _say(store, who, one, text, by, entries)
         else:
             job = _start_lead(store, who, project, entries)
             store.tell(project, 'sessions')
-        _mark_no_gate(store, project, no_gate)  # told in the same step as the message that carries it
     return job
 
 
@@ -2539,64 +2534,6 @@ def tell_lead(store: Store, project: str, entries: list[spoken.Entry]) -> bool:
         return False
     _to_lead(store, KAIROS, project, 'Kairos', spoken.build(entries), entries)
     return True
-
-
-def tell_no_gate(store: Store) -> None:
-    """One round: the orchestrator is told once of each ticket on landed that no gate tests (see
-    `tickets.without_gate`). Where the owner does not coordinate, nothing is sent here: the board shows it,
-    and the orchestrator hears it with the next message it gets anyway (see `_with_no_gate`)."""
-    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
-        project = row['id']
-        if not projects.get(store, project)['settings']['coordinator']:
-            continue
-        try:
-            with store.change():
-                entries, keys = _no_gate_news(store, project)
-                if keys and tell_lead(store, project, entries):
-                    _mark_no_gate(store, project, keys)
-        except Refused:
-            continue  # no machine is on, or the day is full: the next round tries again
-        except Exception as problem:  # the other projects hear theirs
-            print(f'kairos: the gates of {project} could not be told: {problem!r}', flush=True)
-
-
-def _no_gate_news(store: Store, project: str) -> tuple[list[spoken.Entry], list[str]]:
-    """What is not yet told of the tickets on main under no gate: at most LAST of them named, and the
-    number of the rest. The keys named are the ones to mark once they are told."""
-    untold = [key for key in tickets.without_gate(store, project) if not _told_no_gate(store, project, key)]
-    named = untold[:LAST]
-    entries = [spoken.by(KAIROS, 'no_gate', ticket=key) for key in named]
-    if len(untold) > len(named):
-        entries.append(spoken.by(KAIROS, 'no_gate_more', number=len(untold) - len(named)))
-    return entries, named
-
-
-def _with_no_gate(
-    store: Store, project: str, entries: list[spoken.Entry]
-) -> tuple[list[spoken.Entry], list[str]]:
-    """Where the owner does not coordinate, the orchestrator hears the tickets on main under no gate with the
-    next message it is sent anyway, and not otherwise. Returns the entries to send and the keys told with
-    them."""
-    if projects.get(store, project)['settings']['coordinator']:
-        return entries, []
-    extra, named = _no_gate_news(store, project)
-    return [*extra, *entries], named
-
-
-def _mark_no_gate(store: Store, project: str, keys: list[str]) -> None:
-    for key in keys:
-        store.put('marks', ('project', 'name'), project=project, name=_no_gate_mark(key), value=now())
-
-
-def _no_gate_mark(key: str) -> str:
-    return f'no gate {key}'
-
-
-def _told_no_gate(store: Store, project: str, key: str) -> bool:
-    return (
-        store.one('SELECT 1 FROM marks WHERE project = ? AND name = ?', project, _no_gate_mark(key))
-        is not None
-    )
 
 
 def _news_entries(store: Store, news: list[Row]) -> list[spoken.Entry]:
