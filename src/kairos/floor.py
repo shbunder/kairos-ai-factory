@@ -805,6 +805,15 @@ def _is_archived(here: Scene, wish: Wish) -> Reason | None:
 FRESH = 1200.0  # seconds: a runner reads the plan every ten minutes, so older numbers are old
 
 
+def reading_counts(reset: float | None, at: float) -> bool:
+    """Whether a reading of a window of the plan still counts at `at`, for the reserve and for the plan nearly
+    used up: until the reset of that window has come. After it, what was read says nothing of the window any
+    more, and nothing holds on it, until the next reading arrives. That reading may show the plan still full:
+    then the rules hold again from that reading on, and work that started before it is not stopped. A reset
+    that is not known (None) counts as before."""
+    return reset is None or reset > at
+
+
 def _by_the_factory(store: Store, who: Who) -> bool:
     """Kairos itself, or the orchestrator that hands work out. Not the owner, who starts what they choose."""
     if who.kind == KAIROS.kind:
@@ -827,7 +836,7 @@ def _plan_holds(here: Scene, wish: Wish | None) -> Reason | None:
     ):
         return None
     for place in here.machines:
-        if place['on'] and (line := _full_line(place)):
+        if place['on'] and (line := _full_line(place, now())):
             which = f' ({line["title"]})' if line.get('title') else ''
             until = f'that is set back, {line["resets"]}' if line.get('resets') else 'there is room again'
             return Reason(
@@ -886,7 +895,7 @@ def _reserve(here: Scene, wish: Wish | None) -> Reason | None:
 
 def _window_holds(percent: int, machine: str, line: Row, at: float) -> Reason | None:
     """`length` is how long the window lasts, as the runner names it. Without it, nothing holds."""
-    if line['resets'] <= at or not line.get('length'):
+    if not reading_counts(line['resets'], at) or not line.get('length'):
         return None
     fresh = at - line['seen'] <= FRESH
     # An old reading is held to what it was when it was read: then it was under the reserve or it was not.
@@ -2185,10 +2194,16 @@ def apart(project: str) -> Generator[None]:
         print(f'kairos: a round of the clock failed for {project}: {problem!r}', flush=True)
 
 
-def _full_line(place: Row) -> Row | None:
-    """The first limit of the plan on this machine that is nearly used up."""
+def _full_line(place: Row, at: float) -> Row | None:
+    """The first limit of the plan on this machine that is nearly used up, and whose reading still counts."""
     lines = place['report'].get('plan') or []
-    return next((line for line in lines if line.get('percent', 0) >= PLAN_FULL), None)
+    return next(
+        (
+            line for line in lines
+            if line.get('percent', 0) >= PLAN_FULL and reading_counts(line.get('reset_at'), at)
+        ),
+        None,
+    )  # fmt: skip
 
 
 # The orchestrator as coordinator

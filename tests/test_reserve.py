@@ -534,3 +534,37 @@ def test_a_reset_that_is_read_is_not_named(store: Store, reserved: str) -> None:
     text = 'Current week (all models): 59% used · resets Dec 25 at 3am (Europe/Brussels)'
     floor.hello(store, 'box', {**BOX, 'plan': _plan_lines(text, now())})
     assert 'cannot read' not in floor.reserve_gap(store, {'reserve': 20})
+
+
+def plan_reading(store: Store, percent: int, reset_at: float | None) -> None:
+    """A machine that reads its plan as 'percent' used, its week's reset at `reset_at` (unix seconds)."""
+    line = {
+        'title': 'Current week (all models)', 'percent': percent, 'resets': 'Dec 25 at 3am (Europe/Brussels)',
+        'reset_at': reset_at,
+    }  # fmt: skip
+    floor.hello(store, 'box', {**BOX, 'plan': [line]})
+
+
+def test_a_plan_nearly_used_up_holds_until_its_reset(store: Store, project: str) -> None:
+    plan_reading(store, 95, now() + DAY)
+    said = floor._plan_holds(floor.Scene(store, project), None)
+    assert said is not None and said.rule == 'plan'
+    assert 'is 95% used' in said.text and 'until that is set back' in said.text
+
+
+def test_a_plan_reading_counts_for_nothing_once_its_reset_has_passed(store: Store, project: str) -> None:
+    plan_reading(store, 95, now() - 60)  # the reset was a minute ago: what was read of it is old news
+    assert floor._plan_holds(floor.Scene(store, project), None) is None
+
+
+def test_a_plan_reading_whose_reset_is_not_known_holds_as_before(store: Store, project: str) -> None:
+    plan_reading(store, 95, None)
+    said = floor._plan_holds(floor.Scene(store, project), None)
+    assert said is not None and said.rule == 'plan'
+
+
+def test_a_reset_that_has_passed_is_never_named_as_still_to_come(store: Store, reserved: str) -> None:
+    plan_reading(store, 95, now() - 60)
+    assert floor._plan_holds(floor.Scene(store, reserved), None) is None
+    machine(store, window(used=95, left=-60))  # a reserve whose window has reset
+    assert kairos_rule(store) is None
