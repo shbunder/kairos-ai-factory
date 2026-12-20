@@ -4,6 +4,8 @@ KAI-200. The list is `RULES` in docs.py, matched on the first part of a path in 
 gets round it. A person changes them, and so does a session opened by hand.
 """
 
+from pathlib import Path
+
 import pytest
 from conftest import Hub
 from test_boundaries import call, work
@@ -132,3 +134,17 @@ def test_a_session_may_not_write_how_we_work_by_a_tool(hub: Hub, project: str) -
     went, said = call(hub, 'write_document', headers, project=project, path='HOW-We-work', body='Be quick.')
     assert not went and 'says how the project works' in said
     assert not has_doc(hub.store, project, 'how-we-work')
+
+
+ROLES = Path(__file__).parents[1] / 'src/kairos/roles'
+
+
+def test_the_orchestrator_reads_the_one_path_and_no_look_alike() -> None:
+    """KAI-199: "and the like" sent the orchestrator to documents whose names only resemble the rules.
+
+    The role names the one path, exactly; no role text sends an agent to a name like it.
+    """
+    text = (ROLES / 'orchestrator.md').read_text()
+    assert '`how-we-work`, exactly so' in text
+    for role in sorted(ROLES.glob('*.md')):
+        assert 'and the like' not in role.read_text(), role.name
