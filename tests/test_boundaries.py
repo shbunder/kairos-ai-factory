@@ -349,3 +349,16 @@ def test_a_project_a_session_makes_gets_no_freedom_the_owner_did_not_give(
     with pytest.raises(Refused, match=f'Only the owner can .*{said}'):
         projects.create(store, AGENT, 'fresh', 'Fresh', settings=rule)
     assert store.one("SELECT 1 FROM projects WHERE id = 'fresh'") is None
+
+
+def test_the_overview_says_where_the_work_stands_and_counts_no_gate(store: Store, project: str) -> None:
+    tickets.add(store, OWNER, project, 'An idea')
+    tickets.add(store, OWNER, project, 'At work', state='building')
+    for title in ('Waits for its test', 'Waits too'):
+        tickets.add(store, OWNER, project, title, state='landed')
+    tickets.add(store, OWNER, project, 'Gate: the two', state='landed', type='gate')
+    tickets.add(store, OWNER, project, 'Finished', state='done')
+    (one,) = projects.overview(store, OWNER)
+    assert one['counts'] == {'backlog': 1, 'active': 3, 'closed': 1}
+    assert [(s['id'], s['n']) for s in one['active']] == [('building', 1), ('landed', 2)]
+    assert {s['title'] for s in one['active']} == {'Building', 'On main'}
