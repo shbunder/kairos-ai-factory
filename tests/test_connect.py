@@ -128,17 +128,17 @@ PAGE = '<html><body><h1>403 Forbidden</h1><p>The proxy says no.</p></body></html
 
 
 @pytest.mark.parametrize(
-    ('how', 'said'),
+    ('how', 'said', 'sign_in'),
     [
-        ('page403', 'not understood'),
-        ('page409', 'not understood'),
-        ('no json', 'not understood'),
-        ('redirect', 'not understood'),
-        ('hub words', 'Only a key made for Claude Code opens this.'),
+        ('page403', 'a sign-in may stand in front of it', True),
+        ('page409', 'not understood', False),
+        ('no json', 'not understood', False),
+        ('redirect', 'a redirect (307)', True),
+        ('hub words', 'Only a key made for Claude Code opens this.', False),
     ],
 )
 def test_a_factory_that_refuses_the_key_is_one_plain_sentence(
-    how: str, said: str, store: Store, fake: Path, runner_toml: Path
+    how: str, said: str, sign_in: bool, store: Store, fake: Path, runner_toml: Path
 ) -> None:
     def answer(path: str) -> Response:
         if how == 'redirect':
@@ -159,6 +159,7 @@ def test_a_factory_that_refuses_the_key_is_one_plain_sentence(
     told = str(no.value.code)
     assert_one_plain_sentence(told, key)
     assert said in told
+    assert ('/mcp and /api/agent' in told and 'docs/install.md' in told) is sign_in
     assert asked(fake) == []
 
 
@@ -319,7 +320,7 @@ def test_what_goes_in_a_header_is_asked_and_never_repeated(
 ) -> None:
     join(store, address, '--header', 'X-Door', '--header', 'X-Id', given=(f'{SECRET} ', 'one'))
     assert config.read(runner_toml).headers == {'X-Door': SECRET, 'X-Id': 'one'}
-    with pytest.raises(SystemExit, match='X-Door') as no:
+    with pytest.raises(SystemExit, match='What was given for a header cannot be sent') as no:
         join(store, address, '--again', '--header', 'X-Door', given=(f'{SECRET}\x00',))
     said = capsys.readouterr()
     assert not shows(f'{no.value}{said.out}{said.err}', SECRET)
@@ -352,6 +353,48 @@ def test_a_wrong_line_in_runner_toml_is_told_before_the_runner_logs_it(lines: st
     assert not shows(no.value.said, WRONG)
 
 
+# Every way config.py can refuse a file, with a made-up key put where the file's text can reach a sentence:
+# as a name, a table, a value, a header, a variable, an address, a key, and in a line that is not TOML.
+KEY_PLACES = {
+    'unknown name': '{P} = 1',
+    'unknown table': '[{P}]\nx = 1',
+    'header not text': '[headers]\n{P} = 1',
+    'header value unprintable': '[headers]\n{P} = "a\\u0001"',
+    'header name not a header': '[headers]\n"{P}:x" = "1"',
+    'wrong kind': 'room = "{P}"',
+    'environment not text': '[environment]\n{P} = 1',
+    'rewrite not text': '[rewrite]\n{P} = 1',
+    'pass_env not a name': 'pass_env = ["{P}-"]',
+    'not TOML': '{P} "unclosed',
+    'address': 'address = "{P}"',
+    'key': 'key = "{P}"',
+}
+PIECES = ('Vt3Kp5Rm8Yb2', 'Zq7-Xw9', 'Xw9_Vt3K', 'Rm8Yb2', 'Zq7Xw9')
+
+
+@pytest.mark.parametrize('place', list(KEY_PLACES))
+def test_no_sentence_of_runner_toml_shows_a_piece_of_a_key(place: str, runner_toml: Path) -> None:
+    """Each refusal is checked with the whole made-up key, and with each piece of it, put in the same place.
+    A key is refused as a key only when it has no prefix, so the key place is tried with the pieces alone."""
+    runner_toml.parent.mkdir(exist_ok=True)
+    address, key = 'address = "http://127.0.0.1:1"', f'key = "{WRONG}"'
+    for piece in PIECES if place == 'key' else (WRONG, *PIECES):
+        line = KEY_PLACES[place].replace('{P}', piece)
+        if place == 'address':
+            body = f'{line}\n{key}\n'
+        elif place == 'key':
+            body = f'{address}\n{line}\n'
+        else:
+            body = f'{address}\n{key}\n{line}\n'
+        runner_toml.write_text(body)
+        with pytest.raises(Refused) as no:
+            config.read(runner_toml)
+        said = no.value.said
+        assert piece not in said, said
+        assert not config.holds_key(said, WRONG), said
+        assert '\n' not in said, said
+
+
 @pytest.mark.parametrize(
     ('lines', 'why'),
     [
@@ -360,7 +403,7 @@ def test_a_wrong_line_in_runner_toml_is_told_before_the_runner_logs_it(lines: st
         ('root = 3', 'the line `root` must be text, so write it between quotes'),
         ('repos = "github.com/me/*"', 'the line `repos` must be a list, so write it in brackets'),
         ('headers = "X-Test"', 'the line `headers` must be a set of named values'),
-        ('[headers]\n"X-Test" = 12345', r'X-Test in \[headers\] .* between quotes'),
+        ('[headers]\n"X-Test" = 12345', r'a header in \[headers\] .* between quotes'),
         ('[environment]\nROOM = 3', r'\[environment\] .* between quotes'),
         ('[rewrite]\nthere = 3', r'\[rewrite\] .* between quotes'),
     ],

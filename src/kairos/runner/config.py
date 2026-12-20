@@ -35,6 +35,9 @@ SESSION_NAMES = (
     'GIT_SSL_CAINFO',
 )  # fmt: skip
 
+HIDDEN_LINE = 'a line whose name is not shown, as it may be a key'
+HIDDEN_HEADER = 'a header'
+
 # What each line of runner.toml must be. In the last three, every value is text.
 SHAPE = {
     'address': str, 'key': str, 'repos': [str], 'name': str, 'kind': str, 'root': str, 'room': int,
@@ -54,12 +57,15 @@ def _wanted(name: str) -> tuple[str, str]:
     return 'text', f'between quotes, like {name} = "text"'
 
 
+def _named(name: str, where: str) -> str:
+    """The name of a line, in backquotes, when it is a plain word a person wrote. Else `where`, which says
+    where the line stands without the name: a name that may be a key is never shown."""
+    return f'`{name}`' if PLAIN_NAME.fullmatch(name) else where
+
+
 def _unknown(path: Path, unknown: set[str]) -> str:
-    """Names the lines Kairos does not know, but only the names a person wrote: a name that may be a key is
-    never shown."""
-    named = [f'`{name}`' for name in sorted(unknown) if PLAIN_NAME.fullmatch(name)]
-    if len(named) < len(unknown):
-        named.append('a line whose name is not shown, as it may be a key')
+    """Names the lines Kairos does not know, but only the names a person wrote."""
+    named = list(dict.fromkeys(_named(name, HIDDEN_LINE) for name in sorted(unknown)))
     took = 'it' if len(unknown) == 1 else 'them'
     return f'{path} has {", ".join(named)}, which Kairos does not know: take {took} out.'
 
@@ -120,17 +126,26 @@ def a_header_name(text: str) -> str:
 def a_header(name: str, value: str) -> str:
     value = value.strip()
     if not value or not value.isascii() or not value.isprintable():
-        raise Refused(f'What was given for the header {a_header_name(name)} cannot be sent. Copy it again.')
+        raise Refused(f'What was given for {_named(name, HIDDEN_HEADER)} cannot be sent. Copy it again.')
     return value
 
 
-def without(text: str, key: str) -> str:
-    """What another program said, unless any piece of the key is in it."""
+def holds_key(text: str, key: str) -> bool:
+    """Is a piece of the key in the text? Only letters and digits are compared, on both sides, so a key
+    broken up by dashes, spaces or line breaks is still found. Four in a row are a piece."""
     found = KEY.fullmatch(key)
-    part = found[1] if found else key
-    if any(part[at : at + 4] in text for at in range(max(1, len(part) - 3))):
-        return '(not shown here, because the key is in it)'
-    return text
+    part = _letters(found[1] if found else key)
+    said = _letters(text)
+    return bool(part) and any(part[at : at + 4] in said for at in range(max(1, len(part) - 3)))
+
+
+def without(text: str, key: str) -> str:
+    """What another program said, unless a piece of the key is in it."""
+    return '(not shown here, because the key is in it)' if holds_key(text, key) else text
+
+
+def _letters(text: str) -> str:
+    return re.sub(r'[^A-Za-z0-9]', '', text)
 
 
 @dataclass(frozen=True)
@@ -185,9 +200,11 @@ def read(path: Path) -> Config:
     try:
         for part in ('headers', 'environment', 'rewrite'):
             for name, value in told.get(part, {}).items():
-                if not isinstance(value, str):  # only the name of a header is known not to be a key
+                if not isinstance(value, str):  # the name of a header is shown only when it is a plain word
                     line = (
-                        f'{a_header_name(name)} in [{part}]' if part == 'headers' else f'a line in [{part}]'
+                        f'{_named(name, HIDDEN_HEADER)} in [{part}]'
+                        if part == 'headers'
+                        else f'a line in [{part}]'
                     )
                     raise Refused(f'{line} is not text: put what is after the = between quotes.')
         safe = {

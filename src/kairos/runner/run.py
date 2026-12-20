@@ -20,7 +20,7 @@ from kairos.errors import Refused
 from kairos.projects import repo_key
 from kairos.runner import machine, reading
 from kairos.runner.agents import CodingAgent, Order, agents
-from kairos.runner.config import KEY, Config
+from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
 from kairos.runner.session import Running, end_left_behind
 from kairos.runner.workspace import Workspaces
@@ -41,8 +41,14 @@ NOT_UNDERSTOOD = (
 )
 REDIRECTED = (
     'The factory answered with a redirect ({code}), not with its own words: its address may be an old one, '
-    'or a proxy sends it on. Check the address this runner is joined to.'
+    'or a sign-in or proxy sends it on; /mcp and /api/agent must be open to programs there, see '
+    '"From outside" in docs/install.md.'
 )
+SIGN_IN = (
+    'The factory answers {code} with a page, not with its own words, so a sign-in may stand in front of it; '
+    '/mcp and /api/agent must be open to programs there, see "From outside" in docs/install.md.'
+)
+SHORT = 200  # the most characters of the factory's own words that are shown: one line
 NO_NAME = (
     "The factory's address was not found from this machine, so it keeps trying: check the address this "
     'runner is joined to.'
@@ -51,9 +57,7 @@ NO_TRUST = (
     "This machine does not trust the factory's certificate, so it keeps trying: check the certificate of "
     'the factory, and of any proxy before it.'
 )
-NO_NAME_ONCE = (
-    "The factory's address was not found from this machine: check the address given to `kairos connect`."
-)
+NO_NAME_ONCE = "The factory's address was not found from this machine: check the address of the factory."
 NO_TRUST_ONCE = (
     "This machine does not trust the factory's certificate: check the certificate of the factory, and of any "
     'proxy before it.'
@@ -125,21 +129,7 @@ def plain(problem: BaseException, retrying: bool = True) -> str:
     if isinstance(problem, Refused):
         return problem.said
     if isinstance(problem, httpx.HTTPStatusError):
-        code = problem.response.status_code
-        try:
-            said = problem.response.json()['said']
-        except (ValueError, KeyError, TypeError):
-            said = ''
-        if isinstance(said, str) and said:
-            return said
-        if code >= 500:
-            return (
-                f'The factory failed ({code}, with no words of its own): look at it and any proxy before it.'
-            )
-        return (
-            f"The factory's answer was not understood ({code}, no words of its own): look at any proxy "
-            'between this machine and it.'
-        )
+        return _status(problem)
     if isinstance(problem, httpx.TimeoutException):
         if not retrying:
             return 'The factory did not answer in time.'
@@ -149,6 +139,32 @@ def plain(problem: BaseException, retrying: bool = True) -> str:
     if isinstance(problem, json.JSONDecodeError):
         return NOT_UNDERSTOOD
     return f'This machine failed ({type(problem).__name__}).'
+
+
+def _status(problem: httpx.HTTPStatusError) -> str:
+    """An answer that is not a success. The factory's own words are shown only when they are one short line of
+    printable text that holds no piece of the key that was sent; otherwise one sentence with the status."""
+    answer = problem.response
+    code = answer.status_code
+    try:
+        body = answer.json()
+    except ValueError:  # no JSON at all: a page
+        body = None
+    said = body.get('said') if isinstance(body, dict) else None
+    key = problem.request.headers.get('Authorization', '').removeprefix('Bearer ')
+    fit = isinstance(said, str) and bool(said) and len(said) <= SHORT and said.isprintable()
+    if fit and not holds_key(said, key):
+        return said
+    if 300 <= code < 400:
+        return REDIRECTED.format(code=code)
+    if code in (401, 403) and body is None:
+        return SIGN_IN.format(code=code)
+    if code >= 500:
+        return f'The factory failed ({code}, with no words of its own): look at it and any proxy before it.'
+    return (
+        f"The factory's answer was not understood ({code}, no words of its own): look at any proxy "
+        'between this machine and it.'
+    )
 
 
 class Runner:

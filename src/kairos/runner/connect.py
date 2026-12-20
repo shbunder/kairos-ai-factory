@@ -8,7 +8,7 @@ import httpx
 
 from kairos.errors import Refused
 from kairos.runner.agents import CodingAgent
-from kairos.runner.config import a_key, an_address, without
+from kairos.runner.config import a_key, an_address
 from kairos.runner.run import plain
 
 ACCEPT = {'Accept': 'application/json, text/event-stream'}
@@ -33,7 +33,7 @@ def try_key(address: str, key: str) -> None:
             _good(hub.get('/api/agent/key')).json()  # a factory answers with its words, as JSON
             tools = _good(hub.post('/mcp/', json=LOOK))
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as problem:
-        raise Refused(without(plain(problem, retrying=False), key)) from None
+        raise Refused(plain(problem, retrying=False)) from None
     if '"isError":true' in tools.text.replace(' ', ''):
         raise Refused(f'The factory at {address} does not show its projects to this key.')
 

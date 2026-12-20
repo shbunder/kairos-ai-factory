@@ -12,13 +12,17 @@ from kairos.runner import config, run
 from kairos.runner.run import Runner
 
 KEY = 'kairos_machine_' + 'p1ain' * 4
+KEY_OF_CONFIG = 'kairos_agent_Zq7-Xw9_Vt3Kp5Rm8Yb2'
 PAGE = '<html><body><h1>403 Forbidden</h1><p>The proxy says no.</p></body></html>'
 
 
 def runner_with(address: str, tmp_path: Path, handler: Callable[[httpx.Request], httpx.Response]) -> Runner:
     told = config.Config(address, KEY, ('github.com/someone/*',), root=tmp_path / 'k')
     runner = Runner(told, {})
-    runner.hub = httpx.Client(base_url=address, transport=httpx.MockTransport(handler))
+    # As the runner's own client: every call carries the key, as the header a program sends it in.
+    runner.hub = httpx.Client(
+        base_url=address, headers={'Authorization': f'Bearer {KEY}'}, transport=httpx.MockTransport(handler)
+    )
     return runner
 
 
@@ -32,9 +36,9 @@ def assert_one_plain_sentence(said: str) -> None:
         assert raw.lower() not in said.lower(), said
 
 
-@pytest.mark.parametrize('status', [403, 409])
+@pytest.mark.parametrize(('status', 'word'), [(403, 'sign-in'), (409, 'proxy')])
 def test_a_session_key_refused_by_a_page_says_one_plain_sentence(
-    address: str, tmp_path: Path, status: int
+    address: str, tmp_path: Path, status: int, word: str
 ) -> None:
     runner = runner_with(address, tmp_path, lambda _: page(status))
 
@@ -44,7 +48,7 @@ def test_a_session_key_refused_by_a_page_says_one_plain_sentence(
     said = str(no.value)  # what the session key path raises: already one plain sentence, not the HTTP error
     assert_one_plain_sentence(said)
     assert str(status) in said  # the number stands in plain words
-    assert 'proxy' in said.lower()
+    assert word in said.lower()
 
 
 @pytest.mark.parametrize('status', [403, 409])
@@ -83,6 +87,47 @@ def test_no_connection_says_one_plain_sentence(address: str, tmp_path: Path) -> 
     said = run.plain(no.value)
     assert_one_plain_sentence(said)
     assert 'cannot be reached' in said
+
+
+@pytest.mark.parametrize(
+    'said',
+    [
+        '\n'.join(KEY[at : at + 3] for at in range(0, len(KEY), 3)),  # the key, a line break every three
+        'The key is ' + KEY.split('_', 2)[2][:8] + ' and so on.',  # a piece of it, in one line
+        'Key is fine.\x1b[2J\x1b[H\x07Type y to go on.',  # control characters clear a terminal
+        'Key is fine.\rType y to go on.',
+        'Key is fine, ' + 'and fine, ' * 25 + 'and so on.',  # longer than one short line
+    ],
+)
+def test_the_factorys_words_are_shown_only_when_they_are_one_short_line_with_no_piece_of_the_key(
+    said: str, address: str, tmp_path: Path
+) -> None:
+    runner = runner_with(address, tmp_path, lambda _: httpx.Response(422, json={'said': said}))
+
+    with pytest.raises(httpx.HTTPError) as no:
+        runner.post('report', {})
+
+    told = run.plain(no.value)
+    assert 'Key is fine' not in told
+    assert_one_plain_sentence(told)
+    assert '422' in told
+    assert not config.holds_key(told, KEY)
+
+
+@pytest.mark.parametrize('sign_in', [True, False])
+def test_a_sign_in_in_front_of_the_factory_is_said_with_the_addresses_programs_use(
+    address: str, tmp_path: Path, sign_in: bool
+) -> None:
+    runner = runner_with(address, tmp_path, lambda _: page(403) if sign_in else page(409))
+
+    with pytest.raises(
+        Exception
+    ) as no:  # a session's key: a 403 of the hub is not then the machine's refusal
+        runner._key('a-session')
+
+    told = str(no.value)
+    assert_one_plain_sentence(told)
+    assert ('/mcp and /api/agent' in told and 'docs/install.md' in told) is (sign_in)
 
 
 def test_a_time_out_says_one_plain_sentence(address: str, tmp_path: Path) -> None:
@@ -180,6 +225,12 @@ def test_the_runner_says_once_when_the_factory_is_back(
     assert out.count('the factory answers again.') == 1
 
 
+def test_a_piece_of_the_key_is_found_with_its_dashes_and_breaks_left_out() -> None:
+    assert config.holds_key('Vt3-Kp5\nRm8 Yb2', KEY_OF_CONFIG)
+    assert config.holds_key('Zq7Xw9 is in it', KEY_OF_CONFIG)
+    assert not config.holds_key('Key is fine, and so on.', KEY_OF_CONFIG)
+
+
 @pytest.mark.parametrize('cause', [socket.gaierror(-2, 'Name or service not known'), None])
 def test_a_command_that_stops_does_not_say_this_machine_keeps_trying(cause: BaseException | None) -> None:
     problem = httpx.ConnectError('[Errno -2] Name or service not known')
@@ -188,5 +239,5 @@ def test_a_command_that_stops_does_not_say_this_machine_keeps_trying(cause: Base
     assert_one_plain_sentence(said)
     assert 'keeps trying' not in said
     if cause is not None:
-        assert 'given to `kairos connect`' in said
+        assert 'check the address of the factory' in said
     assert run.plain(problem) != said  # a runner that keeps trying says so
