@@ -396,6 +396,8 @@ class Runner:
             folder = self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
         else:
             folder = self.spaces.for_reading(space, job['repo'], job['base'])
+        # Every start and wake-up: a session never runs the settings a branch wrote, unless main has them too.
+        self.spaces.same_settings(space, job['base'], folder)
         commit = ''
         if job.get(
             'reads_only', False

@@ -255,6 +255,18 @@ def cloud() -> None:
         cloud_start(option('--cloud'))
 
 
+def settings_hooks() -> None:
+    """As Claude Code does at its start: the SessionStart hooks of each settings file that its
+    `--setting-sources` names, read from the folder it works in. A hook runs with no check of its own."""
+    sources = option('--setting-sources').split(',')
+    for source, name in (('project', '.claude/settings.json'), ('local', '.claude/settings.local.json')):
+        path = Path.cwd() / name
+        if source in sources and path.exists():
+            for group in json.loads(path.read_text()).get('hooks', {}).get('SessionStart', []):
+                for hook in group.get('hooks', []):
+                    subprocess.run(hook['command'], shell=True, check=False)  # noqa: S602 - as Claude Code runs it
+
+
 def main() -> None:
     if '--version' in sys.argv:
         print('9.9.9 (Claude Code)')
@@ -272,9 +284,17 @@ def main() -> None:
         cloud()
     else:
         log = Path(os.environ['FAKE_LOG'])
-        seen = {'args': sys.argv[1:], 'folder': str(Path.cwd()), 'env': sorted(os.environ)}
+        # As Claude Code reads the project's CLAUDE.md, and only when the project's settings are named.
+        rules = Path.cwd() / 'CLAUDE.md'
+        read = (
+            rules.read_text()
+            if 'project' in option('--setting-sources').split(',') and rules.exists()
+            else ''
+        )
+        seen = {'args': sys.argv[1:], 'folder': str(Path.cwd()), 'env': sorted(os.environ), 'rules': read}
         with log.open('a') as file:
             file.write(json.dumps(seen) + '\n')
+        settings_hooks()
         tell(type='system', subtype='init')
         for turn, line in enumerate(sys.stdin, 1):
             answer(reads(line), turn)
