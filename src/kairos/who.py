@@ -22,6 +22,8 @@ from kairos.store import Row, Store, new_id, now
 KINDS = ('owner', 'machine', 'agent', 'upload')
 MEMBER, GUEST = 'member', 'guest'  # there is no role that makes a second owner
 ROLES = (MEMBER, GUEST)
+# The agents whose sessions read and change nothing: what they say is their findings (crew.CHALLENGER).
+READ_ONLY = ('challenger',)
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,7 @@ class Who:
     roles: dict[str, str] = field(default_factory=dict)
     people: tuple[str, ...] = ()  # the ids of whoever the owner invited and is behind this
     scheduled: bool = False  # a session on a schedule: it adds findings and comments, and no more
+    reads_only: bool = False  # a session of READ_ONLY: it reads, and changes nothing at all
 
     @property
     def owner(self) -> bool:
@@ -90,9 +93,18 @@ class Who:
                 'A session on a schedule adds findings and comments, and changes nothing else.', 403
             )
 
-    def may_add(self, project: str) -> None:
-        """To work in the project at all: a session on a schedule may no more than this."""
+    def may_comment(self, project: str) -> None:
+        """To comment on a ticket. A challenger reads and changes nothing, comments included."""
         self.may_use(project)
+        if self.reads_only:
+            raise Refused('A challenger reads and changes nothing: what it says is its findings.', 403)
+
+    def may_add(self, project: str, reading: bool = False) -> None:
+        """To work in the project at all: a session on a schedule may no more than this. `reading`: only to be
+        in the project, as a session that reads it, which a challenger may be; nothing is added then."""
+        self.may_use(project)
+        if self.reads_only and not reading:
+            raise Refused('A challenger reads and changes nothing: what it says is its findings.', 403)
         if self.roles.get(project) == GUEST:
             raise Refused('A guest reads and comments, and changes nothing else.', 403)
 
@@ -161,9 +173,10 @@ def who_has(store: Store, key: str) -> Who | None:
     scheduled = store.one(
         'SELECT 1 FROM sessions WHERE id = ? AND schedule IS NOT NULL', row['session']
     )  # fmt: skip
+    role = store.one('SELECT role FROM sessions WHERE id = ?', row['session']) if row['session'] else None
     return Who(
         row['kind'], name, row['project'], row['session'], key=row['id'], roles=roles, people=people,
-        scheduled=scheduled is not None,
+        scheduled=scheduled is not None, reads_only=bool(role) and role['role'] in READ_ONLY,
     )  # fmt: skip
 
 

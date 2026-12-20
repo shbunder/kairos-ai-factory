@@ -56,6 +56,12 @@ SAYS = {
     # owner's
     'asked': 'asked you a question. Answer it with the tool `answer_question` and its number.'
     " Your answer is advice, not the owner's yes",
+    # a challenger's findings on a document, to the orchestrator that asked; its words follow, not the owner's
+    'challenged': 'gave its findings on the document you asked it to challenge. Its words are advice, not the'
+    " owner's yes",
+    # a challenger that ended without findings: the orchestrator is told so, once
+    'challenge_failed': 'ended without findings on the document you asked it to challenge. Why, as it'
+    ' came out:',
     # decisions
     'decided': 'a decision was made, and the owner overturned it',
     'overturned': 'overturned a decision, and says what holds instead',

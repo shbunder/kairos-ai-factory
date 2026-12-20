@@ -824,7 +824,7 @@ def place(store: Store, who: Who, project: str, key: str, before: str | None) ->
 
 
 def comment(store: Store, who: Who, project: str, key: str, text: str) -> None:
-    who.may_use(project)
+    who.may_comment(project)
     get(store, project, key)
     if not text.strip():
         raise Refused('A comment needs words.')

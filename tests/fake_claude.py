@@ -105,6 +105,26 @@ def look_round() -> str:
     return json.dumps(did)
 
 
+def factory_talk(text: str) -> bool:
+    """The orchestrator asks for a challenge of a document, and says what came back; a challenger tells what
+    it was given, and whether the talk leaked in. True when it was one of these."""
+    if text.startswith('Challenge this'):
+        seen = 'the document' if 'We store the sessions in one table.' in text else 'no document'
+        leak = ' and the conversation' if 'please' in text else ''
+        tell(
+            type='assistant',
+            message={'content': [{'type': 'text', 'text': f'findings: I was given {seen}{leak}'}]},
+        )
+        tell(type='result', is_error=False, total_cost_usd=0.5)
+        return True
+    if 'please challenge' not in text:
+        return False
+    found = use('challenge', document='decisions/one', question='Is one table right here?', project='thing')
+    tell(type='assistant', message={'content': [{'type': 'text', 'text': found}]})
+    tell(type='result', is_error=False, total_cost_usd=0.5)
+    return True
+
+
 def answer(text: str, turn: int) -> None:
     if 'please crash' in text:
         sys.exit('out of memory')
@@ -126,6 +146,8 @@ def answer(text: str, turn: int) -> None:
     if 'please spend' in text:
         most = float(option('--max-budget-usd') or 0)
         tell(type='result', is_error=True, subtype='error_max_budget_usd', total_cost_usd=most)
+        return
+    if factory_talk(text):  # what the factory's own tools are asked, by a lead or a challenger
         return
     if 'please look round' in text:
         tell(type='assistant', message={'content': [{'type': 'text', 'text': look_round()}]})
@@ -233,6 +255,18 @@ def cloud() -> None:
         cloud_start(option('--cloud'))
 
 
+def settings_hooks() -> None:
+    """As Claude Code does at its start: the SessionStart hooks of each settings file that its
+    `--setting-sources` names, read from the folder it works in. A hook runs with no check of its own."""
+    sources = option('--setting-sources').split(',')
+    for source, name in (('project', '.claude/settings.json'), ('local', '.claude/settings.local.json')):
+        path = Path.cwd() / name
+        if source in sources and path.exists():
+            for group in json.loads(path.read_text()).get('hooks', {}).get('SessionStart', []):
+                for hook in group.get('hooks', []):
+                    subprocess.run(hook['command'], shell=True, check=False)  # noqa: S602 - as Claude Code runs it
+
+
 def main() -> None:
     if '--version' in sys.argv:
         print('9.9.9 (Claude Code)')
@@ -250,9 +284,17 @@ def main() -> None:
         cloud()
     else:
         log = Path(os.environ['FAKE_LOG'])
-        seen = {'args': sys.argv[1:], 'folder': str(Path.cwd()), 'env': sorted(os.environ)}
+        # As Claude Code reads the project's CLAUDE.md, and only when the project's settings are named.
+        rules = Path.cwd() / 'CLAUDE.md'
+        read = (
+            rules.read_text()
+            if 'project' in option('--setting-sources').split(',') and rules.exists()
+            else ''
+        )
+        seen = {'args': sys.argv[1:], 'folder': str(Path.cwd()), 'env': sorted(os.environ), 'rules': read}
         with log.open('a') as file:
             file.write(json.dumps(seen) + '\n')
+        settings_hooks()
         tell(type='system', subtype='init')
         for turn, line in enumerate(sys.stdin, 1):
             answer(reads(line), turn)
