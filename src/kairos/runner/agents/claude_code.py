@@ -4,6 +4,7 @@ The sign-in is never read, copied or sent anywhere.
 """
 
 import json
+import os
 import re
 import shlex
 import shutil
@@ -61,10 +62,11 @@ class ClaudeCode:
             '--output-format', 'stream-json',
             '--replay-user-messages',  # it repeats each message at the moment it reads it
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
-            '--permission-mode', order.permission_mode, '--append-system-prompt', _prompt(order),
+            '--permission-mode', order.permission_mode,
+            '--append-system-prompt-file', str(_prompt_file(order)),
             # No settings of the project or the user are read: a settings file's hooks would run, and a
-            # session could write one itself. Its CLAUDE.md comes in the prompt above. Skills and agents of
-            # .claude are not read either (checked with the real Claude, 2.1.352).
+            # session could write one itself. The folder's memory comes in the prompt file above. Skills and
+            # agents of .claude are not read either (checked with the real Claude, 2.1.352).
             '--setting-sources', '', '--settings',
             json.dumps(self._settings(order.notes, reads=order.reads_only)),
             '--mcp-config', str(tools), '--strict-mcp-config',
@@ -199,12 +201,95 @@ class ClaudeCode:
         ]
 
 
-def _prompt(order: Order) -> str:
-    """The role text, then the CLAUDE.md of the session's folder: the project's instructions, as the folder
-    has them. Claude Code reads a CLAUDE.md only together with the settings, which a session does not read."""
-    told = order.folder / 'CLAUDE.md'
-    project = told.read_text(errors='replace') if told.is_file() else ''
-    return '\n\n'.join(part for part in (order.role_text, project) if part)
+# What Claude Code loads from a project folder as memory at its start, and what a runner session is given
+# instead. Claude Code reads these only together with the settings, which no session reads, so the runner
+# builds the text.
+MEMORY = ('CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md')
+HOPS = 5  # how many imports deep an @import may go, as Claude Code allows
+IMPORT = re.compile(r'(?<![\w@])@([^\s@]+)')  # `@path`, not in the middle of a word or an address
+
+
+def _prompt_file(order: Order) -> Path:
+    """The role text and the folder's memory, in a file of the session's own folder. Not on the
+    command line, where another user of the machine could read it in the list of processes, and with
+    no limit on its length. Claude Code reads it once, when the session starts; a resumed session keeps
+    what it read then."""
+    told = order.notes / 'prompt.md'
+    told.touch(mode=0o600)
+    told.write_text('\n\n'.join(part for part in (order.role_text, _memory(order.folder)) if part))
+    return told
+
+
+def _memory(folder: Path) -> str:
+    """What Claude Code would load from this folder as memory, as text: the files of MEMORY that are in it,
+    with their @imports expanded, then the paths of the CLAUDE.md files below it, which a session reads before
+    it works in their folder."""
+    parts = []
+    for rel in MEMORY:
+        file = _inside(folder, folder / rel)
+        if file is not None:
+            parts.append(_expand(folder, file, (file,)))
+    below = _below(folder)
+    if below:
+        parts.append(
+            'Folders below this one have a CLAUDE.md of their own. Before you work in one of them, read its '
+            'CLAUDE.md with the Read tool, and the files it imports with @. Those are:\n'
+            + '\n'.join(f'- {rel}' for rel in below)
+        )
+    return '\n\n'.join(parts)
+
+
+def _expand(folder: Path, file: Path, chain: tuple[Path, ...]) -> str:
+    """The text of `file`, with each @import in it in place of the import, as Claude Code expands them:
+    an import is `@path` outside code (a fenced block or a code span), taken from the folder of the file
+    that holds it, and only when it is a file of this folder, not already on its way in (`chain`), and not
+    too deep. One that is not taken stays in the text with a note."""
+    out = []
+    fenced = False
+    for line in file.read_text(errors='replace').splitlines(keepends=True):
+        if line.lstrip().startswith(('```', '~~~')):
+            fenced = not fenced
+        elif not fenced:
+            line = _imports_in(folder, file, line, chain)
+        out.append(line)
+    return ''.join(out)
+
+
+def _imports_in(folder: Path, file: Path, line: str, chain: tuple[Path, ...]) -> str:
+    parts = line.split('`')  # the odd parts lie between two backticks: code spans, which hold no import
+    for i in range(0, len(parts), 2):
+        parts[i] = IMPORT.sub(lambda found: _import(folder, file, found.group(1), chain), parts[i])
+    return '`'.join(parts)
+
+
+def _import(folder: Path, file: Path, token: str, chain: tuple[Path, ...]) -> str:
+    target = _inside(folder, file.parent / token)
+    if target is not None and target not in chain and len(chain) <= HOPS:
+        return _expand(folder, target, (*chain, target))
+    return f'@{token} (not loaded: not a file of this folder, or a loop, or too deep)'
+
+
+def _inside(folder: Path, path: Path) -> Path | None:
+    """The real place of `path` when, with links followed, it is a file inside `folder`; else None."""
+    try:
+        real = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    return real if real.is_file() and real.is_relative_to(folder.resolve()) else None
+
+
+def _below(folder: Path) -> list[str]:
+    """The paths, from this folder, of the CLAUDE.md files of the folders below it, in order. Not those
+    of `.git`, nor of `.claude`, which are read above; a link is not followed."""
+    found = []
+    for top, dirs, files in os.walk(folder):
+        dirs[:] = [one for one in dirs if one != '.git']
+        here = Path(top)
+        if here == folder or here == folder / '.claude':
+            continue
+        if 'CLAUDE.md' in files and not (here / 'CLAUDE.md').is_symlink():
+            found.append((here / 'CLAUDE.md').relative_to(folder).as_posix())
+    return sorted(found)
 
 
 def _from_elsewhere() -> bool:

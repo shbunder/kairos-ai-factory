@@ -284,10 +284,10 @@ def main() -> None:
         cloud()
     else:
         log = Path(os.environ['FAKE_LOG'])
-        # The prompt the runner gives: the role text, then the folder's CLAUDE.md. Claude Code reads no
-        # CLAUDE.md of its own when no settings are named.
-        read = option('--append-system-prompt')
-        seen = {'args': sys.argv[1:], 'folder': str(Path.cwd()), 'env': sorted(os.environ), 'rules': read}
+        # The prompt the runner gives, in a file: the role text, then the folder's memory. Claude Code reads
+        # no CLAUDE.md of its own when no settings are named.
+        read = Path(option('--append-system-prompt-file')).read_text()
+        seen = {'args': sys.argv[1:], 'folder': str(Path.cwd()), 'env': sorted(os.environ), 'prompt': read}
         with log.open('a') as file:
             file.write(json.dumps(seen) + '\n')
         settings_hooks()

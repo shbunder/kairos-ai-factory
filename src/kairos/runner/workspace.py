@@ -24,11 +24,13 @@ _ID = re.compile(r'[a-z][a-z0-9-]*')  # a project
 ONCE = 'once'  # the folder with the copies that are thrown away
 WORK = 'work'  # the folder with one worktree per branch
 CLAUDE = '.claude'  # the folder of Claude's settings
-# What Claude Code keeps in .claude, reads as text when it starts, and runs nothing from: rules/ and
-# output-styles/. Skills, commands and agents can define hooks and permissions that act in a session, and
-# workflows/ runs code, so none of them is on the list. Looked up in the Claude Code docs, "The .claude
-# directory" (https://code.claude.com/docs/en/claude-directory). A session started by the runner reads none
-# of these (`--setting-sources` is empty, see claude_code.py); the folder is still kept as main has it.
+# What Claude Code keeps in .claude and runs nothing from: rules/ and output-styles/. Skills, commands and
+# agents can define hooks and permissions that act in a session, and workflows/ runs code, so none of them is
+# on the list. Looked up in the Claude Code docs, "The .claude directory"
+# (https://code.claude.com/docs/en/claude-directory). No session started by the runner reads rules/ or
+# output-styles/ either: `--setting-sources` is empty, and the prompt carries only the memory files (see
+# `_memory` in claude_code.py). So a change there changes nothing a session does; the folder is still kept as
+# main has it.
 INERT = ('output-styles', 'rules')
 # Where git is told to push from such a copy: no address, and it says why.
 NO_PUSH = '/a-session-on-a-schedule-does-not-push'
