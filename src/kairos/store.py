@@ -14,6 +14,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from kairos import clock
+
 type Row = dict[str, Any]
 
 SCHEMA = """
@@ -231,10 +233,11 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute('PRAGMA journal_mode=WAL')
         self._db.execute('PRAGMA synchronous=NORMAL')
-        self._db.executescript(SCHEMA)
+        self._db.executescript(SCHEMA + clock.SCHEMA)
         for table, column, kind in GROWN:
             if column not in {row['name'] for row in self._db.execute(f'PRAGMA table_info({table})')}:
                 self._db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {kind}')
+        clock.install(self._db)  # after the columns: its triggers name the newest of them
         self._changed = threading.Condition()
         self._news: list[tuple[int, str, str]] = []
         self._count = 0

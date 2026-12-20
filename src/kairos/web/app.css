@@ -243,3 +243,9 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .msg.told { font-size: 12px; color: var(--faint); }
 .msg.told summary { cursor: pointer; }
 .msg.told div { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--line); }
+
+/* Where the time went: one line on a ticket, one line a week on the project's page (time.js). */
+.spent { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--dim); margin: -6px 0 16px; overflow-wrap: anywhere; }
+.spent b { font-weight: 500; color: var(--faint); }
+.week { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 6px 0; font-size: 14px; }
+.week .spent { margin: 0; }

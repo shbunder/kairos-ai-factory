@@ -165,6 +165,10 @@ A ticket can name others it waits for. The hub has one rule for when those are o
 - **A ticket is free when the others are closed.**
 - **A gate waits until every ticket under it came as far as the gate stands.**
 
+## Where the time of a ticket went
+
+A ticket shows its time in four parts: *working*, *checks*, *landing* and *waiting for you*. Each session on it is timed by the hub, from its state: the time it is at work, the time it waits for a person, and the time it is *held*, that is queued or waiting for a place on its machine, or waiting while its machine is away. Held time is shown on its own and is not working time. A session that is over counts nothing, and one that is woken again counts from then on. The lander's time is landing, and the checks a session marks with `mark_phase` are checks, wherever they run. A session that never marks them counts them as working. A session from before the hub kept these times is not counted, and the ticket says how many. The project's page sums the time of all its sessions per week, by the clock of the hub.
+
 ## Decisions
 
 There is one way to the owner: a question, asked with the tool `ask_owner`. The owner's answer is the decision. What a session decides itself it writes down with `record_decision`: what it decided, why, and what else it could have done. That tool asks nobody and refuses nothing.

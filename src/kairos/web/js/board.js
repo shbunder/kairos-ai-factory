@@ -1,5 +1,6 @@
 // The board: every ticket in three columns, grouped by state. Drag one to change its state or its place.
 import { html, useState, useMemo, useRef, useEffect, Icon, whoIcon, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Open, Dialog, Problem, toast, mayChange, mayRule } from './lib.js';
+import { Spent } from './time.js';
 
 const COLUMNS = { backlog: 'Backlog', active: 'In progress', closed: 'Closed' };
 const TYPE = { story: ['bookmark', 'Story'], bug: ['bug', 'Bug'], finding: ['lightbulb', 'Finding'], task: ['list-todo', 'Task'], gate: ['git-merge', 'Gate'] };
@@ -172,6 +173,7 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
           <label class="lab"><span>Done when</span><textarea class="field code" rows="4" value=${editing.done_when} onInput=${(e) => setEditing({ ...editing, done_when: e.target.value })}></textarea></label>
           <div class="row"><button class="btn main-act" onClick=${save}>Save</button><button class="btn quiet" onClick=${() => setEditing(null)}>Cancel</button></div></div>`
       : html`<div class="what"><h1>${t.title}</h1>
+        ${t.time && html`<${Spent} time=${t.time} />`}
         ${now && html`<${Past} s=${now} ...${each} />`}
         ${under && html`<div class="row dim" style="flex-wrap:wrap"><${Icon} name="git-merge" size=${14} />Under the gate <a class="chip mono" href=${`/p/${project.id}/board/${under}`}>${under}</a> and closes with it</div>`}
         ${t.no_gate && html`<${NoGate} ticket=${t} project=${project} tickets=${tickets} path=${path} again=${again} writes=${writes} />`}

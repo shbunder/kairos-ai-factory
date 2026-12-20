@@ -24,6 +24,7 @@ from kairos import (
     asks,
     bring,
     byhand,
+    clock,
     crew,
     decisions,
     docs,
@@ -635,6 +636,11 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
 def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
     person = _person(door)
+
+    @hub.get('/api/projects/{project}/time')
+    def time_per_week(project: str, who: Who = person) -> list[Row]:
+        who.may_use(project)
+        return clock.weeks(store, project)
 
     @hub.get('/api/projects/{project}/sessions')
     def all(project: str, who: Who = person) -> list[Row]:

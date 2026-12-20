@@ -1,0 +1,102 @@
+"""The time of a ticket is one line under its title, and the project's time per week is on its page: both
+whole on the screen at 390 and 320 pixels, and no wider than the screen. Fails on a page without the lines."""
+
+import json
+from pathlib import Path
+
+import pytest
+import test_asks_stay
+from test_asks_stay import Browser, needs_chromium
+
+# The whole app with the hub's answers faked: one ticket with its time, and the project's weeks.
+APP = """<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="/web/sdk.css"><link rel="stylesheet" href="/web/app.css"></head>
+<body><div id="app"></div>
+<script>
+history.replaceState({}, '', __PATH__);
+const project = { id: 'thing', name: 'Thing', about: 'Does things.', role: 'owner', team: [],
+  reserve_gap: '',
+  counts: { backlog: 0, active: 1, closed: 0 }, week: { sent: 0, alone: 0 }, asks: 0, busy: 0,
+  settings: { states: [{ id: 'building', title: 'Building', column: 'active' }], at_most: {},
+    coordinator: false } };
+const ticket = { key: 'T-1', type: 'story',
+  title: 'A ticket with a fairly long title that runs on for a while',
+  state: 'building', priority: 3, version: 1, body: 'Some text.', done_when: '', branch: '',
+  session: null, area: '', milestone: '', assignee: '', has: null, blocked_by: [], covers: [],
+  waits_for: [], sessions: [], gate: null, unproven: {}, needs_test: 0, activity: [], at_ceiling: 0,
+  no_gate: false, why: null, created: 0, updated: 0, time: __TIME__ };
+const weeks = [{ week: '2026-12-14', working: 3725, checks: 712, landing: 610, waiting: 2430, held: 300 },
+  { week: '2026-12-07', working: 0, checks: 0, landing: 0, waiting: 0, held: 0 }];
+const overview = { me: { owner: true }, projects: [project], machines: [], sessions: [], asks: [],
+  on_its_way: [] };
+window.fetch = async (url) => {
+  const u = String(url);
+  const body = u.includes('/thread') ? { messages: [], asks: [], lead: null }
+    : u.includes('/time') ? weeks : u.includes('/tickets/') ? ticket
+    : u.includes('overview') ? overview : u.includes('tickets') ? [ticket] : [];
+  return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+};
+window.load = () => {};
+</script>
+<script type="module" src="/web/js/app.js"></script></body></html>
+"""
+
+FITS = """(() => {
+  const el = document.querySelector(__SELECTOR__).getBoundingClientRect();
+  return { left: el.left, right: el.right, screen: innerWidth, wide: document.documentElement.scrollWidth,
+           text: document.querySelector(__SELECTOR__).innerText };
+})()"""
+
+
+def page(path: str, time: str) -> str:
+    return APP.replace('__PATH__', json.dumps(path)).replace('__TIME__', time)
+
+
+@needs_chromium
+@pytest.mark.parametrize('width,height', [(1440, 900), (390, 844), (320, 640)])
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_the_time_of_a_ticket_is_one_line_that_fits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, width: int, height: int, theme: str
+) -> None:
+    monkeypatch.setattr(
+        test_asks_stay,
+        'HARNESS',
+        page(
+            '/p/thing/board/T-1',
+            '{working: 3725, checks: 712, landing: 0, waiting: 2430, held: 300, unmeasured: 1}',
+        ),
+    )
+    one = Browser(tmp_path / 'ticket', width, height, theme)
+    try:
+        one.wait("!!document.querySelector('.spent')")
+        got = one.js(FITS.replace('__SELECTOR__', "'.spent'"))
+    finally:
+        one.close()
+    assert got['left'] >= 0 and got['right'] <= got['screen'] and got['wide'] <= got['screen'], got
+    for word in (
+        'Working 1 h 2 min',
+        'Checks 12 min',
+        'Waiting for you 41 min',
+        'Held for a place or a machine 5 min',
+    ):
+        assert word in got['text'], got['text']
+    assert 'One session ran before times were kept' in got['text']
+
+
+@needs_chromium
+@pytest.mark.parametrize('width,height', [(1440, 900), (390, 844), (320, 640)])
+def test_the_time_per_week_is_on_the_project_page_and_fits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, width: int, height: int
+) -> None:
+    monkeypatch.setattr(test_asks_stay, 'HARNESS', page('/p/thing/sessions', '{}'))
+    one = Browser(tmp_path / 'weeks', width, height, 'light')
+    try:
+        one.wait("!!document.querySelector('.week')")
+        got = one.js(FITS.replace('__SELECTOR__', "'.week'"))
+        weeks = one.js("[...document.querySelectorAll('.week')].length")
+    finally:
+        one.close()
+    assert got['left'] >= 0 and got['right'] <= got['screen'] and got['wide'] <= got['screen'], got
+    assert weeks == 1, 'a week without time is left out'  # the one of 2026-12-07 has none
+    assert 'Landing 10 min' in got['text'], got['text']
