@@ -8,7 +8,7 @@ from conftest import Hub
 
 from kairos import asks, docs, floor, projects, schedule, spoken, tickets
 from kairos.errors import Refused
-from kairos.runner.agents.claude_code import _plan, _when, _windows
+from kairos.runner.agents.claude_code import _plan, _plan_lines, _when, _windows
 from kairos.store import Store, now
 from kairos.who import KAIROS, OWNER, Who
 
@@ -60,6 +60,62 @@ def test_the_five_hour_window_is_sent_with_its_length() -> None:
 
 def test_a_line_that_is_not_understood_gives_no_window() -> None:
     assert _windows(_plan('Current week (all models): 32% used · resets sometime'), READ_AT) == []
+
+
+MAC = 'Current week (all models): 59% used · resets Dec 25 at 3am (Europe/Brussels)'
+
+
+def utc(*when: int) -> float:
+    return datetime(*when, tzinfo=UTC).timestamp()
+
+
+def test_a_mac_reset_with_at_and_a_zone_name_is_read_on_the_zones_clock() -> None:
+    """The zone's own clock: 3am in Brussels is 2am UTC in winter."""
+    assert _when('Dec 25 at 3am (Europe/Brussels)', READ_AT) == utc(2026, 12, 25, 2)
+
+
+def test_the_zone_is_counted_with_its_summer_and_winter_time() -> None:
+    assert _when('Jul 10 at 3am (Europe/Brussels)', utc(2026, 7, 1)) == utc(2026, 7, 10, 1)
+    assert _when('Mar 29 at 3am (Europe/Brussels)', utc(2026, 3, 27)) == utc(2026, 3, 29, 1)  # the change day
+
+
+def test_a_reset_with_minutes_is_read() -> None:
+    assert _when('Dec 25 at 3:30am (Europe/Brussels)', READ_AT) == utc(2026, 12, 25, 2, 30)
+    assert _when('Dec 25, 2:15pm (UTC)', READ_AT) == utc(2026, 12, 25, 14, 15)
+
+
+def test_a_reset_of_early_january_read_in_december_is_the_coming_one() -> None:
+    assert _when('Jan 2 at 9am (Europe/Brussels)', utc(2026, 12, 31, 12)) == utc(2027, 1, 2, 8)
+
+
+def test_a_reset_of_late_december_read_in_january_is_the_past_one() -> None:
+    assert _when('Dec 31 at 11pm (Europe/Brussels)', utc(2027, 1, 1, 12)) == utc(2026, 12, 31, 22)
+
+
+def test_a_zone_this_machine_does_not_know_gives_no_reset() -> None:
+    line = 'Current week (all models): 59% used · resets Dec 25 at 3am (Nowhere/Town)'
+    assert _when('Dec 25 at 3am (Nowhere/Town)', READ_AT) is None
+    assert _plan_lines(line, READ_AT)[0]['reset_at'] is None  # named by the hub, and it holds nothing
+    assert _windows(_plan(line), READ_AT) == []
+
+
+def test_an_hour_that_is_not_one_gives_no_reset() -> None:
+    assert _when('Dec 25 at 13am (UTC)', READ_AT) is None
+    assert _when('Dec 25 at 3:60am (UTC)', READ_AT) is None
+
+
+def test_the_mac_line_gives_the_week_with_its_reset() -> None:
+    (week,) = _windows(_plan_lines(MAC, READ_AT), READ_AT)
+    assert (week['window'], week['used'], week['resets']) == ('week', 59, utc(2026, 12, 25, 2))
+
+
+def test_a_plan_line_with_text_for_its_reset_time_is_refused(store: Store, project: str) -> None:
+    with pytest.raises(Refused):
+        floor.hello(
+            store,
+            'box',
+            {**BOX, 'plan': [{'title': 'Current week (all models)', 'percent': 1, 'reset_at': 'soon'}]},
+        )
 
 
 # The hub's rule. The machines say what their runner read; the reserve is 20% in these tests.
@@ -445,3 +501,36 @@ def test_the_overview_carries_the_note_for_the_owner(hub: Hub, store: Store, res
     machine(store)
     shown = hub.web.get('/api/overview').json()['projects'][0]
     assert 'has no readable window' in shown['reserve_gap']
+
+
+def test_the_mac_reset_is_read_and_the_reserve_holds_on_it(
+    store: Store, reserved: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Mac whose Claude Code writes `Dec 25 at 3am (Europe/Brussels)`: its week is a window, and the reserve
+    holds on it. At 90% used, with six days left, the reserve is 17%; ten percent is left."""
+    read = utc(2026, 12, 19, 2)
+    monkeypatch.setattr(floor, 'now', lambda: read)
+    text = 'Current week (all models): 90% used · resets Dec 25 at 3am (Europe/Brussels)'
+    floor.hello(
+        store,
+        'box',
+        {**BOX, 'plan': _plan_lines(text, read), 'windows': _windows(_plan_lines(text, read), read)},
+    )
+    assert kairos_rule(store) == 'reserve'
+
+
+def test_a_reset_the_runner_cannot_read_is_named_with_its_machine(store: Store, reserved: str) -> None:
+    text = 'Current week (all models): 59% used · resets Dec 25 at 3am (Nowhere/Town)'
+    floor.hello(store, 'box', {**BOX, 'plan': _plan_lines(text, now())})
+    gap = floor.reserve_gap(store, {'reserve': 20})
+    assert 'The Claude plan on Box has no readable window' in gap
+    assert (
+        'Kairos cannot read the reset of Current week (all models) on Box: "Dec 25 at 3am (Nowhere/Town)"'
+        in gap
+    )
+
+
+def test_a_reset_that_is_read_is_not_named(store: Store, reserved: str) -> None:
+    text = 'Current week (all models): 59% used · resets Dec 25 at 3am (Europe/Brussels)'
+    floor.hello(store, 'box', {**BOX, 'plan': _plan_lines(text, now())})
+    assert 'cannot read' not in floor.reserve_gap(store, {'reserve': 20})

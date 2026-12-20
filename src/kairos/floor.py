@@ -170,7 +170,10 @@ def leave(store: Store, name: str) -> None:
 
 def _is_plan(value: Any) -> bool:
     return type(value) is list and all(
-        type(line) is dict and type(line.get('percent', 0)) in (int, float) for line in value
+        type(line) is dict
+        and type(line.get('percent', 0)) in (int, float)
+        and type(line.get('reset_at')) in (int, float, type(None))
+        for line in value
     )
 
 
@@ -837,21 +840,29 @@ def _plan_holds(here: Scene, wish: Wish | None) -> Reason | None:
 
 
 def reserve_gap(store: Store, settings: Row) -> str:
-    """Said on the board and the settings page: while a reserve is set, a machine that is on and gives no
-    readable window holds nothing, so the reserve does not hold there. '' when there is nothing to say."""
+    """Said on the board and the settings page, while a reserve is set: a machine that is on and gives no
+    readable window holds nothing, so the reserve does not hold there; and a reset of its plan that the runner
+    could not read is named, with the machine. '' when there is nothing to say."""
     percent = settings['reserve']
     if not percent:
         return ''
+    on = [m for m in machines(store) if m['on']]
     names = [
-        m['name'] for m in machines(store)
-        if m['on'] and not any(line.get('length') for line in m['report'].get('windows') or [])
-    ]  # fmt: skip
-    if not names:
-        return ''
-    who = names[0] if len(names) == 1 else f'{", ".join(names[:-1])} and {names[-1]}'
-    plan = 'The Claude plan' if len(names) == 1 else 'The Claude plans'
-    holds = 'has no readable window' if len(names) == 1 else 'have no readable window'
-    return f'{plan} on {who} {holds}, so the reserve of {percent}% holds nothing there.'
+        m['name'] for m in on if not any(line.get('length') for line in m['report'].get('windows') or [])
+    ]
+    said = []
+    if names:
+        who = names[0] if len(names) == 1 else f'{", ".join(names[:-1])} and {names[-1]}'
+        plan = 'The Claude plan' if len(names) == 1 else 'The Claude plans'
+        holds = 'has no readable window' if len(names) == 1 else 'have no readable window'
+        said.append(f'{plan} on {who} {holds}, so the reserve of {percent}% holds nothing there.')
+    for m in on:
+        for line in m['report'].get('plan') or []:
+            if line.get('resets') and 'reset_at' in line and line['reset_at'] is None:
+                said.append(
+                    f'Kairos cannot read the reset of {line["title"]} on {m["name"]}: "{line["resets"]}".'
+                )
+    return ' '.join(said)
 
 
 def _reserve(here: Scene, wish: Wish | None) -> Reason | None:
