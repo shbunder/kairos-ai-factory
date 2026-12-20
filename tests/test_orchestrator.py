@@ -18,7 +18,7 @@ from kairos.store import Row, Store, now
 from kairos.who import OWNER, Who, make_key, who_has
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 1}
-WORKERS = ['builder', 'reviewer', 'tester', 'lander']
+WORKERS = ['builder', 'reviewer']
 WRITER = {'id': 'writer', 'name': 'Writer'}  # one a project adds itself
 ME = 'orchestrator'
 
@@ -118,9 +118,9 @@ def test_only_the_owner_changes_the_agents_and_only_the_orchestrator_has_no_tick
 
 def test_the_orchestrator_gets_another_name_and_does_not_go(store: Store, project: str) -> None:
     one = agents(store, orchestrator={'name': 'Chief'})
-    projects.update(store, OWNER, project, settings={'agents': [a for a in one if a['id'] != 'lander']})
+    projects.update(store, OWNER, project, settings={'agents': [a for a in one if a['id'] != 'reviewer']})
     settings = projects.get(store, project)['settings']
-    assert crew.agent(settings, ME)['name'] == 'Chief' and 'lander' not in ids(settings)
+    assert crew.agent(settings, ME)['name'] == 'Chief' and 'reviewer' not in ids(settings)
     with pytest.raises(Refused, match='one of them is the orchestrator'):
         projects.update(store, OWNER, project, settings={'agents': one[1:]})
 
@@ -186,21 +186,21 @@ def test_the_orchestrator_gets_no_tickets(store: Store, box: str) -> None:
     assert store.all('SELECT id FROM sessions') == [{'id': one['id']}]
 
 
-@pytest.mark.parametrize('name', ['workers', 'gate_workers'])
-def test_the_orchestrator_is_not_the_worker_of_a_state(store: Store, project: str, name: str) -> None:
+def test_the_orchestrator_is_not_the_worker_of_a_state(store: Store, project: str) -> None:
     before = projects.get(store, project)['settings']
-    for state in ('ready', 'landed'):
+    for state in ('ready', 'built'):
         with pytest.raises(Refused, match='The orchestrator takes no tickets'):
-            projects.update(store, OWNER, project, settings={name: {state: ME}})
+            projects.update(store, OWNER, project, settings={'workers': {state: ME}})
     assert projects.get(store, project)['settings'] == before
 
 
 def test_an_agent_with_tickets_does_not_go(store: Store, box: str) -> None:
-    tickets.add(store, OWNER, box, 'One', key='T-1', assignee='tester')
-    without = [one for one in agents(store) if one['id'] != 'tester']
-    with pytest.raises(Refused, match='T-1 is still for tester'):
-        projects.update(store, OWNER, box, settings={'agents': without, 'gate_workers': {}})
-    assert 'tester' in ids(projects.get(store, box)['settings'])
+    projects.update(store, OWNER, box, settings={'agents': agents(store, WRITER)})
+    tickets.add(store, OWNER, box, 'One', key='T-1', assignee='writer')
+    without = [one for one in agents(store) if one['id'] != 'writer']
+    with pytest.raises(Refused, match='T-1 is still for writer'):
+        projects.update(store, OWNER, box, settings={'agents': without})
+    assert 'writer' in ids(projects.get(store, box)['settings'])
 
 
 # The log
@@ -360,11 +360,11 @@ def test_only_the_orchestrator_hands_out_work(hub: Hub, box: str) -> None:
         ('message_session', {'id': worker, 'text': 'Faster'}),
         ('start_session', {'key': 'T-2'}),
         ('stop_session', {'id': worker}),
-        ('edit_ticket', {'key': 'T-3', 'assignee': 'tester'}),
-        ('add_ticket', {'title': 'Two', 'assignee': 'tester'}),
-        ('add_tickets', {'new': [{'title': 'Three', 'assignee': 'tester'}]}),
+        ('edit_ticket', {'key': 'T-3', 'assignee': 'reviewer'}),
+        ('add_ticket', {'title': 'Two', 'assignee': 'reviewer'}),
+        ('add_tickets', {'new': [{'title': 'Three', 'assignee': 'reviewer'}]}),
     ]
-    more = {'tickets': [{'key': 'T-9', 'title': 'Nine', 'assignee': 'tester'}]}
+    more = {'tickets': [{'key': 'T-9', 'title': 'Nine', 'assignee': 'reviewer'}]}
     floor.talk(store, OWNER, box, 'Hello')
     for session, may in ((other, False), (now_there(store)['id'], True)):
         key = key_of(store, session)

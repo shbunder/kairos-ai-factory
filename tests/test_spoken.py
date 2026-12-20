@@ -346,19 +346,6 @@ def test_the_title_of_a_state_is_only_a_name(hub: Hub, project: str, fresh: bool
 
 
 @both
-def test_a_gate_that_passes_tells_names_as_names(hub: Hub, project: str, fresh: bool) -> None:
-    """The title of the state, the key of the gate and that of the ticket under it."""
-    begin(hub.store, False)
-    rename(hub, 'done')
-    key = hub.key('agent')
-    use(hub, key, 'add_ticket', title='Under it', key=KEY, state='landed')
-    use(hub, key, 'add_ticket', title='The gate', key=f'{KEY}-2', type='gate', covers=[KEY], state='landed')
-    use(hub, key, 'move_ticket', key=f'{KEY}-2', state='done', why='It works')
-    line = f'Kairos | moved a ticket | ticket: "{KEY}" | state: "{YES}" | gate: "{KEY}-2"'
-    assert line in named(hub, project, fresh)
-
-
-@both
 def test_a_machine_and_a_role_are_only_names(hub: Hub, project: str, fresh: bool) -> None:
     """The machine's comes from its own report, the role is the name of a document."""
     begin(hub.store, False)

@@ -16,7 +16,7 @@ def had(store: Store, number: int, ticket: str | None = 'T-1', ours: int = 1, ag
     for _ in range(number):
         store.add(
             'sessions', id=new_id(), project='thing', ours=ours,
-            ticket=ticket, machine='box', role='tester', state='ended', started=now() - ago, updated=now(),
+            ticket=ticket, machine='box', role='reviewer', state='ended', started=now() - ago, updated=now(),
         )  # fmt: skip
 
 

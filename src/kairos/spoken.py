@@ -40,9 +40,6 @@ SAYS = {
     ' machines see it',
     'ask': 'asked the owner a question',
     'decision': 'was answered by the owner',  # only from before it was kept who speaks
-    'no_gate': 'a ticket is on main under no gate: no tester starts on it, so it never reaches done.'
-    ' Put it under a gate, or mark it done with a reason',
-    'no_gate_more': 'more tickets are on main under no gate, not named here: they come in a later message',
     # to a session on a schedule
     'known': 'this ticket is open already. Add it no second time',
     # questions and answers
@@ -85,7 +82,7 @@ SAYS = {
 # Made by the hub itself, so these may also stand in the owner's part.
 IDS = ('question', 'option', 'decision')
 LABELS = (
-    *IDS, 'ticket', 'title', 'type', 'state', 'gate', 'for', 'role', 'machine', 'called', 'by', 'project',
+    *IDS, 'ticket', 'title', 'type', 'state', 'for', 'role', 'machine', 'called', 'by', 'project',
     'number', 'tickets', 'reason',
     'check', 'branch', 'job', 'test', 'run',
 )  # fmt: skip

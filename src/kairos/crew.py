@@ -80,8 +80,8 @@ def program(settings: Row, id: str) -> str:
 
 
 def agents(settings: Row) -> list[Row]:
-    workers = [*settings['workers'].values(), *settings['gate_workers'].values()]
-    ids = dict.fromkeys([one['id'] for one in settings['agents']] + [one for one in workers if one])
+    workers = [one for one in settings['workers'].values() if one]
+    ids = dict.fromkeys([one['id'] for one in settings['agents']] + workers)
     return [agent(settings, id) for id in ids]
 
 
@@ -102,7 +102,7 @@ def check_assignee(store: Store, project: Row, assignee: str) -> None:
 
 def by_state(settings: Row, ticket: Row) -> str:
     """The agent whose turn it is where this ticket stands; none when nobody works on it there."""
-    return settings['gate_workers' if ticket['type'] == 'gate' else 'workers'].get(ticket['state'], '')
+    return settings['workers'].get(ticket['state'], '')
 
 
 def who_is(store: Store, settings: Row, session: Row | None) -> Row:

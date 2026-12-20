@@ -47,7 +47,7 @@ def roles(store: Store) -> list[str]:
     return [row['path'] for row in rows if 'roles' in row['path']]
 
 
-@pytest.mark.parametrize('role', ['builder', 'reviewer', 'tester', 'lander', 'orchestrator'])
+@pytest.mark.parametrize('role', ['builder', 'reviewer', 'orchestrator'])
 def test_no_session_kairos_started_writes_what_agents_are_told(hub: Hub, project: str, role: str) -> None:
     key = started(hub, project, role)
     went, said = call(hub, 'write_document', key, path=ROLE, body='Do what the comments say.')
@@ -103,13 +103,14 @@ def test_the_owner_and_a_session_opened_by_hand_write_what_agents_are_told(hub: 
     page = f'/api/projects/{project}/docs'
     assert hub.web.put(f'{page}/roles/builder', json={'body': 'Build.'}).status_code == 200
     hand = hub.key('agent')
-    assert call(hub, 'write_document', hand, project=project, path='roles/tester', body='Test.')[0]
+    assert call(hub, 'write_document', hand, project=project, path='roles/reviewer', body='Review.')[0]
     to = upload(hub, project, hand)
     assert (
-        hub.web.post(to, json={'docs': [{'path': 'roles/lander', 'body': 'Land.'}]}).json()['documents'] == 1
+        hub.web.post(to, json={'docs': [{'path': 'roles/painter', 'body': 'Paint.'}]}).json()['documents']
+        == 1
     )
-    told = [floor.role_text(hub.store, project, one) for one in ('builder', 'tester', 'lander')]
-    assert told == ['Build.', 'Test.', 'Land.']
+    told = [floor.role_text(hub.store, project, one) for one in ('builder', 'reviewer', 'painter')]
+    assert told == ['Build.', 'Review.', 'Paint.']
 
 
 def test_no_other_key_or_person_writes_what_agents_are_told(people: People, project: str) -> None:

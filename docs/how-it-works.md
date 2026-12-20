@@ -28,7 +28,7 @@
 
 ## Agents, people and tickets
 
-A project has a few named agents. One is the **orchestrator**: it works for the whole project, hands the tickets to the others, and is the one agent the owner talks to on the page. All others are **workers**: they work on tickets. A new project starts with the Orchestrator and the workers Builder, Reviewer, QA and Lander. The owner adds, changes and takes out workers in the project's settings, under *Agents*; the orchestrator is always there. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and, for a worker, how many sessions it has at once.
+A project has a few named agents. One is the **orchestrator**: it works for the whole project, hands the tickets to the others, and is the one agent the owner talks to on the page. All others are **workers**: they work on tickets. A new project starts with the Orchestrator and the workers Builder and Reviewer. The owner adds, changes and takes out workers in the project's settings, under *Agents*; the orchestrator is always there. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and, for a worker, how many sessions it has at once.
 
 - **A session is one run of one agent on one ticket.** It shows under the agent and under the ticket. The orchestrator has no ticket: it is orchestrating.
 - **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took last if it took one; taking a next ticket frees the one before. That person is whoever has the key it took the ticket with; as long as that is not known, the owner. One that no machine of the factory sees and that does not tell its own state, such as with an older plugin, shows as at work as long as it has a ticket.
@@ -160,14 +160,11 @@ What stands against that is the project's setting on what a session may do witho
 
 ## What a ticket waits for
 
-A ticket can name others it waits for. The hub has one rule for when those are out of the way (`open_blockers` in `tickets.py`), and the board, starting a session and taking a ticket all use it.
-
-- **A ticket is free when the others are closed.**
-- **A gate waits until every ticket under it came as far as the gate stands.**
+A ticket can name others it waits for. It is free when those are closed. The hub has one rule for that (`open_blockers` in `tickets.py`), and the board, starting a session and taking a ticket all use it.
 
 ## Where the time of a ticket went
 
-A ticket shows its time in five parts: *working*, *checks*, *landing* and *waiting for you*, with *held* on its own: queued or waiting for a place on its machine, or waiting while its machine is away. Held time is not working time. The hub keeps each session's time as spans. Each change to a session is written first; then, in a savepoint of its own, the spans are closed and opened, so no path that changes a session leaves its time out, and a failure in keeping the time does not undo the change. A full disk is the one exception: SQLite then rolls the whole transaction back, so a change made alone is made once more without keeping its time, and the stretch is not measured; a change inside a larger change fails whole, with the disk's own error, and nothing of it stands. If the disk is still full for that second try, the error is the disk's own and the change does not stand. Nothing is ever left half done. A session that is over counts nothing, and one that is woken again counts from then on. The lander's time is landing. The checks a session marks with `mark_phase` are checks; a wait, a hold or a wake brings its phase back to working, and a session that never marks them counts them as working. A session still running is said so on its ticket, and its time still counts. Time when the hub was not running is shown as *not measured*: the hub keeps the last moment it is sure of, about every ten seconds, and when it starts again the time since is not measured and each session runs again from now in the state it has. A clock that goes back is not counted twice: the hub's time stands still until the clock passes the highest moment it kept. An older Kairos's change to a session is found at the next tick, or at the next read of its ticket, and the time since the last moment that is sure is then not measured; a session that is over is never shown a gap, since it may have ended at any time. Where keeping the time fails on a disk that has room, the change stands, the time since the last moment that is sure is not measured, and the failure is logged once. A session from before the hub kept these times is not counted, and the ticket says how many. The project's page sums the time of all its sessions per week for the last eight weeks, by the hub's clock.
+A ticket shows its time in four parts: *working*, *checks* and *waiting for you*, with *held* on its own: queued or waiting for a place on its machine, or waiting while its machine is away. Held time is not working time. The hub keeps each session's time as spans. Each change to a session is written first; then, in a savepoint of its own, the spans are closed and opened, so no path that changes a session leaves its time out, and a failure in keeping the time does not undo the change. A full disk is the one exception: SQLite then rolls the whole transaction back, so a change made alone is made once more without keeping its time, and the stretch is not measured; a change inside a larger change fails whole, with the disk's own error, and nothing of it stands. If the disk is still full for that second try, the error is the disk's own and the change does not stand. Nothing is ever left half done. A session that is over counts nothing, and one that is woken again counts from then on. The checks a session marks with `mark_phase` are checks; a wait, a hold or a wake brings its phase back to working, and a session that never marks them counts them as working. A session still running is said so on its ticket, and its time still counts. Time when the hub was not running is shown as *not measured*: the hub keeps the last moment it is sure of, about every ten seconds, and when it starts again the time since is not measured and each session runs again from now in the state it has. A clock that goes back is not counted twice: the hub's time stands still until the clock passes the highest moment it kept. An older Kairos's change to a session is found at the next tick, or at the next read of its ticket, and the time since the last moment that is sure is then not measured; a session that is over is never shown a gap, since it may have ended at any time. Where keeping the time fails on a disk that has room, the change stands, the time since the last moment that is sure is not measured, and the failure is logged once. A session from before the hub kept these times is not counted, and the ticket says how many. The project's page sums the time of all its sessions per week for the last eight weeks, by the hub's clock.
 
 ## Decisions
 
@@ -182,18 +179,19 @@ There is one way to the owner: a question, asked with the tool `ask_owner`. The 
 
 The page *Decisions* lists them all, with who decided. The owner can overturn one that was decided without them and says what holds instead; the orchestrator gets that as a message, as soon as a machine is on. The first page shows for each project that had any how many were asked of the owner in the last seven days and how many were decided without them. A question asked with `ask_owner` is not in this list until the owner answers it; then the answer is a decision of the owner, with the options the asker wrote, and a member's answer is not listed as the owner's. A question is a card: one click answers, the advised option is marked, and words of one's own are possible. An answer that cannot reach its session yet is kept, and the card says that it is on its way and for what it waits, until a session has heard it; when the session that asked is over, the next one on that ticket hears it. It is taken back, and the card opens again with the reason, only when nobody can ever hear it or waking the session failed.
 
-## Gates: work that is landed and tested as one
+## From idea to done
 
-A gate is a ticket of the type `gate` that covers other tickets. It stands on the board like any ticket.
+A new project has the states Idea, Ready, Building, Built, Done and Dropped.
 
-- A gate can be worked on once every ticket under it came as far as the gate stands. Until then it waits, and the board shows for which tickets.
-- Who works on a gate follows from where it stands: the project's setting *Who works on a gate*. The usual two: a `lander` puts the reviewed branches on the main branch together, and a `tester` then tests what landed.
-- A ticket under a gate closes only with its gate. When the gate is done, everything under it is done.
-- Only the orchestrator and people make a ticket a gate or say what a gate covers. Any session may add a ticket under an open gate, as a tester does with a finding from its test; that is the one way a session changes what a gate covers. A session Kairos started may still change a gate's title and text.
-- A gate that passes on takes the tickets under it along. Neither a session nor a member can pass it on over a ticket that stands in a state marked for you: only you move that one.
-- A test that finds something adds the finding under the same gate and moves the gate back. The gate waits until the finding is built, and is then landed and tested again. That is the loop.
+- **Idea and Ready** are the backlog. A ticket that is ready and waits for nothing can start.
+- **Building.** A builder builds it on a branch of its own, runs the project's check and pushes the branch.
+- **Built.** A reviewer judges it fresh. With a problem, the ticket goes back to Building with a comment. With none, the reviewer lands it as the project's landing steps say (the setting `land`): it merges the branch onto the newest main branch, runs the project's check on the result, and pushes. Nothing lands without the check, so the main branch always passes it. When landing fails, the ticket goes back to Building with what failed.
+- **Done** means: reviewed, and on the main branch. The reviewer moves the ticket there, and the hub lets it only when the machines see the branch on the main branch: see *Finished means proven*.
+- **A finding is a ticket of its own**, in the backlog, whoever found it. It holds up no other ticket.
 
-Which states a project has, and which role works where, is the project's own setting. What a lander or tester does exactly is the project's own document (`roles/lander`, `roles/tester`): one project tests after every merge, another once a night.
+Which states a project has, and which role works where, is the project's own setting. What a role does exactly is the project's own document (`roles/builder`, `roles/reviewer`), or the text Kairos brings.
+
+A project from an earlier version keeps its states and agents, such as *On main*, QA and Lander: the hub does not rewrite a project's flow. That version had gates, tickets over other tickets that were landed and tested as one. Kairos has none any more. When the hub starts, each gate that is still there is closed and becomes a task, and a session at work on one is ended. A ticket that stood under an open gate, in a state in progress where no role works, with its work on the main branch, is done; one that is not on the main branch, or that stands in or before a state marked for the owner, stays where it is.
 
 ## Finished means proven
 
@@ -201,7 +199,6 @@ A session cannot close a ticket on its word alone. The report, the board and the
 
 - **It says how the work was proven**, in the same step that moves the ticket to done.
 - **The ticket's branch is on the main branch**, as a machine sees it. Every runner tells the hub each 15 seconds what it sees of each branch; the hub has no code and only compares. Every commit of the branch that a machine sees counts, its own and the server's: that the two differ is fine, as long as both are on the main branch. Work that came there as one new commit (a squash) counts too, on a machine with git 2.38 or newer. A branch no machine sees, commits that are on one machine only, and changes not committed in the folder do not count. A branch that was deleted counts when a machine saw all of it on the main branch before.
-- **A gate takes along only what is there.** One ticket under it that is not on the main branch keeps the gate open.
 
 This holds for every closed state, also for work that is given up, and for sessions opened by hand. A ticket without a branch has nothing to compare: there only the sentence is asked. A ticket whose branch is the main branch itself is refused: that does not show which work it was. The history says when a ticket got another branch, and when the project got another main branch. The owner and members close what they want.
 
@@ -216,7 +213,7 @@ Without such a request a runner looks at the repository's server every three min
 
 ## The orchestrator as coordinator
 
-With *The orchestrator coordinates* on, the hub tells the orchestrator what happened on the board since it was last told: a ticket moved, a session stopped and what it said last, a finding came in, the owner answered. The orchestrator then does the next step with its tools: it starts what is free, makes gates, starts a gate whose tickets are all there.
+With *The orchestrator coordinates* on, the hub tells the orchestrator what happened on the board since it was last told: a ticket moved, a session stopped and what it said last, a finding came in, the owner answered. The orchestrator then does the next step with its tools: it starts what is free.
 
 With it off, as a project starts, the orchestrator hears only of decisions you overturn. Its role tells it to say what is free, and to start a session only when you ask for that one. It looks the setting up with the tool `project` each time, so a change counts at once. This is in its role only: the hub does not refuse the start, because it cannot tell whether you asked for it.
 
@@ -326,7 +323,7 @@ A field of a ticket, a document or a message that is not of the type it must hav
 | Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
 | Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, role texts, screens, sessions, a project's settings. Not: switch on that the orchestrator coordinates, change how freely they work, say which states are yours alone, or say with which program, and so where, agents work |
-| Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator takes no ticket itself, and has every ticket of the project, gates, sessions, and which agent a ticket is for. One on a schedule: only new findings and comments |
+| Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator takes no ticket itself, and has every ticket of the project, sessions, and which agent a ticket is for. One on a schedule: only new findings and comments |
 
 **A key belongs to a person, and does no more than that person may.** A member makes and ends keys of their own for Claude Code, on the page. You see every key with whose it is, and can end each. Only you make a key for a machine.
 

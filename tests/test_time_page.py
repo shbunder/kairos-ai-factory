@@ -23,13 +23,13 @@ const project = { id: 'thing', name: 'Thing', about: 'Does things.', role: 'owne
 const ticket = { key: 'T-1', type: 'story',
   title: 'A ticket with a fairly long title that runs on for a while',
   state: 'building', priority: 3, version: 1, body: 'Some text.', done_when: '', branch: '',
-  session: null, area: '', milestone: '', assignee: '', has: null, blocked_by: [], covers: [],
-  waits_for: [], sessions: [], gate: null, unproven: {}, needs_test: 0, activity: [], at_ceiling: 0,
-  no_gate: false, why: null, created: 0, updated: 0, time: __TIME__ };
-const weeks = [{ week: '2026-12-14', working: 3725, checks: 712, landing: 610, waiting: 2430, held: 300,
+  session: null, area: '', milestone: '', assignee: '', has: null, blocked_by: [],
+  waits_for: [], sessions: [], unproven: {}, needs_test: 0, activity: [], at_ceiling: 0,
+  why: null, created: 0, updated: 0, time: __TIME__ };
+const weeks = [{ week: '2026-12-14', working: 3725, checks: 712, waiting: 2430, held: 300,
     gap: 0 },
-  { week: '2026-12-07', working: 120, checks: 0, landing: 0, waiting: 0, held: 0, gap: 0 },
-  { week: '2026-11-30', working: 0, checks: 0, landing: 0, waiting: 0, held: 0, gap: 0 }];
+  { week: '2026-12-07', working: 120, checks: 0, waiting: 0, held: 0, gap: 0 },
+  { week: '2026-11-30', working: 0, checks: 0, waiting: 0, held: 0, gap: 0 }];
 const overview = { me: { owner: true }, projects: [project], machines: [], sessions: [], asks: [],
   on_its_way: [] };
 window.fetch = async (url) => {
@@ -66,8 +66,7 @@ def test_the_time_of_a_ticket_is_one_line_that_fits(
         'HARNESS',
         page(
             '/p/thing/board/T-1',
-            '{working: 3725, checks: 712, landing: 0, waiting: 2430, held: 300, gap: 960, running: true,'
-            ' unmeasured: 1}',
+            '{working: 3725, checks: 712, waiting: 2430, held: 300, gap: 960, running: true, unmeasured: 1}',
         ),
     )
     one = Browser(tmp_path / 'ticket', width, height, theme)
@@ -105,5 +104,5 @@ def test_the_time_per_week_is_on_the_project_page_and_fits(
         one.close()
     assert got['left'] >= 0 and got['right'] <= got['screen'] and got['wide'] <= got['screen'], got
     assert len(weeks) == 2, weeks  # the two weeks with time; the one of 2026-11-30 has none
-    assert 'Landing 10 min' in weeks[0], weeks
+    assert 'Checks 12 min' in weeks[0], weeks
     assert 'Working 2 min' in weeks[1], weeks
