@@ -1,6 +1,7 @@
 """Documents: design, decisions, research, how we work. Every version is kept."""
 
 import re
+import unicodedata
 
 from kairos import projects
 from kairos.errors import Refused, missing
@@ -12,6 +13,20 @@ _PATH = re.compile(r'[A-Za-z0-9][\w.-]*(/[A-Za-z0-9][\w.-]*)*')
 # The documents that say how a project works, which the role texts call rules. A session Kairos started, the
 # orchestrator too, is refused a change to them; a person changes them, and so does a session opened by hand.
 RULES = ('how-we-work',)
+
+
+def rule_form(path: str) -> str:
+    """The first part of a path in one plain form: unicode normalised, case folded, spaces and underscores
+    as dashes, a `.md` ending off. `How We Work.md/x` and `HOW-WE-WORK` both give `how-we-work`."""
+    first = unicodedata.normalize('NFKC', path.split('/', 1)[0]).casefold().strip()
+    first = re.sub(r'[\s_]+', '-', first)
+    return first.removesuffix('.md')
+
+
+def is_rule(path: str) -> bool:
+    """True for a path that is a rule, or that begins with one, in any spelling."""
+    form = rule_form(path)
+    return any(form.startswith(rule) for rule in RULES)
 
 
 def tree(store: Store, who: Who, project: str) -> list[Row]:
@@ -61,7 +76,7 @@ def save(
         raise Refused(
             'Only the owner, or a session the owner opened by hand, changes what sessions are told.', 403
         )
-    if path in RULES and who.session is not None:
+    if is_rule(path) and who.session is not None:
         raise Refused(f'{path} says how the project works: only the owner and people change it.', 403)
     projects.get(store, project)
     if not _PATH.fullmatch(path) or '..' in path:
