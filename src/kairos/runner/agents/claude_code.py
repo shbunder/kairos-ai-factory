@@ -4,7 +4,7 @@ The sign-in is never read, copied or sent anywhere.
 """
 
 import json
-import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -65,7 +65,7 @@ class ClaudeCode:
             '--permission-mode', order.permission_mode,
             '--append-system-prompt-file', str(_prompt_file(order)),
             # No settings of the project or the user are read: a settings file's hooks would run, and a
-            # session could write one itself. The folder's memory comes in the prompt file above. Skills and
+            # session could write one itself. The memory of main comes in the prompt file above. Skills and
             # agents of .claude are not read either (checked with the real Claude, 2.1.352).
             '--setting-sources', '', '--settings',
             json.dumps(self._settings(order.notes, reads=order.reads_only)),
@@ -201,95 +201,139 @@ class ClaudeCode:
         ]
 
 
-# What Claude Code loads from a project folder as memory at its start, and what a runner session is given
-# instead. Claude Code reads these only together with the settings, which no session reads, so the runner
-# builds the text.
-MEMORY = ('CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md')
+# What Claude Code loads from a project as memory when it starts, and what a runner session is given instead.
+# Claude Code reads these only together with the settings, which no session reads, so the runner builds the
+# text itself. It is read from main, as the runner's own clone of the project has it, and never from the
+# session's folder: a session can write any file there, on its branch. CLAUDE.local.md is not in git, so it is
+# not main's and is left out.
+MEMORY = ('CLAUDE.md', '.claude/CLAUDE.md')
 HOPS = 5  # how many imports deep an @import may go, as Claude Code allows
 IMPORT = re.compile(r'(?<![\w@])@([^\s@]+)')  # `@path`, not in the middle of a word or an address
+TAKEN_BYTES = 64_000  # the most memory text a session is given, in bytes of the files of main
+TAKEN_FILES = 40  # the most files of main read for it: the memory files, their imports and nested ones
 
 
 def _prompt_file(order: Order) -> Path:
-    """The role text and the folder's memory, in a file of the session's own folder. Not on the
-    command line, where another user of the machine could read it in the list of processes, and with
-    no limit on its length. Claude Code reads it once, when the session starts; a resumed session keeps
-    what it read then."""
+    """The role text and the memory, in a file in the runner's own folder for the session (the notes), which
+    is not in the session's folder. Not on the command line, where another user of the machine could read it
+    in the list of processes, and with no limit on its length. Claude Code reads it once, when the session
+    starts; a resumed session keeps what it read then."""
     told = order.notes / 'prompt.md'
     told.touch(mode=0o600)
-    told.write_text('\n\n'.join(part for part in (order.role_text, _memory(order.folder)) if part))
+    memory = _memory(order.main, order.main_ref)
+    told.write_text('\n\n'.join(part for part in (order.role_text, memory) if part))
     return told
 
 
-def _memory(folder: Path) -> str:
-    """What Claude Code would load from this folder as memory, as text: the files of MEMORY that are in it,
-    with their @imports expanded, then the paths of the CLAUDE.md files below it, which a session reads before
-    it works in their folder."""
+def _memory(main: Path | None, ref: str) -> str:
+    """What Claude Code would load as memory from the project at `ref`, as text: the root CLAUDE.md and
+    .claude/CLAUDE.md, with their @imports expanded, then the CLAUDE.md of each folder below the top (not
+    .claude), all as main's files stand in git. What the caps leave out
+    is named in one sentence at the end."""
+    if main is None:
+        raise Refused('The runner has no clone of the project to read its memory from.')
+    taken = _Taken(main, ref)
     parts = []
     for rel in MEMORY:
-        file = _inside(folder, folder / rel)
-        if file is not None:
-            parts.append(_expand(folder, file, (file,)))
-    below = _below(folder)
-    if below:
+        text = taken.take(rel) if rel in taken.files else None
+        if text is not None:
+            parts.append(taken.expand(rel, text, (rel,)))
+    for rel in taken.nested():
+        text = taken.take(rel)
+        if text is not None:
+            parts.append(
+                f'The CLAUDE.md of {posixpath.dirname(rel)}, as main has it:\n\n'
+                + taken.expand(rel, text, (rel,))
+            )
+    if taken.left:
         parts.append(
-            'Folders below this one have a CLAUDE.md of their own. Before you work in one of them, read its '
-            'CLAUDE.md with the Read tool, and the files it imports with @. Those are:\n'
-            + '\n'.join(f'- {rel}' for rel in below)
+            f'Not all of the memory of main is here: at most {TAKEN_FILES} files and '
+            f'{TAKEN_BYTES // 1000} KB are given, and these were left out, so they are not in your '
+            'instructions: ' + ', '.join(dict.fromkeys(taken.left)) + '.'
         )
     return '\n\n'.join(parts)
 
 
-def _expand(folder: Path, file: Path, chain: tuple[Path, ...]) -> str:
-    """The text of `file`, with each @import in it in place of the import, as Claude Code expands them:
-    an import is `@path` outside code (a fenced block or a code span), taken from the folder of the file
-    that holds it, and only when it is a file of this folder, not already on its way in (`chain`), and not
-    too deep. One that is not taken stays in the text with a note."""
-    out = []
-    fenced = False
-    for line in file.read_text(errors='replace').splitlines(keepends=True):
-        if line.lstrip().startswith(('```', '~~~')):
-            fenced = not fenced
-        elif not fenced:
-            line = _imports_in(folder, file, line, chain)
-        out.append(line)
-    return ''.join(out)
+class _Taken:
+    """The files of main that the memory is made of, read from the runner's own clone of the project with
+    git: no file of a session's folder is read, and no git filter runs, so the text is what main stores.
+    Keeps count of what it takes, against the caps, and of what it leaves out."""
 
+    def __init__(self, main: Path, ref: str) -> None:
+        self.main = main
+        self.files: dict[str, str] = {}  # path -> object id, for each regular file of `ref`; a link is none
+        for line in _git(main, 'ls-tree', '-r', '-z', ref).split(b'\0'):
+            if line:
+                meta, path = line.decode('utf-8', 'surrogateescape').split('\t', 1)
+                mode, kind, sha = meta.split()
+                if kind == 'blob' and mode in ('100644', '100755'):
+                    self.files[path] = sha
+        self.size = 0
+        self.count = 0
+        self.left: list[str] = []
 
-def _imports_in(folder: Path, file: Path, line: str, chain: tuple[Path, ...]) -> str:
-    parts = line.split('`')  # the odd parts lie between two backticks: code spans, which hold no import
-    for i in range(0, len(parts), 2):
-        parts[i] = IMPORT.sub(lambda found: _import(folder, file, found.group(1), chain), parts[i])
-    return '`'.join(parts)
+    def nested(self) -> list[str]:
+        """The CLAUDE.md files of the folders below the top, other than .claude's, in order."""
+        return sorted(
+            path
+            for path in self.files
+            if posixpath.basename(path) == 'CLAUDE.md' and '/' in path and not path.startswith('.claude/')
+        )
 
-
-def _import(folder: Path, file: Path, token: str, chain: tuple[Path, ...]) -> str:
-    target = _inside(folder, file.parent / token)
-    if target is not None and target not in chain and len(chain) <= HOPS:
-        return _expand(folder, target, (*chain, target))
-    return f'@{token} (not loaded: not a file of this folder, or a loop, or too deep)'
-
-
-def _inside(folder: Path, path: Path) -> Path | None:
-    """The real place of `path` when, with links followed, it is a file inside `folder`; else None."""
-    try:
-        real = path.resolve(strict=True)
-    except (OSError, RuntimeError):
+    def take(self, rel: str) -> str | None:
+        """The text of a file of main, or None when the caps leave it out: it is then named as left out."""
+        if self.count < TAKEN_FILES:
+            data = _git(self.main, 'cat-file', 'blob', self.files[rel])
+            if self.size + len(data) <= TAKEN_BYTES:
+                self.count += 1
+                self.size += len(data)
+                return data.decode('utf-8', 'replace')
+        self.left.append(rel)
         return None
-    return real if real.is_file() and real.is_relative_to(folder.resolve()) else None
+
+    def expand(self, rel: str, text: str, chain: tuple[str, ...]) -> str:
+        """`text`, the file `rel` of main, with each @import in it in place of the import, as Claude Code
+        expands them: an import is `@path` outside code (a fenced block or a code span), taken from the folder
+        of the file that holds it, only when it is a file of main, not already on its way in (`chain`), and
+        not too deep. One that is not taken stays in the text with a note."""
+        out = []
+        fenced = False
+        for line in text.splitlines(keepends=True):
+            if line.lstrip().startswith(('```', '~~~')):
+                fenced = not fenced
+            elif not fenced:
+                line = self._imports_in(rel, line, chain)
+            out.append(line)
+        return ''.join(out)
+
+    def _imports_in(self, rel: str, line: str, chain: tuple[str, ...]) -> str:
+        parts = line.split('`')  # the odd parts lie between two backticks: code spans, which hold no import
+        for i in range(0, len(parts), 2):
+            parts[i] = IMPORT.sub(lambda found: self._import(rel, found.group(1), chain), parts[i])
+        return '`'.join(parts)
+
+    def _import(self, rel: str, token: str, chain: tuple[str, ...]) -> str:
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(rel), token))
+        if target in self.files and target not in chain and len(chain) <= HOPS:
+            text = self.take(target)
+            if text is not None:
+                return self.expand(target, text, (*chain, target))
+            return f'@{token} (left out: the memory text is full)'
+        return f'@{token} (not loaded: not a file of main, or a loop, or too deep)'
 
 
-def _below(folder: Path) -> list[str]:
-    """The paths, from this folder, of the CLAUDE.md files of the folders below it, in order. Not those
-    of `.git`, nor of `.claude`, which are read above; a link is not followed."""
-    found = []
-    for top, dirs, files in os.walk(folder):
-        dirs[:] = [one for one in dirs if one != '.git']
-        here = Path(top)
-        if here == folder or here == folder / '.claude':
-            continue
-        if 'CLAUDE.md' in files and not (here / 'CLAUDE.md').is_symlink():
-            found.append((here / 'CLAUDE.md').relative_to(folder).as_posix())
-    return sorted(found)
+def _git(main: Path, *words: str) -> bytes:
+    """What git prints in the runner's own clone of the project. Nothing is run in a session's folder."""
+    done = subprocess.run(
+        ['git', '-C', str(main), *words],
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        timeout=300,
+        check=False,
+    )
+    if done.returncode:
+        raise Refused(f'git {words[0]}: {done.stderr.decode("utf-8", "replace").strip()[-300:]}')
+    return done.stdout
 
 
 def _from_elsewhere() -> bool:

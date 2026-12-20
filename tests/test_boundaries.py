@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import AGENT, REPO, Hub, Sign
+from conftest import AGENT, REPO, Hub, Sign, clone_of_main
 from fastapi.testclient import TestClient
 
 from kairos import asks, docs, floor, projects, tickets
@@ -208,7 +208,11 @@ def test_a_session_reads_only_its_own_permission_answers(hub: Hub, project: str)
 
 
 def _order(tmp_path: Path) -> Order:
-    return Order('s', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {})
+    main = clone_of_main(tmp_path / 'main')
+    return Order(
+        's', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {},
+        main=main, main_ref='HEAD',
+    )  # fmt: skip
 
 
 def test_a_file_in_the_code_cannot_answer_for_the_owner(tmp_path: Path) -> None:

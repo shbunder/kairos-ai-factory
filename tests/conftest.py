@@ -319,3 +319,17 @@ def opts(*labels: str) -> list[dict[str, str]]:
     return [
         {'label': label, 'description': f'Then it is {label.strip().lower() or "so"}.'} for label in labels
     ]
+
+
+def clone_of_main(folder: Path, files: dict[str, str] | None = None) -> Path:
+    """The runner's own clone of a project, as a git repository with one commit: main, at HEAD. A session's
+    memory is read from it, so a start needs one (see `claude_code._memory`)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for rel, text in (files or {'README.md': 'A project.\n'}).items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(text)
+    git = ['git', '-C', str(folder), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+    subprocess.run([*git, 'init', '-q'], check=True)
+    subprocess.run([*git, 'add', '-A'], check=True)
+    subprocess.run([*git, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'main'], check=True)
+    return folder
