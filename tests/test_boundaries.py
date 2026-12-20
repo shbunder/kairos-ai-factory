@@ -357,7 +357,8 @@ def test_the_overview_says_where_the_work_stands_and_counts_no_gate(store: Store
     for title in ('Waits for its test', 'Waits too'):
         tickets.add(store, OWNER, project, title, state='landed')
     tickets.add(store, OWNER, project, 'Gate: the two', state='landed', type='gate')
-    tickets.add(store, OWNER, project, 'Finished', state='done')
+    finished = tickets.add(store, OWNER, project, 'Finished', state='building')
+    tickets.move(store, OWNER, project, finished['key'], 'done')
     (one,) = projects.overview(store, OWNER)
     assert one['counts'] == {'backlog': 1, 'active': 3, 'closed': 1}
     assert [(s['id'], s['n']) for s in one['active']] == [('building', 1), ('landed', 2)]
