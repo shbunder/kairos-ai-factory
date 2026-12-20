@@ -24,6 +24,32 @@ def seat(store: Store, id: str, role: str = 'builder', ticket: str | None = None
     return Who('agent', f'{role} {id}', 'thing', id)
 
 
+def owners_state(store: Store, project: str, state: str) -> None:
+    states = projects.get(store, project)['settings']['states']
+    marked = [{**s, 'owner': True} if s['id'] == state else s for s in states]
+    projects.update(store, OWNER, project, settings={'states': marked})
+
+
+def test_a_session_passes_over_no_state_of_the_owners(store: Store, project: str) -> None:
+    owners_state(store, project, 'ready')
+    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets.add(store, OWNER, project, 'Two', key='T-2')
+    with pytest.raises(Refused, match='may not pass Ready'):
+        tickets.move(store, AGENT, project, 'T-1', 'building')
+    with pytest.raises(Refused, match='may not pass Ready'):
+        tickets.claim(store, AGENT, project, 'T-2', 'mine')  # a claim moves it on to Building as well
+    assert tickets.get(store, project, 'T-1')['state'] == 'idea'
+    assert tickets.get(store, project, 'T-2')['session'] is None
+    assert tickets.move(store, OWNER, project, 'T-1', 'building')['state'] == 'building'
+
+
+def test_a_session_does_not_enter_a_state_of_the_owners(store: Store, project: str) -> None:
+    owners_state(store, project, 'ready')
+    tickets.add(store, OWNER, project, 'One', key='T-1')
+    with pytest.raises(Refused, match='Only the owner'):
+        tickets.move(store, AGENT, project, 'T-1', 'ready')
+
+
 def test_a_session_adds_in_the_first_state_only(store: Store, project: str) -> None:
     builder = seat(store, 'b')
     tickets.add(store, builder, project, 'Found', key='T-1', type='finding')

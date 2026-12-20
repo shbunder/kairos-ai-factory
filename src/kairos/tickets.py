@@ -287,6 +287,13 @@ def enters(
     target = states[ids.index(state)]
     if target.get('owner') and not (history and who.by_hand):
         who.only_owner(f'add a ticket in {state}' if new else f'move a ticket to {target["title"]}')
+    if not new and not who.owner:
+        lo, hi = sorted((ids.index(now_in), ids.index(state)))
+        for passed in states[lo + 1 : hi]:
+            if passed.get('owner'):
+                raise Refused(
+                    f'{key} may not pass {passed["title"]}: only the owner moves a ticket past it.', 403
+                )
     session = who.session is not None
     if new and session:
         if target['column'] == 'closed':
