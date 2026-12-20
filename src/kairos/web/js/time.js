@@ -22,7 +22,7 @@ export function spent(seconds) {
 const shown = (time) => PARTS.filter(([id]) => time[id] > 0);
 
 // On a ticket: one line under its title. Nothing when nothing is known about it. A running ticket says so, as its
-// time still counts up. Not measured: the stretches the hub was not running, or its clock went back.
+// time still counts up. Not measured: the stretches the hub was not running, or a change to a session it did not keep.
 export function Spent({ time }) {
   const parts = shown(time);
   if (!parts.length && !time.unmeasured && !(time.gap > 0)) return null;
@@ -30,7 +30,7 @@ export function Spent({ time }) {
     ${parts.length > 0
       ? parts.map(([id, word]) => html`<span key=${id}><b>${word}</b> ${spent(time[id])}</span>`)
       : html`<span>No time kept</span>`}
-    ${time.gap > 0 && html`<span class="faint">Not measured ${spent(time.gap)}: the hub was not running, or its clock went back</span>`}
+    ${time.gap > 0 && html`<span class="faint">Not measured ${spent(time.gap)}: the hub was not running, or a change was not kept</span>`}
     ${time.running && html`<span>Still counting: a session on it is running</span>`}
     ${time.unmeasured > 0 && html`<span class="faint">${time.unmeasured === 1 ? 'One session' : `${time.unmeasured} sessions`} ran before times were kept, not counted</span>`}
   </div>`;

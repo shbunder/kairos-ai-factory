@@ -2,12 +2,15 @@
 
 import ast
 import asyncio
+import logging
+import random
 import re
 import sqlite3
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -347,8 +350,9 @@ def test_a_jump_of_the_clock_forward_in_a_tick_is_a_gap_not_work(
 def test_a_span_an_older_kairos_could_not_close_counts_as_not_measured(
     store: Store, at: list[float], project: str
 ) -> None:
-    """The hub was seen at work until 10 s. An older Kairos ended the session at 20 s, and it is started again
-    at 400 s: the time after 10 s is a gap, not the work the session was doing when the older one ended it."""
+    """The hub was seen at work until 10 s. An older Kairos ended the session at 20 s, and the hub starts
+    again at 400 s: the work after 10 s is not counted, and no gap runs on to 400 s either, since the
+    session may have ended at any time after 10 s, so the time it did not run is not shown."""
     clock.beat(store)
     session(store, 's1', 'working')
     at[0] = T0 + 10
@@ -361,27 +365,49 @@ def test_a_span_an_older_kairos_could_not_close_counts_as_not_measured(
     at[0] = T0 + 400
     clock.beat(store, first=True)
     got = clock.of_ticket(store, 'thing', 'T-1')
-    assert (got['working'], got['gap']) == (10, 390)
+    assert (got['working'], got['gap']) == (10, 0)
 
 
-def test_a_clock_set_back_is_a_gap_once_and_never_less_than_nothing(
+def tick_to(store: Store, at: list[float], moment: float) -> None:
+    """The hub's tick, every ten seconds, up to `moment` (a tick every few seconds is what the hub does)."""
+    while at[0] < moment:
+        at[0] = min(moment, at[0] + 10)
+        clock.beat(store)
+
+
+def test_a_clock_set_back_stands_still_until_the_clock_passes_the_moment_kept(
     store: Store, at: list[float], project: str
 ) -> None:
-    session(store, 's1', 'working')
-    at[0] = T0 + 100
+    """The stretch the clock went back over was counted when it first went by: it is counted once, not twice,
+    and it is not a gap either. The time goes on again when the clock passes the moment kept."""
     clock.beat(store)
+    session(store, 's1', 'working')
+    tick_to(store, at, T0 + 100)
     at[0] = T0 + 40  # set back by 60 s
     clock.beat(store)
     got = clock.of_ticket(store, 'thing', 'T-1')
-    assert (got['working'], got['gap']) == (100, 60)
-    at[0] = T0 + 60  # still behind: the same stretch is not a gap twice
+    assert (got['working'], got['gap']) == (100, 0)
+    at[0] = T0 + 60  # still behind: nothing more is counted
     clock.beat(store)
-    assert clock.of_ticket(store, 'thing', 'T-1')['gap'] == 60
-    at[0] = T0 + 150  # the clock is past the last moment again
-    clock.beat(store)
+    assert clock.of_ticket(store, 'thing', 'T-1')['working'] == 100
+    tick_to(store, at, T0 + 150)  # the clock is past the moment kept again
     got = clock.of_ticket(store, 'thing', 'T-1')
-    assert (got['working'], got['gap']) == (150, 60)
+    assert (got['working'], got['gap']) == (150, 0)
     assert all(got[part] >= 0 for part in clock.TIME)
+
+
+def test_a_span_written_while_the_clock_is_behind_starts_at_the_moment_kept(
+    store: Store, at: list[float], project: str
+) -> None:
+    clock.beat(store)
+    session(store, 's1', 'working')
+    tick_to(store, at, T0 + 100)
+    at[0] = T0 + 40  # behind: the change is written at the moment kept, not before it
+    put_state(store, 's1', 'waiting')
+    at[0] = T0 + 130
+    put_state(store, 's1', 'ended')
+    got = clock.of_ticket(store, 'thing', 'T-1')
+    assert (got['working'], got['waiting']) == (100, 30)
 
 
 def test_a_span_ended_under_a_clock_set_back_is_not_negative(
@@ -473,7 +499,9 @@ def test_the_weeks_read_an_index_on_project_and_end(store: Store) -> None:
 
 # A write to the sessions table, as SQL in a string: it must be inside `clock.around`, which reads the
 # sessions before and after it, or it is in clock.py itself.
-WRITES = re.compile(r'\b(UPDATE|INSERT\s+INTO|DELETE\s+FROM|REPLACE\s+INTO)\s+sessions\b', re.IGNORECASE)
+WRITES = re.compile(
+    r'\b(UPDATE|INSERT\s+INTO|DELETE\s+FROM|REPLACE\s+INTO)\s+(?:main\.)?"?sessions"?\b', re.IGNORECASE
+)
 
 
 def _inside_around(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
@@ -509,3 +537,230 @@ def test_no_write_to_a_session_goes_past_the_clock() -> None:
                 past.append(f'{path.relative_to(root)}:{node.lineno}')
     assert past == []
     assert found >= 3  # the scan sees the writes it is about: the three raw ones, in tickets, asks and crew
+
+
+def older_write(store: Store, id: str, state: str, moment: float) -> None:
+    """A change of a session by an older Kairos: it writes the row and keeps no span of it."""
+    older = sqlite3.connect(store.folder / 'kairos.sqlite')
+    older.execute('UPDATE sessions SET state = ?, updated = ? WHERE id = ?', (state, moment, id))
+    older.commit()
+    older.close()
+
+
+def warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+def test_a_failure_in_keeping_the_time_does_not_stop_the_write(
+    store: Store, at: list[float], project: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The state is written first. The clock fails after it: the state stands, the time after the last moment
+    kept is not measured, and the failure is logged once."""
+    clock.beat(store)
+    session(store, 's1', 'working')
+    tick_to(store, at, T0 + 10)
+    with (
+        mock.patch.object(clock, '_open', side_effect=RuntimeError('clock fault')),
+        caplog.at_level(logging.WARNING),
+    ):
+        store.set('sessions', {'id': 's1'}, state='waiting')
+    assert store.one('SELECT state FROM sessions WHERE id = ?', 's1')['state'] == 'waiting'
+    assert len(warnings(caplog)) == 1
+    at[0] = T0 + 30
+    got = clock.of_ticket(store, 'thing', 'T-1')
+    assert (got['working'], got['gap'], got['waiting']) == (10, 20, 0)
+
+
+def test_a_failure_in_reading_the_sessions_before_a_write_still_writes_it(
+    store: Store, at: list[float], project: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    clock.beat(store)
+    session(store, 's1', 'working')
+    tick_to(store, at, T0 + 10)
+    with (
+        mock.patch.object(clock, '_read', side_effect=RuntimeError('read fault')),
+        caplog.at_level(logging.WARNING),
+    ):
+        store.set('sessions', {'id': 's1'}, state='waiting')
+    assert store.one('SELECT state FROM sessions WHERE id = ?', 's1')['state'] == 'waiting'
+    assert len(warnings(caplog)) == 1
+    at[0] = T0 + 30
+    got = clock.of_ticket(store, 'thing', 'T-1')
+    # Whether it ran before the write is not known, so no gap is shown for it: the time is not counted.
+    assert (got['working'], got['gap']) == (10, 0)
+
+
+def test_a_change_by_an_older_kairos_is_not_measured_after_the_moment_that_is_sure(
+    store: Store, at: list[float], project: str
+) -> None:
+    """Working until 10 s, when the hub was last sure. An older Kairos sets it waiting at 20 s, and this one
+    sees it at 30 s: the time from 10 s is not measured, so it is not working, and the session works on
+    from 30 s."""
+    clock.beat(store)
+    session(store, 's1', 'working')
+    tick_to(store, at, T0 + 10)
+    at[0] = T0 + 20
+    older_write(store, 's1', 'waiting', T0 + 20)
+    at[0] = T0 + 30
+    put_state(store, 's1', 'working')
+    at[0] = T0 + 40
+    put_state(store, 's1', 'ended')
+    got = clock.of_ticket(store, 'thing', 'T-1')
+    assert (got['working'], got['gap'], got['waiting']) == (10 + 10, 20, 0)
+
+
+def test_the_hub_tick_finds_a_change_by_an_older_kairos_and_the_parts_add_up(
+    store: Store, at: list[float], project: str
+) -> None:
+    clock.beat(store)
+    session(store, 's1', 'working')
+    tick_to(store, at, T0 + 10)
+    at[0] = T0 + 15
+    older_write(store, 's1', 'waiting', T0 + 15)
+    tick_to(store, at, T0 + 25)  # the tick finds it: not measured from 10 s, waiting from 25 s
+    at[0] = T0 + 40
+    put_state(store, 's1', 'ended')
+    got = clock.of_ticket(store, 'thing', 'T-1')
+    assert (got['working'], got['gap'], got['waiting']) == (10, 15, 15)
+    assert sum(got[part] for part in clock.TIME) == 40
+
+
+def test_a_session_ended_by_an_older_kairos_is_not_given_a_gap_it_may_not_have(
+    store: Store, at: list[float], project: str
+) -> None:
+    """It may have ended any time after the last moment that is sure, so no gap runs on past it: the time it
+    did not run is not counted, and it is not counted as not measured either."""
+    clock.beat(store)
+    session(store, 's1', 'working')
+    tick_to(store, at, T0 + 10)
+    at[0] = T0 + 20
+    older_write(store, 's1', 'ended', T0 + 20)
+    at[0] = T0 + 60
+    clock.beat(store)
+    got = clock.of_ticket(store, 'thing', 'T-1')
+    assert (got['working'], got['gap']) == (10, 0)
+
+
+CHANGES = ('queued', 'starting', 'working', 'waiting', 'held', 'ended')
+
+
+class Run:
+    """One made-up run: the hub's writes, ticks and reads, the clock going forward and back, and an older
+    Kairos that changes sessions. The truth is kept beside it: the clock's progress, counted once, while a
+    session runs, and while it is working. The clock goes back only right after the hub has looked at it
+    at its highest reading, as a tick does. An older Kairos changes a session only once before the hub
+    looks at it again: a look is a tick, a write to the session, or a read of its ticket."""
+
+    def __init__(self, folder: Path, rng: random.Random, monkeypatch: pytest.MonkeyPatch) -> None:
+        folder.mkdir(parents=True)
+        self.store = Store(folder)
+        self.rng = rng
+        self.reading = T0
+        self.top = T0  # the highest reading there has been
+        self.last = 'hub'
+        self.pending: set[str] = set()
+        self.state: dict[str, str] = {}
+        self.ticket: dict[str, str] = {}
+        self.real: dict[str, float] = {}
+        self.working: dict[str, float] = {}
+        monkeypatch.setattr(clock, 'now', lambda: self.reading)
+        clock.beat(self.store)
+
+    def advance(self) -> None:
+        dt = self.rng.choice([-25.0, -5.0, 0.0, 3.0, 7.0, 10.0, 25.0, 70.0, 150.0])
+        if dt < 0 and not (self.last == 'hub' and self.reading == self.top):
+            dt = 0.0  # the clock goes back only right after the hub looked at its highest reading
+        self.reading += dt
+        gain = max(0.0, self.reading - self.top)  # the progress of the clock that was not counted before
+        self.top = max(self.top, self.reading)
+        for id, state in self.state.items():
+            if state in clock.ACTIVE:
+                self.real[id] += gain
+                if state in ('starting', 'working'):
+                    self.working[id] += gain
+
+    def play(self, steps: int) -> None:
+        for _ in range(steps):
+            self.advance()
+            roll = self.rng.random()
+            if roll < 0.15 and len(self.state) < 12:
+                self.add_session()
+            elif roll < 0.40 and self.state:
+                self.change_session()
+            elif roll < 0.48 and self.state:
+                clock.mark(self.store, self.rng.choice(list(self.state)), self.rng.choice(clock.PHASES))
+                self.last = 'hub'
+            elif roll < 0.68:
+                clock.beat(self.store)
+                self.pending.clear()
+                self.last = 'hub'
+            elif roll < 0.74:
+                clock.beat(self.store, first=True)  # the hub starts again
+                self.pending.clear()
+                self.last = 'hub'
+            elif roll < 0.86:
+                self.check(self.rng.choice(['T-1', 'T-2']))
+            elif self.state:
+                self.older_change()
+        for ticket in ('T-1', 'T-2'):
+            self.check(ticket)
+
+    def add_session(self) -> None:
+        id = f's{len(self.state)}'
+        state = self.rng.choice(['queued', 'starting', 'working'])
+        self.ticket[id] = self.rng.choice(['T-1', 'T-2'])
+        self.store.add(
+            'sessions', id=id, project='thing', ticket=self.ticket[id], machine='box',
+            role=self.rng.choice(['builder', 'lander']), state=state, started=self.reading,
+            updated=self.reading, ours=1,
+        )  # fmt: skip
+        self.state[id], self.real[id], self.working[id] = state, 0.0, 0.0
+        self.pending.discard(id)
+        self.last = 'hub'
+
+    def change_session(self) -> None:
+        id = self.rng.choice(list(self.state))
+        state = self.rng.choice(CHANGES)
+        away = 1 if state == 'waiting' and self.rng.random() < 0.3 else 0
+        self.store.set('sessions', {'id': id}, state=state, away=away, updated=self.reading)
+        self.state[id] = state
+        self.pending.discard(id)
+        self.last = 'hub'
+
+    def older_change(self) -> None:
+        candidates = [id for id in self.state if id not in self.pending]
+        if not candidates:
+            return
+        id = self.rng.choice(candidates)
+        state = self.rng.choice(CHANGES)
+        older_write(self.store, id, state, self.reading)
+        self.state[id] = state
+        self.pending.add(id)
+        self.last = 'older'
+
+    def check(self, ticket: str) -> None:
+        ids = [id for id in self.ticket if self.ticket[id] == ticket]
+        got = clock.of_ticket(self.store, 'thing', ticket)  # a read is a look at the ticket's sessions
+        self.pending -= set(ids)
+        self.last = 'hub'
+
+        real = sum(self.real[id] for id in ids)
+        working = sum(self.working[id] for id in ids)
+        tolerance = len(clock.TIME)  # each part is a whole number of seconds
+        assert all(got[part] >= 0 for part in clock.TIME), got
+        assert sum(got[part] for part in clock.TIME) <= real + tolerance, (got, real)
+        assert got['working'] + got['checks'] + got['landing'] <= working + tolerance, (got, working)
+
+
+def test_random_runs_never_count_more_than_the_real_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Many made-up runs, in random order with a fixed seed. Whatever comes, the parts of a ticket never add
+    up to more than the real time of its sessions, and what is called working was in the state working.
+    Where the hub cannot tell, the time is not measured."""
+    for seed in range(60):
+        run = Run(tmp_path / f'run{seed}', random.Random(seed), monkeypatch)  # noqa: S311 - seeded on purpose
+        try:
+            run.play(steps=80)
+        finally:
+            run.store.close()
