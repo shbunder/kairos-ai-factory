@@ -1,0 +1,151 @@
+"""What a session is given of the runner's environment: a short list, and what the machine names itself.
+
+The runner's own environment holds the address of the owner's SSH agent, the address of D-Bus and whatever a
+person exported. None of that goes to a session. A machine that needs one of them names it in runner.toml.
+"""
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from kairos.errors import Refused
+from kairos.runner import config as runner_config
+from kairos.runner.agents import Order, claude_window
+from kairos.runner.agents.claude_cloud import ClaudeCloud
+from kairos.runner.agents.claude_code import ClaudeCode
+from kairos.runner.config import Config
+from kairos.runner.session import Running
+
+# Made up: none of these is a value of a real machine.
+LEAKS = ('SSH_AUTH_SOCK', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'MADE_UP_SECRET')
+
+
+@pytest.fixture
+def runner_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a runner started by a login has: an agent, a bus, a secret, and the way out to the net."""
+    monkeypatch.setenv('SSH_AUTH_SOCK', '/tmp/made-up/agent.sock')
+    monkeypatch.setenv('DBUS_SESSION_BUS_ADDRESS', 'unix:path=/tmp/made-up/bus')
+    monkeypatch.setenv('XDG_RUNTIME_DIR', '/tmp/made-up/runtime')
+    monkeypatch.setenv('MADE_UP_SECRET', 'made-up-secret-value')
+    monkeypatch.setenv('HTTPS_PROXY', 'http://proxy.example:3128')
+    monkeypatch.setenv('SSL_CERT_FILE', '/tmp/made-up/ca.pem')
+
+
+def config(**more: object) -> Config:
+    return Config(address='http://hub.example', key='kairos_machine_made-up', repos=(), **more)  # type: ignore[arg-type]
+
+
+def order_for(folder: Path, given: dict[str, str]) -> Order:
+    notes = folder / 'notes'
+    notes.mkdir(parents=True, exist_ok=True)
+    return Order(
+        's-1', 'Builder', 'builder', 'text', folder, notes, 'http://hub.example', 'kairos_agent_x', {}, given
+    )
+
+
+def test_a_session_gets_no_agent_bus_or_secret_of_the_runner(
+    tmp_path: Path, runner_environment: None
+) -> None:
+    given = config().session_environment()
+    env = ClaudeCode().environment(order_for(tmp_path, given))
+
+    assert not [name for name in LEAKS if name in env]
+    assert env['HTTPS_PROXY'] == 'http://proxy.example:3128'  # a machine's way out is kept
+    assert env['SSL_CERT_FILE'] == '/tmp/made-up/ca.pem'
+    assert 'HOME' in env and 'PATH' in env  # Claude's sign-in is found under HOME; git and uv need PATH
+
+
+def test_the_cloud_helper_gets_no_agent_bus_or_secret_either(
+    tmp_path: Path, runner_environment: None
+) -> None:
+    env = ClaudeCloud().environment(order_for(tmp_path, config().session_environment()))
+
+    assert not [name for name in LEAKS if name in env]
+
+
+def test_a_session_started_by_the_runner_has_none_of_them(tmp_path: Path, runner_environment: None) -> None:
+    """Through the same start as a session really has: `Running` starts the program with the environment."""
+    seen = tmp_path / 'seen.json'
+
+    class Lists(ClaudeCode):
+        def command(self, order: Order) -> list[str]:
+            dump = 'import json, os, sys; json.dump(dict(os.environ), open(sys.argv[1], "w"))'
+            return [sys.executable, '-c', dump, str(seen)]
+
+    order = order_for(tmp_path, config().session_environment())
+    Running(Lists(), order, lambda *_: '')
+    deadline = time.monotonic() + 30
+    while not seen.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    env = json.loads(seen.read_text())
+
+    assert not [name for name in LEAKS if name in env]
+    assert 'PATH' in env
+
+
+def test_git_push_still_works_from_a_session(tmp_path: Path, runner_environment: None) -> None:
+    """A push to a repository on this machine needs the way git finds itself, and no agent."""
+    remote, work = tmp_path / 'remote.git', tmp_path / 'work'
+    env = config().session_environment()
+    git = ['git', '-c', 'init.defaultBranch=main']
+    subprocess.run([*git, 'init', '--bare', '--quiet', str(remote)], check=True, env=env)
+    subprocess.run([*git, 'init', '--quiet', str(work)], check=True, env=env)
+    (work / 'file.txt').write_text('made up\n')
+    for words in (
+        ['add', 'file.txt'],
+        ['-c', 'user.name=Made Up', '-c', 'user.email=made@up.example', 'commit', '--quiet', '-m', 'one'],
+        ['remote', 'add', 'origin', str(remote)],
+        ['push', '--quiet', 'origin', 'HEAD:refs/heads/story/made-up'],
+    ):
+        subprocess.run(['git', '-C', str(work), *words], check=True, env=env, capture_output=True)
+    assert (
+        'story/made-up'
+        in subprocess.run(
+            ['git', '-C', str(remote), 'branch', '--list'], env=env, capture_output=True, text=True
+        ).stdout
+    )
+
+
+def test_the_window_a_cloud_session_runs_in_has_none_of_them(
+    tmp_path: Path, runner_environment: None
+) -> None:
+    """tmux may hand down what its server was started with: the window gets only what is named for it."""
+    start = tmp_path / 'start.sh'
+    start.write_text(claude_window.script({'KEPT': 'yes'}, ['sh', '-c', 'env']))
+    env = {'PATH': '/usr/bin:/bin', 'SSH_AUTH_SOCK': '/tmp/made-up/agent.sock', 'MADE_UP_SECRET': 'x'}
+    out = subprocess.run(['sh', str(start)], capture_output=True, text=True, env=env).stdout
+
+    assert 'KEPT=yes' in out
+    assert 'SSH_AUTH_SOCK' not in out and 'MADE_UP_SECRET' not in out
+
+
+def test_a_machine_may_name_a_variable_to_hand_on(tmp_path: Path, runner_environment: None) -> None:
+    """A Mac that pushes over SSH names its agent itself: that choice is the owner's, not the default."""
+    found = config(pass_env=('SSH_AUTH_SOCK',)).session_environment()
+
+    assert found['SSH_AUTH_SOCK'] == '/tmp/made-up/agent.sock'
+    assert 'DBUS_SESSION_BUS_ADDRESS' not in found  # only what is named
+
+
+def test_runner_toml_names_variables_to_hand_on_and_refuses_the_rest(tmp_path: Path) -> None:
+    head = 'address = "http://hub.example"\nkey = "kairos_machine_made-up"\nrepos = []\n'
+    path = tmp_path / 'runner.toml'
+
+    path.write_text(head + 'pass_env = ["SSH_AUTH_SOCK"]\n')
+    assert runner_config.read(path).pass_env == ('SSH_AUTH_SOCK',)
+
+    for line in ('pass_env = ["KAIROS_KEY"]', 'pass_env = ["not a name"]', 'pass_env = ["X=y"]'):
+        path.write_text(head + line + '\n')
+        with pytest.raises(Refused):
+            runner_config.read(path)
+
+
+def test_the_list_is_short_and_has_no_agent_bus_or_key_in_it() -> None:
+    assert not set(runner_config.SESSION_NAMES) & set(LEAKS)
+    assert not [
+        name for name in runner_config.SESSION_NAMES if name.startswith(('KAIROS', 'CLAUDE', 'ANTHROPIC'))
+    ]

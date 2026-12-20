@@ -33,6 +33,7 @@ systemctl --user enable --now kairos-runner
 | `name`, `kind` | Another name for the machine; `server`, `laptop` or `computer` |
 | `[headers]` | Sent with every call, for a door in front of the hub |
 | `[environment]` | Given to the coding agent, like `ANTHROPIC_API_KEY` to use an API key instead of a Claude plan |
+| `pass_env` | Names of variables of this machine's own environment that sessions are given too. Nothing by default. A Mac that pushes to GitHub over SSH names `SSH_AUTH_SOCK` here, and then every session on it gets your SSH agent. See *What a session gets* in `how-it-works.md` |
 
 A session can do on a machine what its user can. If that user also holds things a session should never reach, make a user of its own for the runner.
 

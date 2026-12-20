@@ -29,7 +29,7 @@ from typing import Any, Self
 
 from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order
-from kairos.runner.agents.claude_code import ClaudeCode, _clean_environment
+from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.agents.claude_window import PLACE, plain, read, said, script, text_of, tmux, trust_step
 from kairos.store import Row
 
@@ -82,8 +82,7 @@ class ClaudeCloud(ClaudeCode):
         return [sys.executable, '-I', '-m', __name__, *place]
 
     def environment(self, order: Order) -> dict[str, str]:
-        clean = {k: v for k, v in _clean_environment().items() if k not in KEYS}
-        return {**clean, **order.environment}
+        return {k: v for k, v in order.environment.items() if k not in KEYS}
 
     def beside(self, order: Order) -> Callable[[], list[str]]:
         return list  # the cloud cannot ask

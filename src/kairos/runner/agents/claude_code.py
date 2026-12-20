@@ -80,8 +80,8 @@ class ClaudeCode:
         }
 
     def environment(self, order: Order) -> dict[str, str]:
+        # What the session is given is order.environment, made by Config.session_environment: nothing else.
         return {
-            **_clean_environment(),
             **order.environment,
             'KAIROS_ADDRESS': order.hub,
             'KAIROS_KEY': order.key,

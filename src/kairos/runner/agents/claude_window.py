@@ -39,13 +39,11 @@ def _hash(value: Any) -> str:
 
 
 def script(environment: dict[str, str], command: list[str]) -> str:
-    """What the window runs: Claude Code with exactly this environment, whatever tmux had."""
-    lines = [
-        f'export {name}={shlex.quote(value)}' for name, value in environment.items() if name.isidentifier()
-    ]
-    names = r's/^\(CLAUDE[A-Z_]*\|ANTHROPIC_[A-Z_]*\)=.*/\1/p'
-    forget = f'for name in $(env | sed -n "{names}"); do unset "$name"; done'
-    return '\n'.join(['#!/bin/sh', forget, *lines, f'exec {shlex.join(command)}', ''])
+    """What the window runs: Claude Code with exactly this environment. tmux hands down what its server had,
+    which may be an agent or a bus of somebody's login, so the program starts with `env -i`, nothing else."""
+    given = [f'{name}={value}' for name, value in environment.items() if name.isidentifier()]
+    start = ['exec', 'env', '-i', *given, *command]  # shlex quotes each word once, values included
+    return '\n'.join(['#!/bin/sh', shlex.join(start), ''])
 
 
 def tmux(*words: str, text: str | None = None) -> str:

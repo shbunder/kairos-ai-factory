@@ -243,6 +243,28 @@ What is different there:
 - What you write to it on the Kairos page reaches it as a message from a script, not as words of your own.
 - It reaches only the internet addresses that your cloud environment at claude.ai allows.
 
+## What a session gets
+
+A session is given a short list of the runner's environment, and nothing else of it. The list is `SESSION_NAMES` in `src/kairos/runner/config.py`:
+
+- **The way to programs and to its home:** `PATH`, `HOME` (on Linux Claude Code keeps its sign-in in `~/.claude`, on a Mac in the Keychain, which needs no variable; git and uv find their settings under it), `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TMUX_TMPDIR`, and the `XDG_*` folders for config, cache, data and state.
+- **Language and terminal:** `LANG`, `LC_*`, `TERM`, `TZ`.
+- **The way out to the internet:** the proxy addresses (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and `ALL_PROXY`, in both cases) and the certificate files a machine trusts (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` and the like).
+- **What the factory gives the session:** its own key and the hub's address, and nothing else of the hub.
+
+It does **not** get the address of an SSH agent, the address of D-Bus or of the session bus, `XDG_RUNTIME_DIR`, any `CLAUDE` or `ANTHROPIC_` name, or any other variable a person exported in the runner's environment. None of these is given; a test in `tests/test_session_environment.py` fails if one comes back.
+
+A project or a machine that needs more names it. In `runner.toml`, `pass_env` lists variables of the machine's environment to hand on; `[environment]` gives values. The project's settings do not yet name variables: a project that needs one more than the list takes it from the machine, which the owner writes down.
+
+Every program the runner starts for a session takes this list: the first start, a wake-up, a session on a schedule, a session in Claude's cloud, and its window. The project's setup command is run by the session itself, so it has the same list.
+
+**What holds today, and what it costs.** The runner's own `git` that fetches a repository for a folder keeps the runner's environment, so the runner still fetches with its agent on a Mac. A session's `git push` does not:
+
+- *On the server*, a push over SSH takes the key file in the owner's `~/.ssh`, which needs no agent. A push to a repository on the same machine works, as the test shows. A push to GitHub over SSH from the server has not been run here.
+- *On a Mac*, a push to an SSH address needs the agent. Without `pass_env = ["SSH_AUTH_SOCK"]`, a session's push over SSH fails, and it says so; a cloud session's push fails the same way, since its branch is pushed from the runner's copy with the same list. Naming `SSH_AUTH_SOCK` makes it work, and then every session on that machine has the agent, which is what this list takes away. That choice is the owner's. A push over `https`, with a credential helper that reads the Keychain, is the other way; not tried, as there is no Mac here.
+
+Until a session has its own git credential (KAI-228), this is the trade: a Mac that pushes over SSH gives sessions the agent by naming it, or its sessions cannot push.
+
 ## The interfaces
 
 Four, each small and replaceable:

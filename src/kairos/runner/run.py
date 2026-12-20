@@ -355,7 +355,7 @@ class Runner:
         order = Order(
             session=session, name='', role='', role_text='', folder=Path(kept['folder']),
             notes=self.config.root / 'sessions' / session, hub='', key='', headers={},
-            environment=self.config.environment, resume=True,
+            environment=self.config.session_environment(), resume=True,
         )  # fmt: skip
         agent = self._known[kept['agent']]
         return (agent, order) if agent.away(order) else None
@@ -403,7 +403,7 @@ class Runner:
         order = Order(
             session=job['session'], name=job.get('called') or job['name'], role=job['role'],
             role_text=job['role_text'], folder=folder, notes=notes, hub=self.config.address, key=key['key'],
-            headers=self.config.headers, environment=self.config.environment, model=job['model'],
+            headers=self.config.headers, environment=self.config.session_environment(), model=job['model'],
             permission_mode=job['permission_mode'], resume=begun.exists(),
             first=first or kept.get('first', ''), lead=job.get('lead', job['role'] == 'orchestrator'),
             scheduled=scheduled, most_cost=job.get('most_cost', 0),

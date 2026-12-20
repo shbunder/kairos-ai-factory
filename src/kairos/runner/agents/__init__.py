@@ -26,7 +26,7 @@ class Order:
     hub: str
     key: str = field(repr=False)
     headers: dict[str, str] = field(repr=False)
-    environment: dict[str, str] = field(repr=False)
+    environment: dict[str, str] = field(repr=False)  # all the session is given: Config.session_environment
     model: str = ''
     permission_mode: str = 'auto'
     resume: bool = False
