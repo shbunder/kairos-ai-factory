@@ -307,6 +307,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'team': crew.team(store, p),
                     'role': who.roles.get(p['id'], 'owner'),
                     'week': decisions.week(store, p['id']),
+                    'reserve_gap': floor.reserve_gap(store, p['settings']) if who.owner else '',
                 }
                 for p in projects.overview(store, who)
             ],
