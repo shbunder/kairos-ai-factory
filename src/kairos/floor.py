@@ -230,6 +230,8 @@ def _see_sessions(store: Store, name: str, seen: list[Row], looked: float) -> No
         # It belongs where its ticket is; without one, where its folder is.
         has = store.one('SELECT key, project FROM tickets WHERE session = ?', one['id'])
         project = {'id': has['project']} if has else projects.by_repo(store, one.get('repo') or '')
+        if old is None and project is None:  # a trial in a scratch folder: no project, no ticket, no row
+            continue
         new = {
             'name': one.get('name') or '', 'state': one['state'], 'waiting': one.get('waiting') or '',
             'folder': one.get('folder') or '', 'branch': one.get('branch') or '',

@@ -31,16 +31,32 @@ REPO = 'https://github.com/someone/thing.git'
 AGENT = Who('agent', 'a laptop')
 
 
+# What the environment may hold that points at a live factory: its data, its hub, its keys, its doors.
+REACHES = (
+    'KAIROS_DATA', 'KAIROS_ADDRESS', 'KAIROS_KEY', 'KAIROS_HEADERS', 'KAIROS_ACCESS_TEAM',
+    'KAIROS_ACCESS_AUDIENCE', 'KAIROS_OWNER_EMAIL', 'CLAUDE_PLUGIN_OPTION_ADDRESS',
+    'CLAUDE_PLUGIN_OPTION_KEY',
+)  # fmt: skip
+
+
+def shelter(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The home folder, the runner's file and the data are in `folder`; what points at a hub is taken away.
+    The fixture below makes this call for every test; a test may call it again with live values set."""
+    home = folder / 'home'
+    home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('KAIROS_RUNNER', str(folder / 'runner.toml'))
+    for name in REACHES:  # the data folder is then the home folder's; no agent may see a KAIROS name
+        monkeypatch.delenv(name, raising=False)
+    return home
+
+
 @pytest.fixture(autouse=True)
 def own_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """No test reaches the live folder, whatever it forgets. The home folder and the runner's file are in
-    this test's folder, so a runner without a root, a `~` in a path, or a program a test starts all land here.
-    """
-    home = tmp_path / 'home'
-    home.mkdir()
-    monkeypatch.setenv('HOME', str(home))
-    monkeypatch.setenv('KAIROS_RUNNER', str(tmp_path / 'runner.toml'))
-    return home
+    """No test reaches the live folder or the live hub, whatever it forgets, and whatever the environment
+    holds. The home folder and the runner's file are in this test's folder, so a runner without a root, a `~`
+    in a path, or a program a test starts all land here."""
+    return shelter(tmp_path, monkeypatch)
 
 
 @pytest.fixture
