@@ -322,3 +322,30 @@ def test_made_up_sign_ins_do_not_keep_the_hub_fetching(access: tuple[TestClient,
 def test_a_browser_asks_each_time_whether_the_page_changed(hub: Hub) -> None:
     for path in ('/', '/web/js/app.js', '/web/app.css', '/web/sdk.css'):
         assert hub.web.get(path).headers['cache-control'] == 'no-cache', path
+
+
+OWNERS = [
+    ({'sessions_per_ticket': 100}, 'sessions_per_ticket'),
+    ({'sessions_per_day': 1000}, 'sessions_per_day'),
+    ({'reserve': 5}, 'reserve'),
+    ({'agent': 'claude-cloud'}, 'agent'),
+    (
+        {'agents': [{'id': 'orchestrator', 'name': 'O'}, {'id': 'builder', 'name': 'B', 'at_once': 9}]},
+        'agents',
+    ),
+    ({'states': 'owned'}, 'say which states'),
+]
+
+
+@pytest.mark.parametrize(('rule', 'said'), OWNERS)
+def test_a_project_a_session_makes_gets_no_freedom_the_owner_did_not_give(
+    store: Store, rule: dict[str, Any], said: str
+) -> None:
+    """A session opened by hand may bring a project in. What is the owner's to say, it cannot say there."""
+    if rule.get('states') == 'owned':
+        states = [dict(s) for s in projects.DEFAULTS['states']]
+        states[-2]['owner'] = True
+        rule = {'states': states}
+    with pytest.raises(Refused, match=f'Only the owner can .*{said}'):
+        projects.create(store, AGENT, 'fresh', 'Fresh', settings=rule)
+    assert store.one("SELECT 1 FROM projects WHERE id = 'fresh'") is None

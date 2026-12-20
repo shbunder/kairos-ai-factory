@@ -87,7 +87,7 @@ def test_a_key_of_a_member_does_nothing_that_is_the_owners(people: People, tools
     people.invite('bob', thing='member')
     key = bearer(theirs(people, 'bob'))
     for tool, given in (
-        ('change_project', {'settings': {'check': 'true'}}),
+        ('change_project', {'name': 'Theirs'}),
         ('write_document', {'path': 'roles/builder', 'body': 'x'}),
         ('move_ticket', {'key': 'T-1', 'state': 'done'}),
         ('add_ticket', {'title': 'x', 'state': 'done'}),

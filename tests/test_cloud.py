@@ -459,11 +459,8 @@ def test_only_the_owner_sends_the_work_of_a_project_to_another_program(store: St
         projects.create(store, laptop, 'mine', 'Mine', settings={'agent': 'claude-cloud'})
     far = {'id': 'far', 'name': 'Far', 'runs': 'claude-cloud'}
     agents = [*projects.get(store, project)['settings']['agents'], far]
-    for who_works in ('workers', 'gate_workers'):
-        with pytest.raises(Refused, match='Only the owner'):
-            projects.create(
-                store, laptop, 'mine', 'Mine', settings={'agents': agents, who_works: {'ready': 'far'}}
-            )
+    with pytest.raises(Refused, match='Only the owner can change agents'):
+        projects.create(store, laptop, 'mine', 'Mine', settings={'agents': agents})
     assert store.one("SELECT 1 FROM projects WHERE id = 'mine'") is None
 
 

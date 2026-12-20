@@ -582,6 +582,9 @@ def test_a_title_that_is_not_text_is_refused(hub: Hub, project: str, name: Any) 
         odd = [{**s, field: name} if s['id'] == 'building' else s for s in states]
         with pytest.raises(Refused, match='are text'):
             projects.update(hub.store, OWNER, project, settings={'states': odd})
+        new = {'id': 'fresh', 'name': 'Fresh', 'about': '', 'repo': '', 'settings': {'states': odd}}
+        went, said = call(hub, 'create_project', hub.key('agent'), **new)
+        assert not went and 'are text' in ' '.join(said.split()), said
     assert projects.get(hub.store, project)['settings']['states'] == states
 
 

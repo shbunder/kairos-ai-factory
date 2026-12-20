@@ -304,3 +304,6 @@ def test_a_session_records_and_reads_with_its_tools(hub: Hub, project: str) -> N
     assert went and 'Use one table' in text and 'kinds' not in text
     with pytest.raises(Refused, match='Unknown settings'):
         projects.update(hub.store, OWNER, project, settings={'decision_kinds': []})
+    new = {'id': 'fresh', 'name': 'Fresh', 'about': '', 'repo': '', 'settings': {'decision_kinds': []}}
+    went, text = call(hub, 'create_project', key, **new)
+    assert not went and 'Unknown settings' in text

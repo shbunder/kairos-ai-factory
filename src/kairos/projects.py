@@ -169,12 +169,6 @@ def _check_workers(settings: Row) -> None:
                 raise Refused(f'The orchestrator takes no tickets. Choose another agent for {state}.')
 
 
-def _runs(settings: Row, agent: str | None) -> str:
-    """The coding agent that does this agent's work. It also says where that work goes."""
-    own = next((one.get('runs') for one in settings['agents'] if one['id'] == agent), '')
-    return own or settings['agent']
-
-
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
@@ -184,10 +178,6 @@ def _owners_rules(who: Who, before: Row, after: Row) -> None:
     for rule in rules:
         if before[rule] != after[rule]:
             who.only_owner(f'change {rule}')
-    for name in ('workers', 'gate_workers'):
-        for state in {*before[name], *after[name]}:
-            if _runs(before, before[name].get(state)) != _runs(after, after[name].get(state)):
-                who.only_owner(f'give the work in {state} to an agent that works with another program')
     if {s['id'] for s in before['states'] if s.get('owner')} != {
         s['id'] for s in after['states'] if s.get('owner')
     }:
