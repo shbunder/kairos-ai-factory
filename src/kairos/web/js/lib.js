@@ -237,8 +237,9 @@ export function Dialog({ title, close, children, onSubmit }) {
     </div></div>`;
 }
 
-// One question, with its answers for whoever may give one. Once it is answered it folds to its line, and it stays
-// where it is (see stays.js). The keyboard focus goes to that line, since the buttons it had are gone.
+// One question, with its answers for whoever may give one. Once it is answered it keeps its place and its height:
+// its answers stay in their space but cannot be pressed, and the line of the answer lies over them (see stays.js).
+// The keyboard focus goes to the card, since the buttons it had can no longer be used.
 export function Ask({ ask, where }) {
   const [words, set] = useState('');
   const [busy, setBusy] = useState(false);
@@ -247,20 +248,18 @@ export function Ask({ ask, where }) {
   useEffect(() => { if (sent.current && ask.on_its_way) { sent.current = false; card.current?.focus({ preventScroll: true }); } }, [ask.on_its_way]);
   const answer = async (text) => { if (!text.trim()) return; sent.current = true; setBusy(true); const done = await act('POST', `asks/${ask.id}`, { answer: text }); setBusy(false); if (!done) sent.current = false; };
   const permission = ask.kind === 'permission';
-  if (ask.on_its_way) return html`<article class="ask" tabIndex=${-1} ref=${card}>
-    <div class="row"><${Icon} name="hand" cls="c-bronze" /><span class="dim cut">${where ? `${where} · ` : ''}${ask.by} · ${ago(ask.at)}</span><span class="grow"></span>
-      ${ask.ticket && html`<a class="chip mono" href=${`/p/${ask.project}/board/${ask.ticket}`}>${ask.ticket}</a>`}</div>
-    <h3>${ask.question}</h3>
-    <p class="onway" role="status"><${Icon} name="clock" cls="c-bronze" /> Answered: ${ask.answer}. ${ask.heard ? 'A session heard it.' : `On its way: ${ask.waits || 'it waits for its session to take it'}.`}</p>
-  </article>`;
+  const said = !!ask.on_its_way;
   return html`<article class="ask" tabIndex=${-1} ref=${card}>
     <div class="row"><${Icon} name=${permission ? 'lock' : 'hand'} cls="c-bronze" /><span class="dim cut">${where ? `${where} · ` : ''}${ask.by} · ${ago(ask.at)}</span><span class="grow"></span>
       ${ask.ticket && html`<a class="chip mono" href=${`/p/${ask.project}/board/${ask.ticket}`}>${ask.ticket}</a>`}</div>
     <h3>${ask.question}</h3>
     ${ask.advice && (permission ? html`<pre>${ask.advice}</pre>` : html`<p class="advice">${ask.advice}</p>`)}
-    ${ask.refused && html`<p class="refused" role="alert"><${Icon} name="triangle-alert" cls="c-trouble" /> Not sent: ${ask.refused}</p>`}
-    ${!ask.yours ? html`<p class="faint">${ask.owners ? 'This one is for the owner.' : 'This waits for the owner or a member.'}</p>` : html`<div class="answers">
-      ${ask.options.map((one, i) => { const advised = one === ask.advised; return html`<button class="opt" disabled=${busy} onClick=${() => answer(one)}><span class="num">${i + 1}</span><span><b>${one}</b>${advised && html`<span class="advised">Advised</span>`}${ask.explains?.[i] && html`<small>${ask.explains[i]}</small>`}</span></button>`; })}
-      ${!permission && html`<form class="opt" onSubmit=${(e) => { e.preventDefault(); answer(words); }}><span class="num">${ask.options.length + 1}</span><input aria-label="Your own answer" placeholder="Something else" value=${words} onInput=${(e) => set(e.target.value)} />${words.trim() && html`<button class="btn" disabled=${busy}>Send</button>`}</form>`}
-    </div>`}</article>`;
+    ${ask.refused && !said && html`<p class="refused" role="alert"><${Icon} name="triangle-alert" cls="c-trouble" /> Not sent: ${ask.refused}</p>`}
+    <div class=${said ? 'answers said' : 'answers'}>
+      ${!ask.yours && html`<p class="faint">${ask.owners ? 'This one is for the owner.' : 'This waits for the owner or a member.'}</p>`}
+      ${ask.yours && ask.options.map((one, i) => { const advised = one === ask.advised; return html`<button class="opt" disabled=${busy} onClick=${() => answer(one)}><span class="num">${i + 1}</span><span><b>${one}</b>${advised && html`<span class="advised">Advised</span>`}${ask.explains?.[i] && html`<small>${ask.explains[i]}</small>`}</span></button>`; })}
+      ${ask.yours && !permission && html`<form class="opt" onSubmit=${(e) => { e.preventDefault(); answer(words); }}><span class="num">${ask.options.length + 1}</span><input aria-label="Your own answer" placeholder="Something else" value=${words} onInput=${(e) => set(e.target.value)} />${words.trim() && html`<button class="btn" disabled=${busy}>Send</button>`}</form>`}
+      ${said && html`<p class="onway" role="status"><${Icon} name="clock" cls="c-bronze" /> Answered: ${ask.answer}. ${ask.heard ? 'A session heard it.' : `On its way: ${ask.waits || 'it waits for its session to take it'}.`}</p>`}
+    </div>
+  </article>`;
 }

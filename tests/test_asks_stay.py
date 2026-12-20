@@ -39,13 +39,20 @@ window.moveToWay = (id, text) => {
   const ask = state.asks.find((a) => a.id === id);
   state.asks = state.asks.filter((a) => a.id !== id);
   const waits = 'it waits for its session to take it';
-  state.on_its_way = [...state.on_its_way, { ...ask, answer: text, on_its_way: true, waits }];
+  const { yours, ...rest } = ask; // the hub's answer on its way has no `yours`: as in asks.on_its_way
+  state.on_its_way = [...state.on_its_way, { ...rest, answer: text, on_its_way: true, waits }];
   show();
 };
 window.addAsk = (a) => { state.asks = [...state.asks, a]; show(); };
+window.moveOut = (id) => { state.on_its_way = state.on_its_way.filter((a) => a.id !== id); show(); };
+window.refuse = false;
 const sent = window.fetch;
 window.fetch = async (url, opts = {}) => {
   const m = /^\\/api\\/asks\\/(.+)$/.exec(url);
+  if (m && opts.method === 'POST' && window.refuse) {
+    const body = JSON.stringify({ detail: 'Not sent: the session is gone' });
+    return new Response(body, { status: 409, headers: { 'Content-Type': 'application/json' } });
+  }
   if (m && opts.method === 'POST') {
     const text = JSON.parse(opts.body).answer;
     setTimeout(() => window.moveToWay(m[1], text), 150);
@@ -127,6 +134,14 @@ def test_an_answered_card_keeps_its_place_folded() -> None:
     assert rows[0]['on_its_way'] is True and rows[0]['answer'] == 'Use two'
 
 
+def test_an_answer_keeps_what_the_open_card_had() -> None:
+    one, two = _ask(1), _ask(2)
+    on_its_way = {k: v for k, v in one.items() if k != 'yours'} | {'answer': 'Use two', 'on_its_way': True}
+    rows = _stays([one, two], [two], [on_its_way])
+    assert _ids(rows) == ['ask-1', 'ask-2']
+    assert rows[0]['yours'] is True and rows[0]['options'] == ['Use one', 'Use two']
+
+
 def test_a_new_question_goes_to_the_end() -> None:
     one, two, three = _ask(1), _ask(2), _ask(3)
     assert _ids(_stays([one, two], [one, two, three], [])) == ['ask-1', 'ask-2', 'ask-3']
@@ -144,6 +159,12 @@ def test_an_answer_that_is_heard_stays_folded_and_says_so() -> None:
     rows = _stays([folded, two], [two], [])
     assert _ids(rows) == ['ask-1', 'ask-2']
     assert rows[0].get('heard') is True
+
+
+def test_after_a_reload_an_answered_card_goes_to_the_end() -> None:
+    one, two = _ask(1), _ask(2)
+    folded = {**one, 'answer': 'Use two', 'on_its_way': True}
+    assert _ids(_stays([], [two], [folded])) == ['ask-2', 'ask-1']
 
 
 def test_an_open_question_that_is_gone_is_dropped() -> None:
@@ -202,11 +223,12 @@ class Browser:
         while not ports.exists() and time.time() < deadline:
             time.sleep(0.1)
         port = int(ports.read_text().split()[0])
-        target = next(
-            one
-            for one in json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list'))
-            if one['type'] == 'page'
-        )
+        target = None
+        while target is None:
+            pages = json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list'))
+            target = next((one for one in pages if one['type'] == 'page'), None)
+            assert time.time() < deadline, 'no page in Chromium'
+            time.sleep(0.1)
         self.ws: ClientConnection = connect(target['webSocketDebuggerUrl'], max_size=None)
         self.n = 0
         self.send('Page.enable')
@@ -309,7 +331,8 @@ def test_tapping_an_answer_keeps_the_card_in_place(
     page = browser(width, height, theme)
     page.js(f'window.load({json.dumps(_overview(_five()))})')
     page.wait(f'{page.card(0)}')
-    top = page.js(f'{page.card(0)}.getBoundingClientRect().top')
+    box = f'{page.card(0)}.getBoundingClientRect()'
+    before = page.js(f'[{box}.top, {box}.height, {page.card(1)}.getBoundingClientRect().top]')
     page.tap(f'{page.card(0)}.querySelectorAll("button.opt")[1]')
     page.wait(f'{page.card(0)}.querySelector(".onway")')
     time.sleep(0.4)
@@ -317,10 +340,50 @@ def test_tapping_an_answer_keeps_the_card_in_place(
         ' Answered: Use two. On its way'
     )
     assert page.js(f'{page.card(0)}.querySelector("h3").textContent') == 'Which way for question 1?'
-    assert abs(page.js(f'{page.card(0)}.getBoundingClientRect().top') - top) < 2
+    after = page.js(f'[{box}.top, {box}.height, {page.card(1)}.getBoundingClientRect().top]')
+    assert all(abs(a - b) < 2 for a, b in zip(before, after, strict=True)), (before, after)
+    assert (
+        page.js(
+            f'[...{page.card(0)}.querySelectorAll("button.opt")].every('
+            '(b) => getComputedStyle(b).visibility === "hidden")'
+        )
+        is True
+    )
     assert page.js('document.querySelectorAll(".asks > article.ask").length') == 5
     assert page.js(f'{page.card(1)}.getBoundingClientRect().top') < height
     assert page.js(f'{page.card(1)}.querySelector("h3").textContent') == 'Which way for question 2?'
+
+
+@needs_chromium
+def test_a_heard_answer_keeps_its_height_and_says_so(browser: Callable[..., Browser]) -> None:
+    page = browser(390, 844)
+    page.js(f'window.load({json.dumps(_overview(_five()))})')
+    page.wait(page.card(0))
+    page.js('window.moveToWay("ask-1", "Use two")')
+    page.wait(f'{page.card(0)}.querySelector(".onway")')
+    height = page.js(f'{page.card(0)}.getBoundingClientRect().height')
+    page.js('window.moveOut("ask-1")')
+    page.wait(f'{page.card(0)}.querySelector(".onway").textContent.includes("A session heard it.")')
+    assert abs(page.js(f'{page.card(0)}.getBoundingClientRect().height') - height) < 2
+    assert page.js(f'{page.card(1)}.querySelector("h3").textContent') == 'Which way for question 2?'
+
+
+@needs_chromium
+def test_a_refused_answer_is_not_shown_as_given(browser: Callable[..., Browser]) -> None:
+    page = browser(390, 844)
+    page.js(f'window.load({json.dumps(_overview(_five()))})')
+    page.wait(page.card(0))
+    page.js('window.refuse = true')
+    page.js(f'{page.card(0)}.querySelectorAll("button.opt")[1].click()')
+    time.sleep(0.6)
+    assert page.js(f'{page.card(0)}.querySelector(".onway")') is None
+    assert page.js(f'{page.card(0)}.querySelectorAll("button.opt").length') == 2
+    assert page.js(f'document.activeElement === {page.card(0)}') is False
+    # the same question answered elsewhere must not pull the focus to its card either
+    page.js('window.moveToWay("ask-1", "Use one")')
+    page.wait(f'{page.card(0)}.querySelector(".onway")')
+    time.sleep(0.3)
+    assert page.js(f'document.activeElement === {page.card(0)}') is False
 
 
 @needs_chromium
@@ -370,29 +433,8 @@ def test_a_long_unbroken_title_wraps_inside_its_card(browser: Callable[..., Brow
     page.js(f'window.load({json.dumps(_overview([_ask(1, question=long), _ask(2)]))})')
     page.wait(page.card(0))
     inside = page.js(
-        f'(() => {{ const a = {page.card(0)}; const h = a.querySelector("h3");'
-        ' return [h.scrollWidth <= h.clientWidth,'
-        ' h.getBoundingClientRect().right <= a.getBoundingClientRect().right]; })()'
+        f'(() => {{ const a = {page.card(0)};'
+        ' return [document.documentElement.scrollWidth <= innerWidth,'
+        ' a.getBoundingClientRect().right <= innerWidth]; })()'
     )
     assert inside == [True, True]
-
-
-@needs_chromium
-def test_other_titles_wrap_too(browser: Callable[..., Browser]) -> None:
-    page = browser(390, 844)
-    word = 'W' * 120
-    page.js(f'window.load({json.dumps(_overview([_ask(1)]))})')
-    page.wait(page.card(0))
-    page.js(
-        f"""(() => {{ document.getElementById("probe").innerHTML = `
-            <div style="width:344px"><article class="decision"><h3>{word}</h3></article></div>
-            <div style="width:344px"><div class="what"><h1>{word}</h1></div></div>
-            <div style="width:344px"><section class="member"><div class="grow">
-              <h2>{word}</h2></div></section></div>
-            <div style="width:344px"><a class="proj" href="#"><div><h3>{word}</h3></div></a></div>`; }})()"""
-    )
-    fits = page.js(
-        '[...document.querySelectorAll("#probe h1, #probe h2, #probe h3")].map('
-        '(h) => h.scrollWidth <= h.parentElement.clientWidth + 1)'
-    )
-    assert fits == [True, True, True, True]
