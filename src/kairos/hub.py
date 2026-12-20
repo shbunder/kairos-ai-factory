@@ -765,6 +765,8 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
             held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
             if (row['answered'] is not None and not held) or store.over or time.monotonic() > until:
                 settled = row['answer'] == asks.ELSEWHERE and not row['answered_by']
+                if row['answered'] is not None and not held:
+                    floor.handed(store, row)  # from now on the answer is the program's, not words for it
                 return {'answer': None if held else row['answer'], **({'settled': True} if settled else {})}
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
 

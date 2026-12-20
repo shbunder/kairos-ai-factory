@@ -250,6 +250,7 @@ class Floor:
     runner: Runner
     log: Path
     root: Path
+    thread: threading.Thread | None = None  # the runner's loop, which ends with `runner.over`
 
     def session(self, id: str) -> Row:
         return floor.session(self.store, id)
@@ -285,8 +286,8 @@ def go(store: Store, address: str, repo: Path, tmp_path: Path, fake: Path) -> Ge
     projects.create(store, OWNER, 'thing', 'Thing', '', str(repo), {'prefix': 'T'})
     threads: list[tuple[Runner, threading.Thread]] = []
 
-    def begin(**more: object) -> Floor:
-        key = make_key(store, 'machine', 'box')
+    def begin(key: str = '', **more: object) -> Floor:
+        key = key or make_key(store, 'machine', 'box')  # a runner begun again may keep its key
         told = {
             'repos': (str(repo).lower().removesuffix('.git'),),
             'root': tmp_path / 'kairos',
@@ -297,7 +298,7 @@ def go(store: Store, address: str, repo: Path, tmp_path: Path, fake: Path) -> Ge
         thread.start()
         threads.append((runner, thread))
         until(lambda: any(m['on'] and m['report'].get('plan') for m in _reported(store, runner)))
-        return Floor(store, runner, fake, tmp_path / 'kairos')
+        return Floor(store, runner, fake, tmp_path / 'kairos', thread)
 
     yield begin
     for runner, thread in threads:
