@@ -26,7 +26,7 @@ class Order:
     hub: str
     key: str = field(repr=False)
     headers: dict[str, str] = field(repr=False)
-    environment: dict[str, str] = field(repr=False)
+    environment: dict[str, str] = field(repr=False)  # all the session is given: Config.session_environment
     model: str = ''
     permission_mode: str = 'auto'
     resume: bool = False
@@ -94,8 +94,9 @@ class CodingAgent(Protocol):
         sees that it did. `owner`: the owner asks, who may know what cannot be seen from here."""
         ...
 
-    def state(self) -> Row:
-        """The machine's sign-in and plan: signed_in_until, plan, version, trouble."""
+    def state(self, environment: dict[str, str]) -> Row:
+        """The machine's sign-in and plan: signed_in_until, plan, version, trouble. Asked with `environment`,
+        what a session is given."""
         ...
 
     def connect(self, address: str, key: str) -> None:
@@ -103,9 +104,9 @@ class CodingAgent(Protocol):
         goes where this agent keeps its secrets, and never on a command line."""
         ...
 
-    def others(self) -> list[Row] | None:
+    def others(self, environment: dict[str, str]) -> list[Row] | None:
         """Sessions a person opened on this machine: id, name, state, waiting, folder, started. None when
-        it cannot be told now: then nothing is taken to be over."""
+        it cannot be told now: then nothing is taken to be over. Asked with `environment`, as for `state`."""
         ...
 
 

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 import unicodedata
+from collections.abc import Mapping
 from pathlib import Path
 
 from kairos.errors import Refused
@@ -44,7 +45,11 @@ class Workspaces:
         self._adds: dict[tuple[str, str], bool] = {}
         self._landed: set[str] = set()  # commits whose work was seen on the main branch: it stays there
 
-    def _git(self, folder: Path, *words: str, wait: float = 300) -> str:
+    def _git(
+        self, folder: Path, *words: str, wait: float = 300, environ: Mapping[str, str] | None = None
+    ) -> str:
+        """`environ`: what git runs with. The runner's own by default; a check of what a session can do passes
+        what a session is given, so that it asks the way a session asks."""
         own = [
             part for given, used in self.rewrite.items() for part in ('-c', f'url.{used}.insteadOf={given}')
         ]
@@ -54,7 +59,11 @@ class Workspaces:
             text=True,
             timeout=wait,
             stdin=subprocess.DEVNULL,
-            env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_ALLOW_PROTOCOL': PROTOCOLS},
+            env={
+                **(os.environ if environ is None else environ),
+                'GIT_TERMINAL_PROMPT': '0',
+                'GIT_ALLOW_PROTOCOL': PROTOCOLS,
+            },
         )
         if done.returncode:
             raise Refused(f'git {words[0]}: {done.stderr.strip()[-600:]}')
@@ -77,9 +86,9 @@ class Workspaces:
             self._git(folder, 'fetch', '--quiet', '--prune', 'origin')
         return folder
 
-    def cannot_push(self, project: str) -> str:
-        """Why a session here could not push its work, or nothing. Asks the repository's server and sends
-        nothing."""
+    def cannot_push(self, project: str, environ: Mapping[str, str]) -> str:
+        """Why a session here could not push its work, or nothing. `environ` is what a session is given, so
+        the push is tried the way a session's is. Asks the repository's server and sends nothing."""
         try:
             self._git(
                 self.clone(project),
@@ -89,6 +98,7 @@ class Workspaces:
                 'origin',
                 'HEAD:refs/heads/kairos/try',
                 wait=60,
+                environ=environ,
             )
         except Refused as no:
             return no.said

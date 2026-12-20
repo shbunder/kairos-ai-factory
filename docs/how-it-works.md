@@ -249,6 +249,35 @@ What is different there:
 - What you write to it on the Kairos page reaches it as a message from a script, not as words of your own.
 - It reaches only the internet addresses that your cloud environment at claude.ai allows.
 
+## What a session gets
+
+A session is given a short list of the runner's environment, and nothing else of it. The list is `SESSION_NAMES` in `src/kairos/runner/config.py`:
+
+- **The way to programs and to its home:** `PATH`, `HOME` (on Linux Claude Code keeps its sign-in in `~/.claude`; on a Mac it is in the Keychain, and that a session reaches it with no variable was not tried; git and uv find their settings under `HOME`), `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TMUX_TMPDIR`, and the `XDG_*` folders for config, cache, data and state.
+- **Language and terminal:** `LANG`, `LC_*`, `TERM`, `TZ`.
+- **The way out to the internet:** the proxy addresses (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and `ALL_PROXY`, in both cases) and the certificate files a machine trusts (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` and the like).
+- **What the factory gives the session:** its own key and the hub's address, and nothing else of the hub.
+
+It does **not** get the address of an SSH agent, the address of D-Bus or of the session bus, `XDG_RUNTIME_DIR`, any `CLAUDE` or `ANTHROPIC_` name, or any other variable a person exported in the runner's environment. None of these is given. `tests/test_started_programs.py` starts each program on each road with made-up values in the runner's environment, and reads what the program really got; it also fails when the runner starts a program that the test does not name. `tests/test_session_environment.py` has the rest.
+
+A project or a machine that needs more names it. In `runner.toml`, `pass_env` lists variables of the machine's environment to hand on; `[environment]` gives values. The project's settings do not yet name variables: a project that needs one more than the list takes it from the machine, which the owner writes down.
+
+Every program the runner starts for a session takes this list: the first start, a wake-up, a session on a schedule, a session in Claude's cloud and the helper that follows it, the git and `claude -p --cloud` that helper runs, the tmux server and window that run a cloud session, and the start check of a challenger's file server. The tmux server is started with the list, so a window that a session opens from inside its own window gets the same list and not the runner's. The two looks at Claude Code (its version, sign-in, plan and sessions) are asked with the list too. The window's script holds the values only until the window has read them: it removes itself before Claude starts, and a window opened again is written again from the runner's memory, so no value stays in the folder.
+
+The runner's own programs keep the runner's environment, as before, because they act for the owner and not for a session:
+
+- its `git` that clones and fetches each project's repository, so the runner fetches with its own sign-in;
+- its `git` that reads the address and branch of a session's folder, and the `git` that asks whether a branch merges into main;
+- the `claude plugin` commands of `kairos connect`, which the person at the machine runs in their own environment;
+- the facts of the machine, such as its name and whether it is a laptop.
+
+**What holds today, and what it costs.** The runner's own `git` that clones and fetches a project's repository keeps the runner's environment, so the runner still fetches with its agent on a Mac. A session's `git push` gets the list and no agent. The settings page's check of pushing is tried with the same list, so it says what a session can do.
+
+- *On the server*, a push over SSH takes the key file in the owner's `~/.ssh`, which needs no agent. A push to a repository on the same machine works, as the test shows. A dry-run push to GitHub over SSH, with only `PATH` and `HOME` in the environment, went through; a real push was not made.
+- *On a Mac*, not tried: there is no Mac here. Read from how `ssh` works, not run: a key file with no passphrase is used without the agent, so its push works; a key with a passphrase needs the agent. Without `pass_env = ["SSH_AUTH_SOCK"]` in `runner.toml`, a push that needs the agent fails, and the session says so. A cloud session whose branch push fails does not start. Naming `SSH_AUTH_SOCK` makes the agent push work, and then every session on that machine has the agent, which is what this list takes away. That choice is the owner's. A push over `https`, with a credential helper that reads the Keychain, is the other way; not tried.
+
+Until a session has its own git credential (KAI-228), this is the trade: a Mac that pushes over SSH gives sessions the agent by naming it, or its sessions cannot push.
+
 ## The interfaces
 
 Four, each small and replaceable:

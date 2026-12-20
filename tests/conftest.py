@@ -290,6 +290,8 @@ def go(store: Store, address: str, repo: Path, tmp_path: Path, fake: Path) -> Ge
         told = {
             'repos': (str(repo).lower().removesuffix('.git'),),
             'root': tmp_path / 'kairos',
+            # The stand-in Claude reads what the tests set for it: a machine names that for its sessions.
+            'environment': {k: v for k, v in os.environ.items() if k.startswith('FAKE_')},
             **more,
         }
         runner = Runner(Config(address, key, name='Big Box', kind='server', **told))  # type: ignore[arg-type]

@@ -4,7 +4,6 @@ The sign-in is never read, copied or sent anywhere.
 """
 
 import json
-import os
 import re
 import shlex
 import shutil
@@ -36,11 +35,6 @@ MARKETPLACE_NAME = 'kairos'
 PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
-
-
-def _clean_environment() -> dict[str, str]:
-    """Without what a surrounding Claude session or a forgotten key would leave behind."""
-    return {k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE', 'ANTHROPIC_'))}
 
 
 class ClaudeCode:
@@ -98,8 +92,8 @@ class ClaudeCode:
         }
 
     def environment(self, order: Order) -> dict[str, str]:
+        # What the session is given is order.environment, made by Config.session_environment: nothing else.
         return {
-            **_clean_environment(),
             **order.environment,
             'KAIROS_ADDRESS': order.hub,
             'KAIROS_KEY': order.key,
@@ -156,8 +150,8 @@ class ClaudeCode:
     def farewell(self, owner: bool) -> str:
         return ''
 
-    def state(self) -> Row:
-        env = _clean_environment()
+    def state(self, environment: dict[str, str]) -> Row:
+        env = environment  # what a session is given: no agent, no bus, no secret of the runner
         out: Row = {'version': ask('claude', '--version', env=env)}
         login = _json(ask('claude', 'auth', 'status', '--json', env=env)) or {}
         if login.get('loggedIn') is False:
@@ -187,8 +181,8 @@ class ClaudeCode:
         _plugin('update', PLUGIN)
         _plugin('configure', PLUGIN, '--values-stdin', given=json.dumps({'address': address, 'key': key}))
 
-    def others(self) -> list[Row] | None:
-        listed = _json(ask('claude', 'agents', '--json', env=_clean_environment()))
+    def others(self, environment: dict[str, str]) -> list[Row] | None:
+        listed = _json(ask('claude', 'agents', '--json', env=environment))
         if listed is None:
             return None
         return [

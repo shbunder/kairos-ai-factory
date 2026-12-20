@@ -10,6 +10,7 @@ import json
 import re
 import shlex
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -39,17 +40,30 @@ def _hash(value: Any) -> str:
 
 
 def script(environment: dict[str, str], command: list[str]) -> str:
-    """What the window runs: Claude Code with exactly this environment, whatever tmux had."""
+    """What the window runs: Claude Code with exactly this environment, and no value on any command line. tmux
+    hands down what its server had, which may be an agent or a bus of somebody's login, so the script first
+    starts itself again under `env -i` with nothing but a mark, and then sets what is given. The values are
+    in this file only until the script has read them: it removes itself before the program starts, so no
+    value is left in the folder. Writing it again (a window opened again) takes the values from the runner's
+    memory, not from this file."""
     lines = [
+        '#!/bin/sh',
+        '# Holds what the session is given until it has read it: then it removes itself.',
+        'if [ "${KAIROS_CLEARED:-}" != 1 ]; then exec env -i KAIROS_CLEARED=1 sh "$0"; fi',
+        'unset KAIROS_CLEARED',
+    ]
+    lines += [
         f'export {name}={shlex.quote(value)}' for name, value in environment.items() if name.isidentifier()
     ]
-    names = r's/^\(CLAUDE[A-Z_]*\|ANTHROPIC_[A-Z_]*\)=.*/\1/p'
-    forget = f'for name in $(env | sed -n "{names}"); do unset "$name"; done'
-    return '\n'.join(['#!/bin/sh', forget, *lines, f'exec {shlex.join(command)}', ''])
+    lines.append('rm -f -- "$0"  # the values are read: this file holds none of them any more')
+    lines.append(shlex.join(['exec', *command]))
+    return '\n'.join([*lines, ''])
 
 
-def tmux(*words: str, text: str | None = None) -> str:
-    done = subprocess.run(['tmux', *words], input=text, capture_output=True, text=True, timeout=30)
+def tmux(*words: str, text: str | None = None, env: Mapping[str, str] | None = None) -> str:
+    """`env` is what a server that starts here is given: a server keeps its starting environment, and every
+    window it makes after that has it too, so `new-session` is always given what a session is given."""
+    done = subprocess.run(['tmux', *words], input=text, capture_output=True, text=True, timeout=30, env=env)
     if done.returncode:
         raise RuntimeError(f'tmux {words[0]}: {done.stderr.strip()[-300:]}')
     return done.stdout
