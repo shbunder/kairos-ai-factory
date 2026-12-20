@@ -9,7 +9,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -237,7 +237,6 @@ class Store:
         for table, column, kind in GROWN:
             if column not in {row['name'] for row in self._db.execute(f'PRAGMA table_info({table})')}:
                 self._db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {kind}')
-        clock.install(self._db)  # after the columns: its triggers name the newest of them
         self._changed = threading.Condition()
         self._news: list[tuple[int, str, str]] = []
         self._count = 0
@@ -285,15 +284,23 @@ class Store:
             row = self._db.execute(sql, values).fetchone()
         return _read(row) if row else None
 
+    def _watched[T](self, table: str, where: str, values: tuple[Any, ...], write: Callable[[], T]) -> T:
+        """A write to a table. A session's goes through `clock.around`, which keeps its times."""
+        return clock.around(self, where, values, write) if table == 'sessions' else write()
+
     def add(self, table: str, **fields: Any) -> int:
         names = ', '.join(fields)
         marks = ', '.join('?' * len(fields))
-        with self._lock:
-            done = self._db.execute(
-                f'INSERT INTO {table} ({names}) VALUES ({marks})',  # noqa: S608 - names come from the code
-                [_write(name, value) for name, value in fields.items()],
-            )
-            return done.lastrowid or 0
+
+        def write() -> int:
+            with self._lock:
+                done = self._db.execute(
+                    f'INSERT INTO {table} ({names}) VALUES ({marks})',  # noqa: S608 - names come from the code
+                    [_write(name, value) for name, value in fields.items()],
+                )
+                return done.lastrowid or 0
+
+        return self._watched(table, 'id = ?', (fields.get('id'),), write)
 
     def put(self, table: str, keys: Iterable[str], **fields: Any) -> None:
         """Adds the row, or changes the one with these keys."""
@@ -301,21 +308,31 @@ class Store:
         names = ', '.join(fields)
         marks = ', '.join('?' * len(fields))
         changes = ', '.join(f'{name} = excluded.{name}' for name in fields if name not in keys)
-        with self._lock:
-            self._db.execute(
-                f'INSERT INTO {table} ({names}) VALUES ({marks}) '  # noqa: S608 - names come from the code
-                f'ON CONFLICT ({", ".join(keys)}) DO UPDATE SET {changes}',
-                [_write(name, value) for name, value in fields.items()],
-            )
+
+        def write() -> None:
+            with self._lock:
+                self._db.execute(
+                    f'INSERT INTO {table} ({names}) VALUES ({marks}) '  # noqa: S608 - names come from the code
+                    f'ON CONFLICT ({", ".join(keys)}) DO UPDATE SET {changes}',
+                    [_write(name, value) for name, value in fields.items()],
+                )
+
+        self._watched(
+            table, ' AND '.join(f'{key} = ?' for key in keys), tuple(fields.get(k) for k in keys), write
+        )
 
     def set(self, table: str, where: Row, **fields: Any) -> int:
         changes = ', '.join(f'{name} = ?' for name in fields)
         which = ' AND '.join(f'{name} = ?' for name in where)
-        return self.run(
-            f'UPDATE {table} SET {changes} WHERE {which}',  # noqa: S608 - names come from the code
-            *[_write(name, value) for name, value in fields.items()],
-            *where.values(),
-        )
+
+        def write() -> int:
+            return self.run(
+                f'UPDATE {table} SET {changes} WHERE {which}',  # noqa: S608 - names come from the code
+                *[_write(name, value) for name, value in fields.items()],
+                *where.values(),
+            )
+
+        return self._watched(table, which, tuple(where.values()), write)
 
     def index(self, project: str, kind: str, ref: str, title: str, body: str) -> None:
         self.run('DELETE FROM search WHERE project = ? AND kind = ? AND ref = ?', project, kind, ref)

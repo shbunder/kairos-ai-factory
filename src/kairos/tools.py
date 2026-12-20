@@ -232,8 +232,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     @mcp.tool(annotations=change)
     def mark_phase(phase: str) -> str:
         """Says what this session does now, for the time its ticket shows: `checks` just before the project's
-        own check runs, and `working` when it is over. One call each. A session that does not say it counts
-        all its time as working."""
+        own check runs, and `working` when it is over. One call each. A wait for a person or a hold brings it
+        back to working by itself. A session that does not say it counts all its time as working."""
         me = who()
         if me.scheduled:
             raise Refused('A session on a schedule adds findings and comments, and no more.')

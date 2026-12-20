@@ -737,7 +737,14 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
             _put_down(store, before['project'], before['ticket'])
         if not (theirs and theirs['ours']):
             _by_hand(store, who, project, session, theirs)
-        store.run('UPDATE sessions SET ticket = ?, project = ? WHERE id = ?', key, project, session)
+        clock.around(
+            store,
+            'id = ?',
+            (session,),
+            lambda: store.run(
+                'UPDATE sessions SET ticket = ?, project = ? WHERE id = ?', key, project, session
+            ),
+        )
     store.tell(project, 'tickets')
     store.tell(project, 'sessions')
     return get(store, project, key)

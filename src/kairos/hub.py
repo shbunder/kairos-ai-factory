@@ -80,6 +80,7 @@ class Server(uvicorn.Server):
 
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
+    clock.beat(store, first=True)  # the time since the last moment the hub was seen at work is not measured
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
 
@@ -242,6 +243,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
     waits: dict[str, list[tuple[str, str]]] = {}
     while not over.wait(every):
         steps = (
+            clock.beat,  # first: a stretch since the last beat is a gap, before the steps write anything
             proven.settle,
             schedule.hold,
             schedule.start,  # before the tickets, which would take each place that comes free

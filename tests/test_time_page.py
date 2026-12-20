@@ -26,8 +26,10 @@ const ticket = { key: 'T-1', type: 'story',
   session: null, area: '', milestone: '', assignee: '', has: null, blocked_by: [], covers: [],
   waits_for: [], sessions: [], gate: null, unproven: {}, needs_test: 0, activity: [], at_ceiling: 0,
   no_gate: false, why: null, created: 0, updated: 0, time: __TIME__ };
-const weeks = [{ week: '2026-12-14', working: 3725, checks: 712, landing: 610, waiting: 2430, held: 300 },
-  { week: '2026-12-07', working: 0, checks: 0, landing: 0, waiting: 0, held: 0 }];
+const weeks = [{ week: '2026-12-14', working: 3725, checks: 712, landing: 610, waiting: 2430, held: 300,
+    gap: 0 },
+  { week: '2026-12-07', working: 120, checks: 0, landing: 0, waiting: 0, held: 0, gap: 0 },
+  { week: '2026-11-30', working: 0, checks: 0, landing: 0, waiting: 0, held: 0, gap: 0 }];
 const overview = { me: { owner: true }, projects: [project], machines: [], sessions: [], asks: [],
   on_its_way: [] };
 window.fetch = async (url) => {
@@ -64,7 +66,8 @@ def test_the_time_of_a_ticket_is_one_line_that_fits(
         'HARNESS',
         page(
             '/p/thing/board/T-1',
-            '{working: 3725, checks: 712, landing: 0, waiting: 2430, held: 300, unmeasured: 1}',
+            '{working: 3725, checks: 712, landing: 0, waiting: 2430, held: 300, gap: 960, running: true,'
+            ' unmeasured: 1}',
         ),
     )
     one = Browser(tmp_path / 'ticket', width, height, theme)
@@ -79,6 +82,8 @@ def test_the_time_of_a_ticket_is_one_line_that_fits(
         'Checks 12 min',
         'Waiting for you 41 min',
         'Held for a place or a machine 5 min',
+        'Not measured 16 min',
+        'Still counting',
     ):
         assert word in got['text'], got['text']
     assert 'One session ran before times were kept' in got['text']
@@ -86,17 +91,19 @@ def test_the_time_of_a_ticket_is_one_line_that_fits(
 
 @needs_chromium
 @pytest.mark.parametrize('width,height', [(1440, 900), (390, 844), (320, 640)])
+@pytest.mark.parametrize('theme', ['light', 'dark'])
 def test_the_time_per_week_is_on_the_project_page_and_fits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, width: int, height: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, width: int, height: int, theme: str
 ) -> None:
     monkeypatch.setattr(test_asks_stay, 'HARNESS', page('/p/thing/sessions', '{}'))
-    one = Browser(tmp_path / 'weeks', width, height, 'light')
+    one = Browser(tmp_path / 'weeks', width, height, theme)
     try:
         one.wait("!!document.querySelector('.week')")
         got = one.js(FITS.replace('__SELECTOR__', "'.week'"))
-        weeks = one.js("[...document.querySelectorAll('.week')].length")
+        weeks = one.js("[...document.querySelectorAll('.week')].map((week) => week.innerText)")
     finally:
         one.close()
     assert got['left'] >= 0 and got['right'] <= got['screen'] and got['wide'] <= got['screen'], got
-    assert weeks == 1, 'a week without time is left out'  # the one of 2026-12-07 has none
-    assert 'Landing 10 min' in got['text'], got['text']
+    assert len(weeks) == 2, weeks  # the two weeks with time; the one of 2026-11-30 has none
+    assert 'Landing 10 min' in weeks[0], weeks
+    assert 'Working 2 min' in weeks[1], weeks
