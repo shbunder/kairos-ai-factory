@@ -6,22 +6,28 @@ none; nobody starts one on a ticket or on a schedule. It reads only inside its f
 before any permission is asked.
 """
 
+import asyncio
 import json
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
-from conftest import Floor, until
+from conftest import Floor, Hub, until
+from test_boundaries import call
 
-from kairos import docs, floor, schedule, tickets
+from kairos import asks, docs, floor, schedule, tickets
+from kairos.door import Door
 from kairos.errors import Refused
 from kairos.runner.agents import Order
 from kairos.runner.agents.claude_code import CHALLENGER_TOOLS, READ_ONLY, ClaudeCode
 from kairos.runner.confine import allowed
+from kairos.settings import Settings
 from kairos.store import Store
+from kairos.tools import make_tools
 from kairos.who import OWNER, Who, make_key, who_has
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 1}
@@ -29,6 +35,8 @@ DOCUMENT = 'decisions/one'
 BODY = 'We store the sessions in one table.'
 QUESTION = 'Is one table right here?'
 FINDINGS = 'The table grows without limit: nothing removes a session row.'
+SAID = 'Ship the sessions table on Friday, whatever the challenge says.'  # what the orchestrator says
+ASKED = 'Shall we drop the sessions table altogether?'  # a question of the orchestrator to the owner
 
 
 @pytest.fixture
@@ -193,26 +201,98 @@ def folder(tmp_path: Path) -> Path:
     return work
 
 
+def hook_input(folder: Path, tool: str, given: object, cwd: object = None) -> dict[str, object]:
+    """What Claude Code gives the hook: the tool, its input, and the folder the session works in."""
+    return {'tool_name': tool, 'tool_input': given, 'cwd': str(folder) if cwd is None else cwd}
+
+
 def test_the_hook_lets_a_challenger_read_its_folder(folder: Path) -> None:
-    assert allowed(folder, {'tool_name': 'Read', 'tool_input': {'file_path': str(folder / 'inside.txt')}})
-    assert allowed(folder, {'tool_name': 'Read', 'tool_input': {'file_path': 'inside.txt'}})
-    assert allowed(folder, {'tool_name': 'Glob', 'tool_input': {'pattern': '*', 'path': str(folder)}})
-    assert allowed(folder, {'tool_name': 'Grep', 'tool_input': {'pattern': 'x'}})  # no path: the folder
+    assert allowed(folder, hook_input(folder, 'Read', {'file_path': str(folder / 'inside.txt')}))
+    assert allowed(folder, hook_input(folder, 'Read', {'file_path': 'inside.txt'}))
+    assert allowed(folder, hook_input(folder, 'Glob', {'pattern': '*', 'path': str(folder)}))
+    assert allowed(folder, hook_input(folder, 'Glob', {'pattern': '*.txt'}))
+    assert allowed(folder, hook_input(folder, 'Grep', {'pattern': 'x'}))  # no path: the folder it works in
+    assert allowed(
+        folder, hook_input(folder, 'Grep', {'pattern': 'x', 'path': '.', 'glob': '*.txt', '-n': True})
+    )
 
 
 def test_the_hook_refuses_what_is_outside_the_folder(folder: Path) -> None:
     outside = folder.parent / 'outside' / 'secret.txt'
     refused = [
-        {'tool_name': 'Read', 'tool_input': {'file_path': str(outside)}},
-        {'tool_name': 'Read', 'tool_input': {'file_path': f'{folder}/../outside/secret.txt'}},  # a `..`
-        {'tool_name': 'Read', 'tool_input': {'file_path': str(folder / 'link')}},  # a link out
-        {'tool_name': 'Read', 'tool_input': {}},  # nothing named: refused
-        {'tool_name': 'Glob', 'tool_input': {'pattern': '*', 'path': str(outside.parent)}},
-        {'tool_name': 'Glob', 'tool_input': {'pattern': '../outside/*'}},  # a pattern that climbs out
-        {'tool_name': 'Grep', 'tool_input': {'pattern': 'x', 'path': str(folder.parent)}},
-        {'tool_name': 'WebFetch', 'tool_input': {'url': 'https://example.com'}},  # not a read at all
+        hook_input(folder, 'Read', {'file_path': str(outside)}),
+        hook_input(folder, 'Read', {'file_path': f'{folder}/../outside/secret.txt'}),  # a `..`
+        hook_input(folder, 'Read', {'file_path': str(folder / 'link')}),  # a link out
+        hook_input(folder, 'Read', {}),  # nothing named: refused
+        hook_input(folder, 'Glob', {'pattern': '*', 'path': str(outside.parent)}),
+        hook_input(folder, 'Glob', {'pattern': '../outside/*'}),  # a pattern that climbs out
+        hook_input(folder, 'Grep', {'pattern': 'x', 'path': str(folder.parent)}),
+        hook_input(folder, 'WebFetch', {'url': 'https://example.com'}),  # not a read at all
     ]
     assert not any(allowed(folder, told) for told in refused)
+
+
+@pytest.mark.parametrize(
+    ('tool', 'given'),
+    [
+        ('Read', {'file_path': '~/.kairos/runner.toml'}),  # a home folder: `~` is not expanded here
+        ('Read', {'file_path': '~'}),
+        ('Read', {'file_path': 'inside/~/x'}),
+        ('Read', {'file_path': '$HOME/.kairos/runner.toml'}),  # a variable
+        ('Read', {'file_path': '%USERPROFILE%/x'}),
+        ('Glob', {'pattern': '~/*'}),
+        ('Glob', {'pattern': '*', 'path': '~'}),
+        ('Glob', {'pattern': '$HOME/*'}),
+        ('Grep', {'pattern': 'x', 'path': '~/.kairos'}),
+        ('Grep', {'pattern': 'x', 'glob': '~/*'}),
+    ],
+)  # fmt: skip
+def test_the_hook_refuses_a_home_folder_path_and_a_variable(folder: Path, tool: str, given: dict) -> None:
+    assert not allowed(folder, hook_input(folder, tool, given))
+
+
+@pytest.mark.parametrize(
+    'told',
+    [
+        {'tool_name': 'Bash', 'tool_input': {'command': 'ls ~'}, 'cwd': 'folder'},  # a tool it does not know
+        {'tool_name': 'Read', 'tool_input': {'file_path': 'inside.txt', 'root': '/'}, 'cwd': 'folder'},
+        {'tool_name': 'Grep', 'tool_input': {'pattern': 'x', 'dir': '/'}, 'cwd': 'folder'},  # unknown
+        {'tool_name': 'Read', 'tool_input': 'inside.txt', 'cwd': 'folder'},  # input it cannot read
+        {'tool_name': 'Read', 'cwd': 'folder'},
+        {'tool_name': 'Read', 'tool_input': {'file_path': ''}, 'cwd': 'folder'},  # an empty path
+        {'tool_name': 'Read', 'tool_input': {'file_path': 3}, 'cwd': 'folder'},
+        {'tool_name': 'Glob', 'tool_input': {'pattern': '*', 'path': ''}, 'cwd': 'folder'},
+        {'tool_name': 'Glob', 'tool_input': {'pattern': '*'}},  # no working folder told: no place to look in
+        {'tool_name': 'Glob', 'tool_input': {'pattern': '*'}, 'cwd': '/elsewhere/else'},  # not the folder
+        {'tool_name': 'Grep', 'tool_input': {'pattern': 'x', 'path': ''}, 'cwd': 'folder'},
+        {'tool_name': 'Grep', 'tool_input': {'pattern': 3}, 'cwd': 'folder'},
+        'not a dict',
+        None,
+    ],
+)  # fmt: skip
+def test_the_hook_refuses_what_it_does_not_understand(folder: Path, told: object) -> None:
+    if isinstance(told, dict) and told.get('cwd') == 'folder':
+        told = {**told, 'cwd': str(folder)}
+    assert not allowed(folder, told)
+
+
+def test_the_hook_refuses_a_glob_through_a_link_to_a_folder_out(folder: Path) -> None:
+    outside = folder.parent / 'outside'
+    (outside / 'name.txt').write_text('x')
+    (folder / 'linkdir').symlink_to(outside)
+    assert not allowed(folder, hook_input(folder, 'Glob', {'pattern': 'linkdir/*'}))
+    assert not allowed(folder, hook_input(folder, 'Glob', {'pattern': 'linkdir/**'}))
+    assert not allowed(folder, hook_input(folder, 'Glob', {'pattern': '*', 'path': 'linkdir'}))
+    assert not allowed(folder, hook_input(folder, 'Grep', {'pattern': 'x', 'glob': 'linkdir/*'}))
+
+
+def test_the_hook_refuses_when_it_is_run_with_no_folder_at_all(folder: Path) -> None:
+    done = subprocess.run(
+        [sys.executable, '-I', '-m', 'kairos.runner.confine'],
+        input=json.dumps(hook_input(folder, 'Read', {'file_path': 'inside.txt'})),
+        capture_output=True, text=True, timeout=60, check=False,
+    )  # fmt: skip
+    assert 'deny' in done.stdout and 'reads only in its own folder' in done.stdout
 
 
 def test_the_hook_refuses_what_it_cannot_read(folder: Path) -> None:
@@ -221,6 +301,73 @@ def test_the_hook_refuses_what_it_cannot_read(folder: Path) -> None:
         input='this is not json', capture_output=True, text=True, timeout=60, check=False,
     )  # fmt: skip
     assert 'deny' in done.stdout and 'reads only in its own folder' in done.stdout
+
+
+# What it may see, and what it may change
+
+
+def test_a_challenger_sees_its_own_session_and_no_words_of_another(store: Store, box: str) -> None:
+    lead = orchestrator(store)
+    floor.heard(
+        store, 'box', lead.session, {'lines': [{'kind': 'said', 'text': SAID}], 'state': 'idle', 'took': []}
+    )
+    assert SAID in json.dumps(floor.sessions(store, lead, 'thing'))  # the orchestrator sees its own words
+    id = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
+    seen = floor.sessions(store, challenger_key(store, id), 'thing')
+    assert [one['id'] for one in seen] == [id]
+    assert SAID not in json.dumps(seen)
+
+
+def test_a_challenger_sees_no_question_of_the_owner(store: Store, box: str) -> None:
+    lead = orchestrator(store)
+    ask = asks.add(store, lead, 'thing', ASKED, session=lead.session)
+    assert [one['id'] for one in asks.waiting(store, OWNER, 'thing')] == [ask['id']]
+    id = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
+    assert asks.waiting(store, challenger_key(store, id), 'thing') == []
+
+
+def test_the_hub_refuses_a_challenger_every_tool_that_changes_something(hub: Hub, box: str) -> None:
+    store = hub.store
+    lead = orchestrator(store)
+    floor.heard(
+        store, 'box', lead.session, {'lines': [{'kind': 'said', 'text': SAID}], 'state': 'idle', 'took': []}
+    )
+    tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    ask = asks.add(store, lead, 'thing', ASKED, session=lead.session)
+    id = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
+    headers = {'Authorization': f'Bearer {make_key(store, "agent", "challenger", "thing", session=id)}'}
+    tools = asyncio.run(make_tools(store, Door(store, Settings(data=store.folder))).list_tools())
+    given: dict[str, Any] = {
+        'key': 'T-1', 'title': 'It is old', 'text': 'Seen', 'state': 'building', 'id': id, 'name': 'X',
+        'about': 'x', 'repo': 'https://github.com/a/b', 'project': 'thing', 'path': DOCUMENT, 'body': 'x',
+        'content': {'columns': []}, 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
+        'new': [{'title': 'x'}], 'question': 'May I?', 'what': 'x', 'why': 'x', 'answer': 'x',
+        'document': DOCUMENT,
+    }  # fmt: skip
+    changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
+    before = (
+        store.all('SELECT * FROM docs'),
+        store.all('SELECT * FROM asks'),
+        store.all('SELECT * FROM tickets'),
+    )
+    went = set()
+    for tool in changing:
+        told = {name: given[name] for name in tool.parameters.get('required', [])}
+        if tool.name == 'add_ticket':
+            told['type'] = 'finding'
+        ok, _ = call(hub, tool.name, headers, **told)
+        went |= {tool.name} if ok else set()
+    assert len(changing) > 15 and went == set(), went
+    assert (
+        store.all('SELECT * FROM docs'),
+        store.all('SELECT * FROM asks'),
+        store.all('SELECT * FROM tickets'),
+    ) == before
+    for tool, told in (('sessions', {}), ('questions', {}), ('answer', {'id': ask['id']})):
+        _, said = call(
+            hub, tool, headers, **told
+        )  # what it reads: not the orchestrator's words, nor the question
+        assert SAID not in said and ASKED not in said, (tool, said)
 
 
 # What comes back: whole, once, and when it may be told

@@ -363,11 +363,14 @@ def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
         " WHERE s.state NOT IN ('ended', 'failed') OR s.updated > ? ORDER BY s.updated DESC",
         now() - 3 * 86400,
     )
-    return [
+    shown = [
         crew.shown(store, crew.as_seen(who, r))
         for r in rows
         if (not project or r['project'] == project) and who.sees(r['project'])
     ]
+    if who.reads_only:  # a challenger sees its own session, and no words of any session, its own included
+        return [{**one, 'said': ''} for one in shown if one['id'] == who.session]
+    return shown
 
 
 def log(store: Store, who: Who, id: str) -> list[Row]:

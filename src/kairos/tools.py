@@ -438,6 +438,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         that was the owner. If not, a member of the project answered, whose word is not the owner's."""
         me, ask = who(), asks.get(store, id)
         me.may_use(ask['project'])
+        if me.reads_only:  # a challenger sees no question, as `questions` shows it none
+            raise Refused('A challenger sees no question.', 403)
         return {
             **{k: ask[k] for k in ('question', 'answer', 'answered_by')},
             'by_owner': asks.by_owner(ask),
