@@ -21,8 +21,11 @@ from kairos.who import OWNER, make_key, who_has
 def test_a_machine_shows_its_own_name_and_plan(go: Callable[..., Floor]) -> None:
     place = floor.machines(go().store)[0]
     assert (place['id'], place['name'], place['kind'], place['on']) == ('box', 'Big Box', 'server', True)
-    plan = [{'title': 'Current week (all models)', 'percent': 78, 'resets': 'Dec 18, 2am (UTC)'}]
-    assert place['report']['plan'] == plan
+    (line,) = place['report']['plan']
+    assert {k: line[k] for k in ('title', 'percent', 'resets')} == {
+        'title': 'Current week (all models)', 'percent': 78, 'resets': 'Dec 18, 2am (UTC)',
+    }  # fmt: skip
+    assert type(line['reset_at']) is int  # the year is the one nearest to the day the test runs
     assert place['report']['agents'] == ['claude-code']
     assert place['report']['signed_in_until'] == 1893456000
 

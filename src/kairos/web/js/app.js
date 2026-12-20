@@ -14,6 +14,7 @@ import { Settings, ProjectSettings } from './settings.js';
 import { isNewer } from './version.js';
 import { useNew } from './told.js';
 import { fold } from './fold.js';
+import { stays } from './stays.js';
 
 const PAGES = [['board', 'square-kanban', 'Board'], ['sessions', 'users-round', 'Who is at work'], ['branches', 'git-branch', 'Branches'], ['docs', 'book-text', 'Documents'], ['screens/links', 'link', 'Links'], ['decisions', 'scale', 'Decisions'], ['activity', 'activity', 'What happened']];
 
@@ -84,11 +85,15 @@ function Activity({ project }) {
   return html`<div class="head"><h1>What happened</h1></div><div class="scroll"><div class="page" style="max-width:820px">${data ? html`<${Happened} list=${data} keys base=${`/p/${project.id}`} />` : html`<${Problem} error=${error} />`}</div></div>`;
 }
 
-function Asks({ asks }) {
+function Asks({ asks, answered }) {
   const [open, set] = useState(false);
-  if (!asks.length) return null;
-  return html`<div class="panel wants"><button class="askbar" aria-expanded=${String(open)} onClick=${() => set(!open)}><${Icon} name="hand" size=${15} width=${1.9} /><span class="cut grow">${asks.length === 1 ? asks[0].question : `${asks.length} things wait for you: ${asks[0].question}`}</span><${Icon} name=${open ? 'chevron-down' : 'chevron-right'} size=${15} /></button>
-    ${open && html`<div class="asks" style="flex:none;max-height:56vh;overflow:auto;padding:12px 16px">${asks.map((a) => html`<${Ask} key=${a.id} ask=${a} />`)}</div>`}</div>`;
+  const shown = useRef([]); // a card answered here keeps its place until the project is left (see stays.js)
+  const cards = stays(shown.current, asks, answered);
+  shown.current = cards;
+  if (!cards.length) return null;
+  const line = asks.length === 0 ? 'Your answer is in' : asks.length === 1 ? asks[0].question : `${asks.length} things wait for you: ${asks[0].question}`;
+  return html`<div class="panel wants"><button class="askbar" aria-expanded=${String(open)} onClick=${() => set(!open)}><${Icon} name="hand" size=${15} width=${1.9} /><span class="cut grow">${line}</span><${Icon} name=${open ? 'chevron-down' : 'chevron-right'} size=${15} /></button>
+    ${open && html`<div class="asks" style="flex:none;max-height:56vh;overflow:auto;padding:12px 16px">${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} />`)}</div>`}</div>`;
 }
 
 const Newer = () => html`<div class="newer" role="status"><${Icon} name="refresh-cw" size=${15} /><span class="grow">There is a newer version of this page.</span><button class="btn" onClick=${() => location.reload()}>Load it</button></div>`;
@@ -157,7 +162,7 @@ function App() {
       <button class="find wide-only" onClick=${() => setFinding(true)}><${Icon} name="search" size=${14} /><span class="grow cut">Search tickets, documents and pages</span><kbd>${key}K</kbd></button>
       <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button>${rules && html`<button class="tool" style="position:relative" aria-pressed=${String(!!talking)} title=${`${talking ? 'Close' : 'Open'} the chat with the orchestrator (${key}J)`} aria-label="Chat with the orchestrator" onClick=${toggle}><${Icon} name="panel-right" size=${17} />${!talking && wanted && html`<span class="dot waiting" style="position:absolute;top:4px;right:3px"></span>`}</button>`}</div></header>
     <${Bar} project=${project} at=${at} screens=${brought} asks=${waiting} sessions=${mine} tip=${(text, el) => setTip(text && matchMedia('(min-width: 761px)').matches ? { text, box: el.getBoundingClientRect() } : null)} />
-    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asks=${[...asks, ...(overview.on_its_way || []).filter((a) => a.project === project.id)]} />`}<div class="panel grow">${page}</div></main>
+    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asks=${asks} answered=${(overview.on_its_way || []).filter((a) => a.project === project.id)} />`}<div class="panel grow">${page}</div></main>
     ${talking && rules && html`<${Sash} width=${width} set=${setWidth} right=${look.right} /><${Chat} key=${project.id} project=${project} overview=${overview} sessions=${mine} asks=${asks} width=${width} close=${stopTalking} />`}
     <footer class="status">${!live && html`<span class="c-trouble offline"><${Icon} name="wifi-off" size=${13} />Not connected, trying again</span>`}
       ${overview.machines.map((m) => html`<a key=${m.id} href="/settings" title=${m.on ? 'On' : 'Off'}><${Icon} name=${MACHINE[m.kind] || 'server'} size=${13} />${m.name}<span class="dot ${m.on ? 'on' : 'off'}"></span></a>`)}<span class="grow"></span>
