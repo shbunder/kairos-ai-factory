@@ -75,13 +75,13 @@ def test_the_upload_address_of_a_session_ends_with_it(hub: Hub, project: str) ->
 def test_the_upload_address_of_a_key_ends_with_that_key(hub: Hub, project: str) -> None:
     hand, another = hub.key('agent', 'first'), hub.key('agent', 'second')
     to, stays = upload(hub, project, hand), upload(hub, project, another)
-    told = {'docs': [{'path': 'roles/builder', 'body': 'x'}]}
+    told = {'docs': [{'path': 'how-we-work', 'body': 'x'}]}
     ended = hub.store.one("SELECT id FROM keys WHERE kind = 'agent' AND name = 'first'") or {}
     hub.web.delete(f'/api/keys/{ended["id"]}').raise_for_status()
     assert hub.web.post(to, json=told).status_code == 401
     picture = {'file': ('a.png', b'x', 'image/png')}
     assert hub.web.post(f'{to}/picture', files=picture).status_code == 401
-    assert roles(hub.store) == []
+    assert hub.store.all('SELECT path FROM docs') == []
     assert hub.web.post(stays, json=told).json()['documents'] == 1
 
 
@@ -99,17 +99,17 @@ def test_a_key_that_ends_while_it_waits_gets_no_work(store: Store, address: str,
     assert store.all("SELECT * FROM jobs WHERE state = 'taken'") == []
 
 
-def test_the_owner_and_a_session_opened_by_hand_write_what_agents_are_told(hub: Hub, project: str) -> None:
+def test_only_the_owner_writes_what_agents_are_told(hub: Hub, project: str) -> None:
     page = f'/api/projects/{project}/docs'
     assert hub.web.put(f'{page}/roles/builder', json={'body': 'Build.'}).status_code == 200
-    hand = hub.key('agent')
-    assert call(hub, 'write_document', hand, project=project, path='roles/tester', body='Test.')[0]
+    assert floor.role_text(hub.store, project, 'builder') == 'Build.'
+    hand = hub.key('agent')  # a session the owner opened by hand works under these texts too
+    went, said = call(hub, 'write_document', hand, project=project, path='roles/tester', body='Test.')
+    assert not went and 'Only the owner can change what sessions are told' in said
     to = upload(hub, project, hand)
-    assert (
-        hub.web.post(to, json={'docs': [{'path': 'roles/lander', 'body': 'Land.'}]}).json()['documents'] == 1
-    )
-    told = [floor.role_text(hub.store, project, one) for one in ('builder', 'tester', 'lander')]
-    assert told == ['Build.', 'Test.', 'Land.']
+    assert hub.web.post(to, json={'docs': [{'path': 'roles/lander', 'body': 'Land.'}]}).status_code == 403
+    assert roles(hub.store) == ['roles/builder']
+    assert call(hub, 'write_document', hand, project=project, path='how-we-work', body='So.')[0]
 
 
 def test_no_other_key_or_person_writes_what_agents_are_told(people: People, project: str) -> None:

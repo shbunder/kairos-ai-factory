@@ -143,7 +143,16 @@ def test_only_the_owner_gives_sessions_more_freedom(store: Store, project: str, 
         projects.update(store, AGENT, project, settings=rule)
     with pytest.raises(Refused, match='Only the owner'):
         projects.create(store, AGENT, 'fresh', 'Fresh', settings=rule)
-    projects.update(store, AGENT, project, settings={'check': 'make check'})
+
+
+def test_only_the_owner_changes_the_settings_of_a_project(store: Store, project: str) -> None:
+    """Also not a session the owner opened by hand: it works under them. Its name and what it is, it may."""
+    before = projects.get(store, project)['settings']
+    with pytest.raises(Refused, match="Only the owner can change a project's settings"):
+        projects.update(store, AGENT, project, settings={'check': 'make check'})
+    assert projects.get(store, project)['settings'] == before
+    assert projects.update(store, AGENT, project, about='Does more.')['about'] == 'Does more.'
+    assert projects.update(store, OWNER, project, settings={'check': 'make check'})['settings']['check']
 
 
 def test_nobody_turns_the_permission_checks_off(store: Store, project: str, tmp_path: Path) -> None:

@@ -242,6 +242,8 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         who.only_owner("change a project's settings")
     if who.session is not None:
         raise Refused('A session does not change the rules it works under. The owner does.', 403)
+    if changes.get('settings'):  # also not a session the owner opened by hand: it works under them too
+        who.only_owner("change a project's settings")
     project = get(store, id)
     fields = {
         k: v for k, v in changes.items() if k in ('name', 'about', 'repo', 'archived') and v is not None

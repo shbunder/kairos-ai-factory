@@ -394,7 +394,7 @@ def test_keys_from_before_this_are_the_owners_and_go_on_working(tmp_path: Path) 
     assert by_hand.by_hand and not by_hand.bound and by_hand.name == 'old'
     assert not started.bound
     projects.create(store, by_hand, 'thing', 'Thing')
-    docs.save(store, by_hand, 'thing', 'roles/builder', 'Build.')
+    docs.save(store, by_hand, 'thing', 'how-we-work', 'Build.')
     tickets.add(store, started, 'thing', 'One')
     store.close()
 

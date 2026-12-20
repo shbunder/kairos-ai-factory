@@ -123,7 +123,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         about: str | None = None,
         settings: dict[str, Any] | None = None,
     ) -> Row:
-        """Changes a project. Only the settings you give change."""
+        """Changes a project's name and what it is about. Its settings only the owner changes, on the page."""
         return projects.update(store, who(), project, name=name, about=about, settings=settings)
 
     @mcp.tool(annotations=look)
@@ -269,7 +269,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     ) -> Row:
         """Writes a document in Markdown. `version`: the one you read before changing it, so nobody's change
         is lost; 0 for a new one. Earlier versions are kept. Paths: how-we-work, design/…, decisions/…,
-        research/…, roles/builder (this project's own version of a role)."""
+        research/…. What sessions are told (roles/…) only the owner writes, on the page."""
         saved = docs.save(store, who(), here(project), path, body, title, version)
         return {k: saved[k] for k in ('path', 'title', 'version')}
 

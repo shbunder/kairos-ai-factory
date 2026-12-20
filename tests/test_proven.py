@@ -156,11 +156,13 @@ def test_a_ticket_is_not_proven_by_calling_its_branch_the_main_branch(store: Sto
 
 def test_a_ticket_is_not_proven_by_calling_the_main_branch_its_branch(store: Store, builder: Who) -> None:
     sees(store)
-    projects.update(store, AGENT, 'thing', settings={'branch': 'story/T-1'})
+    with pytest.raises(Refused, match="Only the owner can change a project's settings"):
+        projects.update(store, AGENT, 'thing', settings={'branch': 'story/T-1'})
+    projects.update(store, OWNER, 'thing', settings={'branch': 'story/T-1'})  # also when the owner did it
     with pytest.raises(Refused, match='Its branch is story/T-1, the main branch itself'):
         tickets.move(store, AGENT, 'thing', 'T-1', 'done', HOW)
     (said,) = store.all("SELECT text, by FROM activity WHERE kind = 'project' AND text LIKE 'The main%'")
-    assert said == {'text': 'The main branch is now story/T-1. It was main', 'by': AGENT.name}
+    assert said == {'text': 'The main branch is now story/T-1. It was main', 'by': OWNER.name}
 
 
 IN = {'landed': True, 'ahead': 0}

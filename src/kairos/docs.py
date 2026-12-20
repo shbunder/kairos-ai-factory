@@ -54,10 +54,8 @@ def save(
 ) -> Row:
     """`version`: the one the change was made on; 0 for a new document."""
     who.may_change(project)
-    if path.startswith('roles/') and not (who.owner or who.by_hand):
-        raise Refused(
-            'Only the owner, or a session the owner opened by hand, changes what sessions are told.', 403
-        )
+    if path.startswith('roles/'):
+        who.only_owner('change what sessions are told')
     projects.get(store, project)
     if not _PATH.fullmatch(path) or '..' in path:
         raise Refused('A document path is like design/how-it-looks: letters, digits, dashes and slashes.')

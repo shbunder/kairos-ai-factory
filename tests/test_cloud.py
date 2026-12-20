@@ -453,17 +453,18 @@ def test_what_an_agent_runs_is_text(store: Store, project: str, wrong: object) -
 
 def test_only_the_owner_sends_the_work_of_a_project_to_another_program(store: Store, project: str) -> None:
     laptop = Who('agent', 'a laptop')
-    with pytest.raises(Refused, match='Only the owner can change agent'):
+    with pytest.raises(Refused, match="Only the owner can change a project's settings"):
         projects.update(store, laptop, project, settings={'agent': 'claude-cloud'})
     with pytest.raises(Refused, match='Only the owner can change agent'):
         projects.create(store, laptop, 'mine', 'Mine', settings={'agent': 'claude-cloud'})
-    agents = projects.get(store, project)['settings']['agents']
     far = {'id': 'far', 'name': 'Far', 'runs': 'claude-cloud'}
-    projects.update(store, OWNER, project, settings={'agents': [*agents, far]})
+    agents = [*projects.get(store, project)['settings']['agents'], far]
     for who_works in ('workers', 'gate_workers'):
-        with pytest.raises(Refused, match='another program'):
-            projects.update(store, laptop, project, settings={who_works: {'ready': 'far'}})
-    projects.update(store, laptop, project, settings={'workers': {'ready': 'reviewer'}})
+        with pytest.raises(Refused, match='Only the owner'):
+            projects.create(
+                store, laptop, 'mine', 'Mine', settings={'agents': agents, who_works: {'ready': 'far'}}
+            )
+    assert store.one("SELECT 1 FROM projects WHERE id = 'mine'") is None
 
 
 @pytest.mark.parametrize('more', [{'permission_mode': 'manual'}, {'lead': True}])
