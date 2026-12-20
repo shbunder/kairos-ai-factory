@@ -89,8 +89,11 @@ def probe(git_dir: Path, commit: str) -> None:
             'The files of the repository could not be served to the challenger, so it does not begin. '
             + ' '.join(str(problem).split())[:300]
         ) from None
-    if not names >= TOOLS:
-        raise Refused('The file server of the challenger did not say the tools it must have.')
+    if names != TOOLS:  # exactly the three: another name, fewer or one more is refused
+        raise Refused(
+            'The file server of the challenger does not say exactly its three tools, '
+            'so the challenger does not begin.'
+        )
 
 
 def _env() -> dict[str, str]:

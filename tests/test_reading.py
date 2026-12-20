@@ -7,6 +7,8 @@ says so. Each rule has a test that fails without it.
 import asyncio
 import os
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,8 @@ from fastmcp.exceptions import ToolError
 from kairos.errors import Refused
 from kairos.runner import reading
 from kairos.runner.reading import CHARACTERS, Files, server
+
+FAKE = Path(__file__).parent / 'fake_reading.py'  # a stand-in server that says exactly the tools it is given
 
 WORDS = {
     'GIT_AUTHOR_NAME': 'Test',
@@ -255,3 +259,55 @@ def test_the_tools_are_three_and_answer_through_the_protocol(made: Path) -> None
     names, text = asyncio.run(talk())
     assert names == {'list_files', 'read_file', 'search'}
     assert 'second line: widget' in text
+
+
+@pytest.mark.parametrize(
+    'named',
+    [
+        ('list_files', 'read_file', 'search'),
+        ('search', 'read_file', 'list_files'),
+    ],
+)
+def test_a_server_that_says_exactly_the_three_tools_passes_the_start_check(
+    monkeypatch: pytest.MonkeyPatch, made: Path, named: tuple[str, ...]
+) -> None:
+    told = [sys.executable, '-I', str(FAKE), *named]
+    monkeypatch.setattr(reading, 'command', lambda git_dir, commit: told)
+    reading.probe(made / '.git', sha(made))  # does not raise
+
+
+@pytest.mark.parametrize(
+    'named',
+    [
+        ('list_files', 'read_file', 'grep'),  # other tools
+        ('list_files', 'read_file'),  # fewer
+        ('list_files',),  # fewer still
+        (),  # none
+        ('list_files', 'read_file', 'search', 'grep'),  # one more
+    ],
+)
+def test_a_server_that_names_other_fewer_none_or_one_more_tool_is_refused(
+    monkeypatch: pytest.MonkeyPatch, made: Path, named: tuple[str, ...]
+) -> None:
+    told = [sys.executable, '-I', str(FAKE), *named]
+    monkeypatch.setattr(reading, 'command', lambda git_dir, commit: told)
+    with pytest.raises(Refused, match='does not begin'):
+        reading.probe(made / '.git', sha(made))
+
+
+def test_a_program_that_outlasts_the_limit_is_ended_and_refused_within_a_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(reading, 'SECONDS', 0.5)
+    started = time.monotonic()
+    with pytest.raises(ToolError, match='too long'):
+        reading._run([sys.executable, '-c', 'import time; time.sleep(20)'])
+    assert time.monotonic() - started < 10  # ended at the limit, not when it would have finished
+
+
+def test_reading_stops_at_the_cut_and_does_not_take_the_whole_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reading, 'SECONDS', 1.0)
+    # 200 MB of output, then it waits: a reader that takes all of it first would wait for the limit
+    program = 'import os, time\nfor _ in range(50000): os.write(1, b"x" * 4096)\ntime.sleep(60)\n'
+    data, cut, _ = reading._run([sys.executable, '-c', program], cut=1000)
+    assert cut is True and data == b'x' * 1000

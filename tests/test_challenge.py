@@ -8,6 +8,7 @@ those of one commit, served by an MCP server the runner starts for it alone (see
 
 import asyncio
 import json
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any
 
 import pytest
 from conftest import Floor, Hub, until
+from fastapi.routing import APIRoute
 from test_boundaries import call
 
 from kairos import asks, docs, floor, schedule, tickets
@@ -261,6 +263,61 @@ def test_the_hub_refuses_a_challenger_every_tool_that_changes_something(hub: Hub
             hub, tool, headers, **told
         )  # what it reads: not the orchestrator's words, nor the question
         assert SAID not in said and ASKED not in said, (tool, said)
+
+
+WRITING = {'POST', 'PUT', 'PATCH', 'DELETE'}
+QUERIES = (  # what a writing path could change: none of it may change for a challenger
+    *(
+        f'SELECT * FROM {table}'  # noqa: S608 -- fixed names of this test's own, never from outside
+        for table in (
+            'projects',
+            'tickets',
+            'docs',
+            'doc_versions',
+            'screens',
+            'screen_entries',
+            'files',
+            'asks',
+            'machines',
+            'sessions',
+            'jobs',
+            'messages',
+            'people',
+            'members',
+            'decisions',
+            'schedule',
+            'findings',
+        )
+    ),
+    'SELECT id, hash, kind, name, project, session, created, revoked, expires FROM keys',  # not `used`
+)
+ENDS_ONLY_ITS_BROWSER = ('/api/sign-out',)  # it removes the browser's own cookie and changes no store
+
+
+def test_every_writing_path_of_the_hub_refuses_a_challenger(hub: Hub, box: str) -> None:
+    """Walks the hub's own table of routes, so a route added later is walked by itself, with the challenger's
+    key: each is refused, and nothing in the store changes."""
+    store = hub.store
+    lead = orchestrator(store)
+    id = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
+    headers = {'Authorization': f'Bearer {make_key(store, "agent", "challenger", "thing", session=id)}'}
+    before = {query: store.all(query) for query in QUERIES}
+    walked = []
+    for route in hub.web.app.routes:
+        if not isinstance(route, APIRoute) or not set(route.methods) & WRITING:
+            continue
+        # the challenger's own project, so that only the rule of the route can refuse it; other names are none
+        path = re.sub(r'\{(\w+)(:path)?\}', lambda one: 'thing' if one[1] == 'project' else 'x', route.path)
+        for method in sorted(set(route.methods) & WRITING):
+            answer = hub.web.request(method, path, headers=headers, json={})
+            if answer.status_code == 422:  # a route that takes a picture asks for the file first: send one
+                answer = hub.web.request(method, path, headers=headers, files={'file': ('x.png', b'x')})
+            walked.append((method, path, answer.status_code))
+    refused = [one for one in walked if one[2] in (401, 403)]
+    not_refused = [one for one in walked if one[2] not in (401, 403) and one[1] not in ENDS_ONLY_ITS_BROWSER]
+    assert len(refused) > 30, walked
+    assert not_refused == [], not_refused
+    assert {query: store.all(query) for query in QUERIES} == before
 
 
 # What comes back: whole, once, and when it may be told
