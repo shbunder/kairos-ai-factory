@@ -84,6 +84,33 @@ def test_a_machine_that_allows_the_project_says_so_until_it_fetches_it(
     assert 'Not worked on here' not in text, text
 
 
+LINE = """(() => {
+  const words = 'Allowed, not fetched';
+  const span = [...document.querySelectorAll('span')].find((s) => s.textContent.startsWith(words));
+  if (!span) return null;
+  const row = span.parentElement;
+  const icon = row.querySelector('svg').getAttribute('class');
+  const has = (cls) => row.querySelector(cls) !== null;
+  return { text: row.textContent, icon, bronze: has('.c-bronze'), trouble: has('.c-trouble') };
+})()"""
+
+
+@needs_chromium
+def test_the_allowed_line_is_neutral_and_waits_for_nobody(
+    browser: Callable[..., Browser],  # noqa: F811
+    settings_page: Callable[[list[dict[str, Any]]], None],
+) -> None:
+    # Bronze is for what waits for the owner, and a clock is not a warning: nothing waits for the owner here.
+    settings_page([ALLOWS])
+    page = browser(1440, 900)
+    _text_of(page, 'Laptop')
+    page.wait('!!(' + LINE + ')')
+    got = page.js(LINE)
+    assert got['text'].startswith('Allowed, not fetched yet'), got
+    assert not got['bronze'] and not got['trouble'], got
+    assert got['icon'] == 'dim', got
+
+
 @needs_chromium
 def test_a_machine_that_does_not_allow_the_project_is_told_to_add_it(
     browser: Callable[..., Browser],  # noqa: F811
