@@ -355,11 +355,11 @@ def test_a_wrong_line_in_runner_toml_is_told_before_the_runner_logs_it(lines: st
 @pytest.mark.parametrize(
     ('lines', 'why'),
     [
-        ('room = "3"', 'room is a whole number'),
-        ('room = true', 'room is a whole number'),
-        ('root = 3', 'root is text'),
-        ('repos = "github.com/me/*"', 'repos is a list'),
-        ('headers = "X-Test"', 'headers is a set of named values'),
+        ('room = "3"', 'the line `room` must be a whole number, so write it without quotes'),
+        ('room = true', 'the line `room` must be a whole number'),
+        ('root = 3', 'the line `root` must be text, so write it between quotes'),
+        ('repos = "github.com/me/*"', 'the line `repos` must be a list, so write it in brackets'),
+        ('headers = "X-Test"', 'the line `headers` must be a set of named values'),
         ('[headers]\n"X-Test" = 12345', r'X-Test in \[headers\] .* between quotes'),
         ('[environment]\nROOM = 3', r'\[environment\] .* between quotes'),
         ('[rewrite]\nthere = 3', r'\[rewrite\] .* between quotes'),
@@ -373,6 +373,35 @@ def test_a_line_of_the_wrong_type_in_runner_toml_is_named(lines: str, why: str, 
     assert str(runner_toml) in str(no.value)
     assert not shows(str(no.value), WRONG)
     assert '12345' not in str(no.value)
+
+
+@pytest.mark.parametrize(
+    ('lines', 'named'),
+    [
+        ('room = "3"', 'room'),
+        ('repos = "github.com/me/*"', 'repos'),
+        ('frob = 1', 'frob'),
+        (f'{WRONG} = 1', None),  # a name that may be a key is not shown
+        ('frob = 1\n[headers]\n"X-Test" = 12345', 'frob'),
+    ],
+)
+def test_a_wrong_line_is_named_in_one_sentence_that_says_what_to_do(
+    lines: str, named: str | None, runner_toml: Path
+) -> None:
+    runner_toml.parent.mkdir()
+    runner_toml.write_text(f'address = "http://127.0.0.1:1"\nkey = "{WRONG}"\n{lines}\n')
+    with pytest.raises(Refused) as no:
+        config.read(runner_toml)
+    said = no.value.said
+    assert said and '\n' not in said and said.endswith('.') and said.count('. ') == 0, said
+    assert str(runner_toml) in said
+    assert not shows(said, WRONG)
+    assert '12345' not in said
+    if named:
+        assert f'`{named}`' in said
+    else:
+        assert 'as it may be a key' in said
+    assert 'write it' in said or 'take it out' in said or 'take them out' in said, said
 
 
 def test_the_keys_are_not_in_what_a_log_may_show(runner_toml: Path) -> None:

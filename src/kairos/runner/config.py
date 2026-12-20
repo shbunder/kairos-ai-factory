@@ -7,6 +7,7 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -17,6 +18,8 @@ from kairos.projects import allowed
 KEY = re.compile(r'kairos_(?:owner|machine|agent)_([A-Za-z0-9_-]+)')
 HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 VARIABLE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+# A name a person wrote: a key has capitals, digits or underscores.
+PLAIN_NAME = re.compile(r'[a-z][a-z-]{0,23}')
 
 # What a session is given of the runner's environment, and nothing else of it: the way to find programs, a
 # home for the sign-in of Claude Code, the way out to the internet and the certificates a machine trusts.
@@ -37,6 +40,40 @@ SHAPE = {
     'address': str, 'key': str, 'repos': [str], 'name': str, 'kind': str, 'root': str, 'room': int,
     'agents': [str], 'rewrite': dict, 'headers': dict, 'environment': dict, 'pass_env': [str],
 }  # fmt: skip
+
+
+def _wanted(name: str) -> tuple[str, str]:
+    """What a line of this name must be, and how to write it: the words a person reads on the file's line."""
+    kind = SHAPE[name]
+    if isinstance(kind, list):
+        return 'a list', f'in brackets, like {name} = ["text"]'
+    if kind is dict:
+        return 'a set of named values', f'as a table under its own heading, like [{name}]'
+    if kind is int:
+        return 'a whole number', f'without quotes, like {name} = 3'
+    return 'text', f'between quotes, like {name} = "text"'
+
+
+def _unknown(path: Path, unknown: set[str]) -> str:
+    """Names the lines Kairos does not know, but only the names a person wrote: a name that may be a key is
+    never shown."""
+    named = [f'`{name}`' for name in sorted(unknown) if PLAIN_NAME.fullmatch(name)]
+    if len(named) < len(unknown):
+        named.append('a line whose name is not shown, as it may be a key')
+    took = 'it' if len(unknown) == 1 else 'them'
+    return f'{path} has {", ".join(named)}, which Kairos does not know: take {took} out.'
+
+
+def _shape(path: Path, told: dict[str, Any]) -> dict[str, Any]:
+    """The lines of the kinds Kairos takes, each of its kind; the first that is not, in one sentence."""
+    try:
+        return only(told, SHAPE)
+    except Refused as no:
+        name = next((one for one in SHAPE if no.said.startswith(f'{one} ')), None)  # only() names its line
+        if name is None:
+            raise
+        kind, how = _wanted(name)
+        raise Refused(f'{path}: the line `{name}` must be {kind}, so write it {how}.') from None
 
 
 def config_path() -> Path:
@@ -140,15 +177,11 @@ def read(path: Path) -> Config:
     unknown = set(told) - set(Config.__dataclass_fields__)
     if 'show' in unknown:  # a line of an earlier version; any other is not named, as it may be a key
         raise Refused(f'{path} has a line `show`, which Kairos no longer knows. Take it out.')
-    if unknown or not told.get('address') or not told.get('key'):
-        raise Refused(f'{path} needs an address and a key{", and has unknown lines" if unknown else ""}.')
-    try:
-        told = only(told, SHAPE)
-    except Refused as no:
-        raise Refused(
-            f'{path}: write one line another way, text between quotes, and a number, true or false without: '
-            f'{no.said}'
-        ) from None
+    if unknown:
+        raise Refused(_unknown(path, unknown))
+    if not told.get('address') or not told.get('key'):
+        raise Refused(f'{path} needs an address and a key.')
+    told = _shape(path, told)
     try:
         for part in ('headers', 'environment', 'rewrite'):
             for name, value in told.get(part, {}).items():
