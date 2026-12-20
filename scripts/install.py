@@ -1,29 +1,34 @@
 """Puts this checkout of Kairos on this machine, or puts back the version before it.
 
+Each version has a tool folder of its own, made at its final path under
+`~/.local/state/kairos/install/versions` and never written to again once it is checked. The hub and the runner
+start `~/.local/bin/kairos`, a link into one of those folders. Changing that link is the only step that
+changes what runs: one atomic rename.
+
 `install`: the folder must be clean and exactly at origin/main, and `make check` must pass. Then the data is
-copied (nothing in it is changed), the version now installed is copied aside, the commit is built and
-installed with the versions uv.lock names, and the hub and the runner are restarted. The copy aside is the
-version before: it is let go only once the new one is in place and checked. If the install fails, the version
-before is put back.
+copied (nothing in it is changed), and the commit is built with the versions uv.lock names into a new folder.
+The new folder is checked (`kairos --version` gives the commit, and the hub can be imported). Only then is the
+link moved to it, and the hub and the runner are restarted. The folder the link pointed to is the version
+before: `back` moves the link back to it.
 
-`back`: the kept version goes back in place, and the hub and the runner are restarted. The data is not
-touched. A version may not read what a newer one wrote, so the copy made before the install is kept in
-`~/.local/state/kairos/install/before`: restoring it is the owner's choice, and loses what came since.
+`back`: the link moves to the version before the one in use, and the hub and the runner are restarted. The
+data is not touched. A version may not read what a newer one wrote, so the copy made before each install is
+kept in `~/.local/state/kairos/install/before`: restoring it is the owner's choice, and loses what came since.
 
-A run that is cut off (a kill, a power cut) leaves a journal or a folder. The next run finds it at its start,
-puts right what it can, says what it did, and names the one command for what it cannot. Only one run at a
-time: a lock. Standard library only, so `back` works from any folder. Nothing here reads a key or a sign-in.
+A run that is cut off (a kill, a power cut) leaves at most a folder marked as unfinished, and nothing that
+runs has changed: the link moves last. The next run removes such a folder and says so. Only one run at a time:
+a lock. Standard library only, so `back` works from any folder. Nothing here reads a key or a sign-in.
 """
 
 import contextlib
 import fcntl
-import json
 import os
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -32,21 +37,18 @@ ROOT = Path(__file__).resolve().parent.parent
 RESTART = 'systemctl --user try-restart kairos-hub kairos-runner'
 STATE = Path.home() / '.local' / 'state' / 'kairos' / 'install'
 LOCK = STATE / 'lock'
-JOURNAL = STATE / 'journal.json'  # present while an install is between its first change and its last
-KEPT = STATE / 'kept' / 'kairos'  # the tool environment of the version before the one installed
-NEW_KEPT = STATE / 'kept-new' / 'kairos'  # a copy of the installed version, while an install is under way
-AWAY = STATE / 'away' / 'kairos'  # where back keeps the version it takes out, between its moves
+VERSIONS = STATE / 'versions'  # one tool folder per version, at its final path; never written to once checked
 BEFORE = STATE / 'before'  # copies of the data, from before each install
-WHEELS = STATE / 'wheels'  # the wheels built; the receipt of the installed tool names one
+LINK = (
+    Path.home() / '.local' / 'bin' / 'kairos'
+)  # what the hub and the runner start: moved to switch versions
+UNFINISHED = '.unfinished'  # a folder in VERSIONS beside its name while it is being made
+KEEP = 3  # the newest versions kept, besides the one in use and the one before it
 COPY = (
     'import sys\n'
     'from pathlib import Path\n'
     'from kairos.backup import copy_to\n'
     'print(copy_to(Path(sys.argv[1]), Path(sys.argv[2]), 14))\n'
-)
-MISSING = (
-    'The installed Kairos is missing or broken here, and there is no copy of the version before it. '
-    'Run `make install` to install it again.'
 )
 
 
@@ -69,18 +71,16 @@ def main(argv: list[str]) -> None:
 
 def install() -> None:
     with _locked():
-        said, _missing = _recover()
-        for line in said:
-            print(line)
+        _tidy()
         _git('fetch', 'origin')
         head = _git('rev-parse', 'HEAD')
-        short = head[:7]
         _must_be_main(head)
         if subprocess.run(['make', 'check'], cwd=ROOT).returncode:
             raise Stop(
                 '`make check` failed, so nothing was installed. Fix what it says, then run make install '
                 'again.'
             )
+        version = f'0.2.{_git("rev-list", "--count", "HEAD")}+{head[:7]}'
         BEFORE.mkdir(parents=True, exist_ok=True)
         BEFORE.chmod(0o700)
         work = Path(tempfile.mkdtemp(prefix='build-', dir=STATE))
@@ -88,20 +88,22 @@ def install() -> None:
             constraints = work / 'constraints.txt'
             _uv('export', '--locked', '--no-dev', '--no-hashes', '--no-emit-project', '--format',
                 'requirements-txt', '-o', str(constraints), cwd=ROOT)  # fmt: skip
-            wheel = _build(work, short)
+            wheel = _build(work, version)
+            _break_at('data')
             if (_data() / 'kairos.sqlite').is_file():
                 _uv('run', '--locked', 'python', '-c', COPY, str(_data()), str(BEFORE), cwd=ROOT)
-            _swap_in(wheel, constraints, short)
+            target = _make_version(wheel, constraints, version)
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        installed = _version_of(tool_dir())
-        kept = _version_of(KEPT) if KEPT.exists() else None
+        before = _before_of(_in_use())
+        _break_at('switch')
+        _switch(target)
+        _prune(target, before)
         _break_at('restart')
         restarted = _restart()
-        JOURNAL.unlink(missing_ok=True)
         print(
-            f'Installed Kairos {installed}. The version before it, {kept or "none"}, is kept: '
-            '`make back` puts it back.'
+            f'Installed Kairos {version} ({_folder_of(target).name}). The version before it, '
+            f'{before or "none"}, is kept: `make back` puts it back.'
         )
         if not restarted:
             raise Stop(
@@ -111,192 +113,145 @@ def install() -> None:
 
 def back() -> None:
     with _locked():
-        said, missing = _recover()
-        for line in said:
-            print(line)
-        if missing:
-            raise Stop(MISSING)
-        if said:
-            return  # what was put right is what was asked for: going back further is a second command
-        if not KEPT.exists():
-            raise Stop('Nothing is kept to go back to: no install of this kind has been made here.')
-        tool = tool_dir()
-        was = _version_of(tool) if tool.exists() else None
-        _swap(tool)
-        now = _version_of(tool)
+        _tidy()
+        now = _in_use()
+        before = _before_of(now)
+        if before is None:
+            raise Stop(
+                'Nothing is kept to go back to: the version in use has no version before it here. '
+                'Nothing was '
+                'changed.'
+            )
+        if not before.exists():
+            raise Stop(f'The version before it, {before}, is not there any more. Nothing was changed.')
+        _break_at('back-switch')
+        _switch(before)
         restarted = _restart()
         print(
-            f'Back to Kairos {now}, from {was or "nothing"}. The data is as it is now, and is not restored: '
-            'an older version may not read what a newer one wrote. A copy from before the last install is in '
+            f'Back to {before}, from {now or "nothing"}. The data is as it is now, and is not restored: an '
+            'older version may not read what a newer one wrote. A copy from before the last install is in '
             f'{BEFORE}; restoring it loses what came after it.'
         )
         if not restarted:
-            raise Stop(
-                f'Back to Kairos {now}, but the restart did not work: start the hub and the runner by hand.'
-            )
+            raise Stop('Back, but the restart did not work: start the hub and the runner by hand.')
 
 
-def _recover() -> tuple[list[str], bool]:
-    """Puts right what an earlier run left unfinished. Returns what it did, and whether the installed Kairos
-    is missing with nothing to put back."""
+def _make_version(wheel: Path, constraints: Path, version: str) -> Path:
+    """Makes the tool folder of this version at its final path, checks it, and returns its kairos program. The
+    folder is marked unfinished until it is checked, and what is in use does not change here."""
+    name = f'{version}-{uuid.uuid4().hex[:8]}'
+    folder = VERSIONS / name
+    marker = VERSIONS / (name + UNFINISHED)
+    VERSIONS.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    _sync_file(marker)
+    try:
+        (folder / 'wheel').mkdir(parents=True)
+        shipped = folder / 'wheel' / wheel.name
+        shutil.move(wheel, shipped)  # the receipt of the installed tool names this path
+        _break_at('wheel')
+        env = dict(os.environ, UV_TOOL_DIR=str(folder / 'tools'), UV_TOOL_BIN_DIR=str(folder / 'bin'))
+        _uv('tool', 'install', '-c', str(constraints), str(shipped), cwd=ROOT, env=env, during='uv-running')
+        _break_at('uv-done')
+        (folder / 'previous').write_text(str(_in_use() or ''))
+        _check(folder, version)
+        _break_at('checked')
+        marker.unlink()
+        _sync(VERSIONS)
+    except BaseException:  # not a cut: the folder is not wanted, and the link was not moved
+        shutil.rmtree(folder, ignore_errors=True)
+        marker.unlink(missing_ok=True)
+        raise
+    return folder / 'tools' / 'kairos' / 'bin' / 'kairos'
+
+
+def _check(folder: Path, version: str) -> None:
+    """The new version starts, says its commit, and its hub can be imported. Run from the folder itself."""
+    bin_dir = folder / 'tools' / 'kairos' / 'bin'
+    said = subprocess.run([str(bin_dir / 'kairos'), '--version'], capture_output=True, text=True, cwd=folder)
+    if said.returncode or said.stdout.strip() != f'kairos {version}':
+        raise Stop(f'The new version says {said.stdout.strip() or said.stderr.strip()!r}, not {version}.')
+    imported = subprocess.run([str(bin_dir / 'python'), '-c', 'import kairos.hub'], cwd=folder)
+    if imported.returncode:
+        raise Stop('The new version does not import the hub.')
+
+
+def _tidy() -> list[str]:
+    """Removes what a cut-off run left. Nothing that runs is in these: the link is moved only after a folder
+    checked and its mark is gone. Says what it removed, if anything."""
     said: list[str] = []
-    missing = False
-    changed = False
+    for mark in VERSIONS.glob(f'*{UNFINISHED}'):
+        shutil.rmtree(VERSIONS / mark.name.removesuffix(UNFINISHED), ignore_errors=True)
+        mark.unlink(missing_ok=True)
+        said.append(f'An earlier install did not finish. Its unfinished folder is removed: {mark.name}.')
     for leftover in STATE.glob('build-*'):
         shutil.rmtree(leftover, ignore_errors=True)
-    for leftover in BEFORE.glob('tmp*'):  # a copy of the data that was cut off
-        shutil.rmtree(leftover, ignore_errors=True)
-    if AWAY.exists():
-        _swap(tool_dir())
-        changed = True
-        said.append(
-            f'An earlier `make back` did not finish. It is finished now: {_version_of(tool_dir())} is in '
-            'place.'
-        )
-    if JOURNAL.exists():
-        journal = json.loads(JOURNAL.read_text())
-        tool = tool_dir()
-        if journal['step'] == 'copy':  # the copy of the installed version was cut off: nothing had changed
-            shutil.rmtree(NEW_KEPT, ignore_errors=True)
-            JOURNAL.unlink()
-            said.append(
-                'An earlier install stopped while it copied the version it replaces. Nothing was changed.'
-            )
-        elif _commit_of(tool) == journal['commit']:  # installed and checked; only the last steps were missed
-            _retire()
-            JOURNAL.unlink()
-            changed = True
-            said.append(f'An earlier install of {journal["commit"]} did not finish. It is finished now.')
-        elif NEW_KEPT.exists():  # the install was cut off: the version it replaced is put back from its copy
-            if tool.exists():
-                shutil.rmtree(tool)
-            shutil.move(NEW_KEPT, tool)
-            JOURNAL.unlink()
-            changed = True
-            said.append(
-                f'An earlier install did not finish. The version it replaced, {_version_of(tool)}, is back '
-                'in place.'
-            )
-        else:
-            JOURNAL.unlink()
-            missing = True
-    if changed and not _restart():
-        said.append('The restart did not work: start the hub and the runner by hand.')
-    return said, missing
+    if BEFORE.exists():
+        for leftover in BEFORE.glob('tmp*'):  # a copy of the data that was cut off
+            shutil.rmtree(leftover, ignore_errors=True)
+    LINK.with_name('.kairos-switch').unlink(missing_ok=True)
+    for line in said:
+        print(line)
+    return said
 
 
-def _swap_in(wheel: Path, constraints: Path, short: str) -> None:
-    """Copies the installed version aside, installs the wheel in its place, and checks it. If that fails, the
-    copy is put back. The version before the one before is let go only after the new one is checked."""
-    tool = tool_dir()
-    had = tool.exists()
-    copied = False
-    try:
-        if had:
-            _journal('copy', short)
-            _break_at('copy')
-            shutil.rmtree(NEW_KEPT, ignore_errors=True)
-            NEW_KEPT.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(tool, NEW_KEPT, symlinks=True)
-            copied = True
-            _break_at('copied')
-        _journal('uv', short)
-        _uv('tool', 'install', '--force', '-c', str(constraints), str(wheel), cwd=ROOT, during='uv-running')
-        _break_at('uv-done')
-        if _commit_of(tool) != short:
-            raise Stop(f'The installed version is {_version_of(tool) or "none"}, not the commit {short}.')
-    except BaseException as failed:
-        back_in = _put_back(tool, had, copied)
-        JOURNAL.unlink(missing_ok=True)
-        if isinstance(failed, Stop):
-            raise Stop(f'The install failed. {failed} {back_in}') from None
-        raise
-    _break_at('retire')
-    _retire()
+def _in_use() -> Path | None:
+    """The program the link points to: the version in use, or None when there is no link."""
+    if not LINK.is_symlink():
+        return None
+    return Path(os.readlink(LINK))
 
 
-def _put_back(tool: Path, had: bool, copied: bool) -> str:
-    if not had:
-        return 'There was no version before it to put back.'
-    if not copied:
-        shutil.rmtree(NEW_KEPT, ignore_errors=True)
-        return 'The version before it is still in place.'
-    if tool.exists():
-        shutil.rmtree(tool)
-    shutil.move(NEW_KEPT, tool)
-    return 'The version before it is in place again.'
+def _folder_of(program: Path) -> Path:
+    """The tool folder of this version, from its kairos program: versions/NAME/tools/kairos/bin/kairos."""
+    return VERSIONS / program.relative_to(VERSIONS).parts[0]
 
 
-def _retire() -> None:
-    """The version before the one installed is the one kept now. The one kept before goes only here, once the
-    new one is in place and checked."""
-    if NEW_KEPT.exists():
-        if KEPT.exists():
-            shutil.rmtree(KEPT)
-        KEPT.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(NEW_KEPT, KEPT)
-        with contextlib.suppress(OSError):
-            NEW_KEPT.parent.rmdir()
+def _before_of(target: Path | None) -> Path | None:
+    """The version before the one at `target`, as its folder recorded it when it was made. None when there is
+    none, or when `target` is not a version made here."""
+    if target is None or not target.is_relative_to(VERSIONS):
+        return None
+    record = _folder_of(target) / 'previous'
+    if not record.is_file() or not record.read_text().strip():
+        return None
+    return Path(record.read_text().strip())
 
 
-def _swap(tool: Path) -> None:
-    """The moves of back: the installed version to away, the kept one in place, the away one kept. Each step
-    is told by the folders that are there, so a back that was cut off is finished from where it stopped."""
-    if AWAY.exists():  # an earlier back stopped between its moves
-        if KEPT.exists() and tool.exists():
-            raise Stop(
-                f'Three folders hold versions: {tool}, {KEPT} and {AWAY}. Nothing was changed. Look at them, '
-                'and move one of the two that are not the one you want out of the way.'
-            )
-        if KEPT.exists():
-            shutil.move(KEPT, tool)
-            _break_at('back-in')
-        elif not tool.exists():
-            raise Stop(
-                f'{AWAY} holds the version that was in place, and {tool} is missing: move {AWAY} to {tool}.'
-            )
-    else:
-        if not KEPT.exists():
-            raise Stop('Nothing is kept to go back to.')
-        if tool.exists():
-            AWAY.parent.mkdir(parents=True, exist_ok=True)  # a rename, not a copy: the same folder tree
-            shutil.move(tool, AWAY)
-            _break_at('back-away')
-        shutil.move(KEPT, tool)
-        _break_at('back-in')
-    if AWAY.exists():
-        shutil.move(AWAY, KEPT)
+def _switch(target: Path) -> None:
+    """Moves the link to `target` with one rename. The hub and the runner start through the link, so from this
+    rename on they start the other version; before it they start what they started before."""
+    LINK.parent.mkdir(parents=True, exist_ok=True)
+    moved = LINK.with_name('.kairos-switch')
+    moved.unlink(missing_ok=True)
+    moved.symlink_to(target)
+    os.replace(moved, LINK)
+    _sync(LINK.parent)
 
 
-def _journal(step: str, short: str) -> None:
-    """Writes where the install is, so that a run cut off after this point is found and put right."""
-    partial = JOURNAL.with_name('journal.partial')
-    with partial.open('w') as out:
-        out.write(json.dumps({'step': step, 'commit': short}))
-        out.flush()
-        os.fsync(out.fileno())
-    os.replace(partial, JOURNAL)
-    _sync(STATE)
+def _prune(current: Path, before: Path | None) -> None:
+    """Keeps the newest few versions, and the one in use and the one before it. Nothing else is deleted."""
+    folders = [
+        folder
+        for folder in VERSIONS.iterdir()
+        if folder.is_dir() and not (VERSIONS / (folder.name + UNFINISHED)).exists()
+    ]
+    newest = sorted(folders, key=lambda folder: folder.stat().st_mtime, reverse=True)[:KEEP]
+    protected = {_folder_of(current), *newest}
+    if before is not None and before.is_relative_to(VERSIONS):
+        protected.add(_folder_of(before))
+    for folder in folders:
+        if folder not in protected:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
-def _sync(folder: Path) -> None:
-    descriptor = os.open(folder, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
-
-
-def _build(work: Path, short: str) -> Path:
+def _build(work: Path, version: str) -> Path:
     _uv('build', '--wheel', '--no-cache', '--out-dir', str(work / 'out'), cwd=ROOT)
     found = list((work / 'out').glob('kairos-*.whl'))
-    if len(found) != 1 or short not in found[0].name:
-        raise Stop(f'The build did not make the wheel of {short}.')
+    if len(found) != 1 or version.partition('+')[2] not in found[0].name:
+        raise Stop(f'The build did not make the wheel of {version}: found {[f.name for f in found]}.')
     _only_tracked(found[0])
-    WHEELS.mkdir(parents=True, exist_ok=True)
-    final = WHEELS / found[0].name
-    shutil.move(found[0], final)  # kept: the receipt of the installed tool names it
-    return final
+    return found[0]
 
 
 def _only_tracked(wheel: Path) -> None:
@@ -342,9 +297,9 @@ def _git(*args: str) -> str:
     return done.stdout.strip()
 
 
-def _uv(*args: str, cwd: Path, during: str = '') -> None:
+def _uv(*args: str, cwd: Path, env: dict[str, str] | None = None, during: str = '') -> None:
     try:
-        proc = subprocess.Popen(['uv', *args], cwd=cwd)
+        proc = subprocess.Popen(['uv', *args], cwd=cwd, env=env)
     except FileNotFoundError:
         raise Stop('uv is not on the PATH.') from None
     if during:
@@ -373,30 +328,24 @@ def _data() -> Path:
     return Path(os.environ.get('KAIROS_DATA') or Path.home() / '.kairos').expanduser()
 
 
-def tool_dir() -> Path:
-    """Where uv keeps the installed kairos: the same place its own command uses."""
-    done = subprocess.run(['uv', 'tool', 'dir'], capture_output=True, text=True, check=True)
-    return Path(done.stdout.strip()) / 'kairos'
-
-
-def _version_of(env: Path) -> str | None:
-    for meta in env.glob('lib/python*/site-packages/kairos-*.dist-info/METADATA'):
-        for line in meta.read_text().splitlines():
-            if line.startswith('Version: '):
-                return line.removeprefix('Version: ').strip()
-    return None
-
-
-def _commit_of(env: Path) -> str:
-    """The commit in the installed version, or '' when there is none."""
-    return (_version_of(env) or '').partition('+')[2].partition('.')[0]
-
-
 def _restart() -> bool:
     try:
         return subprocess.run(shlex.split(RESTART)).returncode == 0
     except OSError:
         return False
+
+
+def _sync(folder: Path) -> None:
+    descriptor = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _sync_file(path: Path) -> None:
+    with path.open('rb') as handle:
+        os.fsync(handle.fileno())
 
 
 def _break_at(name: str) -> None:

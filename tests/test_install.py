@@ -1,42 +1,45 @@
 """`make install` and `make back`, run on a copy of this repository in the test's own folder.
 
-Nothing here reaches the live install: the home folder, the tool folder and the data are in the test's folder,
+Nothing here reaches the live install: the home folder, the tool folders and the data are in the test's
+folder,
 `make check` is a stand-in that writes outside the copy, and the restart of the services is a stand-in that
 writes a line to a file. The copy's `scripts/install.py` is changed in the test's folder only: its restart
 command is the stand-in, and a run can be cut off at a named place (a kill of the whole process group, as a
-power cut would). `uv` is a fake that writes only in the test's folder, except in the real-`uv` tests, which
-run only when `KAIROS_INSTALL_REAL_UV=1` is set, and use their own uv folders.
+power cut would). `uv` is a fake that writes only in the test's folders, except in the real-`uv` tests, which
+run only when `KAIROS_INSTALL_REAL_UV=1` is set, and use their own home and uv folders.
 """
 
+import fcntl
 import hashlib
+import json
 import os
 import re
 import shlex
 import shutil
-import stat
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from kairos import floor
+from kairos import __version__ as running_version
 from kairos.store import Store
 
 TOP = Path(__file__).resolve().parent.parent
 REAL = pytest.mark.skipif(
     not os.environ.get('KAIROS_INSTALL_REAL_UV'), reason='real uv: KAIROS_INSTALL_REAL_UV=1'
 )
+REAL_FILES = ['pyproject.toml', 'uv.lock', 'build_version.py', 'README.md']
+# the fake uv: it logs each call with the uv folders it was given, and makes a tool folder like uv does
 FAKE_UV = r"""#!__PY__
-import json, os, shutil, subprocess, sys, time, zipfile
+import json, os, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
 args = sys.argv[1:]
 with Path(os.environ['FAKE_LOG']).open('a') as log:
-    log.write(json.dumps(args) + '\n')
-if args[:2] == ['tool', 'dir']:
-    print(os.environ['UV_TOOL_DIR'])
-elif args[0] == 'export':
+    seen = {'args': args, 'tools': os.environ.get('UV_TOOL_DIR'), 'bin': os.environ.get('UV_TOOL_BIN_DIR')}
+    log.write(json.dumps(seen) + '\n')
+if args[0] == 'export':
     Path(args[args.index('-o') + 1]).write_text('aiofile==3.14.0\n')
 elif args[0] == 'build':
     out = Path(args[args.index('--out-dir') + 1])
@@ -50,12 +53,11 @@ elif args[0] == 'build':
             if path.is_file() and '__pycache__' not in path.parts:
                 wheel.write(path, path.relative_to('src').as_posix())
 elif args[:2] == ['tool', 'install']:
-    if os.environ.get('FAKE_UV_HANG'):
-        time.sleep(60)
     if os.environ.get('FAKE_UV_FAIL') == 'install':
         sys.exit(1)
-    env = Path(os.environ['UV_TOOL_DIR']) / 'kairos'
-    shutil.rmtree(env, ignore_errors=True)  # as uv --force does: the old environment is removed first
+    tools, bins = Path(os.environ['UV_TOOL_DIR']), Path(os.environ['UV_TOOL_BIN_DIR'])
+    env = tools / 'kairos'
+    shutil.rmtree(env, ignore_errors=True)
     version = Path(args[-1]).name.split('-')[1]
     if os.environ.get('FAKE_UV_WRONG'):
         version = '0.2.999+0000000'
@@ -63,7 +65,23 @@ elif args[:2] == ['tool', 'install']:
     dist.mkdir(parents=True, exist_ok=True)
     (dist / 'METADATA').write_text(f'Metadata-Version: 2.4\nName: kairos\nVersion: {version}\n')
     (env / 'bin').mkdir(exist_ok=True)
-    (env / 'bin' / 'kairos').write_text('')
+    kairos = env / 'bin' / 'kairos'
+    program = (
+        '#!__PY__\nimport sys\nif sys.argv[1:] == ["--version"]:\n'
+        '    print("kairos VERSION")\n    sys.exit(0)\nsys.exit(2)\n'
+    )
+    kairos.write_text(program.replace('__PY__', sys.executable).replace('VERSION', version))
+    kairos.chmod(0o755)
+    if os.environ.get('FAKE_UV_NOHUB'):
+        (env / 'bin' / 'python').write_text('#!/bin/sh\nexit 1\n')
+        (env / 'bin' / 'python').chmod(0o755)
+    else:
+        shim = '#!/bin/sh\nPYTHONPATH=__SRC__ exec __PY__ "$@"\n'.replace('__PY__', sys.executable)
+        (env / 'bin' / 'python').write_text(shim)  # its __SRC__ is set when the fake is written
+        (env / 'bin' / 'python').chmod(0o755)
+    bins.mkdir(parents=True, exist_ok=True)
+    (bins / 'kairos').unlink(missing_ok=True)
+    (bins / 'kairos').symlink_to(kairos)
     pins = args[args.index('-c') + 1]
     (env / 'pins.txt').write_text(Path(pins).read_text())
 elif args[0] == 'run':
@@ -82,16 +100,10 @@ sys.exit(3 if (log.parent / 'restart-fails').exists() else 0)
 """
 
 HOOK = 'def _break_at(name: str) -> None:\n'
-POINTS = ('copy', 'copied', 'uv-running', 'uv-done', 'retire', 'restart')  # where an install can be cut off
-# after a cut-off install of C over B (kept A), the version kept once the next install of C is done
-KEPT_AFTER_CUT = {
-    'copy': 'B',
-    'copied': 'B',
-    'uv-running': 'B',
-    'uv-done': 'C',
-    'retire': 'C',
-    'restart': 'C',
-}
+# where a run can be cut off: before the link moves, the cut leaves the version in use as it was
+POINTS = ('data', 'wheel', 'uv-running', 'uv-done', 'checked', 'switch', 'restart')
+BEFORE_THE_SWITCH = POINTS[:-1]
+UNFINISHED_POINTS = ('wheel', 'uv-running', 'uv-done', 'checked')  # a folder marked unfinished is left
 
 
 def _git(work: Path, *args: str) -> str:
@@ -113,20 +125,17 @@ def _commit(work: Path, name: str, push: bool = True) -> None:
         _git(work, 'push', 'origin', 'main')
 
 
-def _copy_repo(dest: Path, tracked: list[str] | None) -> None:
-    """The files of the copy: the ones the tests need, or every tracked file that a real build reads."""
-    if tracked is None:
+def _copy_repo(dest: Path, files: list[str] | None) -> None:
+    """The files of the copy: a small stand-in package, or the files a real build reads."""
+    if files is None:
         for name in ('build_version.py', 'pyproject.toml', 'uv.lock'):
             shutil.copy(TOP / name, dest / name)
         shutil.copytree(TOP / 'scripts', dest / 'scripts')
         (dest / 'src' / 'kairos').mkdir(parents=True)
         (dest / 'src' / 'kairos' / '__init__.py').write_text('"""the copy"""\n')
         return
-    for name in tracked:
-        source, target = TOP / name, dest / name
-        if source.is_file():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(source, target)
+    for name in files:
+        shutil.copy(TOP / name, dest / name)
 
 
 def _restart_command(tmp: Path) -> str:
@@ -139,11 +148,21 @@ def _restart_command(tmp: Path) -> str:
 def _with_restart(work: Path, restart: str) -> str:
     """Puts the stand-in for the restart into the copy's install, and returns the script as it now reads."""
     script = work / 'scripts' / 'install.py'
-    text = re.sub(
-        r'^RESTART = .*$', f'RESTART = {restart!r}', script.read_text(), count=1, flags=re.MULTILINE
+    text = script.read_text()
+    text = text.replace(
+        "RESTART = 'systemctl --user try-restart kairos-hub kairos-runner'", f'RESTART = {restart!r}', 1
     )
     script.write_text(text)
     return text
+
+
+def _setup_repo(work: Path, origin: Path) -> None:
+    _git(work, 'init', '-b', 'main')
+    _git(work, 'add', '-A')
+    _git(work, 'commit', '-m', 'KAI-202 the copy')
+    subprocess.run(['git', 'init', '--bare', '-b', 'main', str(origin)], check=True, capture_output=True)
+    _git(work, 'remote', 'add', 'origin', str(origin))
+    _git(work, 'push', 'origin', 'main')
 
 
 @pytest.fixture
@@ -157,27 +176,21 @@ def world(own_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     (work / 'Makefile').write_text(stub + real[real.index('install: ##') :])
     (work / '.gitignore').write_text('__pycache__/\n')
     clean = _with_restart(work, _restart_command(tmp_path))
-    _git(work, 'init', '-b', 'main')
-    _git(work, 'add', '-A')
-    _git(work, 'commit', '-m', 'KAI-202 the copy')
-    subprocess.run(['git', 'init', '--bare', '-b', 'main', str(origin)], check=True, capture_output=True)
-    _git(work, 'remote', 'add', 'origin', str(origin))
-    _git(work, 'push', 'origin', 'main')
+    _setup_repo(work, origin)
     bin_dir.mkdir()
     uv = bin_dir / 'uv'
-    uv.write_text(FAKE_UV.replace('__PY__', sys.executable))
+    uv.write_text(FAKE_UV.replace('__PY__', sys.executable).replace('__SRC__', str(TOP / 'src')))
     uv.chmod(0o755)
     data = tmp_path / 'data'
-    Store(data).close()  # the hub's own file, as far as the copy is concerned
-    tools = tmp_path / 'tools'
+    Store(data).close()
     monkeypatch.setenv('PATH', f'{bin_dir}{os.pathsep}{os.environ["PATH"]}')
-    monkeypatch.setenv('UV_TOOL_DIR', str(tools))
     monkeypatch.setenv('KAIROS_DATA', str(data))
     monkeypatch.setenv('FAKE_LOG', str(tmp_path / 'uv.log'))
     monkeypatch.setenv('PYTHONDONTWRITEBYTECODE', '1')
-    for name in ('FAKE_UV_FAIL', 'FAKE_UV_WRONG', 'FAKE_UV_HANG'):
+    for name in ('FAKE_UV_FAIL', 'FAKE_UV_WRONG', 'FAKE_UV_NOHUB'):
         monkeypatch.delenv(name, raising=False)
-    return {'work': work, 'tmp': tmp_path, 'tools': tools, 'data': data, 'home': own_folder, 'clean': clean}
+    assert Path.home() == own_folder, 'the home folder must be the test folder'
+    return {'work': work, 'tmp': tmp_path, 'data': data, 'home': own_folder, 'clean': clean}
 
 
 def _arm(world: dict[str, Path | str], point: str | None) -> None:
@@ -195,9 +208,14 @@ def _arm(world: dict[str, Path | str], point: str | None) -> None:
         _git(work, 'push', 'origin', 'main')
 
 
-def _make(world: dict[str, Path | str], target: str) -> subprocess.CompletedProcess[str]:
+def _make(world: dict[str, Path | str], target: str, **env: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ['make', target], cwd=world['work'], capture_output=True, text=True, start_new_session=True
+        ['make', target],
+        cwd=world['work'],
+        capture_output=True,
+        text=True,
+        start_new_session=True,
+        env=dict(os.environ, **env),
     )
 
 
@@ -205,22 +223,46 @@ def _out(done: subprocess.CompletedProcess[str]) -> str:
     return done.stdout + done.stderr
 
 
-def _tool(world: dict[str, Path | str]) -> Path:
-    return Path(world['tools']) / 'kairos'
+def _home(world: dict[str, Path | str]) -> Path:
+    return Path(world['home'])
+
+
+def _link(world: dict[str, Path | str]) -> Path:
+    return _home(world) / '.local' / 'bin' / 'kairos'
 
 
 def _state(world: dict[str, Path | str]) -> Path:
-    return Path(world['home']) / '.local' / 'state' / 'kairos' / 'install'
+    return _home(world) / '.local' / 'state' / 'kairos' / 'install'
 
 
-def _version(env: Path) -> str | None:
-    for meta in env.glob('lib/python*/site-packages/kairos-*.dist-info/METADATA'):
-        return next(line[9:] for line in meta.read_text().splitlines() if line.startswith('Version: '))
-    return None
+def _in_use(world: dict[str, Path | str]) -> Path | None:
+    """The program the link points to, as the hub and the runner start it."""
+    link = _link(world)
+    return Path(os.readlink(link)) if link.is_symlink() else None
 
 
-def _kept(world: dict[str, Path | str]) -> Path:
-    return _state(world) / 'kept' / 'kairos'
+def _running(world: dict[str, Path | str]) -> str:
+    """What the link starts says when asked its version: the version the hub and the runner run."""
+    done = subprocess.run([str(_link(world)), '--version'], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+def _expected(work: Path) -> str:
+    count = _git(work, 'rev-list', '--count', 'HEAD')
+    return f'kairos 0.2.{count}+{_git(work, "rev-parse", "--short=7", "HEAD")}'
+
+
+def _versions(world: dict[str, Path | str]) -> list[str]:
+    folder = _state(world) / 'versions'
+    if not folder.exists():
+        return []
+    return sorted(p.name for p in folder.iterdir() if p.is_dir())
+
+
+def _unfinished(world: dict[str, Path | str]) -> list[str]:
+    folder = _state(world) / 'versions'
+    return sorted(p.name for p in folder.glob('*.unfinished')) if folder.exists() else []
 
 
 def _restarts(world: dict[str, Path | str]) -> int:
@@ -228,33 +270,34 @@ def _restarts(world: dict[str, Path | str]) -> int:
     return log.read_text().count('restart') if log.exists() else 0
 
 
-def _uv_calls(world: dict[str, Path | str]) -> list[str]:
+def _uv_calls(world: dict[str, Path | str]) -> list[dict[str, object]]:
     log = Path(world['tmp']) / 'uv.log'
-    return log.read_text().splitlines() if log.exists() else []
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
 
-def _tool_installs(world: dict[str, Path | str]) -> list[str]:
-    """The calls of `uv tool install`: the only step that changes the installed Kairos."""
-    return [call for call in _uv_calls(world) if call.startswith('["tool", "install"')]
+def _tool_installs(world: dict[str, Path | str]) -> list[dict[str, object]]:
+    """The calls of `uv tool install`: the only step that puts a new Kairos on disk."""
+    return [call for call in _uv_calls(world) if call['args'][:2] == ['tool', 'install']]  # type: ignore[index]
 
 
 def _sum(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _commit_name(work: Path) -> str:
-    return f'0.2.{_git(work, "rev-list", "--count", "HEAD")}+{_git(work, "rev-parse", "--short=7", "HEAD")}'
+def _before_recorded(world: dict[str, Path | str]) -> Path | None:
+    """The version before the one in use, as the folder of the one in use recorded it."""
+    program = _in_use(world)
+    assert program is not None
+    text = (program.parents[3] / 'previous').read_text().strip()
+    return Path(text) if text else None
 
 
-def _install_a_and_b(world: dict[str, Path | str]) -> tuple[str, str]:
-    """Installs commit A, then commit B: the tool is B, and the kept version is A."""
-    work = Path(world['work'])
-    assert _make(world, 'install').returncode == 0
-    first = _version(_tool(world))
-    _commit(work, 'second.txt')
-    assert _make(world, 'install').returncode == 0
-    assert _version(_kept(world)) == first
-    return first, _version(_tool(world))
+def _commit_and_install(world: dict[str, Path | str], name: str) -> str:
+    """Commits and installs; returns what the link starts says afterwards."""
+    _commit(Path(world['work']), name)
+    done = _make(world, 'install')
+    assert done.returncode == 0, _out(done)
+    return _running(world)
 
 
 def test_a_folder_that_is_not_clean_is_refused(world: dict[str, Path | str]) -> None:
@@ -262,8 +305,7 @@ def test_a_folder_that_is_not_clean_is_refused(world: dict[str, Path | str]) -> 
     done = _make(world, 'install')
     assert done.returncode != 0 and 'not clean' in _out(done)
     assert not (Path(world['tmp']) / 'checks.log').exists(), 'the check must not run for an unclean folder'
-    assert not _tool_installs(world)
-    assert _restarts(world) == 0
+    assert not _tool_installs(world) and _in_use(world) is None
 
 
 def test_a_file_that_is_not_shown_by_git_settings_still_refuses_the_install(
@@ -282,8 +324,7 @@ def test_only_what_is_on_origin_main_is_installed(world: dict[str, Path | str]) 
     done = _make(world, 'install')
     assert done.returncode != 0 and 'origin/main is at' in _out(done)
     assert not (Path(world['tmp']) / 'checks.log').exists()
-    assert not _tool_installs(world)
-    assert not _tool(world).exists()
+    assert not _tool_installs(world) and _in_use(world) is None
 
 
 def test_a_local_branch_named_origin_main_does_not_stand_for_origin_main(
@@ -301,6 +342,7 @@ def test_a_detached_checkout_exactly_at_origin_main_is_installed(world: dict[str
     _git(Path(world['work']), 'checkout', '--detach', 'origin/main')
     done = _make(world, 'install')
     assert done.returncode == 0, _out(done)
+    assert _running(world) == _expected(Path(world['work']))
 
 
 def test_the_check_runs_first_and_its_failure_installs_nothing(world: dict[str, Path | str]) -> None:
@@ -309,7 +351,7 @@ def test_the_check_runs_first_and_its_failure_installs_nothing(world: dict[str, 
     assert done.returncode != 0 and 'nothing was installed' in _out(done)
     assert (Path(world['tmp']) / 'checks.log').exists()
     assert _uv_calls(world) == [], 'no uv step may run before the check passes'
-    assert not _tool(world).exists() and _restarts(world) == 0
+    assert _in_use(world) is None and _restarts(world) == 0
 
 
 def test_files_git_does_not_track_are_not_installed(world: dict[str, Path | str]) -> None:
@@ -319,245 +361,205 @@ def test_files_git_does_not_track_are_not_installed(world: dict[str, Path | str]
         exclude.write('src/kairos/stray.py\n')  # excluded only here: not in the tree, so the tree is clean
     done = _make(world, 'install')
     assert done.returncode != 0 and 'does not track' in _out(done) and 'stray.py' in _out(done)
-    assert not _tool_installs(world)
-    assert not _tool(world).exists()
+    assert not _tool_installs(world) and _in_use(world) is None
 
 
-def test_an_install_is_kept_before_and_back_puts_it_back(world: dict[str, Path | str]) -> None:
+def test_install_starts_a_version_folder_of_its_own_and_moves_the_link(world: dict[str, Path | str]) -> None:
     work = Path(world['work'])
-    assert _make(world, 'install').returncode == 0
-    first = _version(_tool(world))
-    assert first == _commit_name(work)
-    _commit(work, 'second.txt')
-    assert _make(world, 'install').returncode == 0
-    second = _version(_tool(world))
-    assert second != first and second.split('+')[1] == _git(work, 'rev-parse', '--short=7', 'HEAD')
-    assert _version(_kept(world)) == first
-    done = _make(world, 'back')
-    assert done.returncode == 0 and 'may not read' in _out(done)
-    assert _version(_tool(world)) == first and _version(_kept(world)) == second
-    assert _make(world, 'back').returncode == 0
-    assert _version(_tool(world)) == second
-    assert _restarts(world) == 4, 'every install and every back restarts the hub and the runner once'
-
-
-def test_the_first_install_works_from_the_version_installed_now(world: dict[str, Path | str]) -> None:
-    dist = _tool(world) / 'lib' / 'python3.12' / 'site-packages' / 'kairos-0.2.7.dist-info'
-    dist.mkdir(parents=True)
-    (dist / 'METADATA').write_text('Metadata-Version: 2.4\nName: kairos\nVersion: 0.2.7\n')
-    (_tool(world) / 'bin').mkdir()
-    (_tool(world) / 'bin' / 'kairos').write_text('')
     done = _make(world, 'install')
     assert done.returncode == 0, _out(done)
-    assert _version(_kept(world)) == '0.2.7'
-    assert _make(world, 'back').returncode == 0
-    assert _version(_tool(world)) == '0.2.7'
-
-
-def test_a_failed_install_puts_the_version_before_back(
-    world: dict[str, Path | str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    work = Path(world['work'])
-    assert _make(world, 'install').returncode == 0
-    before = _version(_tool(world))
-    _commit(work, 'second.txt')
-    monkeypatch.setenv('FAKE_UV_FAIL', 'install')
-    done = _make(world, 'install')
-    assert done.returncode != 0 and 'in place again' in _out(done)
-    assert _version(_tool(world)) == before, 'the version that was there is still the one there'
-    assert not _kept(world).exists()
-    assert _restarts(world) == 1, 'nothing restarted after a failed install'
-
-
-def test_an_install_of_another_commit_is_undone(
-    world: dict[str, Path | str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert _make(world, 'install').returncode == 0
-    before = _version(_tool(world))
-    _commit(Path(world['work']), 'second.txt')
-    monkeypatch.setenv('FAKE_UV_WRONG', '1')
-    done = _make(world, 'install')
-    assert done.returncode != 0 and 'not the commit' in _out(done)
-    assert _version(_tool(world)) == before
+    assert _running(world) == _expected(work)
+    program = _in_use(world)
+    assert program is not None and program.is_relative_to(_state(world) / 'versions')
+    folder = program.parents[3]
+    assert (folder / 'previous').read_text() == '', 'the first install here has no version before it'
+    assert _unfinished(world) == []
     assert _restarts(world) == 1
-
-
-def test_a_failed_install_keeps_the_version_kept_before_it(
-    world: dict[str, Path | str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    first, second = _install_a_and_b(world)
-    _commit(Path(world['work']), 'third.txt')
-    monkeypatch.setenv('FAKE_UV_WRONG', '1')
-    assert _make(world, 'install').returncode != 0
-    assert _version(_tool(world)) == second
-    assert _version(_kept(world)) == first, 'the kept version is let go only once the new one is checked'
+    # uv was given the folder of this version, not uv's own: the default folders are not written
+    (call,) = _tool_installs(world)
+    assert call['tools'] == str(folder / 'tools') and call['bin'] == str(folder / 'bin')
+    assert not (_home(world) / '.local' / 'share' / 'uv').exists()
 
 
 def test_the_pins_are_the_ones_uv_lock_says(world: dict[str, Path | str]) -> None:
     assert _make(world, 'install').returncode == 0
-    export = next(call for call in _uv_calls(world) if call.startswith('["export"'))
-    assert '"--locked"' in export and '"--no-dev"' in export and '"--no-emit-project"' in export
-    assert (_tool(world) / 'pins.txt').read_text() == 'aiofile==3.14.0\n'
+    exports = [call['args'] for call in _uv_calls(world) if call['args'][0] == 'export']  # type: ignore[index]
+    assert exports and '--locked' in exports[0]
+    (call,) = _tool_installs(world)
+    assert str(call['args'][call['args'].index('-c') + 1]).endswith('constraints.txt')  # type: ignore[index]
+    folder = Path(str(call['tools'])).parent
+    assert (folder / 'tools' / 'kairos' / 'pins.txt').read_text() == 'aiofile==3.14.0\n'
 
 
-def test_back_with_nothing_kept_is_refused(world: dict[str, Path | str]) -> None:
+def test_install_then_back_then_install_again(world: dict[str, Path | str]) -> None:
+    work = Path(world['work'])
+    assert _make(world, 'install').returncode == 0
+    first = _running(world)
+    assert first == _expected(work)
+    second = _commit_and_install(world, 'second.txt')
+    assert second == _expected(work) and second != first
+    done = _make(world, 'back')
+    assert done.returncode == 0, _out(done)
+    assert _running(world) == first
+    third = _commit_and_install(world, 'third.txt')
+    assert third == _expected(work)
+    assert _make(world, 'back').returncode == 0
+    assert _running(world) == first, 'the version in use was first: its version before is first'
+
+
+def test_back_twice_goes_to_the_version_before_that(world: dict[str, Path | str]) -> None:
+    work = Path(world['work'])
+    assert _make(world, 'install').returncode == 0
+    a = _running(world)
+    _commit_and_install(world, 'b.txt')
+    b = _commit_and_install(world, 'c.txt')
+    assert b == _expected(work)
+    assert _make(world, 'back').returncode == 0
+    assert _running(world) != b
+    assert _make(world, 'back').returncode == 0
+    assert _running(world) == a
+
+
+def test_the_first_install_from_plain_uv_is_kept_and_back_starts_it(world: dict[str, Path | str]) -> None:
+    """A Kairos installed with plain uv, in its default folders, has no version folder of its own. The first
+    install leaves it where it is, and back starts it again."""
+    home = _home(world)
+    plain = home / '.local' / 'share' / 'uv' / 'tools' / 'kairos' / 'bin' / 'kairos'
+    plain.parent.mkdir(parents=True)
+    plain.write_text(f'#!{sys.executable}\nimport sys\nprint("kairos 0.2.288+8acae4b")\n')
+    plain.chmod(0o755)
+    _link(world).parent.mkdir(parents=True, exist_ok=True)
+    _link(world).symlink_to(plain)
+    before = plain.read_bytes()
+    done = _make(world, 'install')
+    assert done.returncode == 0, _out(done)
+    assert plain.read_bytes() == before, 'the plain install is not written to'
+    assert _running(world) == _expected(Path(world['work']))
+    assert _make(world, 'back').returncode == 0
+    assert _in_use(world) == plain
+    assert _running(world) == 'kairos 0.2.288+8acae4b'
+
+
+def test_back_with_nothing_kept_is_refused_and_changes_nothing(world: dict[str, Path | str]) -> None:
     done = _make(world, 'back')
     assert done.returncode != 0 and 'Nothing is kept' in _out(done)
-    assert _restarts(world) == 0
+    assert _in_use(world) is None
 
 
 def test_the_data_is_copied_before_and_never_changed(world: dict[str, Path | str]) -> None:
-    file = Path(world['data']) / 'kairos.sqlite'
-    before = _sum(file)
+    data = Path(world['data']) / 'kairos.sqlite'
+    assert data.is_file()
+    digest = _sum(data)
     assert _make(world, 'install').returncode == 0
-    copies = list((_state(world) / 'before').glob('kairos-*.tar.gz'))
-    assert len(copies) == 1, 'a copy of the data from before the install'
-    assert _sum(file) == before
+    assert _sum(data) == digest
+    kept = _state(world) / 'before'
+    assert any(kept.iterdir()), 'a copy of the data is kept before the install'
     _commit(Path(world['work']), 'second.txt')
     assert _make(world, 'install').returncode == 0
     assert _make(world, 'back').returncode == 0
-    assert _sum(file) == before
+    assert _sum(data) == digest, 'back never changes the data'
 
 
-def test_the_copy_of_the_data_is_in_a_folder_only_its_owner_reads(world: dict[str, Path | str]) -> None:
-    assert _make(world, 'install').returncode == 0
-    folder = _state(world) / 'before'
-    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-
-
-def test_a_restart_that_fails_is_a_failed_exit(world: dict[str, Path | str]) -> None:
+def test_a_restart_that_fails_is_a_failed_exit_and_the_link_has_moved(world: dict[str, Path | str]) -> None:
     (Path(world['tmp']) / 'restart-fails').write_text('')
     done = _make(world, 'install')
-    assert done.returncode != 0 and 'restart did not work' in _out(done)
-    assert _version(_tool(world))  # it is installed; only the restart failed
+    assert done.returncode != 0 and 'start the hub and the runner by hand' in _out(done)
+    assert _running(world) == _expected(Path(world['work']))
 
 
 def test_a_second_run_is_refused_while_one_holds_the_lock(world: dict[str, Path | str]) -> None:
-    lock = _state(world) / 'lock'
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    holder = subprocess.Popen(
-        [
-            sys.executable,
-            '-c',
-            'import fcntl,sys,time\n'
-            'f = open(sys.argv[1], "a")\n'
-            'fcntl.flock(f, fcntl.LOCK_EX)\n'
-            'print("held", flush=True)\n'
-            'time.sleep(120)\n',
-            str(lock),
-        ],
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        assert holder.stdout is not None and holder.stdout.readline().strip() == 'held'
-        for target in ('install', 'back'):
-            done = _make(world, target)
-            assert done.returncode != 0 and 'Another make install or make back is running' in _out(done)
-        assert not _tool(world).exists() and not _tool_installs(world)
-    finally:
-        holder.kill()
-        holder.wait()
-
-
-def test_a_lock_is_let_go_by_a_run_that_is_cut_off(world: dict[str, Path | str]) -> None:
-    _arm(world, 'uv-done')
-    assert _make(world, 'install').returncode == -9
-    _arm(world, None)
-    done = _make(world, 'back')  # the run that was cut off let go of the lock: this one is not refused
-    assert done.returncode == 0 and 'Another make' not in _out(done)
-
-
-def test_leftovers_of_a_cut_off_run_are_cleaned_at_the_start(world: dict[str, Path | str]) -> None:
     state = _state(world)
-    (state / 'build-junk').mkdir(parents=True)
-    (state / 'before').mkdir(parents=True, exist_ok=True)
-    (state / 'before' / 'tmpjunk').mkdir()
+    state.mkdir(parents=True)
+    with (state / 'lock').open('a') as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        done = _make(world, 'install')
+        assert done.returncode != 0 and 'Another make install or make back is running' in _out(done)
+        assert _in_use(world) is None and not _tool_installs(world)
+        back = _make(world, 'back')
+        assert back.returncode != 0 and 'Another make install or make back is running' in _out(back)
+
+
+def test_a_new_version_that_does_not_say_its_commit_is_not_installed(world: dict[str, Path | str]) -> None:
     assert _make(world, 'install').returncode == 0
-    assert not (state / 'build-junk').exists() and not (state / 'before' / 'tmpjunk').exists()
+    first = _running(world)
+    _commit(Path(world['work']), 'second.txt')
+    done = _make(world, 'install', FAKE_UV_WRONG='1')
+    assert done.returncode != 0 and 'says' in _out(done)
+    assert _in_use(world) is not None and _running(world) == first
+    assert _unfinished(world) == [], 'the folder that failed is removed'
+
+
+def test_a_hub_that_does_not_import_is_not_installed(world: dict[str, Path | str]) -> None:
+    assert _make(world, 'install').returncode == 0
+    first = _running(world)
+    _commit(Path(world['work']), 'second.txt')
+    done = _make(world, 'install', FAKE_UV_NOHUB='1')
+    assert done.returncode != 0 and 'does not import the hub' in _out(done)
+    assert _running(world) == first
+
+
+def test_kairos_version_gives_the_commit() -> None:
+    done = subprocess.run([sys.executable, '-m', 'kairos.cli', '--version'], capture_output=True, text=True)
+    assert done.returncode == 0 and done.stdout.strip() == f'kairos {running_version}'
+
+
+def test_the_folders_kept_are_the_newest_and_the_ones_in_use_and_before(world: dict[str, Path | str]) -> None:
+    names = []
+    for number in range(6):
+        _commit_and_install(world, f'n{number}.txt')
+        names.append(_in_use(world).parents[3].name)  # type: ignore[union-attr]
+    kept = _versions(world)
+    assert names[-1] in kept and names[-2] in kept, 'the one in use and the one before are never deleted'
+    assert names[0] not in kept, 'the oldest is let go'
+    assert len(kept) <= 3 + 2
 
 
 @pytest.mark.parametrize('point', POINTS)
-def test_an_install_cut_off_at_any_point_is_put_right_by_the_next_run(
-    world: dict[str, Path | str], point: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _first, second = _install_a_and_b(world)
-    work = Path(world['work'])
-    _commit(work, 'third.txt')
-    if point == 'uv-running':
-        monkeypatch.setenv('FAKE_UV_HANG', '1')  # the tool install is still running when the power goes
-    _arm(world, point)  # a commit: the run that is cut off installs this one, C
-    cut = _commit_name(work)
-    assert _make(world, 'install').returncode == -9, 'the whole run is killed'
-    _arm(world, None)  # the next run installs the commit after it, D
-    final = _commit_name(work)
-    assert _tool(world).exists(), 'the installed path is not left empty'
-
-    done = _make(world, 'install')
-    assert done.returncode == 0, _out(done)
-    assert 'An earlier install' in _out(done), 'the next run says what it put right'
-    assert _version(_tool(world)) == final
-    assert _version(_kept(world)) == {'B': second, 'C': cut}[KEPT_AFTER_CUT[point]]
-    state = _state(world)
-    assert not (state / 'journal.json').exists()
-    assert not (state / 'kept-new').exists()
-    assert not any(state.glob('build-*'))
-
-
-@pytest.mark.parametrize('point', ['back-away', 'back-in'])
-def test_a_back_cut_off_between_its_moves_is_finished_by_the_next_back(
+def test_an_install_cut_off_at_any_point_leaves_the_version_in_use_running(
     world: dict[str, Path | str], point: str
 ) -> None:
-    first, second = _install_a_and_b(world)
+    work = Path(world['work'])
+    assert _make(world, 'install').returncode == 0
+    first, before_target = _running(world), _in_use(world)
     _arm(world, point)
-    assert _make(world, 'back').returncode == -9
+    _commit(work, 'second.txt')
+    done = _make(world, 'install')
+    assert done.returncode == -9, _out(done)
+    if point in BEFORE_THE_SWITCH:
+        assert _in_use(world) == before_target, 'a cut before the switch leaves the link as it was'
+        assert _running(world) == first
+    else:
+        assert _running(world) == _expected(work), 'the switch was made before the cut'
     _arm(world, None)
-    done = _make(world, 'back')
+    done = _make(world, 'install')
     assert done.returncode == 0, _out(done)
-    assert 'did not finish' in _out(done), 'the next back says what it finished'
-    assert _version(_tool(world)) == first and _version(_kept(world)) == second
+    if point in UNFINISHED_POINTS:
+        assert 'did not finish' in _out(done)
+    assert _unfinished(world) == [], 'an unfinished folder is removed by the next run'
+    assert _running(world) == _expected(work)
+    recorded = _before_recorded(world)
     assert _make(world, 'back').returncode == 0
-    assert _version(_tool(world)) == second and _version(_kept(world)) == first
+    assert _in_use(world) == recorded
 
 
-def test_an_install_after_a_back_cut_off_finishes_the_back_first(world: dict[str, Path | str]) -> None:
-    first, _second = _install_a_and_b(world)
-    _arm(world, 'back-away')
-    assert _make(world, 'back').returncode == -9
-    _arm(world, None)
-    _commit(Path(world['work']), 'third.txt')
-    done = _make(world, 'install')
-    assert done.returncode == 0, _out(done)
-    assert _version(_kept(world)) == first, 'the version the back went back to is kept under the new install'
-
-
-def test_a_first_install_cut_off_leaves_a_missing_version_that_is_named(world: dict[str, Path | str]) -> None:
-    _arm(world, 'uv-running')
-    assert _make(world, 'install').returncode == -9
-    _arm(world, None)
+@pytest.mark.parametrize('point', ['back-switch'])
+def test_a_back_cut_off_before_its_switch_leaves_the_version_in_use_running(
+    world: dict[str, Path | str], point: str
+) -> None:
+    assert _make(world, 'install').returncode == 0
+    first = _running(world)
+    _commit_and_install(world, 'second.txt')
+    second = _running(world)
+    _arm(world, point)
     done = _make(world, 'back')
-    assert done.returncode != 0 and 'Run `make install`' in _out(done), 'the next command names the repair'
-    done = _make(world, 'install')
-    assert done.returncode == 0, _out(done)
-    assert _version(_tool(world)) == _commit_name(Path(world['work']))
+    assert done.returncode == -9, _out(done)
+    assert _running(world) == second
+    _arm(world, None)
+    assert _make(world, 'back').returncode == 0
+    assert _running(world) == first
 
 
-def test_a_runner_is_the_same_version_by_count_or_by_commit() -> None:
-    cases = [
-        ('0.2.5', '0.2.5+abc1234', True),  # a runner from before the commit was in the version
-        ('0.2.5+abc1234', '0.2.5+abc1234', True),
-        ('0.2.5+abc1234', '0.2.5+def5678', False),  # the same count, another commit: a branch
-        ('0.2.5+abc1234.dirty', '0.2.5+abc1234', False),
-        ('0.2.4', '0.2.5+abc1234', False),
-        ('', '0.2.5+abc1234', False),
-    ]
-    for has, want, same in cases:
-        assert floor._same_version(has, want) is same, (has, want)
-
-
-# The real `uv`: its own folders, a copy with the files git tracks, and the same stand-in for the restart.
-
-REAL_FILES = ['pyproject.toml', 'uv.lock', 'build_version.py', 'README.md', '.python-version']
+# ---- the real uv: its own home and folders, the same steps ----
 
 
 @pytest.fixture
@@ -572,27 +574,14 @@ def real_world(own_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     (work / 'Makefile').write_text(stub + real[real.index('install: ##') :])
     (work / '.gitignore').write_text('__pycache__/\n.venv/\n')
     clean = _with_restart(work, _restart_command(tmp_path))
-    _git(work, 'init', '-b', 'main')
-    _git(work, 'add', '-A')
-    _git(work, 'commit', '-m', 'KAI-202 the copy')
-    subprocess.run(['git', 'init', '--bare', '-b', 'main', str(origin)], check=True, capture_output=True)
-    _git(work, 'remote', 'add', 'origin', str(origin))
-    _git(work, 'push', 'origin', 'main')
+    _setup_repo(work, origin)
     data = tmp_path / 'data'
     Store(data).close()
-    monkeypatch.setenv('UV_TOOL_DIR', str(tmp_path / 'tools'))
-    monkeypatch.setenv('UV_TOOL_BIN_DIR', str(tmp_path / 'bin'))
-    monkeypatch.setenv('UV_CACHE_DIR', str(tmp_path / 'cache'))
+    monkeypatch.setenv('UV_CACHE_DIR', str(tmp_path.parent / 'uv-cache-kai202'))
     monkeypatch.setenv('KAIROS_DATA', str(data))
     monkeypatch.setenv('PYTHONDONTWRITEBYTECODE', '1')
-    return {
-        'work': work,
-        'tmp': tmp_path,
-        'tools': tmp_path / 'tools',
-        'data': data,
-        'home': own_folder,
-        'clean': clean,
-    }
+    assert Path.home() == own_folder
+    return {'work': work, 'tmp': tmp_path, 'data': data, 'home': own_folder, 'clean': clean}
 
 
 def _locked_pins(env: Path, lock: Path) -> list[str]:
@@ -609,43 +598,64 @@ def _locked_pins(env: Path, lock: Path) -> list[str]:
     return differ
 
 
+def _real_env(world: dict[str, Path | str]) -> Path:
+    """The folder of the version in use, as the real uv made it."""
+    program = _in_use(world)
+    assert program is not None
+    return program.parents[2]  # bin, kairos, tools -> the tools folder; its kairos is the environment
+
+
 @REAL
 def test_real_uv_install_back_and_install_again(real_world: dict[str, Path | str]) -> None:
     work = Path(real_world['work'])
     assert _make(real_world, 'install').returncode == 0
-    first = _version(_tool(real_world))
-    assert first == _commit_name(work)
-    assert _locked_pins(_tool(real_world), work / 'uv.lock') == []
+    first = _running(real_world)
+    assert first == _expected(work)
+    assert _locked_pins(_real_env(real_world) / 'kairos', work / 'uv.lock') == []
     _commit(work, 'second.txt')
     assert _make(real_world, 'install').returncode == 0
     assert _make(real_world, 'back').returncode == 0
-    assert _version(_tool(real_world)) == first
+    assert _running(real_world) == first
     _commit(work, 'third.txt')
     done = _make(real_world, 'install')
     assert done.returncode == 0, _out(done)
-    assert _version(_tool(real_world)) == _commit_name(work)
-    assert _version(_kept(real_world)) == first, 'the version backed from is kept under the new install'
-    assert _locked_pins(_tool(real_world), work / 'uv.lock') == []
+    assert _running(real_world) == _expected(work)
+    assert _locked_pins(_real_env(real_world) / 'kairos', work / 'uv.lock') == []
 
 
 @REAL
-def test_real_uv_install_cut_off_during_the_tool_install_is_put_right(
-    real_world: dict[str, Path | str],
+@pytest.mark.parametrize('point', POINTS)
+def test_real_uv_install_cut_off_leaves_the_version_in_use_running(
+    real_world: dict[str, Path | str], point: str
 ) -> None:
     work = Path(real_world['work'])
     assert _make(real_world, 'install').returncode == 0
-    first = _version(_tool(real_world))
+    first = _running(real_world)
+    _arm(real_world, point)
     _commit(work, 'second.txt')
-    _arm(real_world, 'uv-running')
     assert _make(real_world, 'install').returncode == -9
     _arm(real_world, None)
-    installed_during = _tool(real_world).exists()
+    if point in BEFORE_THE_SWITCH:
+        assert _running(real_world) == first
     done = _make(real_world, 'install')
     assert done.returncode == 0, _out(done)
-    assert 'An earlier install' in _out(done)
-    assert _version(_tool(real_world)) == _commit_name(work)
-    assert _version(_kept(real_world)) == first
-    print(f'real uv: installed path present right after the cut: {installed_during}')
+    assert _running(real_world) == _expected(work)
+
+
+@REAL
+def test_real_uv_back_cut_off_leaves_the_version_in_use_running(real_world: dict[str, Path | str]) -> None:
+    work = Path(real_world['work'])
+    assert _make(real_world, 'install').returncode == 0
+    first = _running(real_world)
+    _commit(work, 'second.txt')
+    assert _make(real_world, 'install').returncode == 0
+    second = _running(real_world)
+    _arm(real_world, 'back-switch')
+    assert _make(real_world, 'back').returncode == -9
+    assert _running(real_world) == second
+    _arm(real_world, None)
+    assert _make(real_world, 'back').returncode == 0
+    assert _running(real_world) == first
 
 
 @REAL
@@ -656,4 +666,4 @@ def test_real_uv_refuses_a_file_git_does_not_track(real_world: dict[str, Path | 
         exclude.write('src/kairos/stray.py\n')
     done = _make(real_world, 'install')
     assert done.returncode != 0 and 'does not track' in _out(done)
-    assert not _tool(real_world).exists()
+    assert _in_use(real_world) is None

@@ -118,17 +118,25 @@ On the machine of the hub, in a checkout of the main branch that is clean and ex
 make install
 ```
 
-It refuses a folder that is not clean, or whose commit is not exactly `refs/remotes/origin/main` after a fetch, and says what to do about it. Files that are not shown by git's settings count too: an untracked file always refuses it. A detached checkout exactly at `origin/main` is accepted. Then it runs `make check`, and installs nothing if that fails. It installs with the versions `uv.lock` names, not with newer ones, and refuses a build that holds a file git does not track. The version it shows is the count of commits and the commit itself, such as `0.2.308+6bbb348`, so a version from a branch cannot pass for main's. Then it restarts the hub and the runner. If the restart fails, the install is still in place, the command says so, and it exits with an error: start the hub and the runner by hand.
+It refuses a folder that is not clean, or whose commit is not exactly `refs/remotes/origin/main` after a fetch, and says what to do about it. Files that are not shown by git's settings count too: an untracked file always refuses it. A detached checkout exactly at `origin/main` is accepted. Then it runs `make check`, and installs nothing if that fails. It installs with the versions `uv.lock` names, not with newer ones, and refuses a build that holds a file git does not track. The version is the count of commits and the commit itself, such as `0.2.308+6bbb348`, so a version from a branch cannot pass for main's: `kairos --version` says it.
 
-The version it replaces is kept. To put that one back, run this in the same folder, and the hub and the runner are restarted:
+Each version gets a folder of its own under `~/.local/state/kairos/install/versions`, made at the place where it stays and never written to again. The new folder is checked first: the program starts and says its commit, and the hub can be imported. Only then is `~/.local/bin/kairos`, the program that the hub and the runner start, moved to it, with one rename. Then the hub and the runner are restarted. If the restart fails, the install is still in place, the command says so, and it exits with an error: start the hub and the runner by hand.
+
+The version it replaces is kept: it is the version before. To put that one back, run this in the same folder, and the hub and the runner are restarted:
 
 ```sh
 make back
 ```
 
-Only one of `make install` and `make back` runs at a time; a second one is refused until the first has finished. A run that is cut off, by a power cut or a kill, is found by the next command, which puts right what it can and says what it did. If the installed Kairos is missing with no copy to put back, the command says so and names `make install`, which installs it again. The hub is down until then.
+`make back` moves the link to the version before the one in use, and changes nothing else; the folders stay. The newest three versions are kept, and the one in use and the one before it are never let go.
 
-Neither command changes the data. Before each install a copy of it goes to `~/.local/state/kairos/install/before`, with the newest fourteen kept. A version may not read what a newer one wrote, so going back can leave the data as the newer version left it, and `make back` says so. Only one version is kept, as a full copy of the installed one; it is let go only once the new one is in place and checked. Restoring the copy from before the install loses everything that came after it, and that choice is yours.
+Only one of `make install` and `make back` runs at a time; a second one is refused until the first has finished. A run that is cut off, by a power cut or a kill, leaves the link where it was, so the version in use keeps running. The next command removes the unfinished folder and says so.
+
+Neither command changes the data. Before each install a copy of it goes to `~/.local/state/kairos/install/before`, with the newest fourteen kept. A version may not read what a newer one wrote, so going back can leave the data as the newer version left it, and `make back` says so. Restoring the copy from before the install loses everything that came after it, and that choice is yours.
+
+A Kairos that plain `uv tool install` made has no folder of its own. The first install leaves that one where it is, and `make back` starts it again. On the hub, `uv tool list` shows uv's own folder, which after the first install is not the one in use.
+
+Do not run `uv tool upgrade kairos` or `uv tool install` for Kairos on the hub. uv writes `~/.local/bin/kairos` itself, and it would move the link to its own folder without the checks above. Use `make install`.
 
 Then, on every other machine, `uv tool upgrade kairos`, and start its runner again: `systemctl --user restart kairos-runner`, or on a Mac stop it with Ctrl-C and run `kairos runner`. A machine gets no work until it has the same version as the hub. The first page shows which version each runner has, and marks one that differs. The hub never updates a machine: you do. A runner that says only the count of its version, from before the commit was in it, is the same as a hub with that count.
 

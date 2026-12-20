@@ -12,6 +12,7 @@ from typing import NoReturn
 
 import uvicorn
 
+from kairos import __version__
 from kairos.backup import copy_to
 from kairos.errors import Refused
 from kairos.hub import Server, make_hub
@@ -136,6 +137,7 @@ class Commands(argparse.ArgumentParser):
 
 def build() -> argparse.ArgumentParser:
     top = Commands(prog='kairos', description='An AI factory for software projects.')
+    top.add_argument('--version', action='version', version=f'kairos {__version__}')
     commands = top.add_subparsers(required=True)
 
     one = commands.add_parser('hub', help='run the factory itself')
