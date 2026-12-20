@@ -6,11 +6,12 @@ These start no runner. The second one writes and reads a runner file, but only a
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import shelter
+from conftest import shelter, sheltered
 
 from kairos.runner import config
 from kairos.runner.agents.claude_code import ClaudeCode, _clean_environment
@@ -147,3 +148,73 @@ def test_the_runners_report_of_others_runs_the_same_clean_call(
     seen = _recorded(log)
     assert seen['HOME'] == str(home)
     assert 'ANTHROPIC_API_KEY' not in seen
+
+
+needs_tmux = pytest.mark.skipif(shutil.which('tmux') is None, reason='no tmux here')
+
+
+def _tmux(folder: Path, *words: str) -> subprocess.CompletedProcess[str]:
+    """tmux on this folder's own socket, as a session of the tests would reach it."""
+    return subprocess.run(
+        ['tmux', *words],
+        env={**os.environ, 'TMUX_TMPDIR': str(folder)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def _a_server_in(folder: Path) -> None:
+    done = _tmux(folder, 'new-session', '-d', '-s', 'probe', 'sleep 60')
+    assert done.returncode == 0, done.stderr
+
+
+def _has_a_server(folder: Path) -> bool:
+    return _tmux(folder, 'has-session', '-t', 'probe').returncode == 0
+
+
+def _stop(folder: Path) -> None:
+    _tmux(folder, 'kill-server')
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+@needs_tmux
+def test_undoing_a_tests_own_changes_ends_and_removes_only_the_shelters_folder(tmp_path: Path) -> None:
+    """A stand-in for a live folder, with a server on it, is not touched when a test undoes its changes."""
+    other = Path(tempfile.mkdtemp(prefix='kt-', dir='/tmp'))  # a stand-in for a live folder
+    _a_server_in(other)
+    change = pytest.MonkeyPatch()
+    try:
+        with sheltered(tmp_path / 'own') as home:
+            ours = Path(os.environ['TMUX_TMPDIR'])
+            _a_server_in(ours)
+            change.setenv('TMUX_TMPDIR', str(other))
+            change.setenv('HOME', str(tmp_path / 'live'))
+            change.setenv('KAIROS_RUNNER', str(tmp_path / 'live' / 'runner.toml'))
+            change.undo()  # the test's own undo: the shelter's values come back, not the live ones
+            assert os.environ['TMUX_TMPDIR'] == str(ours)
+            assert os.environ['HOME'] == str(home)
+            assert os.environ['KAIROS_RUNNER'] == str(home.parent / 'runner.toml')
+            change.setenv('TMUX_TMPDIR', str(other))  # then set to the stand-in again, and not undone
+        assert not ours.exists()
+        assert _has_a_server(other)
+    finally:
+        change.undo()
+        _stop(other)
+
+
+@needs_tmux
+def test_ending_the_shelter_leaves_a_folder_a_test_set_and_its_server_alone(tmp_path: Path) -> None:
+    other = Path(tempfile.mkdtemp(prefix='kt-', dir='/tmp'))  # a stand-in for a live folder
+    _a_server_in(other)
+    change = pytest.MonkeyPatch()
+    try:
+        with sheltered(tmp_path / 'own'):
+            ours = Path(os.environ['TMUX_TMPDIR'])
+            _a_server_in(ours)
+            change.setenv('TMUX_TMPDIR', str(other))  # set to the stand-in, and not undone
+        assert not ours.exists()
+        assert _has_a_server(other)
+    finally:
+        change.undo()
+        _stop(other)
