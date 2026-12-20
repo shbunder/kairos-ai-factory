@@ -247,7 +247,7 @@ What is different there:
 
 A session is given a short list of the runner's environment, and nothing else of it. The list is `SESSION_NAMES` in `src/kairos/runner/config.py`:
 
-- **The way to programs and to its home:** `PATH`, `HOME` (on Linux Claude Code keeps its sign-in in `~/.claude`, on a Mac in the Keychain, which needs no variable; git and uv find their settings under it), `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TMUX_TMPDIR`, and the `XDG_*` folders for config, cache, data and state.
+- **The way to programs and to its home:** `PATH`, `HOME` (on Linux Claude Code keeps its sign-in in `~/.claude`; on a Mac it is in the Keychain, and that a session reaches it with no variable was not tried; git and uv find their settings under `HOME`), `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TMUX_TMPDIR`, and the `XDG_*` folders for config, cache, data and state.
 - **Language and terminal:** `LANG`, `LC_*`, `TERM`, `TZ`.
 - **The way out to the internet:** the proxy addresses (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and `ALL_PROXY`, in both cases) and the certificate files a machine trusts (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` and the like).
 - **What the factory gives the session:** its own key and the hub's address, and nothing else of the hub.
@@ -258,10 +258,10 @@ A project or a machine that needs more names it. In `runner.toml`, `pass_env` li
 
 Every program the runner starts for a session takes this list: the first start, a wake-up, a session on a schedule, a session in Claude's cloud, and its window. The project's setup command is run by the session itself, so it has the same list.
 
-**What holds today, and what it costs.** The runner's own `git` that fetches a repository for a folder keeps the runner's environment, so the runner still fetches with its agent on a Mac. A session's `git push` does not:
+**What holds today, and what it costs.** The runner's own `git` that fetches a repository for a folder keeps the runner's environment, so the runner still fetches with its agent on a Mac. A session's `git push` gets the list and no agent. The settings page's check of pushing is tried with the same list, so it says what a session can do.
 
-- *On the server*, a push over SSH takes the key file in the owner's `~/.ssh`, which needs no agent. A push to a repository on the same machine works, as the test shows. A push to GitHub over SSH from the server has not been run here.
-- *On a Mac*, a push to an SSH address needs the agent. Without `pass_env = ["SSH_AUTH_SOCK"]`, a session's push over SSH fails, and it says so; a cloud session's push fails the same way, since its branch is pushed from the runner's copy with the same list. Naming `SSH_AUTH_SOCK` makes it work, and then every session on that machine has the agent, which is what this list takes away. That choice is the owner's. A push over `https`, with a credential helper that reads the Keychain, is the other way; not tried, as there is no Mac here.
+- *On the server*, a push over SSH takes the key file in the owner's `~/.ssh`, which needs no agent. A push to a repository on the same machine works, as the test shows. A dry-run push to GitHub over SSH, with only `PATH` and `HOME` in the environment, went through; a real push was not made.
+- *On a Mac*, not tried: there is no Mac here. Read from how `ssh` works, not run: a key file with no passphrase is used without the agent, so its push works; a key with a passphrase needs the agent. Without `pass_env = ["SSH_AUTH_SOCK"]` in `runner.toml`, a push that needs the agent fails, and the session says so. A cloud session whose branch push fails does not start. Naming `SSH_AUTH_SOCK` makes the agent push work, and then every session on that machine has the agent, which is what this list takes away. That choice is the owner's. A push over `https`, with a credential helper that reads the Keychain, is the other way; not tried.
 
 Until a session has its own git credential (KAI-228), this is the trade: a Mac that pushes over SSH gives sessions the agent by naming it, or its sessions cannot push.
 

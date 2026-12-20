@@ -39,11 +39,21 @@ def _hash(value: Any) -> str:
 
 
 def script(environment: dict[str, str], command: list[str]) -> str:
-    """What the window runs: Claude Code with exactly this environment. tmux hands down what its server had,
-    which may be an agent or a bus of somebody's login, so the program starts with `env -i`, nothing else."""
-    given = [f'{name}={value}' for name, value in environment.items() if name.isidentifier()]
-    start = ['exec', 'env', '-i', *given, *command]  # shlex quotes each word once, values included
-    return '\n'.join(['#!/bin/sh', shlex.join(start), ''])
+    """What the window runs: Claude Code with exactly this environment, and no value on any command line. tmux
+    hands down what its server had, which may be an agent or a bus of somebody's login, so the script first
+    starts itself again under `env -i` with nothing but a mark, and then sets what is given. The values are in
+    this file, which only the owner of the folder can read; a process list shows at most the script's path."""
+    lines = [
+        '#!/bin/sh',
+        '# Only the owner of this folder can read this file: it holds what the session is given.',
+        'if [ "${KAIROS_CLEARED:-}" != 1 ]; then exec env -i KAIROS_CLEARED=1 sh "$0"; fi',
+        'unset KAIROS_CLEARED',
+    ]
+    lines += [
+        f'export {name}={shlex.quote(value)}' for name, value in environment.items() if name.isidentifier()
+    ]
+    lines.append(shlex.join(['exec', *command]))
+    return '\n'.join([*lines, ''])
 
 
 def tmux(*words: str, text: str | None = None) -> str:

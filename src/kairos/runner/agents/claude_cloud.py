@@ -102,13 +102,13 @@ class ClaudeCloud(ClaudeCode):
     def farewell(self, owner: bool) -> str:
         return json.dumps({'stop': True, 'owner': owner})
 
-    def state(self) -> Row:
+    def state(self, environment: dict[str, str]) -> Row:
         return {}  # the sign-in and the plan are those of Claude Code on this machine
 
     def connect(self, address: str, key: str) -> None:
         """Nothing: the sessions a person opens on this machine are Claude Code's own."""
 
-    def others(self) -> list[Row]:
+    def others(self, environment: dict[str, str]) -> list[Row]:
         return []
 
 

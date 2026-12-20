@@ -5,6 +5,8 @@ person exported. None of that goes to a session. A machine that needs one of the
 """
 
 import json
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -18,6 +20,7 @@ from kairos.runner.agents import Order, claude_window
 from kairos.runner.agents.claude_cloud import ClaudeCloud
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.config import Config
+from kairos.runner.run import Runner
 from kairos.runner.session import Running
 
 # Made up: none of these is a value of a real machine.
@@ -121,6 +124,86 @@ def test_the_window_a_cloud_session_runs_in_has_none_of_them(
 
     assert 'KEPT=yes' in out
     assert 'SSH_AUTH_SOCK' not in out and 'MADE_UP_SECRET' not in out
+
+
+def test_a_session_woken_up_gets_none_of_them(tmp_path: Path, runner_environment: None, monkeypatch) -> None:
+    """The road that follows a session again after this machine was away: its order is the one a session
+    is woken up with, and that order is built from the list as well."""
+    seen: list[Order] = []
+
+    class Remembers:
+        id = 'claude-code'
+        far = False
+
+        def there(self) -> bool:
+            return True
+
+        def away(self, order: Order) -> bool:
+            seen.append(order)
+            return False
+
+    monkeypatch.delenv('SSL_CERT_FILE')  # the made-up file of the fixture is not there: a Runner reads it
+    root = tmp_path / 'kairos'
+    begun = root / 'sessions' / 'sess-1' / 'begun'
+    begun.parent.mkdir(parents=True)
+    begun.write_text(json.dumps({'agent': 'claude-code', 'folder': str(tmp_path), 'first': ''}))
+    runner = Runner(config(root=root), {'claude-code': Remembers()})
+    monkeypatch.setattr(runner, 'tell', lambda *_: '')
+
+    runner._look({'session': 'sess-1'})
+
+    assert len(seen) == 1
+    assert not [name for name in LEAKS if name in seen[0].environment]
+    assert 'PATH' in seen[0].environment
+
+
+def test_no_value_the_window_gives_stands_on_a_command_line(tmp_path: Path, runner_environment: None) -> None:
+    """A process list shows the arguments of every program. The values of a window are in its script, which
+    only the owner of the folder reads: a stand-in for `env` records each argument it is given."""
+    made_up = 'made-up-window-value'
+    real_env = shutil.which('env')
+    assert real_env is not None
+    bin, log = tmp_path / 'bin', tmp_path / 'arguments.log'
+    bin.mkdir()
+    wrapper = bin / 'env'
+    wrapper.write_text(
+        '#!/bin/sh\n'
+        + f'printf "%s\\n" "$*" >> {shlex.quote(str(log))}\n'
+        + f'exec {shlex.quote(real_env)} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    start = tmp_path / 'start.sh'
+    start.write_text(claude_window.script({'KEPT': made_up}, ['sh', '-c', 'env']))
+
+    out = subprocess.run(
+        ['sh', str(start)], capture_output=True, text=True, env={'PATH': f'{bin}:/usr/bin:/bin'}
+    ).stdout
+
+    assert f'KEPT={made_up}' in out  # it arrives in the window ...
+    assert log.exists() and made_up not in log.read_text()  # ... and on no command line
+    # The wrapper is on PATH only before the script clears it, so the text is checked as well: the value
+    # is written only as an `export`, in the file that only the owner of the folder can read.
+    text = start.read_text()
+    assert [line for line in text.splitlines() if made_up in line] == [f'export KEPT={shlex.quote(made_up)}']
+
+
+def test_the_runners_own_calls_of_claude_are_given_the_list(
+    runner_environment: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner asks Claude Code its version, sign-in, plan and sessions with what a session is given."""
+    asked: list[dict[str, str]] = []
+
+    def record(*command: str, env: dict[str, str] | None = None, **_: object) -> str:
+        asked.append(env or {})
+        return ''
+
+    monkeypatch.setattr('kairos.runner.agents.claude_code.ask', record)
+    given = config().session_environment()
+    ClaudeCode().state(given)
+    ClaudeCode().others(given)
+
+    assert len(asked) >= 4
+    assert not [name for name in LEAKS if any(name in env for env in asked)]
 
 
 def test_a_machine_may_name_a_variable_to_hand_on(tmp_path: Path, runner_environment: None) -> None:

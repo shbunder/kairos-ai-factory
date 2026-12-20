@@ -495,14 +495,16 @@ class Runner:
 
     def _look_at_plan(self) -> None:
         state: Row = {}
+        given = self.config.session_environment()  # the probes of Claude Code are asked as a session is given
         for agent in self.agents.values():
-            state |= agent.state()
+            state |= agent.state(given)
         self._state = state
 
     def _others(self) -> list[Row] | None:
         out = []
+        given = self.config.session_environment()
         for agent in self.agents.values():
-            listed = agent.others()
+            listed = agent.others(given)
             if listed is None:
                 return None
             for one in listed:
@@ -522,7 +524,10 @@ class Runner:
                     self._fetched[project['id']] = time.monotonic()
                     self._setup[project['id']] = {'fetch': 'not tried yet', 'push': ''}
                     self.spaces.refresh(project['id'], project['repo'])
-                    self._setup[project['id']] = {'fetch': '', 'push': self.spaces.cannot_push(project['id'])}
+                    self._setup[project['id']] = {
+                        'fetch': '',
+                        'push': self.spaces.cannot_push(project['id'], self.config.session_environment()),
+                    }
                     for gone in self.spaces.tidy(project['id'], project['branch'], project['closed']):
                         say(f'{project["id"]}: removed the folder of the finished branch {gone}')
                 out[project['id']] = self.spaces.branches(project['id'], project['branch'])
