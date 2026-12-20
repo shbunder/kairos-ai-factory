@@ -942,3 +942,20 @@ def test_the_tool_reads_the_list_and_puts_a_line_on_changes_it_and_takes_it_off(
     ok, said = call(hub, 'schedule', key, project=project, name='Dead links', remove=True)
     assert ok and lines(said) == []
     assert not call(hub, 'schedule', key, project=project, name='Dead links', remove=True)[0]
+
+
+def test_a_run_that_waits_only_for_a_place_names_its_machine_for_whoever_hands_out_work(box: Store) -> None:
+    assert floor.machines_a_run_waits_for(box) == set()
+    floor.hello(box, 'box', {**BOX, 'room': 1})
+    one = line(box)
+    assert floor.machines_a_run_waits_for(box) == set()  # there is room: it starts in a moment
+    tickets.add(box, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    floor.start(box, OWNER, 'thing', 'T-1')  # takes the one place
+    assert schedule.start(box) == []
+    assert 'is full' in why(box)
+    assert floor.machines_a_run_waits_for(box) == {'box'}
+    box.set('schedule', {'id': one['id']}, due=now() + HOUR)
+    assert floor.machines_a_run_waits_for(box) == set()  # not due
+    box.set('schedule', {'id': one['id']}, due=now() - 60)
+    projects.update(box, OWNER, 'thing', settings={'sessions_per_day': 1})
+    assert floor.machines_a_run_waits_for(box) == set()  # the day is full: a free place would not start it

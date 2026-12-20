@@ -1111,6 +1111,25 @@ def why_no_run(store: Store, line: Row) -> Reason | None:
     return why_not(Scene(store, line['project']), _wish_of(line))
 
 
+def machines_a_run_waits_for(store: Store) -> set[str]:
+    """The machines where a session on a schedule is due and waits for nothing but a place. Whoever hands
+    out work by itself starts no ticket there: so the next place that comes free is the run's, in every
+    project that shares the machine."""
+    held: set[str] = set()
+    for line in store.all(
+        'SELECT s.* FROM schedule s JOIN projects p ON p.id = s.project WHERE s.due <= ? AND p.archived = 0',
+        now(),
+    ):
+        here, wish = Scene(store, line['project']), _wish_of(line)
+        if any(rule(here, wish) for rule in RUN_STOPS if rule is not _no_machine):
+            continue  # something else holds it: a free place would not start it
+        why = _place(here, wish)[1]
+        if why and why.rule == 'room':
+            able = _able_machines(here.machines, here.settings, wish.machine, wish.role)[0]
+            held |= {m['id'] for m in able if _takes(m, here.project['repo'])}
+    return held
+
+
 def _wish_of(line: Row) -> Wish:
     return Wish(NO_TICKET, KAIROS, line['role'], line['machine'], line)
 
