@@ -197,8 +197,8 @@ def _restart_words(store: Store, name: str, one: Row, unheard: list[Row], restar
     for ask in unheard:
         _log(
             store, one['id'], 'trouble',
-            f'The machine restarted before the answer to "{ask["question"]}" reached its program: the answer'
-            ' is given to it as words, and the request did not run.',
+            f'The machine restarted before the answer to {spoken._quoted(ask["question"])}'
+            ' reached its program: the answer is given to it as words, and the request did not run.',
         )  # fmt: skip
     if is_lead(one):
         said = [spoken.by(KAIROS, 'restarted')] if restarted else []
@@ -217,9 +217,8 @@ def _restart_words(store: Store, name: str, one: Row, unheard: list[Row], restar
 
 def _answer_words(ask: Row) -> str:
     """A permission's answer, as words for the session that asked, which must go on without the request."""
-    who = f'{ask["answered_by"]}, a member of this project,' if ask['invited'] else 'The owner'
     return (
-        f'{who} answered "{ask["question"]}" with: {ask["answer"]}\n'
+        f'The owner answered {spoken._quoted(ask["question"])} with: {ask["answer"]}\n'
         'That answer did not reach the program that asked: the machine restarted first, so the request did'
         ' not run. Ask again if you still need it.'
     )
@@ -227,8 +226,7 @@ def _answer_words(ask: Row) -> str:
 
 def _answer_entry(ask: Row) -> spoken.Entry:
     """The same for the orchestrator, which is told what its owner or member said in its own message."""
-    who = Who(ask['invited'], ask['answered_by']) if ask['invited'] else OWNER
-    return spoken.by(who, 'answer', ask['answer'], question=ask['question'])
+    return spoken.by(OWNER, 'answer', ask['answer'], question=ask['question'])
 
 
 def leave(store: Store, name: str) -> None:
