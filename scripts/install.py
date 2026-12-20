@@ -9,8 +9,8 @@ If anything fails before the restart, the version that was there is put back.
 touched. A version may not read what a newer one wrote, so the copy made before the install is kept in
 `~/.local/state/kairos/install/before`: restoring it is the owner's choice, and loses what came since.
 
-Standard library only, so `back` works from any folder. `KAIROS_RESTART` replaces the restart command, for the
-tests. Nothing here reads a key or a sign-in.
+Standard library only, so `back` works from any folder. `INSTALL_RESTART` replaces the restart command,
+for the tests. It is not a KAIROS name, so no session is given it. Nothing here reads a key or a sign-in.
 """
 
 import os
@@ -195,7 +195,7 @@ def _version_of(env: Path) -> str | None:
 
 
 def _restart() -> None:
-    command = shlex.split(os.environ.get('KAIROS_RESTART') or RESTART)
+    command = shlex.split(os.environ.get('INSTALL_RESTART') or RESTART)
     if subprocess.run(command).returncode:
         print('The restart did not work: start the hub and the runner by hand.', file=sys.stderr)
 
