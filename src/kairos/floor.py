@@ -14,6 +14,7 @@ from collections import Counter
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import cached_property
 from itertools import groupby
 from pathlib import Path
@@ -173,6 +174,22 @@ def _is_plan(value: Any) -> bool:
     )
 
 
+def _is_windows(value: Any) -> bool:
+    """Plain numbers and words only: which window and what it is called, how long it lasts in seconds, percent
+    used, and the reset and read times in unix seconds. A line without a length is from an older runner: it
+    holds nothing, and it is no error."""
+    return type(value) is list and all(
+        type(one) is dict
+        and type(one.get('window')) is str
+        and type(one.get('label', '')) is str
+        and ('length' not in one or (type(one['length']) in (int, float) and one['length'] > 0))
+        and type(one.get('used')) in (int, float)
+        and type(one.get('resets')) is int
+        and type(one.get('seen')) is int
+        for one in value
+    )
+
+
 def _is_names(value: Any) -> bool:
     return type(value) is list and all(type(one) is str for one in value)
 
@@ -183,6 +200,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'agents': _is_names,
     'room': lambda v: type(v) is int,
     'plan': _is_plan,
+    'windows': _is_windows,
     'signed_in_until': lambda v: type(v) in (int, float),
     'setup': lambda v: type(v) is dict,
     'repos': _is_names,
@@ -639,6 +657,8 @@ def why_not(here: Scene, wish: Wish) -> Reason | None:
     try:
         if why := next((why for rule in STOPS if (why := rule(here, wish))), None):
             return why
+        if why := _plan_holds(here, wish):  # the reserve, and the plan nearly used up: one place
+            return why
         if wish.who.kind != KAIROS.kind:
             return None
         return next((replace(why, starts=True) for rule in HOLDS if (why := rule(here, wish))), None)
@@ -784,9 +804,28 @@ def _is_archived(here: Scene, wish: Wish) -> Reason | None:
     return Reason('archived', 'This project is archived, so no session on a schedule starts in it.')
 
 
-def _plan_is_full(here: Scene, wish: Wish) -> Reason | None:
-    """It also keeps the orchestrator from being woken to hand out work."""
-    if not (wish.line or here.settings['coordinator']):
+FRESH = 1200.0  # seconds: a runner reads the plan every ten minutes, so older numbers are old
+
+
+def _by_the_factory(store: Store, who: Who) -> bool:
+    """Kairos itself, or the orchestrator that hands work out. Not the owner, who starts what they choose."""
+    if who.kind == KAIROS.kind:
+        return True
+    row = store.one('SELECT role FROM sessions WHERE id = ?', who.session) if who.session else None
+    return bool(row and row['role'] == crew.ORCHESTRATOR)
+
+
+def _plan_holds(here: Scene, wish: Wish | None) -> Reason | None:
+    """The one place that says whether the Claude plan holds back a start, words, or the wake-up of a lead.
+    `wish` is what would start; None is the wake-up of a lead by Kairos. The first of these that holds is the
+    reason. The owner's reserve on each window holds every such thing of Kairos and of the orchestrator, and
+    it is nothing at the reset. A plan nearly used up (from PLAN_FULL on) holds what Kairos starts by itself,
+    and the wake-ups of leads. Nothing here holds the owner's own starts."""
+    if why := _reserve(here, wish):
+        return why
+    if wish is not None and not (
+        wish.who.kind == KAIROS.kind and (wish.line or here.settings['coordinator'])
+    ):
         return None
     for place in here.machines:
         if place['on'] and (line := _full_line(place)):
@@ -796,8 +835,67 @@ def _plan_is_full(here: Scene, wish: Wish) -> Reason | None:
                 'plan',
                 f'The Claude plan on {place["name"]} is {line["percent"]}% used{which}. From {PLAN_FULL}% on'
                 f' Kairos starts nothing, until {until}.',
+                starts=wish is not None and not wish.line,
             )
     return None
+
+
+def reserve_gap(store: Store, settings: Row) -> str:
+    """Said on the board and the settings page: while a reserve is set, a machine that is on and gives no
+    readable window holds nothing, so the reserve does not hold there. '' when there is nothing to say."""
+    percent = settings['reserve']
+    if not percent:
+        return ''
+    names = [
+        m['name'] for m in machines(store)
+        if m['on'] and not any(line.get('length') for line in m['report'].get('windows') or [])
+    ]  # fmt: skip
+    if not names:
+        return ''
+    who = names[0] if len(names) == 1 else f'{", ".join(names[:-1])} and {names[-1]}'
+    plan = 'The Claude plan' if len(names) == 1 else 'The Claude plans'
+    holds = 'has no readable window' if len(names) == 1 else 'have no readable window'
+    return f'{plan} on {who} {holds}, so the reserve of {percent}% holds nothing there.'
+
+
+def _reserve(here: Scene, wish: Wish | None) -> Reason | None:
+    """The owner's reserve on each window of the Claude plan (the setting `reserve`, in percent; 0 is off).
+    Less left than the reserve: nothing starts by itself or by the orchestrator, until the window resets.
+    The reserve shrinks with the time left in the window, so it is nothing at the reset.
+
+    What is left only goes down until a reset. So a reading that was under the reserve when it was read holds
+    until that reset, also when it is old. An old reading that was above it holds nothing; a missing one holds
+    nothing either. Once a window has reset, what was read of it counts for nothing."""
+    percent = here.settings['reserve']
+    if not percent or (wish is not None and not _by_the_factory(here.store, wish.who)):
+        return None
+    at = now()
+    for place in here.machines:
+        for line in (place['report'].get('windows') or []) if place['on'] else []:
+            if why := _window_holds(percent, place['name'], line, at):
+                return why
+    return None
+
+
+def _window_holds(percent: int, machine: str, line: Row, at: float) -> Reason | None:
+    """`length` is how long the window lasts, as the runner names it. Without it, nothing holds."""
+    if line['resets'] <= at or not line.get('length'):
+        return None
+    fresh = at - line['seen'] <= FRESH
+    # An old reading is held to what it was when it was read: then it was under the reserve or it was not.
+    read = at if fresh else line['seen']
+    reserve = percent * min(1.0, (line['resets'] - read) / line['length'])
+    left = 100 - line['used']
+    if left >= reserve:
+        return None
+    until = datetime.fromtimestamp(line['resets']).strftime('%b %d, %H:%M')
+    old = '' if fresh else f' The reading is {int((at - line["seen"]) // 60)} minutes old.'
+    return Reason(
+        'reserve',
+        f'The Claude plan on {machine} has {left:.0f}% left of {line.get("label", "the window")}, and the'
+        f' reserve the owner keeps is {reserve:.0f}% now. Until it resets, on {until}, nothing starts by'
+        f' itself or by the orchestrator.{old}',
+    )
 
 
 def _not_by_itself(here: Scene, wish: Wish) -> Reason | None:
@@ -816,13 +914,13 @@ STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
 )  # fmt: skip
 # What the board says of a free ticket. It stops nobody who may hand out work.
 HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _is_archived, _plan_is_full, _not_by_itself,
+    _is_archived, _not_by_itself,
 )  # fmt: skip
 
 # The same for a session on a schedule, which has no ticket.
 RUN_STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
     _is_archived, _no_role, _run_before, _no_machine, _day_is_full, _agent_is_busy,
-    _plan_is_full,
+    _plan_holds,
 )  # fmt: skip
 
 
@@ -1343,6 +1441,10 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str, said: list[Any], 
             _check_agent(store, one['project'], one['role'])
         elif leaving(store, id):
             raise Refused('This session is being stopped, so it hears nothing more.', 409)
+        if one['state'] not in AT_WORK and (why := _plan_holds(
+            Scene(store, one['project']), Wish(NO_TICKET, who, one['role'])
+        )):  # fmt: skip
+            raise Refused(why.text, 409)  # words that would start a turn wait for the plan, as a start does
         if one['state'] in OVER and one['ticket']:
             tickets.claim(store, OWNER, one['project'], one['ticket'], id, asked=who)
         job = _tell(store, one, 'say', told or text, said)
@@ -1916,6 +2018,8 @@ def _start_lead(store: Store, who: Who, talk: Talk, entries: list[spoken.Entry])
     settings = projects.get(store, project)['settings']
     crew.check_lead(settings, lead)
     _check_may_start(who, talk.person)
+    if why := _plan_holds(Scene(store, project), Wish(NO_TICKET, who, lead)):
+        raise Refused(why.text, 409)  # a start waits for the plan, as a ticket's does
     role_text(store, project, lead)  # one that nobody wrote yet does not start
     _check_ceilings(store, project, None)
     place = _pick_machine(store, settings, '', lead)
@@ -2122,10 +2226,6 @@ def apart(project: str) -> Generator[None]:
         print(f'kairos: a round of the clock failed for {project}: {problem!r}', flush=True)
 
 
-def plan_full(place: Row) -> bool:
-    return _full_line(place) is not None
-
-
 def _full_line(place: Row) -> Row | None:
     """The first limit of the plan on this machine that is nearly used up."""
     lines = place['report'].get('plan') or []
@@ -2233,8 +2333,12 @@ def _wake_block(store: Store, talk: Talk) -> str:
     """Why a lead that is not at work may not be woken up now, in words for the session that asks; '' when it
     may be. Not when the plan is nearly used up, not too often in an hour, and not within QUIET of the last
     wake."""
-    if any(plan_full(m) for m in machines(store) if m['on']):
-        return 'the Claude plan is nearly used up'
+    if why := _plan_holds(Scene(store, talk.project), None):
+        return (
+            'the reserve the owner keeps on the Claude plan is reached'
+            if why.rule == 'reserve'
+            else 'the Claude plan is nearly used up'
+        )
     # Woken by news, or by a question of a session: both are wakes, and count the same. A question counts from
     # the time it was told, which is the time it woke the lead.
     before = store.all(
