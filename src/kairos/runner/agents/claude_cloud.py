@@ -30,7 +30,7 @@ from typing import Any, Self
 from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order
 from kairos.runner.agents.claude_code import ClaudeCode, _clean_environment
-from kairos.runner.agents.claude_seen import PLACE, plain, read, said, script, text_of, tmux, trust_step
+from kairos.runner.agents.claude_window import PLACE, plain, read, said, script, text_of, tmux, trust_step
 from kairos.store import Row
 
 MODES = ('auto', 'acceptEdits', 'plan')  # the cloud has no way to ask the owner
@@ -70,7 +70,7 @@ class ClaudeCloud(ClaudeCode):
 
     def command(self, order: Order) -> list[str]:
         if order.lead:
-            raise Refused("A lead needs the factory's tools, and the cloud does not have them.")
+            raise Refused("The orchestrator needs the factory's tools, and the cloud does not have them.")
         if order.permission_mode not in MODES:
             raise Refused(
                 f'In the cloud a session cannot ask you. Its permission mode is {" or ".join(MODES)}.'

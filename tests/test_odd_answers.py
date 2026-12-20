@@ -101,7 +101,7 @@ def test_a_hello_that_is_no_json_is_tried_again_and_the_runner_goes_on(
             runner.over.set()  # the loops run after the hello: the first take stops the runner
             return httpx.Response(200, json=[])
         if path.endswith('/report'):
-            return httpx.Response(200, json={'repos': [], 'stay': []})
+            return httpx.Response(200, json={'repos': []})
         return httpx.Response(200, json={})
 
     runner = runner_with(address, tmp_path, hub)
@@ -123,7 +123,7 @@ def test_a_report_that_is_no_json_is_said_once_and_tried_again(
         if len(reports) < 3:
             return page(200)
         runner.over.set()
-        return httpx.Response(200, json={'repos': [], 'stay': []})
+        return httpx.Response(200, json={'repos': []})
 
     runner = runner_with(address, tmp_path, report)
     runner.watch()

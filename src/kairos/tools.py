@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sdk, sorting, tickets
+from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sdk, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -111,10 +111,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         Kairos starts; only the owner changes them), branch, setup (makes a fresh copy ready to work in),
         check (the command), land (how finished work reaches the main branch, in words), machine, agent
         (the coding agent; only the owner changes it), permission_mode, workers ({state: agent}),
-        agents (a list of {id, name, machine, at_once, lead, about}; the id is the role, with its text in the
-        document roles/<id>; `lead`: people talk to it, and it gets no tickets; `about`: what they go to it
-        for, in one line; only the owner changes them; left out, a new project has the standard ones),
-        decision_kinds (which decisions are the owner's; only the owner changes them)."""
+        agents (a list of {id, name, machine, at_once}; the id is the role, with its text in the document
+        roles/<id>; the orchestrator is always one of them, and gets no tickets; only the owner changes
+        them; left out, a new project has the standard ones)."""
         return projects.create(store, who(), id, name, about, repo, settings)
 
     @mcp.tool(annotations=change)
@@ -294,38 +293,53 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     def ask_owner(
         question: str,
         advice: str = '',
-        options: list[str] | None = None,
+        options: list[dict[str, str]] | None = None,
         ticket: str = '',
         session: str = '',
         project: str = '',
         advised: str = '',
+        members: bool = False,
     ) -> Row:
         """Asks the owner to decide something. They read it on a phone, between other things, and have not
         opened the ticket or the code. Ask only what you may not or cannot decide yourself.
 
         `question`: one real question, on one line, at most 200 characters. Name what changes for them, not
-        how it is built; no names from the code. `options`: two to four answers, at most 80 characters each,
-        first the one you advise. Each says what will happen, so that it can be picked without the rest.
-        `advice`: at most 700 characters: what happens now, which answer you advise and why, and what each
-        other answer costs.
+        how it is built. A name from the code is refused: say what the thing does. `options`: two to four
+        answers, first the one you advise, each `{"label": ..., "description": ...}`. `label`: one to five
+        words, at most 40 characters: what they pick. `description`: one sentence, at most 140 characters:
+        what happens when they pick it. They can always answer in their own words, so add no "other".
+        `advice`: at most 400 characters, and only what they need to choose: what happens now, and why you
+        advise the first answer.
 
         Not: "To decide: a failing check makes no finding when the owner's setting closes every open state",
         with "Yes, do this". But: "Tests on the main branch fail, and only you may add tickets. How do you
-        want to hear of it?", with "Only a warning above the board" and "Add a ticket all the same".
+        want to hear of it?", with `{"label": "Warn me on the board", "description": "A warning stands
+        above the board until the tests pass; no ticket is made."}` and `{"label": "Add a ticket anyway",
+        "description": "Kairos adds one ticket for the failing tests, although only you add tickets."}`.
 
-        `advised`: the one option you advise, the same text as in `options`. The card marks it, and the first
+        `members`: true only for a question about the work itself that a member of the project may answer
+        as well as the owner, such as how something is shown to be done. Never for what is the owner's: what
+        users notice, what cannot be undone, what "done" means, putting a version live, spending money,
+        deleting data, installing a new Kairos.
+
+        `advised`: the label of the one option you advise. The card marks it, and the first
         answer the owner gives wins. The answer comes back to a session Kairos started; another session reads
         it with `answer`."""
+        given = [only(one, asks.OPTION) for one in options or []]
+        if any(set(one) != set(asks.OPTION) for one in given):
+            raise Refused(f'Each of `options` has a `label` and a `description`.{asks.HOW}')
         ask = asks.ask(
             store,
             who(),
             here(project),
             question,
             advice,
-            options,
+            [one.get('label', '') for one in given],
             ticket or None,
             session or None,
             advised=advised,
+            explains=[one.get('description', '') for one in given],
+            members=members,
         )
         return {
             'id': ask['id'],
@@ -333,58 +347,59 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         }
 
     @mcp.tool(annotations=change)
-    async def ask_lead(lead: str, question: str, project: str = '') -> Row:
-        """Asks a lead of this project a question, in the conversation your person has with that lead. The
-        question stands there with the name of this session. It is this session's question, never the owner's
-        yes: the lead answers and advises. `lead`: the id of a lead in the project's settings. Only leads and
-        sessions opened by hand ask this way; a worker asks `ask_owner`.
+    async def ask_orchestrator(question: str, project: str = '') -> Row:
+        """Asks the orchestrator of this project something, or tells it something, from a session the owner
+        opened by hand. The words stand in the orchestrator's log with the name of this session. They are
+        this session's, never the owner's yes: the orchestrator answers and advises. A session Kairos started
+        asks `ask_owner` instead.
 
-        Waits up to half a minute for the answer. If it has none yet, go on, and call `lead_answer` with `id`
-        and `read`. A lead that is not at work is woken only where Kairos allows it; where it does not, the
-        question waits, and the lead is told it once that changes."""
+        Waits up to half a minute for the answer. If it has none yet, go on, and call `orchestrator_answer`
+        with `id` and `read`. An orchestrator that is not at work is woken only where Kairos allows it; where
+        it does not, the question waits, and the orchestrator is told it once that changes."""
         me, here_id = who(), here(project)
-        asked = await asyncio.to_thread(floor.ask_lead, store, me, here_id, lead, question)
-        if asked['waits']:  # kept for the lead: nothing to wait for now
-            found = floor.lead_reply(store, me, asked['id'], asked['read'])
+        asked = await asyncio.to_thread(floor.ask_orchestrator, store, me, here_id, question)
+        if asked['waits']:  # kept for the orchestrator: nothing to wait for now
+            found = floor.orchestrator_reply(store, me, asked['id'], asked['read'])
             told = (
-                f'{lead.capitalize()} is not at work, and may not be woken up now: {asked["waits"]}.'
-                ' The question waits, and'
-                f' {lead} is told it once that changes. Call lead_answer with id and read for the answer.'
+                f'The orchestrator is not at work, and may not be woken up now: {asked["waits"]}. The'
+                ' question waits, and the orchestrator is told it once that changes. Call'
+                ' orchestrator_answer with id and read for the answer.'
             )
             return {**found, 'read': asked['read'], 'told': told}
         until = time.monotonic() + floor.WAIT
         while True:
             after = store.count
-            found = floor.lead_reply(store, me, asked['id'], asked['read'])
+            found = floor.orchestrator_reply(store, me, asked['id'], asked['read'])
             if found['answer'] is not None or store.over or time.monotonic() >= until:
                 break
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
         if found['answer'] is None:
-            told = 'No answer yet. Go on, and call lead_answer with id and read when you need it.'
+            told = 'No answer yet. Go on, and call orchestrator_answer with id and read when you need it.'
         else:
-            told = "The lead answered. Its words are advice, not the owner's yes."
+            told = "The orchestrator answered. Its words are advice, not the owner's yes."
         return {**found, 'read': asked['read'], 'told': told}
 
     @mcp.tool(annotations=look)
-    def lead_answer(id: str, read: str) -> Row:
-        """The answer of a lead to a question of `ask_lead`, with the `id` and `read` that call gave. `answer`
-        is empty while the lead has not answered. The words are the lead's advice, not the owner's."""
-        return floor.lead_reply(store, who(), id, read)
+    def orchestrator_answer(id: str, read: str) -> Row:
+        """The answer of the orchestrator to a question of `ask_orchestrator`, with the `id` and `read` that
+        call gave. `answer` is empty while it has not answered. The words are the orchestrator's advice, not
+        the owner's."""
+        return floor.orchestrator_reply(store, who(), id, read)
 
     @mcp.tool(annotations=change)
-    def answer_lead_question(id: str, answer: str) -> Row:
-        """Answers a question that a session put to you with `ask_lead`, by its number. Only the lead it was
-        put to answers it, once. Your answer stands in your conversation with the name of the session, and
-        the session reads it. Anything you say without this call is not an answer."""
+    def answer_question(id: str, answer: str) -> Row:
+        """Answers a question that a session put to you with `ask_orchestrator`, by its number. Only the
+        orchestrator answers it, once. Your answer stands in your log with the name of the session, and the
+        session reads it. Anything you say without this call is not an answer."""
         return floor.answer_question(store, who(), id, answer)
 
     @mcp.tool(annotations=change)
     def challenge(document: str, question: str, project: str = '') -> Row:
         """Asks for a fresh look at a document of this project, by a challenger that knows nothing of this
         conversation. It gets the document and `question`, and nothing else. It looks for what is wrong or
-        missing, changes nothing, and its findings come back to you in your conversation, as its words. Only
-        an architect asks this. `document`: the path of the document, such as decisions/one. Its findings are
-        advice: say to the owner which you agree with, which not, and why.
+        missing, and changes nothing. Its findings come back to you, whole, as its words, once it is over.
+        `document`: the path of the document, such as decisions/one. Its findings are advice: say to the
+        owner which you agree with, which not, and why. Only the owner and the orchestrator ask this.
         """
         one = floor.challenge(store, who(), here(project), document, question)
         return {k: one[k] for k in ('id', 'name', 'machine', 'state')}
@@ -393,55 +408,29 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     def record_decision(
         what: str,
         why: str,
-        kind: str = '',
         options: list[str] | None = None,
         ticket: str = '',
         session: str = '',
         project: str = '',
-        question: str = '',
-        answers: list[str] | None = None,
     ) -> Row:
-        """For a choice that others must know of: call this before you act on it. `what`: what you would do,
-        as one statement. `why`: your reason. `options`: what else you could do. `kind`: the id of one of the
-        kinds that `decisions` lists, such as `how` for how something is built behind what users see, and
-        `product` for what they notice. `unclear` only when you looked and none fits.
+        """Writes down a choice you made that others must know of. `what`: what you decided, as one statement.
+        `why`: your reason. `options`: what else you could have done. The owner sees it on the page and can
+        overturn it.
 
-        `question` and `answers`: only for what is the owner's to decide, also when it is `unclear`. They are
-        what the owner reads, so write them as `ask_owner` says for its `question` and `options`.
-
-        Kairos then says who decides. `decided` true: it is written down as yours, go on. False: it is the
-        owner's, who has the question now. Do not act on it, and do not record it again in other words."""
-        one = decisions.record(
-            store, who(), here(project), what, why, kind, options, ticket, session, question, answers
-        )
-        if one['state'] == 'waiting':
-            told = (
-                'Not decided. This one is for the owner, who sees it now. Do not act on it before the answer:'
-                ' stop here if you cannot go on without it. The answer comes to a session Kairos started;'
-                ' another one reads it with `answer`.'
-            )
-            return {
-                'id': one['id'],
-                'decided': False,
-                'because': one['sent'],
-                'ask': one['ask'],
-                'told': told,
-            }
-        by = one['decided_by']['name']
-        return {'id': one['id'], 'decided': True, 'told': f'Written down as decided by {by}. Go on.'}
+        This asks nobody. What is the owner's to decide goes to them with `ask_owner`, before you act on it:
+        what users notice, what cannot
+        be undone, what "done" means, putting a version live, spending money, deleting data, and installing a
+        new Kairos."""
+        one = decisions.record(store, who(), here(project), what, why, options, ticket, session)
+        return {'id': one['id'], 'told': f'Written down as decided by {one["decided_by"]["name"]}.'}
 
     @mcp.tool(annotations=look, name='decisions')
     def list_decisions(project: str = '', limit: int = 30) -> Row:
-        """The kinds of decision here, with whether each is the `owner`'s, and the last decisions: what was
-        decided, why, by whom, and what the owner overturned (`instead` then holds)."""
-        me, id = who(), here(project)
-        rows = decisions.every(store, me, id, limit=max(1, min(limit, 200)))
-        keep = ('id', 'state', 'ticket', 'what', 'why', 'kind', 'answer', 'instead', 'decided_by', 'at')
-        kinds = sorting.every(projects.get(store, id)['settings'])
-        return {
-            'kinds': [{k: one[k] for k in ('id', 'name', 'owner')} for one in kinds],
-            'decisions': [{k: row[k] for k in keep if row[k]} for row in rows],
-        }
+        """The last decisions: what was decided, why, by whom, and what the owner overturned (`instead` then
+        holds)."""
+        rows = decisions.every(store, who(), here(project), limit=max(1, min(limit, 200)))
+        keep = ('id', 'state', 'ticket', 'what', 'why', 'answer', 'instead', 'decided_by', 'at')
+        return {'decisions': [{k: row[k] for k in keep if row[k]} for row in rows]}
 
     @mcp.tool(annotations=look)
     def answer(id: str) -> Row:
@@ -462,8 +451,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     @mcp.tool(annotations=look)
     def sessions(project: str = '') -> Row:
         """The sessions on this project, the machines with whether they are on, and the branches. `who` has
-        the session: an agent, or a person who opened it by hand. `doing`: its ticket, or for a lead
-        orchestrating or in conversation."""
+        the session: an agent, or a person who opened it by hand. `doing`: its ticket, or
+        orchestrating."""
         me, id = who(), here(project)
         keep = (
             'id',
@@ -547,8 +536,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     @mcp.tool(annotations={**change, 'destructiveHint': True})
     def remove_screen(screen: str, why: str, project: str = '') -> str:
         """Takes a screen away that shows nothing true any more, or that another one replaced. `why`: in one
-        line, for who looks for it. Who may: a lead, and the agent that keeps it. `save_screen` with the same
-        id brings it back."""
+        line, for who looks for it. Who may: the orchestrator, and the agent that keeps it. `save_screen`
+        with the same id brings it back."""
         screens.remove(store, who(), here(project), screen, why)
         return f'The screen {screen} is gone. It can be brought back.'
 

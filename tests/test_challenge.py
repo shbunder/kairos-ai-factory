@@ -1,21 +1,30 @@
-"""An architect asks for a challenge of a document. A challenger is a session with no ticket: it gets the
-document and the question, and nothing of the conversation. It runs on a machine of the person whose architect
-asked, under the same places and sessions-per-day limits as every session. It changes nothing: its key may
-read, and nothing more. Its words come back to that architect as its findings. Only an architect may ask, and
-an architect starts no other kind of session.
+"""A challenge: a worker with no ticket gives a fresh look at one document. The owner or the orchestrator
+asks for it, and the challenger is given the document and the question, and nothing of the conversation. It
+takes a place and counts for the limits, as any session does. It changes nothing: its key reads, and nothing
+more. What it says goes to the orchestrator's log and to the orchestrator, whole and once. A worker asks for
+none; nobody starts one on a ticket or on a schedule. It reads only inside its folder, which a hook holds
+before any permission is asked.
 """
 
+import json
+import subprocess
+import sys
 from collections.abc import Callable
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import Floor, until
-from test_leads import BOX, does
 
-from kairos import crew, docs, floor, projects, tickets
+from kairos import docs, floor, schedule, tickets
 from kairos.errors import Refused
+from kairos.runner.agents import Order
+from kairos.runner.agents.claude_code import CHALLENGER_TOOLS, READ_ONLY, ClaudeCode
+from kairos.runner.confine import allowed
 from kairos.store import Store
 from kairos.who import OWNER, Who, make_key, who_has
 
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 1}
 DOCUMENT = 'decisions/one'
 BODY = 'We store the sessions in one table.'
 QUESTION = 'Is one table right here?'
@@ -23,23 +32,38 @@ FINDINGS = 'The table grows without limit: nothing removes a session row.'
 
 
 @pytest.fixture
-def leads(store: Store, project: str) -> str:
+def box(store: Store, project: str) -> str:
     floor.hello(store, 'box', BOX)
     docs.save(store, OWNER, project, DOCUMENT, BODY)
     return project
 
 
-def lead_session(store: Store, role: str, person: str = '', machine: str = 'box') -> str:
-    """A lead's session, as the owner's or a member's conversation started it."""
-    id = f'{role}-{person or "owner"}'
-    floor._add_session(store, OWNER, id, 'thing', machine, role, role, '', lead_of=person)
-    return id
+def does(store: Store) -> dict[str, str]:
+    """Its machine does all jobs; what each session was told, by its role."""
+    told = {}
+    for job in floor.take(store, 'box'):
+        if job['kind'] in ('start', 'say'):
+            told[job['role']] = job.get('prompt') or job['text']
+            floor.heard(store, 'box', job['session'], {'state': 'working', 'took': [job['id']]})
+        floor.finished(store, 'box', job['id'])
+    return told
 
 
-def as_session(id: str, person: str = '') -> Who:
-    """The key of a session as the hub reads it: what is behind it is its person."""
-    roles = {'thing': 'member'} if person else {}  # what who_has gives a key of a member
-    return Who('agent', 'architect', 'thing', id, people=(person,) if person else (), roles=roles)
+def orchestrator(store: Store) -> Who:
+    """The orchestrator the owner talks to; it starts when it is not there."""
+    floor.talk(store, OWNER, 'thing', 'hello')
+    one = floor.orchestrator(store, 'thing')
+    return Who('agent', 'orchestrator', 'thing', one['id'])
+
+
+def worker(store: Store, role: str) -> Who:
+    id = f'{role}-session'
+    floor._add_session(store, OWNER, id, 'thing', 'box', role, role, 'story/T-1')
+    return Who('agent', role, 'thing', id)
+
+
+def challenger_key(store: Store, id: str) -> Who:
+    return who_has(store, make_key(store, 'agent', 'challenger', 'thing', session=id))
 
 
 def finish(store: Store, id: str, words: str) -> None:
@@ -48,127 +72,229 @@ def finish(store: Store, id: str, words: str) -> None:
     floor.end(store, id, 'ended')
 
 
-# It goes through
+def the_log(store: Store) -> list[tuple[str, str]]:
+    return [(m['who'], m['text']) for m in floor.thread(store, OWNER, 'thing')]
 
 
-def test_the_challenger_is_given_the_document_and_the_question_and_nothing_of_the_conversation(
-    store: Store, leads: str
+# Who asks, and what starts
+
+
+def test_the_orchestrator_starts_a_challenger_with_the_document_and_the_question_only(
+    store: Store, box: str
 ) -> None:
-    architect = lead_session(store, 'architect')
-    floor.talk(store, OWNER, 'thing', 'SECRET WORDS of the conversation', 'architect')
+    lead = orchestrator(store)
+    floor.talk(store, OWNER, 'thing', 'SECRET WORDS of the conversation')
     does(store)
-    one = floor.challenge(store, as_session(architect), 'thing', DOCUMENT, QUESTION)
-    assert one['machine'] == 'box' and one['state'] == 'queued'
-    told = does(store)
-    prompt = told['challenger']
+    one = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)
+    assert one['role'] == 'challenger' and one['machine'] == 'box' and one['ticket'] is None
+    prompt = does(store)['challenger']
     assert BODY in prompt and QUESTION in prompt and DOCUMENT in prompt
     assert 'SECRET WORDS' not in prompt
-    assert floor.session(store, one['id'])['ticket'] is None  # no ticket, no branch
 
 
-def test_the_findings_reach_the_architect_as_the_words_of_the_challenger(store: Store, leads: str) -> None:
-    architect = lead_session(store, 'architect')
-    one = floor.challenge(store, as_session(architect), 'thing', DOCUMENT, QUESTION)
+def test_the_owner_may_ask_for_one_too(store: Store, box: str) -> None:
+    one = floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)
+    assert one['role'] == 'challenger'
+
+
+def test_a_worker_is_refused_a_challenge(store: Store, box: str) -> None:
+    with pytest.raises(Refused) as no:
+        floor.challenge(store, worker(store, 'builder'), 'thing', DOCUMENT, QUESTION)
+    assert no.value.status == 403
+    assert store.one("SELECT 1 FROM sessions WHERE role = 'challenger'") is None
+
+
+def test_a_session_opened_by_hand_is_refused_a_challenge(store: Store, box: str) -> None:
+    with pytest.raises(Refused):
+        floor.challenge(store, Who('agent', 'laptop', 'thing'), 'thing', DOCUMENT, QUESTION)
+
+
+def test_a_challenger_is_never_started_on_a_ticket(store: Store, box: str) -> None:
+    tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    with pytest.raises(Refused):
+        floor.start(store, OWNER, 'thing', 'T-1', role='challenger')
+    assert store.one("SELECT 1 FROM sessions WHERE role = 'challenger'") is None
+
+
+def test_a_challenger_is_never_on_a_schedule(store: Store, box: str) -> None:
+    with pytest.raises(Refused):
+        schedule.add(store, OWNER, 'thing', {'name': 'Look', 'role': 'challenger'})
+
+
+def test_a_document_too_long_is_refused(store: Store, box: str) -> None:
+    docs.save(store, OWNER, 'thing', 'decisions/long', 'x' * (floor.CHALLENGE_TO + 1))
+    with pytest.raises(Refused):
+        floor.challenge(store, OWNER, 'thing', 'decisions/long', QUESTION)
+
+
+def test_a_challenger_takes_a_place_on_its_machine(store: Store, box: str) -> None:
+    floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)
+    with pytest.raises(Refused):
+        floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)
+
+
+def test_the_plan_gate_holds_a_challenge_the_orchestrator_asks_for(
+    store: Store, box: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lead = orchestrator(store)
+    monkeypatch.setattr(floor, '_plan_holds', lambda here, wish: SimpleNamespace(text='The plan holds.'))
+    with pytest.raises(Refused, match='The plan holds'):
+        floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)
+    assert store.one("SELECT 1 FROM sessions WHERE role = 'challenger'") is None
+
+
+# A challenger changes nothing
+
+
+def test_a_challenger_key_reads_the_project_and_changes_nothing(store: Store, box: str) -> None:
+    lead = orchestrator(store)
+    tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    id = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
+    who = challenger_key(store, id)
+    assert docs.get(store, who, 'thing', DOCUMENT)['body'] == BODY
+    with pytest.raises(Refused, match='reads and changes nothing'):
+        tickets.comment(store, who, 'thing', 'T-1', 'A note from the challenger')
+    with pytest.raises(Refused, match='reads and changes nothing'):
+        tickets.add(store, who, 'thing', 'Work')
+    assert not store.all("SELECT 1 FROM activity WHERE kind = 'comment'")
+
+
+def test_a_challenger_gets_the_read_tools_only_and_the_hook_that_holds_its_folder(tmp_path: Path) -> None:
+    folder, notes = tmp_path / 'work', tmp_path / 'notes'
+    folder.mkdir()
+    notes.mkdir()
+    order = Order(
+        session='s1', name='Challenger', role='challenger', role_text='Read.', folder=folder, notes=notes,
+        hub='http://127.0.0.1:9', key='k', headers={}, environment={}, reads_only=True,
+    )  # fmt: skip
+    command = ClaudeCode().command(order)
+    assert command[command.index('--tools') + 1] == CHALLENGER_TOOLS == 'Read,Glob,Grep'
+    settings = json.loads(command[command.index('--settings') + 1])
+    (hook,) = settings['hooks']['PreToolUse']
+    assert hook['matcher'] == 'Read|Glob|Grep'
+    assert (
+        str(folder) in hook['hooks'][0]['command'] and 'kairos.runner.confine' in hook['hooks'][0]['command']
+    )
+    lead = Order(**{**order.__dict__, 'role': 'orchestrator', 'lead': True, 'reads_only': False})
+    lead_command = ClaudeCode().command(lead)
+    assert lead_command[lead_command.index('--tools') + 1] == READ_ONLY
+    assert 'PreToolUse' not in json.loads(lead_command[lead_command.index('--settings') + 1])['hooks']
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    """A challenger's folder, with a file inside, a file outside, and a link inside that points outside."""
+    work, outside = tmp_path / 'work', tmp_path / 'outside'
+    work.mkdir()
+    outside.mkdir()
+    (work / 'inside.txt').write_text('inside')
+    (outside / 'secret.txt').write_text('outside')
+    (work / 'link').symlink_to(outside / 'secret.txt')
+    return work
+
+
+def test_the_hook_lets_a_challenger_read_its_folder(folder: Path) -> None:
+    assert allowed(folder, {'tool_name': 'Read', 'tool_input': {'file_path': str(folder / 'inside.txt')}})
+    assert allowed(folder, {'tool_name': 'Read', 'tool_input': {'file_path': 'inside.txt'}})
+    assert allowed(folder, {'tool_name': 'Glob', 'tool_input': {'pattern': '*', 'path': str(folder)}})
+    assert allowed(folder, {'tool_name': 'Grep', 'tool_input': {'pattern': 'x'}})  # no path: the folder
+
+
+def test_the_hook_refuses_what_is_outside_the_folder(folder: Path) -> None:
+    outside = folder.parent / 'outside' / 'secret.txt'
+    refused = [
+        {'tool_name': 'Read', 'tool_input': {'file_path': str(outside)}},
+        {'tool_name': 'Read', 'tool_input': {'file_path': f'{folder}/../outside/secret.txt'}},  # a `..`
+        {'tool_name': 'Read', 'tool_input': {'file_path': str(folder / 'link')}},  # a link out
+        {'tool_name': 'Read', 'tool_input': {}},  # nothing named: refused
+        {'tool_name': 'Glob', 'tool_input': {'pattern': '*', 'path': str(outside.parent)}},
+        {'tool_name': 'Glob', 'tool_input': {'pattern': '../outside/*'}},  # a pattern that climbs out
+        {'tool_name': 'Grep', 'tool_input': {'pattern': 'x', 'path': str(folder.parent)}},
+        {'tool_name': 'WebFetch', 'tool_input': {'url': 'https://example.com'}},  # not a read at all
+    ]
+    assert not any(allowed(folder, told) for told in refused)
+
+
+def test_the_hook_refuses_what_it_cannot_read(folder: Path) -> None:
+    done = subprocess.run(
+        [sys.executable, '-I', '-m', 'kairos.runner.confine', str(folder)],
+        input='this is not json', capture_output=True, text=True, timeout=60, check=False,
+    )  # fmt: skip
+    assert 'deny' in done.stdout and 'reads only in its own folder' in done.stdout
+
+
+# What comes back: whole, once, and when it may be told
+
+
+def test_the_findings_reach_the_orchestrator_whole_and_once(store: Store, box: str) -> None:
+    lead = orchestrator(store)
+    id = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
     does(store)
-    finish(store, one['id'], FINDINGS)
-    said = [(m['who'], m['text']) for m in floor.thread(store, OWNER, 'thing', 'architect')]
-    assert ('challenger', FINDINGS) in said
+    words = f'{FINDINGS}\n\nSecond line, with "quotes" and ünïcode.\n' + 'Detail. ' * 400
+    finish(store, id, words)
+    floor.end(store, id, 'ended')  # told once, also when the end is said twice
+    told = [text for who, text in the_log(store) if who == 'challenger']
+    assert told == [words]
+    assert FINDINGS in does(store)['orchestrator']  # what it is told: the words, quoted, with nothing lost
 
 
-def test_a_challenger_on_a_machine_of_its_persons_architect_only(store: Store, leads: str) -> None:
-    ben = crew.invite(store, OWNER, 'ben@example.com', 'Ben')['id']
-    crew.let_into(store, OWNER, ben, 'thing', 'member')
-    architect = lead_session(store, 'architect', person=ben, machine='box')
-    # The owner's machine is not Ben's: with only that one, there is no machine for Ben's architect.
-    with pytest.raises(Refused, match='yours'):
-        floor.challenge(store, as_session(architect, ben), 'thing', DOCUMENT, QUESTION)
-    make_key(store, 'machine', 'ben-box', person=ben)
-    floor.hello(store, 'ben-box', {'name': 'Ben box', 'agents': ['claude-code'], 'room': 1})
-    one = floor.challenge(store, as_session(architect, ben), 'thing', DOCUMENT, QUESTION)
-    assert one['machine'] == 'ben-box'
-    assert ben in floor.session(store, one['id'])['people']
+def test_a_challenger_that_ends_without_findings_tells_the_orchestrator_once(store: Store, box: str) -> None:
+    id = floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)['id']
+    floor.end(store, id, 'failed', 'out of memory')
+    floor.end(store, id, 'failed', 'out of memory')
+    told = [text for who, text in the_log(store) if who == 'challenger']
+    assert len(told) == 1 and 'out of memory' in told[0]
 
 
-# The rules
+def test_findings_wait_for_an_orchestrator_that_may_not_be_woken_and_are_told_then(
+    store: Store, box: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lead = orchestrator(store)
+    store.set('sessions', {'id': lead.session}, state='ended')  # not at work: the next finding wakes it
+    first = floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)['id']
+    finish(store, first, FINDINGS)
+    woken = floor.orchestrator(store, 'thing')
+    store.set('sessions', {'id': woken['id']}, state='held')  # on hold, so no longer at work
+    second = floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)['id']
+    finish(store, second, 'A second look: the same point.')
+    assert not any('A second look' in text for _, text in the_log(store))  # woken a moment ago: it waits
+    monkeypatch.setattr(floor, 'QUIET', 0)
+    floor.wake(store)
+    assert 'A second look: the same point.' in [text for _, text in the_log(store)]
 
 
-def test_only_an_architect_asks_for_a_challenge(store: Store, leads: str) -> None:
-    product = lead_session(store, 'product')
-    with pytest.raises(Refused):
-        floor.challenge(store, as_session(product), 'thing', DOCUMENT, QUESTION)  # another lead
-    with pytest.raises(Refused):
-        floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)  # not a session at all
+# With the stand-in: the orchestrator's words, the challenger's session and the findings, through the runner
 
 
-def test_an_architect_is_refused_every_other_kind_of_session(store: Store, leads: str) -> None:
-    architect = lead_session(store, 'architect')
-    with pytest.raises(Refused):
-        floor.start(store, as_session(architect), 'thing', 'T-1', role='builder')
-    with pytest.raises(Refused):
-        crew.may_start('architect', 'builder')
-    with pytest.raises(Refused):
-        crew.may_start('product', crew.CHALLENGER)
-
-
-def test_the_limit_on_sessions_a_day_holds_for_a_challenger(store: Store, leads: str) -> None:
-    architect = lead_session(store, 'architect')
-    projects.update(store, OWNER, 'thing', settings={'sessions_per_day': 2})  # the architect is one of them
-    floor.challenge(store, as_session(architect), 'thing', DOCUMENT, QUESTION)
-    with pytest.raises(Refused, match='at most 2'):
-        floor.challenge(store, as_session(architect), 'thing', DOCUMENT, QUESTION)
-
-
-def test_the_places_on_a_machine_hold_for_a_challenger(store: Store, leads: str) -> None:
-    architect = lead_session(store, 'architect')
-    floor.challenge(store, as_session(architect), 'thing', DOCUMENT, QUESTION)  # the one place of the box
-    with pytest.raises(Refused, match='full'):
-        floor.challenge(store, as_session(architect), 'thing', DOCUMENT, QUESTION)
-
-
-def test_a_challenger_changes_nothing(store: Store, leads: str) -> None:
-    architect = lead_session(store, 'architect')
-    one = floor.challenge(store, as_session(architect), 'thing', DOCUMENT, QUESTION)
-    key = make_key(store, 'agent', 'challenger', 'thing', session=one['id'])
-    who = who_has(store, key)
-    assert who is not None and who.reads_only
-    assert docs.get(store, who, 'thing', DOCUMENT)['body'] == BODY  # it reads
-    with pytest.raises(Refused):
-        docs.save(store, who, 'thing', 'decisions/two', 'New.')
-    with pytest.raises(Refused):
-        floor.ask_lead(store, who, 'thing', 'architect', 'What now?')
-    with pytest.raises(Refused):
-        floor.say(store, who, architect, 'Hello')
-
-
-# With the stand-in: the architect's words, the challenger's session and the findings, through the runner
-
-
-def test_with_the_stand_in_an_architect_gets_its_challenge_and_the_findings_come_back(
+def test_with_the_stand_in_the_orchestrator_starts_a_challenger_and_the_findings_come_back(
     go: Callable[..., Floor],
 ) -> None:
     it = go()
     docs.save(it.store, OWNER, 'thing', DOCUMENT, BODY)
-    floor.talk(it.store, OWNER, 'thing', 'please challenge it', 'architect')
-
-    def said() -> list[tuple[str, str]]:
-        return [(m['who'], m['text']) for m in floor.thread(it.store, OWNER, 'thing', 'architect')]
-
-    until(lambda: any(who == 'challenger' for who, _ in said()))
-    findings = next(text for who, text in said() if who == 'challenger')
-    assert 'I was given the document' in findings and 'conversation' not in findings
-    named = [
+    floor.talk(it.store, OWNER, 'thing', 'please challenge it')
+    until(lambda: any(who == 'challenger' for who, _ in the_log(it.store)))
+    findings = next(text for who, text in the_log(it.store) if who == 'challenger')
+    assert 'I was given the document' in findings and 'please' not in findings
+    (challenger,) = [
         one for one in it.started() if one['args'][one['args'].index('--name') + 1].endswith('Challenger')
     ]
-    (challenger,) = named
     tools = challenger['args'][challenger['args'].index('--tools') + 1].split(',')
-    assert not {'Bash', 'Edit', 'Write'} & set(tools)  # it reads: no shell, no editor
+    assert not {'Bash', 'Edit', 'Write', 'WebFetch', 'WebSearch'} & set(tools)  # it reads: no shell, no web
 
 
-def test_with_the_stand_in_an_architect_is_refused_a_builder(go: Callable[..., Floor]) -> None:
-    it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Work', key='T-1', state='ready')
-    floor.talk(it.store, OWNER, 'thing', 'please start a builder', 'architect')
-    until(
-        lambda: any('hand out work' in m['text'] for m in floor.thread(it.store, OWNER, 'thing', 'architect'))
+def test_all_that_a_challenger_says_reaches_the_orchestrator_not_only_its_last_line(
+    store: Store, box: str
+) -> None:
+    id = floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)['id']
+    floor.heard(
+        store,
+        'box',
+        id,
+        {'lines': [{'kind': 'said', 'text': 'First point.'}], 'state': 'working', 'took': []},
     )
-    assert not any(one['role'] == 'builder' for one in it.store.all('SELECT role FROM sessions'))
+    floor.heard(
+        store, 'box', id, {'lines': [{'kind': 'said', 'text': 'Last point.'}], 'state': 'idle', 'took': []}
+    )
+    floor.end(store, id, 'ended')
+    told = [text for who, text in the_log(store) if who == 'challenger']
+    assert told == ['First point.\n\nLast point.']

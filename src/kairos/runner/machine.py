@@ -1,8 +1,6 @@
 """What this machine is: the name its owner gave it, and whether it is a server or a computer."""
 
-import os
 import platform
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -46,21 +44,6 @@ def kind() -> str:
         return 'computer'
     chassis = Path('/sys/class/dmi/id/chassis_type')
     return 'laptop' if chassis.is_file() and chassis.read_text().strip() in LAPTOP_CHASSIS else 'server'
-
-
-def memory() -> int:
-    """How much this machine has, in MB."""
-    return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') // 2**20
-
-
-def free() -> float:
-    """Which part of it programs can still get, from 0 to 1. All of it when this cannot be told."""
-    if platform.system() == 'Darwin':
-        found = re.search(r'free percentage: (\d+)%', ask('memory_pressure', '-Q'))
-        return int(found[1]) / 100 if found else 1.0
-    told = Path('/proc/meminfo')
-    found = re.search(r'^MemAvailable:\s+(\d+) kB', told.read_text() if told.is_file() else '', re.MULTILINE)
-    return int(found[1]) / 1024 / memory() if found else 1.0
 
 
 def system() -> str:

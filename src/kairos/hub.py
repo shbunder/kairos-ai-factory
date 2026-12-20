@@ -33,7 +33,6 @@ from kairos import (
     proven,
     schedule,
     screens,
-    sorting,
     tickets,
 )
 from kairos.door import COOKIE, STAYS, Door
@@ -90,6 +89,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
 
     hub = FastAPI(title='Kairos', docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     hub.state.store = store
+    floor.end_former_leads(store)
     hub.state.door = door
     hub.state.version = page.version(WEB)
 
@@ -282,10 +282,6 @@ def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -
         given = only(told, {'address': str, 'name': str})
         return crew.invite(store, who, given.get('address', ''), given.get('name', ''), settings.owner_email)
 
-    @hub.post('/api/projects/{project}/leads')
-    def add_leads(project: str, told: Json, who: Who = owner) -> Row:
-        return crew.add_leads(store, who, project, only(told, {'lead': str}).get('lead', ''))
-
     @hub.put('/api/people/{id}/projects/{project}')
     def let_into(id: str, project: str, told: Json, who: Who = owner) -> Row:
         crew.let_into(store, who, id, project, only(told, {'role': str}).get('role', ''))
@@ -309,21 +305,14 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 {
                     **p,
                     'team': crew.team(store, p),
-                    'missing_leads': [
-                        {
-                            k: crew.agent({'agents': [one]}, one['id'])[k]
-                            for k in ('id', 'name', 'about', 'colour')
-                        }
-                        for one in crew.missing_leads(p['settings'])
-                    ],
                     'role': who.roles.get(p['id'], 'owner'),
-                    'kinds': sorting.every(p['settings']),
                     'week': decisions.week(store, p['id']),
+                    'reserve_gap': floor.reserve_gap(store, p['settings']) if who.owner else '',
                 }
                 for p in projects.overview(store, who)
             ],
             'asks': [
-                {**a, 'yours': asks.may_answer(store, who, a), 'owners': asks.owners_alone(store, a)}
+                {**a, 'yours': asks.may_answer(store, who, a), 'owners': asks.owners_alone(a)}
                 for a in asks.waiting(store, who)
             ],
             'on_its_way': [{**a, 'on_its_way': True} for a in floor.on_its_way(store, who)],
@@ -339,9 +328,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.patch('/api/projects/{project}')
     def update(project: str, told: Json, who: Who = owner) -> Row:
-        changed = projects.update(store, who, project, **only(told, projects.CHANGE))
-        floor.renew_leads(store, project)
-        return changed
+        return projects.update(store, who, project, **only(told, projects.CHANGE))
 
     @hub.get('/api/projects/{project}/activity')
     def activity(project: str, who: Who = person, before: int = 0) -> list[Row]:
@@ -598,12 +585,12 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return floor.branches(store, who, project)
 
     @hub.get('/api/projects/{project}/thread')
-    def thread(project: str, lead: str = crew.ORCHESTRATOR, who: Who = person) -> Row:
-        return floor.conversation(store, who, project, lead)
+    def thread(project: str, who: Who = owner) -> Row:
+        return floor.conversation(store, who, project)
 
     @hub.post('/api/projects/{project}/thread')
-    def talk(project: str, told: Json, lead: str = crew.ORCHESTRATOR, who: Who = owner) -> Row:
-        floor.talk(store, who, project, only(told, TEXT).get('text', ''), lead)
+    def talk(project: str, told: Json, who: Who = owner) -> Row:
+        floor.talk(store, who, project, only(told, TEXT).get('text', ''))
         return {'ok': True}
 
 
@@ -649,7 +636,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def report(told: Json, name: str = known) -> Row:
         floor.check_version(store, name, told)
         floor.report(store, name, told)
-        return {'repos': _repos(store), 'stay': floor.staying(store, name)}
+        return {'repos': _repos(store)}
 
     @hub.post('/api/runner/take')
     async def take(request: Request, name: str = machine) -> list[Row]:
@@ -674,7 +661,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/runner/sessions/{id}/key')
     def session_key(id: str, name: str = machine) -> Row:
-        return {'key': floor.new_key(store, name, id), 'told': floor.told_up_to(store, id)}
+        return {'key': floor.new_key(store, name, id)}
 
 
 def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:

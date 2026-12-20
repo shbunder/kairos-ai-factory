@@ -96,12 +96,12 @@ CREATE TABLE IF NOT EXISTS lead_questions (
   id TEXT PRIMARY KEY, project TEXT NOT NULL, lead TEXT NOT NULL, person TEXT NOT NULL,
   asker TEXT NOT NULL, asker_lead TEXT NOT NULL, question TEXT NOT NULL,
   read_hash TEXT NOT NULL, woke INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL,
-  told REAL, answer TEXT, answered REAL);  -- told: when it was put to the lead; NULL while it waits
+  told REAL, answer TEXT, answered REAL);  -- told: when it was put to the orchestrator; NULL while it waits
 CREATE INDEX IF NOT EXISTS lead_questions_by_person ON lead_questions (project, person, at);
 CREATE TABLE IF NOT EXISTS findings (
-  id TEXT PRIMARY KEY, project TEXT NOT NULL, lead TEXT NOT NULL, person TEXT NOT NULL,
-  challenger TEXT NOT NULL, kind TEXT NOT NULL, words TEXT NOT NULL, at REAL NOT NULL,
-  woke INTEGER NOT NULL DEFAULT 0, told REAL);  -- told: when it was put to the lead; NULL while it waits
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, challenger TEXT NOT NULL, kind TEXT NOT NULL,
+  words TEXT NOT NULL, at REAL NOT NULL, woke INTEGER NOT NULL DEFAULT 0,
+  told REAL);  -- what a challenger said, for the orchestrator; told: when put to it, NULL while it waits
 CREATE INDEX IF NOT EXISTS findings_by_project ON findings (project, told);
 CREATE VIRTUAL TABLE IF NOT EXISTS search
   USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
@@ -118,8 +118,6 @@ GROWN = (
     # Where the agent's own app shows a session, and the name it has there.
     ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
     ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),
-    # Why it does not show there, as it was started: a word of floor.HIDDEN. Empty: it is to show.
-    ('sessions', 'hidden', "TEXT NOT NULL DEFAULT ''"),
     # The tickets a session opened by hand had before, as project/key.
     ('sessions', 'earlier', "TEXT NOT NULL DEFAULT '[]'"),
     # Its work goes on, or may go on, outside its machine. Only its runner says when that is over.
@@ -139,6 +137,10 @@ GROWN = (
     # The option of a question that is advised, and why the last answer was taken back: see asks.py.
     ('asks', 'advised', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'refused', "TEXT NOT NULL DEFAULT ''"),
+    # 1: a member of the project may answer it too. What is the owner's to decide stays 0.
+    ('asks', 'members', 'INTEGER NOT NULL DEFAULT 0'),
+    # What each option means, in the order of `options`: one sentence under its label on the card.
+    ('asks', 'explains', "TEXT NOT NULL DEFAULT '[]'"),
     # On its way: the job that brings the answer: see floor.on_its_way. `waits` is no longer read or written.
     ('asks', 'job', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'waits', "TEXT NOT NULL DEFAULT ''"),
@@ -146,7 +148,7 @@ GROWN = (
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
     # What somebody said in it: see hearing.py.
     ('jobs', 'entries', "TEXT NOT NULL DEFAULT 'null'"),
-    # The job that brings it to the lead.
+    # The job that brings it to the orchestrator.
     ('messages', 'job', "TEXT NOT NULL DEFAULT ''"),
     # Whether an answer went on its way to a session. What is older than this counts as told.
     ('asks', 'told', 'INTEGER NOT NULL DEFAULT 1'),
@@ -167,7 +169,7 @@ GROWN = (
     ('sessions', 'people', "TEXT NOT NULL DEFAULT '[]'"),
     # Of one opened by hand: whose key it took its ticket with. Empty: the owner's. NULL: not known.
     ('sessions', 'person', 'TEXT'),
-    # Of a lead: whose conversation this session is; empty is the owner's. NULL: a worker, or opened by hand.
+    # Empty: a session of the orchestrator. NULL: a worker, or opened by hand.
     ('sessions', 'lead_of', 'TEXT'),
     # Of one on a schedule: which line of that list it is, and what it may use: `minutes`, `cost`, and
     # `reached` once it used all of one. NULL: it is not on a schedule.
@@ -175,7 +177,7 @@ GROWN = (
     ('sessions', 'most', "TEXT NOT NULL DEFAULT '{}'"),
     # The session on a schedule that added it.
     ('tickets', 'found_by', "TEXT NOT NULL DEFAULT ''"),
-    # The lead this conversation is with. There was one before this.
+    # Always the orchestrator today. An earlier version had more agents to talk to.
     ('messages', 'lead', "TEXT NOT NULL DEFAULT 'orchestrator'"),
     # And of whom: somebody the owner invited. Empty, as all from before this: the owner.
     ('messages', 'person', "TEXT NOT NULL DEFAULT ''"),
@@ -187,6 +189,7 @@ JSON_FIELDS = {
     'data',
     'earlier',
     'entries',
+    'explains',
     'most',
     'names',
     'options',

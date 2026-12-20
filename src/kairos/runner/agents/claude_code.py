@@ -10,20 +10,21 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from kairos.errors import Refused
-from kairos.runner.agents import Heard, Order, claude_seen
+from kairos.runner.agents import Heard, Order, claude_window
 from kairos.runner.config import without
 from kairos.runner.machine import ask
 from kairos.store import Row
 
-# A lead talks with people; it has no hands of its own.
+# The orchestrator hands out the work; it has no hands of its own.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
-# A challenger reads its folder and nothing else: no web, which could send what it read out.
+# A challenger reads its folder and nothing else: no web, which could send out what it read.
 CHALLENGER_TOOLS = 'Read,Glob,Grep'
 # Where the plugin comes from, and the name it has once it is there.
 MARKETPLACE = 'shbunder/kairos-ai-factory'
@@ -31,9 +32,6 @@ MARKETPLACE_NAME = 'kairos'
 PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
-
-# What `/color` takes.
-COLOURS = {'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'}
 
 
 def _clean_environment() -> dict[str, str]:
@@ -44,7 +42,6 @@ def _clean_environment() -> dict[str, str]:
 class ClaudeCode:
     id = 'claude-code'
     far = False
-    weighs = 150  # measured after hours of quiet: 120 for Claude Code, 25 for what stands beside it
 
     def there(self) -> bool:
         return shutil.which('claude') is not None
@@ -55,66 +52,42 @@ class ClaudeCode:
         headers = {**order.headers, 'Authorization': f'Bearer {order.key}'}
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
         tools.write_text(json.dumps({'mcpServers': {'kairos': kairos}}))
-        seen = order.show and self.shows()
         # A name somebody chose: at the start of an option's value, a dash would make it another option.
         name = ' '.join(order.name.split()).lstrip('- ') or order.role
-        hidden = ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json']
-        hidden += ['--replay-user-messages']  # it repeats each message at the moment it reads it
-        if order.most_cost:
-            hidden += ['--max-budget-usd', f'{order.most_cost:.2f}']  # only the hidden kind keeps to it
         command = [
-            'claude', *(['--remote-control', name] if seen else hidden),
+            'claude', '--print', '--verbose', '--input-format', 'stream-json',
+            '--output-format', 'stream-json',
+            '--replay-user-messages',  # it repeats each message at the moment it reads it
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
             '--permission-mode', order.permission_mode, '--append-system-prompt', order.role_text,
             '--setting-sources', 'project', '--settings',
-            json.dumps(self._settings(order.notes, seen, order.folder if order.reads_only else None)),
+            json.dumps(self._settings(order.notes, order.folder if order.reads_only else None)),
             '--mcp-config', str(tools), '--strict-mcp-config',
         ]  # fmt: skip
+        if order.most_cost:
+            command += ['--max-budget-usd', f'{order.most_cost:.2f}']
         if order.lead:
             command += ['--tools', READ_ONLY]
         if order.reads_only:
             command += ['--tools', CHALLENGER_TOOLS]
         if order.model:
             command += ['--model', order.model]
-        if not seen:
-            return command
-        if order.lead and order.colour in COLOURS:
-            command += [
-                '--',
-                f'/color {order.colour}',
-            ]  # no words for the model: the program does this itself
-        start = order.notes / 'start.sh'
-        start.touch(mode=0o700)
-        start.write_text(claude_seen.script(self.environment(order), command))
-        window = _window(order.session)
-        told = [] if order.told is None else [order.told]
-        seen_by = [sys.executable, '-I', '-m', claude_seen.__name__]
-        return [*seen_by, window, str(order.folder), str(order.notes), *told]
+        return command
 
-    def shows(self) -> bool:
-        """Remote Control needs the ordinary program, and that needs a window to run in."""
-        return shutil.which('tmux') is not None
-
-    def _settings(self, notes: Path, seen: bool, folder: Path | None = None) -> Row:
+    def _settings(self, notes: Path, folder: Path | None = None) -> Row:
         # -I: a file in the folder it works in must not stand in for one of ours.
-        python = f'"{sys.executable}" -I -m'
-        told = shlex.quote(str(notes / claude_seen.NOTED))
-        approve = {'type': 'command', 'command': f'{python} kairos.runner.approve {told}', 'timeout': 43200}
+        told = shlex.quote(str(notes / claude_window.NOTED))
+        command = f'"{sys.executable}" -I -m kairos.runner.approve {told}'
+        approve = {'type': 'command', 'command': command, 'timeout': 43200}
         hooks: dict[str, list[Row]] = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
         if (
             folder is not None
         ):  # a challenger looks only in its folder: decided before any permission is asked
             inside = {
                 'type': 'command',
-                'command': f'{python} kairos.runner.confine {shlex.quote(str(folder))}',
+                'command': f'"{sys.executable}" -I -m kairos.runner.confine {shlex.quote(str(folder))}',
             }
             hooks['PreToolUse'] = [{'matcher': 'Read|Glob|Grep', 'hooks': [inside]}]
-        if seen:
-            keep = {'type': 'command', 'command': f'{python} {claude_seen.__name__} --note {told}'}
-            for event in claude_seen.EVENTS:
-                hooks[event] = [{'matcher': '', 'hooks': [keep]}]
-            for event in claude_seen.RAN:
-                hooks[event] = [{'matcher': '', 'hooks': [{**keep, 'async': True}]}]
         return {
             'permissions': {'allow': ['mcp__kairos'], 'disableBypassPermissionsMode': 'disable'},
             'hooks': hooks,
@@ -133,37 +106,28 @@ class ClaudeCode:
         return json.dumps({'type': 'user', 'uuid': id, 'message': {'role': 'user', 'content': text}})
 
     def beside(self, order: Order) -> Callable[[], list[str]]:
-        if order.show and self.shows():
-            return list  # the window reads them itself, with much more
-        return claude_seen.Tail(order.notes / claude_seen.NOTED, from_end=True).lines
+        return claude_window.Tail(order.notes / claude_window.NOTED, from_end=True).lines
 
     def read(self, line: str) -> Heard:
         try:
             told = json.loads(line)
         except ValueError:
             return Heard()
-        if told.get('hook_event_name') == claude_seen.WITHDRAWN:
+        if told.get('hook_event_name') == claude_window.WITHDRAWN:
             return Heard(settled=[told['ask']])
         if told.get('type') == 'assistant' and not told.get('parent_tool_use_id'):
             message = told.get('message', {})
             lines = [said for part in message.get('content') or [] if (said := _line(part))]
             # Claude Code says itself that it could not reach the model, in such a message.
             mark = str(told.get('uuid') or '')
-            took = message.get('model') != '<synthetic>' and not told.get('late')
+            took = message.get('model') != '<synthetic>'
             return Heard(lines=lines, took=took, mark=mark)
         if told.get('type') == 'user' and told.get('isReplay') and told.get('uuid'):
             return Heard(read=[told['uuid']])
         if told.get('type') == 'result':
             return self._result(told)
-        if told.get('type') == claude_seen.PLACE:
+        if told.get('type') == claude_window.PLACE:
             return Heard(address=told['address'], seen_as=told['name'])
-        if told.get('type') == claude_seen.TYPED:
-            unread = {'unread': True} if told.get('unread') else {}
-            return Heard(lines=[{'kind': 'typed', 'text': told['text'], **unread}], mark=told['uuid'])
-        if told.get('type') == claude_seen.CUT:
-            return Heard(cut=True)
-        if told.get('type') == claude_seen.HERE:
-            return Heard(at_work=told['at_work'], settled=told['settled'])
         return Heard()
 
     def _result(self, told: Row) -> Heard:
@@ -188,19 +152,16 @@ class ClaudeCode:
     def farewell(self, owner: bool) -> str:
         return ''
 
-    def clear(self, session: str) -> None:
-        if shutil.which('tmux') is not None:
-            claude_seen.Window(_window(session), Path()).close()
-
     def state(self) -> Row:
         env = _clean_environment()
-        out: Row = {'version': ask('claude', '--version', env=env), 'shows': self.shows()}
+        out: Row = {'version': ask('claude', '--version', env=env)}
         login = _json(ask('claude', 'auth', 'status', '--json', env=env)) or {}
         if login.get('loggedIn') is False:
             out['trouble'] = 'Claude Code is signed out on this machine. Run: claude auth login'
         if ends := login.get('loginExpiresAt'):
             out['signed_in_until'] = datetime.fromisoformat(ends).timestamp()
         out['plan'] = _plan(ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env))
+        out['windows'] = _windows(out['plan'], time.time())
         return out
 
     def connect(self, address: str, key: str) -> None:
@@ -235,10 +196,6 @@ class ClaudeCode:
             for one in listed
             if one.get('sessionId')
         ]
-
-
-def _window(session: str) -> str:
-    return f'kairos-{session[:8]}'
 
 
 def _from_elsewhere() -> bool:
@@ -285,6 +242,72 @@ def _line(part: Row) -> Row | None:
 
 
 def _plan(text: str) -> list[Row]:
-    """`Current week (all models): 78% used · resets Dec 20, 9am` is one line of the plan."""
-    found = re.findall(r'^\W*(Current [^:\n]+):\s*(\d+)% used(?:\s*\W\s*resets (.+))?$', text, re.MULTILINE)
-    return [{'title': title, 'percent': int(used), 'resets': resets.strip()} for title, used, resets in found]
+    """`Current week (all models): 32% used · day 1 of 7 · resets Dec 25, 2am (UTC)` is one line of the plan.
+    What follows `% used` is read as a whole: `day 1 of 7` sits between the percent and the reset."""
+    found = re.findall(r'^\W*(Current [^:\n]+):\s*(\d+)% used(.*)$', text, re.MULTILINE)
+    out = []
+    for title, used, rest in found:
+        reset = re.search(r'resets ([^·\n]+)', rest)
+        out.append({'title': title, 'percent': int(used), 'resets': reset.group(1).strip() if reset else ''})
+    return out
+
+
+# The plan's windows that the owner's reserve is kept on, by the title Claude Code gives them: the key the hub
+# knows them by, what the board calls them, and how long each lasts in seconds. The all-models week only: a
+# week for one model is not what the owner's own work runs on.
+DAY = 86400.0
+WINDOWS = {
+    'Current week (all models)': ('week', 'the weekly window', 7 * DAY),
+    'Current session': ('five_hour', 'the five-hour window', 5 * 3600.0),
+}
+RESET = re.compile(
+    r'(?:([A-Za-z]{3}) (\d{1,2}), )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(UTC\))?', re.IGNORECASE
+)
+
+
+def _when(text: str, now: float) -> int | None:
+    """`Dec 25, 2am (UTC)` as unix seconds. Claude Code gives no year: it is this year, or the next one when
+    that was half a year ago. `6pm` alone is the next such time of day after now. Without `(UTC)` the time is
+    this machine's."""
+    found = RESET.fullmatch(text.strip())
+    if found is None:
+        return None
+    month, day, hour, minute, half = found.groups()
+    hour = int(hour) % 12 + (12 if half.lower() == 'pm' else 0)
+    zone = UTC if 'UTC' in text else None
+    if month is None:
+        at = datetime.fromtimestamp(now, zone).replace(
+            hour=hour, minute=int(minute or 0), second=0, microsecond=0
+        )
+        if at.timestamp() <= now:
+            at += timedelta(days=1)
+        return int(at.timestamp())
+    year = datetime.fromtimestamp(now, zone).year
+    try:
+        at = datetime(
+            year, datetime.strptime(month, '%b').month, int(day), hour, int(minute or 0), tzinfo=zone
+        )
+    except ValueError:
+        return None
+    if at.timestamp() < now - HALF_A_YEAR:
+        at = at.replace(year=year + 1)
+    return int(at.timestamp())
+
+
+HALF_A_YEAR = 182 * 86400.0
+
+
+def _windows(lines: list[Row], now: float) -> list[Row]:
+    """The windows of the plan as plain numbers: which window, how much is used (percent), when it resets
+    (unix seconds), when these numbers were read, and how long the window lasts. Nothing else leaves here."""
+    out = []
+    for line in lines:
+        known = WINDOWS.get(line['title'])
+        resets = _when(line['resets'], now) if line['resets'] else None
+        if known and resets is not None:
+            window, label, length = known
+            out.append({
+                'window': window, 'label': label, 'length': length, 'used': line['percent'],
+                'resets': resets, 'seen': int(now),
+            })  # fmt: skip
+    return out

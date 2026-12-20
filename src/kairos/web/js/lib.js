@@ -3,7 +3,7 @@ import { html, useState, useEffect, useRef, useCallback } from '../vendor/preact
 import { marked } from '../vendor/marked.js';
 import DOMPurify from '../vendor/purify.js';
 import { ICONS } from '../vendor/icons.js';
-import { keepLead } from './leads.js';
+import { keepChat } from './orchestrator.js';
 import { typed, type, send, onTyped } from './typed.js';
 
 export * from '../vendor/preact-htm.js';
@@ -28,7 +28,7 @@ export const Helmet = ({ size = 24, colour = 'currentColor' }) => {
 };
 
 export const MACHINE = { server: 'server', laptop: 'laptop', computer: 'monitor' };
-export const ROLE = { builder: 'hammer', reviewer: 'scan-eye', tester: 'flask-conical', lander: 'git-merge', orchestrator: 'compass', product: 'target', design: 'palette' };
+export const ROLE = { builder: 'hammer', reviewer: 'scan-eye', tester: 'flask-conical', lander: 'git-merge', orchestrator: 'compass' };
 
 // An agent or a person: whoever has a session or a ticket.
 export const whoIcon = (who) => (who?.kind === 'person' ? 'user' : ROLE[who?.id] || 'bot');
@@ -38,9 +38,8 @@ export const DOING = (s) => s.doing || 'No ticket taken';
 export const mayChange = (project) => project.role !== 'guest';
 export const mayRule = (project) => project.role === 'owner';
 
-// The same conversation, in the Claude app.
+// Where Claude's cloud shows a session that works there.
 export const Open = ({ s, quiet }) => s.address && html`<a class="btn ${quiet ? 'quiet' : ''}" href=${s.address} target="_blank" rel="noreferrer" title=${s.seen_as ? `In the Claude app it is called ${s.seen_as}` : ''}><${Icon} name="external-link" size=${13} />Open in Claude</a>`;
-export { whyNoLink, whatShows, putAway } from './seen.js';
 
 export function ago(at) {
   const s = Math.max(0, Date.now() / 1000 - at);
@@ -168,7 +167,7 @@ export function useData(path, project = '', topics = []) {
 // not when `exactly` this address is meant, as to close it.
 export function go(to, replace = false, exactly = false) {
   const now = location.pathname + location.search;
-  if (!exactly && innerWidth > 760) to = keepLead(to, now);
+  if (!exactly && innerWidth > 760) to = keepChat(to, now);
   if (to === now) return;
   history[replace ? 'replaceState' : 'pushState'](null, '', to);
   dispatchEvent(new PopStateEvent('popstate'));
@@ -177,7 +176,7 @@ export function useAddress() {
   const [now, set] = useState(location.pathname + location.search);
   useEffect(() => { const moved = () => set(location.pathname + location.search); addEventListener('popstate', moved); return () => removeEventListener('popstate', moved); }, []);
   const { pathname, searchParams } = new URL(now, location.origin);
-  return { at: pathname.split('/').filter(Boolean).map(decodeURIComponent), here: now, talking: searchParams.get('lead') };
+  return { at: pathname.split('/').filter(Boolean).map(decodeURIComponent), here: now, talking: searchParams.has('chat') };
 }
 addEventListener('click', (event) => {
   const link = event.target.closest?.('a[href^="/"]');
@@ -193,7 +192,7 @@ export function remembered(name, start) {
 
 // Parts
 
-export const Problem = ({ error }) => error && html`<div class="page"><div class="empty"><h2>This cannot be shown</h2><p>${error.message}</p></div></div>`;
+export const Problem = ({ error }) => error && html`<div class="page"><div class="empty broken"><h2>This cannot be shown</h2><p>${error.message}</p></div></div>`;
 export const Status = ({ state }) => html`<span class="dot ${state}" title=${state}></span>`;
 export const STATE_WORDS = { queued: 'Waiting for the machine', starting: 'Starting', working: 'Working', waiting: 'Waits for you', held: 'Goes on when there is a place', idle: 'Quiet', ended: 'Finished', failed: 'Failed' };
 // With a place on its machine. One that waits for an answer, or for a place, is not at work.
@@ -201,16 +200,19 @@ export const atWork = (s) => ['queued', 'starting', 'working'].includes(s.state)
 export const Switch = ({ on, set, label }) => html`<button class="switch" type="button" role="switch" aria-checked=${String(!!on)} aria-label=${label} onClick=${() => set(!on)}></button>`;
 
 // `where`: which conversation this box is of. What is typed stays with it.
-export function Say({ where, onSay, hint, busy }) {
+// `first`: the box you came for, so you can type at once. With a finger, Enter is a new line and the button sends.
+const FINGER = !!globalThis.matchMedia?.('(pointer: coarse)').matches;
+export function Say({ where, onSay, hint, busy, first }) {
   const [, again] = useState(0);
   const box = useRef(null);
   const text = typed(where);
   useEffect(() => onTyped(() => again((n) => n + 1)), []);
+  useEffect(() => { if (first && !FINGER) box.current.focus({ preventScroll: true }); }, []);
   useEffect(() => { box.current.style.height = 'auto'; box.current.style.height = `${box.current.scrollHeight}px`; }, [text]);
   const post = () => { if (!busy) send(where, onSay); };
   return html`<div class="say">
     <textarea ref=${box} rows="1" aria-label=${hint} placeholder=${hint} value=${text} onInput=${(e) => type(where, e.target.value)}
-      onKeyDown=${(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); post(); } }}></textarea>
+      onKeyDown=${(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !FINGER) { e.preventDefault(); post(); } }}></textarea>
     <button aria-label="Send" disabled=${!text.trim() || busy} onClick=${post}><${Icon} name="arrow-up" size=${18} width=${2} /></button>
   </div>`;
 }
@@ -254,8 +256,7 @@ export function Ask({ ask, where }) {
     ${ask.advice && (permission ? html`<pre>${ask.advice}</pre>` : html`<p class="advice">${ask.advice}</p>`)}
     ${ask.refused && html`<p class="refused" role="alert"><${Icon} name="triangle-alert" cls="c-trouble" /> Not sent: ${ask.refused}</p>`}
     ${!ask.yours ? html`<p class="faint">${ask.owners ? 'This one is for the owner.' : 'This waits for the owner or a member.'}</p>` : html`<div class="answers">
-      ${ask.options.length > 0 && !permission && html`<p class="faint">${ask.by} wrote these options. One click sends it as your answer.</p>`}
-      ${ask.options.map((one) => { const advised = one === ask.advised; return html`<button class="btn ${advised ? 'main-act' : ''}" disabled=${busy} aria-describedby=${advised ? `advised-${ask.id}` : undefined} onClick=${() => answer(one)}>${one}${advised && html` <span id=${`advised-${ask.id}`} class="advised">advised</span>`}</button>`; })}
-      ${!permission && html`<form onSubmit=${(e) => { e.preventDefault(); answer(words); }}><input class="field grow" aria-label="Your own answer" placeholder="Or answer in your own words" value=${words} onInput=${(e) => set(e.target.value)} /><button class="btn" disabled=${busy || !words.trim()}>Answer</button></form>`}
+      ${ask.options.map((one, i) => { const advised = one === ask.advised; return html`<button class="opt" disabled=${busy} onClick=${() => answer(one)}><span class="num">${i + 1}</span><span><b>${one}</b>${advised && html`<span class="advised">Advised</span>`}${ask.explains?.[i] && html`<small>${ask.explains[i]}</small>`}</span></button>`; })}
+      ${!permission && html`<form class="opt" onSubmit=${(e) => { e.preventDefault(); answer(words); }}><span class="num">${ask.options.length + 1}</span><input aria-label="Your own answer" placeholder="Something else" value=${words} onInput=${(e) => set(e.target.value)} />${words.trim() && html`<button class="btn" disabled=${busy}>Send</button>`}</form>`}
     </div>`}</article>`;
 }

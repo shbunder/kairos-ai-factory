@@ -30,11 +30,6 @@ REPORT = 15.0
 LOOK_AT_PLAN = 600.0
 FETCH = 180.0
 ASLEEP = 1800.0  # a quiet session's program is closed after this; a message on the page wakes it again
-# A lead that shows in its agent's own app stays open, as nothing said there can wake it. How much of the
-# machine's memory such leads may take, and which part of it has to stay free: below `SHORT` one is put away,
-# and only above `ENOUGH` one is opened without words.
-LEADS_TAKE, SHORT, ENOUGH = 0.1, 0.1, 0.15
-COMES_UP = 20.0  # a lead that is opened without words gets this long before the next one is
 UNKNOWN = (
     "The factory does not know this machine's key: make a new one under Settings, Let a machine join, "
     'and run `kairos join --again` with it.'
@@ -83,9 +78,7 @@ def has_state(body: Any) -> bool:
 
 
 def is_report(body: Any) -> bool:
-    return (
-        isinstance(body, dict) and isinstance(body.get('repos'), list) and isinstance(body.get('stay'), list)
-    )
+    return isinstance(body, dict) and isinstance(body.get('repos'), list)
 
 
 def is_jobs(body: Any) -> bool:
@@ -158,7 +151,6 @@ class Runner:
             'say': self._say,
             'stop': self._stop,
             'look': self._look,
-            'open': self._stand_open,
             'see': self._see,
         }
         self.over = threading.Event()
@@ -170,8 +162,6 @@ class Runner:
         self._fetched: dict[str, float] = {}
         self._setup: dict[str, Row] = {}  # per repository: can this machine fetch it, and push to it
         self._projects: list[Row] = []
-        self._stay: set[str] = set()  # the leads that stay open, as the hub said last
-        self._opening = threading.Lock()  # one lead at a time: a start of the machine is busy enough
         self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
         self._keys: set[str] = {config.key}  # every key this runner was given: none may reach its log
         self._held = threading.Lock()  # one thread at a time reads or adds to the keys
@@ -279,8 +269,7 @@ class Runner:
     def do(self, job: Row) -> None:
         """One job. Jobs for the same session wait for each other."""
         error, away = '', False
-        one_at_a_time = self._opening if job['kind'] == 'open' else contextlib.nullcontext()
-        with one_at_a_time, self._turns.setdefault(job.get('session', job['id']), threading.Lock()):
+        with self._turns.setdefault(job.get('session', job['id']), threading.Lock()):
             try:
                 away = bool(self._kinds[job['kind']](job))
             except (
@@ -291,7 +280,7 @@ class Runner:
                 self._fault(problem)
                 if 'session' in job and self._still_away(job['session']):
                     self.tell(job['session'], {'away': True})  # before the error: it is not over
-            if error and self.over.is_set() and job['kind'] in ('start', 'say', 'open'):
+            if error and self.over.is_set() and job['kind'] in ('start', 'say'):
                 return  # cut off by this runner's own end: the next one is offered this again
             self._jobs[job['id']] = {'error': error, 'away': away}
             self._finished(job['id'])  # before the next job, such as a stop: else the hub hears that first
@@ -332,7 +321,6 @@ class Runner:
             if not self._kept(id) and job.get('away') and not job.get('owner'):
                 raise Refused('This machine no longer has the notes of that session, so it cannot stop it.')
             if not (again := self._still_away(id)):
-                self._clear(id)
                 self.tell(id, {'state': 'ended', 'away': False})
                 return False
             running = self.running[id] = Running(*again, self.tell)
@@ -350,38 +338,6 @@ class Runner:
             self.running[id] = Running(*again, self.tell)
         else:
             self.tell(id, {'state': 'idle', 'away': False})
-
-    def _stand_open(self, job: Row) -> None:
-        """A lead that people also talk to in its agent's own app, opened without words. Never a second one of
-        it: jobs for one session wait for each other, and one that is open stays as it is. But a quiet one
-        that has another name or colour now, or is told something else, opens anew, with all it knew."""
-        id = job['session']
-        agent = self.agents.get(self._kept(id).get('agent') or job['agent'])
-        if agent is None or self._hidden(agent, job):
-            return
-        if (had := self.running.get(id)) and had.alive:
-            was = had.order.name, had.order.colour, had.order.model, had.order.role_text
-            if (
-                was == (job['called'], job.get('colour', ''), job['model'], job['role_text'])
-                or not had.quiet_since
-            ):
-                return
-            self.running.pop(id).stop()
-        if self.over.is_set():
-            raise Refused('This runner stops.')
-        if len(self._open_leads()) >= self._bears() or machine.free() < ENOUGH:
-            return  # the hub asks again later
-        self._open(job, quiet=True).up.wait(COMES_UP)
-
-    def _open_leads(self) -> list[str]:
-        """Those that the agent's own app reaches now."""
-        here = list(self.running.values())
-        return sorted(one.id for one in here if one.alive and one.order.lead and one.order.show)
-
-    def _bears(self) -> int:
-        """How many leads this machine keeps open."""
-        weighs = max((agent.weighs for agent in self.agents.values() if not agent.far), default=0)
-        return max(1, int(machine.memory() * LEADS_TAKE / weighs)) if weighs else 0
 
     def _kept(self, session: str) -> Row:
         """How a session began here: its coding agent, its folder, and what it was asked first."""
@@ -410,7 +366,7 @@ class Runner:
         self.spaces.refresh(its['id'], its['repo'])
         self.report()
 
-    def _open(self, job: Row, first: str = '', quiet: bool = False) -> Running:
+    def _open(self, job: Row, first: str = '') -> Running:
         kept = self._kept(job['session'])
         # It goes on with the agent it began with: that one has its conversation.
         name = kept.get('agent') or job['agent']
@@ -442,22 +398,19 @@ class Runner:
         notes.mkdir(parents=True, exist_ok=True, mode=0o700)
         begun = notes / 'begun'
         key = self._key(job['session'])
-        hidden = self._hidden(agent, job)
         order = Order(
             session=job['session'], name=job.get('called') or job['name'], role=job['role'],
             role_text=job['role_text'], folder=folder, notes=notes, hub=self.config.address, key=key['key'],
             headers=self.config.headers, environment=self.config.environment, model=job['model'],
             permission_mode=job['permission_mode'], resume=begun.exists(),
-            first=first or kept.get('first', ''), show=not hidden,
-            lead=job.get('lead', job['role'] == 'orchestrator'), told=key.get('told'),
+            first=first or kept.get('first', ''), lead=job.get('lead', job['role'] == 'orchestrator'),
             reads_only=job.get('reads_only', False),
-            scheduled=scheduled, most_cost=job.get('most_cost', 0), colour=job.get('colour', ''),
+            scheduled=scheduled, most_cost=job.get('most_cost', 0),
         )  # fmt: skip
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
-            old.stop()  # two programs never follow the same work, nor are the same lead
-        state = {} if quiet else {'state': 'starting'}  # opened without words, it is as it was
-        self.tell(job['session'], {**state, 'folder': str(folder), 'hidden': hidden})
-        running = Running(agent, order, self.tell, quiet)
+            old.stop()  # two programs never follow the same work, nor are the same orchestrator
+        self.tell(job['session'], {'state': 'starting', 'folder': str(folder)})
+        running = Running(agent, order, self.tell)
         fresh = begun.with_suffix('.new')
         fresh.write_text(json.dumps({'agent': agent.id, 'folder': str(folder), 'first': order.first}))
         fresh.replace(begun)
@@ -465,17 +418,6 @@ class Runner:
         if scheduled:
             self._thrown[job['session']] = running
         return running
-
-    def _hidden(self, agent: CodingAgent, job: Row) -> str:
-        """Why this session will not show in the agent's own app; empty when it will. What holds for the
-        whole machine goes first: the project's settings cannot change that."""
-        if agent.far:
-            return ''  # it works there, whatever the settings say
-        if not self.config.show:
-            return 'machine'
-        if not agent.shows():
-            return 'window'
-        return '' if job.get('show', True) else 'agent'
 
     # Reports
 
@@ -507,9 +449,6 @@ class Runner:
             'agents': sorted(self.agents),
             'repos': list(self.config.repos),  # so that the hub gives it nothing it would refuse
             'setup': self._setup,
-            'hides': not self.config.show,
-            'open': self._open_leads(),
-            'bears': self._bears(),
             **self._state,
         }
 
@@ -520,7 +459,6 @@ class Runner:
                 told |= {'sessions': others, 'looked': looked}
             told = self.post('report', told, shaped=is_report)
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
-            self._stay = set(told['stay'])
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
             threading.Thread(target=self._look_at_plan, daemon=True).start()
@@ -577,18 +515,12 @@ class Runner:
             running.close()
 
     def _to_put_away(self) -> list[Running]:
-        """All that were quiet for long, but for the leads that stay open. Of those only the one that was
-        quiet longest, when they are more than this machine bears, or it is short of memory: then the next
-        round looks again."""
-        quiet = [
-            (since, one)
+        """All that were quiet for long."""
+        return [
+            one
             for one in list(self.running.values())
             if one.alive and not one.away and (since := one.quiet_since) and time.monotonic() - since > ASLEEP
         ]
-        stay = [(since, one) for since, one in quiet if one.id in self._stay and one.order.show]
-        if stay and (len(self._open_leads()) > self._bears() or machine.free() < SHORT):
-            stay.remove(min(stay, key=lambda pair: pair[0]))
-        return [one for since, one in quiet if (since, one) not in stay]
 
     def _throw_away(self) -> None:
         """The folders of sessions on a schedule whose program ended. One that goes on gets a fresh one."""
@@ -601,13 +533,8 @@ class Runner:
         """A runner that was killed may have left programs at work. They end before the hub hears that this
         one is there: it hands out anew what they were doing."""
         for notes in (self.config.root / 'sessions').glob('*'):
-            if end_left_behind(notes):
-                self._clear(notes.name)
+            end_left_behind(notes)
         self.spaces.throw_all_away()
-
-    def _clear(self, session: str) -> None:
-        if agent := self._known.get(self._kept(session).get('agent', '')):
-            agent.clear(session)
 
     def run(self) -> None:
         """Until `over`. The agents stop with it; the hub lets them go on when the runner is back. The root is

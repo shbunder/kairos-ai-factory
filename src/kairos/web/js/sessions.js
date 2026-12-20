@@ -1,7 +1,6 @@
 // Who works on what, and what they say while they do.
-import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, whyNoLink, putAway, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
-import { Face } from './crew.js';
-import { withLead } from './leads.js';
+import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
+import { withChat } from './orchestrator.js';
 
 const GROUPS = [['Waits for you', ['waiting']], ['At work', ['working', 'starting', 'queued']], [STATE_WORDS.held, ['held']], ['Quiet', ['idle']], ['Finished', ['ended', 'failed']]];
 
@@ -13,15 +12,16 @@ const Doing = ({ s }) => html`<span class=${s.ticket ? 'mono' : 'dim'}>${DOING(s
 // One session of one agent or person: what it is on, since when, and where.
 export function Run({ s, project, machines, named }) {
   const over = OVER.includes(s.state);
-  return html`<div class="item run"><a class="over" href=${`/p/${s.project || project.id}/sessions/${s.id}`} aria-label=${`${s.who.name}, ${DOING(s)}`}></a>
+  const where = s.project || project?.id; // one opened by hand outside every project has no page
+  return html`<div class="item run">${where && html`<a class="over" href=${`/p/${where}/sessions/${s.id}`} aria-label=${`${s.who.name}, ${DOING(s)}`}></a>`}
     <${Status} state=${s.state} />${named && html`<span class="row" style="gap:6px;flex:none"><${Icon} name=${whoIcon(s.who)} size=${14} cls="dim" /><b class="name">${s.who.name}</b></span>`}
     <${Doing} s=${s} /><span class="cut grow dim">${s.about || (s.ours ? '' : s.name)}</span>
     <span class=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'}>${STATE_WORDS[s.state]}</span>
-    <small>${over ? ago(s.updated) : `since ${moment(s.started)}, ${lasted(s.started).toLowerCase()}`}</small><small><${Where} machines=${machines} id=${s.machine} size=${12} /></small>${s.address ? html`<${Open} s=${s} quiet />` : html`<small class="nolink" title=${whyNoLink(s, machines)}>${s.ours ? 'No link' : 'By hand'}</small>`}</div>`;
+    <small>${over ? ago(s.updated) : `since ${moment(s.started)}, ${lasted(s.started).toLowerCase()}`}</small><small><${Where} machines=${machines} id=${s.machine} size=${12} /></small>${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}</div>`;
 }
 
 const About = ({ one, machines }) => html`<span class="dim" style="font-size:12px">${[
-  one.lead && (one.id === 'orchestrator' ? 'A lead, and the one agent that hands tickets to the others' : 'A lead: the owner talks to it, and it has no tickets'),
+  one.lead && 'the one agent that hands tickets to the others',
   one.machine && `runs on ${machines.find((m) => m.id === one.machine)?.name || one.machine}`,
   one.at_once > 0 && !one.lead && `at most ${one.at_once} at once`].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())}</span>`;
 
@@ -30,14 +30,13 @@ function Team({ project, sessions, machines }) {
   const known = new Set(project.team.map((one) => one.id));
   const others = [...new Map(sessions.filter((s) => !known.has(s.who.id)).map((s) => [s.who.id, s.who])).values()];
   const live = (one) => sessions.filter((s) => s.who.id === one.id && !OVER.includes(s.state));
-  // Whoever may talk to the leads has them beside every page. Here is who works.
-  const all = [...project.team.filter((one) => !one.lead || !mayRule(project)), ...others];
+  const all = [...project.team, ...others];
   const busy = all.filter((one) => live(one).length);
-  const free = all.filter((one) => !one.lead && !live(one).length); // the leads stand above
+  const free = all.filter((one) => !one.lead && !live(one).length);
   const over = sessions.filter((s) => OVER.includes(s.state));
-  return html`<div class="head"><h1>Who is at work</h1><span class="grow"></span>${mayRule(project) && html`<a class="btn quiet" href=${`/p/${project.id}/settings/workers`}><${Icon} name="sliders-horizontal" size=${14} />Set up the workers</a>`}</div><div class="scroll"><div class="page">
+  return html`<div class="head"><h1>Who is at work</h1><span class="grow"></span>${mayRule(project) && html`<a class="btn quiet" href=${`/p/${project.id}/settings/agents`}><${Icon} name="sliders-horizontal" size=${14} />Set up the agents</a>`}</div><div class="scroll"><div class="page">
     ${!busy.length && html`<div class="empty"><h2>Nobody is at work now</h2><p>${mayRule(project) ? 'Open a ticket and start an agent on it, or ask the orchestrator to hand out work. ' : ''}Claude sessions you open yourself in this repository show here under your name.</p></div>`}
-    ${busy.map((one) => html`<section class="member" key=${one.id}><div class="row"><span class="logo"><${Face} who=${one} team=${project.team} size=${18} /></span><div class="grow"><h2>${one.name}</h2><${About} one=${one} machines=${machines} /></div></div>
+    ${busy.map((one) => html`<section class="member" key=${one.id}><div class="row"><span class="logo"><${Icon} name=${whoIcon(one)} size=${18} /></span><div class="grow"><h2>${one.name}</h2><${About} one=${one} machines=${machines} /></div></div>
       ${live(one).map((s) => html`<${Run} key=${s.id} s=${s} project=${project} machines=${machines} />`)}</section>`)}
     ${free.length > 0 && html`<section class="sec"><h2>Free</h2>${free.map((one) => html`<div class="row" style="padding:5px 10px" key=${one.id}><${Icon} name=${whoIcon(one)} size=${15} cls="faint" /><b style="font-weight:500">${one.name}</b><${About} one=${one} machines=${machines} /></div>`)}</section>`}
     ${over.length > 0 && html`<section class="sec"><h2>Finished in the last three days</h2>${over.map((s) => html`<${Run} key=${s.id} s=${s} project=${project} machines=${machines} named />`)}</section>`}
@@ -51,7 +50,7 @@ export function Sessions({ project, part, sessions, overview, asks }) {
   return html`<div class="split open">
     <nav aria-label="Sessions"><a class="item" style="display:flex;align-items:center" href=${base}><${Icon} name="chevron-left" size=${14} cls="dim" /><span class="name">Who is at work</span></a>
       ${GROUPS.map(([title, states]) => { const here = sessions.filter((s) => states.includes(s.state)); return here.length > 0 && html`<h2 class="cap">${title}</h2>${here.map((s) => html`<a key=${s.id} class="item ${open === s.id ? 'on' : ''}" href=${`${base}/${s.id}`}>
-        <div class="row"><${Face} who=${s.who} team=${project.team} size=${14} cls=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'} /><span class="name cut">${s.who.name}</span><span class="grow"></span><${Doing} s=${s} />${s.role === 'orchestrator' && project.settings.coordinator && html`<span class="chip">coordinator</span>`}</div>
+        <div class="row"><${Icon} name=${whoIcon(s.who)} size=${14} cls=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'} /><span class="name cut">${s.who.name}</span><span class="grow"></span><${Doing} s=${s} />${s.role === 'orchestrator' && project.settings.coordinator && html`<span class="chip">coordinator</span>`}</div>
         ${(s.about || !s.ours) && html`<div class="dim cut">${s.about || s.name}</div>`}<div class="row faint" style="font-size:12px"><${Where} machines=${overview.machines} id=${s.machine} /><span class="grow"></span><span>${states[0] === 'ended' ? ago(s.updated) : lasted(s.started)}</span></div>
         ${s.state === 'working' && html`<div class="meander" style="opacity:.5;margin-top:2px"></div>`}</a>`)}`; })}
     </nav>
@@ -76,10 +75,10 @@ function Session({ id, project, overview, ask }) {
   useEffect(() => setStopping(false), [s?.state]);
   if (!s) return html`<${Problem} error=${error} />`;
   const over = ['ended', 'failed'].includes(s.state);
-  // A member speaks to a session at work; to wake one up, and to a lead, only the owner does.
+  // A member speaks to a session at work; to wake one up, and to the orchestrator, only the owner does.
   const speaks = s.ours === 1 && (mayRule(project) || (mayChange(project) && s.lead_of === null));
-  // With a lead there is one place to talk: its conversation. This page shows what it did.
-  const lead = s.lead_of !== null && project.team.find((one) => one.lead && one.id === s.role);
+  // With the orchestrator there is one place to talk: the chat. This page shows what it did.
+  const lead = s.lead_of !== null && project.team.find((one) => one.lead);
   return html`<div class="head">
       <a class="tool phone-only" aria-label="Who is at work" href=${`/p/${project.id}/sessions`}><${Icon} name="chevron-left" size=${18} /></a>
       <h1><${Status} state=${s.state} /><span class="cut">${s.called}</span></h1><span class="grow"></span>
@@ -92,7 +91,7 @@ function Session({ id, project, overview, ask }) {
       ${s.branch && html`<span class="row mono" style="gap:5px"><${Icon} name="git-branch" size=${13} />${s.branch}</span>`}
       <span title="How long it ran">${lasted(s.started, over ? s.updated : undefined)}</span>${s.cost > 0 && html`<span title="What this would cost at API prices. A Claude plan is not billed this way.">$${s.cost.toFixed(2)} at API prices</span>`}
       ${s.folder && html`<span class="row mono" style="gap:5px;overflow-wrap:anywhere"><${Icon} name="folder" size=${13} />${s.folder}</span>`}
-      <span class="row" style="gap:5px"><${Icon} name="smartphone" size=${13} />${s.address ? html`<span>In the Claude app: <b>${s.seen_as || 'without a name'}</b></span>` : whyNoLink(s, overview.machines)}</span>${putAway(s, overview.machines) && html`<span>${putAway(s, overview.machines)}</span>`}</div>
+      ${s.address && html`<span class="row" style="gap:5px"><${Icon} name="cloud" size=${13} /><span>In Claude's cloud: <b>${s.seen_as || 'without a name'}</b></span></span>`}</div>
     <div class="log" ref=${log} onScroll=${(e) => { atEnd.current = e.target.scrollHeight - e.target.scrollTop - e.target.clientHeight < 60; }}>
       ${!s.ours && html`<div class="empty"><h2>Opened by hand</h2><p>${s.who.name} opened this session ${s.machine ? 'at the machine' : 'on their own computer'}${s.name ? html`, under the name <b>${s.name}</b>` : ''}. ${s.machine ? 'Kairos sees that it is there, what state it is in and which ticket it took, but not what it says.' : s.told_at ? 'It tells Kairos itself what state it is in. Kairos also knows which ticket it took, but not what it says.' : 'No machine of the factory sees it. Kairos knows only which ticket it took, and counts it as at work as long as it has one.'}</p></div>`}
       ${s.log.map((line) => html`<${Line} key=${line.id} line=${line} />`)}
@@ -100,6 +99,6 @@ function Session({ id, project, overview, ask }) {
       ${s.state === 'failed' && s.waiting && html`<div class="trouble-line">${s.waiting}</div>`}
       ${s.state === 'working' && html`<div class="meander" style="max-width:96px"></div>`}
     </div>
-    ${speaks && lead && html`<div class="row" style="padding:12px 16px"><a class="btn" href=${withLead(`/p/${project.id}/sessions/${id}`, lead.id)}><${Icon} name="message-square" size=${14} />Talk to ${lead.name}</a></div>`}
+    ${speaks && lead && html`<div class="row" style="padding:12px 16px"><a class="btn" href=${withChat(`/p/${project.id}/sessions/${id}`, true)}><${Icon} name="message-square" size=${14} />Talk to ${lead.name}</a></div>`}
     ${speaks && s.lead_of === null && (!over || (mayRule(project) && !s.schedule)) && html`<${Say} where=${`${overview.me.id} sessions/${id}`} hint=${over ? 'Say something to wake it up again' : 'Say something to this session'} onSay=${async (text) => { atEnd.current = true; const ok = await act('POST', `sessions/${id}/say`, { text }); again(); return ok; }} />`}`;
 }

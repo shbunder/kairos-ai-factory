@@ -2,7 +2,6 @@
 
 import threading
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -12,8 +11,6 @@ from conftest import Floor, git, until
 from kairos import __version__, asks, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.runner import config
-from kairos.runner.agents import Order
-from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.run import Runner, plain
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
@@ -119,49 +116,6 @@ def test_where_the_app_shows_a_session_reaches_the_hub(go: Callable[..., Floor])
     tickets.add(it.store, OWNER, 'thing', 'please show', key='T-1')
     one = it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
     assert (one['address'], one['seen_as']) == ('https://app.example/s1', 'Thing - Builder - T-1')
-
-
-@pytest.mark.parametrize(
-    ('show', 'window', 'shown', 'why'),
-    [
-        (True, True, False, 'agent'),
-        (True, True, True, ''),
-        (True, False, True, 'window'),
-        (False, True, True, 'machine'),
-    ],
-)
-def test_the_hub_hears_why_a_session_started_hidden(
-    go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch, show: bool, window: bool, shown: bool, why: str
-) -> None:
-    monkeypatch.setattr(ClaudeCode, 'shows', lambda _: window)
-    orders: list[bool] = []
-    command = ClaudeCode.command
-
-    def hidden(self: ClaudeCode, order: Order) -> list[str]:
-        if not order.lead:  # those are opened by themselves
-            orders.append(order.show)
-        return command(self, replace(order, show=False))  # no real window in a test
-
-    monkeypatch.setattr(ClaudeCode, 'command', hidden)
-    it = go(show=show)
-    agents = [{**one, 'shown': shown} for one in projects.get(it.store, 'thing')['settings']['agents']]
-    projects.update(it.store, OWNER, 'thing', settings={'agents': agents})
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    one = it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
-    assert (one['hidden'], orders) == (why, [not why])
-    it.runner.report()
-    (box,) = floor.machines(it.store)
-    assert (box['report']['shows'], box['report']['hides']) == (window, not show)
-
-
-def test_a_session_woken_up_hidden_no_longer_has_its_old_address(go: Callable[..., Floor]) -> None:
-    it = go()
-    tickets.add(it.store, OWNER, 'thing', 'please show', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
-    assert it.reaches(id, 'ended')['address']
-    floor.say(it.store, OWNER, id, 'Go on.')
-    one = it.reaches(id, 'ended')
-    assert (one['address'], one['seen_as'], one['hidden']) == ('', '', 'machine')
 
 
 def test_a_crash_is_told_on_the_ticket(go: Callable[..., Floor]) -> None:

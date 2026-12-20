@@ -142,9 +142,9 @@ def _check(store: Store, project: str, line: Row) -> None:
         raise Refused('Give it a name of at most 60 characters, on one line.')
     settings = projects.get(store, project)['settings']
     if crew.agent(settings, line['role'])['lead']:
-        raise Refused(f'{line["role"]} is a lead, which people talk to. Choose another role.')
+        raise Refused('The orchestrator works for the whole project, at no set time. Choose another role.')
     if line['role'] == crew.CHALLENGER:
-        raise Refused('A challenger is started by an architect, on a document: not on a schedule.')
+        raise Refused('A challenger is asked for on a document, not on a schedule. Choose another role.')
     floor.role_text(store, project, line['role'])  # it says so when there is none
     if line['machine']:
         floor.one_machine(store, line['machine'])

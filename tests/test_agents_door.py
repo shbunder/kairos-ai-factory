@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO, Hub, git
+from conftest import REPO, Hub, git, opts
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
@@ -188,7 +188,7 @@ def test_a_session_of_the_factory_needs_to_say_nothing_about_itself(
     id = floor.start(store, OWNER, project, 'T-1')['id']
     key = floor.new_key(store, 'box', id)
     assert use(address, key, 'project')['id'] == project
-    use(address, key, 'ask_owner', question='Which blue?', options=['Navy', 'Sky'])
+    use(address, key, 'ask_owner', question='Which blue?', options=opts('Navy', 'Sky'))
     ask = asks.waiting(store, OWNER)[0]
     assert (ask['session'], ask['by'], ask['options']) == (id, 'builder T-1', ['Navy', 'Sky'])
     with pytest.raises(ToolError, match='Only the owner and the orchestrator'):

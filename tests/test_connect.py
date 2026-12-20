@@ -262,6 +262,13 @@ def test_what_goes_in_a_header_is_asked_and_never_repeated(
     assert not shows(f'{no.value}{said.out}{said.err}', SECRET)
 
 
+def test_a_line_of_an_earlier_version_is_named(runner_toml: Path) -> None:
+    runner_toml.parent.mkdir()
+    runner_toml.write_text('address = "http://127.0.0.1:1"\nkey = "k"\nshow = false\n')
+    with pytest.raises(Refused, match='a line `show`, which Kairos no longer knows'):
+        config.read(runner_toml)
+
+
 @pytest.mark.parametrize(
     'lines',
     [
@@ -287,7 +294,6 @@ def test_a_wrong_line_in_runner_toml_is_told_before_the_runner_logs_it(lines: st
     [
         ('room = "3"', 'room is a whole number'),
         ('room = true', 'room is a whole number'),
-        ('show = "no"', 'show is yes or no'),
         ('root = 3', 'root is text'),
         ('repos = "github.com/me/*"', 'repos is a list'),
         ('headers = "X-Test"', 'headers is a set of named values'),

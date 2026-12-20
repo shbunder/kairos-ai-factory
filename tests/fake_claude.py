@@ -1,7 +1,7 @@
 """Stands in for the program `claude`: takes the same options and speaks the same lines, without a model.
 
 What it does follows from words in the message: `please crash`, `please ask`, `please sign out`,
-`please take long`, `please show` (where the app shows it), `please take along` (the next message, in
+`please take long`, `please show` (where its own app shows it), `please take along` (the next message, in
 the same turn), `please stop a part` (which asks for a permission at that moment, `late`: when the turn is
 over already, `one of two`: while another question stays open), `please look round` (what a session on a
 schedule may do, and what it may not), `please spend` (until the amount it was given is used).
@@ -40,7 +40,7 @@ def permission() -> str:
 def stop_a_part(text: str, turn: int) -> None:
     """As when a session stops a subagent that asks for something: Claude Code ends the hook."""
     command = json.loads(option('--settings'))['hooks']['PermissionRequest'][0]['hooks'][0]['command']
-    notes, asked = Path(shlex.split(command)[-1]), []
+    asked = []
     for what in ('ls', 'rm')[: 2 if 'one of two' in text else 1]:
         # Not in a group of its own: it ends with this program, whatever becomes of the test.
         hook = subprocess.Popen(
@@ -49,8 +49,7 @@ def stop_a_part(text: str, turn: int) -> None:
         asked.append(hook)
         hook.stdin.write(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': what}, 'agent_id': what}))
         hook.stdin.close()
-        while not notes.exists() or notes.read_text().count('kairos-asked') < len(asked):
-            time.sleep(0.02)
+    time.sleep(2)  # until each has asked: a hook says nothing before its answer
     said = {'content': [{'type': 'text', 'text': 'stopped a part'}]}
     if 'late' in text:
         tell(type='assistant', message=said)
@@ -107,8 +106,8 @@ def look_round() -> str:
 
 
 def factory_talk(text: str) -> bool:
-    """An architect asks for a challenge of a document, or is refused a builder, and says what came back; a
-    challenger tells what it was given, and whether the talk leaked in. True when it was one of these."""
+    """The orchestrator asks for a challenge of a document, and says what came back; a challenger tells what
+    it was given, and whether the talk leaked in. True when it was one of these."""
     if text.startswith('Challenge this'):
         seen = 'the document' if 'We store the sessions in one table.' in text else 'no document'
         leak = ' and the conversation' if 'please' in text else ''
@@ -118,14 +117,9 @@ def factory_talk(text: str) -> bool:
         )
         tell(type='result', is_error=False, total_cost_usd=0.5)
         return True
-    if 'please challenge' in text:
-        found = use(
-            'challenge', document='decisions/one', question='Is one table right here?', project='thing'
-        )
-    elif 'please start a builder' in text:
-        found = use('start_session', key='T-1', role='builder', project='thing')
-    else:
+    if 'please challenge' not in text:
         return False
+    found = use('challenge', document='decisions/one', question='Is one table right here?', project='thing')
     tell(type='assistant', message={'content': [{'type': 'text', 'text': found}]})
     tell(type='result', is_error=False, total_cost_usd=0.5)
     return True

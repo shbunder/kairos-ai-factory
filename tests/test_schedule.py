@@ -103,7 +103,7 @@ def test_the_list_is_empty_and_only_the_owner_changes_it(hub: Hub, people: Peopl
     'wrong',
     [
         {'name': ' '}, {'name': 'a\nb'}, {'role': 'nobody-wrote-it'}, {'role': 'orchestrator'},
-        {'role': 'architect'}, {'every': 'hour'}, {'day': 7}, {'every': 'month', 'day': 31},
+        {'every': 'hour'}, {'day': 7}, {'every': 'month', 'day': 31},
         {'every': 'month', 'day': 0}, {'at': '6:00'}, {'at': '24:00'}, {'zone': 'Nowhere/Here'},
         {'zone': '../passwd'}, {'machine': 'none'}, {'minutes': 0}, {'minutes': 2000}, {'cost': -1.0},
         {'cost': float('nan')},
@@ -357,8 +357,7 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
         'about': 'x', 'repo': 'https://github.com/a/b', 'project': project, 'path': 'design/x', 'body': 'x',
         'content': {'columns': []}, 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
         'new': [{'title': 'x'}],
-        'question': 'May I?', 'what': 'x', 'why': 'x', 'lead': 'design', 'answer': 'x',
-        'document': 'design/x',
+        'question': 'May I?', 'what': 'x', 'why': 'x', 'answer': 'x', 'document': 'design/x',
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     went = set()
@@ -373,7 +372,7 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
         went |= {tool.name} if ok else set()
         no = (
             'A session on a schedule adds', 'cannot add projects', 'does not change the rules',
-            'Only a lead asks for a challenge',
+            'Only a session the owner opened by hand',
         )  # fmt: skip
         assert ok or any(one in said for one in no), (tool.name, said)
     assert len(changing) > 15 and went == {'add_ticket', 'comment'}
@@ -438,7 +437,7 @@ def test_it_is_told_what_is_open_what_it_may_do_and_how_much(box: Store) -> None
     assert 'stands in done and is found again is a new finding' in job['prompt']
     assert job['role_text'].startswith('See whether the documents hold.')
     assert job['role_text'].endswith(floor.RUN_RULE)
-    assert (job['scheduled'], job['most_cost'], job['branch'], job['show']) == (True, 2.5, '', False)
+    assert (job['scheduled'], job['most_cost'], job['branch']) == (True, 2.5, '')
 
 
 def test_a_session_is_told_how_many_older_tickets_its_list_leaves_out(
