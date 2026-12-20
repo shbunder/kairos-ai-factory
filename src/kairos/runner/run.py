@@ -51,6 +51,13 @@ NO_TRUST = (
     "This machine does not trust the factory's certificate, so it keeps trying: check the certificate of "
     'the factory, and of any proxy before it.'
 )
+NO_NAME_ONCE = (
+    "The factory's address was not found from this machine: check the address given to `kairos connect`."
+)
+NO_TRUST_ONCE = (
+    "This machine does not trust the factory's certificate: check the certificate of the factory, and of any "
+    'proxy before it.'
+)
 
 
 class Unheard(Refused):
@@ -98,20 +105,23 @@ def causes(problem: BaseException) -> list[BaseException]:
     return out
 
 
-def unreached(problem: httpx.TransportError) -> str:
+def unreached(problem: httpx.TransportError, retrying: bool = True) -> str:
     """Why no connection to the factory was made, in one sentence that points at the cause."""
     found = causes(problem)
     if any(isinstance(one, socket.gaierror) for one in found):
-        return NO_NAME
+        return NO_NAME if retrying else NO_NAME_ONCE
     if any(isinstance(one, ssl.SSLError) for one in found):
-        return NO_TRUST
+        return NO_TRUST if retrying else NO_TRUST_ONCE
+    if not retrying:
+        return 'The factory cannot be reached from this machine: check its address.'
     return 'The factory cannot be reached from this machine, so it keeps trying: check its address.'
 
 
-def plain(problem: BaseException) -> str:
+def plain(problem: BaseException, retrying: bool = True) -> str:
     """What a person is shown for a failure with the factory or on this machine: the hub's own words when the
     answer is the hub's, else one sentence on what is wrong. Never the error's own text: it holds the address,
-    a page of somebody else's, or a key."""
+    a page of somebody else's, or a key. `retrying` is False for a command that stops at the failure, so the
+    sentence does not say that this machine keeps trying."""
     if isinstance(problem, Refused):
         return problem.said
     if isinstance(problem, httpx.HTTPStatusError):
@@ -131,9 +141,11 @@ def plain(problem: BaseException) -> str:
             'between this machine and it.'
         )
     if isinstance(problem, httpx.TimeoutException):
+        if not retrying:
+            return 'The factory did not answer in time.'
         return 'The factory did not answer in time, so this machine keeps trying.'
     if isinstance(problem, httpx.TransportError):
-        return unreached(problem)
+        return unreached(problem, retrying)
     if isinstance(problem, json.JSONDecodeError):
         return NOT_UNDERSTOOD
     return f'This machine failed ({type(problem).__name__}).'

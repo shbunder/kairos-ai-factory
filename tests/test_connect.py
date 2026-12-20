@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from conftest import Hub, listening, until
 from fastapi import FastAPI
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from kairos import __version__, floor
 from kairos.cli import main
@@ -124,16 +124,50 @@ def test_connecting_needs_a_machine_that_joined(fake: Path, runner_toml: Path) -
         run('connect', given=(WRONG,))
 
 
-def test_a_sign_in_in_front_of_the_factory_is_named(
-    store: Store, address: str, fake: Path, runner_toml: Path
+PAGE = '<html><body><h1>403 Forbidden</h1><p>The proxy says no.</p></body></html>'
+
+
+@pytest.mark.parametrize(
+    ('how', 'said'),
+    [
+        ('page403', 'not understood'),
+        ('page409', 'not understood'),
+        ('no json', 'not understood'),
+        ('redirect', 'not understood'),
+        ('hub words', 'Only a key made for Claude Code opens this.'),
+    ],
+)
+def test_a_factory_that_refuses_the_key_is_one_plain_sentence(
+    how: str, said: str, store: Store, fake: Path, runner_toml: Path
 ) -> None:
+    def answer(path: str) -> Response:
+        if how == 'redirect':
+            return RedirectResponse('https://door.example.com')
+        if how == 'no json':
+            return HTMLResponse(PAGE, status_code=200)
+        if how == 'hub words':
+            return JSONResponse({'said': said}, status_code=403)
+        return HTMLResponse(PAGE, status_code=int(how[4:]))
+
     door = FastAPI()
-    door.get('/{path:path}')(lambda path: RedirectResponse('https://door.example.com'))
+    door.api_route('/{path:path}', methods=['GET', 'POST'])(answer)
+    key = make_key(store, 'agent', 'mac')
     with listening(door) as front:
         join(store, front)
-        with pytest.raises(SystemExit, match='a sign-in stands in front of it'):
-            run('connect', given=(WRONG,))
+        with pytest.raises(SystemExit) as no:
+            run('connect', given=(key,))
+    told = str(no.value.code)
+    assert_one_plain_sentence(told, key)
+    assert said in told
     assert asked(fake) == []
+
+
+def assert_one_plain_sentence(told: str, key: str) -> None:
+    assert told and '\n' not in told and told.endswith('.'), told
+    assert told.count('. ') == 0, told
+    for raw in ('errno', 'refused', '<html', 'traceback', 'proxy says', 'forbidden', 'client error'):
+        assert raw not in told.lower(), told
+    assert not shows(told, key)
 
 
 def test_what_claude_code_says_is_told_unless_the_key_is_in_it(
