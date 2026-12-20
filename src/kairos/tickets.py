@@ -277,9 +277,10 @@ def enters(
     moves it for a session, that session.
 
     - Only the owner moves a ticket into a state that is the owner's, and only the owner passes over one.
-    - A session Kairos started adds a ticket in the first state only, and never in a closed one.
-    - A state with a limit takes no more than that: for a move, and for an add by a session Kairos started.
-    `history`: the ticket comes from an earlier board, and a person brings it in as it stood.
+    - Nobody adds a ticket in a closed state, and a state with a limit takes no more than that, for a move
+      or an add. A session Kairos started adds in the first state only.
+    `history`: the ticket comes from an earlier board, and a person brings it in as it stood: no closed-state
+    or limit rule for that import.
     `room`: off where the caller checks the limit itself, such as a start that says why not."""
     settings = projects.get(store, project)['settings']
     states = settings['states']
@@ -295,12 +296,12 @@ def enters(
                     f'{key} may not pass {passed["title"]}: only the owner moves a ticket past it.', 403
                 )
     session = who.session is not None
-    if new and session:
-        if target['column'] == 'closed':
-            raise Refused(f'Nobody adds a ticket in {target["title"]}, which is closed.', 403)
-        if state != ids[0] and not _is_lead(store, who):
-            raise Refused(f'A session adds a ticket in {states[0]["title"]} only.', 403)
-    if room and ((not new and target['column'] == 'active') or (new and session)):
+    imported = new and history and not session  # a person brings in an earlier board as it stood
+    if new and not imported and target['column'] == 'closed':
+        raise Refused(f'Nobody adds a ticket in {target["title"]}, which is closed.', 403)
+    if new and session and state != ids[0] and not _is_lead(store, who):
+        raise Refused(f'A session adds a ticket in {states[0]["title"]} only.', 403)
+    if room and ((not new and target['column'] == 'active') or (new and not imported)):
         _room(store, project, settings, state, key)
 
 

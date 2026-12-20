@@ -60,8 +60,8 @@ def test_a_session_adds_in_the_first_state_only(store: Store, project: str) -> N
     assert tickets.add(store, lead, project, 'Planned', key='T-3', state='ready')['state'] == 'ready'
 
 
-def test_nobody_a_session_started_adds_in_a_closed_state(store: Store, project: str) -> None:
-    for who in (seat(store, 'b'), seat(store, 'o', 'orchestrator')):
+def test_nobody_adds_in_a_closed_state(store: Store, project: str) -> None:
+    for who in (seat(store, 'b'), seat(store, 'o', 'orchestrator'), OWNER, AGENT):
         with pytest.raises(Refused, match='Nobody adds a ticket in Done'):
             tickets.add(store, who, project, 'Finished', key='T-1', state='done')
     assert tickets.board(store, OWNER, project) == []
@@ -73,7 +73,16 @@ def test_a_limit_counts_for_an_add_as_for_a_move(store: Store, project: str) -> 
     lead = seat(store, 'o', 'orchestrator')
     with pytest.raises(Refused, match='Building is full'):
         tickets.add(store, lead, project, 'Five', key='T-5', state='building')
+    with pytest.raises(Refused, match='Building is full'):
+        tickets.add(store, OWNER, project, 'Five', key='T-5', state='building')  # people, too
     tickets.add(store, OWNER, project, 'Five', key='T-5')  # in Idea, where it may wait
     with pytest.raises(Refused, match='Building is full'):
         tickets.move(store, OWNER, project, 'T-5', 'building')
     assert len(tickets.board(store, OWNER, project)) == 5
+
+
+def test_a_person_brings_an_earlier_board_in_as_it_stood(store: Store, project: str) -> None:
+    tickets.add(store, OWNER, project, 'Old', key='T-1', state='done', history=True)
+    assert tickets.get(store, project, 'T-1')['state'] == 'done'
+    with pytest.raises(Refused, match='Nobody adds a ticket in Done'):
+        tickets.add(store, OWNER, project, 'New', key='T-2', state='done')
