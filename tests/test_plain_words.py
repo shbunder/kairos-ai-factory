@@ -1,6 +1,7 @@
 """What a person is shown when the factory's answer is not the hub's own words: one plain sentence, with
 no page, no address, no key and no error text. The hub's own words come through word for word."""
 
+import socket
 from collections.abc import Callable
 from pathlib import Path
 
@@ -177,3 +178,15 @@ def test_the_runner_says_once_when_the_factory_is_back(
     assert len(tries) == 3
     assert out.count('The factory cannot be reached') == 1
     assert out.count('the factory answers again.') == 1
+
+
+@pytest.mark.parametrize('cause', [socket.gaierror(-2, 'Name or service not known'), None])
+def test_a_command_that_stops_does_not_say_this_machine_keeps_trying(cause: BaseException | None) -> None:
+    problem = httpx.ConnectError('[Errno -2] Name or service not known')
+    problem.__cause__ = cause
+    said = run.plain(problem, retrying=False)
+    assert_one_plain_sentence(said)
+    assert 'keeps trying' not in said
+    if cause is not None:
+        assert 'given to `kairos connect`' in said
+    assert run.plain(problem) != said  # a runner that keeps trying says so

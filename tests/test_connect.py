@@ -162,6 +162,18 @@ def test_a_factory_that_refuses_the_key_is_one_plain_sentence(
     assert asked(fake) == []
 
 
+def test_a_factory_that_cannot_be_reached_is_one_plain_sentence(
+    store: Store, fake: Path, runner_toml: Path
+) -> None:
+    join(store, 'http://127.0.0.1:1')  # nothing listens on port 1: the connection is refused
+    with pytest.raises(SystemExit) as no:
+        run('connect', given=(make_key(store, 'agent', 'mac'),))
+    told = str(no.value.code)
+    assert told == 'The factory cannot be reached from this machine: check its address.'
+    assert_one_plain_sentence(told, WRONG)
+    assert asked(fake) == []
+
+
 def assert_one_plain_sentence(told: str, key: str) -> None:
     assert told and '\n' not in told and told.endswith('.'), told
     assert told.count('. ') == 0, told
