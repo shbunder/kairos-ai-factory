@@ -90,3 +90,18 @@ def test_a_session_started_on_a_ticket_keeps_it_from_a_person_too(store: Store, 
     seat(store, 'b', ticket='T-1')
     with pytest.raises(Refused, match='keeps it'):
         tickets.claim(store, AGENT, project, 'T-2', 'b')
+
+
+def test_a_session_may_edit_a_gates_words_but_not_what_it_covers(store: Store, project: str) -> None:
+    """Only the type and the covers are the orchestrator's and people's; the title and text are not."""
+    three(store)
+    tickets.edit(store, OWNER, project, 'T-1', type='gate', covers=['T-2'])
+    builder = seat(store, 'b', ticket='T-1')
+    assert (
+        tickets.edit(store, builder, project, 'T-1', title='Renamed', body='New words.')['title'] == 'Renamed'
+    )
+    with pytest.raises(Refused, match='Only the orchestrator and people'):
+        tickets.edit(store, builder, project, 'T-1', covers=['T-3'])
+    with pytest.raises(Refused, match='Only the orchestrator and people'):
+        tickets.edit(store, builder, project, 'T-1', type='story')
+    assert tickets.get(store, project, 'T-1')['covers'] == ['T-2']
