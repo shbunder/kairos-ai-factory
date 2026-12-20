@@ -182,7 +182,10 @@ def leave(store: Store, name: str) -> None:
 
 def _is_plan(value: Any) -> bool:
     return type(value) is list and all(
-        type(line) is dict and type(line.get('percent', 0)) in (int, float) for line in value
+        type(line) is dict
+        and type(line.get('percent', 0)) in (int, float)
+        and type(line.get('reset_at')) in (int, float, type(None))
+        for line in value
     )
 
 
@@ -817,6 +820,15 @@ def _is_archived(here: Scene, wish: Wish) -> Reason | None:
 FRESH = 1200.0  # seconds: a runner reads the plan every ten minutes, so older numbers are old
 
 
+def reading_counts(reset: float | None, at: float) -> bool:
+    """Whether a reading of a window of the plan still counts at `at`, for the reserve and for the plan nearly
+    used up: until the reset of that window has come. After it, what was read says nothing of the window any
+    more, and nothing holds on it, until the next reading arrives. That reading may show the plan still full:
+    then the rules hold again from that reading on, and work that started before it is not stopped. A reset
+    that is not known (None) counts as before."""
+    return reset is None or reset > at
+
+
 def _by_the_factory(store: Store, who: Who) -> bool:
     """Kairos itself, or the orchestrator that hands work out. Not the owner, who starts what they choose."""
     if who.kind == KAIROS.kind:
@@ -839,7 +851,7 @@ def _plan_holds(here: Scene, wish: Wish | None) -> Reason | None:
     ):
         return None
     for place in here.machines:
-        if place['on'] and (line := _full_line(place)):
+        if place['on'] and (line := _full_line(place, now())):
             which = f' ({line["title"]})' if line.get('title') else ''
             until = f'that is set back, {line["resets"]}' if line.get('resets') else 'there is room again'
             return Reason(
@@ -852,21 +864,29 @@ def _plan_holds(here: Scene, wish: Wish | None) -> Reason | None:
 
 
 def reserve_gap(store: Store, settings: Row) -> str:
-    """Said on the board and the settings page: while a reserve is set, a machine that is on and gives no
-    readable window holds nothing, so the reserve does not hold there. '' when there is nothing to say."""
+    """Said on the board and the settings page, while a reserve is set: a machine that is on and gives no
+    readable window holds nothing, so the reserve does not hold there; and a reset of its plan that the runner
+    could not read is named, with the machine. '' when there is nothing to say."""
     percent = settings['reserve']
     if not percent:
         return ''
+    on = [m for m in machines(store) if m['on']]
     names = [
-        m['name'] for m in machines(store)
-        if m['on'] and not any(line.get('length') for line in m['report'].get('windows') or [])
-    ]  # fmt: skip
-    if not names:
-        return ''
-    who = names[0] if len(names) == 1 else f'{", ".join(names[:-1])} and {names[-1]}'
-    plan = 'The Claude plan' if len(names) == 1 else 'The Claude plans'
-    holds = 'has no readable window' if len(names) == 1 else 'have no readable window'
-    return f'{plan} on {who} {holds}, so the reserve of {percent}% holds nothing there.'
+        m['name'] for m in on if not any(line.get('length') for line in m['report'].get('windows') or [])
+    ]
+    said = []
+    if names:
+        who = names[0] if len(names) == 1 else f'{", ".join(names[:-1])} and {names[-1]}'
+        plan = 'The Claude plan' if len(names) == 1 else 'The Claude plans'
+        holds = 'has no readable window' if len(names) == 1 else 'have no readable window'
+        said.append(f'{plan} on {who} {holds}, so the reserve of {percent}% holds nothing there.')
+    for m in on:
+        for line in m['report'].get('plan') or []:
+            if line.get('resets') and 'reset_at' in line and line['reset_at'] is None:
+                said.append(
+                    f'Kairos cannot read the reset of {line["title"]} on {m["name"]}: "{line["resets"]}".'
+                )
+    return ' '.join(said)
 
 
 def _reserve(here: Scene, wish: Wish | None) -> Reason | None:
@@ -890,7 +910,7 @@ def _reserve(here: Scene, wish: Wish | None) -> Reason | None:
 
 def _window_holds(percent: int, machine: str, line: Row, at: float) -> Reason | None:
     """`length` is how long the window lasts, as the runner names it. Without it, nothing holds."""
-    if line['resets'] <= at or not line.get('length'):
+    if not reading_counts(line['resets'], at) or not line.get('length'):
         return None
     fresh = at - line['seen'] <= FRESH
     # An old reading is held to what it was when it was read: then it was under the reserve or it was not.
@@ -901,11 +921,13 @@ def _window_holds(percent: int, machine: str, line: Row, at: float) -> Reason | 
         return None
     until = datetime.fromtimestamp(line['resets']).strftime('%b %d, %H:%M')
     old = '' if fresh else f' The reading is {int((at - line["seen"]) // 60)} minutes old.'
+    # The percent is the owner's setting; what it is now is smaller towards the reset, and never shown as 0%.
+    now_is = 'less than 1%' if reserve < 1 else f'{reserve:.0f}%'
     return Reason(
         'reserve',
-        f'The Claude plan on {machine} has {left:.0f}% left of {line.get("label", "the window")}, and the'
-        f' reserve the owner keeps is {reserve:.0f}% now. Until it resets, on {until}, nothing starts by'
-        f' itself or by the orchestrator.{old}',
+        f'The Claude plan on {machine} has {left:.0f}% left of {line.get("label", "the window")}. The reserve'
+        f' the owner keeps is {percent}%, and it shrinks towards the reset: now it is {now_is}.'
+        f' Until it resets, on {until}, nothing starts by itself or by the orchestrator.{old}',
     )
 
 
@@ -2293,10 +2315,16 @@ def apart(project: str) -> Generator[None]:
         print(f'kairos: a round of the clock failed for {project}: {problem!r}', flush=True)
 
 
-def _full_line(place: Row) -> Row | None:
-    """The first limit of the plan on this machine that is nearly used up."""
+def _full_line(place: Row, at: float) -> Row | None:
+    """The first limit of the plan on this machine that is nearly used up, and whose reading still counts."""
     lines = place['report'].get('plan') or []
-    return next((line for line in lines if line.get('percent', 0) >= PLAN_FULL), None)
+    return next(
+        (
+            line for line in lines
+            if line.get('percent', 0) >= PLAN_FULL and reading_counts(line.get('reset_at'), at)
+        ),
+        None,
+    )  # fmt: skip
 
 
 # The orchestrator as coordinator
