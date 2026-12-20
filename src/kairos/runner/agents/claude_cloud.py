@@ -184,6 +184,7 @@ class Screen(Shown):
         whole = f'unset {" ".join(KEYS)}; {shlex.join(command)}; echo "kairos-left $?"; {self._keep()}'
         self._script = script(env, ['sh', '-c', whole])
         self._open = ('-d', '-s', name, '-x', '200', '-y', '50', '-c', str(folder), 'sh', str(self.start))
+        self._given = env  # what the tmux server is started with, if none is there yet
 
     def _keep(self) -> str:
         """Whoever opened this window may be gone when its program leaves."""
@@ -199,7 +200,7 @@ class Screen(Shown):
         self.start.unlink(missing_ok=True)
         self.start.touch(mode=0o700)
         self.start.write_text(self._script)
-        tmux('new-session', *self._open)
+        tmux('new-session', *self._open, env=self._given)
 
     def __enter__(self) -> Self:
         self.open()

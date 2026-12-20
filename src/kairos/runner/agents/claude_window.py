@@ -10,6 +10,7 @@ import json
 import re
 import shlex
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -59,8 +60,10 @@ def script(environment: dict[str, str], command: list[str]) -> str:
     return '\n'.join([*lines, ''])
 
 
-def tmux(*words: str, text: str | None = None) -> str:
-    done = subprocess.run(['tmux', *words], input=text, capture_output=True, text=True, timeout=30)
+def tmux(*words: str, text: str | None = None, env: Mapping[str, str] | None = None) -> str:
+    """`env` is what a server that starts here is given: a server keeps its starting environment, and every
+    window it makes after that has it too, so `new-session` is always given what a session is given."""
+    done = subprocess.run(['tmux', *words], input=text, capture_output=True, text=True, timeout=30, env=env)
     if done.returncode:
         raise RuntimeError(f'tmux {words[0]}: {done.stderr.strip()[-300:]}')
     return done.stdout
