@@ -1,18 +1,17 @@
-"""Claude settings that a branch wrote run nothing: a session starts only where `.claude` is main's.
+"""Claude settings that a branch wrote run nothing: a session reads no settings of `.claude`, and a session
+starts only where `.claude` is main's.
 
-A session reads the project's settings and CLAUDE.md (`--setting-sources project`), and so runs the hooks
-of `.claude/settings.json` in its folder. The runner therefore refuses to start where `.claude` differs from
-the project's main branch, except for the folders that run nothing (`rules/`, `output-styles/`). The stand-in
-for `claude` runs the SessionStart hooks of the settings it is told to read, and logs the CLAUDE.md it read,
-so the tests see both.
+A session is started with no settings source (`--setting-sources` is empty), so Claude Code runs no hook of
+`.claude/settings.json` in it, whoever wrote it, and reads no skill or agent of `.claude` either. The
+project's CLAUDE.md reaches the session in its prompt, handed over by the runner. The runner still refuses to
+start where `.claude` differs from the project's main branch, except for the folders that run nothing
+(`rules/`, `output-styles/`), and compares by what git stores. The stand-in for `claude` runs the
+SessionStart hooks of the settings it is told to read, and logs the prompt it is given, so the tests see both.
 """
 
 import json
-import os
 import re
 import shutil
-import subprocess
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -84,7 +83,10 @@ def test_a_hook_committed_on_a_branch_does_not_run(
     assert not mark.exists()
 
 
-def test_settings_that_main_has_start_and_run(go: Callable[..., Floor], tmp_path: Path, repo: Path) -> None:
+def test_main_settings_start_but_their_hook_does_not_run(
+    go: Callable[..., Floor], tmp_path: Path, repo: Path
+) -> None:
+    """Even main's own hook does not run in a session: the settings are not read. The CLAUDE.md is."""
     mark = tmp_path / 'ran-hook'
     _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': _settings(mark)}, branch=None)
     it = go()
@@ -93,9 +95,9 @@ def test_settings_that_main_has_start_and_run(go: Callable[..., Floor], tmp_path
 
     seen = it.started()[0]
     args = seen['args']
-    assert args[args.index('--setting-sources') + 1] == 'project'
-    assert seen['rules'] == RULE  # the project's CLAUDE.md still reaches the session
-    assert mark.exists()  # and main's hook runs, as before
+    assert args[args.index('--setting-sources') + 1] == ''  # no settings of the project, or of the user
+    assert RULE in seen['prompt']  # the project's CLAUDE.md reaches the session, in its prompt
+    assert not mark.exists()
 
 
 def test_the_folder_must_have_main_claude_and_no_others(tmp_path: Path, repo: Path) -> None:
@@ -238,8 +240,8 @@ def test_a_look_alike_that_main_has_the_same_starts(tmp_path: Path, repo: Path) 
     ws.same_settings('thing', 'main', folder)
 
 
-def test_a_line_end_difference_is_let_through_and_a_content_one_is_not(tmp_path: Path, repo: Path) -> None:
-    """`eol=crlf` on main makes a checkout write CRLF; that is main's file, and it starts."""
+def test_a_line_end_difference_git_stores_is_refused_and_eol_crlf_starts(tmp_path: Path, repo: Path) -> None:
+    """`eol=crlf` on main makes a checkout write CRLF; git stores LF, so that is main's file: it starts."""
     _seed(
         tmp_path,
         repo,
@@ -257,6 +259,33 @@ def test_a_line_end_difference_is_let_through_and_a_content_one_is_not(tmp_path:
     ws.same_settings('thing', 'main', folder)
 
     settings.write_bytes(MULTI.replace('{}', '{"Stop": []}').replace('\n', '\r\n').encode())
+    with pytest.raises(Refused, match=r'\.claude/settings\.json differs from main'):
+        ws.same_settings('thing', 'main', folder)
+
+
+def test_a_crlf_copy_of_main_settings_without_eol_rule_is_refused(tmp_path: Path, repo: Path) -> None:
+    """Only the line ends differ, and git stores them differently: a change, since no attribute says CRLF is
+    main's way. The working copy is not committed."""
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MULTI}, branch={'NOTES.md': 'x'})
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    ws.same_settings('thing', 'main', folder)
+
+    (folder / '.claude' / 'settings.json').write_bytes(MULTI.replace('\n', '\r\n').encode())
+    with pytest.raises(Refused, match=r'\.claude/settings\.json differs from main'):
+        ws.same_settings('thing', 'main', folder)
+
+
+def test_a_branch_that_commits_crlf_where_main_has_lf_is_refused(tmp_path: Path, repo: Path) -> None:
+    """The committed bytes differ only in line ends: git stores another object, so the branch changed it."""
+    _seed(
+        tmp_path,
+        repo,
+        main={'CLAUDE.md': RULE, '.claude/settings.json': MULTI},
+        branch={'.claude/settings.json': MULTI.replace('\n', '\r\n')},
+    )
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
     with pytest.raises(Refused, match=r'\.claude/settings\.json differs from main'):
         ws.same_settings('thing', 'main', folder)
 
@@ -292,21 +321,6 @@ def test_the_step_is_the_right_one_for_each_kind_of_folder(tmp_path: Path, repo:
         ws.same_settings('thing', 'main', once)
     assert 'kept for a session on a schedule' in no.value.said
     assert f'remove {once}' in no.value.said  # the step that makes it again
-
-
-def test_the_stand_in_gives_claude_md_only_when_the_project_settings_are_named(tmp_path: Path) -> None:
-    """Without `project` Claude Code reads no CLAUDE.md of the project; the stand-in must say the same."""
-    stand_in = Path(__file__).parent / 'fake_claude.py'
-    folder = tmp_path / 'work'
-    folder.mkdir()
-    (folder / 'CLAUDE.md').write_text(RULE)
-    log = tmp_path / 'claude.log'
-    for sources, expected in (('project', RULE), ('', '')):
-        log.unlink(missing_ok=True)
-        env = {**os.environ, 'FAKE_LOG': str(log)}
-        command = [sys.executable, str(stand_in), '--setting-sources', sources, '--session-id', 'x']
-        subprocess.run(command, cwd=folder, input='', env=env, capture_output=True, text=True, timeout=60)
-        assert json.loads(log.read_text())['rules'] == expected
 
 
 def test_the_step_for_a_settings_file_main_has_works_in_a_branch_folder(tmp_path: Path, repo: Path) -> None:

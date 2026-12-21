@@ -3,14 +3,13 @@
 Everything stays under the runner's own root. Checkouts the owner uses are never touched.
 """
 
-import hashlib
 import os
 import re
 import shutil
 import subprocess
 import threading
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from kairos.errors import Refused
@@ -25,10 +24,13 @@ _ID = re.compile(r'[a-z][a-z0-9-]*')  # a project
 ONCE = 'once'  # the folder with the copies that are thrown away
 WORK = 'work'  # the folder with one worktree per branch
 CLAUDE = '.claude'  # the folder of Claude's settings
-# What Claude Code keeps in .claude, reads as text when it starts, and runs nothing from: rules/ and
-# output-styles/. Skills, commands and agents can define hooks and permissions that act in a session, and
-# workflows/ runs code, so none of them is on the list. Looked up in the Claude Code docs, "The .claude
-# directory" (https://code.claude.com/docs/en/claude-directory).
+# What Claude Code keeps in .claude and runs nothing from: rules/ and output-styles/. Skills, commands and
+# agents can define hooks and permissions that act in a session, and workflows/ runs code, so none of them is
+# on the list. Looked up in the Claude Code docs, "The .claude directory"
+# (https://code.claude.com/docs/en/claude-directory). No session started by the runner reads rules/ or
+# output-styles/ either: `--setting-sources` is empty, and the prompt carries only the memory files (see
+# `_memory` in claude_code.py). So a change there changes nothing a session does; the folder is still kept as
+# main has it.
 INERT = ('output-styles', 'rules')
 # Where git is told to push from such a copy: no address, and it says why.
 NO_PUSH = '/a-session-on-a-schedule-does-not-push'
@@ -179,23 +181,28 @@ class Workspaces:
         outside the permission checks, so a branch that changed them runs them. The folders on the list
         (`INERT`) run nothing and are not compared; nothing inside them is read.
 
-        Each entry is compared by its exact name and kind, and a file by its bytes, where only the line ends
-        may differ (CRLF against LF). No name is folded to match another, and no filter of git is used.
+        Each entry is compared by its exact name and kind, and a file by the object git would store for it.
+        Git's own filters run on the folder's copy (line ends, and what the folder's attributes say), so a
+        difference in line ends alone counts only where git stores it. No name is folded to match another.
         Main is what the last fetch had: every road to a session fetches first (`refresh`), so
         `origin/<base>` is never older than that start."""
         ref = f'origin/{_branch(base)}'
         try:
             theirs = self._main_claude(self.clone(project), ref)
-            here = _folder_claude(folder)
+            here = _folder_claude(folder, lambda rel: self._stored(folder, rel))
         except (Refused, OSError, ValueError, subprocess.SubprocessError):
             raise Refused(_cannot_compare(base)) from None
         differ = _differ(here, theirs, base)
         if differ:
             raise Refused(_refuse(differ, base, _step(folder, base)))
 
+    def _stored(self, folder: Path, rel: str) -> str:
+        """The object id git stores for this file of the folder, with git's filters run as on a commit."""
+        return self._git(folder, 'hash-object', f'--path={rel}', '--', rel)
+
     def _main_claude(self, main: Path, ref: str) -> dict[str, tuple[str, str]]:
         """What `ref` has under any name a file system could take for `.claude`, by path: its kind and, for a
-        file, the digest of its bytes. Read from git's objects, so no filter runs."""
+        file, the object id git stores for it. Read from git's tree, so no filter runs."""
         out: dict[str, tuple[str, str]] = {}
         for line in self._git(main, 'ls-tree', '-r', '-t', '-z', ref).split('\0'):
             if not line:
@@ -209,7 +216,7 @@ class Workspaces:
             elif mode == '120000':
                 out[path] = ('link', self._object(main, sha).decode('utf-8', 'surrogateescape'))
             elif kind == 'blob':
-                out[path] = ('file', _digest(self._object(main, sha)))
+                out[path] = ('file', sha)
             else:
                 out[path] = ('other', '')
         return out
@@ -329,12 +336,6 @@ def _branch(name: str) -> str:
     return name
 
 
-def _digest(data: bytes) -> str:
-    """The digest of the bytes with each CRLF as LF: the one difference let through, since `eol=crlf` writes
-    CRLF into a checkout while main holds LF."""
-    return hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
-
-
 def _fold(name: str) -> str:
     return unicodedata.normalize('NFKC', name).casefold()
 
@@ -353,26 +354,27 @@ def _inside_inert(path: str) -> bool:
     return any(path.startswith(f'{CLAUDE}/{name}/') for name in INERT)
 
 
-def _folder_claude(folder: Path) -> dict[str, tuple[str, str]]:
+def _folder_claude(folder: Path, stored: Callable[[str], str]) -> dict[str, tuple[str, str]]:
     """What stands in this folder under any name a file system could take for `.claude`, by path, as
-    `Workspaces._main_claude` has main's."""
+    `Workspaces._main_claude` has main's. `stored` gives the object id of a file, by its path in the
+    folder."""
     out: dict[str, tuple[str, str]] = {}
     for top in folder.iterdir():
         if _is_claude_name(top.name):
-            _entry(top, top.name, out)
+            _entry(top, top.name, out, stored)
     return out
 
 
-def _entry(path: Path, rel: str, out: dict[str, tuple[str, str]]) -> None:
+def _entry(path: Path, rel: str, out: dict[str, tuple[str, str]], stored: Callable[[str], str]) -> None:
     if path.is_symlink():
         out[rel] = ('link', os.readlink(path))
     elif path.is_dir():
         out[rel] = ('folder', '')
         if not _is_inert_folder(rel):
             for child in sorted(path.iterdir()):
-                _entry(child, f'{rel}/{child.name}', out)
+                _entry(child, f'{rel}/{child.name}', out, stored)
     elif path.is_file():
-        out[rel] = ('file', _digest(path.read_bytes()))
+        out[rel] = ('file', stored(rel))
     else:
         out[rel] = ('other', '')
 
@@ -436,7 +438,6 @@ def _step(folder: Path, base: str) -> str:
 def _refuse(differ: list[str], base: str, step: str) -> str:
     return (
         f'This folder has Claude settings that differ from {base}, the main branch of the project: '
-        f'{"; ".join(differ)}. Claude Code runs the hooks and settings in .claude outside the permission '
-        'checks, '
-        f'so no session starts here. {step}'
+        f'{"; ".join(differ)}. A session reads nothing from .claude, but the runner keeps that folder as '
+        f'main has it, so no session starts here. {step}'
     )

@@ -384,21 +384,6 @@ def test_a_machine_that_restarts_only_looks_at_work_elsewhere(store: Store, proj
     assert floor.session(store, id)['state'] == 'working'
 
 
-def test_a_gate_that_passes_leaves_work_elsewhere_its_ticket(store: Store, project: str) -> None:
-    id = elsewhere(store)
-    tickets.add(store, OWNER, project, 'Also', key='T-2', state='landed')
-    tickets.move(store, OWNER, project, 'T-1', 'landed')
-    tickets.claim(store, OWNER, project, 'T-2', 'by-hand')
-    covers = ['T-1', 'T-2']
-    tickets.add(store, OWNER, project, 'Gate', key='T-3', type='gate', covers=covers, state='landed')
-    tickets.move(store, OWNER, project, 'T-3', 'done')
-    assert [tickets.get(store, project, key)['session'] for key in covers] == [id, None]
-    told = store.all("SELECT * FROM activity WHERE kind = 'move' AND speaker = 'kairos'")
-    assert [(one['ticket'], one['names']) for one in told] == [
-        (key, {'state': 'Done', 'gate': 'T-3'}) for key in covers
-    ]
-
-
 def test_what_is_said_elsewhere_reaches_the_orchestrator_as_the_words_of_a_session(
     store: Store, project: str
 ) -> None:
@@ -453,17 +438,15 @@ def test_what_an_agent_runs_is_text(store: Store, project: str, wrong: object) -
 
 def test_only_the_owner_sends_the_work_of_a_project_to_another_program(store: Store, project: str) -> None:
     laptop = Who('agent', 'a laptop')
-    with pytest.raises(Refused, match='Only the owner can change agent'):
+    with pytest.raises(Refused, match="Only the owner can change a project's settings"):
         projects.update(store, laptop, project, settings={'agent': 'claude-cloud'})
     with pytest.raises(Refused, match='Only the owner can change agent'):
         projects.create(store, laptop, 'mine', 'Mine', settings={'agent': 'claude-cloud'})
-    agents = projects.get(store, project)['settings']['agents']
     far = {'id': 'far', 'name': 'Far', 'runs': 'claude-cloud'}
-    projects.update(store, OWNER, project, settings={'agents': [*agents, far]})
-    for who_works in ('workers', 'gate_workers'):
-        with pytest.raises(Refused, match='another program'):
-            projects.update(store, laptop, project, settings={who_works: {'ready': 'far'}})
-    projects.update(store, laptop, project, settings={'workers': {'ready': 'reviewer'}})
+    agents = [*projects.get(store, project)['settings']['agents'], far]
+    with pytest.raises(Refused, match='Only the owner can change agents'):
+        projects.create(store, laptop, 'mine', 'Mine', settings={'agents': agents})
+    assert store.one("SELECT 1 FROM projects WHERE id = 'mine'") is None
 
 
 @pytest.mark.parametrize('more', [{'permission_mode': 'manual'}, {'lead': True}])

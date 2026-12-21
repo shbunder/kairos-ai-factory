@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sdk, tickets
+from kairos import asks, bring, clock, decisions, docs, floor, projects, proven, screens, sdk, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -52,9 +52,6 @@ def _brief(ticket: Row) -> Row:
         'waits_for',
         'at_ceiling',
         'unproven',
-        'covers',
-        'gate',
-        'no_gate',
         'assignee',
         'has',
     )
@@ -104,7 +101,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         id: str, name: str, about: str, repo: str, settings: dict[str, Any] | None = None
     ) -> Row:
         """Adds a project to the factory. States, unless you give others: idea and ready (backlog),
-        building, built and landed (active), done and dropped (closed).
+        building and built (active), done and dropped (closed).
 
         `settings` may hold: prefix (for ticket keys), states (a list of {id, title, column: backlog |
         active | closed}), at_most ({state: number}), sessions_per_ticket and sessions_per_day (the most
@@ -113,7 +110,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         (the coding agent; only the owner changes it), permission_mode, workers ({state: agent}),
         agents (a list of {id, name, machine, at_once}; the id is the role, with its text in the document
         roles/<id>; the orchestrator is always one of them, and gets no tickets; only the owner changes
-        them; left out, a new project has the standard ones)."""
+        them; left out, a new project has the standard ones).
+
+        Get them right here: after this, only the owner changes a project's settings, on the page."""
         return projects.create(store, who(), id, name, about, repo, settings)
 
     @mcp.tool(annotations=change)
@@ -121,10 +120,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         project: str,
         name: str | None = None,
         about: str | None = None,
-        settings: dict[str, Any] | None = None,
     ) -> Row:
-        """Changes a project. Only the settings you give change."""
-        return projects.update(store, who(), project, name=name, about=about, settings=settings)
+        """Changes a project's name and what it is about. Its settings only the owner changes, on the page."""
+        return projects.update(store, who(), project, name=name, about=about)
 
     @mcp.tool(annotations=look)
     def board(project: str = '', state: str = '', include_closed: bool = False) -> Row:
@@ -164,28 +162,22 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         area: str = '',
         priority: int = 3,
         blocked_by: list[str] | None = None,
-        covers: list[str] | None = None,
-        gate: str = '',
         assignee: str = '',
         project: str = '',
     ) -> Row:
-        """Adds a ticket: type story, bug, finding, task or gate; priority 1 (first) to 5. `key` only when
+        """Adds a ticket: type story, bug, finding or task; priority 1 (first) to 5. `key` only when
         the ticket already had one. Without a state it starts in the backlog. `search` first: no doubles.
 
-        A gate is a ticket over the tickets it `covers`: work that is landed and tested as one. It can be
-        worked on once all of them came as far as the gate stands, and when it is done they are done with
-        it. `gate` puts a new ticket under a gate that is there, such as a finding from its test: any session
-        may do that. Only the orchestrator and people make a gate, or say what a gate covers. A session Kairos
-        started adds in the first state only. Nobody adds in a closed state, or past a state's limit.
+        A session Kairos started adds in the first state only. Nobody adds in a closed state, or past a
+        state's limit.
         `assignee`: who it is for: an agent's id, or a person's, such as `@owner`. Left out, where
         it stands says who is next."""
         me, id = who(), here(project)
         fields = {
             'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone, 'area': area,
-            'priority': priority, 'blocked_by': blocked_by or [], 'covers': covers or [],
-            'assignee': assignee,
+            'priority': priority, 'blocked_by': blocked_by or [], 'assignee': assignee,
         }  # fmt: skip
-        made = tickets.add(store, me, id, title, key, state, under=gate, **fields)
+        made = tickets.add(store, me, id, title, key, state, **fields)
         return _brief(made)
 
     @mcp.tool(annotations=change)
@@ -214,28 +206,37 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         priority: int | None = None,
         blocked_by: list[str] | None = None,
         branch: str | None = None,
-        covers: list[str] | None = None,
         assignee: str | None = None,
         project: str = '',
     ) -> Row:
-        """Changes what a ticket says. Only what you give changes. `covers`: all tickets under a gate.
-        Only the orchestrator and people set `type` to or from gate, or `covers`; a session Kairos started is
-        refused both, and may still change a gate's title and text. `assignee`: who it is for: an agent's
+        """Changes what a ticket says. Only what you give changes. `assignee`: who it is for: an agent's
         id, a person's such as `@owner`, or '' for whoever is next where it stands."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
-            'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch, 'covers': covers,
+            'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch,
             'assignee': assignee,
         }  # fmt: skip
         return _brief(tickets.edit(store, who(), here(project), key, **fields))
+
+    @mcp.tool(annotations=change)
+    def mark_phase(phase: str) -> str:
+        """Says what this session does now, for the time its ticket shows: `checks` just before the project's
+        own check runs, and `working` when it is over. One call each. A wait for a person or a hold brings it
+        back to working by itself. A session that does not say it counts all its time as working."""
+        me = who()
+        if me.scheduled:
+            raise Refused('A session on a schedule adds findings and comments, and no more.')
+        if not me.session or me.reads_only:  # a challenger works on no ticket
+            raise Refused('Only a session that works on a ticket says its phase.')
+        clock.mark(store, me.session, phase)
+        return 'Noted.'
 
     @mcp.tool(annotations=change)
     def move_ticket(key: str, state: str, why: str = '', project: str = '') -> Row:
         """Moves a ticket to another state, with one plain sentence on why or how it was proven. To
         close one, that sentence is needed and its branch must be on the main branch, as a machine sees it. If
         not, this says why, and the ticket shows it until that is gone. A state the owner marks is the
-        owner's: only the owner moves a ticket into it or past it, and a gate that passes on does not take a
-        ticket out of one."""
+        owner's: only the owner moves a ticket into it or past it."""
         return _brief(proven.move(store, who(), here(project), key, state, why))
 
     @mcp.tool(annotations=change)
@@ -270,7 +271,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     ) -> Row:
         """Writes a document in Markdown. `version`: the one you read before changing it, so nobody's change
         is lost; 0 for a new one. Earlier versions are kept. Paths: how-we-work, design/…, decisions/…,
-        research/…, roles/builder (this project's own version of a role)."""
+        research/…. What sessions are told (roles/…) only the owner writes, on the page."""
         saved = docs.save(store, who(), here(project), path, body, title, version)
         return {k: saved[k] for k in ('path', 'title', 'version')}
 
@@ -482,8 +483,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=change)
     def start_session(key: str, role: str = '', machine: str = '', words: str = '', project: str = '') -> Row:
-        """Lets an agent work on a ticket, in a new session. `role`: the agent's id, such as builder,
-        reviewer or tester. Left out, the agent and the machine follow from the ticket. `words`: anything
+        """Lets an agent work on a ticket, in a new session. `role`: the agent's id, such as builder
+        or reviewer. Left out, the agent and the machine follow from the ticket. `words`: anything
         extra it must know."""
         one = floor.start(store, who(), here(project), key, role, machine, words)
         return {k: one[k] for k in ('id', 'name', 'machine', 'state')}

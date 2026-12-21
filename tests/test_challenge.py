@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from conftest import Floor, Hub, until
+from conftest import Floor, Hub, clone_of_main, until
 from fastapi.routing import APIRoute
 from test_boundaries import call
 
@@ -176,6 +176,7 @@ def test_a_challenger_gets_no_tool_of_claude_codes_own_and_the_files_of_its_comm
     order = Order(
         session='s1', name='Challenger', role='challenger', role_text='Read.', folder=folder, notes=notes,
         hub='http://127.0.0.1:9', key='k', headers={}, environment={}, reads_only=True, commit=commit,
+        main=clone_of_main(tmp_path / 'main'), main_ref='HEAD',
     )  # fmt: skip
     command = ClaudeCode().command(order)
     assert command[command.index('--tools') + 1] == ''  # none of Claude Code's own
@@ -237,7 +238,7 @@ def test_the_hub_refuses_a_challenger_every_tool_that_changes_something(hub: Hub
         'about': 'x', 'repo': 'https://github.com/a/b', 'project': 'thing', 'path': DOCUMENT, 'body': 'x',
         'content': {'columns': []}, 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
         'new': [{'title': 'x'}], 'question': 'May I?', 'what': 'x', 'why': 'x', 'answer': 'x',
-        'document': DOCUMENT,
+        'document': DOCUMENT, 'phase': 'checks',
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     before = (

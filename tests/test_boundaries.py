@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import AGENT, REPO, Hub, Sign
+from conftest import AGENT, REPO, Hub, Sign, clone_of_main
 from fastapi.testclient import TestClient
 
 from kairos import asks, docs, floor, projects, tickets
@@ -143,7 +143,16 @@ def test_only_the_owner_gives_sessions_more_freedom(store: Store, project: str, 
         projects.update(store, AGENT, project, settings=rule)
     with pytest.raises(Refused, match='Only the owner'):
         projects.create(store, AGENT, 'fresh', 'Fresh', settings=rule)
-    projects.update(store, AGENT, project, settings={'check': 'make check'})
+
+
+def test_only_the_owner_changes_the_settings_of_a_project(store: Store, project: str) -> None:
+    """Also not a session the owner opened by hand: it works under them. Its name and what it is, it may."""
+    before = projects.get(store, project)['settings']
+    with pytest.raises(Refused, match="Only the owner can change a project's settings"):
+        projects.update(store, AGENT, project, settings={'check': 'make check'})
+    assert projects.get(store, project)['settings'] == before
+    assert projects.update(store, AGENT, project, about='Does more.')['about'] == 'Does more.'
+    assert projects.update(store, OWNER, project, settings={'check': 'make check'})['settings']['check']
 
 
 def test_nobody_turns_the_permission_checks_off(store: Store, project: str, tmp_path: Path) -> None:
@@ -208,7 +217,11 @@ def test_a_session_reads_only_its_own_permission_answers(hub: Hub, project: str)
 
 
 def _order(tmp_path: Path) -> Order:
-    return Order('s', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {})
+    main = clone_of_main(tmp_path / 'main')
+    return Order(
+        's', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {},
+        main=main, main_ref='HEAD',
+    )  # fmt: skip
 
 
 def test_a_file_in_the_code_cannot_answer_for_the_owner(tmp_path: Path) -> None:
@@ -313,3 +326,43 @@ def test_made_up_sign_ins_do_not_keep_the_hub_fetching(access: tuple[TestClient,
 def test_a_browser_asks_each_time_whether_the_page_changed(hub: Hub) -> None:
     for path in ('/', '/web/js/app.js', '/web/app.css', '/web/sdk.css'):
         assert hub.web.get(path).headers['cache-control'] == 'no-cache', path
+
+
+OWNERS = [
+    ({'sessions_per_ticket': 100}, 'sessions_per_ticket'),
+    ({'sessions_per_day': 1000}, 'sessions_per_day'),
+    ({'reserve': 5}, 'reserve'),
+    ({'agent': 'claude-cloud'}, 'agent'),
+    (
+        {'agents': [{'id': 'orchestrator', 'name': 'O'}, {'id': 'builder', 'name': 'B', 'at_once': 9}]},
+        'agents',
+    ),
+    ({'states': 'owned'}, 'say which states'),
+]
+
+
+@pytest.mark.parametrize(('rule', 'said'), OWNERS)
+def test_a_project_a_session_makes_gets_no_freedom_the_owner_did_not_give(
+    store: Store, rule: dict[str, Any], said: str
+) -> None:
+    """A session opened by hand may bring a project in. What is the owner's to say, it cannot say there."""
+    if rule.get('states') == 'owned':
+        states = [dict(s) for s in projects.DEFAULTS['states']]
+        states[-2]['owner'] = True
+        rule = {'states': states}
+    with pytest.raises(Refused, match=f'Only the owner can .*{said}'):
+        projects.create(store, AGENT, 'fresh', 'Fresh', settings=rule)
+    assert store.one("SELECT 1 FROM projects WHERE id = 'fresh'") is None
+
+
+def test_the_overview_says_where_the_work_stands(store: Store, project: str) -> None:
+    tickets.add(store, OWNER, project, 'An idea')
+    tickets.add(store, OWNER, project, 'At work', state='building')
+    for title in ('Waits for its review', 'Waits too'):
+        tickets.add(store, OWNER, project, title, state='built')
+    finished = tickets.add(store, OWNER, project, 'Finished', state='building')
+    tickets.move(store, OWNER, project, finished['key'], 'done')
+    (one,) = projects.overview(store, OWNER)
+    assert one['counts'] == {'backlog': 1, 'active': 3, 'closed': 1}
+    assert [(s['id'], s['n']) for s in one['active']] == [('building', 1), ('built', 2)]
+    assert {s['title'] for s in one['active']} == {'Building', 'Built'}

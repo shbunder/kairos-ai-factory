@@ -133,11 +133,11 @@ def session(store: Store, role: str, lead_of: str | None = None) -> Who:
 
 def test_the_agents_remove_screens_and_not_every_session_does(store: Store, project: str) -> None:
     def fresh() -> None:
-        screens.save(store, AGENT, project, 'runs', 'Runs', PAGE, settings={'kept_by': 'tester'})
+        screens.save(store, AGENT, project, 'runs', 'Runs', PAGE, settings={'kept_by': 'reviewer'})
         screens.put_entry(store, AGENT, project, 'runs', {'a': 1}, 'a')
 
-    lead, tester = session(store, 'orchestrator', ''), session(store, 'tester')
-    for who in (lead, tester, AGENT, OWNER):
+    lead, keeper = session(store, 'orchestrator', ''), session(store, 'reviewer')
+    for who in (lead, keeper, AGENT, OWNER):
         fresh()
         screens.remove_entry(store, who, project, 'runs', 'a')
         screens.remove(store, who, project, 'runs')

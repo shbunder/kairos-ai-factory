@@ -1,7 +1,7 @@
 import pytest
 from conftest import AGENT
 
-from kairos import projects, tickets
+from kairos import floor, projects, tickets
 from kairos.errors import Refused
 from kairos.store import Store, now
 from kairos.who import OWNER, Who
@@ -121,3 +121,29 @@ def test_a_project_is_found_by_any_spelling_of_its_repository(store: Store, proj
     assert found is not None
     assert found['id'] == project
     assert projects.by_repo(store, url.replace('hing', 'hings')) is None
+
+
+def test_taking_a_ticket_over_clears_it_from_who_had_it(store: Store, project: str) -> None:
+    tickets.add(store, OWNER, 'thing', 'Something', key='T-1', state='ready')
+    seen = [{'id': name, 'state': 'idle', 'repo': 'github.com/someone/thing'} for name in ('old', 'new')]
+    floor.report(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'sessions': seen})
+    tickets.claim(store, AGENT, 'thing', 'T-1', 'old')
+    tickets.move(store, OWNER, 'thing', 'T-1', 'ready')
+    assert floor.session(store, 'old')['ticket'] is None
+    tickets.claim(store, AGENT, 'thing', 'T-1', 'old')
+    store.run("UPDATE tickets SET session = NULL WHERE key = 'T-1'")
+    tickets.claim(store, AGENT, 'thing', 'T-1', 'new')
+    assert (floor.session(store, 'old')['ticket'], floor.session(store, 'new')['ticket']) == (None, 'T-1')
+
+
+def test_a_session_started_on_a_ticket_keeps_it(store: Store, project: str) -> None:
+    for key in ('T-1', 'T-2'):
+        tickets.add(store, OWNER, 'thing', key, key=key)
+    seat(store, 'b', ticket='T-1')
+    tickets.claim(store, OWNER, project, 'T-1', 'b')  # what starting it did
+    with pytest.raises(Refused, match='keeps it'):
+        tickets.claim(store, OWNER, project, 'T-2', 'b')
+    with pytest.raises(Refused, match='keeps it'):
+        tickets.claim(store, AGENT, project, 'T-2', 'b')
+    assert tickets.get(store, project, 'T-1')['session'] == 'b'
+    assert tickets.get(store, project, 'T-2')['session'] is None

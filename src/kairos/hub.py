@@ -24,6 +24,7 @@ from kairos import (
     asks,
     bring,
     byhand,
+    clock,
     crew,
     decisions,
     docs,
@@ -79,6 +80,7 @@ class Server(uvicorn.Server):
 
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
+    clock.beat(store, first=True)  # the time since the last moment the hub was seen at work is not measured
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
 
@@ -96,6 +98,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     hub = FastAPI(title='Kairos', docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     hub.state.store = store
     floor.end_former_leads(store)
+    floor.end_gates(store)
     hub.state.door = door
     hub.state.version = page.version(WEB)
 
@@ -241,6 +244,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
     waits: dict[str, list[tuple[str, str]]] = {}
     while not over.wait(every):
         steps = (
+            clock.beat,  # first: a stretch since the last beat is a gap, before the steps write anything
             proven.settle,
             schedule.hold,
             schedule.start,  # before the tickets, which would take each place that comes free
@@ -248,7 +252,6 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             floor.tell_ceilings,
             floor.tell_overturned,
             floor.tell_answers,
-            floor.tell_no_gate,
             byhand.tidy,
         )
         for step in steps:
@@ -635,6 +638,11 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
 def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
     person = _person(door)
+
+    @hub.get('/api/projects/{project}/time')
+    def time_per_week(project: str, who: Who = person) -> list[Row]:
+        who.may_use(project)
+        return clock.weeks(store, project)
 
     @hub.get('/api/projects/{project}/sessions')
     def all(project: str, who: Who = person) -> list[Row]:

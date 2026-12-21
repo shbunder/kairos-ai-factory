@@ -36,6 +36,8 @@ class Order:
     commit: str = ''  # with `reads_only`: the commit of the repository whose files it reads (see reading.py)
     scheduled: bool = False  # nobody reads along, and nothing of what it does in its folder is kept
     most_cost: float = 0  # in dollars, as the agent counts it; it stops by itself there. 0: no such limit
+    main: Path | None = None  # the runner's own clone of the project: the memory of main is read from it
+    main_ref: str = ''  # what of that clone is main: `origin/<base>`, as the runner last fetched it
 
 
 @dataclass

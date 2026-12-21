@@ -39,8 +39,11 @@ def asked(store: Store, who: Who) -> Row:
 
 
 def test_what_an_agent_decides_is_written_down_as_its_own(store: Store, project: str) -> None:
-    one = record(store, at_work(store, 'tester'), options=['Use two tables'])
-    assert (one['state'], one['decided_by']) == ('decided', {'kind': 'agent', 'id': 'tester', 'name': 'QA'})
+    one = record(store, at_work(store, 'reviewer'), options=['Use two tables'])
+    assert (one['state'], one['decided_by']) == (
+        'decided',
+        {'kind': 'agent', 'id': 'reviewer', 'name': 'Reviewer'},
+    )
     assert (one['ticket'], one['why'], one['options']) == ('T-1', 'It is simpler', ['Use two tables'])
     assert asks.waiting(store, OWNER) == []
     notes = [(n['kind'], n['text']) for n in tickets.full(store, OWNER, project, 'T-1')['activity']]
@@ -302,5 +305,8 @@ def test_a_session_records_and_reads_with_its_tools(hub: Hub, project: str) -> N
     assert not went  # there are no kinds of decision
     went, text = call(hub, 'decisions', key, project=project)
     assert went and 'Use one table' in text and 'kinds' not in text
-    went, text = call(hub, 'change_project', key, project=project, settings={'decision_kinds': []})
+    with pytest.raises(Refused, match='Unknown settings'):
+        projects.update(hub.store, OWNER, project, settings={'decision_kinds': []})
+    new = {'id': 'fresh', 'name': 'Fresh', 'about': '', 'repo': '', 'settings': {'decision_kinds': []}}
+    went, text = call(hub, 'create_project', key, **new)
     assert not went and 'Unknown settings' in text

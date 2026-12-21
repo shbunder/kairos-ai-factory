@@ -7,6 +7,7 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -17,6 +18,8 @@ from kairos.projects import allowed
 KEY = re.compile(r'kairos_(?:owner|machine|agent)_([A-Za-z0-9_-]+)')
 HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 VARIABLE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+# A name a person wrote: a key has capitals, digits or underscores.
+PLAIN_NAME = re.compile(r'[a-z][a-z-]{0,23}')
 
 # What a session is given of the runner's environment, and nothing else of it: the way to find programs, a
 # home for the sign-in of Claude Code, the way out to the internet and the certificates a machine trusts.
@@ -32,11 +35,51 @@ SESSION_NAMES = (
     'GIT_SSL_CAINFO',
 )  # fmt: skip
 
+HIDDEN_LINE = 'a line whose name is not shown, as it may be a key'
+HIDDEN_HEADER = 'a header'
+
 # What each line of runner.toml must be. In the last three, every value is text.
 SHAPE = {
     'address': str, 'key': str, 'repos': [str], 'name': str, 'kind': str, 'root': str, 'room': int,
     'agents': [str], 'rewrite': dict, 'headers': dict, 'environment': dict, 'pass_env': [str],
 }  # fmt: skip
+
+
+def _wanted(name: str) -> tuple[str, str]:
+    """What a line of this name must be, and how to write it: the words a person reads on the file's line."""
+    kind = SHAPE[name]
+    if isinstance(kind, list):
+        return 'a list', f'in brackets, like {name} = ["text"]'
+    if kind is dict:
+        return 'a set of named values', f'as a table under its own heading, like [{name}]'
+    if kind is int:
+        return 'a whole number', f'without quotes, like {name} = 3'
+    return 'text', f'between quotes, like {name} = "text"'
+
+
+def _named(name: str, where: str) -> str:
+    """The name of a line, in backquotes, when it is a plain word a person wrote. Else `where`, which says
+    where the line stands without the name: a name that may be a key is never shown."""
+    return f'`{name}`' if PLAIN_NAME.fullmatch(name) else where
+
+
+def _unknown(path: Path, unknown: set[str]) -> str:
+    """Names the lines Kairos does not know, but only the names a person wrote."""
+    named = list(dict.fromkeys(_named(name, HIDDEN_LINE) for name in sorted(unknown)))
+    took = 'it' if len(unknown) == 1 else 'them'
+    return f'{path} has {", ".join(named)}, which Kairos does not know: take {took} out.'
+
+
+def _shape(path: Path, told: dict[str, Any]) -> dict[str, Any]:
+    """The lines of the kinds Kairos takes, each of its kind; the first that is not, in one sentence."""
+    try:
+        return only(told, SHAPE)
+    except Refused as no:
+        name = next((one for one in SHAPE if no.said.startswith(f'{one} ')), None)  # only() names its line
+        if name is None:
+            raise
+        kind, how = _wanted(name)
+        raise Refused(f'{path}: the line `{name}` must be {kind}, so write it {how}.') from None
 
 
 def config_path() -> Path:
@@ -83,17 +126,26 @@ def a_header_name(text: str) -> str:
 def a_header(name: str, value: str) -> str:
     value = value.strip()
     if not value or not value.isascii() or not value.isprintable():
-        raise Refused(f'What was given for the header {a_header_name(name)} cannot be sent. Copy it again.')
+        raise Refused(f'What was given for {_named(name, HIDDEN_HEADER)} cannot be sent. Copy it again.')
     return value
 
 
-def without(text: str, key: str) -> str:
-    """What another program said, unless any piece of the key is in it."""
+def holds_key(text: str, key: str) -> bool:
+    """Is a piece of the key in the text? Only letters and digits are compared, on both sides, so a key
+    broken up by dashes, spaces or line breaks is still found. Four in a row are a piece."""
     found = KEY.fullmatch(key)
-    part = found[1] if found else key
-    if any(part[at : at + 4] in text for at in range(max(1, len(part) - 3))):
-        return '(not shown here, because the key is in it)'
-    return text
+    part = _letters(found[1] if found else key)
+    said = _letters(text)
+    return bool(part) and any(part[at : at + 4] in said for at in range(max(1, len(part) - 3)))
+
+
+def without(text: str, key: str) -> str:
+    """What another program said, unless a piece of the key is in it."""
+    return '(not shown here, because the key is in it)' if holds_key(text, key) else text
+
+
+def _letters(text: str) -> str:
+    return re.sub(r'[^A-Za-z0-9]', '', text)
 
 
 @dataclass(frozen=True)
@@ -140,21 +192,19 @@ def read(path: Path) -> Config:
     unknown = set(told) - set(Config.__dataclass_fields__)
     if 'show' in unknown:  # a line of an earlier version; any other is not named, as it may be a key
         raise Refused(f'{path} has a line `show`, which Kairos no longer knows. Take it out.')
-    if unknown or not told.get('address') or not told.get('key'):
-        raise Refused(f'{path} needs an address and a key{", and has unknown lines" if unknown else ""}.')
-    try:
-        told = only(told, SHAPE)
-    except Refused as no:
-        raise Refused(
-            f'{path}: write one line another way, text between quotes, and a number, true or false without: '
-            f'{no.said}'
-        ) from None
+    if unknown:
+        raise Refused(_unknown(path, unknown))
+    if not told.get('address') or not told.get('key'):
+        raise Refused(f'{path} needs an address and a key.')
+    told = _shape(path, told)
     try:
         for part in ('headers', 'environment', 'rewrite'):
             for name, value in told.get(part, {}).items():
-                if not isinstance(value, str):  # only the name of a header is known not to be a key
+                if not isinstance(value, str):  # the name of a header is shown only when it is a plain word
                     line = (
-                        f'{a_header_name(name)} in [{part}]' if part == 'headers' else f'a line in [{part}]'
+                        f'{_named(name, HIDDEN_HEADER)} in [{part}]'
+                        if part == 'headers'
+                        else f'a line in [{part}]'
                     )
                     raise Refused(f'{line} is not text: put what is after the = between quotes.')
         safe = {
