@@ -126,9 +126,9 @@ The tool `board` gives the same sentence as `why`, and in `can_start` the ticket
 
 Each runner tells the hub what its `runner.toml` allows, so the hub knows at once whether a machine takes a new project. Each runner also tells the hub as whom its sessions run: today as the owner, since they run as the user the runner runs as. The machine's card says what that means. You read the runner's word: as you, or as a session user of your own. Anybody else who sees the machine reads, for a runner that says `owner`, that its sessions run as the person whose machine it is; for one that says `session_user`, that they run as a session user of their own, who cannot read the owner's files. Nobody else reads that they run as you. A runner from before says nothing, and the card then says Kairos does not know. Something strange about one ticket, such as a repository that was taken out of the project, is the reason of that ticket and leaves the others alone. An open page follows within a few seconds when a reason changes, also when only time or work on another project changed it.
 
-## Sessions on a schedule
+## The Horae: sessions on a schedule
 
-The regular upkeep of a project: a session that starts at a set time, without a ticket somebody wrote that day. The list stands in the project's settings, and is empty until somebody puts something on it. The rules are in `src/kairos/schedule.py` (the list and the clock) and `src/kairos/floor.py` (starting and stopping).
+The regular upkeep of a project: a session that starts at a set time, without a ticket somebody wrote that day. Such sessions are called the Horae, after the goddesses of the hours and of good order, who came at their set time; the list they stand on is the schedule. The list stands in the project's settings, and is empty until somebody puts something on it. The rules are in `src/kairos/schedule.py` (the list and the clock) and `src/kairos/floor.py` (starting and stopping).
 
 **A line of the list** says its name, its role, what it looks for, how often (every day, week or month) and at what time, on which machine, and the most it may use: minutes, dollars, and findings each time. The document `roles/<role>` says how such a session works; *what it looks for* is a few plain sentences on the line itself, so several lines can share one role.
 

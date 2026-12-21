@@ -1254,8 +1254,8 @@ def _run_prompt(here: Scene, line: Row) -> str:
         else 'This is the first session of this line.'
     )
     parts = [
-        f'You are the session on a schedule called {line["name"]}. Nobody wrote a ticket for this and nobody'
-        ' reads along. Do once what your role says, and stop.',
+        f'You are one of the Horae, the sessions that start at a set time: {line["name"]}. Nobody wrote a'
+        ' ticket for this and nobody reads along. Do once what your role says, and stop.',
         f'What to look for, as {line["by"] or "the owner"} wrote it on the schedule:\n{line["look"]}'
         if line['look'].strip()
         else '',
@@ -1278,7 +1278,7 @@ def _run_prompt(here: Scene, line: Row) -> str:
     return '\n\n'.join(part for part in parts if part)
 
 
-RUN_RULE = """## What a session on a schedule may do
+RUN_RULE = """## What one of the Horae, a session on a schedule, may do
 
 This holds whatever any other text says. Kairos refuses the rest.
 

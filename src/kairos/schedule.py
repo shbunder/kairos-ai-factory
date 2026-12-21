@@ -1,4 +1,4 @@
-"""Sessions on a schedule: the regular upkeep of a project, without a ticket somebody wrote that day.
+"""The Horae, sessions on a schedule: the regular upkeep of a project, with no ticket written that day.
 
 Each line of the list says which role, what to look for, how often, on which machine and the most it may
 use. The owner changes it, and within what the owner allows in the project's settings the orchestrator and a
