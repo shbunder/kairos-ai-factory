@@ -1,0 +1,28 @@
+name: check
+
+# Runs the project's own check, `make check`, on every push and every night.
+on:
+  push:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # The page tests need Chromium and fail, not skip, without it (KAIROS_CHROME_REQUIRED=1 in make check).
+      # Its version goes to the log, so a run that cannot find one says so there.
+      - name: Chromium
+        run: google-chrome --version || chromium --version || chromium-browser --version
+      - name: make check
+        run: make check
