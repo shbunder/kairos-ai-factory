@@ -329,7 +329,11 @@ def test_a_machine_reaches_a_repository_its_own_way(repo: Path, tmp_path: Path) 
     assert 'story/T-1' in git(repo, 'branch', '--list', 'story/T-1')
 
 
-def test_a_machine_that_can_read_but_not_push_says_so(go: Callable[..., Floor], repo: Path) -> None:
+def test_the_push_check_asks_the_address_of_the_hub_not_the_clones_origin(
+    go: Callable[..., Floor], repo: Path
+) -> None:
+    """The check asks the repository the hub gave. A session that changes the push address of the clone's
+    `origin` changes nothing the check says, and the check sends nothing."""
     it = go()
     it.runner._fetched.clear()
     it.runner.report()
@@ -339,7 +343,7 @@ def test_a_machine_that_can_read_but_not_push_says_so(go: Callable[..., Floor], 
     it.runner._fetched.clear()
     it.runner.report()
     it.runner.report()
-    assert 'nowhere.git' in _setup(it)['thing']['push'] and not _setup(it)['thing']['fetch']
+    assert _setup(it)['thing'] == {'fetch': '', 'push': ''}
     assert not git(repo, 'branch', '--list', 'kairos/try')  # trying sends nothing
 
 
@@ -362,7 +366,7 @@ def _setup(it: Floor) -> Row:
     return next(m['report']['setup'] for m in floor.machines(it.store) if m['report'].get('setup'))
 
 
-def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floor]) -> None:
+def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floor], repo: Path) -> None:
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
@@ -373,6 +377,8 @@ def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floo
     git(folder, 'commit', '-q', '-a', '-m', 'Blue')
     assert spaces.tidy('thing', 'main', ['story/T-1']) == []  # not in the repository yet
     git(folder, 'push', '-q', 'origin', 'story/T-1')
+    assert spaces.tidy('thing', 'main', ['story/T-1']) == []  # pushed, but the runner has not fetched since
+    spaces.refresh('thing', str(repo))  # what every round of the runner does before it tidies
     assert spaces.tidy('thing', 'main', []) == []  # the ticket is still open
     assert folder.exists()
     assert spaces.tidy('thing', 'main', ['story/T-1']) == ['story/T-1']

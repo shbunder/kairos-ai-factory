@@ -23,7 +23,7 @@ from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
 from kairos.runner.session import Running, end_left_behind
-from kairos.runner.workspace import Workspaces
+from kairos.runner.workspace import Workspaces, git_dir_of
 from kairos.store import Row
 
 REPORT = 15.0
@@ -430,8 +430,8 @@ class Runner:
         if job.get(
             'reads_only', False
         ):  # a challenger: the files of the newest main, served before it begins
-            commit = reading.tip(folder)
-            reading.probe(folder / '.git', commit, self.config.session_environment())
+            commit = reading.tip(git_dir_of(folder))
+            reading.probe(git_dir_of(folder), commit, self.config.session_environment())
         notes = self.config.root / 'sessions' / job['session']
         notes.mkdir(parents=True, exist_ok=True, mode=0o700)
         begun = notes / 'begun'
@@ -548,9 +548,9 @@ class Runner:
             for one in listed:
                 folder = Path(one['folder']) if one['folder'] else None
                 if one['id'] not in self.running and folder and folder.is_dir():
-                    git = ('git', '-C', str(folder))
-                    one['repo'] = repo_key(machine.ask(*git, 'remote', 'get-url', 'origin'))
-                    one['branch'] = machine.ask(*git, 'branch', '--show-current')
+                    # Only a folder the runner keeps is asked, through its own git folder; no other is.
+                    address, one['branch'] = self.spaces.repo_and_branch(folder)
+                    one['repo'] = repo_key(address)
                     out.append(one)
         return out
 
@@ -564,7 +564,9 @@ class Runner:
                     self.spaces.refresh(project['id'], project['repo'])
                     self._setup[project['id']] = {
                         'fetch': '',
-                        'push': self.spaces.cannot_push(project['id'], self.config.session_environment()),
+                        'push': self.spaces.cannot_push(
+                            project['id'], project['repo'], self.config.session_environment()
+                        ),
                     }
                     for gone in self.spaces.tidy(project['id'], project['branch'], project['closed']):
                         say(f'{project["id"]}: removed the folder of the finished branch {gone}')

@@ -57,6 +57,8 @@ A machine that reaches GitHub with an SSH key, while the project gives an `https
 "https://github.com/" = "git@github.com:"
 ```
 
+A project whose `https` address asks for a sign-in gets the credential helper that the owner's `~/.gitconfig` names for that address (`git config --global credential.helper ...`, or `gh auth setup-git` for GitHub). The runner hands that helper to git and reads nothing else of the file. Without a helper that works there, the project is refused, and its address must be an ssh one (`git@`) with an ssh key. A session can write `~/.gitconfig` too, as its user, until sessions have a user of their own (KAI-227).
+
 A machine that starts sessions in Claude's cloud needs `tmux` (`sudo apt install tmux`, `brew install tmux`). Nothing else does.
 
 ## Claude Code on a machine that joined

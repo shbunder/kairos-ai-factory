@@ -239,7 +239,7 @@ def test_a_program_that_takes_too_long_is_killed_and_refused(
 
 
 def test_the_runner_finds_the_newest_commit_and_the_server_starts(made: Path) -> None:
-    commit = reading.tip(made)
+    commit = reading.tip(made / '.git')
     assert commit == sha(made)
     reading.probe(made / '.git', commit, {})  # does not raise: the server starts and says its tools
 
