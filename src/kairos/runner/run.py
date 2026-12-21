@@ -582,6 +582,7 @@ class Runner:
             'run_as': machine.run_as(),
             'runner': __version__,
             'room': self.config.room,
+            'horae': self.config.horae,
             'agents': sorted(self.agents),
             'repos': list(self.config.repos),  # so that the hub gives it nothing it would refuse
             'setup': self._setup,

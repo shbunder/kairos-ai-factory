@@ -41,7 +41,7 @@ HIDDEN_HEADER = 'a header'
 # What each line of runner.toml must be. In the last three, every value is text.
 SHAPE = {
     'address': str, 'key': str, 'repos': [str], 'name': str, 'kind': str, 'root': str, 'room': int,
-    'agents': [str], 'rewrite': dict, 'headers': dict, 'environment': dict, 'pass_env': [str],
+    'horae': int, 'agents': [str], 'rewrite': dict, 'headers': dict, 'environment': dict, 'pass_env': [str],
     'session_user': str,
 }  # fmt: skip
 
@@ -163,6 +163,7 @@ class Config:
     kind: str = ''
     root: Path = field(default_factory=lambda: Path('~/kairos').expanduser())  # the home folder, when built
     room: int = 3
+    horae: int = 1  # how many sessions on a schedule at once
     agents: tuple[str, ...] = ('claude-code',)  # which coding agents may work here
     # How this machine reaches a repository, when not by the address the project gives. The start of the
     # address as given, and what to use for it: "https://github.com/" = "git@github.com:"
@@ -243,6 +244,8 @@ def write(
         f'repos = {say(repos)}',
         '# How many sessions at once.',
         'room = 3',
+        '# How many of those may be sessions on a schedule, the Horae.',
+        'horae = 1',
     ]
     if root is not None:
         lines += ['# The folder where the work is kept.', f'root = {say(str(root))}']

@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Hub, listening, until
+from conftest import Hub, commit_led_by_zero, listening, until
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from packaging.version import Version
 
 from kairos import __version__, floor
 from kairos.cli import main
@@ -517,6 +518,35 @@ def test_the_page_hears_which_runner_is_old(hub: Hub, store: Store) -> None:
     }
 
 
+def test_a_commit_led_by_zero_has_a_version_that_uv_keeps_and_a_hub_takes(
+    tmp_path: Path, store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KAI-256: uv reads a local version of digits alone as a number and drops its zeros. The version of a
+    commit such as 0528704 must come back from uv as it was written, so the hub and a runner of that commit
+    know each other as the same version: the runner reports what uv made of the version."""
+    work = tmp_path / 'repo'
+    work.mkdir()
+    (work / 'build_version.py').write_text((Path(__file__).parent.parent / 'build_version.py').read_text())
+    git = ['git', '-C', str(work), '-c', 'user.name=t', '-c', 'user.email=t@example.com']
+    subprocess.run([*git[:3], 'init', '-q', '-b', 'main'], check=True)
+    subprocess.run([*git, 'add', '-A'], check=True)
+    subprocess.run([*git, 'commit', '-q', '-m', 'one'], check=True)
+    short = commit_led_by_zero(work)
+    said = subprocess.run(
+        [sys.executable, '-c', 'from build_version import version; print(version())'],
+        cwd=work,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert said == f'0.2.2+g{short}', said
+    # what uv writes into the wheel's name, and what the installed program reports
+    uv_said = str(Version(said))
+    assert uv_said == said
+    monkeypatch.setattr(floor, '__version__', said)  # the hub is of this commit
+    floor.check_version(store, 'box', {'runner': uv_said})  # and a runner of this commit: no refusal
+
+
 def test_the_version_counts_the_commits_and_names_the_commit(tmp_path: Path) -> None:
     at = Path(__file__).parent.parent
     count = subprocess.run(
@@ -533,7 +563,7 @@ def test_the_version_counts_the_commits_and_names_the_commit(tmp_path: Path) -> 
         text=True,
         check=True,
     ).stdout.strip()  # only the files git tracks count, as build_version.py says
-    assert said.stdout.strip() == f'0.2.{count}+{short}{".dirty" if dirty else ""}'
+    assert said.stdout.strip() == f'0.2.{count}+g{short}{".dirty" if dirty else ""}'
     (tmp_path / 'build_version.py').write_text((at / 'build_version.py').read_text())
     said = subprocess.run(
         [sys.executable, '-c', ask], cwd=tmp_path, capture_output=True, text=True, check=True

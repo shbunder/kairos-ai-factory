@@ -85,7 +85,7 @@ SAYS = {
 # Made by the hub itself, so these may also stand in the owner's part.
 IDS = ('question', 'option', 'decision')
 LABELS = (
-    *IDS, 'ticket', 'title', 'type', 'state', 'for', 'role', 'machine', 'called', 'by', 'project',
+    *IDS, 'ticket', 'title', 'type', 'state', 'for', 'from', 'role', 'machine', 'called', 'by', 'project',
     'number', 'tickets', 'reason',
     'check', 'branch', 'job', 'test', 'run',
 )  # fmt: skip

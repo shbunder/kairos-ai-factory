@@ -4,6 +4,10 @@ do not count: uv leaves one in its own checkout of a git install, and that is no
 
 So a newer main has a higher number, and the hub can tell that a runner is older than itself. The commit
 is what tells two builds with the same number apart, for example one made from a branch.
+
+The commit has a `g` in front, as `git describe` writes it. uv reads a local version of digits alone as a
+number and drops its leading zeros: a commit such as 0528704 would become 528704, and the version would no
+longer name its commit (KAI-256). With a letter in front, uv keeps it as it is.
 """
 
 import subprocess
@@ -24,4 +28,4 @@ def version() -> str:
         dirty = _git('status', '--porcelain', '--untracked-files=no')
     except (OSError, subprocess.CalledProcessError):  # not from git: older than anything that is
         return '0.2.0'
-    return f'0.2.{count}+{commit}{".dirty" if dirty else ""}'
+    return f'0.2.{count}+g{commit}{".dirty" if dirty else ""}'
