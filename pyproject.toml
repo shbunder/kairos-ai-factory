@@ -35,26 +35,129 @@ target-version = "py312"
 per-file-target-version = { "plugin/**" = "py39" }  # whatever python3 the machine has
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF", "C90", "FA"]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF", "C90", "FA", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "D1"]
 ignore = ["S603", "S607", "RUF001"]
 mccabe.max-complexity = 10
+pylint.max-returns = 6
+pylint.max-branches = 12
+pylint.max-args = 5
+pylint.max-statements = 50
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "S108"]
+# Tests: the test name says what is checked, and fixtures are passed as arguments.
+"tests/**" = ["S101", "S105", "S106", "S108", "D1", "PLR0913"]
+# Legacy: these files already break a rule that is new for Kairos (docstrings D1, PLR0911/0913/0915).
+# Their ignores are removed as each file is next changed. New files and new code must pass.
+"plugin/bin/origin.py" = [ "D103"]
+"plugin/bin/send.py" = [ "D101", "D103"]
+"plugin/bin/start.py" = [ "D103"]
+"plugin/bin/state.py" = [ "D103"]
+"scripts/install.py" = [ "D103"]
+"src/kairos/asks.py" = [ "D103", "PLR0913"]
+"src/kairos/bring.py" = [ "D103", "PLR0913"]
+"src/kairos/cli.py" = [ "D101", "D103"]
+"src/kairos/clock.py" = [ "PLR0913"]
+"src/kairos/crew.py" = [ "D103"]
+"src/kairos/decisions.py" = [ "D103", "PLR0913"]
+"src/kairos/docs.py" = [ "D103", "PLR0913"]
+"src/kairos/door.py" = [ "D101", "D102", "D107"]
+"src/kairos/errors.py" = [ "D103", "D107"]
+"src/kairos/floor.py" = [ "D102", "D103", "D107", "PLR0913"]
+"src/kairos/front.py" = [ "D102", "D107"]
+"src/kairos/hub.py" = [ "D102", "D103", "D107"]
+"src/kairos/pace.py" = [ "D103"]
+"src/kairos/projects.py" = [ "D103", "PLR0913"]
+"src/kairos/proven.py" = [ "PLR0913"]
+"src/kairos/runner/agents/claude_cloud.py" = [ "D101", "D102", "D103", "D105", "D107"]
+"src/kairos/runner/agents/claude_code.py" = [ "D101", "D102", "PLR0911", "PLR0913"]
+"src/kairos/runner/agents/claude_window.py" = [ "D102", "D103", "D107"]
+"src/kairos/runner/agents/__init__.py" = [ "D101", "D102", "D103"]
+"src/kairos/runner/approve.py" = [ "D101", "D103", "D107"]
+"src/kairos/runner/config.py" = [ "D102", "D103", "PLR0913"]
+"src/kairos/runner/connect.py" = [ "D103"]
+"src/kairos/runner/machine.py" = [ "D103"]
+"src/kairos/runner/reading.py" = [ "D102", "D103", "D107"]
+"src/kairos/runner/run.py" = [ "D101", "D102", "D103", "D107", "PLR0911"]
+"src/kairos/runner/session.py" = [ "D102", "D107"]
+"src/kairos/runner/slots.py" = [ "D102", "D103", "D107"]
+"src/kairos/runner/workspace.py" = [ "D101", "D102", "D107", "PLR0913"]
+"src/kairos/schedule.py" = [ "D103", "PLR0913"]
+"src/kairos/screens.py" = [ "D103", "PLR0913"]
+"src/kairos/settings.py" = [ "D102"]
+"src/kairos/spoken.py" = [ "D103", "D105"]
+"src/kairos/store.py" = [ "D102", "D103", "D107"]
+"src/kairos/tickets.py" = [ "D102", "D103", "D107", "PLR0913"]
+"src/kairos/tools.py" = [ "D103", "PLR0913", "PLR0915"]
+"src/kairos/who.py" = [ "D101", "D102", "D103", "PLR0913"]
 
 [tool.ruff.format]
 quote-style = "single"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q -rs --strict-markers -n 4"  # -rs: every skip is printed with its reason
+addopts = "-q -rs --strict-markers -n 4 --cov --cov-report=term-missing"  # -rs: every skip is printed with its reason; --cov: the floor below
 # A test that runs longer than this writes the stacks of its process to the output, and goes on.
 faulthandler_timeout = 300
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.18",
     "pyrefly>=1.5.3",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "pytest-xdist>=3.9.0",
     "ruff>=0.17.8",
 ]
+
+[tool.importlinter]
+root_packages = ["kairos"]
+
+[[tool.importlinter.contracts]]
+name = "The runner does not reach into the hub"
+type = "forbidden"
+source_modules = ["kairos.runner"]
+allow_indirect_imports = true
+forbidden_modules = [
+    "kairos.asks", "kairos.backup", "kairos.bring", "kairos.byhand", "kairos.clock",
+    "kairos.crew", "kairos.decisions", "kairos.docs", "kairos.door", "kairos.floor",
+    "kairos.front", "kairos.hearing", "kairos.hub", "kairos.landed", "kairos.pace",
+    "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
+    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tools", "kairos.who",
+    "kairos.projects", "kairos.sdk", "kairos.cli",
+]
+# Not listed: kairos.given and kairos.errors. They are the words both sides share (what a request may say, and
+# Refused), and the runner imports them on purpose.
+# Existing direct reach-ins, listed one by one; each is removed when its code moves out of the runner.
+ignored_imports = [
+    "kairos.runner.run -> kairos.projects",
+    "kairos.runner.config -> kairos.projects",
+    "kairos.runner.agents.claude_code -> kairos.store",
+    "kairos.runner.agents.claude_cloud -> kairos.store",
+    "kairos.runner.run -> kairos.store",
+    "kairos.runner.agents -> kairos.store",
+    "kairos.runner.session -> kairos.store",
+    "kairos.runner.workspace -> kairos.store",
+]
+
+[[tool.importlinter.contracts]]
+name = "The hub does not import the runner"
+type = "forbidden"
+source_modules = [
+    "kairos.asks", "kairos.backup", "kairos.bring", "kairos.byhand", "kairos.clock",
+    "kairos.crew", "kairos.decisions", "kairos.docs", "kairos.door", "kairos.floor",
+    "kairos.front", "kairos.hearing", "kairos.hub", "kairos.landed", "kairos.pace",
+    "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
+    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tools", "kairos.who",
+]
+forbidden_modules = ["kairos.runner"]
+
+[tool.coverage.run]
+source = ["kairos"]
+branch = true
+
+[tool.coverage.report]
+# Measured at 92.003% in the poorest run here: no XDG_RUNTIME_DIR, so the five systemd stand-in tests skip. The floor
+# is a whole point under that, so a skipped test does not fail the check and a real loss of a point does. Raised as
+# tests are added; never lowered.
+fail_under = 91
+skip_covered = true
