@@ -53,6 +53,7 @@ def _overview(sessions: list[dict[str, Any]]) -> dict[str, Any]:
         'sessions': sessions,
         'asks': [],
         'on_its_way': [],
+        'plans': [],
     }
 
 

@@ -80,6 +80,7 @@ FOLDER = 1000  # signs of a folder or a repository address a machine gives
 MANY = 100  # names a machine may list: its agents and its repositories
 SEEN = 200  # sessions a machine may list in one report: more and the report is refused
 LINES = 8000  # signs of the plan and the windows of the Claude plan, as JSON
+ACCOUNT = 64  # signs of the mark of a Claude account a machine gives: a hash, in hex
 SETUP = 20000  # signs of what a machine says of the setup of its repositories, as JSON
 ROLES = Path(__file__).parent / 'roles'
 # Why a session failed, as its runner says it. Only a reason that passes may be tried again, and only when
@@ -122,14 +123,37 @@ def _allows(one: Row, repos: list[Row], sees: Callable[[str], bool]) -> Row:
     return {'allows': [row['id'] for row in repos if sees(row['id']) and projects.allowed(row['repo'], told)]}
 
 
+def _together(every: list[Row]) -> dict[str, list[str]]:
+    """Each machine that gives a mark of a Claude account, by id: the ids of the machines that give the same
+    mark, the machine itself among them. A machine that gives none is with nobody, so it is not here."""
+    by_mark: dict[str, list[str]] = {}
+    for one in every:
+        if mark := one['report'].get('account'):
+            by_mark.setdefault(mark, []).append(one['id'])
+    return {
+        one['id']: sorted(by_mark[one['report']['account']]) for one in every if one['report'].get('account')
+    }
+
+
+def _told_of(report: Row, who: Who) -> Row:
+    """What of a machine's report this viewer may be told: the mark of its Claude account is the owner's."""
+    return _run_as_for({k: v for k, v in report.items() if k != 'account' or who.owner}, who)
+
+
 def machines_for(store: Store, who: Who) -> list[Row]:
     """What somebody sees of them. The machines are the owner's: others see which are there and on, how full
-    the plan is, and what is set up for their own projects."""
+    the plan is, which machines share a plan, and what is set up for their own projects. Only the owner is
+    told the mark of a Claude account."""
     every = machines(store)
     repos = store.all("SELECT id, repo FROM projects WHERE repo != ''")
+    together = _together(every)
     if not who.bound:
         return [
-            {**one, 'report': {**_run_as_for(one['report'], who), **_allows(one, repos, lambda _: True)}}
+            {
+                **one,
+                'report': {**_told_of(one['report'], who), **_allows(one, repos, lambda _: True)},
+                'together': together.get(one['id'], []),
+            }
             for one in every
         ]
     if not who.roles:
@@ -142,8 +166,41 @@ def machines_for(store: Store, who: Who) -> list[Row]:
         setup = one['report'].get('setup') or {}
         report['setup'] = {k: v for k, v in setup.items() if who.sees(k)}
         report.update(_allows(one, repos, who.sees))
-        out.append({**{k: one[k] for k in ('id', 'name', 'kind', 'on', 'seen')}, 'report': report})
+        out.append({
+            **{k: one[k] for k in ('id', 'name', 'kind', 'on', 'seen')},
+            'report': report,
+            'together': together.get(one['id'], []),
+        })  # fmt: skip
     return out
+
+
+def plans_of(machines_: list[Row]) -> list[Row]:
+    """The Claude plans, each shown once: the machines that share an account are named together, and show the
+    numbers of the newest reading among those that are on. With none on, the newest there is, and `from` says
+    when it was read; an off machine never brings older numbers forward. A machine that gives no mark stands
+    by itself, and a plan that no machine has read is not shown."""
+    groups: dict[tuple[str, ...], list[Row]] = {}
+    for one in machines_:
+        groups.setdefault(tuple(one.get('together') or [one['id']]), []).append(one)
+    out = []
+    for members in groups.values():
+        readable = [one for one in members if one['report'].get('plan')]
+        on = [one for one in readable if one['on']]
+        pool = on or readable
+        if not pool:
+            continue
+        best = max(pool, key=_read_at)
+        out.append({
+            'machines': [{'id': one['id'], 'name': one['name'], 'on': one['on']} for one in members],
+            'plan': best['report']['plan'],
+            'from': None if on else _read_at(best),
+        })  # fmt: skip
+    return out
+
+
+def _read_at(one: Row) -> float:
+    """When the plan of a machine was read: the time its runner gives for the numbers, else its report's."""
+    return max((line.get('seen') or 0 for line in one['report'].get('plan') or []), default=0) or one['seen']
 
 
 def one_machine(store: Store, name: str) -> Row:
@@ -282,10 +339,13 @@ def leave(store: Store, name: str) -> None:
 
 
 def _is_plan(value: Any) -> bool:
+    """Each line: its percent, its reset in unix seconds or none, and when it was read (`seen`, unix seconds).
+    A runner that does not say when is an older one, and then the time of its report counts."""
     return type(value) is list and all(
         type(line) is dict
         and type(line.get('percent', 0)) in (int, float)
         and type(line.get('reset_at')) in (int, float, type(None))
+        and type(line.get('seen', 0)) is int
         for line in value
     )
 
@@ -312,6 +372,26 @@ def _is_names(value: Any) -> bool:
 
 def _shape_names(value: Any) -> bool:
     return type(value) is list and all(type(one) is str for one in value)
+
+
+def _shape_where(value: Any) -> bool:
+    """Per coding agent: whether it works outside the machine (`far`), and what that place is (`place`)."""
+    return type(value) is dict and all(
+        type(k) is str
+        and type(v) is dict
+        and set(v) == {'far', 'place'}
+        and type(v['far']) is bool
+        and type(v['place']) is str
+        for k, v in value.items()
+    )
+
+
+def _is_where(value: Any) -> bool:
+    return (
+        _shape_where(value)
+        and len(value) <= MANY
+        and all(_fits(k, NAME) and _fits(v['place'], NAME) for k, v in value.items())
+    )
 
 
 def _fits(value: Any, limit: int) -> bool:
@@ -348,6 +428,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner'), lambda v: _fits(v, NAME)),
     'trouble': lambda v: _fits(v, WHY),  # cut before it is checked: see _kept
     'agents': _is_names,
+    'where': _is_where,
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,
     'plan': _sized(_is_plan, LINES),
@@ -356,6 +437,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'setup': _sized(lambda v: type(v) is dict, SETUP),
     'repos': _is_names,
     'run_as': lambda v: type(v) is str,  # a word of RUN_AS, or not known: see _kept
+    'account': lambda v: _fits(v, ACCOUNT),  # the mark of the Claude account: owner only, see machines_for
 }
 
 
@@ -367,6 +449,7 @@ def _fitting(told: Row) -> Row:
 _SHAPE: dict[str, Callable[[Any], bool]] = {
     **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner', 'trouble'), lambda v: type(v) is str),
     'agents': _shape_names,
+    'where': _shape_where,
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,
     'plan': _is_plan,
@@ -374,6 +457,7 @@ _SHAPE: dict[str, Callable[[Any], bool]] = {
     'signed_in_until': lambda v: type(v) in (int, float),
     'setup': lambda v: type(v) is dict,
     'repos': _shape_names,
+    'account': lambda v: type(v) is str,
 }
 
 
@@ -535,6 +619,10 @@ def session(store: Store, id: str) -> Row:
     return row
 
 
+def _placed(store: Store, one: Row, every: list[Row]) -> Row:
+    return {**one, 'place': _where_it_runs(store, one, every)}
+
+
 def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
     if project:
         who.may_use(project)
@@ -544,8 +632,9 @@ def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
         " WHERE s.state NOT IN ('ended', 'failed') OR s.updated > ? ORDER BY s.updated DESC",
         now() - 3 * 86400,
     )
+    every = machines(store)
     shown = [
-        crew.shown(store, crew.as_seen(who, r))
+        _placed(store, crew.shown(store, crew.as_seen(who, r)), every)
         for r in rows
         if (not project or r['project'] == project) and who.sees(r['project'])
     ]
@@ -566,7 +655,8 @@ def log(store: Store, who: Who, id: str) -> list[Row]:
 
 def one_session(store: Store, who: Who, id: str) -> Row:
     said = log(store, who, id)  # first: it says no to whoever may not see this session
-    return {**_offer(crew.shown(store, crew.as_seen(who, session(store, id)))), 'log': said}
+    one = _placed(store, crew.shown(store, crew.as_seen(who, session(store, id))), machines(store))
+    return {**_offer(one), 'log': said}
 
 
 def _check_may_start(who: Who) -> None:
@@ -609,19 +699,63 @@ def _pick_machine(store: Store, settings: Row, wish: str, role: str) -> str:
 
 def _able_machines(every: list[Row], settings: Row, wish: str, role: str) -> tuple[list[Row], str]:
     """The one asked for, else the agent's own, the project's, or any that is on. Else why there is none."""
-    agent = crew.program(settings, role)
     name = wish or crew.agent(settings, role)['machine'] or settings['machine']
     if not name:
-        able = [m for m in every if m['on'] and agent in m['report'].get('agents', [])]
+        able = [m for m in every if m['on'] and not _agent_on(m, settings, role)[1]]
+        agent = crew.program(settings, role)
         return able, '' if able else f'No machine with {agent} is on: the ticket can start when one is.'
     chosen = next((m for m in every if m['id'] == name), None)
     if chosen is None:
         return [], f'The machine {name} does not exist. Choose another one in the project settings.'
     if not chosen['on']:
         return [], f'{chosen["name"]} is off: the ticket can start when it is on.'
-    if agent not in chosen['report'].get('agents', []):
-        return [], f'{chosen["name"]} does not have {agent}. Install it there, or choose another machine.'
-    return [chosen], ''
+    why = _agent_on(chosen, settings, role)[1]
+    return ([], why) if why else ([chosen], '')
+
+
+def _far(machine: Row, agent: str) -> bool:
+    """Whether this agent works outside the machine. A runner that does not say so, as an older one, does not:
+    its machine shows as it did before."""
+    return bool(machine['report'].get('where', {}).get(agent, {}).get('far'))
+
+
+def _agent_on(machine: Row, settings: Row, role: str) -> tuple[str, str]:
+    """The coding agent a session of this role runs on that machine, and why it cannot, when it cannot. The
+    orchestrator needs the factory's tools, which a place outside the machine does not have: where the
+    project's agent works only there, the orchestrator runs the machine's own program instead."""
+    lead = crew.agent(settings, role)['lead']
+    agent = crew.program(settings, role)
+    offered = machine['report'].get('agents', [])
+    if lead and _far(machine, agent):
+        agent = next((one for one in offered if not _far(machine, one)), agent)
+    if agent not in offered:
+        return agent, f'{machine["name"]} does not have {agent}. Install it there, or choose another machine.'
+    if lead and _far(machine, agent):
+        place = machine['report']['where'][agent]['place']
+        return (
+            agent,
+            f"The orchestrator needs the factory's tools, and {place} has none. Choose a machine"
+            ' with another program for the project.',
+        )
+    return agent, ''
+
+
+def _running_agent(store: Store, one: Row, settings: Row) -> str:
+    """The coding agent a session of the factory runs on its machine."""
+    found = next((m for m in machines(store) if m['id'] == one['machine']), None)
+    return _agent_on(found, settings, one['role'])[0] if found else crew.program(settings, one['role'])
+
+
+def _where_it_runs(store: Store, one: Row, every: list[Row]) -> str:
+    """Where a session of the factory works, in words the page shows as they are: the place outside its
+    machine and the machine it goes through. '' when it works on the machine itself."""
+    found = next((m for m in every if m['id'] == one['machine']), None)
+    if not (one['ours'] and one['role'] and one['project'] and found):
+        return ''
+    agent = _agent_on(found, projects.get(store, one['project'])['settings'], one['role'])[0]
+    if not _far(found, agent):
+        return ''
+    return f'{found["report"]["where"][agent]["place"]}, through {found["name"]}'
 
 
 def _takes(place: Row, address: str) -> bool:
@@ -1266,10 +1400,11 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
 def ticket(store: Store, who: Who, project: str, key: str) -> Row:
     """One ticket whole, with the same reason as on the board."""
     row = tickets.full(store, who, project, key)
+    every = machines(store)
     return {
         **row,
         'why': _why(Scene(store, project), who, row),
-        'sessions': [_offer(one) for one in row['sessions']],
+        'sessions': [_offer(_placed(store, one, every)) for one in row['sessions']],
     }
 
 
@@ -2512,7 +2647,7 @@ def _details(store: Store, one: Row) -> Row:
         'ticket': one['ticket'],
         'branch': one['branch'],
         'model': crew.agent(settings, one['role'])['model'],
-        'agent': crew.program(settings, one['role']),
+        'agent': _running_agent(store, one, settings),
         'permission_mode': settings['permission_mode'],
     }
 

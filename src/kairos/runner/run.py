@@ -575,7 +575,13 @@ class Runner:
                 failing = True
             self.over.wait(REPORT)
 
+    def offered(self) -> dict[str, CodingAgent]:
+        """The coding agents this machine offers. A place outside it is not offered while a session user is
+        named, since no session starts here then (see NOT_READY)."""
+        return {k: a for k, a in self.agents.items() if not (a.far and self.config.session_user)}
+
     def about(self) -> Row:
+        offered = self.offered()
         return {
             'name': self.config.name or machine.name(),
             'kind': self.config.kind or machine.kind(),
@@ -584,7 +590,9 @@ class Runner:
             'runner': __version__,
             'room': self.config.room,
             'horae': self.config.horae,
-            'agents': sorted(self.agents),
+            'agents': sorted(offered),
+            # Each coding agent: whether it works outside this machine, and what that place is called.
+            'where': {k: {'far': a.far, 'place': a.place} for k, a in offered.items()},
             'repos': list(self.config.repos),  # so that the hub gives it nothing it would refuse
             'setup': self._setup,
             **self._state,

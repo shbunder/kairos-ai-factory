@@ -1,7 +1,7 @@
 // The whole floor: what waits for you, every project, every machine.
 import { Talos } from './talos.js';
 import { Run } from './sessions.js';
-import { html, useState, useRef, Icon, MACHINE, act, go, ago, day, Ask, Copy, Dialog, atWork } from './lib.js';
+import { html, useState, useRef, Icon, MACHINE, act, go, ago, day, moment, Ask, Copy, Dialog, atWork } from './lib.js';
 import { stays } from './stays.js';
 
 // As whom a machine's sessions run, in plain words. The hub says which words each viewer may see: `owner` and
@@ -14,16 +14,16 @@ const RUN_AS = {
 };
 const RUN_AS_NOT_KNOWN = 'This runner does not say as whom its sessions run, so Kairos does not know.';
 
+// A machine's card says what is about the machine: on or off, its version, as whom its sessions run, and when its
+// sign-in ends. The Claude plan is not on it: see Plan.
 // `kairos`: the factory's own version. With it, the card also says which version the runner has.
 export function Machine({ m, kairos }) {
-  const plan = m.report.plan || [];
   const ends = m.report.signed_in_until;
   const days = ends && (ends - Date.now() / 1000) / 86400;
   const word = m.report.run_as;
   const runs = Object.hasOwn(RUN_AS, word) ? RUN_AS[word] : RUN_AS_NOT_KNOWN;
   return html`<article class="machine ${m.on ? '' : 'off'}">
     <div class="row" style="gap:12px"><span class="logo"><${Icon} name=${MACHINE[m.kind] || 'server'} size=${22} width=${1.4} /></span><div class="grow"><h3 class="cut">${m.name}</h3><div class="row dim" style="gap:6px;font-size:12px"><span class="dot ${m.on ? 'on' : 'off'}"></span><span class="cut">${m.on ? m.report.system || 'On' : m.seen ? `Off, last seen ${ago(m.seen)}` : 'Never seen'}</span></div></div></div>
-    ${plan.map((p) => html`<div class="meter ${p.percent >= 90 ? 'full' : p.percent >= 75 ? 'high' : ''}"><div class="row"><span class="cut grow">${p.title.replace('Current ', '').replace(/^./, (c) => c.toUpperCase())}</span><span>${p.percent}%</span></div><i><b style=${`width:${Math.min(100, p.percent)}%`}></b></i>${p.resets && html`<small>Starts again ${p.resets}</small>`}</div>`)}
     ${m.report.trouble && html`<p class="c-trouble">${m.report.trouble}</p>`}
     ${days < 7 && html`<p class="row ${days < 3 ? 'c-trouble' : 'c-bronze'}" style="align-items:flex-start"><${Icon} name="key-round" size=${14} /><span>The Claude sign-in here ends ${day(ends)}. On this machine, run: <span class="mono">claude auth login</span></span></p>`}
     ${kairos && m.report.runner && (m.old
@@ -31,6 +31,22 @@ export function Machine({ m, kairos }) {
       : html`<p class="faint" style="font-size:12px">Kairos ${m.report.runner}</p>`)}
     ${m.seen && html`<p class="dim" style="font-size:12px">${runs}</p>`}
   </article>`;
+}
+
+// A Claude plan, once for each account: the machines that use it are named beside its numbers. The numbers are the
+// newest reading of the machines that are on. With none on, they are the newest there is, and it says from when.
+export function Plan({ p }) {
+  const names = p.machines.map((m) => `${m.name}${m.on ? '' : ' (off)'}`).join(', ');
+  return html`<article class="machine plan">
+    <div class="row" style="gap:12px"><span class="logo"><${Icon} name="gauge" size=${22} width=${1.4} /></span><div class="grow"><h3 class="cut">Claude plan</h3><div class="dim cut" style="font-size:12px">Used by ${names}</div></div></div>
+    ${p.plan.map((line) => html`<div class="meter ${line.percent >= 90 ? 'full' : line.percent >= 75 ? 'high' : ''}"><div class="row"><span class="cut grow">${line.title.replace('Current ', '').replace(/^./, (c) => c.toUpperCase())}</span><span>${line.percent}%</span></div><i><b style=${`width:${Math.min(100, line.percent)}%`}></b></i>${line.resets && html`<small>Starts again ${line.resets}</small>`}</div>`)}
+    ${p.from && html`<p class="dim" style="font-size:12px">The numbers are from ${moment(p.from)}. No machine that uses this plan is on.</p>`}
+  </article>`;
+}
+
+// The Claude plans, each once, and then the machines.
+export function Machines({ machines, plans, kairos }) {
+  return html`<div class="machines">${plans.map((p) => html`<${Plan} key=${p.machines.map((m) => m.id).join()} p=${p} />`)}${machines.map((m) => html`<${Machine} key=${m.id} m=${m} kairos=${kairos} />`)}</div>`;
 }
 
 export function Home({ overview }) {
@@ -54,7 +70,7 @@ export function Home({ overview }) {
       ${projects.length ? projects.map((p) => html`<${Project} key=${p.id} p=${p} />`) : html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}</section>
     ${me.owner && decided.length > 0 && html`<section class="sec"><h2>Decisions in the last seven days</h2>${decided.map((p) => html`<a key=${p.id} class="item row" style="display:flex;gap:16px" href=${`/p/${p.id}/decisions`}><span class="name grow cut">${p.name}</span><span class=${p.week.sent ? 'c-bronze' : 'dim'}>${p.week.sent} asked of you</span><span class="dim">${p.week.alone} decided without you</span><${Icon} name="chevron-right" size=${14} cls="faint" /></a>`)}</section>`}
     ${runs('At work now', busy)}${runs('Waiting for an answer or a place', resting)}
-    <section class="sec"><h2>Machines</h2><div class="machines">${machines.map((m) => html`<${Machine} key=${m.id} m=${m} />`)}</div>
+    <section class="sec"><h2>Machines</h2><${Machines} machines=${machines} plans=${overview.plans} />
       ${!machines.length && me.owner && html`<div class="empty"><p>Work happens on your own machines. Let the first one join in <a class="c-bronze" href="/settings">Settings</a>.</p></div>`}</section>
   </div></div>${adding && html`<${AddProject} close=${() => setAdding(false)} />`}`;
 }
