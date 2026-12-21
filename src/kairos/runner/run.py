@@ -429,8 +429,9 @@ class Runner:
             if not (again := self._still_away(id)):
                 self.tell(id, {'state': 'ended', 'away': False})
                 return False
-            self._not_ready()
-            running = self.running[id] = Running(*again, self.tell, self.seats)
+            # Only to say the farewell. The places run `claude` only, so this agent's program runs as this
+            # runner, as before the places. A stop never opens a session: it only tells the work to end.
+            running = self.running[id] = Running(*again, self.tell, None)
         running.bid_farewell(bool(job.get('owner')))
         return True
 
