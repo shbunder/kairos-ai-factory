@@ -565,7 +565,7 @@ CLONE = (
 )
 GIT_PLACES: dict[tuple[str, str], tuple[str, int, str]] = {
     ('workspace.py', 'git_words'): (GIT_DIR, 1, 'the folder of every runner git call comes from here'),
-    ('workspace.py', '_helper_words'): (
+    ('workspace.py', '_helper_pairs'): (
         USER_FILE,
         1,
         'the credential helpers of the user, which git is handed for each call; nothing else of that file',

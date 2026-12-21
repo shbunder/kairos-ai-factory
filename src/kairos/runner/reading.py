@@ -100,13 +100,17 @@ def probe(git_dir: Path, commit: str, given: Mapping[str, str]) -> None:
 
 
 def _env() -> dict[str, str]:
-    """Git with no configuration but its own defaults: no system file, no user file, and none of the
-    environment that a surrounding session left behind."""
+    """Git with no configuration but its own defaults and the one thing that keeps a hook of the folder from
+    running: no system file, no user file, and none of the environment that a surrounding session left
+    behind. The configuration is given in the environment, never on the command line."""
     return {
         'PATH': os.environ.get('PATH', ''),
         'GIT_CONFIG_NOSYSTEM': '1',
         'GIT_CONFIG_GLOBAL': os.devnull,
         'GIT_TERMINAL_PROMPT': '0',
+        'GIT_CONFIG_COUNT': '1',
+        'GIT_CONFIG_KEY_0': 'core.hooksPath',
+        'GIT_CONFIG_VALUE_0': os.devnull,
     }
 
 

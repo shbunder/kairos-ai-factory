@@ -427,7 +427,7 @@ PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
         'before, each through the git folder the runner owns for it. The check of a push passes the list at '
         'its call site: test_the_setup_check_of_a_push_has_none_of_the_leaks proves it.',
     ),
-    ('workspace.py', '_helper_words'): (
+    ('workspace.py', '_helper_pairs'): (
         OWN,
         'test_the_user_git_settings_hand_git_only_their_credential_helpers',
         "Reads the credential helpers of the user's ~/.gitconfig and nothing else of it, and hands them to "
@@ -480,16 +480,16 @@ def test_the_user_git_settings_hand_git_only_their_credential_helpers(tmp_path: 
         '\thelper = /usr/bin/made-up-helper\n'
     )
 
-    words = workspace._helper_words()
+    pairs = workspace._helper_pairs()
 
-    assert words == [
-        '-c',
-        'credential.helper=first-helper',
-        '-c',
-        'credential.helper=',
-        '-c',
-        'credential.https://made-up.example.helper=/usr/bin/made-up-helper',
+    assert pairs == [
+        ('credential.helper', 'first-helper'),
+        ('credential.helper', ''),
+        ('credential.https://made-up.example.helper', '/usr/bin/made-up-helper'),
     ]
+    given = workspace.git_env()
+    assert given['GIT_CONFIG_COUNT'] == str(len(pairs) + 1)  # and core.hooksPath first
+    assert [given[f'GIT_CONFIG_KEY_{n}'] for n in range(1, len(pairs) + 1)] == [key for key, _ in pairs]
     assert not marks.exists()  # nothing was run to read it
 
 

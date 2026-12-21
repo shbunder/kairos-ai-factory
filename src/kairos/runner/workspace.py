@@ -9,13 +9,15 @@ The runner fetches from the address the hub gave for the project, and takes main
 tips its last fetch recorded, never from a ref a session can move.
 
 The runner takes one thing from the git settings of the user's own `~/.gitconfig`: its credential helpers,
-which it hands to git itself (`_helper_words`), so an https address with a sign-in works as it did. Nothing
+which it hands to git itself (`_helper_pairs`), so an https address with a sign-in works as it did. Nothing
 else of that file is read.
 
-Not closed here: the git configuration of a clone, and `~/.gitconfig`. A session
-can write them (the clone's own, which its worktrees share, and a copy's in `once-git`; and the user's file,
-as the same user), and the runner's git reads them. Closing that is KAI-227, until sessions have a user of
-their own. docs/how-it-works.md says the same.
+Not closed here: the files the runner's git reads that a session can write, as the same user. They are the git
+configuration of a clone (which its worktrees share) and of a copy in `once-git`; a worktree's `commondir`,
+`gitdir` and `config.worktree`; and the user's `~/.gitconfig`. A program named in a setting of those can run
+through the runner's git. Hooks do not: `git_env` sets `core.hooksPath` to nothing. Closing the files is
+KAI-227, which decides who may write them, until sessions have a user of their own. docs/how-it-works.md says
+the same.
 """
 
 import os
@@ -69,7 +71,9 @@ HTTPS_SIGN_IN = (
     'working credential helper for that address there, and start again; or give the project a repository '
     'address that begins with git@ and signs in with an ssh key, and start again.'
 )
-_HELPERS: dict[str, tuple[tuple[int, int, int], list[str]]] = {}  # the file's stamp, and its words, per path
+_HELPERS: dict[
+    str, tuple[tuple[int, int, int], list[tuple[str, str]]]
+] = {}  # the file's stamp, and its words, per path
 SIGN_IN_WORDS = ('terminal prompts disabled', 'could not read Username', 'Authentication failed')
 
 
@@ -87,28 +91,58 @@ def git_dir_of(folder: Path) -> Path:
     raise Refused(f'{folder} is not a folder the runner keeps, so no git runs in it.')
 
 
-def git_words(folder: Path, rewrite: Mapping[str, str] | None = None) -> list[str]:
+def git_words(folder: Path) -> list[str]:
     """The start of a git command on `folder`: the runner's git folder for it, and `folder` as its work tree.
-    `rewrite`: the addresses the runner's own clones take instead of the given ones, as a `-c` for each. The
-    credential helpers of the user's settings come first, as `-c` words too."""
-    return [
-        'git',
-        *_helper_words(),
-        *_rewritten(rewrite or {}),
-        '--git-dir',
-        str(git_dir_of(folder)),
-        '--work-tree',
-        str(folder),
+    Nothing else is on the command line: the runner's configuration is in the environment (`git_env`)."""
+    return ['git', '--git-dir', str(git_dir_of(folder)), '--work-tree', str(folder)]
+
+
+# The variables by which git is given configuration in its environment: COUNT, and KEY_n and VALUE_n. The
+# runner's own come after those the starting environment carries (an owner's `environment` for sessions, in a
+# check of a push), so they win where a key is the same.
+_CONFIG_VARS = re.compile(r'GIT_CONFIG_(COUNT|KEY_[0-9]+|VALUE_[0-9]+)')
+NO_HOOKS = ('core.hooksPath', os.devnull)  # no hook of a folder runs for the runner's own git calls
+
+
+def _with_pairs(base: Mapping[str, str], pairs: list[tuple[str, str]]) -> dict[str, str]:
+    """The environment git runs with: `base`, with the configuration it carries first, then `pairs`, all as
+    GIT_CONFIG_COUNT, KEY_n and VALUE_n, and the runner's ENVIRONMENT. The pairs are never on a command line,
+    where other users of the machine could read them in the list of processes."""
+    theirs = [
+        (base[f'GIT_CONFIG_KEY_{number}'], base[f'GIT_CONFIG_VALUE_{number}'])
+        for number in range(int(base.get('GIT_CONFIG_COUNT', '0') or 0))
+        if f'GIT_CONFIG_KEY_{number}' in base and f'GIT_CONFIG_VALUE_{number}' in base
     ]
+    kept = {name: value for name, value in base.items() if not _CONFIG_VARS.fullmatch(name)}
+    pairs = [*theirs, *pairs]
+    env = {**kept, **ENVIRONMENT, 'GIT_CONFIG_COUNT': str(len(pairs))}
+    for number, (key, value) in enumerate(pairs):
+        env[f'GIT_CONFIG_KEY_{number}'] = key
+        env[f'GIT_CONFIG_VALUE_{number}'] = value
+    return env
 
 
-def _helper_words() -> list[str]:
-    """The credential helpers of the user's own `~/.gitconfig`, in the order the file gives them, as a `-c`
-    for each. Only `credential.helper` and `credential.<address>.helper` are read, with `--no-includes`, so
-    nothing else of the file, nor of any file it includes, is handed to git. Git then applies them as it
-    does: to the address each names, and an empty one clears those before it. A file that cannot be read
-    gives none, and the project is refused with HTTPS_SIGN_IN when it asks for a sign-in. Read again when the
-    file changes."""
+def git_env(
+    rewrite: Mapping[str, str] | None = None, given: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """The environment of every git call of the runner, with its configuration in it: no hook runs
+    (`core.hooksPath`, whatever a session wrote in a clone's or a worktree's git folder), the credential
+    helpers of the user's own `~/.gitconfig`, and the addresses the owner rewrites (`rewrite`: given -> used).
+    `given`: the environment the call starts from, the runner's own by default."""
+    pairs = [
+        NO_HOOKS,
+        *_helper_pairs(),
+        *((f'url.{used}.insteadOf', name) for name, used in (rewrite or {}).items()),
+    ]
+    return _with_pairs(os.environ if given is None else given, pairs)
+
+
+def _helper_pairs() -> list[tuple[str, str]]:
+    """The credential helpers of the user's own `~/.gitconfig`, in the order the file gives them. Only
+    `credential.helper` and `credential.<address>.helper` are read, with `--no-includes`, so nothing else of
+    the file, nor of any file it includes, is handed to git. Git then applies them as it does: to the address
+    each names, and an empty one clears those before it. A file that cannot be read gives none, and the
+    project is refused with HTTPS_SIGN_IN when it asks for a sign-in. Read again when the file changes."""
     path = Path.home() / '.gitconfig'
     try:
         stat = path.stat()
@@ -133,20 +167,16 @@ def _helper_words() -> list[str]:
         stdin=subprocess.DEVNULL,
         timeout=30,
         check=False,
-        env={**os.environ, **ENVIRONMENT},
+        env=_with_pairs(os.environ, [NO_HOOKS]),
     )
-    words: list[str] = []
+    pairs: list[tuple[str, str]] = []
     if done.returncode == 0:
         for entry in done.stdout.decode('utf-8', 'surrogateescape').split('\0'):
             key, found, value = entry.partition('\n')
             if found:  # an entry with no value is not a helper
-                words += ['-c', f'{key}={value}']
-    _HELPERS[str(path)] = (stamp, words)
-    return words
-
-
-def _rewritten(rewrite: Mapping[str, str]) -> list[str]:
-    return [part for given, used in rewrite.items() for part in ('-c', f'url.{used}.insteadOf={given}')]
+                pairs.append((key, value))
+    _HELPERS[str(path)] = (stamp, pairs)
+    return pairs
 
 
 def submodules_in(folder: Path) -> bool:
@@ -173,10 +203,16 @@ def _admin_of(main: Path, folder: Path) -> Path:
 
 
 def _git_run(
-    start: list[str], folder: Path, words: tuple[str, ...], wait: float, environ: Mapping[str, str] | None
+    start: list[str],
+    folder: Path,
+    words: tuple[str, ...],
+    wait: float,
+    environ: Mapping[str, str] | None,
+    rewrite: Mapping[str, str] | None = None,
 ) -> str:
     """What git prints, run in `folder`. `environ`: what git runs with, the runner's own by default; a check
-    of what a session can do passes what a session is given, so that it asks the way a session asks."""
+    of what a session can do passes what a session is given, so that it asks the way a session asks. The
+    runner's configuration is added by `git_env`."""
     done = subprocess.run(
         [*start, *words],
         cwd=folder,
@@ -184,7 +220,7 @@ def _git_run(
         text=True,
         timeout=wait,
         stdin=subprocess.DEVNULL,
-        env={**(os.environ if environ is None else environ), **ENVIRONMENT},
+        env=git_env(rewrite, environ),
     )
     if done.returncode:
         raise Refused(f'git {words[0]}: {done.stderr.strip()[-600:]}')
@@ -208,13 +244,11 @@ class Workspaces:
         self, folder: Path, *words: str, wait: float = 300, environ: Mapping[str, str] | None = None
     ) -> str:
         """git in a folder the runner keeps, through the git folder the runner owns for it."""
-        return _git_run(git_words(folder, self.rewrite), folder, words, wait, environ)
+        return _git_run(git_words(folder), folder, words, wait, environ, self.rewrite)
 
     def _in_root(self, parent: Path, *words: str) -> str:
         """git in a folder that holds clones and has no git folder of its own: only to make a clone there."""
-        return _git_run(
-            ['git', *_helper_words(), *_rewritten(self.rewrite), '-C', str(parent)], parent, words, 300, None
-        )
+        return _git_run(['git', '-C', str(parent)], parent, words, 300, None, self.rewrite)
 
     def clone(self, project: str) -> Path:
         if not _ID.fullmatch(project):
@@ -314,7 +348,8 @@ class Workspaces:
         """A copy of its own for a session on a schedule, on the newest main branch and on no branch. Its
         commits and branches reach no other folder here. Its git folder is the runner's, in `once-git`, not in
         the copy, so a `.git` the session writes points nowhere the runner reads. Its configuration is in that
-        git folder and the session can write it (KAI-227). A push is refused twice: by a hook, and, for when
+        git folder and the session can write it, as the same user (KAI-227); a hook there runs on none of the
+        runner's own calls. A push is refused twice: by a hook, and, for when
         hooks are skipped, because git rewrites every address it pushes to into none. That stops a mistake.
         It does not stop a session that means to: it works as the user of this machine, with that user's
         git. What gets through stands in docs/how-it-works.md."""
@@ -422,7 +457,7 @@ class Workspaces:
             stdin=subprocess.DEVNULL,
             timeout=300,
             check=False,
-            env={**os.environ, **ENVIRONMENT},
+            env=git_env(),
         )
         if done.returncode:
             raise Refused('git cat-file: an object could not be read')
@@ -505,7 +540,15 @@ class Workspaces:
         Needs git 2.38; an older one says no."""
         tip = self._git(main, 'rev-parse', base)
         if commit not in self._landed and (tip, commit) not in self._adds:
-            merged = machine.ask(*git_words(main), 'merge-tree', '--write-tree', tip, commit, folder=main)
+            merged = machine.ask(
+                *git_words(main),
+                'merge-tree',
+                '--write-tree',
+                tip,
+                commit,
+                folder=main,
+                env=git_env(self.rewrite),
+            )
             self._adds[tip, commit] = merged != self._git(main, 'rev-parse', f'{tip}^{{tree}}')
             if not self._adds[tip, commit]:
                 self._landed.add(commit)
@@ -523,7 +566,7 @@ class Workspaces:
 
     def _start(self, main: Path, base: str, tip: str) -> str:
         """Where the two parted; empty when they never were together."""
-        return machine.ask(*git_words(main), 'merge-base', base, tip, folder=main)
+        return machine.ask(*git_words(main), 'merge-base', base, tip, folder=main, env=git_env(self.rewrite))
 
     def tidy(self, project: str, base: str, closed: list[str]) -> list[str]:
         """Removes the folders of finished branches: nothing uncommitted, and everything in the repository.
@@ -575,8 +618,12 @@ class Workspaces:
         except Refused:
             return '', ''
         return (
-            machine.ask(*git_words(folder), 'remote', 'get-url', 'origin', folder=folder),
-            machine.ask(*git_words(folder), 'branch', '--show-current', folder=folder),
+            machine.ask(
+                *git_words(folder), 'remote', 'get-url', 'origin', folder=folder, env=git_env(self.rewrite)
+            ),
+            machine.ask(
+                *git_words(folder), 'branch', '--show-current', folder=folder, env=git_env(self.rewrite)
+            ),
         )
 
 
