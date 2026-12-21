@@ -87,7 +87,7 @@ def test_a_project_gets_twenty_sessions_in_a_day_whoever_starts_them(store: Stor
         with pytest.raises(Refused, match='20 sessions in the last 24 hours'):
             floor.start(store, who, project, 'T-1')
     floor.end(store, 'o', 'ended')
-    tickets.move(store, AGENT, project, 'T-1', 'idea')
+    tickets.move(store, OWNER, project, 'T-1', 'idea')
     assert floor.wake(store) == []  # a new orchestrator would be one more
     with pytest.raises(Refused, match='20 sessions in the last 24 hours'):
         floor.talk(store, OWNER, project, 'Hello')

@@ -24,7 +24,7 @@ from kairos.runner.config import without
 from kairos.runner.machine import ask
 from kairos.store import Row
 
-# The orchestrator hands out the work; it has no hands of its own.
+# The orchestrator orders the work; it has no hands of its own.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
 # A challenger has no tool of Claude Code's own: no file, shell or web tool. Its files come from one MCP
 # server, which serves one commit of the repository and nothing else (see reading.py). "" is none.

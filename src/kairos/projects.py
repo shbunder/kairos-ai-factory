@@ -16,7 +16,7 @@ CHANGE: Shape = {
     'name': str, 'about': str, 'repo': str, 'archived': bool, 'settings': dict,
 }  # fmt: skip
 COLUMNS = ('backlog', 'active', 'closed')
-ORCHESTRATOR = 'orchestrator'  # the one agent that works for the whole project and hands out the tickets
+ORCHESTRATOR = 'orchestrator'  # the one agent that works for the whole project: it says what goes first
 
 DEFAULTS: Row = {
     'prefix': '',
@@ -54,7 +54,7 @@ DEFAULTS: Row = {
     'permission_mode': 'auto',
     # Which role works on a ticket that stands here.
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
-    # The orchestrator hears what happens on the board and hands out the work itself.
+    # Kairos hands out the work by itself, and tells the orchestrator what needs it.
     'coordinator': False,
 }
 
