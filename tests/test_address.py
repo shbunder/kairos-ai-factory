@@ -131,7 +131,8 @@ def test_whoever_saves_a_sign_in_the_owner_hears_of_it_once_for_each(hub: Hub) -
     plain = {'repo': CLEAN, 'about': 'More'}
     hub.web.patch('/api/projects/mine', json=plain).raise_for_status()
     asks.tell_sign_ins(hub.store)
-    assert len(told()) == 2 and not hub.store.all('SELECT * FROM marks')
+    kept = hub.store.all('SELECT * FROM marks WHERE name != ?', asks.NUMBER)  # the number of a question stays
+    assert len(told()) == 2 and not kept
     for table in ('asks', 'activity', 'marks', 'projects'):
         assert 'TOKEN' not in str(hub.store.all(f'SELECT * FROM {table}'))  # noqa: S608 - names from here
     assert 'sign_in' in spoken.SAYS

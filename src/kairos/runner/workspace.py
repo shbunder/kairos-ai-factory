@@ -501,7 +501,7 @@ class Workspaces:
         that a session moved (`origin/<base>`) is not read at all."""
         try:
             theirs = self._main_claude(self.clone(project), self._tip(project, base))
-            here = _folder_claude(folder, lambda rel: self._stored(folder, rel))
+            here = _folder_claude(folder, theirs, lambda rel: self._stored(folder, rel))
         except (Refused, OSError, ValueError, subprocess.SubprocessError):
             raise Refused(_cannot_compare(base)) from None
         differ = _differ(here, theirs, base)
@@ -757,27 +757,37 @@ def _inside_inert(path: str) -> bool:
     return any(path.startswith(f'{CLAUDE}/{name}/') for name in INERT)
 
 
-def _folder_claude(folder: Path, stored: Callable[[str], str]) -> dict[str, tuple[str, str]]:
+def _folder_claude(
+    folder: Path, theirs: dict[str, tuple[str, str]], stored: Callable[[str], str]
+) -> dict[str, tuple[str, str]]:
     """What stands in this folder under any name a file system could take for `.claude`, by path, as
     `Workspaces._main_claude` has main's. `stored` gives the object id of a file, by its path in the
-    folder."""
+    folder. Only what main has as a folder is looked into, and only a file main has as a file is stored:
+    anything else is different from main already, and `_differ` names it once, not with what is in it."""
     out: dict[str, tuple[str, str]] = {}
     for top in folder.iterdir():
         if _is_claude_name(top.name):
-            _entry(top, top.name, out, stored)
+            _entry(top, top.name, out, stored, theirs)
     return out
 
 
-def _entry(path: Path, rel: str, out: dict[str, tuple[str, str]], stored: Callable[[str], str]) -> None:
+def _entry(
+    path: Path,
+    rel: str,
+    out: dict[str, tuple[str, str]],
+    stored: Callable[[str], str],
+    theirs: dict[str, tuple[str, str]],
+) -> None:
     if path.is_symlink():
         out[rel] = ('link', os.readlink(path))
     elif path.is_dir():
         out[rel] = ('folder', '')
-        if not _is_inert_folder(rel):
+        if not _is_inert_folder(rel) and (rel == CLAUDE or theirs.get(rel) == ('folder', '')):
             for child in sorted(path.iterdir()):
-                _entry(child, f'{rel}/{child.name}', out, stored)
+                _entry(child, f'{rel}/{child.name}', out, stored, theirs)
     elif path.is_file():
-        out[rel] = ('file', stored(rel))
+        is_main_file = theirs.get(rel, ('', ''))[0] == 'file'
+        out[rel] = ('file', stored(rel) if is_main_file else '')
     else:
         out[rel] = ('other', '')
 
