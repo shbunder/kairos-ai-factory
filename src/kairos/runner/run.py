@@ -18,7 +18,7 @@ import httpx
 from kairos import __version__
 from kairos.errors import Refused
 from kairos.projects import repo_key
-from kairos.runner import machine, reading
+from kairos.runner import machine, reading, slots
 from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
@@ -190,13 +190,24 @@ def _status(problem: httpx.HTTPStatusError) -> str:
     )
 
 
+# What a runner says when its settings name a session user: the places and the folders are not all there yet.
+NOT_READY = (
+    'This runner names a session user in its settings, but that is not ready yet, so it starts no session: '
+    'remove session_user from runner.toml, and start again.'
+)
+
+
 class Runner:
-    def __init__(self, config: Config, known: dict[str, CodingAgent] | None = None) -> None:
+    def __init__(
+        self, config: Config, known: dict[str, CodingAgent] | None = None, seats: slots.Places | None = None
+    ) -> None:
         self.config = config
+        self.seats = seats  # None: sessions run as this runner's user, as they always did
         known = agents() if known is None else known
         self._known = known
         self.agents = {k: a for k, a in known.items() if k in config.agents and a.there()}
-        self.spaces = Workspaces(config.root, config.rewrite)
+        # Sessions in places share the work folders with their user: what git reads there is protected.
+        self.spaces = Workspaces(config.root, config.rewrite, shared=self.seats is not None)
         self.running: dict[str, Running] = {}
         self._kinds = {
             'start': self._start,
@@ -418,19 +429,22 @@ class Runner:
             if not (again := self._still_away(id)):
                 self.tell(id, {'state': 'ended', 'away': False})
                 return False
-            running = self.running[id] = Running(*again, self.tell)
+            # Only to say the farewell. The places run `claude` only, so this agent's program runs as this
+            # runner, as before the places. A stop never opens a session: it only tells the work to end.
+            running = self.running[id] = Running(*again, self.tell, None)
         running.bid_farewell(bool(job.get('owner')))
         return True
 
     def _look(self, job: Row) -> None:
         """This runner was away, and the work of this session went on elsewhere: it is followed again."""
         id = job['session']
+        self._not_ready()
         if (running := self.running.get(id)) and running.alive:
             return
         if not self._kept(id):
             raise Refused('This machine no longer has the notes of that session.', why='machine')
         if again := self._still_away(id):
-            self.running[id] = Running(*again, self.tell)
+            self.running[id] = Running(*again, self.tell, self.seats)
         else:
             self.tell(id, {'state': 'idle', 'away': False})
 
@@ -462,6 +476,7 @@ class Runner:
         self.report()
 
     def _open(self, job: Row, first: str = '') -> Running:
+        self._not_ready()
         kept = self._kept(job['session'])
         # It goes on with the agent it began with: that one has its conversation.
         name = kept.get('agent') or job['agent']
@@ -516,7 +531,7 @@ class Runner:
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
             old.stop()  # two programs never follow the same work, nor are the same orchestrator
         self.tell(job['session'], {'state': 'starting', 'folder': str(folder)})
-        running = Running(agent, order, self.tell)
+        running = Running(agent, order, self.tell, self.seats)
         fresh = begun.with_suffix('.new')
         fresh.write_text(json.dumps({'agent': agent.id, 'folder': str(folder), 'first': order.first}))
         fresh.replace(begun)
@@ -706,8 +721,15 @@ class Runner:
         finally:
             lock.close()
 
+    def _not_ready(self) -> None:
+        """A session user named in the settings is not ready yet: no session starts while it is named."""
+        if self.config.session_user:
+            raise Refused(NOT_READY)
+
     def _run(self) -> None:
         self._sweep()
+        if self.config.session_user:
+            say(NOT_READY)
         pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:
