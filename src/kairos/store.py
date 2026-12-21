@@ -187,6 +187,14 @@ GROWN = (
     ('sessions', 'failed_for', "TEXT NOT NULL DEFAULT ''"),
     # The session on a schedule that added it.
     ('tickets', 'found_by', "TEXT NOT NULL DEFAULT ''"),
+    # Of a line of the schedule. `look`: what its session looks for, beside its role. `findings`: the most
+    # one session of it adds. `days`: after so many a finding of it that nobody took up is given up; 0 is
+    # never. `by`: who put it there. `again`: sessions that failed before this moment no longer count.
+    ('schedule', 'look', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'findings', 'INTEGER NOT NULL DEFAULT 1'),
+    ('schedule', 'days', 'INTEGER NOT NULL DEFAULT 7'),
+    ('schedule', 'by', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'again', 'REAL NOT NULL DEFAULT 0'),
     # Always the orchestrator today. An earlier version had more agents to talk to.
     ('messages', 'lead', "TEXT NOT NULL DEFAULT 'orchestrator'"),
     # And of whom: somebody the owner invited. Empty, as all from before this: the owner.
