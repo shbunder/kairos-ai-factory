@@ -178,7 +178,8 @@ class Runner:
         known = agents() if known is None else known
         self._known = known
         self.agents = {k: a for k, a in known.items() if k in config.agents and a.there()}
-        self.spaces = Workspaces(config.root, config.rewrite)
+        # Sessions in places share the work folders with their user: what git reads there is protected.
+        self.spaces = Workspaces(config.root, config.rewrite, shared=self.seats is not None)
         self.running: dict[str, Running] = {}
         self._kinds = {
             'start': self._start,
