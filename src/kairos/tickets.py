@@ -160,16 +160,27 @@ def allowed(settings: Row, ticket: Row) -> int:
     return settings['builder_starts_per_ticket'] + ticket['room']
 
 
+def builder_next(settings: Row, ticket: Row) -> bool:
+    """Whether a builder is the one that starts on this ticket next, by itself: not one a person has, and not
+    a review. A ticket that waits for a review is not held back by its builder starts."""
+    if crew.is_person(ticket['assignee']):
+        return False
+    return (ticket['assignee'] or crew.by_state(settings, ticket)) in builder_roles(settings)
+
+
 def at_ceiling(store: Store, project: str) -> dict[str, int]:
-    """The open tickets that had as many builder starts as they may have, and how many that was."""
+    """The open tickets that need a builder and had as many builder starts as they may have, and how many."""
     settings = projects.get(store, project)['settings']
     counts = begun(store, project, builder_roles(settings))
     closed = closed_keys(store, project)
-    rows = store.all('SELECT key, room FROM tickets WHERE project = ?', project)
+    rows = store.all('SELECT key, room, state, assignee FROM tickets WHERE project = ?', project)
     return {
         row['key']: counts[row['key']]
         for row in rows
-        if row['key'] in counts and row['key'] not in closed and counts[row['key']] >= allowed(settings, row)
+        if row['key'] in counts
+        and row['key'] not in closed
+        and builder_next(settings, row)
+        and counts[row['key']] >= allowed(settings, row)
     }
 
 

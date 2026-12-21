@@ -98,7 +98,7 @@ def test_a_review_at_the_most_goes_on(store: Store, project: str) -> None:
     ready(store)
     had(store, 6)
     tickets.move(store, OWNER, project, 'T-1', 'built')
-    assert card(store)['at_ceiling'] == 6  # no builder is needed on a built ticket
+    assert card(store)['at_ceiling'] == 0  # no builder is needed on a built ticket: nothing is held back
     assert floor.start(store, OWNER, project, 'T-1', role='reviewer')['role'] == 'reviewer'
 
 
@@ -131,6 +131,21 @@ def test_a_review_woken_at_the_most_goes_on(store: Store, project: str) -> None:
     id = floor.start(store, OWNER, project, 'T-1', role='reviewer')['id']
     floor.end(store, id, 'ended')
     floor.say(store, orchestrator(store), id, 'Check the rename again')  # no Refused: a review is not counted
+    assert floor.session(store, id)['wakes'] == 0
+    assert floor.session(store, id)['state'] == 'starting'
+
+
+def test_a_review_goes_on_on_a_ticket_whose_next_start_is_a_builders_at_the_most(
+    store: Store, project: str
+) -> None:
+    ready(store)
+    had(store, 6)
+    assert card(store)['at_ceiling'] == 6
+    id = floor.start(store, OWNER, project, 'T-1', role='reviewer')[
+        'id'
+    ]  # the builder waits; the review goes on
+    floor.end(store, id, 'ended')
+    floor.say(store, orchestrator(store), id, 'Check the rename again')  # a review woken up goes on too
     assert floor.session(store, id)['wakes'] == 0
     assert floor.session(store, id)['state'] == 'starting'
 

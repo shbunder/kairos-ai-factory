@@ -1362,11 +1362,9 @@ def tell_ceilings(store: Store) -> None:
 
 
 def _needs_builder(store: Store, project: str, settings: Row, key: str) -> bool:
-    """A ticket that is free, not stopped, not waiting for another, and whose next session is a builder's."""
+    """A ticket that is free, not stopped, and not waiting for another one."""
     one = tickets.get(store, project, key)
-    if one['session'] is not None or one['stopped'] or tickets.open_blockers(store, project, one):
-        return False
-    return _worker(settings, one) in tickets.builder_roles(settings)
+    return one['session'] is None and not one['stopped'] and not tickets.open_blockers(store, project, one)
 
 
 def _open_asks(store: Store, project: str, says: str) -> list[Row]:
