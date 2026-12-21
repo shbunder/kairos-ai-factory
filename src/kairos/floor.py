@@ -936,8 +936,8 @@ def _had_its_sessions(here: Scene, wish: Wish) -> Reason | None:
     if wish.role not in tickets.builder_roles(here.settings) or key not in here.at_ceiling:
         return None
     if wish.ticket['stopped']:
-        if wish.who.kind != KAIROS.kind:
-            return None  # taken up by the owner or the orchestrator
+        if _takes_up(here.store, wish.who):
+            return None
         return Reason('ticket_full', f'{_ticket_full(here.store, here.id, key)} {TAKE_UP}')
     return Reason('ticket_full', f'{_ticket_full(here.store, here.id, key)} {RAISE_TICKET}')
 
@@ -1011,6 +1011,15 @@ def reading_counts(reset: float | None, at: float) -> bool:
 def _by_the_factory(store: Store, who: Who) -> bool:
     """Kairos itself, or the orchestrator that hands work out. Not the owner, who starts what they choose."""
     if who.kind == KAIROS.kind:
+        return True
+    row = store.one('SELECT role FROM sessions WHERE id = ?', who.session) if who.session else None
+    return bool(row and row['role'] == crew.ORCHESTRATOR)
+
+
+def _takes_up(store: Store, who: Who) -> bool:
+    """Who may take a stopped ticket up: the owner, or the orchestrator. Not Kairos by itself, and not
+    somebody the owner invited: a Stop holds against them."""
+    if who.owner:
         return True
     row = store.one('SELECT role FROM sessions WHERE id = ?', who.session) if who.session else None
     return bool(row and row['role'] == crew.ORCHESTRATOR)
@@ -1417,9 +1426,11 @@ def _check_room(store: Store, who: Who, one: Row) -> None:
         return
     if key not in tickets.at_ceiling(store, project):
         return
-    if tickets.get(store, project, key)['stopped'] and who.kind != KAIROS.kind:
+    stopped = tickets.get(store, project, key)['stopped']
+    if stopped and _takes_up(store, who):
         return
-    raise Refused(f'{_ticket_full(store, project, key)} {RAISE_TICKET}', 409)
+    tail = TAKE_UP if stopped else RAISE_TICKET
+    raise Refused(f'{_ticket_full(store, project, key)} {tail}', 409)
 
 
 def tell_ceilings(store: Store) -> None:
@@ -1432,7 +1443,7 @@ def tell_ceilings(store: Store) -> None:
             settings = projects.get(store, project)['settings']
             wanted = [
                 key
-                for key in tickets.at_ceiling(store, project)
+                for key in tickets.held_back(store, project)
                 if _needs_builder(store, project, settings, key)
             ]
             for ask in _open_asks(store, project, 'ticket_full'):
@@ -1448,9 +1459,9 @@ def tell_ceilings(store: Store) -> None:
 
 
 def _needs_builder(store: Store, project: str, settings: Row, key: str) -> bool:
-    """A ticket that is free, not stopped, and not waiting for another one."""
+    """A held-back ticket that is not stopped (the owner has said so already) and not waiting for another."""
     one = tickets.get(store, project, key)
-    return one['session'] is None and not one['stopped'] and not tickets.open_blockers(store, project, one)
+    return not one['stopped'] and not tickets.open_blockers(store, project, one)
 
 
 def _open_asks(store: Store, project: str, says: str) -> list[Row]:
@@ -1910,7 +1921,7 @@ def _count_wake(store: Store, who: Who, one: Row) -> None:
     if one['role'] not in tickets.builder_roles(projects.get(store, one['project'])['settings']):
         return
     store.set('sessions', {'id': one['id']}, wakes=one['wakes'] + 1)
-    if who.kind != KAIROS.kind:
+    if _takes_up(store, who):
         store.set('tickets', {'project': one['project'], 'key': one['ticket']}, stopped=0)
 
 

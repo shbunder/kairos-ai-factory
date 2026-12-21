@@ -86,7 +86,7 @@ def full(store: Store, who: Who, project: str, key: str) -> Row:
     ticket['has'] = crew.has(store, projects.get(store, project)['settings'], ticket, live)
     ticket['time'] = clock.of_ticket(store, project, key)
     ticket['waits_for'] = open_blockers(store, project, ticket)
-    ticket['at_ceiling'] = at_ceiling(store, project).get(key, 0)
+    ticket['at_ceiling'] = held_back(store, project).get(key, 0)
     return ticket
 
 
@@ -118,7 +118,7 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
         ' ORDER BY position, key',
         project,
     )
-    full = at_ceiling(store, project)
+    full = held_back(store, project)
     live = {
         one['id']: one
         for one in store.all(
@@ -169,7 +169,8 @@ def builder_next(settings: Row, ticket: Row) -> bool:
 
 
 def at_ceiling(store: Store, project: str) -> dict[str, int]:
-    """The open tickets that need a builder and had as many builder starts as they may have, and how many."""
+    """The open tickets that need a builder and had as many builder starts as they may have, and how many.
+    The rules of a start, a wake-up and a takeover read this, whether a session works on the ticket or not."""
     settings = projects.get(store, project)['settings']
     counts = begun(store, project, builder_roles(settings))
     closed = closed_keys(store, project)
@@ -182,6 +183,16 @@ def at_ceiling(store: Store, project: str) -> dict[str, int]:
         and builder_next(settings, row)
         and counts[row['key']] >= allowed(settings, row)
     }
+
+
+def held_back(store: Store, project: str) -> dict[str, int]:
+    """The tickets at their most that nothing works on now: the one condition the card, the ticket and the
+    owner's question read. While a builder is still at work on the ticket, nothing is held back yet."""
+    busy = {
+        row['key']
+        for row in store.all('SELECT key FROM tickets WHERE project = ? AND session IS NOT NULL', project)
+    }
+    return {key: n for key, n in at_ceiling(store, project).items() if key not in busy}
 
 
 def closed_keys(store: Store, project: str) -> set[str]:

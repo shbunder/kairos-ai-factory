@@ -116,12 +116,24 @@ def test_a_wake_up_of_a_builder_is_a_builder_start(store: Store, project: str) -
     old = store.one("SELECT id FROM sessions WHERE ticket = 'T-1' ORDER BY rowid LIMIT 1")['id']
     floor.say(store, boss, old, 'Look again')  # the sixth start: it wakes up and counts
     assert floor.session(store, old)['wakes'] == 1
-    assert card(store)['at_ceiling'] == 6
+    assert card(store)['at_ceiling'] == 0  # it is at work: nothing is held back yet
     floor.end(store, old, 'ended')
+    assert card(store)['at_ceiling'] == 6
     with pytest.raises(Refused, match='T-1 had 6 builder starts'):
         floor.say(store, boss, old, 'And again')
     with pytest.raises(Refused, match='T-1 had 6 builder starts'):
         floor.say(store, OWNER, old, 'And again')
+
+
+def test_a_ticket_with_a_builder_at_work_is_not_held_back_by_its_most(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 5)
+    id = floor.start(store, OWNER, project, 'T-1')['id']  # the sixth start, at work now
+    assert card(store)['at_ceiling'] == 0
+    assert told(store) == []  # no card message and no question while that builder is at work
+    floor.end(store, id, 'ended')
+    assert card(store)['at_ceiling'] == 6
+    assert len(ticket_asks(store)) == 1
 
 
 def test_a_review_woken_at_the_most_goes_on(store: Store, project: str) -> None:
@@ -157,6 +169,35 @@ def test_a_builder_woken_by_the_orchestrator_takes_a_stopped_ticket_up(store: St
     floor.answer_card(store, OWNER, ask['id'], 'Stop')
     old = store.one("SELECT id FROM sessions WHERE ticket = 'T-1' ORDER BY rowid LIMIT 1")['id']
     floor.say(store, orchestrator(store), old, 'Look again')
+    assert card(store)['stopped'] == 0
+    assert floor.session(store, old)['state'] == 'starting'
+
+
+def test_a_member_neither_starts_nor_wakes_a_builder_that_stop_holds(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    (ask,) = ticket_asks(store)
+    floor.answer_card(store, OWNER, ask['id'], 'Stop')
+    member = Who('person', 'Anna', project, id='anna')
+    with pytest.raises(Refused, match='until the owner or the orchestrator takes it up'):
+        floor._start(store, member, project, 'T-1', '', '', '')
+    old = floor.session(
+        store, store.one("SELECT id FROM sessions WHERE ticket = 'T-1' ORDER BY rowid LIMIT 1")['id']
+    )
+    with pytest.raises(Refused, match='until the owner or the orchestrator takes it up'):
+        floor._check_room(store, member, old)
+    floor._count_wake(store, member, old)
+    assert card(store)['stopped'] == 1  # the wake-up by a member lifts nothing
+    assert tickets.get(store, project, 'T-1')['session'] is None
+
+
+def test_the_owner_lifts_a_stop_by_waking_a_builder(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    (ask,) = ticket_asks(store)
+    floor.answer_card(store, OWNER, ask['id'], 'Stop')
+    old = store.one("SELECT id FROM sessions WHERE ticket = 'T-1' ORDER BY rowid LIMIT 1")['id']
+    floor.say(store, OWNER, old, 'Look again')
     assert card(store)['stopped'] == 0
     assert floor.session(store, old)['state'] == 'starting'
 
