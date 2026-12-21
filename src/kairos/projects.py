@@ -183,22 +183,28 @@ def _check_workers(settings: Row) -> None:
             raise Refused(f'The orchestrator takes no tickets. Choose another agent for {state}.')
 
 
-def _owners_rules(who: Who, before: Row, after: Row) -> None:
+def _owners_rules(who: Who, before: Row, after: Row, new: bool = False) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
-        'coordinator', 'permission_mode', 'builder_starts_per_ticket', 'sessions_per_day', 'at_most',
+        'coordinator', 'permission_mode', 'builder_starts_per_ticket', 'sessions_per_day',
         'agents', 'agent', 'reserve', 'schedule_lines', 'schedule_dollars',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
             who.only_owner(f'change {rule}')
+    if new:  # a project that is added has no work at a limit yet: it may start stricter than the standard
+        for state, most in before['at_most'].items():
+            if after['at_most'].get(state, most + 1) > most:
+                who.only_owner(f'set {state} above the standard at_most')
+    elif before['at_most'] != after['at_most']:
+        who.only_owner('change at_most')
     if {s['id'] for s in before['states'] if s.get('owner')} != {
         s['id'] for s in after['states'] if s.get('owner')
     }:
         who.only_owner('say which states only the owner moves tickets to')
 
 
-def _settings(who: Who, given: Row, before: Row) -> Row:
+def _settings(who: Who, given: Row, before: Row, new: bool = False) -> Row:
     unknown = set(given) - set(DEFAULTS)
     if unknown:
         raise Refused(f'Unknown settings: {", ".join(sorted(unknown))}. Known: {", ".join(DEFAULTS)}.')
@@ -211,7 +217,7 @@ def _settings(who: Who, given: Row, before: Row) -> Row:
         raise Refused(
             'permission_mode is auto, acceptEdits, manual, plan or dontAsk. Kairos never skips them all.'
         )
-    _owners_rules(who, before, merged)
+    _owners_rules(who, before, merged, new)
     return merged
 
 
@@ -230,7 +236,7 @@ def create(
     if repo and (other := by_repo(store, repo)):
         raise Refused(f'That repository already belongs to the project {other["id"]}.', 409)
     prefix = re.sub(r'[^A-Z]', '', name.upper())[:4] or id[:3].upper()
-    chosen = _settings(who, settings or {}, {**DEFAULTS, 'prefix': prefix})
+    chosen = _settings(who, settings or {}, {**DEFAULTS, 'prefix': prefix}, new=True)
     with store.change():
         store.add('projects', id=id, name=name, about=about, repo=repo, settings=chosen, created=now())
         _note_sign_in(store, id, given)

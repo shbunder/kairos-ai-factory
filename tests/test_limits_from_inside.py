@@ -22,6 +22,11 @@ LIMITS: dict[str, object] = {
     'schedule_lines': 5,
     'schedule_dollars': 100,
     'at_most': {'building': 50},
+    'agents': [
+        {'id': 'orchestrator', 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
+        {'id': 'builder', 'name': 'Builder', 'machine': '', 'at_once': 3},
+        {'id': 'reviewer', 'name': 'Reviewer', 'machine': '', 'at_once': 0},
+    ],  # at_once: how many run at once, a limit too
     'coordinator': True,
     'permission_mode': 'dontAsk',
 }
@@ -66,6 +71,21 @@ def test_a_session_key_changes_no_limit_by_a_new_project(store: Store, project: 
         with pytest.raises(Refused):
             projects.create(store, BY_HAND, 'other', 'Other', '', REPO, {name: value})
     assert projects.get(store, project)['settings']['at_most'] == {'building': 4}
+
+
+def test_a_new_project_starts_with_an_at_most_no_higher_than_the_standard(store: Store, project: str) -> None:
+    """Bringing a project (the onboard skill) sets at_most with the new project: it may be stricter than the
+    standard, never looser. A project that exists has no such change from a key with no project."""
+    states = projects.DEFAULTS['states']
+    stricter = projects.create(
+        store, BY_HAND, 'other', 'Other', '', REPO, {'states': states, 'at_most': {'building': 2, 'built': 1}}
+    )
+    assert stricter['settings']['at_most'] == {'building': 2, 'built': 1}
+    for looser in ({}, {'building': 5}):
+        with pytest.raises(Refused):
+            projects.create(store, BY_HAND, f'more-{len(looser)}', 'More', '', '', {'at_most': looser})
+    with pytest.raises(Refused):
+        projects.update(store, BY_HAND, project, settings={'at_most': {'building': 1}})
 
 
 def test_a_session_key_puts_no_state_of_the_owners_in_the_list(store: Store, project: str) -> None:
