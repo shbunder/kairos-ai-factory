@@ -477,7 +477,10 @@ def test_nothing_kairos_offers_puts_a_key_on_a_command_line() -> None:
     top = Path(__file__).parent.parent
     files = [top / 'README.md', *(top / 'docs').glob('*.md')]
     files += [*(top / 'plugin').rglob('*.md'), *(top / 'src').rglob('*.md')]
-    files += [*(top / 'src/kairos/web/js').glob('*.js'), *(top / 'deploy').iterdir()]
+    files += [
+        *(top / 'src/kairos/web/js').glob('*.js'),
+        *(p for p in (top / 'deploy').rglob('*') if p.is_file()),
+    ]
     option = re.compile(
         r'--key\b|key=|--connect[ =]\S*KEY|--header \S+=|send\.py\S* ADDRESS|(echo|printf)\b.*ADDRESS'
     )

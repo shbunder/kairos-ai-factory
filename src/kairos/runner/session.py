@@ -39,7 +39,7 @@ class Running:
     """`tell` reports to the hub and answers the state the session is in now."""
 
     def __init__(
-        self, agent: CodingAgent, order: Order, tell: Tell, seats: slots.Stand | None = None
+        self, agent: CodingAgent, order: Order, tell: Tell, seats: slots.Places | None = None
     ) -> None:
         self.id = order.session
         self.agent = agent
@@ -61,7 +61,7 @@ class Running:
         self._telling = threading.Lock()  # so what is told last is also the newest
         self._beside = agent.beside(order)
         self._errors = order.notes / 'errors.txt'
-        self._process: subprocess.Popen[str] | slots.Seat
+        self._process: subprocess.Popen[str] | slots.Seat | slots.UnitSeat
         with self._errors.open('w') as errors:
             if seats is None:
                 self._process = subprocess.Popen(
@@ -81,7 +81,7 @@ class Running:
                 )
         self._program = order.notes / PROGRAM
         self._program.write_text(
-            self._process.marker if isinstance(self._process, slots.Seat) else str(self._process.pid)
+            str(self._process.pid) if isinstance(self._process, subprocess.Popen) else self._process.marker
         )
         self._reader = threading.Thread(target=self._listen, daemon=True)
         self._reader.start()
@@ -304,12 +304,12 @@ class Running:
             self.tell(self.id, {'took': took, **lost})
 
 
-def _signal_all(process: subprocess.Popen[str] | slots.Seat, how: signal.Signals) -> None:
+def _signal_all(process: subprocess.Popen[str] | slots.Seat | slots.UnitSeat, how: signal.Signals) -> None:
     """To every program of the session: its control group in a slot, its process group otherwise."""
-    if isinstance(process, slots.Seat):
-        process.kill(how)
-    else:
+    if isinstance(process, subprocess.Popen):
         os.killpg(process.pid, how)
+    else:
+        process.kill(how)
 
 
 def end_left_behind(notes: Path) -> bool:

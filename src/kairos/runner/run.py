@@ -169,10 +169,12 @@ def _status(problem: httpx.HTTPStatusError) -> str:
 
 class Runner:
     def __init__(
-        self, config: Config, known: dict[str, CodingAgent] | None = None, seats: slots.Stand | None = None
+        self, config: Config, known: dict[str, CodingAgent] | None = None, seats: slots.Places | None = None
     ) -> None:
         self.config = config
-        self.seats = seats  # where sessions run as the session user; None: as this runner's user, as now
+        if seats is None and config.session_user:  # the places of the session user the owner made
+            seats = slots.Units()
+        self.seats = seats  # None: sessions run as this runner's user, as they always did
         known = agents() if known is None else known
         self._known = known
         self.agents = {k: a for k, a in known.items() if k in config.agents and a.there()}
@@ -486,7 +488,7 @@ class Runner:
             'name': self.config.name or machine.name(),
             'kind': self.config.kind or machine.kind(),
             'system': machine.system(),
-            'run_as': machine.run_as(),
+            'run_as': machine.run_as(self.config.session_user),
             'runner': __version__,
             'room': self.config.room,
             'agents': sorted(self.agents),

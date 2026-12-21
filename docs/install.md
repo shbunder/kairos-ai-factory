@@ -7,7 +7,7 @@ On Linux with systemd, as your own user:
 ```sh
 uv tool install git+https://github.com/shbunder/kairos-ai-factory
 git clone https://github.com/shbunder/kairos-ai-factory && cd kairos-ai-factory
-mkdir -p ~/.config/systemd/user && cp deploy/* ~/.config/systemd/user/
+mkdir -p ~/.config/systemd/user && cp deploy/kairos-*.service deploy/kairos-*.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now kairos-hub kairos-backup.timer
 loginctl enable-linger      # keep going when you are not logged in
@@ -160,3 +160,24 @@ Then open the Claude sessions there again, or type `/reload-plugins` in them. Th
 Sessions at work stop with the runner and go on where they were when it is back.
 
 The page in your browser is the new one when you next load it, also behind a door that keeps files. A page that was left open says that there is a newer version, with a button that loads it.
+
+## Sessions as a user of their own (Linux, for the owner)
+
+Not built into `kairos runner` by default. A server that runs its sessions as a user of their own needs these
+steps, once, as root. Until they are done, sessions run as the user of the runner, as before. The files are in
+`deploy/session-user/`. Each step says what it is for.
+
+1. Make two users: `kairos-runner` (runs the runner) and `kairos-session` (runs the sessions). Neither gets a
+   login shell, nor `docker` or `sudo`.
+2. Put the program the places run in `/usr/local/libexec/kairos/session-slot`, a file that runs the Python of
+   `kairos` with `-I -m kairos.runner.slot "$@"`, and that the session user can read and run.
+3. Copy the units and the polkit rule: `kairos-session-{1,2,3}.{socket,service}` to `/etc/systemd/system/`, and
+   `50-kairos-session.rules` to `/etc/polkit-1/rules.d/`. Then `systemctl daemon-reload` and
+   `systemctl enable --now kairos-session-1.socket kairos-session-2.socket kairos-session-3.socket`.
+4. Make `/var/lib/kairos/slots/{1,2,3}` owned by `kairos-runner`, readable by all.
+5. In the runner's `runner.toml`, set `session_user = "kairos-session"`, once the note below no longer applies.
+6. Check on the server: `pkcheck` as `kairos-runner` on each unit, and that a session starts, stops and answers.
+
+These steps do not yet make a working server. Not built yet, so a session started this way fails to write its
+work: the folders the sessions write are not shared with the session user, and the session user has no sign-in
+to Claude of its own (see KAI-227). Do not set `session_user` until those are built.

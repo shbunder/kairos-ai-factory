@@ -10,11 +10,14 @@ The rules, each with a test that fails without it (tests/test_slot.py):
 - only the program `claude`, and never a permission mode that skips the checks: `bypassPermissions` and
   `--dangerously-skip-permissions` are refused, and so is any mode the project does not use.
 
-A refused start writes its reason to the slot's errors (stderr), and the slot ends with status 2.
+A refused start writes its reason to the slot's errors (stderr), and the slot ends with status 2. Its input
+and output are its standard ones when a runner of this user starts it, and the one connection of a socket
+that systemd made when a unit starts it (`--listen-fd`).
 """
 
 import contextlib
 import json
+import socket
 import subprocess
 import sys
 import threading
@@ -101,11 +104,23 @@ def _copy(source: TextIO | None, target: TextIO) -> None:
         target.flush()
 
 
+def accept(listening: socket.socket, listed: Path) -> int:
+    """The one connection the runner makes to a slot that systemd started: its input and output are that
+    connection. systemd made the socket and the runner owns it, so the session user cannot connect to it."""
+    connection, _ = listening.accept()
+    with connection, connection.makefile('r') as stdin, connection.makefile('w') as stdout:
+        return serve(stdin, stdout, listed)
+
+
 def main(words: list[str]) -> int:
-    if len(words) != 2 or words[0] != '--listed':
-        print('usage: kairos.runner.slot --listed FILE', file=sys.stderr)
+    """`--listed FILE`, and `--listen-fd N` when systemd made the socket on the file descriptor N."""
+    if len(words) not in (2, 4) or words[0] != '--listed' or (len(words) == 4 and words[2] != '--listen-fd'):
+        print('usage: kairos.runner.slot --listed FILE [--listen-fd N]', file=sys.stderr)
         return 2
-    return serve(sys.stdin, sys.stdout, Path(words[1]))
+    listed = Path(words[1])
+    if len(words) == 4:
+        return accept(socket.socket(fileno=int(words[3])), listed)
+    return serve(sys.stdin, sys.stdout, listed)
 
 
 if __name__ == '__main__':

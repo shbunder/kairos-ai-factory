@@ -376,6 +376,22 @@ def test_connect_runs_claude_in_the_persons_own_environment(stands: Stands) -> N
 # Every place under src/kairos/runner that starts a program, by file and function: how it is chosen, the road
 # test that starts it, and the reason for the runner's own. The road tests above are the proof of each.
 PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
+    ('slots.py', 'Ctl.start'): (
+        OWN,
+        'test_a_place_is_started_by_systemd_with_the_runners_own_environment_only',
+        "The runner's own systemctl for a place's unit. The unit's program gets the environment its unit "
+        'file gives, not the one of the runner.',
+    ),
+    ('slots.py', 'Ctl.stop'): (
+        OWN,
+        'test_a_place_is_started_by_systemd_with_the_runners_own_environment_only',
+        "The runner's own systemctl, to stop a place's unit. It starts no session.",
+    ),
+    ('slots.py', 'Ctl.status'): (
+        OWN,
+        'test_a_place_is_started_by_systemd_with_the_runners_own_environment_only',
+        "The runner's own systemctl, to read how a place's unit ended. It starts no session.",
+    ),
     ('slot.py', 'serve'): (
         GIVEN,
         'test_a_slot_starts_with_none_of_the_leaks',
@@ -583,3 +599,27 @@ def test_a_slot_starts_with_none_of_the_leaks(
     )
     assert not set(LEAKS) & set(given)
     assert 'KAIROS_KEY' in given  # what a session is given does arrive
+
+
+def test_a_place_is_started_by_systemd_with_the_runners_own_environment_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runner's systemctl for a place's unit gets the runner's own environment, as any systemctl does. The
+    unit's program is started by systemd with the environment its unit file gives: none of the runner's."""
+    from kairos.runner import slots as places
+
+    asked: list[tuple[list[str], dict[str, object]]] = []
+
+    def record(words: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        asked.append((words, kw))
+        return subprocess.CompletedProcess(words, 0, '', '')
+
+    monkeypatch.setattr(places.subprocess, 'run', record)
+    ctl = places.Ctl()
+    ctl.start('kairos-session-1.service')
+    ctl.status('kairos-session-1.service')
+    assert [words for words, _ in asked] == [
+        ['systemctl', 'start', 'kairos-session-1.service'],
+        ['systemctl', 'show', '--property=ExecMainStatus', '--value', 'kairos-session-1.service'],
+    ]
+    assert all('env' not in kw for _, kw in asked)  # no environment is given to systemd's own calls
