@@ -17,8 +17,7 @@ from kairos.who import OWNER
 def working(it: Floor) -> str:
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
-    it.reaches(id, 'working')
-    until(lambda: id in it.runner.running)
+    until(lambda: id in it.runner.running)  # its program is up; the state may already have moved on
     return id
 
 
