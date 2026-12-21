@@ -416,6 +416,12 @@ PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
         'test_connect_runs_claude_in_the_persons_own_environment',
         'Run by the person at the machine (`kairos connect`), for the plugin of that user.',
     ),
+    ('agents/claude_code.py', '_git'): (
+        OWN,
+        'test_the_runners_own_git_keeps_the_runners_environment',
+        "Reads the memory of main out of the runner's own clone of the project, with git's own store: "
+        'no network, no sign-in, and nothing of a session or of a branch runs in it.',
+    ),
     ('workspace.py', 'Workspaces._git'): (
         OWN,
         'test_the_runners_own_git_keeps_the_runners_environment',
