@@ -45,6 +45,7 @@ PLAN_USED = re.compile(r'usage limit|limit reached', re.IGNORECASE)  # the Claud
 class ClaudeCode:
     id = 'claude-code'
     far = False
+    place = ''
 
     def there(self) -> bool:
         return shutil.which('claude') is not None
