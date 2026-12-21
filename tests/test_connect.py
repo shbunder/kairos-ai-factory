@@ -514,14 +514,23 @@ def test_the_page_hears_which_runner_is_old(hub: Hub, store: Store) -> None:
     }
 
 
-def test_the_version_counts_the_commits(tmp_path: Path) -> None:
+def test_the_version_counts_the_commits_and_names_the_commit(tmp_path: Path) -> None:
     at = Path(__file__).parent.parent
     count = subprocess.run(
         ['git', '-C', str(at), 'rev-list', '--count', 'HEAD'], capture_output=True, text=True, check=True
     ).stdout.strip()
     ask = 'from build_version import version; print(version())'
     said = subprocess.run([sys.executable, '-c', ask], cwd=at, capture_output=True, text=True, check=True)
-    assert said.stdout.strip() == f'0.2.{count}'
+    short = subprocess.run(
+        ['git', '-C', str(at), 'rev-parse', '--short=7', 'HEAD'], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    dirty = subprocess.run(
+        ['git', '-C', str(at), 'status', '--porcelain', '--untracked-files=no'],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()  # only the files git tracks count, as build_version.py says
+    assert said.stdout.strip() == f'0.2.{count}+{short}{".dirty" if dirty else ""}'
     (tmp_path / 'build_version.py').write_text((at / 'build_version.py').read_text())
     said = subprocess.run(
         [sys.executable, '-c', ask], cwd=tmp_path, capture_output=True, text=True, check=True
