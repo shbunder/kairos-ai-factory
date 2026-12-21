@@ -2673,11 +2673,14 @@ def _job(
     return job
 
 
-def take(store: Store, name: str) -> list[Row]:
+def take(store: Store, name: str, mine: Callable[[], bool] = lambda: True) -> list[Row]:
     """The jobs for this machine, in order, each with what its session needs. One it took and said nothing
-    about is offered again: the answer may have got lost on the way. A runner does each job once."""
+    about is offered again: the answer may have got lost on the way. A runner does each job once. `mine` says
+    whether the call asking still counts; when it does not, it takes none."""
     out = []
     with store.change():
+        if not mine():
+            return out
         store.set('machines', {'id': name}, seen=now())  # whoever asks for work is on
         let_on(store, name)
         for job in hearing.offered(store, name, now() - AGAIN):

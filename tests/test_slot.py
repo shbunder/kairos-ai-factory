@@ -160,7 +160,9 @@ def test_a_session_in_a_slot_goes_on_after_a_runner_restart(go: Callable[..., Fl
     again = go(key=it.runner.config.key, seats=stand)
     floor.say(again.store, OWNER, id, 'One more coat')
     assert again.reaches(id, 'ended')
-    assert 'heard: One more coat' in again.lines(id)
+    # The session reads as ended before the agent's answer is in the transcript: the answer comes a moment
+    # later (KAI-270). It is waited for, and the test fails when it never comes.
+    until(lambda: 'heard: One more coat' in again.lines(id))
     # The sessions' starts only, not the runner's own asks. The first began the session; each later one
     # resumes it: the runner's note that the machine restarted, and the owner's words.
     starts = [one for one in again.started() if '--input-format' in one['args']]
