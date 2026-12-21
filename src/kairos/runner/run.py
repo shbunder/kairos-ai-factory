@@ -34,7 +34,7 @@ FETCH = 180.0
 FULL_AGAIN = 1200.0  # a report too large is sent without its files; the full one is tried again this often
 ASLEEP = 1800.0  # a quiet session's program is closed after this; a message on the page wakes it again
 UNKNOWN = (
-    "The factory does not know this machine's key: make a new one under Settings, Let a machine join, "
+    "The factory does not know this machine's key: make a new one under Settings, Connect a computer, "
     'and run `kairos join --again` with it.'
 )
 SESSION_KEY = re.compile(r'sessions/[^/]+/key')  # the path the hub asks a session's key on
