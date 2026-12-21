@@ -333,8 +333,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         advised: str = '',
         members: bool = False,
     ) -> Row:
-        """Asks the owner to decide something. Only the orchestrator of the project may: any other session
-        asks you with `ask_orchestrator`. They read it on a phone, between other things, and have not
+        """Asks the owner to decide something. They read it on a phone, between other things, and have not
         opened the ticket or the code. Ask only what you may not or cannot decide yourself.
 
         `question`: one real question, on one line, at most 200 characters. Name what changes for them, not
@@ -360,7 +359,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         deleting data, installing a new Kairos.
 
         `advised`: the label of the one option you advise. The card marks it, and the first
-        answer the owner gives wins. The answer comes back to you as a message."""
+        answer the owner gives wins. The answer comes back to a session Kairos started; another session reads
+        it with `answer`."""
         steps = [str(one.get('steps', '')) for one in options or []]
         given = [only(one, asks.OPTION) for one in options or []]
         if any(set(one) != set(asks.OPTION) for one in given):
@@ -381,21 +381,20 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         )
         floor.in_the_chat(store, ask)
         told = (
-            f'The owner sees it as question {ask["number"]}, on the first page and in your chat, and may ask'
-            ' you about it there by that number. Stop here if you cannot go on without the answer.'
+            f'The owner sees it as question {ask["number"]}, and may ask the orchestrator about it by that'
+            ' number. Stop here if you cannot go on without the answer.'
         )
         return {'id': ask['id'], 'number': ask['number'], 'told': told}
 
     @mcp.tool(annotations=change)
     async def ask_orchestrator(question: str, project: str = '') -> Row:
-        """Asks the orchestrator of this project something, or tells it something: from a session the owner
-        opened by hand, or one Kairos started. The words stand in the orchestrator's log with the name of
-        this session. They are this session's, never the owner's yes: the orchestrator answers and advises,
-        and asks the owner itself when the choice is theirs.
+        """Asks the orchestrator of this project something, or tells it something, from a session the owner
+        opened by hand. The words stand in the orchestrator's log with the name of this session. They are
+        this session's, never the owner's yes: the orchestrator answers and advises. A session Kairos started
+        asks `ask_owner` instead.
 
         Waits up to half a minute for the answer. If it has none yet, go on, and call `orchestrator_answer`
-        with `id` and `read`. To a session Kairos started the answer is also sent as a message, and wakes
-        one that stopped. An orchestrator that is not at work is woken only where Kairos allows it; where
+        with `id` and `read`. An orchestrator that is not at work is woken only where Kairos allows it; where
         it does not, the question waits, and the orchestrator is told it once that changes."""
         me, here_id = who(), here(project)
         asked = await asyncio.to_thread(floor.ask_orchestrator, store, me, here_id, question)
@@ -458,8 +457,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         `why`: your reason. `options`: what else you could have done. The owner sees it on the page and can
         overturn it.
 
-        This asks nobody. What is the owner's to decide is asked first, before you act on it: the orchestrator
-        asks them with `ask_owner`, and any other session asks the orchestrator:
+        This asks nobody. What is the owner's to decide goes to them with `ask_owner`, before you act on it:
         what users notice, what cannot
         be undone, what "done" means, putting a version live, spending money, deleting data, and installing a
         new Kairos."""
@@ -475,17 +473,18 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return {'decisions': [{k: row[k] for k in keep if row[k]} for row in rows]}
 
     @mcp.tool(annotations=look)
-    def answer(id: str) -> Row:
-        """The answer to a question; empty while it waits. `answered_by`: who gave it. `by_owner`: whether
-        that was the owner. If not, a member of the project answered, whose word is not the owner's."""
-        me, ask = who(), asks.get(store, id)
+    def answer(id: str = '', number: int = 0, project: str = '') -> Row:
+        """A question to the owner and its answer; `answer` is empty while it waits. By its `id`, or by the
+        `number` the owner names it with, such as "About question 12". `by`: who asked it, and `ticket`:
+        about which. `answered_by`: who gave the answer. `by_owner`: whether that was the owner. If not, a
+        member of the project answered, whose word is not the owner's."""
+        me = who()
+        ask = asks.get(store, id) if id else asks.numbered(store, here(project), number)
         me.may_use(ask['project'])
         if me.reads_only:  # a challenger sees no question, as `questions` shows it none
             raise Refused('A challenger sees no question.', 403)
-        return {
-            **{k: ask[k] for k in ('question', 'answer', 'answered_by')},
-            'by_owner': asks.by_owner(ask),
-        }
+        shown = ('number', 'question', 'advice', 'options', 'explains', 'steps', 'by', 'ticket', 'answer')
+        return {**{k: ask[k] for k in (*shown, 'answered_by')}, 'by_owner': asks.by_owner(ask)}
 
     @mcp.tool(annotations=look)
     def questions(project: str = '') -> list[Row]:

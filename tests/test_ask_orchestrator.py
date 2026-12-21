@@ -1,10 +1,9 @@
-"""A session the owner opened by hand, or one Kairos started for the owner, asks the orchestrator: the
-question stands in the orchestrator's log with who asked, and only the orchestrator of that project answers
-it, once, with its number. The asker reads the answer with a read number that nobody else has; to a session
-Kairos started the answer is also sent, which wakes it. The rules hold: a session's words are never the
-owner's, a member's key and a session started for a member are refused, not too many questions in an hour,
-and an orchestrator that is not at work is woken only where Kairos may, and a question that wakes it counts
-as a wake."""
+"""A session the owner opened by hand asks the orchestrator: the question stands in the orchestrator's log
+with who asked, and only the orchestrator of that project answers it, once, with its number. The asker reads
+the answer with a read number that nobody else has. The rules hold: a session's words are never the owner's,
+a session Kairos started and a member's key are refused, not too many questions in an hour, and an
+orchestrator that is not at work is woken only where Kairos may, and a question that wakes it counts as a
+wake."""
 
 import asyncio
 import re
@@ -256,133 +255,30 @@ def test_a_forged_word_of_the_owner_in_a_question_stands_as_text_of_the_session(
     assert lying and all(line.startswith('Session "laptop" | asked you a question') for line in lying)
 
 
-# A session Kairos started asks too, and the answer is sent to it
-
-NOT_THESE = 'Only a session the owner opened by hand, or one Kairos started on a ticket for the owner, asks'
+# Only a session the owner opened by hand asks
 
 
-def worker(store: Store, key: str = 'T-1') -> Who:
-    """A builder Kairos started on a ticket, at work, as it comes with the key its machine got for it."""
+def test_a_session_kairos_started_does_not_ask_the_orchestrator(store: Store, hub: Hub, box: str) -> None:
     floor.hello(store, 'box', {**BOX, 'room': 9})
-    tickets.add(store, OWNER, 'thing', 'Build it', key=key, state='ready')
-    id = floor.start(store, OWNER, 'thing', key)['id']
-    does(store)
-    return who_has(store, floor.new_key(store, 'box', id)) or pytest.fail('no key')
-
-
-def sent_to(store: Store, session: str) -> list[str]:
-    """What the session was sent after its start, as its machine gets it."""
-    rows = store.all("SELECT payload FROM jobs WHERE session = ? AND kind = 'say' ORDER BY rowid", session)
-    return [row['payload']['text'] for row in rows]
-
-
-def test_a_session_kairos_started_asks_the_orchestrator_and_the_orchestrator_does_not_ask_itself(
-    store: Store, hub: Hub, box: str
-) -> None:
     start(store)
-    builder = worker(store)
+    tickets.add(store, OWNER, 'thing', 'Build it', key='T-1', state='ready')
+    worker = floor.start(store, OWNER, 'thing', 'T-1')['id']
     store.put(
         'sessions', ('id',), id='nightly', project='thing', machine='box', role='reviewer', name='Nightly',
         state='working', ours=1, schedule='nightly', started=now(), updated=now(),
     )  # fmt: skip
-    nightly = with_key(store, 'nightly')
-    assert not builder.by_hand and not nightly.by_hand and nightly.scheduled
-    asked = floor.ask_orchestrator(store, builder, 'thing', 'Is it done?')
-    (kept,) = questions(store)
-    assert (kept['id'], kept['session'], kept['asker']) == (asked['id'], builder.session, 'builder T-1')
-    with pytest.raises(Refused, match=NOT_THESE):
-        floor.ask_orchestrator(store, nightly, 'thing', 'Is it done?')  # that one only finds and comments
-    assert questions(store) == [kept]
-    key = {'Authorization': f'Bearer {floor.new_key(store, "box", builder.session or "")}'}
-    went, text = call(hub, 'ask_orchestrator', key, question='And the test?', project='thing')
-    assert went and 'No answer yet' in text, text
-    assert [(by, said) for by, said in log(store) if by == 'builder T-1'] == [
-        ('builder T-1', 'Is it done?'),
-        ('builder T-1', 'And the test?'),
-    ]
-    told = does(store)[ME]  # as that session's words, with the number to answer by
-    assert 'Session "builder T-1" | asked you a question' in told and questions(store)[-1]['id'] in told
-
-    before, lead = (questions(store), log(store)), now_there(store)['id']
-    who = with_key(store, lead)
-    with pytest.raises(Refused, match=NOT_THESE) as no:
-        floor.ask_orchestrator(store, who, 'thing', 'Do I know?')
-    assert no.value.status == 403 and 'writes a comment on a ticket' in no.value.said
-    key = {'Authorization': f'Bearer {make_key(store, "agent", "x", "thing", lead)}'}
-    went, text = call(hub, 'ask_orchestrator', key, question='Do I know?', project='thing')
-    assert not went and 'opened by hand' in text
-    assert (questions(store), log(store)) == before
-
-
-def test_a_session_of_another_project_does_not_ask_this_projects_orchestrator(store: Store, box: str) -> None:
-    start(store)
-    projects.create(store, OWNER, 'other', 'Other')
-    store.put(
-        'sessions', ('id',), id='theirs', project='other', machine='box', role='builder', name='builder O-1',
-        state='working', ours=1, started=now(), updated=now(),
-    )  # fmt: skip
+    ours = {'a worker': worker, 'one on a schedule': 'nightly', 'itself': now_there(store)['id']}
     before = log(store)
-    with pytest.raises(Refused, match=NOT_THESE):
-        floor.ask_orchestrator(store, Who('agent', 'builder O-1', None, 'theirs'), 'thing', 'May I?')
+    for name, session in ours.items():
+        who = with_key(store, session)
+        assert not who.by_hand and who.scheduled == (session == 'nightly'), name
+        with pytest.raises(Refused, match='Only a session the owner opened by hand asks') as no:
+            floor.ask_orchestrator(store, who, 'thing', 'Is it done?')
+        assert no.value.status == 403 and 'keeps ask_owner' in no.value.said, name
+        key = {'Authorization': f'Bearer {make_key(store, "agent", "x", "thing", session)}'}
+        went, text = call(hub, 'ask_orchestrator', key, question='Is it done?', project='thing')
+        assert not went and 'opened by hand' in text, name
     assert questions(store) == [] and log(store) == before
-
-
-def test_the_orchestrators_answer_is_sent_to_the_session_kairos_started(store: Store, box: str) -> None:
-    start(store)
-    builder = worker(store)
-    id = builder.session or ''
-    asked = floor.ask_orchestrator(store, builder, 'thing', 'Is one list enough?')
-    assert sent_to(store, id) == []
-    assert answer(store, asked['id'], 'Yes, one.') == {'id': asked['id'], 'answered': True, 'sent': True}
-    assert sent_to(store, id) == [
-        'The orchestrator answers your question "Is one list enough?":\n\nYes, one.'
-    ]
-    assert floor.log(store, OWNER, id)[-1]['kind'] == 'orchestrator'  # in its log as the orchestrator's words
-    # It may read it too, with its read number; another session Kairos started may not.
-    mine = floor.orchestrator_reply(store, builder, asked['id'], asked['read'])
-    assert mine['answer'] == 'Yes, one.'
-    other = worker(store, 'T-2')
-    for who, read in ((other, asked['read']), (builder, 'guessed')):
-        with pytest.raises(Refused, match='not your question'):
-            floor.orchestrator_reply(store, who, asked['id'], read)
-
-
-def test_the_orchestrators_answer_wakes_a_session_that_ended(store: Store, box: str) -> None:
-    start(store)
-    builder = worker(store)
-    id = builder.session or ''
-    asked = floor.ask_orchestrator(store, builder, 'thing', 'Is one list enough?')
-    floor.end(store, id, 'ended')
-    assert answer(store, asked['id'], 'Yes, one.')['sent'] is True
-    assert floor.session(store, id)['state'] not in floor.OVER
-    (job,) = [job for job in floor.take(store, 'box') if job['session'] == id]
-    assert job['kind'] == 'say' and job['text'].endswith('\n\nYes, one.')
-
-
-def test_an_answer_to_a_session_by_hand_is_not_sent_anywhere(store: Store, box: str) -> None:
-    start(store)
-    asked = floor.ask_orchestrator(store, HAND, 'thing', 'Blue?')
-    assert questions(store)[-1]['session'] == ''
-    assert answer(store, asked['id'], 'Blue.') == {'id': asked['id'], 'answered': True}
-    assert store.all("SELECT 1 FROM jobs WHERE kind = 'say' AND payload LIKE '%Blue.%'") == []
-
-
-def test_an_answer_that_cannot_be_sent_is_kept_and_says_why(store: Store, box: str) -> None:
-    start(store)
-    builder = worker(store)
-    id = builder.session or ''
-    asked = floor.ask_orchestrator(store, builder, 'thing', 'Is one list enough?')
-    floor.stop(store, OWNER, id)  # it is being stopped, so it hears nothing more
-    got = answer(store, asked['id'], 'Yes, one.')
-    assert (got['answered'], got['sent']) == (True, False)
-    assert 'Kept as your answer' in got['told'] and 'This session is being stopped' in got['told']
-    assert '`message_session`' in got['told']
-    assert sent_to(store, id) == []
-    assert questions(store)[-1]['answer'] == 'Yes, one.'
-    assert floor.orchestrator_reply(store, builder, asked['id'], asked['read'])['answer'] == 'Yes, one.'
-    assert ('orchestrator', 'To builder T-1: Yes, one.') in log(store)
-    with pytest.raises(Refused, match='has its answer already'):  # kept: it is not given a second time
-        answer(store, asked['id'], 'No, two.')
 
 
 def test_a_key_of_somebody_the_owner_invited_does_not_ask_the_orchestrator(
@@ -394,17 +290,8 @@ def test_a_key_of_somebody_the_owner_invited_does_not_ask_the_orchestrator(
     theirs = with_key(store, person=bob.id)
     assert theirs.people == (bob.id,) and theirs.session is None
     before = log(store)
-    # A session Kairos started for bob is bob's too, and so is one that comes with a key of his.
-    tickets.add(store, OWNER, 'thing', 'For bob', key='T-1', state='ready')
-    store.put(
-        'sessions', ('id',), id='for-bob', project='thing', machine='box', role='builder', name='builder T-1',
-        ticket='T-1', state='working', ours=1, people=[bob.id], started=now(), updated=now(),
-    )  # fmt: skip
-    started_for_bob = Who('agent', 'builder T-1', 'thing', 'for-bob')
-    with_his_key = with_key(store, worker(store, 'T-2').session, person=bob.id)
-    assert with_his_key.bound and not started_for_bob.bound
-    for who in (theirs, bob, OWNER, started_for_bob, with_his_key):
-        with pytest.raises(Refused, match=NOT_THESE) as no:
+    for who in (theirs, bob, OWNER):
+        with pytest.raises(Refused, match='Only a session the owner opened by hand asks') as no:
             floor.ask_orchestrator(store, who, 'thing', 'For me?')
         assert no.value.status == 403
     assert questions(store) == [] and log(store) == before

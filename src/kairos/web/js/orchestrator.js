@@ -48,5 +48,5 @@ export function withoutAbout(address) {
   url.searchParams.delete('about');
   return write(url);
 }
-// What stands ready in the box: which question, in the owner's own sentence to finish.
-export const aboutWords = (ask) => `About ${ask.number ? `question ${ask.number}` : 'your question'}, "${ask.question}": `;
+// Only its number: the words of a question are whoever asked it, and what the owner sends is the owner's.
+export const aboutWords = (ask) => `About question ${ask.number}: `;

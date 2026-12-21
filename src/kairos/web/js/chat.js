@@ -31,7 +31,7 @@ function Talk({ project, overview, sessions, asks, name }) {
     if (!about) return;
     const where = `${overview.me.id} ${path}`;
     if (asked && !typed(where).includes(aboutWords(asked))) type(where, aboutWords(asked) + typed(where));
-    if (asked || overview.asks) go(withoutAbout(location.pathname + location.search), true, true);
+    go(withoutAbout(location.pathname + location.search), true, true);
   }, [about, !!asked]);
   const one = data?.session;
   const able = overview.machines.some((m) => m.on);

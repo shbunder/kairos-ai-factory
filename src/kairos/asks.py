@@ -1,6 +1,5 @@
-"""Questions to the owner. Only the orchestrator of a project asks them, and Kairos itself; the owner
-answers, and the answer goes back. Every other session asks the orchestrator: see `floor.ask_orchestrator`.
-Each has a number in its project, which the owner names it by in the chat with the orchestrator.
+"""Questions a session asks. The owner answers, and the answer goes back to it. Each has a number in its
+project, which the owner names it by in the chat with the orchestrator.
 
 A member of the project may answer only a question whose asker said so. Never: whether a session may do what
 Claude Code does not allow by itself, and what Kairos itself tells the owner, such as a limit that was
@@ -9,7 +8,7 @@ reached.
 
 import re
 
-from kairos import clock, crew, hearing, projects, tickets
+from kairos import clock, hearing, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, MEMBER, Who
@@ -48,13 +47,12 @@ def ask(
     members: bool = False,
     steps: list[str] | None = None,
 ) -> Row:
-    """A question of the orchestrator. What is no question, or has no answers to pick from, goes back to it.
+    """A question of a session. What is no question, or has no answers to pick from, goes back to it.
     `below`: what Kairos itself adds under the advice. `advised`: the one of `options` the asker advises.
     `explains`: for each option, what happens when it is picked; the options are then short labels.
     `members`: a member of the project may answer it too. `steps`: for each option, what the owner does by
     hand when they pick it, or '' where they do nothing."""
     who.may_change(project)
-    _only_orchestrator(store, who, project)
     question, options = question.strip(), [one.strip() for one in options or []]
     explains = [one.strip() for one in explains] if explains is not None else None
     if not question.endswith('?') or len(question.splitlines()) != 1 or len(question) > QUESTION:
@@ -97,19 +95,6 @@ def ask(
     )  # fmt: skip
 
 
-def _only_orchestrator(store: Store, who: Who, project: str) -> None:
-    """One voice to the owner. A session with a question asks the orchestrator, which answers it or asks."""
-    one = store.one('SELECT project, role, lead_of FROM sessions WHERE id = ?', who.session or '')
-    if one and (one['project'], one['role'], one['lead_of']) == (project, crew.ORCHESTRATOR, ''):
-        return
-    raise Refused(
-        'Only the orchestrator of a project asks the owner. Ask the orchestrator with `ask_orchestrator`:'
-        ' it answers you, or asks the owner in its own words. A session the owner opened asks the person'
-        ' it works with.',
-        403,
-    )
-
-
 def add(
     store: Store,
     who: Who,
@@ -143,7 +128,7 @@ def add(
     id = new_id()
     with store.change():
         number = 0
-        if kind == 'question':  # a permission is no message: Claude Code asks it, and nobody talks it over
+        if kind == 'question':  # what a session may do is no message: nobody talks that over
             # Counted apart from the questions themselves: Kairos takes one of its own away when it no
             # longer holds, and its number is not given out again.
             last = store.one('SELECT value FROM marks WHERE project = ? AND name = ?', project, NUMBER)
@@ -165,6 +150,16 @@ def get(store: Store, id: str) -> Row:
     row = store.one('SELECT * FROM asks WHERE id = ?', id)
     if row is None:
         raise missing('That question')
+    return row
+
+
+def numbered(store: Store, project: str, number: int) -> Row:
+    """The question the owner names by its number. One of Kairos that was taken away is gone."""
+    row = store.one(
+        "SELECT * FROM asks WHERE project = ? AND number = ? AND kind = 'question'", project, number
+    )
+    if row is None or number < 1:
+        raise missing(f'Question {number}')
     return row
 
 

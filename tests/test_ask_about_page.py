@@ -64,14 +64,9 @@ def test_the_address_names_the_question_to_ask_about_and_loses_it_again() -> Non
     assert in_page("withoutAbout('/p/thing/board?chat=1')") == '/p/thing/board?chat=1'
 
 
-def test_what_stands_ready_in_the_box_names_the_question_by_its_number() -> None:
-    assert in_page('aboutWords(given[0])', {'number': 12, 'question': QUESTION}) == (
-        'About question 12, "One list or two?": '
-    )
-    # One from before questions had a number.
-    assert in_page('aboutWords(given[0])', {'number': 0, 'question': QUESTION}) == (
-        'About your question, "One list or two?": '
-    )
+def test_what_stands_ready_in_the_box_is_the_number_and_none_of_the_questions_words() -> None:
+    """What the owner sends is the owner's: no word an agent wrote stands in it."""
+    assert in_page('aboutWords(given[0])', {'number': 12, 'question': QUESTION}) == 'About question 12: '
 
 
 # The page itself
@@ -124,14 +119,14 @@ def test_ask_about_this_opens_the_chat_with_the_question_ready_in_the_box(
     page.tap(link)
     page.wait(BOX)
     page.wait(f'{BOX}.value !== ""')
-    assert page.js(f'{BOX}.value') == 'About question 1, "One list or two?": '
+    assert page.js(f'{BOX}.value') == 'About question 1: '
     page.wait('!location.search.includes("about")')  # the address no longer names it: a reload adds nothing
     assert page.js('location.pathname + location.search') == f'/p/{project}/board?chat=1'
     # And the question stands in that chat, as the orchestrator's words.
     said = page.js('[...document.querySelectorAll("aside.side .msg.them")].map((m) => m.innerText)')
     assert len(said) == 1 and said[0].startswith('Question 1. One list or two?')
     assert 'One: Then it is one.' in said[0] and 'One. It is simpler.' in said[0]
-    assert page.js(f'{BOX}.value') == 'About question 1, "One list or two?": '  # once, also after that
+    assert page.js(f'{BOX}.value') == 'About question 1: '  # once, also after that
 
 
 @needs_chromium

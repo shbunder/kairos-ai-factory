@@ -1,20 +1,19 @@
-"""One voice to the owner: only the orchestrator of a project asks the owner a question, and Kairos itself.
-Each question has a number in its project that is never given out twice, an answer may come with the steps the
-owner does by hand, and a question of the orchestrator also stands in its chat, as its own words."""
+"""A question to the owner has a number in its project that is never given out twice, and the orchestrator
+reads any by that number. An answer may come with the steps the owner does by hand, and a question of the
+orchestrator also stands in its chat, as its own words."""
 
 import re
 
 import pytest
-from conftest import AGENT, BOX, Hub, People, opts, orchestrator, orchestrator_key
+from conftest import BOX, Hub, People, opts, orchestrator, orchestrator_key
 from test_boundaries import call
 from test_spoken import parts
 
 from kairos import asks, floor, projects, tickets
 from kairos.errors import Refused
-from kairos.store import Row, Store, now
-from kairos.who import KAIROS, OWNER, Who, make_key, who_has
+from kairos.store import Row, Store
+from kairos.who import KAIROS, OWNER, Who, who_has
 
-ONLY = 'Only the orchestrator of a project asks the owner'
 GOOD: Row = {'question': 'One list or two?', 'advice': 'One. It is simpler.', 'options': opts('One', 'Two')}
 
 
@@ -44,60 +43,46 @@ def number_in(text: str) -> int:
 # Who asks
 
 
-def test_only_the_orchestrator_of_the_project_asks_the_owner(people: People, project: str) -> None:
-    store = people.store
-    lead = orchestrator(store)
-    people.invite('bob', thing='member')
-    bob = people.who('bob')
-    projects.create(store, OWNER, 'other', 'Other')
-    elsewhere = orchestrator(store, 'other')
-    store.put(
-        'sessions', ('id',), id='once', project='thing', machine='box', role='orchestrator', name='Once',
-        state='working', ours=1, lead_of='somebody', started=now(), updated=now(),
-    )  # fmt: skip
-    refused = {
-        "a builder's session": started(store, 'T-1'),
-        "a reviewer's session": started(store, 'T-2', 'reviewer'),
-        'a session opened by hand': AGENT,
-        'one opened by hand for this project': Who('agent', 'laptop', 'thing'),
-        'a member': bob,
-        "a session with a member's key": who_has(
-            store, make_key(store, 'agent', 'his', 'thing', person=bob.id)
-        ),
-        'the orchestrator of another project, whatever its key is for': Who(
-            'agent', 'orchestrator', None, elsewhere.session
-        ),
-        'a session that led for somebody, not for the project': Who('agent', 'Once', 'thing', 'once'),
-    }
-    for name, who in refused.items():
-        assert who is not None, name
-        with pytest.raises(Refused, match=ONLY) as no:
-            ask(store, who)
-        assert no.value.status == 403 and '`ask_orchestrator`' in no.value.said, name
-    with pytest.raises(Refused):  # as its key is made, for its own project only
-        ask(store, elsewhere)
-    assert asks.waiting(store, OWNER) == []
-    one = ask(store, lead)
-    assert (one['by'], one['session'], one['kind']) == ('orchestrator', lead.session, 'question')
-    assert [a['id'] for a in asks.waiting(store, OWNER)] == [one['id']]
-    assert ask(store, elsewhere, 'other')['project'] == 'other'  # and that one asks in its own project
-
-
-def test_the_tool_refuses_every_session_but_the_orchestrators(hub: Hub, project: str) -> None:
+def test_a_question_of_another_session_has_its_number_and_does_not_stand_in_the_chat(
+    hub: Hub, project: str
+) -> None:
+    """The chat holds what the orchestrator said. A builder's question is not its words."""
     store = hub.store
     builder = started(store, 'T-1')
-    keys = {
-        'a builder': {'Authorization': f'Bearer {floor.new_key(store, "box", builder.session or "")}'},
-        'a session opened by hand': hub.key('agent'),
-        'one opened by hand for this project': hub.key('agent', 'laptop', project),
-    }
-    for name, key in keys.items():
-        went, text = call(hub, 'ask_owner', key, project=project, **GOOD)
-        assert not went and ONLY in text, name
-    assert asks.waiting(store, OWNER) == [] and chat(store) == []
-    went, text = call(hub, 'ask_owner', orchestrator_key(store), project=project, **GOOD)
+    key = {'Authorization': f'Bearer {floor.new_key(store, "box", builder.session or "")}'}
+    orchestrator(store)
+    before = chat(store)
+    went, text = call(hub, 'ask_owner', key, project=project, **GOOD)
+    assert went and number_in(text) == 1 and 'question 1' in text
+    went, text = call(hub, 'ask_owner', hub.key('agent'), project=project, **GOOD)  # one opened by hand
+    assert went and number_in(text) == 2
+    assert chat(store) == before
+    assert [a['number'] for a in asks.waiting(store, OWNER)] == [1, 2]
+
+
+def test_the_orchestrator_reads_any_question_by_its_number(hub: Hub, project: str) -> None:
+    """The owner writes "About question 1" in the chat: the orchestrator reads what a builder asked."""
+    store = hub.store
+    builder = started(store, 'T-1')
+    asked = asks.ask(
+        store, builder, project, 'One list or two?', 'One is simpler.', ['One', 'Two'],
+        explains=['Then it is one.', 'Then it is two.'], steps=['On the laptop:\nmake one', ''],
+    )  # fmt: skip
+    lead = orchestrator_key(store)
+    went, text = call(hub, 'answer', lead, number=1, project=project)
     assert went, text
-    assert len(asks.waiting(store, OWNER)) == 1
+    for part in ('One list or two?', 'One is simpler.', 'Then it is two.', 'make one', 'builder T-1', 'T-1'):
+        assert part in text, part
+    went, same = call(hub, 'answer', lead, id=asked['id'])  # by its id as before
+    assert went and 'One list or two?' in same
+    for number in (0, 2, -1):
+        went, text = call(hub, 'answer', lead, number=number, project=project)
+        assert not went and f'Question {number}' in text
+    projects.create(store, OWNER, 'other', 'Other')
+    went, text = call(hub, 'answer', lead, number=1, project='other')  # a number is of its project
+    assert not went
+    may = asks.add(store, builder, project, 'May it use Bash?', 'ls', ['Allow', 'Deny'], kind='permission')
+    assert may['number'] == 0  # and what a session may do has none to read it by
 
 
 def test_kairos_and_a_question_of_what_a_session_may_do_are_not_held_to_that(
@@ -242,7 +227,7 @@ def test_the_orchestrators_question_stands_in_its_chat_with_its_number_and_answe
     key = orchestrator_key(store)
     before = chat(store)
     went, text = call(hub, 'ask_owner', key, project=project, **GOOD)
-    assert went and 'in your chat' in text
+    assert went and 'question 1' in text
     went, text = call(hub, 'ask_owner', key, project=project, question='Now?', options=opts('Yes', 'No'))
     assert went, text
     assert chat(store)[len(before) :] == [

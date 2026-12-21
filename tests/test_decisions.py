@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import AGENT, Hub, opts, orchestrator, orchestrator_key, until
+from conftest import AGENT, Hub, opts, until
 from fastapi.testclient import TestClient
 from test_boundaries import call
 
@@ -82,7 +82,7 @@ def test_a_question_nobody_could_answer_goes_back_to_the_session(
     hub: Hub, project: str, wrong: Row, said: str
 ) -> None:
     good = {'question': 'One list or two?', 'advice': 'One. It is simpler.', 'options': opts('One', 'Two')}
-    key = orchestrator_key(hub.store)
+    key = hub.key('agent')
     went, text = call(hub, 'ask_owner', key, project=project, **{**good, **wrong})
     assert not went and said in text and 'has not opened the ticket' in text
     assert asks.waiting(hub.store, OWNER) == []
@@ -93,7 +93,7 @@ def test_a_question_nobody_could_answer_goes_back_to_the_session(
 def test_ask_owner_keeps_the_advised_option_and_the_limits_of_a_question(hub: Hub, project: str) -> None:
     # Guards both halves of the merge: the advised option reaches the card, and the limits still refuse.
     good = {'question': 'One list or two?', 'advice': 'One. It is simpler.', 'options': opts('One', 'Two')}
-    key = orchestrator_key(hub.store)
+    key = hub.key('agent')
     went, text = call(hub, 'ask_owner', key, project=project, **good, advised='Two')
     assert went, text
     (ask,) = asks.waiting(hub.store, OWNER)
@@ -256,8 +256,11 @@ def test_writing_a_decision_down_asks_nobody(store: Store, project: str) -> None
     assert asks.waiting(store, OWNER) == []
 
 
-def test_the_owners_answer_to_a_question_is_the_owners_decision(store: Store, project: str) -> None:
-    ask = asked(store, orchestrator(store))
+@pytest.mark.parametrize('by_hand', [False, True])
+def test_the_owners_answer_to_a_question_is_the_owners_decision(
+    store: Store, project: str, by_hand: bool
+) -> None:
+    ask = asked(store, AGENT if by_hand else at_work(store))
     assert decisions.every(store, OWNER, project) == []  # nothing is decided while it waits
     floor.answer_card(store, OWNER, ask['id'], 'One list')
     (one,) = decisions.every(store, OWNER, project)
@@ -268,7 +271,7 @@ def test_the_owners_answer_to_a_question_is_the_owners_decision(store: Store, pr
 
 
 def test_a_session_waits_for_the_owner_and_hears_the_answer(hub: Hub, project: str) -> None:
-    who = orchestrator(hub.store)  # the one session that asks the owner
+    who = at_work(hub.store)
     ask = asked(hub.store, who)
     assert who.session
     assert floor.heard(hub.store, 'box', who.session, {'state': 'idle'}) == 'waiting'
@@ -281,7 +284,7 @@ def test_the_first_page_counts_the_last_seven_days(hub: Hub, project: str) -> No
     for _ in range(3):
         record(hub.store, AGENT)
     for _ in range(2):
-        floor.answer_card(hub.store, OWNER, asked(hub.store, orchestrator(hub.store))['id'], 'One list')
+        floor.answer_card(hub.store, OWNER, asked(hub.store, AGENT)['id'], 'One list')
     record(hub.store, OWNER)  # the owner's own is not decided without the owner
     old = record(hub.store, AGENT)
     hub.store.run('UPDATE decisions SET at = ? WHERE id = ?', now() - decisions.WEEK - 1, old['id'])

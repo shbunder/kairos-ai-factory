@@ -2543,8 +2543,12 @@ def _to_lead(store: Store, who: Who, project: str, by: str, text: str, entries: 
 
 
 def in_the_chat(store: Store, ask: Row) -> None:
-    """A question of the orchestrator also stands in its chat, with its number, as its own words: there the
-    owner asks about it. Not one of Kairos itself: that one is taken away when it no longer holds."""
+    """A question the orchestrator asks the owner also stands in its chat, with its number, as its own
+    words: there the owner asks about it. Not a question of another session, which the orchestrator did not
+    write, and not one of Kairos itself."""
+    one = store.one('SELECT role, lead_of FROM sessions WHERE id = ?', ask['session'] or '')
+    if one is None or (one['role'], one['lead_of']) != (crew.ORCHESTRATOR, '') or asks.is_kairos(ask):
+        return
     answers = [
         f'{n}. **{label}**' + (f': {ask["explains"][n - 1]}' if n <= len(ask['explains']) else '')
         for n, label in enumerate(ask['options'], 1)
@@ -2696,27 +2700,17 @@ WAIT = 30.0  # seconds `ask_orchestrator` waits for the answer; `orchestrator_re
 
 
 def ask_orchestrator(store: Store, who: Who, project: str, question: str) -> Row:
-    """A session asks the orchestrator of the project, or tells it something: one the owner opened by hand,
-    or one Kairos started. The words stand in the orchestrator's log with who asked, and the orchestrator
-    is told them as that session's words, never as the owner's, with a number to answer by: see
-    `answer_question`. The answer is read with `orchestrator_reply`, and the session gets the read number
-    back here: nobody else gets it. To a session Kairos started the answer is also sent, which wakes it.
-    Somebody the owner invited, and a session of theirs, writes a comment on a ticket.
+    """A session the owner opened by hand asks the orchestrator of the project, or tells it something. The
+    words stand in the orchestrator's log with who asked, and the orchestrator is told them as that
+    session's words, never as the owner's, with a number to answer by: see `answer_question`. The answer is
+    read with `orchestrator_reply`, and the session gets the read number back here: nobody else gets it.
+    A session Kairos started keeps `ask_owner`; a member's session writes a comment on a ticket.
     An orchestrator that may not be woken now keeps the question, and it is told once when it may be:
     `waits` says why, and is empty when it has it already. See `_tell_waiting`."""
-    mine = session(store, who.session) if who.kind == 'agent' and who.session else None
-    worker = (
-        mine is not None
-        and mine['ours']
-        and mine['project'] == project
-        and not is_lead(mine)
-        and mine['schedule'] is None  # one on a schedule asks nobody: it adds what it found
-        and not (who.bound or _whose(store, who))  # nobody the owner invited tells the orchestrator anything
-    )
-    if not (who.by_hand or worker):
+    if not who.by_hand:
         raise Refused(
-            'Only a session the owner opened by hand, or one Kairos started on a ticket for the owner, asks'
-            ' the orchestrator. Anybody else writes a comment on a ticket.',
+            'Only a session the owner opened by hand asks the orchestrator. A session Kairos started keeps'
+            ' ask_owner, and anybody else writes a comment on a ticket.',
             403,
         )
     who.may_change(project)
@@ -2735,7 +2729,6 @@ def ask_orchestrator(store: Store, who: Who, project: str, question: str) -> Row
         store.add(
             'lead_questions', id=id, project=project, lead=crew.ORCHESTRATOR, person='', asker=who.name,
             asker_lead='', question=question, read_hash=_digest(read), woke=0, told=None, at=now(),
-            session=who.session if worker else '',
         )  # fmt: skip
         if not waits:
             _tell_question(store, who, project, id, who.name, question, woke=not at_work)
@@ -2807,19 +2800,7 @@ def answer_question(store: Store, who: Who, id: str, answer: str) -> Row:
                          answer, now(), id):  # fmt: skip
             raise Refused('That question has its answer already.', 409)
         _keep(store, row['project'], crew.ORCHESTRATOR, f'To {row["asker"]}: {answer}')
-    if not row['session']:
-        return {'id': id, 'answered': True}
-    # A session Kairos started does not come back to read: the answer is sent to it, which wakes it.
-    sent = f'The orchestrator answers your question "{row["question"][:200]}":\n\n{answer}'
-    try:
-        say(store, who, row['session'], sent)
-    except Refused as no:
-        told = (
-            f'Kept as your answer, but it could not be sent to the session now: {no.said} Send it with'
-            ' `message_session` once that has changed.'
-        )
-        return {'id': id, 'answered': True, 'sent': False, 'told': told}
-    return {'id': id, 'answered': True, 'sent': True}
+    return {'id': id, 'answered': True}
 
 
 def orchestrator_reply(store: Store, who: Who, id: str, read: str) -> Row:
@@ -2830,8 +2811,7 @@ def orchestrator_reply(store: Store, who: Who, id: str, read: str) -> Row:
     if row is None:
         raise missing('That question')
     who.may_use(row['project'])
-    asked_it = who.by_hand or (who.session is not None and who.session == row['session'])
-    if not (asked_it and read and hmac.compare_digest(_digest(read), row['read_hash'])):
+    if not (who.by_hand and read and hmac.compare_digest(_digest(read), row['read_hash'])):
         raise Refused('That is not your question.', 403)
     return {'id': id, 'question': row['question'], 'answer': row['answer']}
 
