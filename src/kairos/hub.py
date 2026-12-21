@@ -388,6 +388,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/overview')
     def overview(who: Who = person) -> Row:
+        machines = floor.machines_for(store, who)
         return {
             'me': {'owner': who.owner, 'name': who.name, 'id': who.people[0] if who.people else ''},
             'projects': [
@@ -410,7 +411,8 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 for a in asks.waiting(store, who)
             ],
             'on_its_way': [{**a, 'on_its_way': True} for a in floor.on_its_way(store, who)],
-            'machines': floor.machines_for(store, who),
+            'machines': machines,
+            'plans': floor.plans_of(machines),  # the Claude plans, each once, with the machines that use it
             'version': __version__,
             'sessions': floor.sessions(store, who),
             'at': now(),

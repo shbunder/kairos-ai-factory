@@ -80,6 +80,7 @@ FOLDER = 1000  # signs of a folder or a repository address a machine gives
 MANY = 100  # names a machine may list: its agents and its repositories
 SEEN = 200  # sessions a machine may list in one report: more and the report is refused
 LINES = 8000  # signs of the plan and the windows of the Claude plan, as JSON
+ACCOUNT = 64  # signs of the mark of a Claude account a machine gives: a hash, in hex
 SETUP = 20000  # signs of what a machine says of the setup of its repositories, as JSON
 ROLES = Path(__file__).parent / 'roles'
 # Why a session failed, as its runner says it. Only a reason that passes may be tried again, and only when
@@ -122,14 +123,37 @@ def _allows(one: Row, repos: list[Row], sees: Callable[[str], bool]) -> Row:
     return {'allows': [row['id'] for row in repos if sees(row['id']) and projects.allowed(row['repo'], told)]}
 
 
+def _together(every: list[Row]) -> dict[str, list[str]]:
+    """Each machine that gives a mark of a Claude account, by id: the ids of the machines that give the same
+    mark, the machine itself among them. A machine that gives none is with nobody, so it is not here."""
+    by_mark: dict[str, list[str]] = {}
+    for one in every:
+        if mark := one['report'].get('account'):
+            by_mark.setdefault(mark, []).append(one['id'])
+    return {
+        one['id']: sorted(by_mark[one['report']['account']]) for one in every if one['report'].get('account')
+    }
+
+
+def _told_of(report: Row, who: Who) -> Row:
+    """What of a machine's report this viewer may be told: the mark of its Claude account is the owner's."""
+    return _run_as_for({k: v for k, v in report.items() if k != 'account' or who.owner}, who)
+
+
 def machines_for(store: Store, who: Who) -> list[Row]:
     """What somebody sees of them. The machines are the owner's: others see which are there and on, how full
-    the plan is, and what is set up for their own projects."""
+    the plan is, which machines share a plan, and what is set up for their own projects. Only the owner is
+    told the mark of a Claude account."""
     every = machines(store)
     repos = store.all("SELECT id, repo FROM projects WHERE repo != ''")
+    together = _together(every)
     if not who.bound:
         return [
-            {**one, 'report': {**_run_as_for(one['report'], who), **_allows(one, repos, lambda _: True)}}
+            {
+                **one,
+                'report': {**_told_of(one['report'], who), **_allows(one, repos, lambda _: True)},
+                'together': together.get(one['id'], []),
+            }
             for one in every
         ]
     if not who.roles:
@@ -142,8 +166,41 @@ def machines_for(store: Store, who: Who) -> list[Row]:
         setup = one['report'].get('setup') or {}
         report['setup'] = {k: v for k, v in setup.items() if who.sees(k)}
         report.update(_allows(one, repos, who.sees))
-        out.append({**{k: one[k] for k in ('id', 'name', 'kind', 'on', 'seen')}, 'report': report})
+        out.append({
+            **{k: one[k] for k in ('id', 'name', 'kind', 'on', 'seen')},
+            'report': report,
+            'together': together.get(one['id'], []),
+        })  # fmt: skip
     return out
+
+
+def plans_of(machines_: list[Row]) -> list[Row]:
+    """The Claude plans, each shown once: the machines that share an account are named together, and show the
+    numbers of the newest reading among those that are on. With none on, the newest there is, and `from` says
+    when it was read; an off machine never brings older numbers forward. A machine that gives no mark stands
+    by itself, and a plan that no machine has read is not shown."""
+    groups: dict[tuple[str, ...], list[Row]] = {}
+    for one in machines_:
+        groups.setdefault(tuple(one.get('together') or [one['id']]), []).append(one)
+    out = []
+    for members in groups.values():
+        readable = [one for one in members if one['report'].get('plan')]
+        on = [one for one in readable if one['on']]
+        pool = on or readable
+        if not pool:
+            continue
+        best = max(pool, key=_read_at)
+        out.append({
+            'machines': [{'id': one['id'], 'name': one['name'], 'on': one['on']} for one in members],
+            'plan': best['report']['plan'],
+            'from': None if on else _read_at(best),
+        })  # fmt: skip
+    return out
+
+
+def _read_at(one: Row) -> float:
+    """When the plan of a machine was read: the time its runner gives for the numbers, else its report's."""
+    return max((line.get('seen') or 0 for line in one['report'].get('plan') or []), default=0) or one['seen']
 
 
 def one_machine(store: Store, name: str) -> Row:
@@ -282,10 +339,13 @@ def leave(store: Store, name: str) -> None:
 
 
 def _is_plan(value: Any) -> bool:
+    """Each line: its percent, its reset in unix seconds or none, and when it was read (`seen`, unix seconds).
+    A runner that does not say when is an older one, and then the time of its report counts."""
     return type(value) is list and all(
         type(line) is dict
         and type(line.get('percent', 0)) in (int, float)
         and type(line.get('reset_at')) in (int, float, type(None))
+        and type(line.get('seen', 0)) is int
         for line in value
     )
 
@@ -377,6 +437,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'setup': _sized(lambda v: type(v) is dict, SETUP),
     'repos': _is_names,
     'run_as': lambda v: type(v) is str,  # a word of RUN_AS, or not known: see _kept
+    'account': lambda v: _fits(v, ACCOUNT),  # the mark of the Claude account: owner only, see machines_for
 }
 
 
@@ -396,6 +457,7 @@ _SHAPE: dict[str, Callable[[Any], bool]] = {
     'signed_in_until': lambda v: type(v) in (int, float),
     'setup': lambda v: type(v) is dict,
     'repos': _shape_names,
+    'account': lambda v: type(v) is str,
 }
 
 

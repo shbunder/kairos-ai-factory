@@ -30,7 +30,7 @@ const project = {
   },
 };
 const overview = {
-  me: { owner: true }, projects: [project], machines: [], sessions: [], asks: [], on_its_way: [],
+  me: { owner: true }, projects: [project], machines: [], sessions: [], asks: [], on_its_way: [], plans: [],
 };
 window.fetch = async (url) => {
   const body = String(url).includes('tickets') ? tickets : String(url).includes('overview') ? overview : [];

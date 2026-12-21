@@ -28,6 +28,7 @@ const project = {
 };
 const overview = {
   me: { owner: true }, projects: [project], machines: __MACHINES__, sessions: [], asks: [], on_its_way: [],
+  plans: [],
 };
 window.fetch = async (url) => {
   const body = String(url).includes('overview') ? overview : [];
