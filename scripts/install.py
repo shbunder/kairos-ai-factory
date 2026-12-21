@@ -107,7 +107,8 @@ def install() -> None:
         _must_be_main(head)
         _run_check()  # before anything is changed: a refusal here leaves the folders and the link as they are
         _tidy()
-        version = f'0.2.{_git("rev-list", "--count", "HEAD")}+{head[:7]}'
+        # as build_version.py: the g keeps a commit of digits alone from losing its zeros (KAI-256)
+        version = f'0.2.{_git("rev-list", "--count", "HEAD")}+g{head[:7]}'
         BEFORE.mkdir(parents=True, exist_ok=True)
         BEFORE.chmod(0o700)
         work = Path(tempfile.mkdtemp(prefix='build-', dir=STATE))
