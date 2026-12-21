@@ -190,13 +190,22 @@ def _chromium() -> str | None:
 
 
 CHROME = _chromium()
-needs_chromium = pytest.mark.skipif(CHROME is None, reason='no Chromium that starts here (set KAIROS_CHROME)')
+# make check sets KAIROS_CHROME_REQUIRED=1: there a page test that cannot start Chromium fails, never skips.
+# (KAI-247: skipped, so the landing's check passed with a page that threw on every project.)
+REQUIRED = os.environ.get('KAIROS_CHROME_REQUIRED') == '1'
+needs_chromium = pytest.mark.skipif(
+    CHROME is None and not REQUIRED, reason='no Chromium that starts here (set KAIROS_CHROME)'
+)
 
 
 class Browser:
     """One page of headless Chromium, driven through the DevTools protocol."""
 
     def __init__(self, folder: Path, width: int, height: int, theme: str) -> None:
+        if CHROME is None:
+            pytest.fail(
+                'no Chromium that starts here: set KAIROS_CHROME, or LD_LIBRARY_PATH for its libraries'
+            )
         folder.mkdir(parents=True)
         (folder / 'web').symlink_to(WEB)
         (folder / 'harness.html').write_text(HARNESS)
