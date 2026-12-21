@@ -64,6 +64,7 @@ TOLD = (
 class ClaudeCloud(ClaudeCode):
     id = 'claude-cloud'
     far = True
+    place = "Claude's cloud"
     look = 45.0  # seconds between two looks at a session that is at work
 
     def there(self) -> bool:

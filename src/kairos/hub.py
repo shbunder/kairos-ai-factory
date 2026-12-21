@@ -387,6 +387,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/overview')
     def overview(who: Who = person) -> Row:
+        machines = floor.machines_for(store, who)
         return {
             'me': {'owner': who.owner, 'name': who.name, 'id': who.people[0] if who.people else ''},
             'projects': [
@@ -409,7 +410,8 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 for a in asks.waiting(store, who)
             ],
             'on_its_way': [{**a, 'on_its_way': True} for a in floor.on_its_way(store, who)],
-            'machines': floor.machines_for(store, who),
+            'machines': machines,
+            'plans': floor.plans_of(machines),  # the Claude plans, each once, with the machines that use it
             'version': __version__,
             'sessions': floor.sessions(store, who),
             'at': now(),
@@ -637,7 +639,7 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
         session would answer for the owner; one of a session ends with it."""
         who = door.program(request)
         if who.kind != 'agent' or who.session:
-            raise Refused('It must be a key for Claude Code, made under Settings, Connect Claude Code.', 403)
+            raise Refused('It must be a key for Claude Code, made under Settings, Connect a computer.', 403)
         return {'project': who.project}
 
     @hub.post('/api/agent/bring/{word}')

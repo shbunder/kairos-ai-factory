@@ -100,6 +100,7 @@ def _overview(asks: list[dict[str, Any]], on_its_way: list[dict[str, Any]] | Non
         'sessions': [],
         'asks': asks,
         'on_its_way': on_its_way or [],
+        'plans': [],
     }
 
 

@@ -1,8 +1,9 @@
 // Settings: of the factory (look, machines, keys) and of one project (states, limits, who works).
 import { html, Strip, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast } from './lib.js';
-import { Machine } from './home.js';
+import { Machines } from './home.js';
 import { Schedule } from './schedule.js';
 import { Pages } from './screens.js';
+import { runsOn, chosen, valueOf, labelOf, worksWith, farNote, placeOf } from './places.js';
 
 export const idOf = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 30).replace(/-+$/, '');
 const hasTickets = (one) => one.id !== 'orchestrator';
@@ -40,37 +41,84 @@ export function Settings({ overview, look, setLook }) {
   const { owner, name } = overview.me;
   const { data: keys, again } = useData('keys', '', ['machines', 'keys', 'people']);
   const makes = owner || overview.projects.some((p) => p.role === 'member');
-  const [making, setMaking] = useState(null);
+  const [making, setMaking] = useState(false);
   const [note, setNote] = useState(typeof Notification === 'undefined' ? 'none' : Notification.permission);
-  return html`<div class="head"><h1>Settings</h1></div><div class="scroll"><div class="page">
+  return html`<div class="head"><h1>Settings</h1>${makes && html`<span class="grow"></span><button class="btn main-act" onClick=${() => setMaking(true)}><${Icon} name="plus" size=${14} />Connect a computer</button>`}</div><div class="scroll"><div class="page">
     <section class="sec" style="margin-top:0"><h2>Look</h2><div class="form">
       <div class="row"><span class="grow">Light instead of dark</span><${Switch} label="Light" on=${look.theme === 'light'} set=${(on) => setLook({ ...look, theme: on ? 'light' : 'dark' })} /></div>
       <div class="row"><span class="grow">Pages on the right, conversation on the left</span><${Switch} label="Pages on the right" on=${look.right} set=${(right) => setLook({ ...look, right })} /></div>
       ${note !== 'none' && html`<div class="row"><span class="grow">Tell me on this device when something waits for me<br /><small>${note === 'denied' ? 'This browser blocks it. Allow notifications for this site first.' : 'Works while Kairos is open, also in the background.'}</small></span><${Switch} label="Notifications" on=${look.notify && note === 'granted'} set=${async (on) => { if (on && note !== 'granted') setNote(await Notification.requestPermission()); setLook({ ...look, notify: on }); }} /></div>`}</div></section>
     ${!owner && html`<section class="sec"><h2>You</h2><p class="dim">You are here as ${name}. That name stands under what you do.</p><p style="margin-top:12px"><a class="btn" href="/cdn-cgi/access/logout" target="_self"><${Icon} name="log-out" size=${14} />Sign out</a></p></section>`}
     ${owner && html`<${People} projects=${overview.projects} />
-    <section class="sec"><h2>Machines<span class="grow"></span><button class="btn" onClick=${() => setMaking('machine')}><${Icon} name="plus" size=${14} />Let a machine join</button></h2>
-      ${overview.machines.length ? html`<div class="machines">${overview.machines.map((m) => html`<${Machine} key=${m.id} m=${m} kairos=${overview.version} />`)}</div>` : html`<p class="dim">Work happens on your own machines, under your own Claude sign-in. Each one calls the factory; the factory never calls a machine.</p>`}
+    <section class="sec"><h2>Machines</h2>
+      ${overview.machines.length ? html`<${Machines} machines=${overview.machines} plans=${overview.plans} kairos=${overview.version} />` : html`<p class="dim">Work happens on your own machines, under your own Claude sign-in. Each one calls the factory; the factory never calls a machine.</p>`}
       ${overview.version && html`<p class="faint" style="font-size:12px;margin-top:12px">The factory runs Kairos ${overview.version}. A machine gets work only with that same version.</p>`}</section>
 `}
-    ${makes && html`<section class="sec"><h2>Claude Code<span class="grow"></span><button class="btn" onClick=${() => setMaking('agent')}><${Icon} name="plus" size=${14} />Connect Claude Code</button></h2><p class="dim" style="max-width:70ch">With the Kairos plugin, every Claude session you open yourself can read and change tickets and documents too${owner ? ', and can bring a new project in' : ', in the projects you are a member of. It shows here under your name'}.</p>
+    ${makes && html`<section class="sec"><h2>Claude Code</h2><p class="dim" style="max-width:70ch">With the Kairos plugin, every Claude session you open yourself can read and change tickets and documents too${owner ? ', and can bring a new project in' : ', in the projects you are a member of. It shows here under your name'}.</p>
       <p class="dim" style="max-width:70ch;margin-top:8px">The plugin does not renew itself. To bring the newest to a machine that has it, run this there, and then open its Claude sessions again. It needs no key.</p><${Copy} text="claude plugin marketplace update kairos && claude plugin update kairos@kairos" /></section>`}
     ${(makes || keys?.length > 0) && html`<section class="sec"><h2>Keys</h2>${!keys?.length ? html`<p class="dim">You have no keys.</p>` : html`<div class="wide"><table class="table mid"><thead><tr><th>For</th>${owner && html`<th>Whose</th>`}<th>Kind</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody>${keys.map((k) => html`<tr key=${k.id}><td>${k.name}</td>${owner && html`<td>${k.whose || 'Yours'}</td>`}<td class="dim">${{ owner: 'You', machine: 'Machine', agent: 'Claude Code' }[k.kind]}${k.project ? `, ${k.project} only` : ''}</td><td class="dim">${ago(k.created)}</td><td class="dim">${k.used ? ago(k.used) : 'Never'}</td><td style="text-align:right">${k.kind !== 'owner' && html`<button class="btn quiet stop" onClick=${async () => { if (confirm(`End the key for ${k.name}? Whatever uses it stops working at once.`)) { await act('DELETE', `keys/${k.id}`); again(); } }}>End</button>`}</td></tr>`)}</tbody></table></div>`}
       ${owner && html`<p style="margin-top:18px"><button class="btn" onClick=${async () => { await act('POST', 'sign-out'); location.assign('/'); }}><${Icon} name="log-out" size=${14} />Sign out on this device</button></p>`}</section>`}
-  </div></div>${making && html`<${NewKey} kind=${making} owner=${owner} close=${() => { setMaking(null); again(); }} />`}`;
+  </div></div>${making && html`<${NewKey} owner=${owner} close=${() => { setMaking(false); again(); }} />`}`;
 }
 
-function NewKey({ kind, owner, close }) {
+const SLUG = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+// One computer: for work, for its person's own Claude sessions, or both. Each key is made once and shown once,
+// in the order the command asks for them: the machine's first, then the one for Claude Code.
+function NewKey({ owner, close }) {
   const [name, set] = useState('');
-  const [made, setMade] = useState(null);
-  const machine = kind === 'machine';
-  const address = made?.address || location.origin;
-  return html`<${Dialog} title=${machine ? 'Let a machine join' : 'Connect Claude Code'} close=${close} onSubmit=${async () => { if (!made) setMade(await act('POST', 'keys', { kind, name: machine ? name.toLowerCase().replace(/[^a-z0-9]+/g, '-') : name })); }}>
-    ${!made ? html`<label class="lab"><span>${machine ? 'A short name for its key. Kairos shows the name the machine gives itself.' : 'Where this Claude Code runs'}</span><input class="field" placeholder=${machine ? 'home-server' : 'my laptop'} value=${name} onInput=${(e) => set(e.target.value)} /></label><div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!name.trim()}>Make a key</button></div>`
-    : html`<p class="dim">The key is shown only now. Paste it when the command asks for it, and never type it in a command.</p><${Copy} text=${made.key} /><p class="dim">${machine ? 'On that machine, where Claude Code is signed in and git can reach your repositories:' : 'In a terminal where Claude Code runs:'}</p><ol class="steps">
-        ${machine ? html`<li>Install Kairos.<${Copy} text=${`uv tool install ${KAIROS}`} /></li><li>Join, and say which repositories may be worked on there.<${Copy} text=${`kairos join ${address} --repo 'github.com/YOUR-NAME/*'`} />It asks for the key.</li><li>Start working.<${Copy} text="kairos runner" /></li><li>To let the sessions you open there yourself reach the factory too, close this and press <b>Connect Claude Code</b>.</li>`
-        : html`<li>On a machine that joined:<${Copy} text="kairos connect" />On any other, with uv:<${Copy} text=${`uvx --from ${KAIROS} kairos connect ${address}`} />It asks for the key, and adds the Kairos plugin.</li><li>${owner ? 'In a project\'s folder, start Claude and ask: “Onboard this project to Kairos”.' : 'In the folder of one of your projects, start Claude and ask what is ready to work on.'}</li>`}</ol>
-      <div class="row"><span class="grow"></span><button type="button" class="btn main-act" onClick=${close}>Done</button></div>`}<//>`;
+  const [work, setWork] = useState(true);
+  const [own, setOwn] = useState(true);
+  const [made, setMade] = useState(null); // { address, work, own, machine, agent }; a key that is not wanted stays ''
+  const [trouble, setTrouble] = useState('');
+  const [busy, setBusy] = useState(false);
+  const id = SLUG(name);
+  const job = owner && work; // a member's only choice is their own sessions: a machine is the owner's to let in
+  const plugin = !owner || own;
+  const one = async (kind) => {
+    try { return await call('POST', 'keys', { kind, name: id }); } catch (problem) { setTrouble(problem.message); return null; }
+  };
+  const start = async () => {
+    if (busy) return;
+    setBusy(true); setTrouble('');
+    try {
+      let mine = made || { address: location.origin, work: job, own: plugin, machine: '', agent: '' };
+      if (mine.work && !mine.machine) {
+        const got = await one('machine');
+        if (!got) return;
+        mine = { ...mine, address: got.address || location.origin, machine: got.key };
+      }
+      if (mine.own && !mine.agent) {
+        const got = await one('agent');
+        if (!got) { if (mine.machine) setMade(mine); return; } // the machine's key stays, and is not made again
+        mine = { ...mine, address: got.address || mine.address, agent: got.key };
+      }
+      setMade(mine);
+    } finally { setBusy(false); }
+  };
+  const complete = made && (!made.work || made.machine) && (!made.own || made.agent);
+  const both = made?.work && made?.own;
+  return html`<${Dialog} title="Connect a computer" close=${close} onSubmit=${start}>
+    ${!made ? html`<label class="lab"><span>Its name. Short letters, such as home-server; it is the name of its keys.</span><input class="field" placeholder="home-server" value=${name} onInput=${(e) => set(e.target.value)} /></label>
+      ${owner ? html`<p class="dim">What it is for. Both can be on.</p>
+      <div class="row"><span class="grow">Kairos may start work here<br /><small>The runner: this computer takes tickets and works on them, under its own Claude sign-in. Its key only takes work.</small></span><${Switch} label="Kairos may start work here" on=${work} set=${setWork} /></div>
+      <div class="row"><span class="grow">My own Claude sessions here can use Kairos<br /><small>The Kairos plugin in Claude Code: each session you open here can read and change tickets and documents, as you. It has a key of its own.</small></span><${Switch} label="My own Claude sessions here can use Kairos" on=${own} set=${setOwn} /></div>`
+      : html`<p class="dim">My own Claude sessions here can use Kairos: the Kairos plugin in Claude Code, with a key of its own, in the projects you are a member of.</p>`}
+      ${trouble && html`<p class="c-trouble row" style="align-items:flex-start"><${Icon} name="triangle-alert" size=${14} /><span>${trouble}</span></p>`}
+      <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!id || !(job || plugin) || busy}>${job && plugin ? 'Make the keys' : 'Make the key'}</button></div>`
+    : html`<${Made} made=${made} owner=${owner} complete=${complete} both=${both} trouble=${trouble} busy=${busy} close=${close} />`}<//>`;
+}
+
+// The keys of a computer, each shown once in the order the command asks for them, then the steps for what was chosen.
+function Made({ made, owner, complete, both, trouble, busy, close }) {
+  return html`<p class="dim">The keys are shown only now. Paste each one when the command asks for it, and never type one in a command.</p>
+    ${made.machine && html`<p class="dim">${made.agent ? 'The machine\'s key. The command asks for it first:' : 'The machine\'s key:'}</p><${Copy} text=${made.machine} />`}
+    ${made.agent && html`<p class="dim">${made.machine ? 'The key for Claude Code. The command asks for it second:' : 'The key for Claude Code:'}</p><${Copy} text=${made.agent} />`}
+    ${!complete && trouble && html`<p class="c-trouble row" style="align-items:flex-start"><${Icon} name="triangle-alert" size=${14} /><span>The key for Claude Code could not be made: ${trouble}. The key above is kept, and is not made again: make only the one for Claude Code.</span></p>`}
+    ${complete && html`<ol class="steps">${made.work && html`<li>Install Kairos.<${Copy} text=${`uv tool install ${KAIROS}`} /></li><li>Join, and say which repositories may be worked on there.<${Copy} text=${`kairos join ${made.address} --repo 'github.com/YOUR-NAME/*'${both ? ' --connect' : ''}`} />${both ? 'It asks for the machine\'s key, then for the key for Claude Code.' : 'It asks for the key.'}</li><li>Start working.<${Copy} text="kairos runner" /></li>`}
+      ${made.own && !made.work && html`<li>On a computer that joined:<${Copy} text="kairos connect" />On any other, with uv:<${Copy} text=${`uvx --from ${KAIROS} kairos connect ${made.address}`} />It asks for the key, and adds the Kairos plugin.</li>`}
+      ${made.own && html`<li>${owner ? 'In a project\'s folder, start Claude and ask: “Onboard this project to Kairos”.' : 'In the folder of one of your projects, start Claude and ask what is ready to work on.'}</li>`}</ol>`}
+    <div class="row"><span class="grow"></span>${complete ? html`<button type="button" class="btn main-act" onClick=${close}>Done</button>` : html`<button type="button" class="btn quiet" onClick=${close}>Close</button><button class="btn main-act" disabled=${busy}>Make the key for Claude Code</button>`}</div>`;
 }
 
 // What is set up for this project on each machine, and what is missing, with what to do about it.
@@ -79,7 +127,8 @@ function Setup({ project, machines }) {
     const found = (m.report.setup || {})[project.id];
     if (!m.on) return ['off', 'This machine is off.'];
     if (!found && (m.report.allows || []).includes(project.id)) return ['wait', 'Allowed, not fetched yet. The runner fetches it on its next round.'];
-    if (!found) return ['off', html`Not worked on here. To allow it, add <span class="mono">${project.repo}</span> to <span class="mono">repos</span> in <span class="mono">~/.config/kairos/runner.toml</span> on this machine and start the runner again.`];
+    if (!found && !project.repo_line) return ['off', html`Not worked on here, and no line of <span class="mono">repos</span> can allow it: a runner cannot compare this address with one. Give the repository a plain address, such as <span class="mono">https://github.com/me/thing.git</span>.`];
+    if (!found) return ['off', html`Not worked on here. To allow it, add <span class="mono">${project.repo_line}</span> to <span class="mono">repos</span> in <span class="mono">~/.config/kairos/runner.toml</span> on this machine and start the runner again.`];
     if (found.fetch) return ['bad', html`Cannot get the repository: <span class="mono">${found.fetch}</span>`];
     if (found.push) return ['bad', html`Can read but not push, so work done here would stay here. Give this machine a key for the repository's server, or a <span class="mono">[rewrite]</span> in its runner.toml. Git said: <span class="mono">${found.push}</span>`];
     return ['good', 'Ready: fetched, and it can push.'];
@@ -99,6 +148,21 @@ function RoleText({ project, one, close }) {
     <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!role?.text.trim()}>Save the text</button></div><//>`;
 }
 
+// A choice of "Runs on" sets the machine, and the agent when it is a place outside the machine.
+const placeChoice = (machines, one, value, project) => {
+  const [saved, program] = value.split('|');
+  const option = runsOn(machines, { project, lead: !hasTickets(one) }).find((o) => o.value === value) || { value, machine: saved, agent: program ?? null };
+  const { machine, agent } = chosen(machines, option, { machine: one.machine, agent: one.runs }, project);
+  return { machine, runs: agent };
+};
+
+// Works with is shown only where there is a real choice between the programs that work on the machine itself, or
+// where a saved program is not among them (it stays visible). Nothing is shown for a place outside the machine.
+const worksOffered = (machines, one) => {
+  const local = worksWith(machines, one.machine);
+  return !placeOf(machines, one.machine, one.runs) && (local.length > 1 || (!!one.runs && !local.includes(one.runs)));
+};
+
 function Workers({ project, s, set, machines }) {
   const [reading, setReading] = useState(null);
   const [name, setName] = useState('');
@@ -109,8 +173,9 @@ function Workers({ project, s, set, machines }) {
   return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">The orchestrator hands the tickets to the others and takes none itself. Every other session is one run of one agent on one ticket. Model: a name Claude Code knows, such as sonnet or opus; empty is what that machine uses.</p>
     <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Runs on</th><th>Works with</th><th>At once</th><th>Model</th><th></th><th></th></tr></thead><tbody>${s.agents.map((one) => html`<tr key=${one.id}>
       <td><input class="field" style="width:150px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
-      <td><select class="field" style="width:170px" aria-label=${`Where ${one.name} runs`} value=${one.machine || ''} onChange=${(e) => change(one, { machine: e.target.value })}><option value="">As the project</option>${machines.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</select></td>
-      <td><select class="field" style="width:130px" aria-label=${`Coding agent of ${one.name}`} value=${one.runs || ''} onChange=${(e) => change(one, { runs: e.target.value })}><option value="">As the project</option>${[...new Set([...machines.flatMap((m) => m.report.agents || []), one.runs].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select></td>
+      <td><${Places} label=${`Where ${one.name} runs`} width="200px" machines=${machines} machine=${one.machine} agent=${one.runs} lead=${!hasTickets(one)} set=${(value) => change(one, placeChoice(machines, one, value, false))} />
+        ${farNote(machines, one.machine, one.runs) && html`<small class="dim" style="display:block;max-width:34ch;margin-top:3px">${farNote(machines, one.machine, one.runs)}</small>`}</td>
+      <td>${worksOffered(machines, one) && html`<select class="field" style="width:130px" aria-label=${`Coding agent of ${one.name}`} value=${one.runs || ''} onChange=${(e) => change(one, { runs: e.target.value })}><option value="">As the project</option>${[...new Set([...worksWith(machines, one.machine), one.runs].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select>`}</td>
       <td>${hasTickets(one) && html`<input class="field" type="number" min="0" style="width:76px" placeholder="Any" aria-label=${`How many ${one.name} does at once`} value=${one.at_once || ''} onInput=${(e) => change(one, { at_once: Number(e.target.value) })} />`}</td>
       <td><input class="field mono" style="width:120px" placeholder="The machine's" aria-label=${`Model of ${one.name}`} value=${one.model || ''} onInput=${(e) => change(one, { model: e.target.value.trim() })} /></td>
       <td><button type="button" class="btn quiet" onClick=${() => setReading(one)}>Role text</button></td>
@@ -120,6 +185,14 @@ function Workers({ project, s, set, machines }) {
 }
 
 const Worker = ({ label, value, agents, set }) => html`<select class="field" style="width:130px" aria-label=${label} value=${value || ''} onChange=${(e) => set(e.target.value)}><option value="">Nobody</option>${agents.filter(hasTickets).map((one) => html`<option value=${one.id}>${one.name}</option>`)}${value && !agents.some((one) => one.id === value) && html`<option value=${value}>${value}</option>`}</select>`;
+
+// A select of places: the choices, with a choice that is saved but not offered now kept in the list.
+const Places = ({ label, machines, machine, agent, project, lead, set, width }) => {
+  const options = runsOn(machines, { project, lead });
+  const value = valueOf(machines, machine, agent);
+  if (!options.some((o) => o.value === value)) options.push({ value, label: labelOf(machines, machine, agent, project) });
+  return html`<select class="field" style="width:${width}" aria-label=${label} value=${value} onChange=${(e) => set(e.target.value)}>${options.map((o) => html`<option value=${o.value}>${o.label}</option>`)}</select>`;
+};
 
 // The two ceilings stay as they were typed until Save, also empty or halfway a number. The hub says what they must be.
 const number = (typed) => (typed === '' ? '' : Number(typed));
@@ -151,7 +224,9 @@ export function ProjectSettings({ project, overview, refresh, part }) {
     ${at === '' && html`    <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => setAbout(e.target.value)} /></label>
     <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => setRepo(e.target.value)} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
     <${Setup} project=${project} machines=${overview.machines} />
-    <div class="pair"><label class="lab"><span>Machine, also for the orchestrator</span><select class="field" value=${s.machine} onChange=${put('machine')}><option value="">Any that is on</option>${overview.machines.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</select></label>
+    <div class="pair"><label class="lab"><span>Runs on, also for the orchestrator</span><${Places} label="Where the project runs" width="100%" machines=${overview.machines} machine=${s.machine} agent=${s.agent} project=${true} set=${(value) => { const made = placeChoice(overview.machines, { machine: s.machine, runs: s.agent, id: 'project' }, value, true); set({ ...s, machine: made.machine, agent: made.runs }); }} />
+        ${farNote(overview.machines, s.machine, s.agent) && html`<small class="dim" style="display:block;margin-top:3px">${farNote(overview.machines, s.machine, s.agent)} The orchestrator stays on a program of its machine.</small>`}
+        ${worksOffered(overview.machines, { machine: s.machine, runs: s.agent }) && html`<select class="field" style="margin-top:8px" aria-label="Works with, for the project" value=${s.agent} onChange=${put('agent')}>${[...new Set([...worksWith(overview.machines, s.machine), s.agent].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select>`}</label>
       <label class="lab"><span>What a session may do without asking</span><select class="field" value=${s.permission_mode} onChange=${put('permission_mode')}><option value="auto">Claude judges each step, and asks when unsure</option><option value="acceptEdits">Change files; ask for the rest</option><option value="manual">Ask for everything</option><option value="dontAsk">Only what is allowed; never ask</option><option value="plan">Plan only</option></select></label></div>
     <label class="lab"><span>Getting a fresh copy ready to work in</span><input class="field mono" placeholder="make setup" value=${s.setup} onInput=${put('setup')} /></label>
     <label class="lab"><span>The project's check, run before a ticket is called built</span><input class="field mono" placeholder="make check" value=${s.check} onInput=${put('check')} /></label>

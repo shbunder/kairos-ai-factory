@@ -13,7 +13,7 @@ systemctl --user enable --now kairos-hub kairos-backup.timer
 loginctl enable-linger      # keep going when you are not logged in
 ```
 
-Sign in at http://127.0.0.1:7450 with the key in `~/.kairos/owner.key`. Then **Settings**, *Let a machine join*, and:
+Sign in at http://127.0.0.1:7450 with the key in `~/.kairos/owner.key`. Then **Settings**, *Connect a computer*, with *Kairos may start work here* ticked, and:
 
 ```sh
 kairos join http://127.0.0.1:7450 --repo 'github.com/me/*'
@@ -26,8 +26,8 @@ systemctl --user enable --now kairos-runner
 
 | Line | Meaning |
 |---|---|
-| `repos` | Which repositories may be worked on here |
-| `agents` | Which coding agents may work for this machine: `["claude-code"]` unless you say otherwise. Add `"claude-cloud"` to let it start sessions in Claude's cloud |
+| `repos` | Which repositories may be worked on here, in the short form the settings page shows: `github.com/me/thing` for one, `github.com/me/*` for all of one owner's. A whole address such as `https://github.com/me/thing.git` does not work here: no machine reads it that way |
+| `agents` | Which coding agents may work for this machine: `["claude-code"]` unless you say otherwise. Add `"claude-cloud"` to offer this machine's Claude's cloud: the project's settings then list it under *Runs on*, as *Claude's cloud, through* this machine. Nothing is switched on by default |
 | `room` | How many sessions at once. One that waits for you does not count, up to this same number of them |
 | `horae` | How many of those may be sessions on a schedule, the Horae. 1 when the line is not there |
 | `root` | Where the clones and folders go, `~/kairos` unless you say otherwise. Only one runner works on a root at a time: a second one on it says so, waits a minute for the first to end, then stops, and leaves the first one's sessions alone. Two roots on one machine are two runners |
@@ -66,11 +66,11 @@ A machine that reaches GitHub with an SSH key, while the project gives an `https
 
 A project whose `https` address asks for a sign-in gets the credential helper that the owner's `~/.gitconfig` names for that address (`git config --global credential.helper ...`, or `gh auth setup-git` for GitHub). The runner hands that helper to git and reads nothing else of the file. Without a helper that works there, the project is refused, and its address must be an ssh one (`git@`) with an ssh key. A session can write `~/.gitconfig` too, as its user, until sessions have a user of their own (KAI-227).
 
-A machine that starts sessions in Claude's cloud needs `tmux` (`sudo apt install tmux`, `brew install tmux`). Nothing else does.
+A machine that starts sessions in Claude's cloud needs `tmux` (`sudo apt install tmux`, `brew install tmux`). Nothing else does. Only a machine whose `runner.toml` lists `"claude-cloud"` under `agents` is offered there: the page does not show the cloud for any other, and only you, on that machine, decide to add it.
 
 ## Claude Code on a machine that joined
 
-The sessions Kairos starts reach the board by themselves. For the ones you open yourself, make a key under **Settings**, *Connect Claude Code*, and on that machine run:
+The sessions Kairos starts reach the board by themselves. For the ones you open yourself, press **Settings**, *Connect a computer*, tick *My own Claude sessions here can use Kairos*, and on that machine run:
 
 ```sh
 kairos connect
@@ -173,4 +173,4 @@ The page in your browser is the new one when you next load it, also behind a doo
 Not ready yet. The units, the polkit rule and the slot program are in `deploy/session-user/` and `src/kairos/runner/slot.py`, and
 they are tested, but a server does not run its sessions as a user of its own yet: the notes and the work folders are not shared
 with that user, and its cloud session still runs as the runner. A runner whose `runner.toml` names `session_user` says that this
-is not ready yet, and starts no session. So do not set `session_user`. Until the second half is built, sessions run as the user of the runner, as before.
+is not ready yet, starts no session, and offers no Claude's cloud. So do not set `session_user`. Until the second half is built, sessions run as the user of the runner, as before.

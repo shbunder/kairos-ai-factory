@@ -118,7 +118,7 @@ def _open(
     monkeypatch: pytest.MonkeyPatch, open_page: Callable[..., Browser], view: str, width: int, theme: str
 ) -> list[dict[str, Any]]:
     """The page as this viewer sees it, in this theme, with the cards it shows."""
-    overview = {**VIEWS[view], 'projects': [], 'asks': [], 'sessions': [], 'on_its_way': []}
+    overview = {**VIEWS[view], 'projects': [], 'asks': [], 'sessions': [], 'on_its_way': [], 'plans': []}
     look = {'theme': theme, 'right': False, 'notify': False}
     html = PAGE.replace('__LOOK__', json.dumps(json.dumps(look))).replace(
         '__OVERVIEW__', json.dumps(overview)
