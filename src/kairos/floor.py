@@ -697,19 +697,34 @@ def _pick_machine(store: Store, settings: Row, wish: str, role: str) -> str:
     return able[0]['id']
 
 
-def _able_machines(every: list[Row], settings: Row, wish: str, role: str) -> tuple[list[Row], str]:
+def _needs_tools(settings: Row, role: str, scheduled: bool = False) -> bool:
+    """Whether a session needs the factory's tools, so that it runs on its machine with that machine's own
+    program and never in a place outside it: the orchestrator, a challenge, and a session on a schedule. Only
+    a worker on a ticket may work outside its machine. A place outside has none of the factory's tools, and a
+    challenger reads its files through a server that its runner starts on the machine."""
+    return scheduled or role == crew.CHALLENGER or crew.agent(settings, role)['lead']
+
+
+def _able_machines(
+    every: list[Row], settings: Row, wish: str, role: str, scheduled: bool = False
+) -> tuple[list[Row], str]:
     """The one asked for, else the agent's own, the project's, or any that is on. Else why there is none."""
     name = wish or crew.agent(settings, role)['machine'] or settings['machine']
     if not name:
-        able = [m for m in every if m['on'] and not _agent_on(m, settings, role)[1]]
+        able = [m for m in every if m['on'] and not _agent_on(m, settings, role, scheduled)[1]]
+        if able:
+            return able, ''
         agent = crew.program(settings, role)
-        return able, '' if able else f'No machine with {agent} is on: the ticket can start when one is.'
+        outside = next((m for m in every if m['on'] and _far(m, agent)), None)
+        if outside and _needs_tools(settings, role, scheduled):  # the only program is outside the machine
+            return [], _no_tools(role, outside['report']['where'][agent]['place'])
+        return [], f'No machine with {agent} is on: the ticket can start when one is.'
     chosen = next((m for m in every if m['id'] == name), None)
     if chosen is None:
         return [], f'The machine {name} does not exist. Choose another one in the project settings.'
     if not chosen['on']:
         return [], f'{chosen["name"]} is off: the ticket can start when it is on.'
-    why = _agent_on(chosen, settings, role)[1]
+    why = _agent_on(chosen, settings, role, scheduled)[1]
     return ([], why) if why else ([chosen], '')
 
 
@@ -719,31 +734,48 @@ def _far(machine: Row, agent: str) -> bool:
     return bool(machine['report'].get('where', {}).get(agent, {}).get('far'))
 
 
-def _agent_on(machine: Row, settings: Row, role: str) -> tuple[str, str]:
-    """The coding agent a session of this role runs on that machine, and why it cannot, when it cannot. The
-    orchestrator needs the factory's tools, which a place outside the machine does not have: where the
-    project's agent works only there, the orchestrator runs the machine's own program instead."""
-    lead = crew.agent(settings, role)['lead']
+def _agent_on(machine: Row, settings: Row, role: str, scheduled: bool = False) -> tuple[str, str]:
+    """The coding agent a session of this role runs on that machine, and why it cannot, when it cannot. Work
+    that needs the factory's tools (see `_needs_tools`) runs the machine's own program where the project's
+    agent works only outside the machine."""
+    tools = _needs_tools(settings, role, scheduled)
     agent = crew.program(settings, role)
     offered = machine['report'].get('agents', [])
-    if lead and _far(machine, agent):
+    if tools and _far(machine, agent):
         agent = next((one for one in offered if not _far(machine, one)), agent)
     if agent not in offered:
         return agent, f'{machine["name"]} does not have {agent}. Install it there, or choose another machine.'
-    if lead and _far(machine, agent):
-        place = machine['report']['where'][agent]['place']
-        return (
-            agent,
-            f"The orchestrator needs the factory's tools, and {place} has none. Choose a machine"
-            ' with another program for the project.',
-        )
+    if tools and _far(machine, agent):
+        return agent, _no_tools(role, machine['report']['where'][agent]['place'])
     return agent, ''
+
+
+def _no_tools(role: str, place: str) -> str:
+    """Why work that needs the factory's tools cannot go to a place outside the machine."""
+    return (
+        f"{_who_needs_tools(role)} needs the factory's tools, and {place} has none. Choose a machine"
+        ' with another program for the project.'
+    )
+
+
+def _who_needs_tools(role: str) -> str:
+    if role == crew.CHALLENGER:
+        return 'A challenge'
+    return 'The orchestrator' if role == crew.ORCHESTRATOR else 'A session on a schedule'
 
 
 def _running_agent(store: Store, one: Row, settings: Row) -> str:
     """The coding agent a session of the factory runs on its machine."""
     found = next((m for m in machines(store) if m['id'] == one['machine']), None)
-    return _agent_on(found, settings, one['role'])[0] if found else crew.program(settings, one['role'])
+    return (
+        _agent_on(found, settings, one['role'], _scheduled(one))[0]
+        if found
+        else crew.program(settings, one['role'])
+    )
+
+
+def _scheduled(one: Row) -> bool:
+    return one.get('schedule') is not None
 
 
 def _where_it_runs(store: Store, one: Row, every: list[Row]) -> str:
@@ -752,7 +784,7 @@ def _where_it_runs(store: Store, one: Row, every: list[Row]) -> str:
     found = next((m for m in every if m['id'] == one['machine']), None)
     if not (one['ours'] and one['role'] and one['project'] and found):
         return ''
-    agent = _agent_on(found, projects.get(store, one['project'])['settings'], one['role'])[0]
+    agent = _agent_on(found, projects.get(store, one['project'])['settings'], one['role'], _scheduled(one))[0]
     if not _far(found, agent):
         return ''
     return f'{found["report"]["where"][agent]["place"]}, through {found["name"]}'
@@ -1163,11 +1195,11 @@ def _no_machine(here: Scene, wish: Wish) -> Reason | None:
 
 def _place(here: Scene, wish: Wish) -> tuple[str, Reason | None]:
     """The machine this session goes to: of those it may go to, the first with a place. Else why none."""
-    return here.once(_place_for, here, wish.machine, wish.role)
+    return here.once(_place_for, here, wish.machine, wish.role, wish.line is not None)
 
 
-def _place_for(here: Scene, wish: str, role: str) -> tuple[str, Reason | None]:
-    able, why = _able_machines(here.machines, here.settings, wish, role)
+def _place_for(here: Scene, wish: str, role: str, scheduled: bool) -> tuple[str, Reason | None]:
+    able, why = _able_machines(here.machines, here.settings, wish, role, scheduled)
     if why:
         return '', Reason('machine', why)
     takes = [m for m in able if _takes(m, here.project['repo'])]

@@ -7,7 +7,7 @@ const farAt = (machines, machine, agent) => !!agent && among(machines, machine).
 
 // The place outside the machine where this agent works: on that machine, or on any when the machine is ''.
 export const placeOf = (machines, machine, agent) =>
-  farAt(machines, machine, agent) ? among(machines, machine).map((m) => m.report.where[agent]).find((w) => w.far).place : '';
+  farAt(machines, machine, agent) ? among(machines, machine).map((m) => m.report?.where?.[agent]).find((w) => w?.far).place : '';
 
 // The words for a machine: its name, and that it is off. One that is not offered now stays visible by its id.
 export const machineName = (machines, machine) => {
@@ -38,10 +38,21 @@ export const valueOf = (machines, machine, agent) => {
   return outside ? `${machine}|${agent}` : machine || '';
 };
 
+// What an empty choice of a session on the Horae comes to: the machine of its agent, else the project's, else the
+// first that is on. A session on the Horae offers machines only: it needs the factory's tools (see floor.py).
+export const horaeDefault = (machines, settings, role) => {
+  const agent = (settings.agents || []).find((a) => a.id === role);
+  if (agent?.machine) return `As its agent's: ${machineName(machines, agent.machine)}`;
+  if (settings.machine) return `As the project's: ${machineName(machines, settings.machine)}`;
+  return 'The first that is on, and takes the project';
+};
+
 // The choices of "Runs on". A place outside a machine is offered to a worker only: the orchestrator needs the
-// factory's tools, which such a place does not have, so `lead` gets the machines alone.
-export function runsOn(machines, { project, lead }) {
-  const out = [{ value: '', machine: '', agent: null, label: labelOf(machines, '', '', project) }];
+// factory's tools, which such a place does not have, so `lead` gets the machines alone. The empty choice says what
+// it comes to: `projectWords` (the project's own choice) for an agent, else the words of the whole project.
+export function runsOn(machines, { project, lead, projectWords = '' }) {
+  const empty = project ? labelOf(machines, '', '', true) : projectWords ? `As the project: ${projectWords}` : 'As the project';
+  const out = [{ value: '', machine: '', agent: null, label: empty }];
   for (const m of machines) {
     out.push({ value: m.id, machine: m.id, agent: null, label: machineName(machines, m.id) });
     if (lead) continue;
