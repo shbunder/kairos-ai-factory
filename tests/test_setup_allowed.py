@@ -22,7 +22,8 @@ const project = {
   counts: { backlog: 0, active: 0, closed: 0 }, week: { sent: 0, alone: 0 }, asks: 0, busy: 0,
   settings: {
     states: [{ id: 'backlog', title: 'Backlog', column: 'backlog' }], at_most: {}, workers: {},
-    coordinator: false, permission_mode: 'auto', sessions_per_ticket: 1, sessions_per_day: 1, reserve: 0,
+    coordinator: false, permission_mode: 'auto', builder_starts_per_ticket: 1, sessions_per_day: 1,
+    reserve: 0,
   },
 };
 const overview = {

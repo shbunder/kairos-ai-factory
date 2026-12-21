@@ -898,11 +898,13 @@ def _word(entry: tuple[str, str]) -> str:
 
 def _differ(here: dict[str, tuple[str, str]], theirs: dict[str, tuple[str, str]], base: str) -> list[str]:
     """Each path that is not the same on both sides, in words. A folder of the list, and `.claude` itself
-    when it is a real folder that main does not have as something else, are judged by their own entries."""
-    differ = []
+    when it is a real folder that main does not have as something else, are judged by their own entries. A
+    folder here that main does not have is named once, without what is in it."""
+    differ: list[str] = []
+    extra: list[str] = []  # folders here that main does not have: named once, not with all that is in them
     for path in sorted(set(here) | set(theirs)):
         have, want = here.get(path), theirs.get(path)
-        if have == want:
+        if have == want or any(path.startswith(folder + '/') for folder in extra):
             continue
         if have == ('folder', '') and (_is_inert_folder(path) or (path == CLAUDE and want in (None, have))):
             continue
@@ -910,6 +912,8 @@ def _differ(here: dict[str, tuple[str, str]], theirs: dict[str, tuple[str, str]]
             differ.append(f'{path} is missing here, and {base} has it')
         elif want is None:
             differ.append(f'{path} is {_word(have)} here, and {base} does not have it')
+            if have[0] == 'folder':
+                extra.append(path)
         elif have[0] != want[0]:
             differ.append(f'{path} is {_word(have)} here, and {base} has {_word(want)}')
         else:
@@ -948,9 +952,14 @@ def _step(folder: Path, base: str) -> str:
     )
 
 
+NAMED = 20  # entries a refusal names: people read it, and the hub keeps it
+
+
 def _refuse(differ: list[str], base: str, step: str) -> str:
+    more = len(differ) - NAMED
+    rest = f'; and {more} more, named once these are as {base} has them' if more > 0 else ''
     return (
         f'This folder has Claude settings that differ from {base}, the main branch of the project: '
-        f'{"; ".join(differ)}. A session reads nothing from .claude, but the runner keeps that folder as '
-        f'main has it, so no session starts here. {step}'
+        f'{"; ".join(differ[:NAMED])}{rest}. A session reads nothing from .claude, but the runner keeps that'
+        f' folder as main has it, so no session starts here. {step}'
     )

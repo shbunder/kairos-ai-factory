@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from fnmatch import fnmatchcase
 from typing import Any
 
+from kairos.address import HOST, TOOK, bare, had_sign_in, is_plain, nameless
 from kairos.errors import Refused, missing
 from kairos.given import Shape
 from kairos.store import Row, Store, now
@@ -29,8 +30,9 @@ DEFAULTS: Row = {
         {'id': 'dropped', 'title': 'Dropped', 'column': 'closed'},
     ],
     'at_most': {'building': 4},
-    # The most sessions Kairos starts: on one ticket, all roles together, and in any 24 hours.
-    'sessions_per_ticket': 6,
+    # The most Kairos starts: builder starts on one ticket (a wake-up counts too; a review or a landing does
+    # not), and sessions in any 24 hours.
+    'builder_starts_per_ticket': 6,
     'sessions_per_day': 20,
     # The owner's reserve on each window of the Claude plan, in percent: while less is left than this, nothing
     # starts by itself or by the orchestrator. It shrinks to nothing at the reset. 0 is off.
@@ -63,14 +65,18 @@ DEFAULTS: Row = {
 }
 
 CEILINGS = {
-    'sessions_per_ticket': 'Most sessions on one ticket',
+    'builder_starts_per_ticket': 'Most builder starts on one ticket',
     'sessions_per_day': 'Most sessions in 24 hours',
 }
 
 
 def repo_key(url: str) -> str:
     """One spelling for a repository's address: git@github.com:a/b.git and https://github.com/a/b are one."""
-    short = re.sub(r'^(https?://|ssh://|git://)?([^@/]+@)?', '', url.strip()).replace(':', '/', 1)
+    # With an @ in its path the plugin sends it like this: its `git@` is off already.
+    sent = re.match(rf'(ssh://{HOST}(:\d+)?/|{HOST}:[^@/:]+/).*@', url.strip(), re.IGNORECASE)
+    short = url.strip() if sent else nameless(url)
+    short = re.sub(r'^(https?|ssh|git|git\+ssh|ssh\+git)://', '', short, flags=re.IGNORECASE)
+    short = short.replace(':', '/', 1)
     return re.sub(r'(\.git)?/*$', '', short).lower()
 
 
@@ -91,14 +97,23 @@ def check_states(states: Any) -> None:
         raise Refused('A project needs at least one state in each column: backlog, active and closed.')
 
 
-def check_address(repo: str) -> None:
-    """Only a plain address: no other one can hide in it, and git reads it the way `repo_key` does."""
+def an_address(repo: str) -> str:
+    """As Kairos keeps it: without a password or token, because a machine has its own sign-in."""
+    if repo != repo.strip():
+        raise Refused('Take the spaces off the start and the end of the repository address, then save again.')
     if not is_plain(repo):
-        raise Refused('A repository address has no .., ?, #, %, backslash or space.')
+        raise Refused(
+            'Write the repository address plainly: https://host/path, git@host:path, ssh://git@host/path or a'
+            ' folder. It has no .., ?, #, %, backslash or space, a port is a number, and no password or token'
+            ' stands in it.'
+        )
+    return bare(repo)
 
 
-def is_plain(repo: str) -> bool:
-    return not re.search(r'\.\.|[?#%\\\s\x00-\x1f]', repo)
+def _note_sign_in(store: Store, id: str, given: str) -> None:
+    """Beside the change itself, so the owner surely hears it: see asks.tell_sign_ins."""
+    if had_sign_in(given):
+        store.put('marks', ('project', 'name'), project=id, name=TOOK, value=now())
 
 
 def allowed(repo: str, patterns: Iterable[str]) -> bool:
@@ -171,7 +186,7 @@ def _check_workers(settings: Row) -> None:
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
-        'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents', 'agent',
+        'coordinator', 'permission_mode', 'builder_starts_per_ticket', 'sessions_per_day', 'agents', 'agent',
         'reserve', 'schedule_lines', 'schedule_dollars',
     )  # fmt: skip
     for rule in rules:
@@ -211,13 +226,14 @@ def create(
         raise Refused('A project id is 2 to 40 small letters, digits and dashes, and starts with a letter.')
     if store.one('SELECT id FROM projects WHERE id = ?', id):
         raise Refused(f'There already is a project {id}.', 409)
-    check_address(repo)
+    given, repo = repo, an_address(repo)
     if repo and (other := by_repo(store, repo)):
         raise Refused(f'That repository already belongs to the project {other["id"]}.', 409)
     prefix = re.sub(r'[^A-Z]', '', name.upper())[:4] or id[:3].upper()
     chosen = _settings(who, settings or {}, {**DEFAULTS, 'prefix': prefix})
     with store.change():
         store.add('projects', id=id, name=name, about=about, repo=repo, settings=chosen, created=now())
+        _note_sign_in(store, id, given)
         store.add(
             'activity', project=id, kind='project', text=f'{name} joined the factory', by=who.name, at=now()
         )
@@ -243,7 +259,7 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         _agents_in_use(store, id, fields['settings'])
     if 'repo' in fields:
         who.only_owner('move a project to another repository')
-        check_address(fields['repo'])
+        fields['repo'] = an_address(fields['repo'])
     if 'archived' in fields:
         who.only_owner('archive a project')
     if fields.get('repo') and (other := by_repo(store, fields['repo'])) and other['id'] != id:
@@ -251,6 +267,7 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
     if fields:
         with store.change():
             store.set('projects', {'id': id}, **fields)
+            _note_sign_in(store, id, changes.get('repo') or '')
             _note_main(store, who, id, project['settings'], fields.get('settings', project['settings']))
         store.tell('', 'projects')
     return get(store, id)
@@ -286,7 +303,11 @@ def get(store: Store, id: str) -> Row:
     if row is None:
         raise missing(f'The project {id}')
     # A setting that Kairos no longer has may still be kept with a project: it is left out.
-    settings = {**DEFAULTS, **row['settings']}
+    kept = dict(row['settings'])
+    # The name before builder starts: the number a project has stays as it is.
+    if 'sessions_per_ticket' in kept:
+        kept.setdefault('builder_starts_per_ticket', kept['sessions_per_ticket'])
+    settings = {**DEFAULTS, **kept}
     settings['agents'] = _agents_now(settings['agents'])
     return {**row, 'settings': {name: settings[name] for name in DEFAULTS}}
 
@@ -302,8 +323,9 @@ def _agents_now(agents: list[Any]) -> list[Any]:
 
 
 def by_repo(store: Store, url: str) -> Row | None:
-    """The project this repository belongs to."""
-    wanted = repo_key(url)
+    """The project this repository belongs to. What stands before an @ in the address (a password or a token)
+    is taken off first, so nothing after this line sees it."""
+    wanted = repo_key(bare(url))
     rows = store.all("SELECT id, repo FROM projects WHERE repo != ''") if wanted else []
     found = next((row['id'] for row in rows if repo_key(row['repo']) == wanted), None)
     return get(store, found) if found else None

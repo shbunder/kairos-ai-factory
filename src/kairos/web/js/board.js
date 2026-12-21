@@ -31,7 +31,7 @@ function Card({ ticket, session, column, drag, base }) {
       ${ticket.waits_for.length > 0 && ticket.why?.rule !== 'waits' && html`<span class="row c-trouble" style="gap:4px" title=${`Waits for ${ticket.waits_for.join(', ')}`}><${Icon} name="lock" size=${12} />${ticket.waits_for.length === 1 ? ticket.waits_for[0] : ticket.waits_for.length}</span>`}<${Priority} n=${ticket.priority} /></div>
     <div class="title">${ticket.title}</div>
     ${column !== 'closed' && (ticket.area || ticket.milestone) && html`<div class="meta">${ticket.milestone && html`<span>${ticket.milestone}</span>`}${ticket.milestone && ticket.area && html`<span>·</span>`}${ticket.area && html`<span>${ticket.area}</span>`}</div>`}
-    ${ticket.at_ceiling > 0 && !ticket.why && html`<div class="meta c-trouble"><${Icon} name="triangle-alert" size=${12} /><span>Had ${ticket.at_ceiling} ${ticket.at_ceiling === 1 ? 'session' : 'sessions'}: no more start</span></div>`}
+    ${ticket.at_ceiling > 0 && !ticket.why && html`<div class="meta c-trouble"><${Icon} name="triangle-alert" size=${12} /><span>${ticket.stopped ? 'Stopped by the owner' : `Had ${ticket.at_ceiling} builder ${ticket.at_ceiling === 1 ? 'start' : 'starts'}: the owner says Go on or Stop`}</span></div>`}
     ${ticket.unproven.why && html`<div class="meta c-trouble" title=${ticket.unproven.why}><${Icon} name="triangle-alert" size=${12} /><span>Did not close: not on the main branch</span></div>`}
     ${ticket.why?.rule !== 'person' && html`<${Has} has=${ticket.has} session=${session} column=${column} />`}
     <${Why} why=${ticket.why} size=${12} />
@@ -174,7 +174,9 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
         ${now && html`<${Past} s=${now} ...${each} />`}
         ${!t.waits_for.length && !(t.why?.rule === 'ticket_full') && html`<${Why} why=${t.why} size=${14} />`}
         ${t.waits_for.length > 0 && html`<div class="row c-trouble" style="flex-wrap:wrap"><${Icon} name="lock" size=${14} />Cannot start before these close: ${t.waits_for.map((k) => html`<a class="chip mono" href=${`/p/${project.id}/board/${k}`}>${k}</a>`)}</div>`}
-        ${t.at_ceiling > 0 && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} />Had ${t.at_ceiling} ${t.at_ceiling === 1 ? 'session' : 'sessions'}, the most this project allows on one ticket. No more start until ${starts ? 'you raise' : 'the owner raises'} the number in the project settings.</div>`}
+        ${t.at_ceiling > 0 && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} />${t.stopped
+          ? 'The owner said Stop. Nothing starts on it until the owner or the orchestrator takes it up.'
+          : `Had ${t.at_ceiling} builder ${t.at_ceiling === 1 ? 'start' : 'starts'}, the most it may have. No more builder start until the owner says Go on or Stop.`}</div>`}
         ${t.unproven.why && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} /><span class="grow" style="overflow-wrap:anywhere">A session wanted to close this. ${t.unproven.why} This goes by itself when that is no longer so.</span></div>`}
         ${t.body ? html`<${Markdown} text=${t.body} />` : html`<p class="faint">No text yet.</p>`}
         ${t.done_when && html`<section class="part"><h2><${Icon} name="check" size=${14} cls="c-alive" />Done when</h2><${Markdown} text=${t.done_when} /></section>`}</div>

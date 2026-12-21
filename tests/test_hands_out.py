@@ -282,7 +282,7 @@ def for_a_person(store: Store) -> None:
 
 
 def ticket_had_its_sessions(store: Store) -> None:
-    projects.update(store, OWNER, 'thing', settings={'sessions_per_ticket': 2})
+    projects.update(store, OWNER, 'thing', settings={'builder_starts_per_ticket': 2})
     had(store, 2, 'T-1')
 
 
@@ -328,7 +328,11 @@ HELD: tuple[tuple[Callable[[Store], None], str, str], ...] = (
     (full_state, 'state_full', 'Building is full: at most 1, now T-2'),
     (waits_for_another, 'waits', 'T-1 waits for T-2 to be done'),
     (for_a_person, 'person', 'T-1 is for The owner'),
-    (ticket_had_its_sessions, 'ticket_full', 'T-1 had 2 sessions, and at most 2 may start on one ticket'),
+    (
+        ticket_had_its_sessions,
+        'ticket_full',
+        'T-1 had 2 builder starts, and at most 2 may start on one ticket',
+    ),
     (day_is_full, 'day_full', '3 sessions in the last 24 hours'),
     (under_the_reserve, 'reserve', 'has 5% left of the weekly window'),
     (machine_is_off, 'machine', 'No machine with claude-code is on'),

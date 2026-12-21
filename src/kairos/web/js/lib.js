@@ -250,15 +250,16 @@ export function Ask({ ask, where }) {
   const permission = ask.kind === 'permission';
   const said = !!ask.on_its_way;
   return html`<article class="ask" tabIndex=${-1} ref=${card}>
-    <div class="row"><${Icon} name=${permission ? 'lock' : 'hand'} cls="c-bronze" /><span class="dim cut">${where ? `${where} · ` : ''}${ask.by} · ${ago(ask.at)}</span><span class="grow"></span>
+    <div class="row"><${Icon} name=${permission ? 'lock' : 'hand'} cls="c-bronze" /><span class="dim cut">${where ? `${where} · ` : ''}${ask.number ? `Question ${ask.number} · ` : ''}${ask.by} · ${ago(ask.at)}</span><span class="grow"></span>
       ${ask.ticket && html`<a class="chip mono" href=${`/p/${ask.project}/board/${ask.ticket}`}>${ask.ticket}</a>`}</div>
     <h3>${ask.question}</h3>
     ${ask.advice && (permission ? html`<pre>${ask.advice}</pre>` : html`<p class="advice">${ask.advice}</p>`)}
     ${ask.refused && !said && html`<p class="refused" role="alert"><${Icon} name="triangle-alert" cls="c-trouble" /> Not sent: ${ask.refused}</p>`}
     <div class=${said ? 'answers said' : 'answers'}>
       ${!ask.yours && html`<p class="faint">${ask.owners ? 'This one is for the owner.' : 'This waits for the owner or a member.'}</p>`}
-      ${ask.yours && ask.options.map((one, i) => { const advised = one === ask.advised; return html`<button class="opt" disabled=${busy} onClick=${() => answer(one)}><span class="num">${i + 1}</span><span><b>${one}</b>${advised && html`<span class="advised">Advised</span>`}${ask.explains?.[i] && html`<small>${ask.explains[i]}</small>`}</span></button>`; })}
+      ${ask.yours && ask.options.map((one, i) => { const advised = one === ask.advised; return html`<button class="opt" disabled=${busy} onClick=${() => answer(one)}><span class="num">${i + 1}</span><span><b>${one}</b>${advised && html`<span class="advised">Advised</span>`}${ask.explains?.[i] && html`<small>${ask.explains[i]}</small>`}</span></button>${ask.steps?.[i] && html`<div class="steps"><small>What you do when you pick this</small><pre>${ask.steps[i]}</pre></div>`}`; })}
       ${ask.yours && !permission && html`<form class="opt" onSubmit=${(e) => { e.preventDefault(); answer(words); }}><span class="num">${ask.options.length + 1}</span><input aria-label="Your own answer" placeholder="Something else" value=${words} onInput=${(e) => set(e.target.value)} />${words.trim() && html`<button class="btn" disabled=${busy}>Send</button>`}</form>`}
+      ${ask.chat && ask.number > 0 && !permission && !said && html`<a class="about" href=${`/p/${ask.project}/board?chat=1&about=${ask.id}`}><${Icon} name="message-square" size=${14} />Ask about this</a>`}
       ${said && html`<p class="onway" role="status"><${Icon} name="clock" cls="c-bronze" /> Answered: ${ask.answer}. ${ask.heard ? 'A session heard it.' : `On its way: ${ask.waits || 'it waits for its session to take it'}.`}</p>`}
     </div>
   </article>`;

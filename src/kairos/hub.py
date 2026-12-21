@@ -81,6 +81,7 @@ class Server(uvicorn.Server):
 
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
+    asks.tell_sign_ins(store)
     clock.beat(store, first=True)  # the time since the last moment the hub was seen at work is not measured
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
@@ -100,6 +101,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     hub.state.store = store
     floor.end_former_leads(store)
     floor.end_gates(store)
+    floor.shorten_reasons(store)
     hub.state.door = door
     hub.state.version = page.version(WEB)
 
@@ -398,7 +400,12 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 for p in projects.overview(store, who)
             ],
             'asks': [
-                {**a, 'yours': asks.may_answer(store, who, a), 'owners': asks.owners_alone(a)}
+                {
+                    **a,
+                    'yours': asks.may_answer(store, who, a),
+                    'owners': asks.owners_alone(a),
+                    'chat': who.owner,
+                }
                 for a in asks.waiting(store, who)
             ],
             'on_its_way': [{**a, 'on_its_way': True} for a in floor.on_its_way(store, who)],
@@ -410,11 +417,16 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/projects')
     def create(told: Json, who: Who = owner) -> Row:
-        return projects.create(store, who, **only(told, projects.NEW))
+        made = projects.create(store, who, **only(told, projects.NEW))
+        asks.tell_sign_ins(store)
+        return made
 
     @hub.patch('/api/projects/{project}')
     def update(project: str, told: Json, who: Who = owner) -> Row:
-        return projects.update(store, who, project, **only(told, projects.CHANGE))
+        changed = projects.update(store, who, project, **only(told, projects.CHANGE))
+        asks.tell_sign_ins(store)
+        floor.tell_ceilings(store)  # a raised number takes its questions away at once
+        return changed
 
     @hub.get('/api/projects/{project}/activity')
     def activity(project: str, who: Who = person, before: int = 0) -> list[Row]:

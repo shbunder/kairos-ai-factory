@@ -329,7 +329,7 @@ def test_a_browser_asks_each_time_whether_the_page_changed(hub: Hub) -> None:
 
 
 OWNERS = [
-    ({'sessions_per_ticket': 100}, 'sessions_per_ticket'),
+    ({'builder_starts_per_ticket': 100}, 'builder_starts_per_ticket'),
     ({'sessions_per_day': 1000}, 'sessions_per_day'),
     ({'reserve': 5}, 'reserve'),
     ({'agent': 'claude-cloud'}, 'agent'),

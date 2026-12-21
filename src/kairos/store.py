@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from kairos import clock
+from kairos import address, clock
 
 type Row = dict[str, Any]
 
@@ -119,6 +119,12 @@ GROWN = (
     # What a gate covered, in an earlier version. Only `tickets.end_gates` reads it, and empties it.
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
+    # Builder starts the owner allowed on this ticket on top of the project's most: each Go on adds the most.
+    ('tickets', 'room', 'INTEGER NOT NULL DEFAULT 0'),
+    # The owner said Stop at the most: nothing starts on it until the owner or the orchestrator takes it up.
+    ('tickets', 'stopped', 'INTEGER NOT NULL DEFAULT 0'),
+    # Wake-ups of this builder by a message after its end: each one is a builder start on its ticket.
+    ('sessions', 'wakes', 'INTEGER NOT NULL DEFAULT 0'),
     # Why it did not close when a session last tried, and as which state: see proven.py.
     ('tickets', 'unproven', "TEXT NOT NULL DEFAULT '{}'"),
     # When it was removed; 0: it is there. It can be brought back.
@@ -151,6 +157,10 @@ GROWN = (
     ('asks', 'explains', "TEXT NOT NULL DEFAULT '[]'"),
     # On its way: the job that brings the answer: see floor.on_its_way. `waits` is no longer read or written.
     ('asks', 'job', "TEXT NOT NULL DEFAULT ''"),
+    # The number the owner names a question by, counted in its project; 0: from before questions had one.
+    ('asks', 'number', 'INTEGER NOT NULL DEFAULT 0'),
+    # What the owner does by hand when they pick an option, in the order of `options`; '' where nothing.
+    ('asks', 'steps', "TEXT NOT NULL DEFAULT '[]'"),
     ('asks', 'waits', "TEXT NOT NULL DEFAULT ''"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
@@ -215,6 +225,7 @@ JSON_FIELDS = {
     'people',
     'report',
     'settings',
+    'steps',
     'unproven',
 }
 
@@ -253,6 +264,7 @@ class Store:
         for table, column, kind in GROWN:
             if column not in {row['name'] for row in self._db.execute(f'PRAGMA table_info({table})')}:
                 self._db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {kind}')
+        address.clean(self._db)
         self._changed = threading.Condition()
         self._news: list[tuple[int, str, str]] = []
         self._count = 0
