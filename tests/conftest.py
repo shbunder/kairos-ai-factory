@@ -442,7 +442,7 @@ BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}  # what a machine th
 
 
 def orchestrator(store: Store, project: str = 'thing') -> Who:
-    """The session of the project's orchestrator, which alone asks the owner. The owner says hello to it, on
+    """The session of the project's orchestrator. The owner says hello to it, on
     a machine that is on: one named box says it is there when no machine did yet."""
     if not store.one('SELECT 1 FROM machines'):
         floor.hello(store, 'box', BOX)

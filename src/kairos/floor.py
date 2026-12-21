@@ -2542,12 +2542,16 @@ def _to_lead(store: Store, who: Who, project: str, by: str, text: str, entries: 
         _keep(store, project, by, text, spoken.kept(entries), job)
 
 
-def in_the_chat(store: Store, ask: Row) -> None:
+def in_the_chat(store: Store, who: Who, ask: Row) -> None:
     """A question the orchestrator asks the owner also stands in its chat, with its number, as its own
-    words: there the owner asks about it. Not a question of another session, which the orchestrator did not
-    write, and not one of Kairos itself."""
-    one = store.one('SELECT role, lead_of FROM sessions WHERE id = ?', ask['session'] or '')
-    if one is None or (one['role'], one['lead_of']) != (crew.ORCHESTRATOR, '') or asks.is_kairos(ask):
+    words: there the owner asks about it. Whose it is, is read from the key that asked, never from the
+    session a caller names: so not a question of another session, and not one of Kairos itself."""
+    one = store.one('SELECT project, role, lead_of FROM sessions WHERE id = ?', who.session or '')
+    if one is None or (one['project'], one['role'], one['lead_of']) != (
+        ask['project'],
+        crew.ORCHESTRATOR,
+        '',
+    ):
         return
     answers = [
         f'{n}. **{label}**' + (f': {ask["explains"][n - 1]}' if n <= len(ask['explains']) else '')

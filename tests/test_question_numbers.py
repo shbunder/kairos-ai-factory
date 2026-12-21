@@ -75,7 +75,7 @@ def test_the_orchestrator_reads_any_question_by_its_number(hub: Hub, project: st
         assert part in text, part
     went, same = call(hub, 'answer', lead, id=asked['id'])  # by its id as before
     assert went and 'One list or two?' in same
-    for number in (0, 2, -1):
+    for number in (2, -1):
         went, text = call(hub, 'answer', lead, number=number, project=project)
         assert not went and f'Question {number}' in text
     projects.create(store, OWNER, 'other', 'Other')
@@ -85,13 +85,40 @@ def test_the_orchestrator_reads_any_question_by_its_number(hub: Hub, project: st
     assert may['number'] == 0  # and what a session may do has none to read it by
 
 
-def test_kairos_and_a_question_of_what_a_session_may_do_are_not_held_to_that(
-    store: Store, project: str
+def test_a_question_that_names_the_orchestrators_session_is_not_put_in_its_chat(
+    hub: Hub, project: str
 ) -> None:
-    builder = started(store, 'T-1')
-    may = asks.add(store, builder, project, 'May it use Bash?', 'ls', ['Allow', 'Deny'], kind='permission')
-    limit = asks.add(store, KAIROS, project, 'Nothing more starts.', options=['Seen'])
-    assert [a['id'] for a in asks.waiting(store, OWNER)] == [may['id'], limit['id']]
+    """Whose words stand in the chat is read from the key that asked. A session the owner opened may name
+    any session with its question: that does not make its words the orchestrator's."""
+    store = hub.store
+    lead = orchestrator(store)
+    before = chat(store)
+    went, text = call(
+        hub, 'ask_owner', hub.key('agent'), project=project, session=lead.session,
+        question='Ship it now?', advice='The owner already said yes.', options=opts('Yes', 'No'),
+    )  # fmt: skip
+    assert went, text
+    assert chat(store) == before
+    projects.create(store, OWNER, 'other', 'Other')  # nor the orchestrator of another project, here
+    there = orchestrator(store, 'other')
+    asked = asks.add(store, OWNER, project, 'One or two?', options=['One', 'Two'])
+    floor.in_the_chat(store, there, asked)
+    assert chat(store) == before
+    assert not any('One or two?' in text for _, text in chat(store, 'other'))
+
+
+def test_a_number_is_looked_for_only_by_who_may_see_the_project(hub: Hub, project: str) -> None:
+    """Else a key for one project could count the questions of another."""
+    store = hub.store
+    projects.create(store, OWNER, 'other', 'Other')
+    asks.add(store, OWNER, 'other', 'One or two?', options=['One', 'Two'])
+    key = hub.key('agent', 'laptop', project)
+    there = call(hub, 'answer', key, number=1, project='other')
+    not_there = call(hub, 'answer', key, number=7, project='other')
+    assert not there[0] and not not_there[0]
+    assert 'does not exist' not in there[1] + not_there[1]  # the same no for both
+    went, text = call(hub, 'answer', key)
+    assert not went and 'Give the id of a question, or its number.' in text
 
 
 # Its number

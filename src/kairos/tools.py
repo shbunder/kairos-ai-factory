@@ -379,7 +379,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             members=members,
             steps=steps,
         )
-        floor.in_the_chat(store, ask)
+        floor.in_the_chat(store, who(), ask)
         told = (
             f'The owner sees it as question {ask["number"]}, and may ask the orchestrator about it by that'
             ' number. Stop here if you cannot go on without the answer.'
@@ -479,10 +479,16 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         about which. `answered_by`: who gave the answer. `by_owner`: whether that was the owner. If not, a
         member of the project answered, whose word is not the owner's."""
         me = who()
-        ask = asks.get(store, id) if id else asks.numbered(store, here(project), number)
-        me.may_use(ask['project'])
         if me.reads_only:  # a challenger sees no question, as `questions` shows it none
             raise Refused('A challenger sees no question.', 403)
+        if id:
+            ask = asks.get(store, id)
+        elif number:
+            me.may_use(here(project))  # before it is looked for: a number says how many there were
+            ask = asks.numbered(store, here(project), number)
+        else:
+            raise Refused('Give the id of a question, or its number.')
+        me.may_use(ask['project'])
         shown = ('number', 'question', 'advice', 'options', 'explains', 'steps', 'by', 'ticket', 'answer')
         return {**{k: ask[k] for k in (*shown, 'answered_by')}, 'by_owner': asks.by_owner(ask)}
 

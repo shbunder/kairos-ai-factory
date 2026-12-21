@@ -1,6 +1,6 @@
 """A question on the page: its card says which number it has and shows, under the answer they belong to, the
-steps the owner does by hand. "Ask about this" opens the chat with the orchestrator, where the number and the
-question stand ready in the box; the address then no longer names the question. A member has no chat, and so
+steps the owner does by hand. "Ask about this" opens the chat with the orchestrator, where its number
+stands ready in the box; the address then no longer names the question. A member has no chat, and so
 no such link. The browser tests run the real page in headless Chromium, with what the hub really gives."""
 
 import json
@@ -101,7 +101,7 @@ def test_the_card_says_its_number_and_shows_the_steps_under_their_answer(
 
 
 @needs_chromium
-def test_ask_about_this_opens_the_chat_with_the_question_ready_in_the_box(
+def test_ask_about_this_opens_the_chat_with_the_number_ready_in_the_box(
     monkeypatch: pytest.MonkeyPatch,
     browser: Callable[..., Browser],  # noqa: F811
     hub: Hub,

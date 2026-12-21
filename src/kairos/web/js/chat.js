@@ -24,7 +24,7 @@ function Talk({ project, overview, sessions, asks, name }) {
   const down = () => { near.current = true; setBelow(false); end.current.scrollTop = end.current.scrollHeight; };
   const moved = (e) => { const el = e.currentTarget; near.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; setBelow(!near.current); };
   useEffect(() => { if (end.current && near.current) down(); }, [count, data?.session?.state]);
-  // From the card of a question: its number and words stand ready to ask about, before what was typed already.
+  // From the card of a question: its number stands ready to ask about, before what was typed already.
   const about = aboutIn(location.search);
   const asked = about && asks.find((a) => a.id === about);
   useEffect(() => {
