@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import jwt
 import pytest
-from conftest import AGENT, People, listening
+from conftest import AGENT, People, listening, orchestrator
 from fastapi.testclient import TestClient
 from test_spoken import parts
 
@@ -417,9 +417,7 @@ def test_a_question_is_the_owners_alone_unless_it_says_a_member_may_answer(
     people: People, project: str
 ) -> None:
     store = people.store
-    session(store, project, 's1')
-    builder = Who('agent', 'builder T-1', project, 's1')
-    hers = asks.ask(store, builder, project, 'May every user go?', 'Tidy.', ['Yes', 'No'])
+    hers = asks.ask(store, orchestrator(store), project, 'May every user go?', 'Tidy.', ['Yes', 'No'])
     made = decisions.by_rule(store, project, 'x', 'A rule', 'Nothing starts', 'Full', None)
     bob = people.invite('bob', thing='member')
     assert [(a['yours'], a['owners']) for a in get(bob, 'overview')['asks']] == [(False, True)]

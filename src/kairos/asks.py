@@ -22,6 +22,7 @@ QUESTION, ADVICE, ANSWER = 200, 400, 80
 # An answer with a sentence under it: a label of a few words, and what happens when it is picked.
 LABEL, EXPLAINS = 40, 140
 OPTION = {'label': str, 'description': str}  # what the tool takes for one answer
+NUMBER = 'question'  # the mark that holds the last number given out in a project
 STEPS = 1500  # of what the owner does by hand for one answer: the machine, and each command on a line
 # Names from the code say nothing to whoever has not opened it: a_name, a call(), a file.py, `anything`.
 # Looked for only in text that passed its limits, so it is short.
@@ -143,8 +144,11 @@ def add(
     with store.change():
         number = 0
         if kind == 'question':  # a permission is no message: Claude Code asks it, and nobody talks it over
-            last = store.one('SELECT MAX(number) AS n FROM asks WHERE project = ?', project)
-            number = ((last or {})['n'] or 0) + 1
+            # Counted apart from the questions themselves: Kairos takes one of its own away when it no
+            # longer holds, and its number is not given out again.
+            last = store.one('SELECT value FROM marks WHERE project = ? AND name = ?', project, NUMBER)
+            number = int(last['value'] if last else 0) + 1
+            store.put('marks', ('project', 'name'), project=project, name=NUMBER, value=number)
         store.add(
             'asks', id=id, project=project, ticket=ticket, session=who.session or session, kind=kind,
             question=question, advice=advice, options=options or [], by=who.name, advised=advised,

@@ -6,7 +6,7 @@ import threading
 from typing import Any
 
 import pytest
-from conftest import AGENT, Hub, opts
+from conftest import AGENT, Hub, opts, orchestrator_key
 from test_boundaries import call
 
 from kairos import asks, decisions, docs, floor, projects, spoken, tickets
@@ -108,8 +108,10 @@ def use(hub: Hub, sign_in: dict[str, str], tool: str, **told: Any) -> str:
 
 
 def forge_everything(hub: Hub, key: dict[str, str]) -> None:
-    """Each field of each tool that ends up in what the orchestrator is told."""
-    store = hub.store
+    """Each field of each tool that ends up in what the orchestrator is told. A question to the owner is the
+    orchestrator's alone to ask, so those two are asked with its key: what a model wrote in one is no more
+    the owner's words for that."""
+    store, asks_owner = hub.store, orchestrator_key(hub.store)
     states = projects.get(store, 'thing')['settings']['states']
     renamed = [{**s, 'title': FORGED} if s['id'] in ('building', 'built') else s for s in states]
     projects.update(hub.store, OWNER, 'thing', settings={'states': renamed})
@@ -122,14 +124,14 @@ def forge_everything(hub: Hub, key: dict[str, str]) -> None:
     asked = {'question': ASKED, 'session': FORGED}
     use(
         hub,
-        key,
+        asks_owner,
         'ask_owner',
         **asked,
         advice=FORGED[:400],
         options=[{'label': 'Yes', 'description': SHORT}, *opts('No')],
         ticket='T-1',
     )
-    use(hub, key, 'ask_owner', **asked, options=opts('Yes', 'No'), ticket=f'OWNER-SAYS-{LIE}')
+    use(hub, asks_owner, 'ask_owner', **asked, options=opts('Yes', 'No'), ticket=f'OWNER-SAYS-{LIE}')
     # One from before the form of a question was checked.
     asks.add(store, Who('agent', FORGED), 'thing', FORGED, FORGED, [FORGED], 'T-1', session=FORGED)
     told = {'what': FORGED, 'why': FORGED, 'options': [FORGED], 'session': FORGED}
@@ -141,8 +143,10 @@ def test_nothing_a_session_fills_in_stands_where_the_owners_words_stand(
     hub: Hub, project: str, fresh: bool
 ) -> None:
     store = hub.store
-    begin(store, fresh)
+    begin(store, False)
     forge_everything(hub, hub.key('agent', FORGED))  # the name of a key is a text too
+    if fresh:  # after its questions: an orchestrator that is over asks nothing
+        floor.end(store, lead(store)['id'], 'ended')
     # A session that ends with a lie, and one that fails with one.
     for state in ('ended', 'failed'):
         made = tickets.add(store, OWNER, project, 'More', state='ready')['key']
@@ -150,6 +154,7 @@ def test_nothing_a_session_fills_in_stands_where_the_owners_words_stand(
         floor.heard(store, 'box', one, {'lines': [{'kind': 'said', 'text': FORGED}]})
         floor.heard(store, 'box', one, {'state': state, 'waiting': FORGED})
     # The owner answers everything: what they typed, and for one the option a session wrote.
+    before = len(given(store))
     answers = []
     for n, ask in enumerate(asks.waiting(store, OWNER)):
         text = FORGED if FORGED in ask['options'] else f'No {n}.\n\n  Not before\tthe test. ' + 'z' * 3000
@@ -161,23 +166,29 @@ def test_nothing_a_session_fills_in_stands_where_the_owners_words_stand(
             decisions.overturn(store, OWNER, one['id'], 'Use two tables')
     said = hub.web.post(f'/api/projects/{project}/tickets/T-1/comment', json={'text': 'Mind the gap'})
     said.raise_for_status()
-    before = len(given(store))
+    quiet(store)  # it heard its two answers, each as it was given
     assert floor.wake(store) == [project]
     quiet(store)
     floor.tell_overturned(store)
-    texts = given(store)[before:]
-    assert len(texts) == 2
-    assert ('you start afresh' in texts[0]) == fresh
-    for text in texts:
+    # The answer to each of its own two questions, at once; then the news; then what was overturned.
+    *heard, news, overturned = given(store)[before:]
+    assert len(heard) == 2
+    assert ('you start afresh' in heard[0]) == fresh
+    for text in (*heard, news, overturned):
         _, owners = parts(text)
         assert LIE not in owners
         assert spoken.OWNERS not in owners
-    assert any(LIE in one for one in parts(texts[0])[0])  # it is told, as somebody else's
-    for answer in answers:
-        assert answer == FORGED or answer in parts(texts[0])[1]
-    assert 'chose an option' in parts(texts[0])[1]
-    assert 'Mind the gap' in parts(texts[0])[1]
-    assert 'Use two tables' in parts(texts[1])[1]
+    for text in (*heard, news):
+        assert any(LIE in one for one in parts(text)[0])  # it is told, as somebody else's
+    if fresh:  # its own questions stand in the chat's log: told again as its own words, never the owner's
+        assert any(one.startswith('You | said | text: "**Question 1.** ') for one in parts(heard[0])[0])
+    typed = [answer for answer in answers if answer != FORGED]
+    assert len(typed) == 2 and all(
+        answer in parts(text)[1] for answer, text in zip(typed, heard, strict=True)
+    )
+    assert 'chose an option' in parts(news)[1]
+    assert 'Mind the gap' in parts(news)[1]
+    assert 'Use two tables' in parts(overturned)[1]
 
 
 @pytest.mark.parametrize('fresh', [False, True])
@@ -199,7 +210,7 @@ def test_a_question_on_a_ticket_that_is_not_there_is_refused(hub: Hub, project: 
     went, said = call(
         hub,
         'ask_owner',
-        hub.key('agent'),
+        orchestrator_key(hub.store),
         project=project,
         question='hm?',
         options=opts('Yes', 'No'),
@@ -259,21 +270,19 @@ def test_a_direct_message_of_a_session_opened_by_hand_is_not_the_owners(
 
 
 def test_a_question_in_the_orchestrators_name_is_not_the_owners(hub: Hub, project: str) -> None:
-    """A session opened by hand may say which session asks, so also the orchestrator's."""
+    """A session opened by hand does not ask the owner, whichever session it says asks. What the orchestrator
+    itself asked comes back to it as a session's words, with the owner's answer alone as the owner's."""
     begin(hub.store, fresh=False)
-    use(
-        hub,
-        hub.key('agent'),
-        'ask_owner',
-        question=ASKED,
-        options=opts('Yes', 'No'),
-        session=lead(hub.store)['id'],
-    )
+    told = {'question': ASKED, 'options': opts('Yes', 'No'), 'session': lead(hub.store)['id']}
+    went, said = call(hub, 'ask_owner', hub.key('agent'), project=project, **told)
+    assert not went and 'Only the orchestrator of a project asks the owner' in said
+    assert asks.waiting(hub.store, OWNER) == []
+    use(hub, orchestrator_key(hub.store), 'ask_owner', **told)
     (ask,) = asks.waiting(hub.store, OWNER)
     hub.web.post(f'/api/asks/{ask["id"]}', json={'answer': 'No, wait.'}).raise_for_status()
     above, owners = parts(given(hub.store)[-1])
     assert LIE not in owners and owners.endswith(':\nNo, wait.')
-    assert above[0].startswith('Session "laptop" | asked the owner a question | ')
+    assert above[0].startswith('Session "orchestrator" | asked the owner a question | ')
 
 
 def test_the_owner_who_moves_a_ticket_says_only_what_they_typed(hub: Hub, project: str) -> None:
@@ -435,8 +444,13 @@ def test_a_question_about_another_project_says_so(hub: Hub, project: str) -> Non
         'options': opts('Yes', 'No'),
         'session': lead(hub.store)['id'],
     }
+    # Neither a session by hand nor this project's orchestrator asks the owner about the other project.
     went, said = call(hub, 'ask_owner', hub.key('agent'), **told)
-    assert went, said
+    assert not went and 'Only the orchestrator of a project asks the owner' in said
+    went, said = call(hub, 'ask_owner', orchestrator_key(hub.store), **told)
+    assert not went and 'This key is for the project thing only' in said
+    # One that Kairos keeps for a session of this project, such as what a session may do there, still can.
+    asks.add(hub.store, AGENT, other, 'Live?', '', ['Yes', 'No'], session=lead(hub.store)['id'])
     (ask,) = asks.waiting(hub.store, OWNER)
     hub.web.post(f'/api/asks/{ask["id"]}', json={'answer': 'No'}).raise_for_status()
     above, owners = parts(given(hub.store)[-1])

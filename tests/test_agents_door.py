@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO, Hub, git, opts
+from conftest import REPO, Hub, git, opts, orchestrator
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
@@ -188,9 +188,13 @@ def test_a_session_of_the_factory_needs_to_say_nothing_about_itself(
     id = floor.start(store, OWNER, project, 'T-1')['id']
     key = floor.new_key(store, 'box', id)
     assert use(address, key, 'project')['id'] == project
-    use(address, key, 'ask_owner', question='Which blue?', options=opts('Navy', 'Sky'))
-    ask = asks.waiting(store, OWNER)[0]
-    assert (ask['session'], ask['by'], ask['options']) == (id, 'builder T-1', ['Navy', 'Sky'])
+    asked = {'question': 'Which blue?', 'options': opts('Navy', 'Sky')}
+    with pytest.raises(ToolError, match='Only the orchestrator of a project asks the owner'):
+        use(address, key, 'ask_owner', **asked)
+    lead = orchestrator(store).session or ''  # the one session that asks the owner says no more of itself
+    use(address, floor.new_key(store, 'box', lead), 'ask_owner', **asked)
+    (ask,) = asks.waiting(store, OWNER)
+    assert (ask['session'], ask['by'], ask['options']) == (lead, 'orchestrator', ['Navy', 'Sky'])
     with pytest.raises(ToolError, match='Only the owner and the orchestrator'):
         use(address, key, 'start_session', key='T-1')
     use(address, key, 'move_ticket', key='T-1', state='built', why='The test passes')

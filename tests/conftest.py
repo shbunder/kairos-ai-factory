@@ -438,6 +438,26 @@ def _reported(store: Store, runner: Runner) -> list[Row]:
     return floor.machines(store)
 
 
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}  # what a machine that is on says of itself
+
+
+def orchestrator(store: Store, project: str = 'thing') -> Who:
+    """The session of the project's orchestrator, which alone asks the owner. The owner says hello to it, on
+    a machine that is on: one named box says it is there when no machine did yet."""
+    if not store.one('SELECT 1 FROM machines'):
+        floor.hello(store, 'box', BOX)
+    if floor.orchestrator(store, project) is None:
+        floor.talk(store, OWNER, project, 'Hello')
+    one = floor.orchestrator(store, project) or pytest.fail('the orchestrator is not there')
+    return Who('agent', 'orchestrator', project, one['id'])
+
+
+def orchestrator_key(store: Store, project: str = 'thing') -> dict[str, str]:
+    """What the orchestrator's session signs in with at a tool: the key its machine gets for it."""
+    one = floor.session(store, orchestrator(store, project).session or '')
+    return {'Authorization': f'Bearer {floor.new_key(store, one["machine"], one["id"])}'}
+
+
 def opts(*labels: str) -> list[dict[str, str]]:
     """Answers as `ask_owner` takes them: a label, and a sentence that says what happens."""
     return [

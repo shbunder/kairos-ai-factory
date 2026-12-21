@@ -1490,7 +1490,7 @@ def _ask_room(store: Store, project: str, settings: Row, key: str) -> None:
         return
     had = tickets.at_ceiling(store, project)[key]
     most = settings['builder_starts_per_ticket']
-    asked = asks.add(
+    asks.add(
         store, KAIROS, project,
         f'{key} had {projects.counted(had, "builder start")}, the most it may have. Go on, or stop?',
         _last_words(store, project, key),
@@ -1500,7 +1500,6 @@ def _ask_room(store: Store, project: str, settings: Row, key: str) -> None:
             'It stays as it is, with its work, until you or the orchestrator take it up.',
         ],
     )  # fmt: skip
-    in_the_chat(store, asked)
     decisions.by_rule(
         store,
         project,
@@ -1542,12 +1541,11 @@ def _tell_day(store: Store, project: str, settings: Row, full: str) -> None:
         return
     with store.change():
         store.put('marks', ('project', 'name'), project=project, name=mark, value=now())
-        asked = asks.add(
+        asks.add(
             store, KAIROS, project, f'{full} Nothing more starts until older ones are a day old.',
             'See what its sessions said before you let it go on. To let it, raise the number in the project'
             ' settings.', ['Seen'], None, says='day_full',
         )  # fmt: skip
-        in_the_chat(store, asked)
         decisions.by_rule(
             store,
             project,
@@ -2544,19 +2542,15 @@ def _to_lead(store: Store, who: Who, project: str, by: str, text: str, entries: 
         _keep(store, project, by, text, spoken.kept(entries), job)
 
 
-KAIROS_ASKS = 'Kairos, to you'  # who says a question of Kairos itself in the chat
-
-
 def in_the_chat(store: Store, ask: Row) -> None:
-    """A question to the owner also stands in the chat with the orchestrator, with its number: there the
-    owner asks about it. The orchestrator's own as its words; one of Kairos itself as Kairos'."""
+    """A question of the orchestrator also stands in its chat, with its number, as its own words: there the
+    owner asks about it. Not one of Kairos itself: that one is taken away when it no longer holds."""
     answers = [
         f'{n}. **{label}**' + (f': {ask["explains"][n - 1]}' if n <= len(ask['explains']) else '')
         for n, label in enumerate(ask['options'], 1)
     ]
     parts = [f'**Question {ask["number"]}.** {ask["question"]}', ask['advice'], '\n'.join(answers)]
-    by = KAIROS_ASKS if asks.is_kairos(ask) else crew.ORCHESTRATOR
-    _keep(store, ask['project'], by, '\n\n'.join(part for part in parts if part))
+    _keep(store, ask['project'], crew.ORCHESTRATOR, '\n\n'.join(part for part in parts if part))
 
 
 def _keep(
