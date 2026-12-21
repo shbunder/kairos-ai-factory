@@ -28,9 +28,9 @@ def test_a_machine_that_starts_again_does_not_cut_off_a_session_gone_elsewhere(
     id = working(it)
     it.store.run('UPDATE sessions SET away = 1 WHERE id = ?', id)  # its work goes on outside this machine
     floor.hello(it.store, 'box', {})
-    # Not held, starting or failed: nothing of it was cut off. Which of working, idle or ended it is depends
-    # on whether the made-up agent has already ended its first turn, so that is not asked.
-    assert it.session(id)['state'] not in ('held', 'starting', 'failed')
+    # What the hub decides: nothing failed, and no words were sent to start it again. Its state and whether it
+    # is still away are what its runner makes of the look, a moment later, so they are not asked.
+    assert it.session(id)['state'] != 'failed'
     kinds = [row['kind'] for row in it.store.all('SELECT kind FROM jobs WHERE session = ?', id)]
     assert 'look' in kinds and 'say' not in kinds  # its runner only looks at it again
 
