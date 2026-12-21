@@ -248,6 +248,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             proven.settle,
             schedule.hold,
             schedule.start,  # before the tickets, which would take each place that comes free
+            floor.hand_out,  # after the schedule, whose sessions go first; before the news of it
             floor.wake,
             floor.tell_ceilings,
             floor.tell_overturned,

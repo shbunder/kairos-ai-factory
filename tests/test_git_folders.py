@@ -375,15 +375,201 @@ def test_a_cloud_session_is_started_with_no_settings_of_its_folder(
     assert lines[lines.index('--setting-sources') + 1] == ''
 
 
+def unpushed_folder(ws: Workspaces, remote: str, branch: str) -> Path:
+    """A worktree for a branch, with one commit that the server does not have."""
+    folder = ws.for_branch(PROJECT, remote, 'main', branch)
+    git(folder, 'commit', '-q', '--allow-empty', '-m', 'not pushed')
+    return folder
+
+
+def test_a_hub_that_does_not_answer_removes_nothing(spaces: tuple[Workspaces, str, Path]) -> None:
+    """The address the hub gave does not answer: the refresh is refused, and a finished folder with a commit
+    that is not pushed stays, also for a runner that has no record of the server (it starts again)."""
+    ws, remote, tmp = spaces
+    folder = unpushed_folder(ws, remote, 'story/T-20')
+    gone = f'https://127.0.0.1:9/{tmp.name}/thing.git'  # nothing listens on this port
+
+    with pytest.raises(Refused, match='git ls-remote') as no:
+        ws.refresh(PROJECT, gone)
+    assert 'asks for a sign-in' not in no.value.said  # the hub is not reached: nothing is said of a sign-in
+    assert ws.tidy(PROJECT, 'main', ['story/T-20']) == []
+
+    fresh = Workspaces(ws.root)  # a runner that started again, and has no record of the server
+    with pytest.raises(Refused):
+        fresh.refresh(PROJECT, gone)
+    assert fresh.tidy(PROJECT, 'main', ['story/T-20']) == []
+    assert folder.is_dir()
+
+
+def test_a_server_that_does_not_answer_in_time_is_refused_not_raised(
+    spaces: tuple[Workspaces, str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A server that never answers is a refusal of the project, so the runner goes on with the others."""
+    ws, remote, _tmp = spaces
+
+    def silent(*_args: object, **_kwargs: object) -> str:
+        raise subprocess.TimeoutExpired(['git'], 300)
+
+    monkeypatch.setattr(workspace, '_git_run', silent)
+    with pytest.raises(Refused, match='did not answer'):
+        ws.refresh(PROJECT, remote)
+
+
+def test_recorded_tips_that_are_missing_keep_every_folder_with_work_not_pushed(
+    spaces: tuple[Workspaces, str, Path],
+) -> None:
+    """A runner with no recorded tips (it has just started) does not take a folder as pushed: the folder
+    stays, and it goes only once a fetch has recorded the server's commit that holds its work."""
+    ws, remote, _tmp = spaces
+    folder = ws.for_branch(PROJECT, remote, 'main', 'story/T-21')
+    fresh = Workspaces(ws.root)  # no record of the server at all
+
+    assert fresh.tidy(PROJECT, 'main', ['story/T-21']) == []
+    assert folder.is_dir()
+
+
+def test_a_folder_pushed_and_finished_goes_once_the_fetch_records_its_commit(
+    spaces: tuple[Workspaces, str, Path],
+) -> None:
+    """The same finished folder, pushed to the server: it stays with no record, and is removed after the
+    runner fetches and records the server's branch, where the commit is."""
+    ws, remote, tmp = spaces
+    folder = ws.for_branch(PROJECT, remote, 'main', 'story/T-22')
+    git(folder, 'commit', '-q', '--allow-empty', '-m', 'pushed')
+    git(folder, 'push', '-q', remote, 'HEAD:refs/heads/story/T-22')
+    fresh = Workspaces(ws.root)
+
+    assert fresh.tidy(PROJECT, 'main', ['story/T-22']) == []
+    fresh.refresh(PROJECT, remote)
+    assert fresh.tidy(PROJECT, 'main', ['story/T-22']) == ['story/T-22']
+    assert not folder.exists()
+    assert tmp.exists()
+
+
+def test_half_written_tips_are_not_recorded_and_the_old_ones_stay(
+    spaces: tuple[Workspaces, str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server's list names a branch whose commit the fetch does not bring, or is cut short. Nothing of
+    that list is recorded: the tips stay as the last whole fetch had them, and the unpushed folder stays."""
+    ws, remote, _tmp = spaces
+    before = dict(ws._tips[PROJECT])
+    folder = unpushed_folder(ws, remote, 'story/T-23')
+    real = Workspaces._git
+
+    def listed_with_a_ghost(self: Workspaces, where: Path, *words: str, **kwargs: object) -> str:
+        out = real(self, where, *words, **kwargs)  # type: ignore[arg-type]
+        if words[:1] == ('ls-remote',):
+            out += f'\n{"1" * 40}\trefs/heads/ghost'
+        return out
+
+    monkeypatch.setattr(Workspaces, '_git', listed_with_a_ghost)
+    with pytest.raises(Refused, match='not in the clone'):
+        ws.refresh(PROJECT, remote)
+    monkeypatch.undo()
+
+    assert ws._tips[PROJECT] == before
+    assert ws.tidy(PROJECT, 'main', ['story/T-23']) == []
+    assert folder.is_dir()
+
+
+def test_a_cut_off_list_of_branches_is_not_recorded(
+    spaces: tuple[Workspaces, str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A line of the server's list with no tab is not a branch: the whole list is refused, and nothing is
+    recorded."""
+    ws, remote, _tmp = spaces
+    before = dict(ws._tips[PROJECT])
+    real = Workspaces._git
+
+    def cut_off(self: Workspaces, where: Path, *words: str, **kwargs: object) -> str:
+        out = real(self, where, *words, **kwargs)  # type: ignore[arg-type]
+        return out.split('\t')[0] if words[:1] == ('ls-remote',) else out
+
+    monkeypatch.setattr(Workspaces, '_git', cut_off)
+    with pytest.raises(Refused, match='not whole'):
+        ws.refresh(PROJECT, remote)
+    monkeypatch.undo()
+
+    assert ws._tips[PROJECT] == before
+
+
+def test_a_clone_and_worktree_from_before_this_change_go_on_without_help(
+    spaces: tuple[Workspaces, str, Path],
+) -> None:
+    """A clone made the way the runner made it before (a plain `git clone`), a worktree made by hand with
+    `git worktree add`, and a copy on a schedule made by a plain clone with its `.git` inside. A new runner
+    fetches them, keeps the worktree, makes the copy again in its own git folder, and removes a finished
+    folder once it is pushed."""
+    _ws, remote, tmp = spaces
+    old_root = tmp / 'old'
+    old_root.mkdir()
+    old_main = old_root / PROJECT / 'main'
+    old_main.parent.mkdir(parents=True)
+    subprocess.run(['git', 'clone', '-q', remote, str(old_main)], check=True, env={**os.environ, **IDENTITY})
+    old_work = old_root / PROJECT / 'work' / 'story--T-24'
+    old_work.parent.mkdir(parents=True)
+    git(old_main, 'worktree', 'add', '-q', '-b', 'story/T-24', str(old_work), 'main')
+    old_copy = old_root / PROJECT / 'once' / 'S-2'
+    old_copy.parent.mkdir(parents=True)
+    subprocess.run(['git', 'clone', '-q', remote, str(old_copy)], check=True, env={**os.environ, **IDENTITY})
+
+    runner = Workspaces(old_root)
+    runner.refresh(PROJECT, remote)  # the clone as it is: its origin is the server
+    assert runner._tip(PROJECT, 'main') == git(old_main, 'rev-parse', 'origin/main')
+    assert runner.for_branch(PROJECT, remote, 'main', 'story/T-24') == old_work
+    copy = runner.for_once(PROJECT, remote, 'main', 'S-2')
+    assert copy == old_copy and (copy / '.git').is_file()  # its git folder is the runner's now
+    assert (old_root / PROJECT / 'once-git' / 'S-2' / 'HEAD').is_file()
+    git(old_work, 'commit', '-q', '--allow-empty', '-m', 'not pushed')
+    assert runner.tidy(PROJECT, 'main', ['story/T-24']) == []  # its commit is not pushed: it stays
+    git(old_work, 'push', '-q', remote, 'story/T-24')
+    runner.refresh(PROJECT, remote)
+    assert runner.tidy(PROJECT, 'main', ['story/T-24']) == ['story/T-24']
+
+
+def test_a_session_that_moves_its_branch_and_head_back_keeps_an_unpushed_commit(
+    spaces: tuple[Workspaces, str, Path],
+) -> None:
+    """A session makes a commit the server does not have, then moves its branch and its HEAD to a commit the
+    server has. The commit is still in the folder's reflog, so the folder stays (KAI-250)."""
+    ws, remote, _tmp = spaces
+    folder = unpushed_folder(ws, remote, 'story/T-25')
+    git(folder, 'update-ref', '-m', 'moved by a session', 'refs/heads/story/T-25', 'origin/main')
+
+    assert ws.tidy(PROJECT, 'main', ['story/T-25']) == []
+    assert folder.is_dir()
+
+
+def test_a_recorded_tip_whose_commit_is_missing_keeps_the_folder(
+    spaces: tuple[Workspaces, str, Path],
+) -> None:
+    """A record that names a commit the clone does not have (a half written one) cannot say the folder's
+    work is pushed: the folder stays, and tidy goes on without an error."""
+    ws, remote, _tmp = spaces
+    folder = unpushed_folder(ws, remote, 'story/T-26')
+    ws._tips[PROJECT]['ghost'] = '1' * 40
+
+    assert ws.tidy(PROJECT, 'main', ['story/T-26']) == []
+    assert folder.is_dir()
+
+
 # What the runner's git calls are, and how each is chosen: every function under src/kairos/runner with a git
 # program in it, by file and function, with how many, and the reason. A function that is not named here, or
 # that has one more git program in it, fails the scan.
 GIT_DIR = 'names the git folder the runner owns for the folder it works in, with --git-dir and --work-tree'
+USER_FILE = (
+    "reads only the credential helpers of the user's ~/.gitconfig: --file and --no-includes, no folder"
+)
 CLONE = (
     "makes a clone in the runner's own folder for the project, before the clone has a git folder of its own"
 )
 GIT_PLACES: dict[tuple[str, str], tuple[str, int, str]] = {
     ('workspace.py', 'git_words'): (GIT_DIR, 1, 'the folder of every runner git call comes from here'),
+    ('workspace.py', '_helper_words'): (
+        USER_FILE,
+        1,
+        'the credential helpers of the user, which git is handed for each call; nothing else of that file',
+    ),
     ('workspace.py', 'Workspaces._in_root'): (CLONE, 1, 'the clone of a project, and a copy on a schedule'),
     ('reading.py', 'Files.__init__'): (
         GIT_DIR,
@@ -448,5 +634,9 @@ def test_every_git_call_names_the_git_folder_it_owns() -> None:
         assert reason, key
         if kind == GIT_DIR:
             assert '--git-dir' in text and not dash_c, f'{key}: a git call with no git folder of its own'
+        elif kind == USER_FILE:
+            assert '--file' in text and '--no-includes' in text and not dash_c, (
+                f'{key}: reads more than a file'
+            )
         else:
             assert dash_c, key

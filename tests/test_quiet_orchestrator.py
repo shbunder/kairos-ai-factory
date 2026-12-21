@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
+from conftest import clone_of_main
 from test_orchestrator import BOX, does, now_there
 
 from kairos import floor, projects, tickets
@@ -47,7 +48,10 @@ def test_a_session_is_called_by_the_names_in_the_settings(store: Store, project:
 
 def test_a_name_is_never_taken_for_an_option(tmp_path: Path) -> None:
     name = '--dangerously-skip-permissions\n - X'
-    order = Order('1' * 9, name, 'builder', 't', tmp_path, tmp_path, 'http://h', 'k', {}, {})
+    main = clone_of_main(tmp_path / 'main')
+    order = Order(
+        '1' * 9, name, 'builder', 't', tmp_path, tmp_path, 'http://h', 'k', {}, {}, main=main, main_ref='HEAD'
+    )
     command = ClaudeCode().command(order)
     assert command[command.index('--name') + 1] == 'dangerously-skip-permissions - X'
     command = ClaudeCode().command(replace(order, name=' -- '))

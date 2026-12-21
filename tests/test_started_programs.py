@@ -24,7 +24,7 @@ from test_git_folders import made_project
 
 import kairos.runner as runner_package
 from kairos.errors import Refused
-from kairos.runner import reading
+from kairos.runner import reading, workspace
 from kairos.runner.agents import Order
 from kairos.runner.agents.claude_cloud import ClaudeCloud, Screen, Shown
 from kairos.runner.agents.claude_code import ClaudeCode
@@ -414,12 +414,24 @@ PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
         'test_connect_runs_claude_in_the_persons_own_environment',
         'Run by the person at the machine (`kairos connect`), for the plugin of that user.',
     ),
+    ('agents/claude_code.py', '_git'): (
+        OWN,
+        'test_the_runners_own_git_keeps_the_runners_environment',
+        "Reads the memory of main out of the runner's own clone of the project, with git's own store: "
+        'no network, no sign-in, and nothing of a session or of a branch runs in it.',
+    ),
     ('workspace.py', '_git_run'): (
         OWN,
         'test_the_runners_own_git_keeps_the_runners_environment',
         "The runner's clones of the projects and its worktrees: run with the runner's own sign-in, as "
         'before, each through the git folder the runner owns for it. The check of a push passes the list at '
         'its call site: test_the_setup_check_of_a_push_has_none_of_the_leaks proves it.',
+    ),
+    ('workspace.py', '_helper_words'): (
+        OWN,
+        'test_the_user_git_settings_hand_git_only_their_credential_helpers',
+        "Reads the credential helpers of the user's ~/.gitconfig and nothing else of it, and hands them to "
+        'git for each of its calls, so an https address with a sign-in works as it did.',
     ),
     ('workspace.py', 'Workspaces._object'): (
         OWN,
@@ -447,6 +459,38 @@ def is_start(node: ast.Call) -> bool:
         or (receiver == 'os' and name.startswith(('exec', 'spawn')))
         or name == 'StdioTransport'
     )
+
+
+def test_the_user_git_settings_hand_git_only_their_credential_helpers(tmp_path: Path) -> None:
+    """The user's ~/.gitconfig is read for its credential helpers only. A helper for one address, an empty one
+    that clears the ones before it, and a helper that is not the first: all are handed to git in order. A
+    `core.fsmonitor` there is not handed to git, and an included file is not followed."""
+    home = Path(os.environ['HOME'])  # this test's own folder, by conftest
+    marks = tmp_path / 'marks'
+    (home / 'included').write_text(f'[credential]\n\thelper = touch {marks}/included\n')
+    (home / '.gitconfig').write_text(
+        '[core]\n'
+        f'\tfsmonitor = touch {marks}/fsmonitor\n'
+        '[include]\n'
+        f'\tpath = {home / "included"}\n'
+        '[credential]\n'
+        '\thelper = first-helper\n'
+        '\thelper =\n'
+        '[credential "https://made-up.example"]\n'
+        '\thelper = /usr/bin/made-up-helper\n'
+    )
+
+    words = workspace._helper_words()
+
+    assert words == [
+        '-c',
+        'credential.helper=first-helper',
+        '-c',
+        'credential.helper=',
+        '-c',
+        'credential.https://made-up.example.helper=/usr/bin/made-up-helper',
+    ]
+    assert not marks.exists()  # nothing was run to read it
 
 
 def starts_in(source: str) -> set[str]:

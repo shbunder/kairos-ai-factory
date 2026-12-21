@@ -444,6 +444,7 @@ class Runner:
             first=first or kept.get('first', ''), lead=job.get('lead', job['role'] == 'orchestrator'),
             reads_only=job.get('reads_only', False), commit=commit,
             scheduled=scheduled, most_cost=job.get('most_cost', 0),
+            main=self.spaces.clone(space), main_ref=f'origin/{job["base"]}',
         )  # fmt: skip
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
             old.stop()  # two programs never follow the same work, nor are the same orchestrator

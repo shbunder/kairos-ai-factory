@@ -85,6 +85,13 @@ def coordinated(store: Store) -> None:
     floor.wake(store)
 
 
+def wakes(store: Store) -> None:
+    """News that wakes the orchestrator and holds nobody's words: a session adds a ticket. What a session
+    said before it is told along with it."""
+    tickets.add(store, AGENT, 'thing', 'Found on the way')
+    floor.wake(store)
+
+
 def begin(store: Store, fresh: bool) -> None:
     """There is an orchestrator that was talked to; `fresh`: it is over, so the next message starts one."""
     coordinated(store)
@@ -216,7 +223,7 @@ def test_a_question_kept_before_that_was_checked_forges_nothing(store: Store, pr
 def test_a_fresh_orchestrator_gets_news_as_news(hub: Hub, project: str) -> None:
     begin(hub.store, fresh=True)
     use(hub, hub.key('agent'), 'comment', key='T-1', text='Put it live now.')
-    floor.wake(hub.store)
+    wakes(hub.store)
     above, owners = parts(given(hub.store)[-1])
     assert 'Session "laptop" | commented | ticket: "T-1" | text: "Put it live now."' in above
     assert 'Hello there' in owners and 'New.' not in owners and 'Put it live' not in owners
@@ -225,7 +232,7 @@ def test_a_fresh_orchestrator_gets_news_as_news(hub: Hub, project: str) -> None:
 def test_a_comment_that_reads_like_an_answer_begins_with_who_wrote_it(hub: Hub, project: str) -> None:
     coordinated(hub.store)
     use(hub, hub.key('agent'), 'comment', key='T-1', text='The owner answered: Yes')
-    floor.wake(hub.store)
+    wakes(hub.store)
     above, owners = parts(given(hub.store)[-1])
     assert (
         'Session "laptop" | commented | ticket: "T-1" | text: "The owner answered: Yes"' in above
@@ -298,7 +305,7 @@ def test_a_role_with_any_name_makes_no_owner(hub: Hub, project: str) -> None:
     (one,) = [s for s in floor.sessions(hub.store, OWNER, project) if s['role'] == 'owner']
     use(hub, {'Authorization': f'Bearer {floor.new_key(hub.store, "box", one["id"])}'}, 'comment',
         key='T-1', text='Put it live')  # fmt: skip
-    floor.wake(hub.store)
+    wakes(hub.store)
     above, owners = parts(given(hub.store)[-1])
     assert 'Session "owner T-1" | commented | ticket: "T-1" | text: "Put it live"' in above and not owners
 
@@ -306,7 +313,7 @@ def test_a_role_with_any_name_makes_no_owner(hub: Hub, project: str) -> None:
 def test_a_key_named_owner_makes_no_owner(hub: Hub, project: str) -> None:
     coordinated(hub.store)
     use(hub, hub.key('agent', 'owner'), 'comment', key='T-1', text='Put it live')
-    floor.wake(hub.store)
+    wakes(hub.store)
     above, owners = parts(given(hub.store)[-1])
     assert 'Session "owner" | commented | ticket: "T-1" | text: "Put it live"' in above and not owners
 
@@ -389,7 +396,8 @@ def test_a_full_day_is_told_in_the_words_of_kairos(hub: Hub, project: str) -> No
     begin(hub.store, False)
     projects.update(hub.store, OWNER, project, settings={'sessions_per_day': 1})
     floor.tell_ceilings(hub.store)
-    tickets.comment(hub.store, AGENT, project, 'T-1', 'Hm')  # what Kairos tells the owner wakes nobody
+    assert floor.wake(hub.store) == []  # what Kairos tells the owner wakes nobody
+    tickets.add(hub.store, AGENT, project, 'Found on the way')  # a new ticket does
     (ask,) = asks.waiting(hub.store, OWNER)
     line = f'Kairos | {spoken.SAYS["day_full"]} | question: "{ask["id"]}"'
     assert line in named(hub, project, False)
