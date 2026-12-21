@@ -130,9 +130,11 @@ def test_a_ticket_with_a_builder_at_work_is_not_held_back_by_its_most(store: Sto
     had(store, 5)
     id = floor.start(store, OWNER, project, 'T-1')['id']  # the sixth start, at work now
     assert card(store)['at_ceiling'] == 0
+    assert tickets.full(store, OWNER, project, 'T-1')['at_ceiling'] == 0  # the ticket view says the same
     assert told(store) == []  # no card message and no question while that builder is at work
     floor.end(store, id, 'ended')
     assert card(store)['at_ceiling'] == 6
+    assert tickets.full(store, OWNER, project, 'T-1')['at_ceiling'] == 6
     assert len(ticket_asks(store)) == 1
 
 
