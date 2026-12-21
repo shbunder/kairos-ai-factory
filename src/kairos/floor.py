@@ -68,6 +68,16 @@ NEWS = ('new', 'move', 'assign', 'start', 'stop', 'end', 'trouble', 'comment', '
 MOST = 700  # signs of what others said or chose, in one line of news
 LAST = 40  # lines of news of each side: members, guests, and all others
 ROLES = Path(__file__).parent / 'roles'
+# Why a session failed, as its runner says it. Only a reason that passes may be tried again, and only when
+# somebody presses Try again: nothing starts a failed session by itself. The others say what to do instead.
+FAILED_FOR = ('sign_in', 'plan', 'setting', 'machine', 'restart', 'other')
+RETRY_PASSES = ('machine', 'restart')  # the machine went away, or its runner restarted
+WHAT_TO_DO = {  # said under the reason, so they do not say it again
+    'sign_in': 'Not tried again. Sign Claude Code in on that machine, then start the ticket again.',
+    'plan': 'Not tried again. Start the ticket again when the Claude plan has room.',
+    'setting': 'Not tried again. Change the setting named above, then start the ticket again.',
+    'other': 'Not tried again. Read the log of the session, then start the ticket again if that is right.',
+}
 
 
 # Machines
@@ -438,7 +448,7 @@ def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
     ]
     if who.reads_only:  # a challenger sees its own session, and no words of any session, its own included
         return [{**one, 'said': ''} for one in shown if one['id'] == who.session]
-    return shown
+    return [_offer(one) for one in shown]
 
 
 def log(store: Store, who: Who, id: str) -> list[Row]:
@@ -453,7 +463,7 @@ def log(store: Store, who: Who, id: str) -> list[Row]:
 
 def one_session(store: Store, who: Who, id: str) -> Row:
     said = log(store, who, id)  # first: it says no to whoever may not see this session
-    return {**crew.shown(store, crew.as_seen(who, session(store, id))), 'log': said}
+    return {**_offer(crew.shown(store, crew.as_seen(who, session(store, id)))), 'log': said}
 
 
 def _check_may_start(who: Who) -> None:
@@ -1021,7 +1031,11 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
 def ticket(store: Store, who: Who, project: str, key: str) -> Row:
     """One ticket whole, with the same reason as on the board."""
     row = tickets.full(store, who, project, key)
-    return {**row, 'why': _why(Scene(store, project), who, row)}
+    return {
+        **row,
+        'why': _why(Scene(store, project), who, row),
+        'sessions': [_offer(one) for one in row['sessions']],
+    }
 
 
 def _why(here: Scene, who: Who, ticket: Row) -> Row | None:
@@ -1655,16 +1669,54 @@ def stop(store: Store, who: Who, id: str) -> None:
     _job(store, one['machine'], 'stop', id, payload)
 
 
+def _may_retry(row: Row) -> bool:
+    """A failed session of a ticket that Kairos started, and whose reason passes."""
+    return bool(
+        row['state'] == 'failed'
+        and row['failed_for'] in RETRY_PASSES
+        and row['ticket']
+        and row['ours']
+        and row['lead_of'] is None
+        and row['schedule'] is None
+    )
+
+
+def retry(store: Store, who: Who, id: str) -> Row:
+    """Starts again a session that failed for a reason that passes: on the same ticket, with the same role,
+    by `start`, so every limit and rule of a start holds. The ticket is taken by that start, so a second press
+    finds it taken. Nothing starts a failed session by itself; a reason that does not pass is said, not
+    tried."""
+    who.only_owner('try a session again')  # first: a guest or a member is refused as for any other write
+    one = session(store, id)
+    if one['state'] != 'failed':
+        raise Refused('It did not fail, so there is nothing to try again.', 409)
+    if not _may_retry(one):
+        if one['failed_for'] not in RETRY_PASSES and one['ours'] and one['ticket']:
+            raise Refused(WHAT_TO_DO.get(one['failed_for'], WHAT_TO_DO['other']), 409)
+        raise Refused('Only a session that failed on a ticket Kairos started is tried again.', 409)
+    return start(store, who, one['project'], one['ticket'], role=one['role'])
+
+
+def _offer(row: Row) -> Row:
+    """For a failed session: whether Try again is offered, and else what to do. What the page shows is only
+    this; the hub refuses a retry that is not offered."""
+    if row['state'] != 'failed':
+        return {**row, 'retry': False, 'todo': ''}
+    if _may_retry(row):
+        return {**row, 'retry': True, 'todo': ''}
+    return {**row, 'retry': False, 'todo': WHAT_TO_DO.get(row['failed_for'], WHAT_TO_DO['other'])}
+
+
 def _left(store: Store, machine: str) -> bool:
     return not store.one("SELECT 1 FROM keys WHERE kind = 'machine' AND name = ? AND revoked = 0", machine)
 
 
-def _over(store: Store, id: str, state: str, why: str) -> None:
+def _over(store: Store, id: str, state: str, why: str, reason: str = '') -> None:
     """What a machine or the hub takes for the end. While its work may go on elsewhere it is not: it keeps
     its ticket, and the owner is told that Kairos does not know."""
     one = session(store, id)
     if not one['away']:
-        end(store, id, state, why)
+        end(store, id, state, why, reason)
         return
     words = ' '.join(
         part for part in (why, AWAY.format(where=one['address'] or 'the place it works')) if part
@@ -1675,11 +1727,15 @@ def _over(store: Store, id: str, state: str, why: str) -> None:
     store.tell(one['project'] or '', 'sessions')
 
 
-def end(store: Store, id: str, state: str, why: str = '') -> None:
-    """The session is over: its ticket is free, its key is dead, and nobody waits for its questions."""
+def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> None:
+    """The session is over: its ticket is free, its key is dead, and nobody waits for its questions. A failed
+    one says why, as one of FAILED_FOR; a reason it does not know is `other`."""
     one = session(store, id)
+    failed_for = (reason if reason in FAILED_FOR else 'other') if state == 'failed' else ''
     with store.change():
-        store.set('sessions', {'id': id}, state=state, waiting=why, away=0, updated=now())
+        store.set(
+            'sessions', {'id': id}, state=state, waiting=why, away=0, updated=now(), failed_for=failed_for
+        )
         revoke(store, session=id)
         hearing.over(store, id)
         _forget_permissions(store, one, 'The session ended')
@@ -1795,7 +1851,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         at = one['updated'] if one['state'] == 'held' else now()  # it keeps its turn in the line
         store.set('sessions', {'id': id}, cost=cost, folder=news.get('folder') or one['folder'], updated=at)
         if state in OVER and one['state'] not in OVER:
-            _over(store, id, state, waiting)
+            _over(store, id, state, waiting, news.get('reason', ''))
     store.tell(one['project'] or '', 'sessions')
     return 'closing' if closing else session(store, id)['state']
 
@@ -2000,9 +2056,11 @@ def new_key(store: Store, name: str, id: str) -> str:
         return key
 
 
-def finished(store: Store, name: str, job: str, error: str = '', away: bool = False) -> None:
+def finished(
+    store: Store, name: str, job: str, error: str = '', away: bool = False, reason: str = ''
+) -> None:
     """What came of a job, as its machine tells it. `away`: a stop that only asked for it, as the work goes on
-    outside the machine: that session is over when its machine says so."""
+    outside the machine: that session is over when its machine says so. `reason`: why it failed, if it did."""
     row = store.one('SELECT * FROM jobs WHERE id = ? AND machine = ?', job, name)
     if row is None:
         raise missing('That job')
@@ -2019,7 +2077,7 @@ def finished(store: Store, name: str, job: str, error: str = '', away: bool = Fa
             if row['kind'] not in ('start', 'say', 'look') or stops:
                 _log(store, one['id'], 'trouble', error)
             elif one['state'] not in OVER:  # else how it ended stays as it is
-                _over(store, one['id'], 'failed', error)
+                _over(store, one['id'], 'failed', error, reason)
         elif (
             row['kind'] == 'stop'
             and leaves

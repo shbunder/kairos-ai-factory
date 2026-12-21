@@ -36,6 +36,7 @@ MARKETPLACE_NAME = 'kairos'
 PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
+PLAN_USED = re.compile(r'usage limit|limit reached', re.IGNORECASE)  # the Claude plan has no room for it now
 
 
 class ClaudeCode:
@@ -148,6 +149,15 @@ class ClaudeCode:
 
     def away(self, order: Order) -> bool:
         return False  # it ends with its program
+
+    def reason_of(self, text: str) -> str:
+        """Why a session that failed with these words failed, as the hub names it: its sign-in or the plan.
+        Otherwise '': the hub then says that it does not know a reason that passes."""
+        if SIGNED_OUT.search(text) or 'signed out' in text.lower():
+            return 'sign_in'
+        if PLAN_USED.search(text):
+            return 'plan'
+        return ''
 
     def farewell(self, owner: bool) -> str:
         return ''

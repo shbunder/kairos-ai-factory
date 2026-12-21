@@ -178,6 +178,8 @@ GROWN = (
     # `reached` once it used all of one. NULL: it is not on a schedule.
     ('sessions', 'schedule', 'TEXT'),
     ('sessions', 'most', "TEXT NOT NULL DEFAULT '{}'"),
+    # Of a failed session: why, as one word the hub acts on (see floor.FAILED_FOR). Empty: it did not fail.
+    ('sessions', 'failed_for', "TEXT NOT NULL DEFAULT ''"),
     # The session on a schedule that added it.
     ('tickets', 'found_by', "TEXT NOT NULL DEFAULT ''"),
     # Always the orchestrator today. An earlier version had more agents to talk to.

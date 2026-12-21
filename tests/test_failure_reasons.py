@@ -1,0 +1,140 @@
+"""A failed session says why it failed, as one reason. Only a reason that passes may be tried again, and only
+when the owner presses Try again: nothing starts a failed session by itself. A sign-in, a full plan, a wrong
+setting or an unknown reason is said, with what to do, and never started again."""
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from conftest import Floor, People, until
+
+from kairos import floor, projects, tickets
+from kairos.errors import Refused
+from kairos.runner.agents.claude_code import ClaudeCode
+from kairos.who import OWNER
+
+
+def begun(it: Floor, key: str = 'T-1') -> str:
+    tickets.add(it.store, OWNER, 'thing', 'Paint', key=key)
+    return floor.start(it.store, OWNER, 'thing', key)['id']
+
+
+def on_ticket(it: Floor, key: str = 'T-1') -> list[str]:
+    return [
+        row['id'] for row in it.store.all('SELECT id FROM sessions WHERE ticket = ? ORDER BY started', key)
+    ]
+
+
+def offered(it: Floor, id: str, key: str = 'T-1') -> dict:
+    (one,) = [row for row in floor.ticket(it.store, OWNER, 'thing', key)['sessions'] if row['id'] == id]
+    return one
+
+
+def test_a_sign_in_failure_is_said_and_never_started_again(go: Callable[..., Floor], tmp_path: Path) -> None:
+    it = go()
+    program = tmp_path / 'bin' / 'claude'
+    good = program.read_text()
+    program.write_text('#!/bin/sh\necho "Please run /login" >&2\nexit 1\n')
+    id = begun(it)
+    one = it.reaches(id, 'failed')
+    assert one['failed_for'] == 'sign_in'
+    assert 'Please run /login' in one['waiting']
+    program.write_text(good)  # the sign-in may be fixed now: still nothing starts by itself
+    assert len(on_ticket(it)) == 1
+    assert it.started() == []
+    assert offered(it, id)['retry'] is False
+    assert offered(it, id)['todo'].startswith('Not tried again. Sign Claude Code in')
+    with pytest.raises(Refused, match='Not tried again'):
+        floor.retry(it.store, OWNER, id)
+    assert len(on_ticket(it)) == 1
+
+
+@pytest.mark.parametrize('why', ['sign_in', 'plan', 'setting', 'other'])
+def test_a_reason_that_does_not_pass_is_said_and_not_tried(go: Callable[..., Floor], why: str) -> None:
+    it = go()
+    id = begun(it)
+    it.reaches(id, 'working')
+    floor.end(it.store, id, 'failed', 'The reason, in words.', why)
+    assert floor.session(it.store, id)['failed_for'] == why
+    assert offered(it, id)['retry'] is False
+    with pytest.raises(Refused, match='Not tried again'):
+        floor.retry(it.store, OWNER, id)
+    assert len(on_ticket(it)) == 1
+
+
+def test_a_failure_without_a_known_reason_is_other(go: Callable[..., Floor]) -> None:
+    it = go()
+    id = begun(it)
+    it.reaches(id, 'working')
+    floor.end(it.store, id, 'failed', 'Something odd.', 'a reason nobody named')
+    assert floor.session(it.store, id)['failed_for'] == 'other'
+    floor.end(it.store, begun(it, 'T-2'), 'failed', 'No reason at all.')
+    assert floor.session(it.store, on_ticket(it, 'T-2')[0])['failed_for'] == 'other'
+
+
+def test_a_failure_that_passes_is_tried_again_by_one_press_only(go: Callable[..., Floor]) -> None:
+    it = go()
+    id = begun(it)
+    it.reaches(id, 'working')
+    floor.end(it.store, id, 'failed', 'Its machine lost its notes.', 'machine')
+    assert offered(it, id)['retry'] is True
+    again = floor.retry(it.store, OWNER, id)
+    assert again['id'] != id and again['ticket'] == 'T-1'
+    with pytest.raises(Refused):  # the ticket is taken by the start: a second press finds it so
+        floor.retry(it.store, OWNER, id)
+    assert len(on_ticket(it)) == 2
+    it.reaches(again['id'], 'working')
+    until(lambda: len(it.started()) == 1)  # one program, for one press
+
+
+def test_a_retry_keeps_the_limits_of_a_start(go: Callable[..., Floor]) -> None:
+    it = go()
+    id = begun(it)
+    it.reaches(id, 'working')
+    floor.end(it.store, id, 'failed', 'Its machine lost its notes.', 'machine')
+    settings = projects.get(it.store, 'thing')['settings']
+    projects.update(it.store, OWNER, 'thing', settings={**settings, 'sessions_per_ticket': 1})
+    with pytest.raises(Refused):  # one session on a ticket is the most: the failed one is that one
+        floor.retry(it.store, OWNER, id)
+    assert len(on_ticket(it)) == 1
+
+
+def test_a_member_cannot_try_again(go: Callable[..., Floor], people: People) -> None:
+    it = go()
+    id = begun(it)
+    it.reaches(id, 'working')
+    floor.end(it.store, id, 'failed', 'Its machine lost its notes.', 'machine')
+    people.invite('bob', thing='member')
+    with pytest.raises(Refused):
+        floor.retry(it.store, people.who('bob'), id)
+    assert len(on_ticket(it)) == 1
+
+
+def test_a_session_that_did_not_fail_is_not_tried_again(go: Callable[..., Floor]) -> None:
+    it = go()
+    id = begun(it)
+    it.reaches(id, 'working')
+    with pytest.raises(Refused, match='did not fail'):
+        floor.retry(it.store, OWNER, id)
+    assert len(on_ticket(it)) == 1
+
+
+def test_a_wrong_setting_is_named_as_one(go: Callable[..., Floor]) -> None:
+    it = go(repos=('github.com/me/*',))  # this machine does not take the project
+    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    with it.store.change():  # the runner refuses it too, when the hub does not know what the machine takes
+        told = {**floor.machines(it.store)[0]['report'], 'repos': None}
+        it.store.set('machines', {'id': 'box'}, report=told)
+        id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    one = it.reaches(id, 'failed')
+    assert 'may not work on' in one['waiting']
+    assert one['failed_for'] == 'setting'
+    assert offered(it, id)['retry'] is False
+
+
+def test_the_claude_code_names_a_sign_in_and_a_used_up_plan() -> None:
+    agent = ClaudeCode()
+    assert agent.reason_of('Claude Code is signed out on this machine. Run: claude auth login') == 'sign_in'
+    assert agent.reason_of('Please run /login') == 'sign_in'
+    assert agent.reason_of('Claude AI usage limit reached|1767000000') == 'plan'
+    assert agent.reason_of('out of memory') == ''

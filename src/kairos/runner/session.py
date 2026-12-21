@@ -284,7 +284,10 @@ class Running:
                 self.tell(self.id, {'lines': lines, 'took': took, **lost})
                 return
             away = self.agent.away(self.order)
-            self.tell(self.id, {'state': 'failed', 'waiting': why, 'away': away, 'took': took})
+            reason = self.agent.reason_of(f'{why} {self.trouble or ""}')
+            self.tell(
+                self.id, {'state': 'failed', 'waiting': why, 'away': away, 'took': took, 'reason': reason}
+            )
         elif lost.get('lost') or (took and not self._stopped):
             self.tell(self.id, {'took': took, **lost})
 

@@ -333,7 +333,7 @@ class Runner:
 
     def do(self, job: Row) -> None:
         """One job. Jobs for the same session wait for each other."""
-        error, away = '', False
+        error, away, reason = '', False, ''
         with self._turns.setdefault(job.get('session', job['id']), threading.Lock()):
             try:
                 away = bool(self._kinds[job['kind']](job))
@@ -341,13 +341,17 @@ class Runner:
                 Exception
             ) as problem:  # whatever went wrong belongs on the ticket, and its traceback in the log
                 error = plain(problem)
+                reason = problem.why if isinstance(problem, Refused) else ''  # what the hub may act on
                 say(f'{job["kind"]} failed: {error}')
                 self._fault(problem)
                 if 'session' in job and self._still_away(job['session']):
                     self.tell(job['session'], {'away': True})  # before the error: it is not over
+                elif job['kind'] in ('start', 'say') and 'session' in job and not self.over.is_set():
+                    # Not while this runner ends: its work may go on elsewhere, and the next one says so.
+                    self.tell(job['session'], {'away': False})  # nothing of it runs elsewhere: it failed here
             if error and self.over.is_set() and job['kind'] in ('start', 'say'):
                 return  # cut off by this runner's own end: the next one is offered this again
-            self._jobs[job['id']] = {'error': error, 'away': away}
+            self._jobs[job['id']] = {'error': error, 'away': away, 'reason': reason}
             self._finished(job['id'])  # before the next job, such as a stop: else the hub hears that first
 
     def _finished(self, id: str) -> None:
@@ -384,7 +388,10 @@ class Runner:
             running = None
         if not running:  # only now: its work may have gone elsewhere just before its program ended
             if not self._kept(id) and job.get('away') and not job.get('owner'):
-                raise Refused('This machine no longer has the notes of that session, so it cannot stop it.')
+                raise Refused(
+                    'This machine no longer has the notes of that session, so it cannot stop it.',
+                    why='machine',
+                )
             if not (again := self._still_away(id)):
                 self.tell(id, {'state': 'ended', 'away': False})
                 return False
@@ -398,7 +405,7 @@ class Runner:
         if (running := self.running.get(id)) and running.alive:
             return
         if not self._kept(id):
-            raise Refused('This machine no longer has the notes of that session.')
+            raise Refused('This machine no longer has the notes of that session.', why='machine')
         if again := self._still_away(id):
             self.running[id] = Running(*again, self.tell)
         else:
@@ -437,30 +444,32 @@ class Runner:
         name = kept.get('agent') or job['agent']
         agent = self.agents.get(name)
         if agent is None:
-            raise Refused(f'{name} is not on this machine.')
+            raise Refused(f'{name} is not on this machine.', why='setting')
+        if (
+            agent.far
+        ):  # its work may go on outside this machine once it begins: said before anything is prepared
+            self.tell(job['session'], {'away': True})
         if agent.far and name != job['agent'] and not self._still_away(job['session']):
             raise Refused(
-                f'This session worked with {name}, and the project no longer does. Start a new one.'
+                f'This session worked with {name}, and the project no longer does. Start a new one.',
+                why='setting',
             )
         if not self.config.allows(job['repo']):
             raise Refused(
-                f'This machine may not work on {repo_key(job["repo"])}. Its runner.toml says what it may.'
+                f'This machine may not work on {repo_key(job["repo"])}. Its runner.toml says what it may.',
+                why='setting',
             )
         scheduled = job.get('scheduled', False)
         if scheduled and agent.far:
             raise Refused(
                 f'{name} works outside this machine, where nothing keeps a session on a schedule from'
-                ' pushing. Give its role another coding agent.'
+                ' pushing. Give its role another coding agent.',
+                why='setting',
             )
         space = job['project']
-        if scheduled:
-            folder = self.spaces.for_once(space, job['repo'], job['base'], job['session'])
-        elif job['branch']:
-            folder = self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
-        else:
-            folder = self.spaces.for_reading(space, job['repo'], job['base'])
+        folder = self._folder(job, scheduled)
         # Every start and wake-up: a session never runs the settings a branch wrote, unless main has them too.
-        self.spaces.same_settings(space, job['base'], folder)
+        self._same_settings(space, job['base'], folder)
         commit = ''
         if job.get(
             'reads_only', False
@@ -492,6 +501,21 @@ class Runner:
         if scheduled:
             self._thrown[job['session']] = running
         return running
+
+    def _folder(self, job: Row, scheduled: bool) -> Path:
+        space = job['project']
+        if scheduled:
+            return self.spaces.for_once(space, job['repo'], job['base'], job['session'])
+        if job['branch']:
+            return self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
+        return self.spaces.for_reading(space, job['repo'], job['base'])
+
+    def _same_settings(self, space: str, base: str, folder: Path) -> None:
+        """A refusal of the folder's settings is a wrong setting: not tried again by itself."""
+        try:
+            self.spaces.same_settings(space, base, folder)
+        except Refused as no:
+            raise Refused(no.said, no.status, why='setting') from None
 
     # Reports
 
