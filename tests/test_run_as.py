@@ -7,7 +7,7 @@ from kairos import floor
 from kairos.runner import config
 from kairos.runner.run import Runner
 from kairos.store import Store
-from kairos.who import MEMBER, OWNER, Who, make_key
+from kairos.who import GUEST, MEMBER, OWNER, Who, make_key
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 9}
 
@@ -44,10 +44,29 @@ def test_a_run_as_of_the_wrong_type_counts_as_not_known(store: Store) -> None:
     assert 'run_as' not in _box(store)['report']
 
 
-def test_a_member_sees_as_whom_the_sessions_of_a_machine_run(store: Store, project: str) -> None:
+def _member(role: str = MEMBER) -> Who:
+    return Who('person', 'bob', id='bob', roles={'thing': role})
+
+
+def test_a_member_on_the_owners_machine_is_never_told_as_you(store: Store, project: str) -> None:
     floor.hello(store, 'box', {**BOX, 'run_as': 'owner', 'repos': []})
-    one = Who('person', 'bob', id='bob', roles={'thing': MEMBER})
-    assert _box(store, one)['report']['run_as'] == 'owner'
+    assert _box(store, _member())['report']['run_as'] == 'person'  # not 'owner': that word says "as you"
+
+
+def test_a_member_is_told_of_a_session_user_in_words_for_them(store: Store, project: str) -> None:
+    floor.hello(store, 'box', {**BOX, 'run_as': 'session_user', 'repos': []})
+    assert _box(store, _member())['report']['run_as'] == 'other_user'
+    assert _box(store)['report']['run_as'] == 'session_user'  # the owner is told the runner's word
+
+
+def test_a_guest_who_sees_the_machine_is_told_in_the_members_words(store: Store, project: str) -> None:
+    floor.hello(store, 'box', {**BOX, 'run_as': 'owner', 'repos': []})
+    assert _box(store, _member(GUEST))['report']['run_as'] == 'person'
+
+
+def test_a_member_is_not_told_a_word_the_hub_does_not_know(store: Store, project: str) -> None:
+    floor.hello(store, 'box', {**BOX, 'run_as': 'root', 'repos': []})
+    assert 'run_as' not in _box(store, _member())['report']
 
 
 def test_the_runner_tells_the_hub_as_the_owner_it_runs_as(tmp_path: Path, store: Store) -> None:

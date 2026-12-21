@@ -107,12 +107,17 @@ def machines_for(store: Store, who: Who) -> list[Row]:
     every = machines(store)
     repos = store.all("SELECT id, repo FROM projects WHERE repo != ''")
     if not who.bound:
-        return [{**one, 'report': {**one['report'], **_allows(one, repos, lambda _: True)}} for one in every]
+        return [
+            {**one, 'report': {**_run_as_for(one['report'], who), **_allows(one, repos, lambda _: True)}}
+            for one in every
+        ]
     if not who.roles:
         return []
     out = []
     for one in every:
-        report = {k: v for k, v in one['report'].items() if k in ('agents', 'plan', 'runner', 'run_as')}
+        report = _run_as_for(
+            {k: v for k, v in one['report'].items() if k in ('agents', 'plan', 'runner', 'run_as')}, who
+        )
         setup = one['report'].get('setup') or {}
         report['setup'] = {k: v for k, v in setup.items() if who.sees(k)}
         report.update(_allows(one, repos, who.sees))
@@ -285,8 +290,17 @@ def _is_names(value: Any) -> bool:
 
 
 # As whom a machine's sessions run. Any other word is no answer: it is left out, and the page says
-# that it is not known.
+# that it is not known. The owner is told the word the runner said. Anybody else is told the word of their own
+# (`person`, `other_user`), so that "you" is never said to someone who is not the owner.
 RUN_AS = ('owner', 'session_user')
+_TOLD_OTHERS = {'owner': 'person', 'session_user': 'other_user'}
+
+
+def _run_as_for(report: Row, who: Who) -> Row:
+    """The field as this viewer may be told it: in words true for them, and nothing more."""
+    if report.get('run_as') not in RUN_AS or who.owner:
+        return report
+    return {**report, 'run_as': _TOLD_OTHERS[report['run_as']]}
 
 
 # What a machine says about itself, and what each thing must be. Every project's round reads this.
