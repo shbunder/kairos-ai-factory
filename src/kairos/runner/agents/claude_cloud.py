@@ -31,7 +31,7 @@ from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.agents.claude_window import PLACE, plain, read, said, script, text_of, tmux, trust_step
-from kairos.runner.workspace import git_env, git_words, submodules_in
+from kairos.runner.workspace import failure_said, git_env, git_words, submodules_in
 from kairos.store import Row
 
 MODES = ('auto', 'acceptEdits', 'plan')  # the cloud has no way to ask the owner
@@ -423,7 +423,7 @@ def _git_in(start: list[str], folder: Path, words: tuple[str, ...]) -> str:
         stdin=subprocess.DEVNULL, env=git_env(),
     )  # fmt: skip
     if done.returncode:
-        raise RuntimeError(f'git {words[0]}: {done.stderr.strip()[-600:]}')
+        raise RuntimeError(failure_said(words, done.stderr))
     return done.stdout.strip()
 
 

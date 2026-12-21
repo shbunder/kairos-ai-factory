@@ -23,7 +23,7 @@ from kairos.runner import reading
 from kairos.runner.agents import Heard, Order, claude_window
 from kairos.runner.config import without
 from kairos.runner.machine import ask
-from kairos.runner.workspace import git_dir_of, git_env, git_words
+from kairos.runner.workspace import failure_said, git_dir_of, git_env, git_words
 from kairos.store import Row
 
 # The orchestrator orders the work; it has no hands of its own.
@@ -359,7 +359,7 @@ def _git(main: Path, *words: str) -> bytes:
         env=git_env(),
     )
     if done.returncode:
-        raise Refused(f'git {words[0]}: {done.stderr.decode("utf-8", "replace").strip()[-300:]}')
+        raise Refused(failure_said(words, done.stderr.decode('utf-8', 'replace'), 300))
     return done.stdout
 
 

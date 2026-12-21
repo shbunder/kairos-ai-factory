@@ -26,7 +26,7 @@ import shutil
 import subprocess
 import threading
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from kairos.errors import Refused
@@ -202,6 +202,75 @@ def _admin_of(main: Path, folder: Path) -> Path:
     raise Refused(f'{folder} is not a worktree of the runner.')
 
 
+# What the runner says of a git call that failed while it carried the owner's credential helper. Git's own
+# text is read only to choose one of these, and is kept nowhere: a helper can print its own words in pieces.
+SIGN_IN_FAULT = (
+    'The server of {where} asks for a sign-in, and it was refused, or the credential helper of this '
+    "machine's ~/.gitconfig for it failed or gave none. Make a helper for that address there work, or give "
+    'the project an ssh (git@) address with an ssh key, and start again.'
+)
+NO_ANSWER_FAULT = (
+    'The server of {where} did not answer this machine. Check from this machine that the address answers, '
+    'and start again.'
+)
+OTHER_FAULT = (
+    "git could not do what the runner asked for {where}; the runner keeps no more of git's words than this. "
+    'Check the address and git on this machine, and start again.'
+)
+_SIGN_IN_WORDS = (
+    'terminal prompts disabled',
+    'could not read Username',
+    'could not read Password',
+    'Authentication failed',
+    'returned error: 401',
+    'returned error: 403',
+    'cannot run',
+    'No such file',
+    'credential',
+)
+_NO_ANSWER_WORDS = (
+    'Could not resolve host',
+    'Failed to connect',
+    'Connection refused',
+    'Connection timed out',
+    'Operation timed out',
+    'Network is unreachable',
+    "Couldn't connect",
+    'timed out',
+)
+
+
+def _address_of(words: Sequence[str]) -> str:
+    """The address a git call names: the word after `--`, or nothing when it names none."""
+    return words[words.index('--') + 1] if '--' in words and words.index('--') + 1 < len(words) else ''
+
+
+def _shown(address: str) -> str:
+    """An address as the runner says it: a sign-in in it is taken off, and so is any query."""
+    if not address:
+        return 'the repository of the project'
+    scheme, sep, rest = address.partition('://')
+    if not sep:  # an ssh address such as git@host:path: the part before its `@` is the user
+        return address.rpartition('@')[2]
+    head, slash, tail = rest.partition('/')
+    return f'{scheme}://{head.rpartition("@")[2]}{slash}{tail.split("?")[0]}'
+
+
+def failure_said(words: Sequence[str], stderr: str, tail: int = 600) -> str:
+    """What the runner says of a git call that failed. A call that carried the owner's credential helper says
+    only the runner's own words: one of three, for the fault, with the address without any sign-in. Any other
+    call says git's text, as before."""
+    if not _helper_pairs():
+        return f'git {words[0]}: {stderr.strip()[-tail:]}'
+    where = _shown(_address_of(words))
+    text = stderr.lower()
+    if any(word.lower() in text for word in _SIGN_IN_WORDS):
+        return SIGN_IN_FAULT.format(where=where)
+    if any(word.lower() in text for word in _NO_ANSWER_WORDS):
+        return NO_ANSWER_FAULT.format(where=where)
+    return OTHER_FAULT.format(where=where)
+
+
 def _git_run(
     start: list[str],
     folder: Path,
@@ -223,7 +292,7 @@ def _git_run(
         env=git_env(rewrite, environ),
     )
     if done.returncode:
-        raise Refused(f'git {words[0]}: {done.stderr.strip()[-600:]}')
+        raise Refused(failure_said(words, done.stderr))
     return done.stdout.strip()
 
 
