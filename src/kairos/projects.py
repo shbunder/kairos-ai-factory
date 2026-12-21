@@ -123,6 +123,16 @@ def allowed(repo: str, patterns: Iterable[str]) -> bool:
     return bool(key) and is_plain(repo) and any(fnmatchcase(key, one.lower()) for one in patterns)
 
 
+def repo_line(repo: str) -> str:
+    """The line to put in a machine's `repos` for this repository, as the settings page shows it: the short
+    form that `allowed` compares with. Empty when no line can allow it: a `*`, `?` or `[` would be read as a
+    pattern, and an address that is not plain is not compared at all."""
+    line = repo_key(repo)
+    if not line or re.search(r'[*?\[]', line) or not allowed(repo, [line]):
+        return ''
+    return line
+
+
 def _check_kinds(given: Row) -> None:
     for name, called in CEILINGS.items():
         if type(given.get(name, 1)) is not int or given.get(name, 1) < 1:
@@ -377,6 +387,7 @@ def overview(store: Store, who: Who) -> list[Row]:
                 'active': active,
                 'asks': (waiting or {})['n'],
                 'busy': (busy or {})['n'],
+                'repo_line': repo_line(project['repo']),
             }
         )
     return out

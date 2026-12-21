@@ -721,6 +721,74 @@ def end_gates(store: Store) -> int:
     return ended
 
 
+LEFT_STATES = ('landed',)  # what an earlier version kept for its gates: the state On main
+LEFT_AGENTS = ('tester', 'lander')  # and the agents QA and Lander, who worked on them
+
+
+def end_left_behind(store: Store) -> int:
+    """An earlier version had gates, with the state On main and the agents QA and Lander. Nothing uses
+    them any more, and the page cannot take them out, so the hub does, once, when it starts, after
+    `end_gates`. The state goes if no ticket stands in it and no worker is on it. An agent goes if no
+    state, schedule line or ticket names it. Says how many projects it changed; a second start changes
+    nothing."""
+    changed = 0
+    for row in store.all('SELECT id, settings FROM projects ORDER BY id'):
+        settings, said = _without_left_behind(store, row['id'], row['settings'])
+        if said:
+            with store.change():
+                store.set('projects', {'id': row['id']}, settings=settings)
+                for text in said:
+                    note(store, row['id'], None, 'project', text, KAIROS)
+            store.tell('', 'projects')
+            changed += 1
+    return changed
+
+
+def _without_left_behind(store: Store, project: str, kept: Row) -> tuple[Row, list[str]]:
+    settings = dict(kept)
+    said: list[str] = []
+    workers = settings.get('workers', {})
+    holds = {
+        row['state'] for row in store.all('SELECT DISTINCT state FROM tickets WHERE project = ?', project)
+    }
+    states = settings.get('states', [])
+    gone = [
+        s
+        for s in states
+        if isinstance(s, dict) and s.get('id') in LEFT_STATES and s['id'] not in holds | set(workers)
+    ]
+    if gone and not _keeps_every_column([s for s in states if s not in gone]):
+        gone = []
+    if gone:
+        ids = {s['id'] for s in gone}
+        settings['states'] = [s for s in states if s not in gone]
+        settings['at_most'] = {k: v for k, v in settings.get('at_most', {}).items() if k not in ids}
+        for s in gone:
+            title = s.get('title', s['id'])
+            said.append(f'The state {title} is taken out: no ticket stands in it and no worker is on it.')
+    named = {*workers.values()}
+    named |= {row['role'] for row in store.all('SELECT role FROM schedule WHERE project = ?', project)}
+    named |= {row['assignee'] for row in store.all('SELECT assignee FROM tickets WHERE project = ?', project)}
+    agents = settings.get('agents', [])
+    gone_agents = [
+        a for a in agents if isinstance(a, dict) and a.get('id') in LEFT_AGENTS and a['id'] not in named
+    ]
+    if gone_agents:
+        settings['agents'] = [a for a in agents if a not in gone_agents]
+        for a in gone_agents:
+            name = a.get('name', a['id'])
+            said.append(f'The agent {name} is taken out: no state, schedule line or ticket names it.')
+    return settings, said
+
+
+def _keeps_every_column(states: list[Row]) -> bool:
+    try:
+        projects.check_states(states)
+    except Refused:
+        return False
+    return True
+
+
 def _end_gate(store: Store, project: str, key: str) -> None:
     gate = get(store, project, key)
     settings = projects.get(store, project)['settings']

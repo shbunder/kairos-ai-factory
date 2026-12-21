@@ -18,7 +18,8 @@ PAGE = """<!doctype html><html lang="en" data-theme="light"><head><meta charset=
 history.replaceState({}, '', '/p/thing/settings');
 const project = {
   id: 'thing', name: 'Thing', about: 'Does things.', role: 'owner', team: [], reserve_gap: '',
-  repo: 'https://github.com/someone/thing.git', branch: 'main', machine: '',
+  repo: 'https://github.com/someone/thing.git', repo_line: 'github.com/someone/thing',
+  branch: 'main', machine: '',
   counts: { backlog: 0, active: 0, closed: 0 }, week: { sent: 0, alone: 0 }, asks: 0, busy: 0,
   settings: {
     states: [{ id: 'backlog', title: 'Backlog', column: 'backlog' }], at_most: {}, workers: {},
@@ -122,7 +123,21 @@ def test_a_machine_that_does_not_allow_the_project_is_told_to_add_it(
     page = browser(390, 844)
     text = _text_of(page, 'Desk')
     assert 'Not worked on here' in text and 'runner.toml' in text, text
+    assert 'add github.com/someone/thing to repos' in text, text  # the short form, not the whole address
     assert 'Allowed, not fetched yet' not in text, text
+
+
+@needs_chromium
+def test_an_address_no_line_can_allow_is_said_in_words_not_as_a_line(
+    browser: Callable[..., Browser],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The hub gives no line for this address, so the page says so instead of showing one that does nothing.
+    page_without_line = _page([NOT_ALLOWED]).replace("repo_line: 'github.com/someone/thing'", "repo_line: ''")
+    monkeypatch.setattr(test_asks_stay, 'HARNESS', page_without_line)
+    page = browser(1440, 900)
+    text = _text_of(page, 'Desk')
+    assert 'no line of repos can allow it' in text and 'runner.toml' not in text, text
 
 
 @needs_chromium

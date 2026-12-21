@@ -343,6 +343,11 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         """Asks the owner to decide something. They read it on a phone, between other things, and have not
         opened the ticket or the code. Ask only what you may not or cannot decide yourself.
 
+        Before you ask: would somebody who has never seen the code know what each answer changes for them?
+        If not, it does not go to the owner: write it as a comment on the ticket, with what you advise. Only
+        what "done" means for the project is theirs, and whether a ticket's done_when can be met by the way
+        it is built is not.
+
         `question`: one real question, on one line, at most 200 characters. Name what changes for them, not
         how it is built. A name from the code is refused: say what the thing does. `options`: two to four
         answers, first the one you advise, each `{"label": ..., "description": ...}`. `label`: one to five
@@ -353,6 +358,10 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         its own. Never an answer such as "You clear it by hand" without them.
         `advice`: at most 400 characters, and only what they need to choose: what happens now, and why you
         advise the first answer.
+
+        Not: "Is it enough that only the git files that change its behaviour are closed to sessions, not
+        index, objects and branches?" That is how something is built: nobody who has not read the code knows
+        what either answer changes. Comment it on the ticket instead.
 
         Not: "To decide: a failing check makes no finding when the owner's setting closes every open state",
         with "Yes, do this". But: "Tests on the main branch fail, and only you may add tickets. How do you
