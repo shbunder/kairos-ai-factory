@@ -48,10 +48,12 @@ export function Home({ overview }) {
 
 function Project({ p }) {
   const { backlog, active, closed } = p.counts;
-  const stands = p.active.map((s) => `${s.n} ${s.title}, `).join('');
-  const first = p.settings.states.find((s) => s.column === 'active')?.id; // where work starts: the others wait for a next step
+  const none = backlog + active + closed === 0;
+  // The bar reads the working states and their order; a project with no tickets shows neither, so it needs neither.
+  const stands = none ? '' : p.active.map((s) => `${s.n} ${s.title}, `).join('');
+  const first = none ? null : p.settings.states.find((s) => s.column === 'active')?.id; // where work starts: the others wait for a next step
   return html`<a class="proj" href=${`/p/${p.id}/board`}><div><h3>${p.name}</h3><div class="dim cut">${p.about}</div></div>
-    <div>${backlog + active + closed === 0 ? html`<div class="faint" style="font-size:12px">No tickets yet</div>` : html`<div class="split-bar" role="img" aria-label=${`${closed} closed, ${stands}${backlog} in the backlog`}>${closed > 0 && html`<i style=${`flex:${closed};background:var(--line-strong)`}></i>`}${p.active.map((s) => html`<i key=${s.id} style=${`flex:${s.n};background:var(--alive);opacity:${s.id === first ? 1 : 0.7}`}></i>`)}${backlog > 0 && html`<i style=${`flex:${backlog};background:var(--container)`}></i>`}</div>
+    <div>${none ? html`<div class="faint" style="font-size:12px">No tickets yet</div>` : html`<div class="split-bar" role="img" aria-label=${`${closed} closed, ${stands}${backlog} in the backlog`}>${closed > 0 && html`<i style=${`flex:${closed};background:var(--line-strong)`}></i>`}${p.active.map((s) => html`<i key=${s.id} style=${`flex:${s.n};background:var(--alive);opacity:${s.id === first ? 1 : 0.7}`}></i>`)}${backlog > 0 && html`<i style=${`flex:${backlog};background:var(--container)`}></i>`}</div>
       <div class="dim" style="font-size:12px;margin-top:6px">${closed} closed, ${stands}${backlog} in the backlog</div>`}</div>
     <div class="row">${p.asks > 0 && html`<span class="chip bronze">${p.asks} for you</span>`}${p.busy > 0 && html`<span class="chip alive">${p.busy} at work</span>`}<${Icon} name="chevron-right" cls="faint" /></div></a>`;
 }
