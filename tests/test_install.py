@@ -75,7 +75,8 @@ elif args[:2] == ['tool', 'install']:
     kairos = env / 'bin' / 'kairos'
     program = (
         '#!__PY__\nimport sys\nif sys.argv[1:] == ["--version"]:\n'
-        '    print("kairos VERSION")\n    sys.exit(0)\nsys.exit(2)\n'
+        '    print("kairos VERSION")\n    sys.exit(0)\n'
+        'if sys.argv[1:] == ["--help"]:\n    print("usage: kairos")\n    sys.exit(0)\nsys.exit(2)\n'
     )
     kairos.write_text(program.replace('__PY__', sys.executable).replace('VERSION', version))
     kairos.chmod(0o755)
@@ -788,3 +789,38 @@ def test_real_uv_git_install_says_its_commit_and_is_not_dirty(real_world: dict[s
     assert done.returncode == 0, done.stderr
     said = subprocess.run([str(bins / 'kairos'), '--version'], capture_output=True, text=True)
     assert said.returncode == 0 and said.stdout.strip() == _expected(work), said.stdout
+
+
+def test_real_uv_plain_288_is_kept_back_starts_it_and_install_again(
+    real_world: dict[str, Path | str],
+) -> None:
+    """The first install replaces a plain `uv tool install` of 0.2.288 (8acae4b), which has no `--version` (it
+    exits 2). `make back` starts it with `--help`, and the next install starts the new version again. Real uv,
+    in the test's own home: the plain install puts its link in the home's bin folder, as a user's does."""
+    work, tmp = Path(real_world['work']), Path(real_world['tmp'])
+    clone = tmp / 'plain.git'
+    subprocess.run(['git', 'clone', '-q', '--bare', str(TOP), str(clone)], check=True, capture_output=True)
+    bins = _link(real_world).parent  # the home's bin folder, where a user's plain install puts its link
+    env = dict(os.environ, UV_TOOL_BIN_DIR=str(bins))
+    done = subprocess.run(
+        ['uv', 'tool', 'install', f'git+file://{clone}@8acae4b'], capture_output=True, text=True, env=env
+    )
+    assert done.returncode == 0, done.stderr
+    plain = _in_use(real_world)
+    assert plain is not None and _link(real_world).is_symlink(), 'uv put the plain install in the bin folder'
+    assert subprocess.run([str(plain), '--version'], capture_output=True).returncode == 2, 'no --version here'
+    assert subprocess.run([str(plain), '--help'], capture_output=True).returncode == 0
+    plain_bytes, data = plain.read_bytes(), Path(real_world['data']) / 'kairos.sqlite'
+    digest = _sum(data)
+
+    assert _make(real_world, 'install').returncode == 0
+    assert _running(real_world) == _expected(work)
+    done = _make(real_world, 'back')
+    assert done.returncode == 0, _out(done)
+    assert _in_use(real_world) == plain, 'back starts the plain install again'
+    assert subprocess.run([str(plain), '--help'], capture_output=True).returncode == 0
+    assert plain.read_bytes() == plain_bytes, 'the plain install is not written to'
+    assert _sum(data) == digest, 'back does not touch the data'
+
+    assert _make(real_world, 'install').returncode == 0
+    assert _running(real_world) == _expected(work)

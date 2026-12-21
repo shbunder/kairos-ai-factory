@@ -12,7 +12,7 @@ link moved to it, and the hub and the runner are restarted. The folder the link 
 before: `back` moves the link back to it.
 
 `back`: the link moves to the version before the one in use, and the hub and the runner are restarted. That
-version must be whole (not marked) and must start (`kairos --version` exits 0), or nothing is changed. The
+version must be whole (not marked) and must start (`kairos --help` exits 0), or nothing is changed. The
 data is not touched. A version may not read what a newer one wrote, so the copy made before each install is
 kept in `~/.local/state/kairos/install/before`: restoring it is the owner's choice, and loses what came since.
 
@@ -325,14 +325,17 @@ def _marked(program: Path) -> bool:
 
 
 def _starts(program: Path) -> bool:
-    """The program starts and says it is Kairos: what a version must do before the link may be moved to it."""
+    """The program starts: what a version must do before `back` may move the link to it. It is asked for
+    `--help`, not `--version`: a version from before `--version` existed (0.2.288) exits 2 on that. `--help`
+    only prints the usage: it starts no hub, opens no port and writes no file, and a program that cannot
+    start (an import that fails) exits 1."""
     try:
         said = subprocess.run(
-            [str(program), '--version'], capture_output=True, text=True, cwd=program.parent, timeout=60
+            [str(program), '--help'], capture_output=True, text=True, cwd=program.parent, timeout=60
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return said.returncode == 0 and said.stdout.startswith('kairos ')
+    return said.returncode == 0
 
 
 def _build(work: Path, version: str) -> Path:

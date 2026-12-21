@@ -47,7 +47,7 @@ quote-style = "single"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --strict-markers -n 4"
+addopts = "-q -rs --strict-markers -n 4"  # -rs: every skip is printed with its reason
 
 [dependency-groups]
 dev = [

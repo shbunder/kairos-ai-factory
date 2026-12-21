@@ -128,7 +128,7 @@ The version it replaces is kept: it is the version before. To put that one back,
 make back
 ```
 
-`make back` moves the link to the version before the one in use, and changes nothing else; the folders stay. It first checks that this version is whole and starts (`kairos --version` exits 0). If it is not, `make back` says so and changes nothing. The newest three versions are kept, and the one in use and the one before it are never let go.
+`make back` moves the link to the version before the one in use, and changes nothing else; the folders stay. It first checks that this version is whole and starts: `kairos --help` must exit 0. That is asked of every version, the first one from plain `uv tool install` included, because a version from before `--version` existed has none. `--help` only prints the usage, so the check starts no hub and writes nothing. If the version is not whole, or does not start, `make back` says so and changes nothing. The newest three versions are kept, and the one in use and the one before it are never let go.
 
 A folder that is removed as an old version is marked unfinished before its first file goes, and the mark goes only when it is gone. So a folder that is part gone is always marked, and never a version that `make back` goes to.
 
