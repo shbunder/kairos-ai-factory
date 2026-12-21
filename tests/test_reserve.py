@@ -347,7 +347,7 @@ def test_every_way_that_starts_or_wakes_a_session_for_the_factory_is_held_under_
     goes on."""
     projects.update(store, OWNER, 'thing', settings={'coordinator': True})
     floor.wake(store)  # what was there before is not news
-    tickets.comment(store, AGENT, 'thing', 'T-1', 'Something new')
+    tickets.comment(store, OWNER, 'thing', 'T-1', 'Something new')  # the owner's: it wakes the orchestrator
     boss = Who('agent', 'Orchestrator', session='boss')
     store.add(
         'sessions', id='boss', project='thing', machine='box', role='orchestrator', state='ended',
@@ -398,7 +398,7 @@ def test_news_under_the_reserve_is_kept_and_told_once_and_whole(store: Store, re
     projects.update(store, OWNER, 'thing', settings={'coordinator': True})
     floor.wake(store)  # what was there before is not news
     machine(store, window(used=95, left=3 * DAY))
-    tickets.comment(store, AGENT, 'thing', 'T-1', 'First news')
+    tickets.comment(store, OWNER, 'thing', 'T-1', 'First news')  # the owner's: it wakes the orchestrator
     assert floor.wake(store) == []
     tickets.comment(store, AGENT, 'thing', 'T-1', 'Second news')
     assert floor.wake(store) == []
@@ -439,7 +439,7 @@ def test_news_under_the_reserve_is_told_whole_before_the_questions_once_it_ends(
     floor.wake(store)  # what was there before is not news
     machine(store, window(used=95, left=3 * DAY))
     floor.ask_orchestrator(store, HAND, 'thing', 'Wake up?')
-    tickets.comment(store, AGENT, 'thing', 'T-1', 'First news')
+    tickets.comment(store, OWNER, 'thing', 'T-1', 'First news')  # the owner's: it wakes the orchestrator
     assert floor.wake(store) == []
     tickets.comment(store, AGENT, 'thing', 'T-1', 'Second news')
     assert floor.wake(store) == []

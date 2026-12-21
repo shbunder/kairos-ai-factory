@@ -4,6 +4,7 @@ setting or an unknown reason is said, with what to do, and never started again."
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import Floor, People, until
@@ -11,6 +12,7 @@ from conftest import Floor, People, until
 from kairos import floor, projects, tickets
 from kairos.errors import Refused
 from kairos.runner.agents.claude_code import ClaudeCode
+from kairos.store import Row
 from kairos.who import OWNER
 
 
@@ -138,3 +140,48 @@ def test_the_claude_code_names_a_sign_in_and_a_used_up_plan() -> None:
     assert agent.reason_of('Please run /login') == 'sign_in'
     assert agent.reason_of('Claude AI usage limit reached|1767000000') == 'plan'
     assert agent.reason_of('out of memory') == ''
+
+
+def coordinated(it: Floor) -> None:
+    """The owner lets Kairos hand out the work itself: the rounds of `hand_out` start what is free."""
+    projects.update(it.store, OWNER, 'thing', settings={'coordinator': True})
+
+
+def test_a_failed_ticket_stays_still_without_a_press(go: Callable[..., Floor]) -> None:
+    it = go()
+    coordinated(it)
+    id = begun(it)
+    it.reaches(id, 'working')
+    floor.end(it.store, id, 'failed', 'Its machine lost its notes.', 'machine')
+    for _ in range(3):  # rounds of the hand-out, as many as the clock makes
+        assert floor.hand_out(it.store) == []
+    assert len(on_ticket(it)) == 1  # nothing starts it but the owner's press
+
+
+def test_a_press_and_a_round_at_the_same_moment_start_one_session(
+    go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The round looked at the ticket and found it free; the owner pressed Try again before the round
+    started it. The ticket is taken once, under the lock: the press starts the one session, the round
+    refuses that ticket and starts nothing, and nothing fails."""
+    it = go()
+    coordinated(it)
+    id = begun(it)
+    it.reaches(id, 'working')
+    floor.end(it.store, id, 'failed', 'Its machine lost its notes.', 'machine')
+    tickets.add(it.store, OWNER, 'thing', 'Other', key='T-2')  # free, and the round goes on to it
+    tickets.move(it.store, OWNER, 'thing', 'T-2', tickets.get(it.store, 'thing', 'T-1')['state'])
+    real = floor._why_nobody
+    pressed: list[Row] = []
+
+    def free_then_a_press(here: floor.Scene, ticket: Row) -> Any:
+        if ticket['key'] == 'T-1' and not pressed:
+            pressed.append(floor.retry(it.store, OWNER, id))  # the press lands between look and start
+            return floor.Reason(floor.FREE, 'Free to start.')  # what the round saw a moment before
+        return real(here, ticket)
+
+    monkeypatch.setattr(floor, '_why_nobody', free_then_a_press)
+    assert floor.hand_out(it.store) == ['thing/T-2']  # the round starts nothing on T-1, and goes on to T-2
+    assert len(pressed) == 1
+    assert len(on_ticket(it)) == 2  # the failed one and the press's one: never a third
+    assert floor.session(it.store, pressed[0]['id'])['state'] != 'failed'

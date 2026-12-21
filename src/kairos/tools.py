@@ -134,9 +134,10 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         closed = tickets.closed_keys(store, id)
         every = floor.board(store, me, id)
         rows = [t for t in every if include_closed or t['key'] not in closed or state]
-        free = sorted(
+        far = {s['id']: n for n, s in enumerate(projects.get(store, id)['settings']['states'])}
+        free = sorted(  # the order in which Kairos hands them out: the nearest to done first
             (t for t in every if t['why'] and t['why']['starts']),
-            key=lambda t: (t['priority'], t['position']),
+            key=lambda t: (-far.get(t['state'], -1), t['priority'], t['position']),
         )
         return {
             'tickets': [_brief(t) for t in rows if not state or t['state'] == state],

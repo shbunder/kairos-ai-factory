@@ -34,6 +34,8 @@ SAYS = {
     'start': 'started a session',
     'stop': 'stopped a session',
     'end': 'stopped',
+    'left': 'stopped and did not hand its ticket on: the same role is next. Kairos starts no second session'
+    ' of that role by itself',
     'trouble': 'had trouble, and its session failed',
     'comment': 'commented',
     'unproven': 'wanted to close a ticket, and Kairos said no: its work is not on the main branch as the'
@@ -69,8 +71,9 @@ SAYS = {
     'restarted': 'the machine restarted while you worked. See where you were, and go on',
     'news': 'what happened on the board since you were last told',
     'left_out': 'left out what is older than the rest. The tool `ticket` shows it',
-    'next': 'now look at the board and the sessions, and do what your role says a coordinator does. If'
-    ' nothing needs doing, say so in one line',
+    'next': 'what is free starts by itself. Now do what needs you: make a new ticket clear and ready or leave'
+    ' it, look at a ticket that was not handed on, set what goes first. If nothing'
+    ' needs doing, say so in one line',
     'afresh': 'you start afresh. The last messages before this, the oldest first, for context',
     'so_far': 'that was earlier. What follows is new',
     'maybe': 'not all of this is new. What is marked as maybe told before may have been heard, and done, by'

@@ -71,7 +71,7 @@ The orchestrator is a Claude Code session like the others, with another role.
 
 **When the machine of the orchestrator is off**, the page says that it is away and since when. What you write to it is kept, and it hears that when the machine is back.
 
-The orchestrator takes no place on its machine. A new one counts for the sessions of the day. What it does by itself stands under *The orchestrator as coordinator*.
+The orchestrator takes no place on its machine. A new one counts for the sessions of the day. When Kairos wakes it stands under *Kairos hands out the work*.
 
 What you say goes to the orchestrator that is there now. One that you stopped, or that failed, does not come back: what you write after that, an answer to a question it asked, or a decision you overturn starts a fresh one. The fresh one starts when the program of the other one has ended, so there are never two at work in one project. It does not wait for a machine that is off: the one there counts as over, its key is dead, so it can change nothing any more, and its program is stopped when that machine is back. When no machine is on and no orchestrator is there yet that could hear it later, a message is refused and you see why; an answer and an overturned decision are kept and told as soon as one is on.
 
@@ -213,11 +213,20 @@ When they do not agree, the ticket stays open where it stands:
 
 Without such a request a runner looks at the repository's server every three minutes. So a commit pushed from another computer in the last minutes may not be seen yet when a ticket closes.
 
-## The orchestrator as coordinator
+## Kairos hands out the work
 
-With *The orchestrator coordinates* on, the hub tells the orchestrator what happened on the board since it was last told: a ticket moved, a session stopped and what it said last, a finding came in, the owner answered. The orchestrator then does the next step with its tools: it starts what is free.
+With *Kairos hands out the work* on, the hub starts the work itself, in plain code (`hand_out` in `floor.py`), every few seconds:
 
-With it off, as a project starts, the orchestrator hears only of decisions you overturn. Its role tells it to say what is free, and to start a session only when you ask for that one. It looks the setting up with the tool `project` each time, so a change counts at once. This is in its role only: the hub does not refuse the start, because it cannot tell whether you asked for it.
+- **A free place goes to the ticket nearest to done.** The state furthest on comes first, so a review goes before a new build. Within a state the priority counts (1 first), then the place on the board.
+- **One ticket of each project in a round**, and the project with the fewest sessions at work first, so no project takes every place of a machine.
+- **Every rule on starting holds** as for anybody: the places of a machine, the most tickets in a state, the ceilings, the reserve on the Claude plan, a ticket that waits for another or is for a person. The board shows the one reason with each ticket nobody works on.
+- **Never the same role twice in a row on a ticket.** A session that failed, that stopped without handing its ticket on, or whose ticket was moved back, would only be started again and again. So where the role that is next is the role of the last session on the ticket, the hub starts none: you or the orchestrator start it. A project in which a session hands its ticket on to a state where its own role works again needs you or the orchestrator there.
+- **What a member put there or changed does not start by itself.** A session works on your machine and your plan: you or the orchestrator start it.
+- **The orchestrator decides what is ready and what goes first**: it makes a new ticket clear and moves it to Ready, and sets its priority. Its role tells it to start nothing that is free; the hub does not refuse it a start.
+
+**What wakes the orchestrator** then: a new ticket, a session that failed or stopped without handing its ticket on, a close the hub refused, and what a person did with a ticket or said: your comment, your answer, a ticket you moved, and the same of a member. The ordinary course of the work does not wake it: a session that moves a ticket, starts, ends, comments or asks you, also a session you opened by hand, and a session you start or stop. That is told along with the next news that does wake it.
+
+With it off, as a project starts, nothing starts by itself and the orchestrator hears only of decisions you overturn. Its role tells it to say what is free, and to start a session only when you ask for that one. It looks the setting up with the tool `project` each time, so a change counts at once. This is in its role only: the hub does not refuse the start, because it cannot tell whether you asked for it.
 
 Whatever the orchestrator is told is built in one place, `src/kairos/spoken.py`, in two parts:
 
@@ -310,7 +319,7 @@ There is one owner. The owner invites others by the address they sign in with, g
 | Make a key for Claude Code, see and end it | Yes, and every key of others | Yes, their own | No, only end one from before |
 | Limits, settings, the sessions on a schedule, which decisions are the owner's, projects, machines, people; overturn a decision | Yes | No | No |
 
-A member's ticket is worked on like the owner's. Where the owner switched on that the orchestrator coordinates, it may start work on it, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. A member can make keys for Claude Code under Settings; the tools then do what the member may. A guest cannot.
+A member's ticket is worked on like the owner's. Where the owner switched on that Kairos hands out the work, the orchestrator hears of it and may start work on it, within the same limits; what a member does there can so lead to a session, though they start none directly. A guest sets nothing going: their comment starts no session and wakes no orchestrator. A session that is open already goes on with what a member says or answers, also the orchestrator when it asked. Words of a member reach a session with their name and that they are not the owner's, and no line of them can look like the owner's. The tool `answer` says who answered, and whether that was the owner. A member can make keys for Claude Code under Settings; the tools then do what the member may. A guest cannot.
 
 Every project has the page *Links*, among the pages Kairos itself brings, for pages kept elsewhere, such as Claude artifacts. There is one: a project cannot bring another page of links. Sessions add to it too, with `post_to_screen`.
 
