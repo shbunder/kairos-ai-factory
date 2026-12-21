@@ -32,7 +32,7 @@ const weeks = [{ week: '2026-12-14', working: 3725, checks: 712, waiting: 2430, 
   { week: '2026-12-07', working: 120, checks: 0, waiting: 0, held: 0, gap: 0 },
   { week: '2026-11-30', working: 0, checks: 0, waiting: 0, held: 0, gap: 0 }];
 const overview = { me: { owner: true }, projects: [project], machines: [], sessions: [], asks: [],
-  on_its_way: [] };
+  on_its_way: [], plans: [] };
 window.fetch = async (url) => {
   const u = String(url);
   const body = u.includes('/thread') ? { messages: [], asks: [], lead: null }

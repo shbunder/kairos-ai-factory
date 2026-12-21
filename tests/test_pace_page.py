@@ -23,7 +23,7 @@ const project = { id: 'thing', name: 'Thing', about: 'Does things.', role: 'owne
   settings: { states: [{ id: 'building', title: 'Building', column: 'active' }], at_most: {},
     coordinator: false } };
 const overview = { me: { owner: true }, projects: [project], machines: [], sessions: [], asks: [],
-  on_its_way: [] };
+  on_its_way: [], plans: [] };
 const pace = __PACE__;
 window.fetch = async (url) => {
   const u = String(url);

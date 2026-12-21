@@ -3,6 +3,7 @@
 The sign-in is never read, copied or sent anywhere.
 """
 
+import hashlib
 import json
 import posixpath
 import re
@@ -181,6 +182,8 @@ class ClaudeCode:
             out['trouble'] = 'Claude Code is signed out on this machine. Run: claude auth login'
         if ends := login.get('loginExpiresAt'):
             out['signed_in_until'] = datetime.fromisoformat(ends).timestamp()
+        if account := _account(login):
+            out['account'] = account
         now = time.time()
         out['plan'] = _plan_lines(
             ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env), now
@@ -405,6 +408,20 @@ def _plugin(*words: str, given: str = '') -> None:
         )
 
 
+def _account(login: Any) -> str:
+    """The mark of the Claude account a sign-in is for: a one-way hash of its email and organisation id. Two
+    machines on one account give the same mark, and the mark says neither the email nor the id. The email
+    alone could be guessed back by trying addresses; the organisation id is random, so with it that does not
+    work. A sign-in that is not in, an API key, or one without both gives no mark: ''."""
+    if not isinstance(login, dict) or login.get('loggedIn') is not True:
+        return ''
+    email, org = login.get('email'), login.get('orgId')
+    if not (isinstance(email, str) and isinstance(org, str) and email.strip() and org.strip()):
+        return ''
+    told = f'kairos account\n{email.strip().lower()}\n{org.strip()}'
+    return hashlib.sha256(told.encode()).hexdigest()
+
+
 def _json(text: str) -> Any:
     try:
         return json.loads(text)
@@ -512,6 +529,7 @@ def _plan_lines(text: str, now: float) -> list[Row]:
     lines = _plan(text)
     for line in lines:
         line['reset_at'] = _when(line['resets'], now)
+        line['seen'] = int(now)  # when these numbers were read: the newest reading of an account is shown
     return lines
 
 
