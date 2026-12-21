@@ -4,21 +4,18 @@ the real page in headless Chromium, with made-up questions; they are skipped whe
 
 import base64
 import functools
-import glob
 import http.server
 import json
-import os
 import re
-import shutil
 import subprocess
 import threading
 import time
-import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from chrome import Chromium, needs_chromium
 from websockets.sync.client import ClientConnection, connect
 
 from kairos.hub import WEB
@@ -175,70 +172,19 @@ def test_an_open_question_that_is_gone_is_dropped() -> None:
 # --- the page itself, in headless Chromium ---
 
 
-def _runs(path: str) -> bool:
-    try:
-        return subprocess.run([path, '--version'], capture_output=True, timeout=30).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
-def _chromium() -> str | None:
-    found = [os.environ.get('KAIROS_CHROME'), shutil.which('chromium'), shutil.which('google-chrome')]
-    cached = Path.home() / '.cache' / 'ms-playwright'
-    found += sorted(glob.glob(str(cached / 'chromium-*' / 'chrome-linux*' / 'chrome')))
-    return next((one for one in found if one and Path(one).is_file() and _runs(one)), None)
-
-
-CHROME = _chromium()
-# make check sets KAIROS_CHROME_REQUIRED=1: there a page test that cannot start Chromium fails, never skips.
-# (KAI-247: skipped, so the landing's check passed with a page that threw on every project.)
-REQUIRED = os.environ.get('KAIROS_CHROME_REQUIRED') == '1'
-needs_chromium = pytest.mark.skipif(
-    CHROME is None and not REQUIRED, reason='no Chromium that starts here (set KAIROS_CHROME)'
-)
-
-
 class Browser:
-    """One page of headless Chromium, driven through the DevTools protocol."""
+    """One page of the shared headless Chromium (chrome.py), in a browser context of its own, driven through
+    the DevTools protocol. Its folder holds the harness and the web files that it serves."""
 
-    def __init__(self, folder: Path, width: int, height: int, theme: str) -> None:
-        if CHROME is None:
-            pytest.fail(
-                'no Chromium that starts here: set KAIROS_CHROME, or LD_LIBRARY_PATH for its libraries'
-            )
+    def __init__(self, folder: Path, width: int, height: int, theme: str, chromium: Chromium) -> None:
         folder.mkdir(parents=True)
         (folder / 'web').symlink_to(WEB)
         (folder / 'harness.html').write_text(HARNESS)
         handler = functools.partial(_Quiet, directory=str(folder))
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        profile = folder / 'profile'
-        self.proc = subprocess.Popen(
-            [
-                CHROME or '',
-                '--headless=new',
-                '--no-sandbox',
-                '--disable-gpu',
-                '--no-first-run',
-                '--remote-debugging-port=0',
-                f'--user-data-dir={profile}',
-                'about:blank',
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        ports = profile / 'DevToolsActivePort'
-        deadline = time.time() + 30
-        while not ports.exists() and time.time() < deadline:
-            time.sleep(0.1)
-        port = int(ports.read_text().split()[0])
-        target = None
-        while target is None:
-            pages = json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list'))
-            target = next((one for one in pages if one['type'] == 'page'), None)
-            assert time.time() < deadline, 'no page in Chromium'
-            time.sleep(0.1)
-        self.ws: ClientConnection = connect(target['webSocketDebuggerUrl'], max_size=None)
+        address, self.release = chromium.new_page()
+        self.ws: ClientConnection = connect(address, max_size=None)
         self.n = 0
         self.send('Page.enable')
         self.send(
@@ -298,8 +244,7 @@ class Browser:
 
     def close(self) -> None:
         self.ws.close()
-        self.proc.terminate()
-        self.proc.wait(timeout=20)
+        self.release()  # its page and its browser context end; the Chromium goes on for the next test
         self.server.shutdown()
         self.server.server_close()
 
@@ -310,11 +255,11 @@ class _Quiet(http.server.SimpleHTTPRequestHandler):
 
 
 @pytest.fixture
-def browser(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[Callable[..., Browser]]:
+def browser(tmp_path: Path, chromium: Chromium) -> Iterator[Callable[..., Browser]]:
     made: list[Browser] = []
 
     def open_page(width: int = 390, height: int = 844, theme: str = 'light') -> Browser:
-        one = Browser(tmp_path / f'page-{len(made)}', width, height, theme)
+        one = Browser(tmp_path / f'page-{len(made)}', width, height, theme, chromium)
         made.append(one)
         return one
 

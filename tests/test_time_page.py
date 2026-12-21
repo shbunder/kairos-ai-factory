@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 import test_asks_stay
+from chrome import Chromium
 from test_asks_stay import Browser, needs_chromium
 
 # The whole app with the hub's answers faked: one ticket with its time, and the project's weeks.
@@ -59,7 +60,7 @@ def page(path: str, time: str) -> str:
 @pytest.mark.parametrize('width,height', [(1440, 900), (390, 844), (320, 640)])
 @pytest.mark.parametrize('theme', ['light', 'dark'])
 def test_the_time_of_a_ticket_is_one_line_that_fits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, width: int, height: int, theme: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
 ) -> None:
     monkeypatch.setattr(
         test_asks_stay,
@@ -69,7 +70,7 @@ def test_the_time_of_a_ticket_is_one_line_that_fits(
             '{working: 3725, checks: 712, waiting: 2430, held: 300, gap: 960, running: true, unmeasured: 1}',
         ),
     )
-    one = Browser(tmp_path / 'ticket', width, height, theme)
+    one = Browser(tmp_path / 'ticket', width, height, theme, chromium)
     try:
         one.wait("!!document.querySelector('.spent')")
         got = one.js(FITS.replace('__SELECTOR__', "'.spent'"))
@@ -92,10 +93,10 @@ def test_the_time_of_a_ticket_is_one_line_that_fits(
 @pytest.mark.parametrize('width,height', [(1440, 900), (390, 844), (320, 640)])
 @pytest.mark.parametrize('theme', ['light', 'dark'])
 def test_the_time_per_week_is_on_the_project_page_and_fits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, width: int, height: int, theme: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
 ) -> None:
     monkeypatch.setattr(test_asks_stay, 'HARNESS', page('/p/thing/sessions', '{}'))
-    one = Browser(tmp_path / 'weeks', width, height, theme)
+    one = Browser(tmp_path / 'weeks', width, height, theme, chromium)
     try:
         one.wait("!!document.querySelector('.week')")
         got = one.js(FITS.replace('__SELECTOR__', "'.week'"))
