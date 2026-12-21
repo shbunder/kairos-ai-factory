@@ -23,7 +23,7 @@ from kairos.runner import shared
 from kairos.runner.agents import Ask, Heard, Order, claude_window
 from kairos.runner.config import without
 from kairos.runner.machine import ask as ask_here
-from kairos.runner.workspace import failure_said, git_dir_of, git_env, git_words
+from kairos.runner.workspace import failure_said, git_dir_of, git_env, git_words, index_of
 from kairos.store import Row
 
 # The orchestrator orders the work; it has no hands of its own.
@@ -107,12 +107,15 @@ class ClaudeCode:
         }
 
     def environment(self, order: Order) -> dict[str, str]:
-        # What the session is given is order.environment, made by Config.session_environment: nothing else.
+        # What the session is given is order.environment, made by Config.session_environment: nothing else,
+        # and the index of its own folder, which is not in the folder's git folder (workspace.index_of).
+        index = index_of(order.folder)
         return {
             **order.environment,
             'KAIROS_ADDRESS': order.hub,
             'KAIROS_KEY': order.key,
             'KAIROS_HEADERS': json.dumps(order.headers),
+            **({'GIT_INDEX_FILE': str(index)} if index is not None else {}),
         }
 
     def message(self, text: str, id: str) -> str:

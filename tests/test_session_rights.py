@@ -8,6 +8,7 @@ the rule, these tests find it. A machine without a session user keeps its files 
 """
 
 import os
+import stat
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -99,3 +100,36 @@ def test_the_rule_takes_the_group_and_others_write_right_and_keeps_the_owners(tm
     protect(git_dir, ('config', 'refs/remotes'))
     assert config.stat().st_mode & 0o777 == 0o644  # the owner writes it still
     assert (git_dir / 'refs' / 'remotes').stat().st_mode & 0o777 == 0o755
+
+
+def sticky(folder: Path) -> bool:
+    return bool(folder.stat().st_mode & stat.S_ISVTX)
+
+
+def test_the_folder_that_holds_each_protected_name_is_sticky(
+    repo: Path, tmp_path: Path, usual_umask: None
+) -> None:
+    """A rename needs write on the folder that holds a file. A session in the group could rename a protected
+    file away and put its own in its place, unless the folder is sticky: then only the owner of an entry
+    replaces it, and the runner owns every name here. Checked by the mode bit; the rename itself needs a
+    second user, which is among the owner's steps (docs/install.md)."""
+    spaces = Workspaces(tmp_path / 'kairos', shared=True)
+    git_dir = spaces.refresh('thing', str(repo)) / '.git'
+    tree = spaces.for_branch('thing', str(repo), 'main', 'story/T-1')
+    copy = spaces.for_once('thing', str(repo), 'main', 'S-1')
+    for root, names in (
+        (git_dir, SHARED_CLONE),
+        (git_dir_of(tree), SHARED_WORKTREE),
+        (git_dir_of(copy), SHARED_ONCE),
+    ):
+        for name in names:
+            holder = (root / name).parent
+            if (root / name).exists():
+                assert holder.is_dir() and sticky(holder), (holder, name)
+
+
+def test_a_machine_without_a_session_user_has_no_sticky_folder(repo: Path, tmp_path: Path) -> None:
+    spaces = Workspaces(tmp_path / 'kairos')  # not shared
+    git_dir = spaces.refresh('thing', str(repo)) / '.git'
+    assert not sticky(git_dir)
+    assert not sticky(git_dir / 'refs')

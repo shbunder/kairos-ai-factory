@@ -32,9 +32,12 @@ PROJECT = 'thing'
 
 
 def git(cwd: Path, *words: str) -> str:
-    done = subprocess.run(
-        ['git', *words], cwd=cwd, capture_output=True, text=True, check=True, env={**os.environ, **IDENTITY}
-    )
+    env = {**os.environ, **IDENTITY}
+    if (
+        workspace.index_of(cwd) is not None
+    ):  # a session's git is given the index of its folder, as the runner names it
+        env['GIT_INDEX_FILE'] = str(workspace.index_of(cwd))
+    done = subprocess.run(['git', *words], cwd=cwd, capture_output=True, text=True, check=True, env=env)
     return done.stdout.strip()
 
 
