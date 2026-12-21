@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import shelter, sheltered
+from conftest import run_folder, shelter, sheltered
 
 from kairos.runner import config
 from kairos.runner.agents.claude_code import ClaudeCode
@@ -85,7 +85,7 @@ def test_a_test_gets_a_tmux_folder_of_its_own_and_ends_its_server_there(tmp_path
         pytest.skip('no tmux here')
     folder = Path(os.environ['TMUX_TMPDIR'])
     socket_path = folder / f'tmux-{os.getuid()}' / 'default'
-    assert folder.parent == Path('/tmp') and folder.name.startswith('kt-')  # short: a socket path has a limit
+    assert folder.parent == run_folder() and folder.name.startswith('t')  # short: a socket path has a limit
     assert len(str(socket_path)) < 100
     try:
         subprocess.run(
@@ -186,7 +186,7 @@ def _stop(folder: Path) -> None:
 @needs_tmux
 def test_undoing_a_tests_own_changes_ends_and_removes_only_the_shelters_folder(tmp_path: Path) -> None:
     """A stand-in for a live folder, with a server on it, is not touched when a test undoes its changes."""
-    other = Path(tempfile.mkdtemp(prefix='kt-', dir='/tmp'))  # a stand-in for a live folder
+    other = Path(tempfile.mkdtemp(prefix='x', dir=run_folder()))  # a stand-in for a live folder
     _a_server_in(other)
     change = pytest.MonkeyPatch()
     try:
@@ -210,7 +210,7 @@ def test_undoing_a_tests_own_changes_ends_and_removes_only_the_shelters_folder(t
 
 @needs_tmux
 def test_ending_the_shelter_leaves_a_folder_a_test_set_and_its_server_alone(tmp_path: Path) -> None:
-    other = Path(tempfile.mkdtemp(prefix='kt-', dir='/tmp'))  # a stand-in for a live folder
+    other = Path(tempfile.mkdtemp(prefix='x', dir=run_folder()))  # a stand-in for a live folder
     _a_server_in(other)
     change = pytest.MonkeyPatch()
     try:
