@@ -883,3 +883,15 @@ def test_what_a_member_does_through_their_own_claude_session_wakes_the_orchestra
     tickets.move(store, theirs, project, 'T-1', 'ready')
     assert rounds(store, 2) == [] and (why(store, 'T-1') or {})['rule'] == 'member'
     assert floor.wake(store) == [project]
+
+
+def test_a_session_whose_ticket_is_closed_did_not_leave_it(store: Store, project: str) -> None:
+    box(store)
+    add(store, 'T-1')
+    on(store)
+    id, _ = working_session(store)
+    tickets.move(store, OWNER, project, 'T-1', 'dropped', 'It is not needed any more')
+    answer_all(store)  # the owner's move is told
+    floor.end(store, id, 'ended')
+    assert not store.one("SELECT 1 FROM activity WHERE kind = 'left'")
+    assert floor.wake(store) == []

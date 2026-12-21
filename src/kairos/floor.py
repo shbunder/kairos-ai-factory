@@ -999,9 +999,10 @@ GIVEN = ('new', 'move', 'edit', 'assign')  # what puts a ticket where it stands 
 
 
 def _same_role_again(store: Store, settings: Row, ticket: Row) -> bool:
-    """Whether the role that is next on the ticket is the role of the last session Kairos started on it."""
+    """Whether the role that is next on the ticket is the role of the last session on it. A session somebody
+    opened by hand has no role."""
     last = store.one(
-        'SELECT role FROM sessions WHERE project = ? AND ticket = ? AND ours = 1'
+        'SELECT role FROM sessions WHERE project = ? AND ticket = ?'
         ' ORDER BY started DESC, rowid DESC LIMIT 1',
         ticket['project'], ticket['key'],
     )  # fmt: skip
