@@ -344,7 +344,12 @@ def test_why_a_session_is_over_is_kept_short_however_long_a_machine_makes_it(
     id = work(store)
     floor.end(store, id, 'failed', 'The folder differs: ' + 'x' * 1_000_000)
     kept = floor.session(store, id)['waiting']
-    assert len(kept) == floor.WHY and kept.startswith('The folder differs: xxx') and kept.endswith(floor.CUT)
+    assert len(kept) == floor.WHY and kept.startswith('The folder differs: xxx') and floor.CUT in kept
+    told = store.all("SELECT * FROM activity WHERE ticket = 'T-1' AND kind = 'trouble'")
+    assert told and all(len(a['text']) < floor.WHY + 100 and len(a['words']) <= floor.WHY for a in told)
+    step = work(store, 'T-3')
+    floor.end(store, step, 'failed', 'z' * 100_000 + ' Then start again.')
+    assert floor.session(store, step)['waiting'].endswith(' Then start again.')  # what to do is said last
     other = work(store, 'T-2')
     floor.end(store, other, 'failed', 'It ran out of time.')
     assert floor.session(store, other)['waiting'] == 'It ran out of time.'  # a short one is kept whole
@@ -361,3 +366,11 @@ def test_reasons_kept_whole_by_an_earlier_version_are_cut_when_the_hub_starts(
     assert len(floor.session(store, id)['waiting']) == floor.WHY
     assert len(floor.session(store, asks_)['waiting']) == 5000
     assert floor.shorten_reasons(store) == 0
+
+
+def test_the_hub_cuts_them_when_it_starts(store: Store, project: str, tmp_path: Path) -> None:
+    id = work(store)
+    floor.end(store, id, 'failed', 'short')
+    store.set('sessions', {'id': id}, waiting='y' * 50_000)
+    make_hub(Settings(data=tmp_path / 'data'), store, ticks=3600)
+    assert len(floor.session(store, id)['waiting']) == floor.WHY

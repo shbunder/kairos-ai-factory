@@ -758,7 +758,8 @@ def _word(entry: tuple[str, str]) -> str:
 
 def _differ(here: dict[str, tuple[str, str]], theirs: dict[str, tuple[str, str]], base: str) -> list[str]:
     """Each path that is not the same on both sides, in words. A folder of the list, and `.claude` itself
-    when it is a real folder that main does not have as something else, are judged by their own entries."""
+    when it is a real folder that main does not have as something else, are judged by their own entries. A
+    folder here that main does not have is named once, without what is in it."""
     differ: list[str] = []
     extra: list[str] = []  # folders here that main does not have: named once, not with all that is in them
     for path in sorted(set(here) | set(theirs)):
