@@ -17,7 +17,8 @@ from pathlib import Path
 import pytest
 
 from kairos.errors import Refused
-from kairos.runner import machine, slot, slots
+from kairos.runner import run as run_mod
+from kairos.runner import slot, slots
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
 
@@ -149,13 +150,16 @@ def test_a_stop_is_the_units_stop_and_a_place_that_did_not_start_is_free(
     seat.stdin.close()
 
 
-def test_a_runner_with_a_session_user_runs_its_sessions_in_places_and_says_so(tmp_path: Path) -> None:
-    """The config's session user is the switch: with it, sessions start in places and the runner says so.
-    Without it, sessions run as this runner's user, as before."""
+def test_a_runner_that_names_a_session_user_starts_no_session(tmp_path: Path) -> None:
+    """Naming a session user is not ready yet: the places are not all there, so no session starts while it is
+    named, and the runner says so in one sentence. Without the name, sessions run as before."""
     told = dict(address='http://hub.test', key='kairos_machine_box', repos=('github.com/me/thing',))
-    with_user = Runner(Config(**told, root=tmp_path / 'a', session_user='kairos-session'), known={})
-    assert isinstance(with_user.seats, slots.Units)
-    assert machine.run_as(with_user.config.session_user) == 'session_user'
-    as_before = Runner(Config(**told, root=tmp_path / 'b'), known={})
-    assert as_before.seats is None
-    assert machine.run_as(as_before.config.session_user) == 'owner'
+    named = Runner(Config(**told, root=tmp_path / 'a', session_user='kairos-session'), known={})
+    assert named.seats is None  # the places are not made from the name
+    with pytest.raises(Refused, match='not ready yet'):
+        named._open({'session': 'one'})  # the refusal comes before anything is read or started
+    with pytest.raises(Refused, match='not ready yet'):
+        named._look({'session': 'one'})
+    assert named.running == {}
+    assert run_mod.NOT_READY.endswith('.') and '. ' not in run_mod.NOT_READY  # one sentence
+    assert Runner(Config(**told, root=tmp_path / 'b'), known={}).seats is None

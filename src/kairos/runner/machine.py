@@ -46,10 +46,10 @@ def kind() -> str:
     return 'laptop' if chassis.is_file() and chassis.read_text().strip() in LAPTOP_CHASSIS else 'server'
 
 
-def run_as(session_user: str = '') -> str:
-    """As whom its sessions run: `session_user` when this machine has one of its own (KAI-227), else `owner`:
-    they run as the user this runner runs as, which is the owner's."""
-    return 'session_user' if session_user else 'owner'
+def run_as() -> str:
+    """As whom its sessions run: `owner`, or `session_user` once a session user of their own is made
+    (KAI-227). Until then they run as the user this runner runs as, and that is the owner's."""
+    return 'owner'
 
 
 def system() -> str:

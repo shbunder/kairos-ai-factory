@@ -91,6 +91,11 @@ class CodingAgent(Protocol):
         session is not over, and only its program can say when it is."""
         ...
 
+    def reason_of(self, text: str) -> str:
+        """Why a session that failed with these last words of its program failed: `sign_in`, `plan`, or ''
+        when the agent does not know. The hub acts on the word only; see `floor.FAILED_FOR`."""
+        ...
+
     def farewell(self, owner: bool) -> str:
         """A line for its input while it is `away`: the work there is to stop, and the program ends once it
         sees that it did. `owner`: the owner asks, who may know what cannot be seen from here."""

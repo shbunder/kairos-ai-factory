@@ -19,7 +19,6 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from kairos.errors import Refused
-from kairos.runner import reading
 from kairos.runner.agents import Heard, Order, claude_window
 from kairos.runner.config import without
 from kairos.runner.machine import ask
@@ -27,6 +26,9 @@ from kairos.runner.workspace import failure_said, git_dir_of, git_env, git_words
 from kairos.store import Row
 
 # The orchestrator orders the work; it has no hands of its own.
+# LAZY_READING: reading.py imports the MCP library, which takes about three seconds to load. Only a challenger
+# needs it, so it is imported where a challenger is set up, not here: the cloud's program imports this module
+# and starts once for each words, and must not pay for it each time.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
 # A challenger has no tool of Claude Code's own: no file, shell or web tool. Its files come from one MCP
 # server, which serves one commit of the repository and nothing else (see reading.py). "" is none.
@@ -37,6 +39,7 @@ MARKETPLACE_NAME = 'kairos'
 PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
+PLAN_USED = re.compile(r'usage limit|limit reached', re.IGNORECASE)  # the Claude plan has no room for it now
 
 
 class ClaudeCode:
@@ -53,6 +56,8 @@ class ClaudeCode:
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
         servers: Row = {'kairos': kairos}
         if order.reads_only:  # the files of the commit it is given, from the runner's own clone
+            from kairos.runner import reading  # see LAZY_READING
+
             told = reading.command(
                 git_dir_of(order.folder), order.commit
             )  # the runner's, not the folder's .git
@@ -90,7 +95,11 @@ class ClaudeCode:
         command = f'"{sys.executable}" -I -m kairos.runner.approve {told}'
         approve = {'type': 'command', 'command': command, 'timeout': 43200}
         hooks: dict[str, list[Row]] = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
-        allow = ['mcp__kairos'] + ([f'mcp__{reading.NAME}'] if reads else [])
+        allow = ['mcp__kairos']
+        if reads:
+            from kairos.runner import reading  # see LAZY_READING
+
+            allow.append(f'mcp__{reading.NAME}')
         return {
             'permissions': {'allow': allow, 'disableBypassPermissionsMode': 'disable'},
             'hooks': hooks,
@@ -151,6 +160,15 @@ class ClaudeCode:
 
     def away(self, order: Order) -> bool:
         return False  # it ends with its program
+
+    def reason_of(self, text: str) -> str:
+        """Why a session that failed with these words failed, as the hub names it: its sign-in or the plan.
+        Otherwise '': the hub then says that it does not know a reason that passes."""
+        if SIGNED_OUT.search(text) or 'signed out' in text.lower():
+            return 'sign_in'
+        if PLAN_USED.search(text):
+            return 'plan'
+        return ''
 
     def farewell(self, owner: bool) -> str:
         return ''

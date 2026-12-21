@@ -117,6 +117,9 @@ def test_without_a_runner_one_that_fell_silent_gives_its_ticket_back(hub: Hub, p
     assert floor.session(store, 'mine')['ticket'] == 'T-1'
     byhand.tidy(store)
     assert state(store, 'mine') == 'working'
+    store.run('UPDATE sessions SET told_at = ?', now() - 3 * 3600)  # an afternoon away is not too long
+    byhand.tidy(store)
+    assert state(store, 'mine') == 'working'
     store.run('UPDATE sessions SET told_at = ?', now() - 2 * 86400)
     byhand.tidy(store)
     assert state(store, 'mine') == 'ended'

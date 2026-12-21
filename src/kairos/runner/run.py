@@ -27,6 +27,8 @@ from kairos.runner.workspace import Workspaces, git_dir_of
 from kairos.store import Row
 
 REPORT = 15.0
+# The pauses between the tries of one news for a session: about four minutes in all.
+TELLS = (1, 2, 5, 10, 30, 60, 60, 60)
 LOOK_AT_PLAN = 600.0
 FETCH = 180.0
 FULL_AGAIN = 1200.0  # a report too large is sent without its files; the full one is tried again this often
@@ -75,6 +77,27 @@ def say(text: str) -> None:
 
 def anything(_: Any) -> bool:
     return True
+
+
+# News fields that are lists of ids: each id once, in the order it came. `costs` are the parts of the cost,
+# one per turn, each with its mark: the hub counts each mark once. Any other field is a standing: the newer
+# one says what it is now.
+IDS = ('took', 'given', 'lost', 'settled')
+
+
+def _merged(older: Row, newer: Row) -> Row:
+    """News of one session as one, for what the hub did not get yet. Lines keep their order, the id lists are
+    joined, the cost parts are joined by their marks, and any other field is what the newer one says. No
+    amount is added here: a part is counted by the hub, once."""
+    out = {**older, **newer}
+    if lines := [*older.get('lines', []), *newer.get('lines', [])]:
+        out['lines'] = lines
+    for name in IDS:
+        if name in older or name in newer:
+            out[name] = list(dict.fromkeys([*older.get(name, []), *newer.get(name, [])]))
+    if costs := [*older.get('costs', []), *newer.get('costs', [])]:
+        out['costs'] = list({part['mark']: part for part in costs}.values())
+    return out
 
 
 def is_row(body: Any) -> bool:
@@ -167,13 +190,18 @@ def _status(problem: httpx.HTTPStatusError) -> str:
     )
 
 
+# What a runner says when its settings name a session user: the places and the folders are not all there yet.
+NOT_READY = (
+    'This runner names a session user in its settings, but that is not ready yet, so it starts no session: '
+    'remove session_user from runner.toml, and start again.'
+)
+
+
 class Runner:
     def __init__(
         self, config: Config, known: dict[str, CodingAgent] | None = None, seats: slots.Places | None = None
     ) -> None:
         self.config = config
-        if seats is None and config.session_user:  # the places of the session user the owner made
-            seats = slots.Units()
         self.seats = seats  # None: sessions run as this runner's user, as they always did
         known = agents() if known is None else known
         self._known = known
@@ -201,6 +229,8 @@ class Runner:
         self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
         self._keys: set[str] = {config.key}  # every key this runner was given: none may reach its log
         self._held = threading.Lock()  # one thread at a time reads or adds to the keys
+        self._standing: dict[str, Row] = {}  # news of a session that the hub did not get yet
+        self._standing_lock = threading.Lock()
         self.hub = httpx.Client(
             base_url=config.address,
             headers={**config.headers, 'Authorization': f'Bearer {config.key}'},
@@ -243,8 +273,10 @@ class Runner:
         return key
 
     def tell(self, session: str, news: Row) -> str:
-        """Reports on a session. A hub that is away for a moment loses nothing: this waits for it."""
-        for pause in (1, 2, 5, 10, 30, 60, 60, 60):
+        """Reports on a session. A hub that is away for a moment loses nothing: this waits for it. When it
+        stays away, the news is kept as the session's standing, and the next report tells it again."""
+        news = _merged(self._take_standing(session), news)
+        for pause in TELLS:
             try:
                 return self.post(f'sessions/{session}', news, shaped=has_state)['state']
             except (httpx.TransportError, httpx.HTTPStatusError, Unheard) as problem:
@@ -252,8 +284,31 @@ class Runner:
                     say(plain(problem))
                     return ''
                 if self.over.wait(pause):
-                    return ''
+                    break
+        self._keep_standing(session, news)
         return ''
+
+    def _take_standing(self, session: str) -> Row:
+        with self._standing_lock:
+            return self._standing.pop(session, {})
+
+    def _keep_standing(self, session: str, news: Row) -> None:
+        """The news that is not with the hub yet. Newer news of the session goes after it."""
+        with self._standing_lock:
+            self._standing[session] = _merged(news, self._standing.get(session, {}))
+
+    def _tell_standing(self) -> None:
+        """Tells the hub again what it did not get, once a round, and keeps what still does not arrive."""
+        with self._standing_lock:
+            pending, self._standing = self._standing, {}
+        for session, news in pending.items():
+            try:
+                self.post(f'sessions/{session}', news, shaped=has_state)
+            except (httpx.TransportError, httpx.HTTPStatusError, Unheard) as problem:
+                if isinstance(problem, httpx.HTTPStatusError) and problem.response.status_code < 500:
+                    say(plain(problem))  # the hub refuses it: no round would change that
+                    continue
+                self._keep_standing(session, news)
 
     def _fault(self, problem: BaseException) -> None:
         """A fault in this code, not an answer of the factory: its whole traceback goes to the runner's log.
@@ -304,7 +359,7 @@ class Runner:
 
     def do(self, job: Row) -> None:
         """One job. Jobs for the same session wait for each other."""
-        error, away = '', False
+        error, away, reason = '', False, ''
         with self._turns.setdefault(job.get('session', job['id']), threading.Lock()):
             try:
                 away = bool(self._kinds[job['kind']](job))
@@ -312,14 +367,26 @@ class Runner:
                 Exception
             ) as problem:  # whatever went wrong belongs on the ticket, and its traceback in the log
                 error = plain(problem)
+                reason = self._reason_of(job, str(problem)) or (
+                    problem.why if isinstance(problem, Refused) else ''
+                )
                 say(f'{job["kind"]} failed: {error}')
                 self._fault(problem)
                 if 'session' in job and self._still_away(job['session']):
                     self.tell(job['session'], {'away': True})  # before the error: it is not over
+                elif job['kind'] in ('start', 'say') and 'session' in job and not self.over.is_set():
+                    # Not while this runner ends: its work may go on elsewhere, and the next one says so.
+                    self.tell(job['session'], {'away': False})  # nothing of it runs elsewhere: it failed here
             if error and self.over.is_set() and job['kind'] in ('start', 'say'):
                 return  # cut off by this runner's own end: the next one is offered this again
-            self._jobs[job['id']] = {'error': error, 'away': away}
+            self._jobs[job['id']] = {'error': error, 'away': away, 'reason': reason}
             self._finished(job['id'])  # before the next job, such as a stop: else the hub hears that first
+
+    def _reason_of(self, job: Row, text: str) -> str:
+        """Why a job failed, as the agent of its session names it from the words of the failure, so that a
+        sign-in is named whichever report comes first. '' when the agent does not know."""
+        agent = self._known.get(job.get('agent') or '')
+        return agent.reason_of(text) if agent else ''
 
     def _finished(self, id: str) -> None:
         """Tells what came of a job. When this gets lost the hub offers the job again, and hears it then."""
@@ -355,10 +422,14 @@ class Runner:
             running = None
         if not running:  # only now: its work may have gone elsewhere just before its program ended
             if not self._kept(id) and job.get('away') and not job.get('owner'):
-                raise Refused('This machine no longer has the notes of that session, so it cannot stop it.')
+                raise Refused(
+                    'This machine no longer has the notes of that session, so it cannot stop it.',
+                    why='machine',
+                )
             if not (again := self._still_away(id)):
                 self.tell(id, {'state': 'ended', 'away': False})
                 return False
+            self._not_ready()
             running = self.running[id] = Running(*again, self.tell, self.seats)
         running.bid_farewell(bool(job.get('owner')))
         return True
@@ -366,10 +437,11 @@ class Runner:
     def _look(self, job: Row) -> None:
         """This runner was away, and the work of this session went on elsewhere: it is followed again."""
         id = job['session']
+        self._not_ready()
         if (running := self.running.get(id)) and running.alive:
             return
         if not self._kept(id):
-            raise Refused('This machine no longer has the notes of that session.')
+            raise Refused('This machine no longer has the notes of that session.', why='machine')
         if again := self._still_away(id):
             self.running[id] = Running(*again, self.tell, self.seats)
         else:
@@ -403,35 +475,38 @@ class Runner:
         self.report()
 
     def _open(self, job: Row, first: str = '') -> Running:
+        self._not_ready()
         kept = self._kept(job['session'])
         # It goes on with the agent it began with: that one has its conversation.
         name = kept.get('agent') or job['agent']
         agent = self.agents.get(name)
         if agent is None:
-            raise Refused(f'{name} is not on this machine.')
+            raise Refused(f'{name} is not on this machine.', why='setting')
+        if (
+            agent.far
+        ):  # its work may go on outside this machine once it begins: said before anything is prepared
+            self.tell(job['session'], {'away': True})
         if agent.far and name != job['agent'] and not self._still_away(job['session']):
             raise Refused(
-                f'This session worked with {name}, and the project no longer does. Start a new one.'
+                f'This session worked with {name}, and the project no longer does. Start a new one.',
+                why='setting',
             )
         if not self.config.allows(job['repo']):
             raise Refused(
-                f'This machine may not work on {repo_key(job["repo"])}. Its runner.toml says what it may.'
+                f'This machine may not work on {repo_key(job["repo"])}. Its runner.toml says what it may.',
+                why='setting',
             )
         scheduled = job.get('scheduled', False)
         if scheduled and agent.far:
             raise Refused(
                 f'{name} works outside this machine, where nothing keeps a session on a schedule from'
-                ' pushing. Give its role another coding agent.'
+                ' pushing. Give its role another coding agent.',
+                why='setting',
             )
         space = job['project']
-        if scheduled:
-            folder = self.spaces.for_once(space, job['repo'], job['base'], job['session'])
-        elif job['branch']:
-            folder = self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
-        else:
-            folder = self.spaces.for_reading(space, job['repo'], job['base'])
+        folder = self._folder(job, scheduled)
         # Every start and wake-up: a session never runs the settings a branch wrote, unless main has them too.
-        self.spaces.same_settings(space, job['base'], folder)
+        self._same_settings(space, job['base'], folder)
         commit = ''
         if job.get(
             'reads_only', False
@@ -464,6 +539,21 @@ class Runner:
             self._thrown[job['session']] = running
         return running
 
+    def _folder(self, job: Row, scheduled: bool) -> Path:
+        space = job['project']
+        if scheduled:
+            return self.spaces.for_once(space, job['repo'], job['base'], job['session'])
+        if job['branch']:
+            return self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
+        return self.spaces.for_reading(space, job['repo'], job['base'])
+
+    def _same_settings(self, space: str, base: str, folder: Path) -> None:
+        """A refusal of the folder's settings is a wrong setting: not tried again by itself."""
+        try:
+            self.spaces.same_settings(space, base, folder)
+        except Refused as no:
+            raise Refused(no.said, no.status, why='setting') from None
+
     # Reports
 
     def watch(self) -> None:
@@ -489,7 +579,7 @@ class Runner:
             'name': self.config.name or machine.name(),
             'kind': self.config.kind or machine.kind(),
             'system': machine.system(),
-            'run_as': machine.run_as(self.config.session_user),
+            'run_as': machine.run_as(),
             'runner': __version__,
             'room': self.config.room,
             'agents': sorted(self.agents),
@@ -499,6 +589,7 @@ class Runner:
         }
 
     def report(self) -> None:
+        self._tell_standing()
         with self._reports:
             told, looked = {**self.about(), 'branches': self._branches()}, time.time()
             if (others := self._others()) is not None:
@@ -628,8 +719,15 @@ class Runner:
         finally:
             lock.close()
 
+    def _not_ready(self) -> None:
+        """A session user named in the settings is not ready yet: no session starts while it is named."""
+        if self.config.session_user:
+            raise Refused(NOT_READY)
+
     def _run(self) -> None:
         self._sweep()
+        if self.config.session_user:
+            say(NOT_READY)
         pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:

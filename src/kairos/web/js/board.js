@@ -205,8 +205,9 @@ function Past({ s, project, machines, ticket, free, again }) {
     <${Status} state=${s.state} /><span class="name">${s.who.name}</span><small class="grow">${s.ours ? '' : 'by hand, '}${STATE_WORDS[s.state].toLowerCase()}, ${over ? ago(s.updated) : `since ${moment(s.started)}`}, ${s.machine ? `on ${machines.find((m) => m.id === s.machine)?.name || s.machine}` : 'on their own computer'}</small>
     ${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}
     ${s.ours === 1 && !over && mayChange(project) && html`<button class="btn quiet stop" disabled=${busy} onClick=${() => does(`sessions/${s.id}/stop`)}><${Icon} name="circle-stop" size=${13} />Stop</button>`}
-    ${s.ours === 1 && over && free && mayRule(project) && html`<button class="btn quiet" disabled=${busy} title=${`Starts ${s.who.name} on ${ticket} once more`} onClick=${() => does(`projects/${project.id}/tickets/${ticket}/start`, { role: s.role })}><${Icon} name="refresh-cw" size=${13} />Try again</button>`}
-    ${words && html`<div class="dim cut" style="flex:1 0 100%">${words}</div>`}</div>`;
+    ${s.retry && free && mayRule(project) && html`<button class="btn quiet" disabled=${busy} title=${`Starts ${s.who.name} on ${ticket} once more, under the same limits as any start`} onClick=${() => does(`sessions/${s.id}/retry`)}><${Icon} name="refresh-cw" size=${13} />Try again</button>`}
+    ${words && html`<div class="dim ${s.state === 'failed' ? '' : 'cut'}" style="flex:1 0 100%">${words}</div>`}
+    ${s.todo && html`<div class="dim" style="flex:1 0 100%">${s.todo}</div>`}</div>`;
 }
 
 const KIND = { page: 'app-window', assign: 'user', comment: 'message-square', move: 'circle-dot', start: 'play', stop: 'circle-stop', trouble: 'triangle-alert', run: 'clock', ran: 'check', run_trouble: 'triangle-alert', unproven: 'triangle-alert', fails: 'triangle-alert', fails_more: 'triangle-alert', fails_again: 'triangle-alert', passes: 'check', ask: 'hand', decision: 'check', decided: 'scale', overturned: 'history', new: 'plus', edit: 'pencil', doc: 'book-text', project: 'boxes' };
