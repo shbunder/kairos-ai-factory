@@ -135,7 +135,16 @@ export function ProjectSettings({ project, overview, refresh, part }) {
   const put = (name) => (e) => set({ ...s, [name]: e.target.value });
   const limit = (state, n) => { const at_most = { ...s.at_most }; if (n) at_most[state] = Number(n); else delete at_most[state]; set({ ...s, at_most }); };
   const worker = (state, role) => { const workers = { ...s.workers }; if (role) workers[state] = role; else delete workers[state]; set({ ...s, workers }); };
-  const save = async () => { setBusy(true); if (await act('PATCH', `projects/${project.id}`, { about, repo, settings: { ...s, builder_starts_per_ticket: number(s.builder_starts_per_ticket), sessions_per_day: number(s.sessions_per_day), reserve: number(s.reserve) || 0, schedule_lines: number(s.schedule_lines) || 0, schedule_dollars: number(s.schedule_dollars) || 0 } })) toast.say('Saved'); refresh(); setBusy(false); };
+  const save = async () => {
+    setBusy(true);
+    const kept = await act('PATCH', `projects/${project.id}`, { about, repo, settings: { ...s, builder_starts_per_ticket: number(s.builder_starts_per_ticket), sessions_per_day: number(s.sessions_per_day), reserve: number(s.reserve) || 0, schedule_lines: number(s.schedule_lines) || 0, schedule_dollars: number(s.schedule_dollars) || 0 } });
+    if (kept) {
+      const took = kept.repo !== repo;
+      setRepo(kept.repo);
+      toast.say(took ? 'Saved, without the sign-in that stood in an address. End it at the repository\'s server.' : 'Saved', took ? 'trouble' : '');
+    }
+    refresh(); setBusy(false);
+  };
   const at = PARTS.some(([id]) => id === part) ? part : '';
   return html`<div class="head"><${Strip} label="Settings" open=${at}>${PARTS.map(([id, title]) => html`<a key=${id} class="tab ${at === id ? 'on' : ''}" aria-current=${at === id ? 'page' : undefined} href=${`/p/${project.id}/settings${id && `/${id}`}`}>${title}</a>`)}<//>${at !== 'pages' && html`<button class="btn main-act" disabled=${busy} onClick=${save}>Save</button>`}</div><div class="scroll"><div class="page"><div class="form ${['agents', 'flow'].includes(at) ? 'roomy' : ''}">
     ${at === 'pages' && html`<${Pages} project=${project} />`}

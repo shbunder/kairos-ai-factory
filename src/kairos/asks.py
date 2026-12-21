@@ -1,4 +1,5 @@
-"""Questions a session asks. The owner answers, and the answer goes back to it.
+"""Questions a session asks. The owner answers, and the answer goes back to it. Each has a number in its
+project, which the owner names it by in the chat with the orchestrator.
 
 A member of the project may answer only a question whose asker said so. Never: whether a session may do what
 Claude Code does not allow by itself, and what Kairos itself tells the owner, such as a limit that was
@@ -8,6 +9,7 @@ reached.
 import re
 
 from kairos import clock, hearing, projects, tickets
+from kairos.address import TOOK
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, MEMBER, Who
@@ -20,6 +22,8 @@ QUESTION, ADVICE, ANSWER = 200, 400, 80
 # An answer with a sentence under it: a label of a few words, and what happens when it is picked.
 LABEL, EXPLAINS = 40, 140
 OPTION = {'label': str, 'description': str}  # what the tool takes for one answer
+NUMBER = 'question'  # the mark that holds the last number given out in a project
+STEPS = 1500  # of what the owner does by hand for one answer: the machine, and each command on a line
 # Names from the code say nothing to whoever has not opened it: a_name, a call(), a file.py, `anything`.
 # Looked for only in text that passed its limits, so it is short.
 CODE = re.compile(r'`[^`]*`?|\b[A-Za-z]+_[A-Za-z]\w*|\b\w+\(\)|\b\w+\.(?:py|toml)\b')
@@ -42,11 +46,13 @@ def ask(
     advised: str = '',
     explains: list[str] | None = None,
     members: bool = False,
+    steps: list[str] | None = None,
 ) -> Row:
     """A question of a session. What is no question, or has no answers to pick from, goes back to it.
     `below`: what Kairos itself adds under the advice. `advised`: the one of `options` the asker advises.
     `explains`: for each option, what happens when it is picked; the options are then short labels.
-    `members`: a member of the project may answer it too."""
+    `members`: a member of the project may answer it too. `steps`: for each option, what the owner does by
+    hand when they pick it, or '' where they do nothing."""
     who.may_change(project)
     question, options = question.strip(), [one.strip() for one in options or []]
     explains = [one.strip() for one in explains] if explains is not None else None
@@ -73,6 +79,12 @@ def ask(
         raise Refused(
             f'The advice is {len(advice)} characters; {ADVICE} is the most. Keep what decides it.{HOW}'
         )
+    steps = [one.strip() for one in steps] if steps is not None else None
+    if steps is not None and (len(steps) != len(options) or any(len(one) > STEPS for one in steps)):
+        raise Refused(
+            f'The steps of an answer are at most {STEPS} characters: on which machine, and each command on'
+            ' a line of its own. An answer the owner only picks has none.'
+        )
     if code := CODE.search(' '.join([question, *options, *(explains or [])])):
         raise Refused(
             f'"{code[0]}" is a name from the code. Say in ordinary words what it is or does for them.{HOW}'
@@ -80,7 +92,7 @@ def ask(
     advice = '\n\n'.join(part for part in (advice.strip(), below) if part)
     return add(
         store, who, project, question, advice, options, ticket,
-        session=session, advised=advised, explains=explains, members=members,
+        session=session, advised=advised, explains=explains, members=members, steps=steps,
     )  # fmt: skip
 
 
@@ -98,6 +110,7 @@ def add(
     advised: str = '',
     explains: list[str] | None = None,
     members: bool = False,
+    steps: list[str] | None = None,
 ) -> Row:
     """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with.
     `advised`: the one of `options` that the asker advises; the card marks it."""
@@ -115,10 +128,18 @@ def add(
         raise Refused('Ask something.')
     id = new_id()
     with store.change():
+        number = 0
+        if kind == 'question':  # what a session may do is no message: nobody talks that over
+            # Counted apart from the questions themselves: Kairos takes one of its own away when it no
+            # longer holds, and its number is not given out again.
+            last = store.one('SELECT value FROM marks WHERE project = ? AND name = ?', project, NUMBER)
+            number = int(last['value'] if last else 0) + 1
+            store.put('marks', ('project', 'name'), project=project, name=NUMBER, value=number)
         store.add(
             'asks', id=id, project=project, ticket=ticket, session=who.session or session, kind=kind,
             question=question, advice=advice, options=options or [], by=who.name, advised=advised,
             explains=explains or [], members=int(members), speaker=who.kind, says=says, at=now(),
+            number=number, steps=steps or [],
         )  # fmt: skip
         if kind == 'question':
             tickets.note(store, project, ticket, 'ask', f'Asks you: {question}', who, ask=id)
@@ -126,10 +147,39 @@ def add(
     return get(store, id)
 
 
+def tell_sign_ins(store: Store) -> None:
+    """Tells the owner where an address held a password or token. Once: the mark goes with the telling."""
+    for mark in store.all('SELECT * FROM marks WHERE substr(name, 1, ?) = ?', len(TOOK), TOOK):
+        project = projects.get(store, mark['project'])
+        which = mark['name'][len(TOOK) :]
+        with store.change():
+            if not store.run('DELETE FROM marks WHERE project = ? AND name = ?', project['id'], mark['name']):
+                continue
+            add(
+                store, KAIROS, project['id'],
+                f'A sign-in stood in the address of the repository{which and f" {which}"}'
+                f' of {project["name"]}. Kairos took it out. Others may have seen it: end that password or'
+                " token at the repository's server.",
+                'Until you end it there, it still works for whoever has it, also from an older copy of the'
+                " data. See in the project's settings that the address is still right.",
+                ['Seen'], says='sign_in',
+            )  # fmt: skip
+
+
 def get(store: Store, id: str) -> Row:
     row = store.one('SELECT * FROM asks WHERE id = ?', id)
     if row is None:
         raise missing('That question')
+    return row
+
+
+def numbered(store: Store, project: str, number: int) -> Row:
+    """The question the owner names by its number. One of Kairos that was taken away is gone."""
+    row = store.one(
+        "SELECT * FROM asks WHERE project = ? AND number = ? AND kind = 'question'", project, number
+    )
+    if row is None or number < 1:
+        raise missing(f'Question {number}')
     return row
 
 
