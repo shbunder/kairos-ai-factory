@@ -5,11 +5,16 @@ folder,
 `make check` is a stand-in that writes outside the copy, and the restart of the services is a stand-in that
 writes a line to a file. The copy's `scripts/install.py` is changed in the test's folder only: its restart
 command is the stand-in, and a run can be cut off at a named place (a kill of the whole process group, as a
-power cut would). `uv` is a fake that writes only in the test's folders, except in the real-`uv` tests, which
-run only when `KAIROS_INSTALL_REAL_UV=1` is set, and use their own home and uv folders.
+power cut would). `uv` is a fake that writes only in the test's folders.
+
+The real-`uv` tests (`test_real_uv_...`) run in `make check` whenever this machine has a uv and a uv cache
+that can serve them offline: they read the locked packages and the build backend from that cache, with
+`UV_OFFLINE=1`, and write only in the test's own folders (and in uv's cache, as uv does). A machine whose
+cache cannot serve them skips them, and the skip says why.
 """
 
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -18,6 +23,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -26,9 +32,10 @@ from kairos import __version__ as running_version
 from kairos.store import Store
 
 TOP = Path(__file__).resolve().parent.parent
-REAL = pytest.mark.skipif(
-    not os.environ.get('KAIROS_INSTALL_REAL_UV'), reason='real uv: KAIROS_INSTALL_REAL_UV=1'
-)
+REAL_UV = shutil.which('uv')  # taken at import, before any test changes the path
+# the cache of this machine, read by the real uv: `UV_CACHE_DIR`, else uv's default, from the real home
+_CACHE_HOME = os.environ.get('XDG_CACHE_HOME') or str(Path.home() / '.cache')
+REAL_CACHE = Path(os.environ.get('UV_CACHE_DIR') or Path(_CACHE_HOME) / 'uv')
 REAL_FILES = ['pyproject.toml', 'uv.lock', 'build_version.py', 'README.md']
 # the fake uv: it logs each call with the uv folders it was given, and makes a tool folder like uv does
 FAKE_UV = r"""#!__PY__
@@ -560,11 +567,79 @@ def test_a_back_cut_off_before_its_switch_leaves_the_version_in_use_running(
     assert _running(world) == first
 
 
+def test_back_refuses_a_version_that_does_not_start_and_changes_nothing(world: dict[str, Path | str]) -> None:
+    assert _make(world, 'install').returncode == 0
+    _commit_and_install(world, 'second.txt')
+    second, restarts = _in_use(world), _restarts(world)
+    before = _before_recorded(world)
+    assert before is not None
+    before.write_text(f'#!{sys.executable}\nimport kairos_library_that_is_gone\n')  # a folder part removed
+    done = _make(world, 'back')
+    assert done.returncode != 0 and 'does not start' in _out(done)
+    assert _in_use(world) == second and _restarts(world) == restarts
+
+
+def test_a_cut_inside_the_removal_of_an_old_version_leaves_it_marked_and_back_goes_past_it(
+    world: dict[str, Path | str],
+) -> None:
+    work = Path(world['work'])
+    assert _make(world, 'install').returncode == 0
+    oldest = _in_use(world).parents[3].name  # type: ignore[union-attr]  # the first install: removed by the 4th
+    _commit_and_install(world, 'second.txt')
+    _commit_and_install(world, 'third.txt')
+    third = _running(world)
+    folder = _state(world) / 'versions' / oldest
+    whole = len(list(folder.rglob('*')))
+    _arm(world, 'prune')
+    _commit(work, 'fourth.txt')
+    done = _make(world, 'install')
+    assert done.returncode == -9, _out(done)
+    assert _running(world) == _expected(work), 'the switch was made before the cut'
+    marker = folder.with_name(oldest + '.unfinished')
+    assert marker.exists() and folder.exists()
+    assert len(list(folder.rglob('*'))) < whole, 'the cut came while the folder was being removed'
+    _arm(world, None)
+    done = _make(world, 'back')
+    assert done.returncode == 0, _out(done)
+    assert 'did not finish' in _out(done) and not folder.exists() and not marker.exists()
+    assert _running(world) == third, 'back goes to the version before, which is whole and was kept'
+
+
 # ---- the real uv: its own home and folders, the same steps ----
+
+
+@functools.cache
+def _offline_problem() -> str:
+    """Why the real uv cannot serve these tests here, offline, or '' when it can. It runs the steps the
+    install takes that need packages: the export of the lock, its resolution, and the build of the wheel."""
+    if REAL_UV is None:
+        return 'no uv on the PATH: the real-uv tests need one'
+    if not REAL_CACHE.is_dir():
+        return f'no uv cache at {REAL_CACHE}: the real-uv tests read the locked packages from it, offline'
+    env = dict(os.environ, UV_CACHE_DIR=str(REAL_CACHE), UV_OFFLINE='1')
+    export = ['export', '--locked', '--no-dev', '--no-hashes', '--no-emit-project']
+    steps = [
+        [*export, '--format', 'requirements-txt', '-o', 'req.txt'],
+        ['pip', 'compile', 'req.txt', '-o', 'pinned.txt', '--quiet'],
+        ['build', '--wheel', '--out-dir', 'out'],
+    ]
+    with tempfile.TemporaryDirectory(prefix='kai202-probe-') as folder:
+        work = Path(folder)
+        _copy_repo(work, REAL_FILES)
+        shutil.copytree(TOP / 'src', work / 'src', ignore=shutil.ignore_patterns('__pycache__'))
+        for step in steps:
+            done = subprocess.run([REAL_UV or 'uv', *step], cwd=work, env=env, capture_output=True, text=True)
+            if done.returncode:
+                first = (done.stderr.strip().splitlines() or ['no message'])[0]
+                return f'the uv cache cannot serve the real-uv tests offline, so they are skipped: {first}'
+    return ''
 
 
 @pytest.fixture
 def real_world(own_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path | str]:
+    problem = _offline_problem()
+    if problem:
+        pytest.skip(problem)
     work, origin = tmp_path / 'work', tmp_path / 'origin.git'
     work.mkdir()
     _copy_repo(work, REAL_FILES)
@@ -578,7 +653,10 @@ def real_world(own_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     _setup_repo(work, origin)
     data = tmp_path / 'data'
     Store(data).close()
-    monkeypatch.setenv('UV_CACHE_DIR', str(tmp_path.parent / 'uv-cache-kai202'))
+    monkeypatch.setenv('UV_CACHE_DIR', str(REAL_CACHE))  # read offline: the packages are already in it
+    monkeypatch.setenv('UV_OFFLINE', '1')
+    for name in ('XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME'):
+        monkeypatch.setenv(name, str(tmp_path / name.lower()))  # the real ones are not written to
     monkeypatch.setenv('KAIROS_DATA', str(data))
     monkeypatch.setenv('PYTHONDONTWRITEBYTECODE', '1')
     assert Path.home() == own_folder
@@ -606,7 +684,6 @@ def _real_env(world: dict[str, Path | str]) -> Path:
     return program.parents[2]  # bin, kairos, tools -> the tools folder; its kairos is the environment
 
 
-@REAL
 def test_real_uv_install_back_and_install_again(real_world: dict[str, Path | str]) -> None:
     work = Path(real_world['work'])
     assert _make(real_world, 'install').returncode == 0
@@ -624,7 +701,6 @@ def test_real_uv_install_back_and_install_again(real_world: dict[str, Path | str
     assert _locked_pins(_real_env(real_world) / 'kairos', work / 'uv.lock') == []
 
 
-@REAL
 @pytest.mark.parametrize('point', POINTS)
 def test_real_uv_install_cut_off_leaves_the_version_in_use_running(
     real_world: dict[str, Path | str], point: str
@@ -643,7 +719,6 @@ def test_real_uv_install_cut_off_leaves_the_version_in_use_running(
     assert _running(real_world) == _expected(work)
 
 
-@REAL
 def test_real_uv_back_cut_off_leaves_the_version_in_use_running(real_world: dict[str, Path | str]) -> None:
     work = Path(real_world['work'])
     assert _make(real_world, 'install').returncode == 0
@@ -659,7 +734,6 @@ def test_real_uv_back_cut_off_leaves_the_version_in_use_running(real_world: dict
     assert _running(real_world) == first
 
 
-@REAL
 def test_real_uv_refuses_a_file_git_does_not_track(real_world: dict[str, Path | str]) -> None:
     work = Path(real_world['work'])
     (work / 'src' / 'kairos' / 'stray.py').write_text('x = 1\n')
@@ -668,3 +742,21 @@ def test_real_uv_refuses_a_file_git_does_not_track(real_world: dict[str, Path | 
     done = _make(real_world, 'install')
     assert done.returncode != 0 and 'does not track' in _out(done)
     assert _in_use(real_world) is None
+
+
+def test_real_uv_git_install_says_its_commit_and_is_not_dirty(real_world: dict[str, Path | str]) -> None:
+    """uv's own checkout of a git address holds an untracked file of its own (`.ok`): that is not a change, so
+    the version of such an install is its commit, and not `.dirty`."""
+    work, tmp = Path(real_world['work']), Path(real_world['tmp'])
+    sha = _git(work, 'rev-parse', 'HEAD')
+    tools, bins = tmp / 'git-tools', tmp / 'git-bins'
+    env = dict(os.environ, UV_TOOL_DIR=str(tools), UV_TOOL_BIN_DIR=str(bins))
+    done = subprocess.run(
+        ['uv', 'tool', 'install', f'git+file://{tmp / "origin.git"}@{sha}'],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert done.returncode == 0, done.stderr
+    said = subprocess.run([str(bins / 'kairos'), '--version'], capture_output=True, text=True)
+    assert said.returncode == 0 and said.stdout.strip() == _expected(work), said.stdout

@@ -11,13 +11,17 @@ The new folder is checked (`kairos --version` gives the commit, and the hub can 
 link moved to it, and the hub and the runner are restarted. The folder the link pointed to is the version
 before: `back` moves the link back to it.
 
-`back`: the link moves to the version before the one in use, and the hub and the runner are restarted. The
+`back`: the link moves to the version before the one in use, and the hub and the runner are restarted. That
+version must be whole (not marked) and must start (`kairos --version` exits 0), or nothing is changed. The
 data is not touched. A version may not read what a newer one wrote, so the copy made before each install is
 kept in `~/.local/state/kairos/install/before`: restoring it is the owner's choice, and loses what came since.
 
-A run that is cut off (a kill, a power cut) leaves at most a folder marked as unfinished, and nothing that
-runs has changed: the link moves last. The next run removes such a folder and says so. Only one run at a time:
-a lock. Standard library only, so `back` works from any folder. Nothing here reads a key or a sign-in.
+A folder that is removed (an old version, by the cleaning after an install) is marked unfinished before its
+first file goes, and the mark goes only when it is gone. So a folder that is part gone is always marked, and a
+marked folder is never a target. A run that is cut off (a kill, a power cut) leaves at most such a folder, and
+nothing that runs has changed: the link moves last. The next run removes a marked folder and says so. Only one
+run at a time: a lock. Standard library only, so `back` works from any folder. Nothing here reads a key or a
+sign-in.
 """
 
 import contextlib
@@ -124,6 +128,15 @@ def back() -> None:
             )
         if not before.exists():
             raise Stop(f'The version before it, {before}, is not there any more. Nothing was changed.')
+        if _marked(before):
+            raise Stop(
+                f'The version before it, {before}, was not finished when it was removed. Nothing was changed.'
+            )
+        if not _starts(before):
+            raise Stop(
+                f'The version before it, {before}, does not start, so it is not put back. '
+                'Nothing was changed.'
+            )
         _break_at('back-switch')
         _switch(before)
         restarted = _restart()
@@ -159,8 +172,7 @@ def _make_version(wheel: Path, constraints: Path, version: str) -> Path:
         marker.unlink()
         _sync(VERSIONS)
     except BaseException:  # not a cut: the folder is not wanted, and the link was not moved
-        shutil.rmtree(folder, ignore_errors=True)
-        marker.unlink(missing_ok=True)
+        _discard(folder)
         raise
     return folder / 'tools' / 'kairos' / 'bin' / 'kairos'
 
@@ -180,10 +192,15 @@ def _tidy() -> list[str]:
     """Removes what a cut-off run left. Nothing that runs is in these: the link is moved only after a folder
     checked and its mark is gone. Says what it removed, if anything."""
     said: list[str] = []
-    for mark in VERSIONS.glob(f'*{UNFINISHED}'):
-        shutil.rmtree(VERSIONS / mark.name.removesuffix(UNFINISHED), ignore_errors=True)
-        mark.unlink(missing_ok=True)
-        said.append(f'An earlier install did not finish. Its unfinished folder is removed: {mark.name}.')
+    for mark in sorted(VERSIONS.glob(f'*{UNFINISHED}')):
+        name = mark.name.removesuffix(UNFINISHED)
+        if _discard(VERSIONS / name):
+            said.append(f'An earlier run did not finish. Its unfinished folder is removed: {name}.')
+        else:
+            said.append(
+                f'An earlier run did not finish, and {name} could not be removed yet. It is marked, '
+                'and is never used.'
+            )
     for leftover in STATE.glob('build-*'):
         shutil.rmtree(leftover, ignore_errors=True)
     if BEFORE.exists():
@@ -241,12 +258,64 @@ def _prune(current: Path, before: Path | None) -> None:
     if before is not None and before.is_relative_to(VERSIONS):
         protected.add(_folder_of(before))
     for folder in folders:
-        if folder not in protected:
-            shutil.rmtree(folder, ignore_errors=True)
+        if folder not in protected and not _discard(folder):
+            print(f'{folder.name} could not be removed yet: it is marked, and is never used.')
+
+
+def _discard(folder: Path) -> bool:
+    """Removes a folder that is not kept any more, and says True when it is gone. The folder is marked
+    unfinished before its first file goes, and the mark goes only when it is gone. So a cut at any point,
+    or an error, leaves a marked folder, which is never a target and which the next run removes."""
+    mark = VERSIONS / (folder.name + UNFINISHED)
+    mark.touch()
+    _sync_file(mark)
+    try:
+        _remove(folder)
+    except OSError:
+        return False
+    mark.unlink()
+    _sync(VERSIONS)
+    return True
+
+
+def _remove(folder: Path) -> None:
+    """Removes a folder one entry at a time, each folder after what it holds. A cut after any entry leaves the
+    folder part gone: that is the state `_discard` marks, and the test cuts here."""
+    if not folder.exists():
+        return
+    for top, dirs, files in os.walk(folder, topdown=False):
+        for name in [*files, *dirs]:
+            path = Path(top) / name
+            if path.is_dir() and not path.is_symlink():
+                path.rmdir()
+            else:
+                path.unlink()
+            _break_at('prune')
+    folder.rmdir()
+
+
+def _marked(program: Path) -> bool:
+    """True when the folder of this version is marked unfinished: it is part gone, or was not made whole."""
+    if not program.is_relative_to(VERSIONS):
+        return False
+    return (VERSIONS / (_folder_of(program).name + UNFINISHED)).exists()
+
+
+def _starts(program: Path) -> bool:
+    """The program starts and says it is Kairos: what a version must do before the link may be moved to it."""
+    try:
+        said = subprocess.run(
+            [str(program), '--version'], capture_output=True, text=True, cwd=program.parent, timeout=60
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return said.returncode == 0 and said.stdout.startswith('kairos ')
 
 
 def _build(work: Path, version: str) -> Path:
-    _uv('build', '--wheel', '--no-cache', '--out-dir', str(work / 'out'), cwd=ROOT)
+    # Not `--no-cache`: uv build runs the build backend every time (a new commit gives a new version, tested),
+    # and the cache is what lets the build run offline, where the real-uv tests need it to.
+    _uv('build', '--wheel', '--out-dir', str(work / 'out'), cwd=ROOT)
     found = list((work / 'out').glob('kairos-*.whl'))
     if len(found) != 1 or version.partition('+')[2] not in found[0].name:
         raise Stop(f'The build did not make the wheel of {version}: found {[f.name for f in found]}.')

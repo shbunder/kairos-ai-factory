@@ -118,7 +118,7 @@ On the machine of the hub, in a checkout of the main branch that is clean and ex
 make install
 ```
 
-It refuses a folder that is not clean, or whose commit is not exactly `refs/remotes/origin/main` after a fetch, and says what to do about it. Files that are not shown by git's settings count too: an untracked file always refuses it. A detached checkout exactly at `origin/main` is accepted. Then it runs `make check`, and installs nothing if that fails. It installs with the versions `uv.lock` names, not with newer ones, and refuses a build that holds a file git does not track. The version is the count of commits and the commit itself, such as `0.2.308+6bbb348`, so a version from a branch cannot pass for main's: `kairos --version` says it.
+It refuses a folder that is not clean, or whose commit is not exactly `refs/remotes/origin/main` after a fetch, and says what to do about it. Files that are not shown by git's settings count too: an untracked file always refuses it. A detached checkout exactly at `origin/main` is accepted. Then it runs `make check`, and installs nothing if that fails. It installs with the versions `uv.lock` names, not with newer ones, and refuses a build that holds a file git does not track. The version is the count of commits and the commit itself, such as `0.2.308+6bbb348`, so a version from a branch cannot pass for main's: `kairos --version` says it. A copy installed from a git address says its commit too, and is not `.dirty`: the file uv leaves in its own checkout is not a change.
 
 Each version gets a folder of its own under `~/.local/state/kairos/install/versions`, made at the place where it stays and never written to again. The new folder is checked first: the program starts and says its commit, and the hub can be imported. Only then is `~/.local/bin/kairos`, the program that the hub and the runner start, moved to it, with one rename. Then the hub and the runner are restarted. If the restart fails, the install is still in place, the command says so, and it exits with an error: start the hub and the runner by hand.
 
@@ -128,9 +128,13 @@ The version it replaces is kept: it is the version before. To put that one back,
 make back
 ```
 
-`make back` moves the link to the version before the one in use, and changes nothing else; the folders stay. The newest three versions are kept, and the one in use and the one before it are never let go.
+`make back` moves the link to the version before the one in use, and changes nothing else; the folders stay. It first checks that this version is whole and starts (`kairos --version` exits 0). If it is not, `make back` says so and changes nothing. The newest three versions are kept, and the one in use and the one before it are never let go.
 
-Only one of `make install` and `make back` runs at a time; a second one is refused until the first has finished. A run that is cut off, by a power cut or a kill, leaves the link where it was, so the version in use keeps running. The next command removes the unfinished folder and says so.
+A folder that is removed as an old version is marked unfinished before its first file goes, and the mark goes only when it is gone. So a folder that is part gone is always marked, and never a version that `make back` goes to.
+
+Only one of `make install` and `make back` runs at a time; a second one is refused until the first has finished. A run that is cut off, by a power cut or a kill, leaves the link where it was, so the version in use keeps running. The next command removes a marked folder and says so.
+
+The tests of these commands run in `make check`. The ones that use the real uv read the locked packages and the build backend from this machine's uv cache, offline, and write nothing in the live install. Where that cache cannot serve them, they are skipped, and `make check` says why.
 
 Neither command changes the data. Before each install a copy of it goes to `~/.local/state/kairos/install/before`, with the newest fourteen kept. A version may not read what a newer one wrote, so going back can leave the data as the newer version left it, and `make back` says so. Restoring the copy from before the install loses everything that came after it, and that choice is yours.
 

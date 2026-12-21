@@ -525,8 +525,11 @@ def test_the_version_counts_the_commits_and_names_the_commit(tmp_path: Path) -> 
         ['git', '-C', str(at), 'rev-parse', '--short=7', 'HEAD'], capture_output=True, text=True, check=True
     ).stdout.strip()
     dirty = subprocess.run(
-        ['git', '-C', str(at), 'status', '--porcelain'], capture_output=True, text=True, check=True
-    ).stdout.strip()
+        ['git', '-C', str(at), 'status', '--porcelain', '--untracked-files=no'],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()  # only the files git tracks count, as build_version.py says
     assert said.stdout.strip() == f'0.2.{count}+{short}{".dirty" if dirty else ""}'
     (tmp_path / 'build_version.py').write_text((at / 'build_version.py').read_text())
     said = subprocess.run(
