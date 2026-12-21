@@ -231,6 +231,17 @@ def test_nothing_is_asked_about_a_ticket_nobody_needs_a_builder_for(store: Store
     assert told(store) == []
 
 
+def test_nothing_is_asked_about_a_ticket_that_waits_for_another(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])  # T-2 is not closed: T-1 waits
+    assert told(store) == []
+    assert card(store)['at_ceiling'] == 6  # still at its most, and said so on the card, with the other reason
+    tickets.move(store, OWNER, project, 'T-2', 'done')
+    (ask,) = ticket_asks(store)
+    assert ask['ticket'] == 'T-1'
+
+
 def test_go_on_gives_that_ticket_room_for_as_many_again_and_starts_its_builder(
     store: Store, project: str
 ) -> None:
