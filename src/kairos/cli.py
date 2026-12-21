@@ -19,7 +19,7 @@ from kairos.hub import Server, make_hub
 from kairos.runner import config
 from kairos.runner.agents import agents
 from kairos.runner.connect import connect as connect_agents
-from kairos.runner.run import Runner
+from kairos.runner.run import Runner, places_of
 from kairos.settings import Settings
 from kairos.store import Store
 from kairos.who import make_key
@@ -103,7 +103,9 @@ def _connect(address: str) -> None:
 
 
 def runner(_: argparse.Namespace) -> None:
-    worker = Runner(config.read(config.config_path()))
+    settings = config.read(config.config_path())
+    seats, group = places_of(settings)
+    worker = Runner(settings, seats=seats, group=group)
     for how in (signal.SIGTERM, signal.SIGINT):
         signal.signal(how, lambda *_: worker.over.set())
     refused: list[Refused] = []

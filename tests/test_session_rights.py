@@ -53,7 +53,16 @@ def test_what_git_reads_in_a_clone_is_not_writable_by_the_group_or_others(
     spaces = Workspaces(tmp_path / 'kairos', shared=True)
     git_dir = spaces.refresh('thing', str(repo)) / '.git'
     kept = under(git_dir, SHARED_CLONE)
-    assert {p.name for p in kept} >= {'config', 'packed-refs', 'hooks', 'remotes'}  # what there is to protect
+    # what there is to protect: git reads these for its own calls, and a session could change what they say
+    # by path, not by name: refs/remotes/origin/HEAD is not the clone's HEAD
+    assert {str(p.relative_to(git_dir)) for p in kept} >= {
+        'config',
+        'packed-refs',
+        'hooks',
+        'refs/remotes',
+        'HEAD',
+        'info',
+    }
     assert not [p for p in kept if writable_by_others(p)]
 
 

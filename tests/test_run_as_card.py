@@ -34,16 +34,16 @@ OWNER_SAYS = (
     ' and the files of other sessions.'
 )
 SESSION_USER_SAYS = (
-    'The sessions on this machine run as a session user of their own. They cannot read your files or the'
-    " machine's key, but they can reach each other's work and keys."
+    'The sessions on this machine run as one session user of their own, and all of them share it. They cannot'
+    " read your files or the machine's key, but each session can reach the keys and the work of the others."
 )
 PERSON_SAYS = (
     'The sessions on this machine run as the person whose machine it is, so what a session can read is that'
     " person's."
 )
 OTHER_USER_SAYS = (
-    "The sessions on this machine run as a session user of their own. They cannot read the owner's files, but"
-    " they can reach each other's work and keys."
+    'The sessions on this machine run as one session user of their own, and all of them share it. They cannot'
+    " read the owner's files, but each session can reach the keys and the work of the others."
 )
 NOT_KNOWN = 'This runner does not say as whom its sessions run, so Kairos does not know.'
 SENTENCES = [OWNER_SAYS, SESSION_USER_SAYS, PERSON_SAYS, OTHER_USER_SAYS, NOT_KNOWN]

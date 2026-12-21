@@ -2,6 +2,8 @@
 
 import contextlib
 import json
+import os
+import pwd
 import re
 import socket
 import ssl
@@ -18,8 +20,8 @@ import httpx
 from kairos import __version__
 from kairos.errors import Refused
 from kairos.projects import repo_key
-from kairos.runner import machine, reading, slots
-from kairos.runner.agents import CodingAgent, Order, agents
+from kairos.runner import machine, reading, shared, slots
+from kairos.runner.agents import Ask, CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
 from kairos.runner.session import Running, end_left_behind
@@ -190,24 +192,62 @@ def _status(problem: httpx.HTTPStatusError) -> str:
     )
 
 
-# What a runner says when its settings name a session user: the places and the folders are not all there yet.
-NOT_READY = (
-    'This runner names a session user in its settings, but that is not ready yet, so it starts no session: '
-    'remove session_user from runner.toml, and start again.'
+# What a runner with a session user says of what it cannot do there yet: one sentence each, with the way out.
+CLOUD_REFUSED = (
+    "This runner has a session user, so it starts no session in Claude's cloud yet (that is a ticket of its "
+    'own): give this role another coding agent, or take session_user out of runner.toml.'
 )
+NO_PLACES = (
+    'This runner has a session user, but no place for its sessions is set up, so it starts no session '
+    '(docs/install.md says how to set the places up).'
+)
+
+
+def few_places(room: int, places: int) -> str:
+    """One sentence for fewer places than the room of runner.toml; '' when the places are enough."""
+    if places >= room:
+        return ''
+    which = 'place is' if places == 1 else 'places are'
+    return (
+        f'This runner has room for {room} sessions, but only {places} {which} set up for its session user, '
+        f'so it runs {places} at once (docs/install.md says how to set up the rest).'
+    )
+
+
+def places_of(config: Config) -> tuple[slots.Places | None, int | None]:
+    """The places of a machine's sessions, and the group its session user shares with this runner. Both None
+    when the machine has no session user: its sessions run as the runner's own user, as they always did."""
+    if not config.session_user:
+        return None, None
+    try:
+        group = pwd.getpwnam(config.session_user).pw_gid
+    except KeyError:
+        raise Refused(
+            f'The session user {config.session_user}, named in runner.toml, is not a user of this machine.'
+        ) from None
+    return slots.Units(places=len(slots.installed_places(config.room))), group
 
 
 class Runner:
     def __init__(
-        self, config: Config, known: dict[str, CodingAgent] | None = None, seats: slots.Places | None = None
+        self,
+        config: Config,
+        known: dict[str, CodingAgent] | None = None,
+        seats: slots.Places | None = None,
+        group: int | None = None,
     ) -> None:
         self.config = config
         self.seats = seats  # None: sessions run as this runner's user, as they always did
+        # The group of the work folders with a session user: its own, else this runner's (tests' stand-in).
+        self.group = os.getgid() if group is None else group
         known = agents() if known is None else known
         self._known = known
-        self.agents = {k: a for k, a in known.items() if k in config.agents and a.there()}
+        self.agents = {k: a for k, a in known.items() if k in config.agents and self._available(a)}
         # Sessions in places share the work folders with their user: what git reads there is protected.
-        self.spaces = Workspaces(config.root, config.rewrite, shared=self.seats is not None)
+        self.spaces = Workspaces(config.root, config.rewrite, shared=self.seats is not None, group=self.group)
+        self.look_folder = config.root / 'probe'  # where a look at Claude is made: no work is kept there
+        if self.seats is not None:
+            self.look_folder.mkdir(parents=True, exist_ok=True)
         self.running: dict[str, Running] = {}
         self._kinds = {
             'start': self._start,
@@ -236,6 +276,25 @@ class Runner:
             headers={**config.headers, 'Authorization': f'Bearer {config.key}'},
             timeout=40,
         )
+
+    def _available(self, agent: CodingAgent) -> bool:
+        if self.seats is None:
+            return agent.there()
+        return not agent.far  # a session user's places: Claude Code is looked at there, see _asking
+
+    def _asking(self, environment: dict[str, str], patient: bool = True) -> Ask | None:
+        """How the looks at Claude are asked: as the session user, in a place of its own, when there is one.
+        None asks as this runner's own user, as a machine without a session user does. `patient`: a look waits
+        for a free place; the report, which must not wait, does not."""
+        if self.seats is None:
+            return None
+        seats = self.seats
+
+        def look(*command: str, wait: float = 20) -> str:
+            said = seats.probe(self.look_folder, list(command), environment, wait, patient)
+            return said.strip()
+
+        return look
 
     # Calls to the hub
 
@@ -438,7 +497,6 @@ class Runner:
     def _look(self, job: Row) -> None:
         """This runner was away, and the work of this session went on elsewhere: it is followed again."""
         id = job['session']
-        self._not_ready()
         if (running := self.running.get(id)) and running.alive:
             return
         if not self._kept(id):
@@ -475,14 +533,21 @@ class Runner:
         self.spaces.refresh(its['id'], its['repo'])
         self.report()
 
+    def _refused_here(self, name: str, agent: CodingAgent | None) -> None:
+        """Why this runner does not start the agent `name` here, as its settings and places are: a refusal."""
+        if agent is None and self.seats is not None and (known := self._known.get(name)) and known.far:
+            raise Refused(CLOUD_REFUSED, why='setting')
+        if agent is None:
+            raise Refused(f'{name} is not on this machine.', why='setting')
+        if isinstance(self.seats, slots.Units) and self.seats.count == 0:
+            raise Refused(NO_PLACES, why='setting')
+
     def _open(self, job: Row, first: str = '') -> Running:
-        self._not_ready()
         kept = self._kept(job['session'])
         # It goes on with the agent it began with: that one has its conversation.
         name = kept.get('agent') or job['agent']
         agent = self.agents.get(name)
-        if agent is None:
-            raise Refused(f'{name} is not on this machine.', why='setting')
+        self._refused_here(name, agent)
         if (
             agent.far
         ):  # its work may go on outside this machine once it begins: said before anything is prepared
@@ -515,7 +580,7 @@ class Runner:
             commit = reading.tip(git_dir_of(folder))
             reading.probe(git_dir_of(folder), commit, self.config.session_environment())
         notes = self.config.root / 'sessions' / job['session']
-        notes.mkdir(parents=True, exist_ok=True, mode=0o700)
+        shared.make_notes(notes, self.group if self.seats is not None else None)
         begun = notes / 'begun'
         key = self._key(job['session'])
         order = Order(
@@ -527,13 +592,16 @@ class Runner:
             reads_only=job.get('reads_only', False), commit=commit,
             scheduled=scheduled, most_cost=job.get('most_cost', 0),
             main=self.spaces.clone(space), main_ref=f'origin/{job["base"]}',
+            shared=self.seats is not None,
         )  # fmt: skip
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
             old.stop()  # two programs never follow the same work, nor are the same orchestrator
         self.tell(job['session'], {'state': 'starting', 'folder': str(folder)})
         running = Running(agent, order, self.tell, self.seats)
         fresh = begun.with_suffix('.new')
-        fresh.write_text(json.dumps({'agent': agent.id, 'folder': str(folder), 'first': order.first}))
+        shared.write_note(
+            fresh, json.dumps({'agent': agent.id, 'folder': str(folder), 'first': order.first}), order.shared
+        )
         fresh.replace(begun)
         self.running[job['session']] = running
         if scheduled:
@@ -580,15 +648,21 @@ class Runner:
             'name': self.config.name or machine.name(),
             'kind': self.config.kind or machine.kind(),
             'system': machine.system(),
-            'run_as': machine.run_as(),
+            'run_as': 'session_user' if self.config.session_user else 'owner',
             'runner': __version__,
-            'room': self.config.room,
+            'room': self._room(),
             'horae': self.config.horae,
             'agents': sorted(self.agents),
             'repos': list(self.config.repos),  # so that the hub gives it nothing it would refuse
             'setup': self._setup,
             **self._state,
         }
+
+    def _room(self) -> int:
+        """How many sessions at once this machine has: the room of runner.toml, or fewer if fewer places."""
+        if isinstance(self.seats, slots.Units):
+            return min(self.config.room, self.seats.count)
+        return self.config.room
 
     def report(self) -> None:
         self._tell_standing()
@@ -635,14 +709,14 @@ class Runner:
         state: Row = {}
         given = self.config.session_environment()  # the probes of Claude Code are asked as a session is given
         for agent in self.agents.values():
-            state |= agent.state(given)
+            state |= agent.state(given, self._asking(given))
         self._state = state
 
     def _others(self) -> list[Row] | None:
         out = []
         given = self.config.session_environment()
         for agent in self.agents.values():
-            listed = agent.others(given)
+            listed = agent.others(given, self._asking(given, patient=False))
             if listed is None:
                 return None
             for one in listed:
@@ -713,23 +787,32 @@ class Runner:
 
     def run(self) -> None:
         """Until `over`. The agents stop with it; the hub lets them go on when the runner is back. The root is
-        this runner's from before anything in it is touched, until this returns."""
+        this runner's from before anything in it is touched, until this returns. With a session user, what
+        this runner makes is made under the shared umask (see shared.py)."""
         # a runner that is alive keeps the root: another one refuses, or waits for this one to end
         lock = hold(self.config.root, stop=self.over)
         try:
-            self._run()
+            with shared.umask(self.seats is not None):
+                self._run()
         finally:
             lock.close()
 
-    def _not_ready(self) -> None:
-        """A session user named in the settings is not ready yet: no session starts while it is named."""
-        if self.config.session_user:
-            raise Refused(NOT_READY)
+    def _said_of_places(self) -> list[str]:
+        """What this runner says at its start about its places and settings: one sentence for each."""
+        said = []
+        if isinstance(self.seats, slots.Units):
+            if self.seats.count == 0:
+                said.append(NO_PLACES)
+            elif few := few_places(self.config.room, self.seats.count):
+                said.append(few)
+        if self.seats is not None and any(self._known[n].far for n in self.config.agents if n in self._known):
+            said.append(CLOUD_REFUSED)
+        return said
 
     def _run(self) -> None:
         self._sweep()
-        if self.config.session_user:
-            say(NOT_READY)
+        for line in self._said_of_places():
+            say(line)
         pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:

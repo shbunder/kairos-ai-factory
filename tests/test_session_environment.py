@@ -218,7 +218,7 @@ def test_the_runners_own_calls_of_claude_are_given_the_list(
         asked.append(env or {})
         return ''
 
-    monkeypatch.setattr('kairos.runner.agents.claude_code.ask', record)
+    monkeypatch.setattr('kairos.runner.agents.claude_code.ask_here', record)
     given = config().session_environment()
     ClaudeCode().state(given)
     ClaudeCode().others(given)
@@ -235,11 +235,11 @@ def test_the_runner_asks_claude_with_the_list_at_its_own_call_sites(
     written: list[dict[str, str]] = []
 
     class Writes(ClaudeCode):
-        def state(self, environment: dict[str, str]) -> dict:
+        def state(self, environment: dict[str, str], ask: object = None) -> dict:
             written.append(dict(environment))
             return {}
 
-        def others(self, environment: dict[str, str]) -> list:
+        def others(self, environment: dict[str, str], ask: object = None) -> list:
             written.append(dict(environment))
             return []
 

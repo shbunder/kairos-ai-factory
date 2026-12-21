@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kairos.runner import slots
+from kairos.runner import shared, slots
 from kairos.runner.agents import CodingAgent, Heard, Order
 from kairos.runner.machine import ask
 from kairos.store import Row
@@ -60,6 +60,7 @@ class Running:
         self._telling = threading.Lock()  # so what is told last is also the newest
         self._beside = agent.beside(order)
         self._errors = order.notes / 'errors.txt'
+        shared.make_note(self._errors, order.shared)
         self._process: subprocess.Popen[str] | slots.Seat | slots.UnitSeat
         with self._errors.open('w') as errors:
             if seats is None:
@@ -79,8 +80,10 @@ class Running:
                     order.folder, order.notes, agent.command(order), agent.environment(order), errors
                 )
         self._program = order.notes / PROGRAM
-        self._program.write_text(
-            str(self._process.pid) if isinstance(self._process, subprocess.Popen) else self._process.marker
+        shared.write_note(
+            self._program,
+            str(self._process.pid) if isinstance(self._process, subprocess.Popen) else self._process.marker,
+            order.shared,
         )
         self._reader = threading.Thread(target=self._listen, daemon=True)
         self._reader.start()

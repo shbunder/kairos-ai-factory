@@ -6,7 +6,6 @@ unit has, and the three places and their two verbs in the rule.
 """
 
 import json
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -89,7 +88,9 @@ CASES = [
     ('org.freedesktop.systemd1.manage-units', 'kairos-runner', 'kairos-session-2.socket', 'stop', 'YES'),
     ('org.freedesktop.systemd1.manage-units', 'kairos-runner', 'kairos-session-1.service', 'restart', ''),
     ('org.freedesktop.systemd1.manage-units', 'kairos-runner', 'kairos-session-1.service', 'kill', ''),
-    ('org.freedesktop.systemd1.manage-units', 'kairos-runner', 'kairos-session-4.service', 'start', ''),
+    ('org.freedesktop.systemd1.manage-units', 'kairos-runner', 'kairos-session-4.service', 'start', 'YES'),
+    ('org.freedesktop.systemd1.manage-units', 'kairos-runner', 'kairos-session-x.service', 'start', ''),
+    ('org.freedesktop.systemd1.manage-units', 'kairos-runner', 'kairos-session-1.service.d', 'start', ''),
     ('org.freedesktop.systemd1.manage-units', 'kairos-runner', 'sshd.service', 'start', ''),
     ('org.freedesktop.systemd1.manage-units', 'kairos-runner', 'kairos-hub.service', 'stop', ''),
     ('org.freedesktop.systemd1.manage-units', 'someone', 'kairos-session-1.service', 'start', ''),
@@ -129,7 +130,8 @@ console.log(JSON.stringify(answers));
     assert json.loads(done.stdout) == [c[4] for c in CASES]
 
 
-def test_the_rule_names_only_the_places_the_runner_has() -> None:
+def test_the_rule_names_any_place_by_its_number_and_no_other_unit() -> None:
+    # Any number, so a machine with more places needs no new rule. A unit must still be kairos-session-N.
     rule = (UNITS / '50-kairos-session.rules').read_text()
-    assert re.search(rf'\[1-{len(PLACES)}\]', rule)
+    assert '[0-9]+' in rule
     assert 'kairos-runner' in rule

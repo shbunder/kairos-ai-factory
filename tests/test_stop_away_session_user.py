@@ -51,13 +51,13 @@ class AwayAgent:
     def farewell(self, owner: bool) -> str:
         return 'FAREWELL'
 
-    def state(self, environment: dict[str, str]):  # type: ignore[no-untyped-def]
+    def state(self, environment: dict[str, str], ask: object = None):  # type: ignore[no-untyped-def]
         return {}
 
     def connect(self, address: str, key: str) -> None:
         return None
 
-    def others(self, environment: dict[str, str]):  # type: ignore[no-untyped-def]
+    def others(self, environment: dict[str, str], ask: object = None):  # type: ignore[no-untyped-def]
         return None
 
 

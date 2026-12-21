@@ -330,7 +330,7 @@ def test_the_runners_own_git_in_a_session_folder_keeps_the_runners_environment(
     stands.wrap_git()
 
     class Lists(ClaudeCode):
-        def others(self, environment: dict[str, str]) -> list:
+        def others(self, environment: dict[str, str], ask: object = None) -> list:
             return [{'id': 'other-1', 'name': '', 'state': 'working', 'waiting': '', 'folder': str(folder)}]
 
     runner = Runner(config(root=root), {'claude-code': Lists()})
@@ -397,11 +397,22 @@ PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
         'test_a_slot_starts_with_none_of_the_leaks',
         'Starts claude with the environment the runner sent in its start, and no other.',
     ),
-    ('slots.py', 'Stand.start'): (
+    ('slots.py', 'Stand._launch'): (
         OWN,
         'test_a_slot_starts_with_none_of_the_leaks',
         "The runner's own start of systemd-run: it needs the runner's environment to reach the user's "
         'systemd. What it starts, the slot, gets only the way to find programs (env -i).',
+    ),
+    ('slots.py', 'Ctl.installed'): (
+        OWN,
+        'test_a_place_is_started_by_systemd_with_the_runners_own_environment_only',
+        "The runner's own `systemctl cat` of a unit, to see that systemd knows it. It starts no session.",
+    ),
+    ('slot.py', '_once'): (
+        GIVEN,
+        'test_a_slot_starts_with_none_of_the_leaks',
+        'Starts claude for one look at it (its version, sign-in, plan) with the environment the runner sent, '
+        "and the place's own home and path in place of the runner's.",
     ),
     ('slots.py', 'Stand.there'): (
         OWN,

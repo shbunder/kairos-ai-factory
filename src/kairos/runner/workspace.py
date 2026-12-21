@@ -31,6 +31,7 @@ from pathlib import Path
 
 from kairos.errors import Refused
 from kairos.runner import machine
+from kairos.runner.shared import share
 from kairos.store import Row
 
 PROTOCOLS = 'https:ssh:file'  # not `ext`, which runs a program
@@ -80,8 +81,20 @@ SIGN_IN_WORDS = ('terminal prompts disabled', 'could not read Username', 'Authen
 # What git reads for the runner's own calls, and that a session user must not be able to write (KAI-227). With
 # a session user, the work folders are shared with it, so these files and folders are not writable by anyone
 # but the runner: a file a session wrote there would be read by the runner's git, and run.
-SHARED_CLONE = ('config', 'hooks', 'packed-refs', 'refs/remotes')  # a clone's git folder
-SHARED_ONCE = ('config', 'hooks')  # a copy on a schedule keeps these in its own git folder
+# What git reads for the runner's own calls and acts on: configuration, hooks, the refs it trusts, the object
+# alternates and the shallow list, the folder of excludes and attributes, and which branch the clone is on. A
+# session writes its branch and its objects, which git also reads, so those are not here.
+SHARED_CLONE = (
+    'config',
+    'hooks',
+    'packed-refs',
+    'refs/remotes',
+    'info',
+    'shallow',
+    'HEAD',
+    'objects/info',
+)  # a clone's git folder
+SHARED_ONCE = ('config', 'hooks', 'info', 'HEAD', 'shallow', 'objects/info')  # a copy on a schedule's
 SHARED_WORKTREE = ('config.worktree', 'commondir', 'gitdir')  # a worktree's administration folder
 
 
@@ -303,10 +316,20 @@ def _git_run(
 
 
 class Workspaces:
-    def __init__(self, root: Path, rewrite: dict[str, str] | None = None, shared: bool = False) -> None:
+    def __init__(
+        self,
+        root: Path,
+        rewrite: dict[str, str] | None = None,
+        shared: bool = False,
+        group: int | None = None,
+    ) -> None:
         self.root = root
         self.rewrite = rewrite or {}
         self.shared = shared  # the work folders are shared with a session user: what git reads is protected
+        # The group the work folders are shared with: the session user's, on a machine with one (shared.py).
+        self.group = os.getgid() if group is None else group
+        if shared:
+            share(root, self.group)  # its folders are made in it, so they are the group's too
         self._lock = threading.Lock()
         self._counts: dict[tuple[str, str], tuple[int, int]] = {}
         self._changed: dict[tuple[str, str], list[str]] = {}

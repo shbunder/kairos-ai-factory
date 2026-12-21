@@ -19,9 +19,10 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from kairos.errors import Refused
-from kairos.runner.agents import Heard, Order, claude_window
+from kairos.runner import shared
+from kairos.runner.agents import Ask, Heard, Order, claude_window
 from kairos.runner.config import without
-from kairos.runner.machine import ask
+from kairos.runner.machine import ask as ask_here
 from kairos.runner.workspace import failure_said, git_dir_of, git_env, git_words
 from kairos.store import Row
 
@@ -51,7 +52,7 @@ class ClaudeCode:
 
     def command(self, order: Order) -> list[str]:
         tools = order.notes / 'tools.json'
-        tools.touch(mode=0o600)
+        shared.make_note(tools, order.shared)
         headers = {**order.headers, 'Authorization': f'Bearer {order.key}'}
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
         servers: Row = {'kairos': kairos}
@@ -173,18 +174,17 @@ class ClaudeCode:
     def farewell(self, owner: bool) -> str:
         return ''
 
-    def state(self, environment: dict[str, str]) -> Row:
-        env = environment  # what a session is given: no agent, no bus, no secret of the runner
-        out: Row = {'version': ask('claude', '--version', env=env)}
-        login = _json(ask('claude', 'auth', 'status', '--json', env=env)) or {}
+    def state(self, environment: dict[str, str], ask: Ask | None = None) -> Row:
+        # What a session is given: no agent, no bus, no secret of the runner. `ask`: as the sessions' user.
+        look = ask or _as_this_user(environment)
+        out: Row = {'version': look('claude', '--version')}
+        login = _json(look('claude', 'auth', 'status', '--json')) or {}
         if login.get('loggedIn') is False:
             out['trouble'] = 'Claude Code is signed out on this machine. Run: claude auth login'
         if ends := login.get('loginExpiresAt'):
             out['signed_in_until'] = datetime.fromisoformat(ends).timestamp()
         now = time.time()
-        out['plan'] = _plan_lines(
-            ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env), now
-        )
+        out['plan'] = _plan_lines(look('claude', '-p', '/usage', '--no-session-persistence', wait=60), now)
         out['windows'] = _windows(out['plan'], now)
         return out
 
@@ -204,8 +204,8 @@ class ClaudeCode:
         _plugin('update', PLUGIN)
         _plugin('configure', PLUGIN, '--values-stdin', given=json.dumps({'address': address, 'key': key}))
 
-    def others(self, environment: dict[str, str]) -> list[Row] | None:
-        listed = _json(ask('claude', 'agents', '--json', env=environment))
+    def others(self, environment: dict[str, str], ask: Ask | None = None) -> list[Row] | None:
+        listed = _json((ask or _as_this_user(environment))('claude', 'agents', '--json'))
         if listed is None:
             return None
         return [
@@ -241,9 +241,8 @@ def _prompt_file(order: Order) -> Path:
     in the list of processes, and with no limit on its length. Claude Code reads it once, when the session
     starts; a resumed session keeps what it read then."""
     told = order.notes / 'prompt.md'
-    told.touch(mode=0o600)
     memory = _memory(order.main, order.main_ref)
-    told.write_text('\n\n'.join(part for part in (order.role_text, memory) if part))
+    shared.write_note(told, '\n\n'.join(part for part in (order.role_text, memory) if part), order.shared)
     return told
 
 
@@ -381,9 +380,18 @@ def _git(main: Path, *words: str) -> bytes:
     return done.stdout
 
 
+def _as_this_user(environment: dict[str, str]) -> Ask:
+    """The looks at Claude as this runner's own user, with what a session is given."""
+
+    def look(*command: str, wait: float = 20) -> str:
+        return ask_here(*command, wait=wait, env=environment)
+
+    return look
+
+
 def _from_elsewhere() -> bool:
     """Claude Code adds no second marketplace under a name it has."""
-    listed = _json(ask('claude', 'plugin', 'marketplace', 'list', '--json')) or []
+    listed = _json(ask_here('claude', 'plugin', 'marketplace', 'list', '--json')) or []
     return any(one['name'] == MARKETPLACE_NAME and one.get('repo') != MARKETPLACE for one in listed)
 
 

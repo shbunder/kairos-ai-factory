@@ -28,7 +28,7 @@ from types import TracebackType
 from typing import Any, Self
 
 from kairos.errors import Refused
-from kairos.runner.agents import Heard, Order
+from kairos.runner.agents import Ask, Heard, Order
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.agents.claude_window import PLACE, plain, read, said, script, text_of, tmux, trust_step
 from kairos.runner.workspace import failure_said, git_env, git_words, submodules_in
@@ -103,13 +103,13 @@ class ClaudeCloud(ClaudeCode):
     def farewell(self, owner: bool) -> str:
         return json.dumps({'stop': True, 'owner': owner})
 
-    def state(self, environment: dict[str, str]) -> Row:
+    def state(self, environment: dict[str, str], ask: Ask | None = None) -> Row:
         return {}  # the sign-in and the plan are those of Claude Code on this machine
 
     def connect(self, address: str, key: str) -> None:
         """Nothing: the sessions a person opens on this machine are Claude Code's own."""
 
-    def others(self, environment: dict[str, str]) -> list[Row]:
+    def others(self, environment: dict[str, str], ask: Ask | None = None) -> list[Row]:
         return []
 
 

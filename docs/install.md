@@ -58,7 +58,7 @@ A machine that reaches GitHub with an SSH key, while the project gives an `https
 "https://github.com/" = "git@github.com:"
 ```
 
-A project whose `https` address asks for a sign-in gets the credential helper that the owner's `~/.gitconfig` names for that address (`git config --global credential.helper ...`, or `gh auth setup-git` for GitHub). The runner hands that helper to git and reads nothing else of the file. Without a helper that works there, the project is refused, and its address must be an ssh one (`git@`) with an ssh key. A session can write `~/.gitconfig` too, as its user, until sessions have a user of their own (KAI-227).
+A project whose `https` address asks for a sign-in gets the credential helper that the owner's `~/.gitconfig` names for that address (`git config --global credential.helper ...`, or `gh auth setup-git` for GitHub). The runner hands that helper to git and reads nothing else of the file. Without a helper that works there, the project is refused, and its address must be an ssh one (`git@`) with an ssh key. On a machine without a session user, a session can write `~/.gitconfig` too, as the owner's user. With one, it is the session user's file that it can write.
 
 A machine that starts sessions in Claude's cloud needs `tmux` (`sudo apt install tmux`, `brew install tmux`). Nothing else does.
 
@@ -164,7 +164,34 @@ The page in your browser is the new one when you next load it, also behind a doo
 
 ## Sessions as a user of their own (Linux, for the owner)
 
-Not ready yet. The units, the polkit rule and the slot program are in `deploy/session-user/` and `src/kairos/runner/slot.py`, and
-they are tested, but a server does not run its sessions as a user of its own yet: the notes and the work folders are not shared
-with that user, and its cloud session still runs as the runner. A runner whose `runner.toml` names `session_user` says that this
-is not ready yet, and starts no session. So do not set `session_user`. Until the second half is built, sessions run as the user of the runner, as before.
+Off by default: a machine's sessions run as the user its runner runs as, unless `runner.toml` names a `session_user`. With a session user, each session runs as that one user, which all the sessions of the machine share. They cannot read your files, nor the runner's key. But **the sessions share that user: each session can reach the keys and the work of the others**, and that is how it is built, not a fault to fix here.
+
+The runner runs as `kairos-runner`, and the sessions as `kairos-session`. Each step says what to do and then how to check it. Do them in order, on the server, as the owner with `sudo`. Nothing here is run by Kairos.
+
+1. **The two users and their shared group.** Make `kairos-session` with its own group, and `kairos-runner` for the runner. Check: `id kairos-session` and `id kairos-runner` both print, and `getent group kairos-session` lists the group.
+
+2. **The runner is in the shared group.** It must be, to make the folders in that group. `sudo usermod -aG kairos-session kairos-runner`. Check: `id -nG kairos-runner` lists `kairos-session`.
+
+3. **The runner, as `kairos-runner`.** Its `kairos` and its `runner.toml` and key are its own, in its home, as in *Install it for good*: `runner.toml` there names `session_user = "kairos-session"`, and a `root` that the session user can enter, for example `root = "/var/lib/kairos/work"`. Make that folder: `sudo install -d -o kairos-runner -g kairos-session -m 3770 /var/lib/kairos/work`. Check: `sudo -u kairos-session ls -ld /var/lib/kairos/work` shows `drwxrwx--T` and the group `kairos-session`.
+
+4. **The Python that the runner runs with, readable by the session user.** A session runs the permission hook with the same Python as the runner, so the session user must be able to read and run it. A Python in the runner's home is not, unless that home is readable by others. Check: `sudo -u kairos-session /PATH/TO/PYTHON -I -c 'import kairos.runner.approve'` prints nothing and exits 0, where `/PATH/TO/PYTHON` is the one in the first line of the runner's `kairos` script.
+
+5. **The folder of the places' lists.** The runner writes in it, and the session user only reads. `sudo install -d -o kairos-runner -g kairos-runner -m 0755 /var/lib/kairos/slots`. Check: `sudo -u kairos-session ls /var/lib/kairos/slots` lists nothing and fails with nothing, and `sudo -u kairos-session touch /var/lib/kairos/slots/x` is refused.
+
+6. **The slot program.** It is the runner's Python running `kairos.runner.slot`, the same one, written as a file the units can run: `/usr/local/libexec/kairos/session-slot`, mode 0755, with two lines: `#!/bin/sh` and `exec /PATH/TO/PYTHON -I -m kairos.runner.slot "$@"`. Check: `sudo -u kairos-session /usr/local/libexec/kairos/session-slot; echo $?` prints the usage line and `2`.
+
+7. **The socket folder.** systemd makes each place's socket in `/run/kairos`, which must exist after each boot: `sudo install -d -o kairos-runner -g kairos-runner -m 0755 /run/kairos`, and `d /run/kairos 0755 kairos-runner kairos-runner -` in `/etc/tmpfiles.d/kairos.conf`. Check: `ls -ld /run/kairos` shows the owner `kairos-runner`.
+
+8. **The places, one for each place of the machine.** `runner.toml`'s `room` is 3 unless it says otherwise, so three places: `sudo cp deploy/session-user/kairos-session-*.service deploy/session-user/kairos-session-*.socket /etc/systemd/system/`, then `sudo systemctl daemon-reload`. For a room of more, make the rest the same way, with the number changed: `for n in 4 5; do sed "s/\b1\b/$n/g" deploy/session-user/kairos-session-1.service | sudo tee /etc/systemd/system/kairos-session-$n.service >/dev/null; sed "s/\b1\b/$n/g" deploy/session-user/kairos-session-1.socket | sudo tee /etc/systemd/system/kairos-session-$n.socket >/dev/null; done`, then `daemon-reload`. A place that is missing from the first number on is not used, and the runner says in one sentence how many it has. Check: `systemctl cat kairos-session-1.service | head -3` prints the unit, and `systemd-analyze verify /etc/systemd/system/kairos-session-*.service /etc/systemd/system/kairos-session-*.socket` prints nothing.
+
+9. **The runner may start and stop the places, and nothing else.** The rule lets `kairos-runner` start and stop `kairos-session-N` units only: `sudo cp deploy/session-user/50-kairos-session.rules /etc/polkit-1/rules.d/`. Check: `sudo -u kairos-runner systemctl start kairos-session-1.socket && ls -l /run/kairos/session-1.sock` shows the socket, owned by `kairos-runner`; and `sudo -u kairos-runner systemctl restart kairos-hub` is refused.
+
+10. **Claude Code for the session user.** Its own install and its own sign-in, not the owner's: install Claude Code as `kairos-session` (its installer, in its home), then `sudo -u kairos-session -H claude auth login` at the terminal, and put `claude` where the slot finds it: `sudo ln -s /home/kairos-session/.local/bin/claude /usr/local/bin/claude`. Check: `sudo -u kairos-session -H claude auth status --json` shows `"loggedIn": true`. Nobody reads the sign-in file; the check is the command.
+
+11. **Git for the session user.** A session commits and pushes as `kairos-session`, with its own name and key, and not the owner's: `sudo -u kairos-session -H git config --global user.name` prints a name, and `sudo -u kairos-session -H ssh -T git@github.com` (or the address the project uses) says it is signed in as that user. Check both.
+
+12. **Start the runner, and see it.** Start it as `kairos-runner`. The first lines of its log say nothing about places, if all of them are there. Check: start a session on the page; `systemctl is-active kairos-session-1.service` says `active` while it runs and `inactive` when it has ended, and the machine's card says that its sessions run as a session user of their own.
+
+**To go back:** remove `session_user` from `runner.toml` and start the runner as the owner again (`session_user` is the only line that makes it so). Then `sudo systemctl disable --now 'kairos-session-*.socket' 'kairos-session-*.service'`, `sudo rm /etc/polkit-1/rules.d/50-kairos-session.rules /etc/systemd/system/kairos-session-*`, and `sudo systemctl daemon-reload`. Check: `systemctl list-units 'kairos-session-*' --all` lists nothing. The folders stay, and what the session user wrote in them stays where it is, in its group.
+
+**Not yet decided, and not built:** a session of the session user does not resume the conversation of an earlier run unless the owner copies it into that user's home (the owner's choice). A session in Claude's cloud is refused on such a machine, in one sentence, until that is built (a ticket of its own). A project whose tests need Docker needs the session user to have its own rootless Docker, which is an admin step not described here.

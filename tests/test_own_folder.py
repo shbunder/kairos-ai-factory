@@ -146,6 +146,7 @@ def test_the_runners_report_of_others_runs_the_same_clean_call(
         agents={'claude-code': ClaudeCode()},
         running={},
         config=Config('http://127.0.0.1:9', 'kairos_machine_k3y', ()),
+        _asking=lambda environment, patient=True: None,  # no session user: the look is this user's own
     )
 
     assert Runner._others(runner) == []  # type: ignore[arg-type]

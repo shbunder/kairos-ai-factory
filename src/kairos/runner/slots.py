@@ -21,6 +21,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -35,7 +36,8 @@ LISTED = (
 )
 SCOPE = 'kairos-stand'  # the name of each scope made here, so that only these are ever ended here
 SCOPE_WAIT = 10.0  # seconds for a scope to be there after systemd-run starts
-PLACES = 3  # the units kairos-session-1..3, as many as the room of runner.toml is by default
+PLACES = 3  # the units kairos-session-1..3 that are shipped: as many as the room of runner.toml is by default
+PROBE_TAKES = 60.0  # seconds a look at Claude waits for a free place, before it says nothing this time
 LIST_ROOT = Path('/var/lib/kairos/slots')  # each place's folder: the runner writes the folder it lists there
 SOCKETS = Path('/run/kairos')  # where systemd makes each place's socket
 
@@ -137,12 +139,8 @@ class Stand:
         )
         return done.returncode == 0
 
-    def start(
-        self, folder: Path, notes: Path, command: list[str], env: dict[str, str], stderr: IO[str]
-    ) -> Seat:
-        """Lists `folder` for this start, begins the slot, and sends it the start as its first line."""
-        listed = notes / LISTED
-        listed.write_text(f'{folder}\n')
+    def _launch(self, listed: Path, stderr: IO[str] | int) -> tuple[subprocess.Popen[str], str]:
+        """A slot in a scope of this user, listing what is in `listed`. Its input and output are pipes."""
         unit = f'{SCOPE}-{uuid.uuid4().hex[:12]}.scope'  # the name systemctl knows it by
         popen = subprocess.Popen(
             [
@@ -169,17 +167,72 @@ class Stand:
             text=True,
             bufsize=1,
         )
-        seat = Seat(popen, unit)
         # The scope is made a moment after systemd-run starts: a stop before it is there would end nothing.
         until = time.monotonic() + SCOPE_WAIT
         while not active(unit) and popen.poll() is None and time.monotonic() < until:
             time.sleep(0.02)
-        request = {'folder': str(folder), 'argv': command, 'env': env}
+        return popen, unit
+
+    def start(
+        self, folder: Path, notes: Path, command: list[str], env: dict[str, str], stderr: IO[str]
+    ) -> Seat:
+        """Lists `folder` for this start, begins the slot, and sends it the start as its first line."""
+        listed = notes / LISTED
+        _list(listed, folder)
+        popen, unit = self._launch(listed, stderr)
+        seat = Seat(popen, unit)
         if popen.stdin is None:  # it is a pipe, as asked above
             raise Refused('The slot could not be given its start.')
-        popen.stdin.write(json.dumps(request) + '\n')
+        popen.stdin.write(json.dumps(_request(folder, command, env, once=False, wait=0)) + '\n')
         popen.stdin.flush()
         return seat
+
+    def probe(
+        self, folder: Path, command: list[str], env: dict[str, str], wait: float, patient: bool = True
+    ) -> str:
+        """What `command` prints as this user, in `folder`, when it ends in time. '' otherwise. `patient` is
+        not used here: a stand-in has no places to wait for."""
+        with tempfile.TemporaryDirectory(prefix='kairos-look-') as made:
+            listed = Path(made) / LISTED
+            _list(listed, folder)
+            popen, _ = self._launch(listed, subprocess.DEVNULL)
+            if popen.stdin is None or popen.stdout is None:  # both are pipes, as asked above
+                return ''
+            popen.stdin.write(json.dumps(_request(folder, command, env, once=True, wait=wait)) + '\n')
+            popen.stdin.close()
+            said = popen.stdout.read()
+            code = popen.wait()
+        return said if code == 0 else ''
+
+
+def _list(file: Path, folder: Path) -> None:
+    """The one folder a start may use, in a file that the session user can read and never write."""
+    file.write_text(f'{folder}\n')
+    file.chmod(0o644)
+
+
+def _request(
+    folder: Path, command: list[str], env: dict[str, str], once: bool, wait: float
+) -> dict[str, object]:
+    """The first line a slot is given: what to start, where, and with what environment. `once`: the command
+    runs to its end and what it prints is the whole answer, with no session after it (see slot.py)."""
+    return {'folder': str(folder), 'argv': command, 'env': env, 'once': once, 'wait': wait}
+
+
+def installed_places(room: int, ctl: 'Ctl | None' = None) -> list[int]:
+    """The places of a session user that systemd knows, from 1 up to `room`. A place needs its unit and its
+    socket. The first one missing ends the list: the places after it are not used, and the runner says so."""
+    ctl = ctl or Ctl()
+    found = []
+    for place in range(1, room + 1):
+        if not (ctl.installed(unit_name(place)) and ctl.installed(socket_unit_name(place))):
+            break
+        found.append(place)
+    return found
+
+
+def socket_unit_name(place: int) -> str:
+    return f'kairos-session-{place}.socket'
 
 
 class _Input:
@@ -267,6 +320,19 @@ class Ctl:
     def active(self, unit: str) -> bool:
         return _systemctl(unit, 'is-active', '--quiet').returncode == 0
 
+    def installed(self, unit: str) -> bool:
+        """Whether systemd knows this unit: its file is there. Reading it needs no right of the runner's."""
+        return (
+            subprocess.run(
+                ['systemctl', 'cat', unit],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=60,
+                check=False,
+            ).returncode
+            == 0
+        )
+
     def status(self, unit: str) -> int:
         done = subprocess.run(
             ['systemctl', 'show', '--property=ExecMainStatus', '--value', unit],
@@ -291,38 +357,87 @@ class Units:
         self.lists = lists
         self.sockets = sockets
         self.ctl = ctl or Ctl()
+        self.count = places  # the places there are: the room of the machine, as far as systemd knows them
         self._free = set(range(1, places + 1))
         self._lock = threading.Lock()
+
+    def _take(self, wait: float = 0.0) -> int | None:
+        """A free place, taken for one start; None when none is free within `wait` seconds."""
+        until = time.monotonic() + wait
+        while True:
+            with self._lock:
+                if self._free:
+                    place = min(self._free)
+                    self._free.discard(place)
+                    return place
+            if time.monotonic() >= until:
+                return None
+            time.sleep(0.05)
+
+    def _give_back(self, place: int) -> None:
+        with self._lock:
+            self._free.add(place)
 
     def start(
         self, folder: Path, notes: Path, command: list[str], env: dict[str, str], stderr: IO[str]
     ) -> UnitSeat:
         """Takes a free place, lists `folder` for it, starts its unit, and sends the start over its socket."""
-        with self._lock:
-            if not self._free:
-                raise Refused('Every place of this machine is in use.')
-            place = min(self._free)
-            self._free.discard(place)
+        place = self._take()
+        if place is None:
+            raise Refused('Every place of this machine is in use.')
 
-        def free() -> None:
-            with self._lock:
-                self._free.add(place)
+        def free() -> None:  # the place is free again once its seat has ended, or when it did not start
+            self._give_back(place)
 
         try:
             where = self.lists / str(place)
             where.mkdir(parents=True, exist_ok=True)
-            (where / LISTED).write_text(f'{folder}\n')
+            _list(where / LISTED, folder)
             unit = unit_name(place)
             done = self.ctl.start(unit)
             if done.returncode:
                 raise Refused(f'The place {place} did not start: {done.stderr.strip()[-300:]}')
             seat = UnitSeat(_connect(socket_path(place, self.sockets)), unit, free, self.ctl)
-            seat.stdin.write(json.dumps({'folder': str(folder), 'argv': command, 'env': env}) + '\n')
+            seat.stdin.write(json.dumps(_request(folder, command, env, once=False, wait=0)) + '\n')
             seat.stdin.flush()
             return seat
         except BaseException:
             free()
             raise
+
+    def probe(
+        self, folder: Path, command: list[str], env: dict[str, str], wait: float, patient: bool = True
+    ) -> str:
+        """What `command` prints as this user, in `folder`: a place is taken for it, for as long as it runs.
+        '' when no place is free (within a minute if `patient`, else at once), or when the command does not
+        end in time or fails."""
+        place = self._take(PROBE_TAKES if patient else 0.0)
+        if place is None:
+            return ''
+        try:
+            where = self.lists / str(place)
+            where.mkdir(parents=True, exist_ok=True)
+            _list(where / LISTED, folder)
+            unit = unit_name(place)
+            if self.ctl.start(unit).returncode:
+                return ''
+            conn = _connect(socket_path(place, self.sockets))
+            conn.settimeout(wait + 30)
+            with conn:
+                conn.sendall(
+                    (json.dumps(_request(folder, command, env, once=True, wait=wait)) + '\n').encode()
+                )
+                said = b''
+                while chunk := conn.recv(65536):
+                    said += chunk
+            until = time.monotonic() + wait + 30
+            while self.ctl.active(unit) and time.monotonic() < until:
+                time.sleep(0.1)
+            return said.decode('utf-8', 'replace') if self.ctl.status(unit) == 0 else ''
+        except (OSError, Refused):
+            return ''
+        finally:
+            self._give_back(place)
 
 
 def _connect(path: Path, wait: float = 10.0) -> socket.socket:

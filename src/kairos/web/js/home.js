@@ -8,9 +8,9 @@ import { stays } from './stays.js';
 // `session_user` for the owner, `person` and `other_user` for anybody else. Any other word is not known.
 const RUN_AS = {
   owner: 'The sessions on this machine run as you. They can read your files, your keys and your sign-in, and the files of other sessions.',
-  session_user: "The sessions on this machine run as a session user of their own. They cannot read your files or the machine's key, but they can reach each other's work and keys.",
+  session_user: "The sessions on this machine run as one session user of their own, and all of them share it. They cannot read your files or the machine's key, but each session can reach the keys and the work of the others.",
   person: "The sessions on this machine run as the person whose machine it is, so what a session can read is that person's.",
-  other_user: "The sessions on this machine run as a session user of their own. They cannot read the owner's files, but they can reach each other's work and keys.",
+  other_user: "The sessions on this machine run as one session user of their own, and all of them share it. They cannot read the owner's files, but each session can reach the keys and the work of the others.",
 };
 const RUN_AS_NOT_KNOWN = 'This runner does not say as whom its sessions run, so Kairos does not know.';
 

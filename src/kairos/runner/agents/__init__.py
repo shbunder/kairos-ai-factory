@@ -12,6 +12,10 @@ from typing import Protocol
 
 from kairos.store import Row
 
+# What a look at a program of the machine answers: `ask(*command, wait=seconds)`, what it prints, or ''. The
+# runner gives one that runs as the user the sessions run as: the owner's, or the session user's (see run.py).
+type Ask = Callable[..., str]
+
 
 @dataclass(frozen=True)
 class Order:
@@ -38,6 +42,7 @@ class Order:
     most_cost: float = 0  # in dollars, as the agent counts it; it stops by itself there. 0: no such limit
     main: Path | None = None  # the runner's own clone of the project: the memory of main is read from it
     main_ref: str = ''  # what of that clone is main: `origin/<base>`, as the runner last fetched it
+    shared: bool = False  # the folders are shared with a session user of the machine: see shared.py
 
 
 @dataclass
@@ -101,9 +106,9 @@ class CodingAgent(Protocol):
         sees that it did. `owner`: the owner asks, who may know what cannot be seen from here."""
         ...
 
-    def state(self, environment: dict[str, str]) -> Row:
+    def state(self, environment: dict[str, str], ask: Ask | None = None) -> Row:
         """The machine's sign-in and plan: signed_in_until, plan, version, trouble. Asked with `environment`,
-        what a session is given."""
+        what a session is given, and by `ask`, as the user the sessions run as."""
         ...
 
     def connect(self, address: str, key: str) -> None:
@@ -111,9 +116,9 @@ class CodingAgent(Protocol):
         goes where this agent keeps its secrets, and never on a command line."""
         ...
 
-    def others(self, environment: dict[str, str]) -> list[Row] | None:
+    def others(self, environment: dict[str, str], ask: Ask | None = None) -> list[Row] | None:
         """Sessions a person opened on this machine: id, name, state, waiting, folder, started. None when
-        it cannot be told now: then nothing is taken to be over. Asked with `environment`, as for `state`."""
+        it cannot be told now: then nothing is taken to be over. Asked as for `state`."""
         ...
 
 
