@@ -19,6 +19,7 @@ from kairos import asks, floor, projects, tickets
 from kairos.hub import Server, make_hub
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
+from kairos.runner.slots import Stand
 from kairos.settings import Settings
 from kairos.store import Store
 from kairos.who import OWNER, Who, make_key
@@ -68,6 +69,7 @@ class World:
         self.runner: Runner | None = None
         self.thread: threading.Thread | None = None
         self.key = ''
+        self.seats: Stand | None = None  # where sessions run: as this user, or in slots (KAI-227)
         projects.create(self.store, OWNER, 'thing', 'Thing', '', str(repo), {'prefix': 'T'})
 
     def begin(self) -> Floor:
@@ -81,7 +83,7 @@ class World:
             'environment': {k: v for k, v in os.environ.items() if k.startswith('FAKE_')},
         }
         config = Config(self.hub.address, self.key, name='Big Box', kind='server', **told)  # type: ignore[arg-type]
-        self.runner = Runner(config)
+        self.runner = Runner(config, seats=self.seats)
         self.thread = threading.Thread(target=self.runner.run)
         self.thread.start()
         until(lambda: any(m['on'] and m['report'].get('plan') for m in _reported(self.store, self.runner)))

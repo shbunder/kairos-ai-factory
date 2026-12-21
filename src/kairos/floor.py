@@ -2065,7 +2065,7 @@ def _over(store: Store, id: str, state: str, why: str, reason: str = '') -> None
         end(store, id, state, why, reason)
         return
     words = ' '.join(
-        part for part in (why, AWAY.format(where=one['address'] or 'the place it works')) if part
+        part for part in (_short(why), AWAY.format(where=one['address'] or 'the place it works')) if part
     )
     with store.change():
         store.set('sessions', {'id': id}, state='waiting', waiting=words, updated=now())
@@ -2093,15 +2093,39 @@ def _left_its_ticket(store: Store, one: Row) -> bool:
         return False
 
 
+WHY = 4000  # signs of why a session is over: the page gets it with every session of the list
+END = 1200  # of those, from the end: what to do about it is often said last
+CUT = ' … (the middle is left out: it was too long to keep) … '
+
+
+def _short(why: str) -> str:
+    """The start and the end of a reason that is too long to keep whole."""
+    return why if len(why) <= WHY else why[: WHY - END - len(CUT)] + CUT + why[-END:]
+
+
+def shorten_reasons(store: Store) -> int:
+    """An earlier version kept a reason whole, however long a machine made it: one of 6 MB made the list of
+    sessions too heavy for the page. Done when the hub starts; says how many it cut."""
+    with store.change():
+        long = store.all(
+            "SELECT id, waiting FROM sessions WHERE state IN ('ended', 'failed') AND length(waiting) > ?", WHY
+        )
+        for one in long:
+            store.set('sessions', {'id': one['id']}, waiting=_short(one['waiting']))
+    return len(long)
+
+
 def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> None:
     """The session is over: its ticket is free, its key is dead, and nobody waits for its questions. A failed
     one says why, as one of FAILED_FOR; a reason it does not know is `other`."""
     one = session(store, id)
+    why = _short(why)  # also for the history of its ticket, where the same words go
     failed_for = (reason if reason in FAILED_FOR else 'other') if state == 'failed' else ''
     with store.change():
         store.set(
-            'sessions', {'id': id}, state=state, waiting=why, away=0, updated=now(), failed_for=failed_for
-        )
+            'sessions', {'id': id}, state=state, waiting=why, away=0, updated=now(),
+            failed_for=failed_for,
+        )  # fmt: skip
         revoke(store, session=id)
         hearing.over(store, id)
         _forget_permissions(store, one, 'The session ended')

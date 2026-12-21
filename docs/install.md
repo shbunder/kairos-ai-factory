@@ -7,7 +7,7 @@ On Linux with systemd, as your own user:
 ```sh
 uv tool install git+https://github.com/shbunder/kairos-ai-factory
 git clone https://github.com/shbunder/kairos-ai-factory && cd kairos-ai-factory
-mkdir -p ~/.config/systemd/user && cp deploy/* ~/.config/systemd/user/
+mkdir -p ~/.config/systemd/user && cp deploy/kairos-*.service deploy/kairos-*.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now kairos-hub kairos-backup.timer
 loginctl enable-linger      # keep going when you are not logged in
@@ -161,3 +161,10 @@ Then open the Claude sessions there again, or type `/reload-plugins` in them. Th
 Sessions at work stop with the runner and go on where they were when it is back.
 
 The page in your browser is the new one when you next load it, also behind a door that keeps files. A page that was left open says that there is a newer version, with a button that loads it.
+
+## Sessions as a user of their own (Linux, for the owner)
+
+Not ready yet. The units, the polkit rule and the slot program are in `deploy/session-user/` and `src/kairos/runner/slot.py`, and
+they are tested, but a server does not run its sessions as a user of its own yet: the notes and the work folders are not shared
+with that user, and its cloud session still runs as the runner. A runner whose `runner.toml` names `session_user` says that this
+is not ready yet, and starts no session. So do not set `session_user`. Until the second half is built, sessions run as the user of the runner, as before.
