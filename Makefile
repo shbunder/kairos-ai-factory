@@ -4,6 +4,7 @@ check: ## everything that must pass
 	uv run ruff format --check src tests plugin scripts
 	uv run ruff check src tests plugin scripts
 	uv run pyrefly check src
+	uv run lint-imports
 	for file in src/kairos/web/js/*.js; do node --check --input-type=module < $$file || exit 1; done
 	! grep -rnE '^(<{7}|\|{7}|={7}|>{7})( |$$)' --include='*.js' --include='*.css' --include='*.html' src/kairos/web
 	KAIROS_CHROME_REQUIRED=1 uv run pytest
