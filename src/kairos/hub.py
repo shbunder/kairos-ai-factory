@@ -122,6 +122,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _agent_routes(hub, store, door)
     _floor_routes(hub, store, door)
     _pace_routes(hub, store, door)
+    _retry_routes(hub, store, door)
     _schedule_routes(hub, store, door)
     _runner_routes(hub, store, door)
     _hook_routes(hub, store, door)
@@ -693,6 +694,14 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return {'ok': True}
 
 
+def _retry_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    person = _person(door)
+
+    @hub.post('/api/sessions/{id}/retry')
+    def retry(id: str, who: Who = person) -> Row:
+        return floor.retry(store, who, id)
+
+
 def _schedule_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
     person = _person(door)
@@ -751,7 +760,8 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/runner/jobs/{id}')
     def finished(id: str, told: Json, name: str = machine) -> Row:
-        floor.finished(store, name, id, str(told.get('error', '')), told.get('away') is True)
+        reason = str(told.get('reason') or '')
+        floor.finished(store, name, id, str(told.get('error', '')), told.get('away') is True, reason)
         return {'ok': True}
 
     @hub.post('/api/runner/sessions/{id}')

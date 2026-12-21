@@ -1,5 +1,5 @@
 // Who works on what, and what they say while they do.
-import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
+import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, moment, useData, act, go, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
 import { withChat } from './orchestrator.js';
 import { Weeks } from './time.js';
 import { Pace } from './pace.js';
@@ -19,7 +19,7 @@ export function Run({ s, project, machines, named }) {
     <${Status} state=${s.state} />${named && html`<span class="row" style="gap:6px;flex:none"><${Icon} name=${whoIcon(s.who)} size=${14} cls="dim" /><b class="name">${s.who.name}</b></span>`}
     <${Doing} s=${s} /><span class="cut grow dim">${s.about || (s.ours ? '' : s.name)}</span>
     <span class=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'}>${STATE_WORDS[s.state]}</span>
-    <small>${over ? ago(s.updated) : `since ${moment(s.started)}, ${lasted(s.started).toLowerCase()}`}</small><small><${Where} machines=${machines} id=${s.machine} size=${12} /></small>${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}</div>`;
+    <small>${over ? ago(s.updated) : `since ${moment(s.started)}, ${lasted(s.started).toLowerCase()}`}</small><small><${Where} machines=${machines} id=${s.machine} size=${12} /></small>${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}${s.state === 'failed' && s.waiting && html`<div class="dim" style="flex:1 0 100%">${s.waiting}</div>`}</div>`;
 }
 
 const About = ({ one, machines }) => html`<span class="dim" style="font-size:12px">${[
@@ -101,6 +101,8 @@ function Session({ id, project, overview, ask }) {
       ${s.log.map((line) => html`<${Line} key=${line.id} line=${line} />`)}
       ${ask.map((a) => html`<${Ask} key=${a.id} ask=${a} />`)}
       ${s.state === 'failed' && s.waiting && html`<div class="trouble-line">${s.waiting}</div>`}
+      ${s.state === 'failed' && s.todo && html`<p class="dim">${s.todo}</p>`}
+      ${s.state === 'failed' && s.retry && mayRule(project) && html`<div class="row" style="padding:8px 0"><button class="btn quiet" onClick=${async () => { const one = await act('POST', `sessions/${id}/retry`); if (one) go(`/p/${project.id}/sessions/${one.id}`); }}><${Icon} name="refresh-cw" size=${13} />Try again</button></div>`}
       ${s.state === 'working' && html`<div class="meander" style="max-width:96px"></div>`}
     </div>
     ${speaks && lead && html`<div class="row" style="padding:12px 16px"><a class="btn" href=${withChat(`/p/${project.id}/sessions/${id}`, true)}><${Icon} name="message-square" size=${14} />Talk to ${lead.name}</a></div>`}

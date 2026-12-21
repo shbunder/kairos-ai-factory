@@ -65,6 +65,9 @@ CREATE INDEX IF NOT EXISTS sessions_by_ticket ON sessions (project, ticket);
 CREATE TABLE IF NOT EXISTS session_log (
   id INTEGER PRIMARY KEY, session TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS log_by_session ON session_log (session, id);
+-- The turns of a session whose cost the hub has counted, by mark: a report told again adds nothing.
+CREATE TABLE IF NOT EXISTS session_costs (
+  session TEXT NOT NULL, mark TEXT NOT NULL, PRIMARY KEY (session, mark));
 CREATE TABLE IF NOT EXISTS branches (
   project TEXT NOT NULL, machine TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, seen REAL NOT NULL,
   PRIMARY KEY (project, machine, name));
@@ -180,6 +183,8 @@ GROWN = (
     # `reached` once it used all of one. NULL: it is not on a schedule.
     ('sessions', 'schedule', 'TEXT'),
     ('sessions', 'most', "TEXT NOT NULL DEFAULT '{}'"),
+    # Of a failed session: why, as one word the hub acts on (see floor.FAILED_FOR). Empty: it did not fail.
+    ('sessions', 'failed_for', "TEXT NOT NULL DEFAULT ''"),
     # The session on a schedule that added it.
     ('tickets', 'found_by', "TEXT NOT NULL DEFAULT ''"),
     # Always the orchestrator today. An earlier version had more agents to talk to.
