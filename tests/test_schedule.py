@@ -931,6 +931,23 @@ def test_agents_change_the_list_only_as_far_as_the_owner_lets_them(box: Store) -
             schedule.add(box, who, 'thing', {**given, 'name': 'Mine'})
 
 
+def test_whoever_last_wrote_what_a_line_looks_for_is_named_on_it(box: Store) -> None:
+    """The session is told whose words it reads: an agent's text is never passed on as the owner's."""
+    projects.update(box, OWNER, 'thing', settings={'schedule_lines': 2, 'schedule_dollars': 5})
+    one = line(box, cost=1.0, look='Old sentences in the README.')
+    assert one['by'] == 'the owner'
+    lead = orchestrator(box)
+    assert schedule.change(box, lead, 'thing', one['id'], {'minutes': 20})['by'] == 'the owner'
+    changed = schedule.change(box, lead, 'thing', one['id'], {'look': 'Every document.'})
+    assert changed['by'] == 'orchestrator'
+    assert 'as orchestrator wrote it on the schedule:\nEvery document.' in floor._run_prompt(
+        floor.Scene(box, 'thing'), changed
+    )
+    assert schedule.change(box, OWNER, 'thing', one['id'], {'look': 'Only the README.'})['by'] == 'the owner'
+    docs.save(box, OWNER, 'thing', 'roles/other', 'Look elsewhere.')
+    assert schedule.change(box, lead, 'thing', one['id'], {'role': 'other'})['by'] == 'orchestrator'
+
+
 def _a_builder(store: Store) -> str:
     tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
     return floor.start(store, OWNER, 'thing', 'T-1')['id']

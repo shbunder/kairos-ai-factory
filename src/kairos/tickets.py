@@ -316,7 +316,9 @@ def add(
         store.index(project, 'ticket', key, f'{key} {title}', _text(chosen))
         if not quiet:
             type = chosen.get('type', 'story')
-            note(store, project, key, 'new', f'New {type}: {title}', who, title=title, type=type)
+            # The state it was added in: where its time begins, as the moves of it are the time after.
+            start = next(s['title'] for s in settings['states'] if s['id'] == state)
+            note(store, project, key, 'new', f'New {type}: {title}', who, title=title, type=type, state=start)
     store.tell(project, 'tickets')
     return get(store, project, key)
 
@@ -360,25 +362,33 @@ def edit(
             after = get(store, project, key)
             store.index(project, 'ticket', key, f'{key} {after["title"]}', _text(after))
             if not quiet:
-                _note_edit(store, who, project, key, chosen, ticket['branch'])
+                _note_edit(store, who, project, key, chosen, ticket)
             store.tell(project, 'tickets')
     return get(store, project, key)
 
 
-def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row, branch: str) -> None:
-    """`branch`: the one it had. Which work a ticket stands for is to be seen afterwards."""
+def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row, ticket: Row) -> None:
+    """`ticket`: as it was before the change. An assignee, a branch and blocked-by keep what they were and
+    what they are now, in the words and in the names, so the change is seen afterwards."""
     if 'assignee' in chosen:
         settings = projects.get(store, project)['settings']
-        given = chosen['assignee']
-        to = crew.holder(store, settings, given)['name'] if given else 'nobody'
-        note(store, project, key, 'assign', f'Given to {to}', who, **{'for': to})
+        to = crew.holder(store, settings, chosen['assignee'])['name'] if chosen['assignee'] else 'nobody'
+        was = crew.holder(store, settings, ticket['assignee'])['name'] if ticket['assignee'] else 'nobody'
+        note(
+            store, project, key, 'assign', f'Given to {to}. It was given to {was}.', who,
+            **{'for': to, 'from': was},
+        )  # fmt: skip
     if others := [name.replace('_', ' ') for name in chosen if name != 'assignee']:
-        to = (
-            f'. The branch was {branch or "none"} and is {chosen["branch"] or "none"}'
-            if 'branch' in chosen
-            else ''
-        )
-        note(store, project, key, 'edit', f'Changed {", ".join(others)}{to}', who)
+        says = [f'Changed {", ".join(others)}']
+        names: dict[str, str] = {}
+        if 'branch' in chosen:
+            says.append(f'The branch was {ticket["branch"] or "none"} and is {chosen["branch"] or "none"}')
+            names |= {'branch_from': ticket['branch'], 'branch_to': chosen['branch']}
+        if 'blocked_by' in chosen:
+            was_, now_ = ', '.join(ticket['blocked_by']), ', '.join(chosen['blocked_by'])
+            says.append(f'It was blocked by {was_ or "nothing"} and is blocked by {now_ or "nothing"}')
+            names |= {'blocked_by_from': was_, 'blocked_by_to': now_}
+        note(store, project, key, 'edit', '. '.join(says), who, **names)
 
 
 def _works_on_one(store: Store, who: Who) -> Row | None:

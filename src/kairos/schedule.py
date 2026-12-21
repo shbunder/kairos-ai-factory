@@ -116,7 +116,7 @@ def add(store: Store, who: Who, project: str, given: Row) -> Row:
     id = new_id()
     with store.change():
         _check_allowed(store, who, project, [*_lines(store, project), line], line)
-        by = 'the owner' if who.owner else who.name
+        by = _by(who)
         store.add('schedule', project=project, id=id, **line, by=by, due=next_time(line, now()), made=now())
         tickets.note(store, project, None, 'project', f'On the schedule now: {_said(line)}', who)
     store.tell(project, 'schedule')
@@ -136,10 +136,16 @@ def change(store: Store, who: Who, project: str, id: str, given: Row) -> Row:
             _check_allowed(store, who, project, [*others, line], line)
             if set(chosen) & set(WHEN):  # a time that was missed on the old plan is not caught up with
                 chosen['due'] = next_time(line, now())
+            if set(chosen) & {'look', 'role'}:  # what the session is told to do is now this one's words
+                chosen['by'] = _by(who)
             store.set('schedule', {'project': project, 'id': id}, **chosen)
             tickets.note(store, project, None, 'project', f'Changed on the schedule: {_said(line)}', who)
     store.tell(project, 'schedule')
     return get(store, project, id)
+
+
+def _by(who: Who) -> str:
+    return 'the owner' if who.owner else who.name
 
 
 def remove(store: Store, who: Who, project: str, id: str) -> None:
@@ -352,17 +358,21 @@ def give_up(store: Store) -> list[str]:
     for row in store.all(
         'SELECT t.project, t.key, l.days, l.name FROM tickets t JOIN sessions s ON s.id = t.found_by'
         ' JOIN schedule l ON l.project = s.project AND l.id = s.schedule JOIN projects p ON p.id = t.project'
-        " WHERE t.found_by != '' AND l.days > 0 AND p.archived = 0 AND t.created <= ? - l.days * 86400.0",
+        " WHERE t.found_by != '' AND l.days > 0 AND p.archived = 0 AND t.created <= ? - l.days * 86400.0"
+        ' AND NOT EXISTS (SELECT 1 FROM activity a'
+        " WHERE a.project = t.project AND a.ticket = t.key AND a.kind != 'new')",
         now(),
     ):
         project, key = row['project'], row['key']
         with floor.apart(project), store.change():
             states = projects.get(store, project)['settings']['states']
             closed = [state['id'] for state in states if state['column'] == 'closed']
-            written = store.one(
-                "SELECT 1 FROM activity WHERE project = ? AND ticket = ? AND kind != 'new'", project, key
+            written = (
+                store.one(  # again, now that nobody else changes it: a ticket that moved has that written
+                    "SELECT 1 FROM activity WHERE project = ? AND ticket = ? AND kind != 'new'", project, key
+                )
             )
-            if len(closed) < 2 or written:  # a ticket that moved has that written on it
+            if len(closed) < 2 or written:
                 continue
             why = f'Nobody took it up in {projects.counted(row["days"], "day")}, so Kairos gave it up.'
             tickets.move(store, KAIROS, project, key, closed[-1], why)
