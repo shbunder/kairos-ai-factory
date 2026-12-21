@@ -218,7 +218,7 @@ def test_a_look_alike_of_claude_at_the_top_is_refused_unless_main_has_the_same(
     for name in ('.Claude', '.CLAUDE'):
         (folder / name).mkdir()
         (folder / name / 'settings.json').write_text(HOOK)
-        with pytest.raises(Refused, match=rf'{re.escape(name)}/settings\.json is a file here'):
+        with pytest.raises(Refused, match=rf'{re.escape(name)} is a folder here, and main does not have it'):
             ws.same_settings('thing', 'main', folder)
         shutil.rmtree(folder / name)
     (folder / '.CLAUDE').symlink_to(folder / 'NOTES.md')
@@ -405,7 +405,7 @@ def test_the_step_for_a_look_alike_at_the_top_works(tmp_path: Path, repo: Path) 
     git(folder, 'commit', '-q', '-m', 'A look-alike')
     with pytest.raises(Refused) as no:
         ws.same_settings('thing', 'main', folder)
-    assert '.Claude/settings.json is a file here, and main does not have it' in no.value.said
+    assert '.Claude is a folder here, and main does not have it' in no.value.said  # the folder, once
 
     git(folder, 'rm', '-rf', '--ignore-unmatch', '.Claude')  # where main does not have it: the step
     shutil.rmtree(folder / '.Claude', ignore_errors=True)
@@ -444,3 +444,26 @@ def test_the_step_for_a_reading_folder_works(tmp_path: Path, repo: Path) -> None
     (reading / '.claude' / 'settings.json').unlink()  # the step: rm -rf, then checkout from main
     git(reading, 'checkout', 'origin/main', '--', '.claude/settings.json')
     ws.same_settings('thing', 'main', reading)
+
+
+def test_a_folder_main_does_not_have_is_named_once_and_a_long_list_is_cut(tmp_path: Path, repo: Path) -> None:
+    """A whole copy of a repository under `.claude` once made a refusal of 6 MB, one entry for each file."""
+    _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    deep = folder / '.claude' / 'worktrees' / 'landing' / 'src'
+    deep.mkdir(parents=True)
+    for n in range(300):
+        (deep / f'file{n}.py').write_text('x')
+    with pytest.raises(Refused) as no:
+        ws.same_settings('thing', 'main', folder)
+    assert '.claude/worktrees is a folder here, and main does not have it' in no.value.said
+    assert 'landing' not in no.value.said and len(no.value.said) < 1500  # what is in it is not named
+
+    shutil.rmtree(folder / '.claude' / 'worktrees')
+    for n in range(50):
+        (folder / '.claude' / f'extra{n:02}.json').write_text('{}')
+    with pytest.raises(Refused) as no:
+        ws.same_settings('thing', 'main', folder)
+    assert 'extra19.json is a file here' in no.value.said and 'extra20.json' not in no.value.said
+    assert 'and 30 more, named once these are as main has them' in no.value.said

@@ -1921,6 +1921,25 @@ def _left_its_ticket(store: Store, one: Row) -> bool:
         return False
 
 
+WHY = 4000  # signs of why a session is over: the page gets it with every session of the list
+CUT = ' … (the rest is left out: it was too long to keep)'
+
+
+def _short(why: str) -> str:
+    return why if len(why) <= WHY else why[: WHY - len(CUT)] + CUT
+
+
+def shorten_reasons(store: Store) -> int:
+    """An earlier version kept a reason whole, however long a machine made it: one of 6 MB made the list of
+    sessions too heavy for the page. Done when the hub starts; says how many it cut."""
+    long = store.all(
+        "SELECT id, waiting FROM sessions WHERE state IN ('ended', 'failed') AND length(waiting) > ?", WHY
+    )
+    for one in long:
+        store.set('sessions', {'id': one['id']}, waiting=_short(one['waiting']))
+    return len(long)
+
+
 def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> None:
     """The session is over: its ticket is free, its key is dead, and nobody waits for its questions. A failed
     one says why, as one of FAILED_FOR; a reason it does not know is `other`."""
@@ -1928,8 +1947,9 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
     failed_for = (reason if reason in FAILED_FOR else 'other') if state == 'failed' else ''
     with store.change():
         store.set(
-            'sessions', {'id': id}, state=state, waiting=why, away=0, updated=now(), failed_for=failed_for
-        )
+            'sessions', {'id': id}, state=state, waiting=_short(why), away=0, updated=now(),
+            failed_for=failed_for,
+        )  # fmt: skip
         revoke(store, session=id)
         hearing.over(store, id)
         _forget_permissions(store, one, 'The session ended')

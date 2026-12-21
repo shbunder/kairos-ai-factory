@@ -335,3 +335,29 @@ def test_a_new_address_is_not_a_next_turn(tmp_path: Path, monkeypatch: pytest.Mo
         assert any(news.get('address') for news in told)
     finally:
         running.stop()
+
+
+def test_why_a_session_is_over_is_kept_short_however_long_a_machine_makes_it(
+    store: Store, project: str
+) -> None:
+    """One reason of 6 MB, sent with every session of the list, was too heavy for the page."""
+    id = work(store)
+    floor.end(store, id, 'failed', 'The folder differs: ' + 'x' * 1_000_000)
+    kept = floor.session(store, id)['waiting']
+    assert len(kept) == floor.WHY and kept.startswith('The folder differs: xxx') and kept.endswith(floor.CUT)
+    other = work(store, 'T-2')
+    floor.end(store, other, 'failed', 'It ran out of time.')
+    assert floor.session(store, other)['waiting'] == 'It ran out of time.'  # a short one is kept whole
+
+
+def test_reasons_kept_whole_by_an_earlier_version_are_cut_when_the_hub_starts(
+    store: Store, project: str
+) -> None:
+    id, asks_ = work(store), work(store, 'T-2')
+    floor.end(store, id, 'failed', 'short')
+    store.set('sessions', {'id': id}, waiting='y' * 50_000)  # as an earlier version kept it
+    store.set('sessions', {'id': asks_}, waiting='q' * 5000)  # a session still there: its words stay
+    assert floor.shorten_reasons(store) == 1
+    assert len(floor.session(store, id)['waiting']) == floor.WHY
+    assert len(floor.session(store, asks_)['waiting']) == 5000
+    assert floor.shorten_reasons(store) == 0

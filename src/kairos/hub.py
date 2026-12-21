@@ -100,6 +100,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     hub.state.store = store
     floor.end_former_leads(store)
     floor.end_gates(store)
+    floor.shorten_reasons(store)
     hub.state.door = door
     hub.state.version = page.version(WEB)
 
