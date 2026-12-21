@@ -9,6 +9,10 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
+from kairos.errors import Refused
+from kairos.runner import run as run_mod
 from kairos.runner.agents import Heard, Order
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
@@ -61,7 +65,9 @@ class AwayAgent:
         return None
 
 
-def test_a_stop_of_an_away_session_goes_through_on_a_runner_that_names_a_session_user(tmp_path: Path) -> None:
+def test_a_stop_of_an_away_session_is_refused_on_a_runner_that_names_a_session_user(tmp_path: Path) -> None:
+    """A farewell starts the agent's program, and on a runner with a session user none starts yet: the stop
+    is refused in the same sentence as a start, and the program never runs as the owner."""
     marker = tmp_path / MARKER
     folder = tmp_path / 'work'
     folder.mkdir()
@@ -77,10 +83,8 @@ def test_a_stop_of_an_away_session_goes_through_on_a_runner_that_names_a_session
     (notes / 'begun').write_text(json.dumps({'agent': 'away', 'folder': str(folder)}))
 
     job = {'session': session, 'away': True, 'owner': False}
-    assert runner._stop(job) is True  # the stop is taken: the work it has elsewhere is told to end
-
-    deadline = time.monotonic() + 10
-    while not marker.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert marker.read_text() == 'FAREWELL\n'  # the program heard the farewell, so the stop reached it
-    assert runner.config.session_user  # and the runner still names a session user: no session was started
+    with pytest.raises(Refused) as refused:
+        runner._stop(job)
+    assert refused.value.said == run_mod.NOT_READY
+    time.sleep(0.2)
+    assert not marker.exists()  # no program was started, so none heard the farewell

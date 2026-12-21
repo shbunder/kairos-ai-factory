@@ -25,7 +25,7 @@ from test_git_folders import made_project
 
 import kairos.runner as runner_package
 from kairos.errors import Refused
-from kairos.runner import reading, workspace
+from kairos.runner import reading, slot_git, workspace
 from kairos.runner.agents import Order
 from kairos.runner.agents.claude_cloud import ClaudeCloud, Screen, Shown
 from kairos.runner.agents.claude_code import ClaudeCode
@@ -397,6 +397,12 @@ PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
         'test_a_slot_starts_with_none_of_the_leaks',
         'Starts claude with the environment the runner sent in its start, and no other.',
     ),
+    ('slot_git.py', 'run_group'): (
+        GIVEN,
+        'test_the_git_of_the_session_side_takes_no_ext_protocol_and_never_prompts',
+        "A verb of the session side's git, run by the place as the session user, with the environment the "
+        'place gives it and no other (slot_git.py).',
+    ),
     ('slots.py', 'Stand._launch'): (
         OWN,
         'test_a_slot_starts_with_none_of_the_leaks',
@@ -649,3 +655,16 @@ def test_a_place_is_started_by_systemd_with_the_runners_own_environment_only(
         ['systemctl', 'show', '--property=ExecMainStatus', '--value', 'kairos-session-1.service'],
     ]
     assert all('env' not in kw for _, kw in asked)  # no environment is given to systemd's own calls
+
+
+def test_the_git_of_the_session_side_takes_no_ext_protocol_and_never_prompts(tmp_path: Path) -> None:
+    """`ext` runs a program named by an address: git is given the protocols the runner gives its own."""
+    new = tmp_path / 'new'
+    _, env = slot_git._check(
+        {'verb': 'clone', 'clone': str(new), 'folder': str(new), 'args': {'url': 'file:///x'}},
+        {str(new)},
+        {'KEPT': '1'},
+    )
+    assert env['GIT_ALLOW_PROTOCOL'] == 'https:ssh:file'
+    assert env['GIT_TERMINAL_PROMPT'] == '0'
+    assert env['KEPT'] == '1'

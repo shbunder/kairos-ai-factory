@@ -312,9 +312,10 @@ def test_a_machine_without_a_session_user_asks_its_own_looks(tmp_path: Path) -> 
 
 
 def test_a_place_less_session_user_refuses_a_start_in_one_sentence(tmp_path: Path) -> None:
+    # The places' sentences come once sessions start in places (step 2): here the places are the test's own.
     told = dict(address='http://hub.test', key='kairos_machine_box', repos=('github.com/me/thing',))
     runner = Runner(
-        Config(**told, root=tmp_path / 'a', session_user='kairos-session'),
+        Config(**told, root=tmp_path / 'a'),
         known={'claude-code': ClaudeCode()},
         seats=slots.Units(places=0, ctl=FakeCtl()),
         group=os.getgid(),
@@ -327,11 +328,11 @@ def test_a_place_less_session_user_refuses_a_start_in_one_sentence(tmp_path: Pat
 
 def test_a_cloud_session_is_refused_in_one_sentence_on_a_machine_with_a_session_user(tmp_path: Path) -> None:
     told = dict(address='http://hub.test', key='kairos_machine_box', repos=('github.com/me/thing',))
+    # The places' sentences come once sessions start in places (step 2): here the places are the test's own.
     runner = Runner(
         Config(
             **told,
             root=tmp_path / 'a',
-            session_user='kairos-session',
             agents=('claude-code', 'claude-cloud'),
         ),
         known={'claude-code': ClaudeCode(), 'claude-cloud': ClaudeCloud()},

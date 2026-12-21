@@ -31,7 +31,6 @@ from kairos.hub import Server, make_hub
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
 from kairos.runner.slots import Stand
-from kairos.runner.workspace import index_of
 from kairos.settings import Settings
 from kairos.store import Row, Store
 from kairos.who import OWNER, Who, make_key, signed_in
@@ -336,9 +335,6 @@ def until(true: Callable[[], Any], wait: float = 15) -> Any:
 def git(folder: Path, *words: str) -> str:
     who = {'GIT_AUTHOR_NAME': 'T', 'GIT_AUTHOR_EMAIL': 't@example.com', 'GIT_COMMITTER_NAME': 'T'}
     env = {**os.environ, **who, 'GIT_COMMITTER_EMAIL': 't@example.com', 'GIT_CONFIG_GLOBAL': '/dev/null'}
-    index = index_of(folder)  # a session's git is given its index of its folder, as the runner gives it
-    if index is not None:
-        env['GIT_INDEX_FILE'] = str(index)
     done = subprocess.run(
         ['git', '-C', str(folder), *words], capture_output=True, text=True, check=True, env=env
     )

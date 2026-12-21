@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from kairos.errors import Refused
+from kairos.runner import slot_git
 
 PROGRAM = 'claude'
 # The modes a project may use (projects.py): `bypassPermissions` is not one of them, and no other is allowed.
@@ -98,10 +99,16 @@ def serve(stdin: TextIO, stdout: TextIO, listed: Path) -> int:
     """Reads the start from `stdin`, runs it, and passes what it says to `stdout` and what is said to it on.
     Its errors are on stderr: the runner keeps them as the reason of a failure."""
     try:
-        request = check(json.loads(stdin.readline() or 'null'), listed)
-    except (Refused, ValueError) as problem:
-        reason = problem.args[0] if isinstance(problem, Refused) else 'The slot was given no start.'
-        print(reason, file=sys.stderr, flush=True)
+        raw = json.loads(stdin.readline() or 'null')
+    except ValueError:
+        print('The slot was given no start.', file=sys.stderr, flush=True)
+        return 2
+    if isinstance(raw, dict) and 'verb' in raw:  # a git verb of the session side: its own checks (slot_git)
+        return slot_git.serve(raw, stdout, _listed(listed), given({}))
+    try:
+        request = check(raw, listed)
+    except Refused as problem:
+        print(problem.args[0], file=sys.stderr, flush=True)
         return 2
     if request['once']:
         return _once(request, stdout)

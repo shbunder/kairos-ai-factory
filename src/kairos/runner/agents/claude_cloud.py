@@ -420,7 +420,7 @@ class Cloud:
 def _git_in(start: list[str], folder: Path, words: tuple[str, ...]) -> str:
     done = subprocess.run(
         [*start, *words], cwd=folder, capture_output=True, text=True, timeout=300,
-        stdin=subprocess.DEVNULL, env=git_env(folder=folder),
+        stdin=subprocess.DEVNULL, env=git_env(),
     )  # fmt: skip
     if done.returncode:
         raise RuntimeError(failure_said(words, done.stderr))

@@ -12,19 +12,17 @@ The runner takes one thing from the git settings of the user's own `~/.gitconfig
 which it hands to git itself (`_helper_pairs`), so an https address with a sign-in works as it did. Nothing
 else of that file is read.
 
-With a session user (KAI-259), the folders that hold what git reads for the runner's own calls are sticky,
-and so is each folder above them up to the root of the work, so a session cannot rename or remove the
-runner's file or folder there (`protect`, `_sticky_up`). A session's index is not in a worktree's or a copy's
-git folder: it is in the `index` folder of the project (`index_of`), named by `GIT_INDEX_FILE`, so the git
-folder can be sticky while the session still commits. What a session still writes is the logs of a worktree,
-the objects and the branches; git reads none of those for a program. The user's `~/.gitconfig` is not a
-folder of the work and is read as before.
+Not closed here: the files the runner's git reads that a session can write, as the same user. They are the git
+configuration of a clone (which its worktrees share) and of a copy in `once-git`; a worktree's `commondir`,
+`gitdir` and `config.worktree`; and the user's `~/.gitconfig`. A program named in a setting of those can run
+through the runner's git. Hooks do not: `git_env` sets `core.hooksPath` to nothing. Closing the files is
+KAI-227, which decides who may write them, until sessions have a user of their own. docs/how-it-works.md says
+the same.
 """
 
 import os
 import re
 import shutil
-import stat
 import subprocess
 import threading
 import unicodedata
@@ -44,15 +42,11 @@ ENVIRONMENT = {  # what every git call of the runner is given: its own configura
     'GIT_TERMINAL_PROMPT': '0',
     'GIT_ALLOW_PROTOCOL': PROTOCOLS,
 }
-# What git takes from the starting environment about where it works, which the runner names itself, so the
-# environment of a session (which names the index of its own folder) never sets it for another folder.
-_OWN_PLACE = ('GIT_INDEX_FILE',)
 
 _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
 _ID = re.compile(r'[a-z][a-z0-9-]*')  # a project
 _COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')  # an object id, sha-1 or sha-256
 
-INDEX = 'index'  # the folder of the index of each worktree and copy, outside their git folders (`index_of`)
 ONCE = 'once'  # the folder with the copies that are thrown away
 ONCE_GIT = 'once-git'  # the git folders of those copies: the runner's, not in the copy
 MAIN = 'main'  # the clone of a project: its git folder is its own `.git`, in a folder no session writes
@@ -85,52 +79,23 @@ SIGN_IN_WORDS = ('terminal prompts disabled', 'could not read Username', 'Authen
 
 
 # What git reads for the runner's own calls, and that a session user must not be able to write (KAI-227). With
-# a session user, the work folders are shared with it: a file of these names is kept by the runner (its mode
-# drops the group's write), and the folder that holds it is sticky, so a session cannot rename it away and put
-# its own in its place (`protect`). Each name is checked by its path in tests/test_session_rights.py.
-# What git reads for the runner's own calls and acts on: configuration, hooks, the refs it trusts, the object
-# alternates and the shallow list, the folder of excludes and attributes, and which branch the clone is on. A
-# session writes its branch and its objects, which git also reads, so those are not here.
-SHARED_CLONE = (
-    'config',
-    'hooks',
-    'index',
-    'packed-refs',
-    'refs/remotes',
-    'info',
-    'shallow',
-    'HEAD',
-    'objects/info',
-)  # a clone's git folder
-SHARED_ONCE = ('config', 'hooks', 'info', 'HEAD', 'shallow', 'objects/info')  # a copy on a schedule's
-SHARED_WORKTREE = ('config.worktree', 'commondir', 'gitdir', 'HEAD')  # a worktree's administration folder
+# a session user, the work folders are shared with it, so these files and folders are not writable by anyone
+# but the runner: a file a session wrote there would be read by the runner's git, and run.
+SHARED_CLONE = ('config', 'hooks', 'packed-refs', 'refs/remotes')  # a clone's git folder
+SHARED_ONCE = ('config', 'hooks')  # a copy on a schedule keeps these in its own git folder
+SHARED_WORKTREE = ('config.worktree', 'commondir', 'gitdir')  # a worktree's administration folder
 
 
-def protect(git_dir: Path, names: tuple[str, ...], root: Path) -> None:
+def protect(git_dir: Path, names: tuple[str, ...]) -> None:
     """Takes away the write right of the group and of others from each of these, and from what is in a folder
-    of them, and makes sticky the folder that holds each, and each folder above that one up to `root`: a
-    session can then neither rename nor remove a protected entry. A rename needs write on the folder it is in,
-    and in a sticky folder only the owner of an entry may replace it, so the folder of a git file and every
-    folder that holds that folder must be sticky, or a session renames the folder away and puts its own in its
-    place. The owner (the runner) keeps its own right to write them. A name that is not there is not made
-    here: nothing of what git reads is created by the runner for it. Folders above `root` are not touched."""
+    of them. The owner (the runner) keeps its own right to write them."""
     for name in names:
         top = git_dir / name
-        _sticky_up(top.parent, root)
         if not top.exists() and not top.is_symlink():
             continue
         for path in [top, *top.rglob('*')] if top.is_dir() else [top]:
             if not path.is_symlink():
                 path.chmod(path.stat().st_mode & ~0o022)
-
-
-def _sticky_up(folder: Path, root: Path) -> None:
-    """Makes `folder` sticky, and the folders above it up to `root`, if `folder` is inside `root`."""
-    if not folder.is_dir() or folder.is_symlink():
-        return
-    folder.chmod(folder.stat().st_mode | stat.S_ISVTX)
-    if root in folder.parents:
-        _sticky_up(folder.parent, root)
 
 
 def git_dir_of(folder: Path) -> Path:
@@ -145,21 +110,6 @@ def git_dir_of(folder: Path) -> Path:
     if folder.name == MAIN:
         return folder / '.git'
     raise Refused(f'{folder} is not a folder the runner keeps, so no git runs in it.')
-
-
-def index_of(folder: Path) -> Path | None:
-    """The index of a worktree or a copy: in the project's `index` folder, not in the git folder the runner
-    keeps for it. There, the git folder can be sticky, and the session's index can still be replaced by its
-    own (`index.lock` renamed over it). None for a folder that has no index of the runner's (the clone's own).
-    Named by `GIT_INDEX_FILE` in every git call on the folder (`git_env`) and in the session's environment."""
-    project = folder.parent.parent  # the project's folder: its clone and copies are in it
-    if folder.parent.name == WORK and _is_clone(project / MAIN):
-        kind = WORK
-    elif folder.parent.name == ONCE and (project / ONCE_GIT).is_dir():
-        kind = ONCE
-    else:  # a clone, or a folder the runner does not keep: the name of a folder alone is not enough
-        return None
-    return project / INDEX / f'{kind}--{folder.name}'
 
 
 def git_words(folder: Path) -> list[str]:
@@ -184,11 +134,7 @@ def _with_pairs(base: Mapping[str, str], pairs: list[tuple[str, str]]) -> dict[s
         for number in range(int(base.get('GIT_CONFIG_COUNT', '0') or 0))
         if f'GIT_CONFIG_KEY_{number}' in base and f'GIT_CONFIG_VALUE_{number}' in base
     ]
-    kept = {
-        name: value
-        for name, value in base.items()
-        if not _CONFIG_VARS.fullmatch(name) and name not in _OWN_PLACE
-    }
+    kept = {name: value for name, value in base.items() if not _CONFIG_VARS.fullmatch(name)}
     pairs = [*theirs, *pairs]
     env = {**kept, **ENVIRONMENT, 'GIT_CONFIG_COUNT': str(len(pairs))}
     for number, (key, value) in enumerate(pairs):
@@ -198,25 +144,18 @@ def _with_pairs(base: Mapping[str, str], pairs: list[tuple[str, str]]) -> dict[s
 
 
 def git_env(
-    rewrite: Mapping[str, str] | None = None,
-    given: Mapping[str, str] | None = None,
-    folder: Path | None = None,
+    rewrite: Mapping[str, str] | None = None, given: Mapping[str, str] | None = None
 ) -> dict[str, str]:
     """The environment of every git call of the runner, with its configuration in it: no hook runs
     (`core.hooksPath`, whatever a session wrote in a clone's or a worktree's git folder), the credential
     helpers of the user's own `~/.gitconfig`, and the addresses the owner rewrites (`rewrite`: given -> used).
-    `given`: the environment the call starts from, the runner's own by default. `folder`: the folder of the
-    call, when it is a worktree or a copy: its index is named, since it is not in its git folder."""
+    `given`: the environment the call starts from, the runner's own by default."""
     pairs = [
         NO_HOOKS,
         *_helper_pairs(),
         *((f'url.{used}.insteadOf', name) for name, used in (rewrite or {}).items()),
     ]
-    env = _with_pairs(os.environ if given is None else given, pairs)
-    index = index_of(folder) if folder is not None else None
-    if index is not None:
-        env['GIT_INDEX_FILE'] = str(index)
-    return env
+    return _with_pairs(os.environ if given is None else given, pairs)
 
 
 def _helper_pairs() -> list[tuple[str, str]]:
@@ -272,13 +211,6 @@ def submodules_in(folder: Path) -> bool:
 
 def _is_clone(folder: Path) -> bool:
     return (folder / '.git').is_dir()
-
-
-def _remove_index(folder: Path) -> None:
-    """Removes the index of a worktree or a copy that is gone: its own place, and nothing else."""
-    index = index_of(folder)
-    if index is not None:
-        index.unlink(missing_ok=True)
 
 
 def _admin_of(main: Path, folder: Path) -> Path:
@@ -364,7 +296,7 @@ def _git_run(
         text=True,
         timeout=wait,
         stdin=subprocess.DEVNULL,
-        env=git_env(rewrite, environ, folder),
+        env=git_env(rewrite, environ),
     )
     if done.returncode:
         raise Refused(failure_said(words, done.stderr))
@@ -403,7 +335,7 @@ class Workspaces:
 
     def _guard(self, git_dir: Path, names: tuple[str, ...]) -> None:
         if self.shared:
-            protect(git_dir, names, self.root)
+            protect(git_dir, names)
 
     def _in_root(self, parent: Path, *words: str) -> str:
         """git in a folder that holds clones and has no git folder of its own: only to make a clone there."""
@@ -485,7 +417,6 @@ class Workspaces:
         folder = self.refresh(project, repo)
         with self._lock:
             self._git(folder, 'checkout', '--quiet', '--force', '--detach', self._tip(project, base))
-            self._guard(folder / '.git', SHARED_CLONE)  # the checkout has written the clone's index again
         return folder
 
     def for_branch(self, project: str, repo: str, base: str, branch: str) -> Path:
@@ -504,24 +435,8 @@ class Workspaces:
                     self._git(
                         main, 'worktree', 'add', '--quiet', '--no-track', '-b', branch, str(folder), start
                     )
-            self._settle_index(folder)
             self._guard(git_dir_of(folder), SHARED_WORKTREE)
         return folder
-
-    def _settle_index(self, folder: Path) -> None:
-        """Moves the index that git made in a worktree's or a copy's git folder to its `index_of` place, where
-        the session's index is, so that the git folder can be sticky (`protect`). Git makes the index in the
-        git folder when the folder is made, before any session starts, so the runner owns it. An index already
-        in place is kept; a stray one is removed."""
-        target = index_of(folder)
-        made = git_dir_of(folder) / 'index'
-        if target is None or not made.exists():
-            return
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if target.exists():
-            made.unlink()
-        else:
-            made.replace(target)
 
     def for_once(self, project: str, repo: str, base: str, session: str) -> Path:
         """A copy of its own for a session on a schedule, on the newest main branch and on no branch. Its
@@ -537,14 +452,12 @@ class Workspaces:
         gitdir = self.root / project / ONCE_GIT / session
         with self._lock:
             if folder.is_dir() and (gitdir / 'HEAD').is_file():
-                self._settle_index(folder)
                 self._guard(gitdir, SHARED_ONCE)
                 return folder
             self.throw_away(folder)  # half of one
             tip = self._tip(project, base)
             folder.parent.mkdir(parents=True, exist_ok=True)
             gitdir.parent.mkdir(parents=True, exist_ok=True)
-            index_of(folder).parent.mkdir(parents=True, exist_ok=True)  # the checkout below writes it there
             self._in_root(
                 folder.parent,
                 'clone',
@@ -571,7 +484,6 @@ class Workspaces:
             # The machine's own git may look for hooks elsewhere.
             self._git(folder, 'config', 'core.hooksPath', str(hook.parent.resolve()))
             self._git(folder, 'checkout', '--quiet', '--detach', tip)
-            self._settle_index(folder)
             self._guard(gitdir, SHARED_ONCE)
         return folder
 
@@ -579,7 +491,6 @@ class Workspaces:
         if folder.parent.name == ONCE:
             shutil.rmtree(folder, ignore_errors=True)
             shutil.rmtree(folder.parent.parent / ONCE_GIT / folder.name, ignore_errors=True)
-            _remove_index(folder)
 
     def throw_all_away(self) -> None:
         """What a runner that is gone left. No program works there any more."""
@@ -774,7 +685,6 @@ class Workspaces:
                 except (Refused, subprocess.TimeoutExpired):
                     continue  # what cannot be checked stays
                 shutil.rmtree(where)
-                _remove_index(where)
                 self._git(main, 'worktree', 'prune')
                 gone.append(branch)
         return gone
@@ -805,19 +715,10 @@ class Workspaces:
             return '', ''
         return (
             machine.ask(
-                *git_words(folder),
-                'remote',
-                'get-url',
-                'origin',
-                folder=folder,
-                env=git_env(self.rewrite, folder=folder),
+                *git_words(folder), 'remote', 'get-url', 'origin', folder=folder, env=git_env(self.rewrite)
             ),
             machine.ask(
-                *git_words(folder),
-                'branch',
-                '--show-current',
-                folder=folder,
-                env=git_env(self.rewrite, folder=folder),
+                *git_words(folder), 'branch', '--show-current', folder=folder, env=git_env(self.rewrite)
             ),
         )
 

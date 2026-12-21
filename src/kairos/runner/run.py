@@ -192,6 +192,12 @@ def _status(problem: httpx.HTTPStatusError) -> str:
     )
 
 
+# What a runner says when its settings name a session user: its sessions do not start yet (design/session-git,
+# step 2 starts them in places). The places, their looks at Claude and the count of places are there already.
+NOT_READY = (
+    'This runner names a session user in its settings, but that is not ready yet, so it starts no session: '
+    'remove session_user from runner.toml, and start again.'
+)
 # What a runner with a session user says of what it cannot do there yet: one sentence each, with the way out.
 CLOUD_REFUSED = (
     "This runner has a session user, so it starts no session in Claude's cloud yet (that is a ticket of its "
@@ -490,13 +496,20 @@ class Runner:
                 return False
             # Only to say the farewell. The places run `claude` only, so this agent's program runs as this
             # runner, as before the places. A stop never opens a session: it only tells the work to end.
+            self._not_ready()
             running = self.running[id] = Running(*again, self.tell, None)
         running.bid_farewell(bool(job.get('owner')))
         return True
 
+    def _not_ready(self) -> None:
+        """A session user named in the settings is not ready yet: no session starts while it is named."""
+        if self.config.session_user:
+            raise Refused(NOT_READY)
+
     def _look(self, job: Row) -> None:
         """This runner was away, and the work of this session went on elsewhere: it is followed again."""
         id = job['session']
+        self._not_ready()
         if (running := self.running.get(id)) and running.alive:
             return
         if not self._kept(id):
@@ -543,6 +556,7 @@ class Runner:
             raise Refused(NO_PLACES, why='setting')
 
     def _open(self, job: Row, first: str = '') -> Running:
+        self._not_ready()
         kept = self._kept(job['session'])
         # It goes on with the agent it began with: that one has its conversation.
         name = kept.get('agent') or job['agent']
@@ -811,6 +825,8 @@ class Runner:
 
     def _run(self) -> None:
         self._sweep()
+        if self.config.session_user:
+            say(NOT_READY)
         for line in self._said_of_places():
             say(line)
         pause, failing = 1.0, False  # said once when it begins, and once when it is over

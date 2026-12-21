@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import IO
 
 from kairos.errors import Refused
+from kairos.runner.slot_git import WAIT as GIT_WAIT
 
 LISTED = (
     'listed'  # the one folder the runner lists for a start: in the session's notes, or its place's folder
@@ -204,10 +205,30 @@ class Stand:
             code = popen.wait()
         return said if code == 0 else ''
 
+    def git(self, listed: list[Path], request: dict[str, object]) -> tuple[int, str]:
+        """One git verb of the session side, run by the slot in this user's scope: its status and its answer.
+        The folders in `listed` are the only ones it may name (slot_git.py)."""
+        with tempfile.TemporaryDirectory(prefix='kairos-git-') as made:
+            file = Path(made) / LISTED
+            _list(file, *listed)
+            popen, unit = self._launch(file, subprocess.DEVNULL)
+            if popen.stdin is None or popen.stdout is None:  # both are pipes, as asked above
+                return 1, ''
+            popen.stdin.write(json.dumps(request) + '\n')
+            popen.stdin.close()
+            said = popen.stdout.read()
+            try:
+                code = popen.wait(timeout=GIT_WAIT + 30)
+            except subprocess.TimeoutExpired:
+                end(unit)
+                popen.wait()
+                return 1, ''
+        return code, said
 
-def _list(file: Path, folder: Path) -> None:
-    """The one folder a start may use, in a file that the session user can read and never write."""
-    file.write_text(f'{folder}\n')
+
+def _list(file: Path, *folders: Path) -> None:
+    """The folders a start may use, in a file that the session user can read and never write."""
+    file.write_text(''.join(f'{folder}\n' for folder in folders))
     file.chmod(0o644)
 
 
@@ -436,6 +457,36 @@ class Units:
             return said.decode('utf-8', 'replace') if self.ctl.status(unit) == 0 else ''
         except (OSError, Refused):
             return ''
+        finally:
+            self._give_back(place)
+
+    def git(self, listed: list[Path], request: dict[str, object]) -> tuple[int, str]:
+        """One git verb of the session side, in a place of its own: its status and its answer. The folders in
+        `listed` are the only ones it may name (slot_git.py). Status 1 and no answer when no place starts."""
+        place = self._take(PROBE_TAKES)
+        if place is None:
+            raise Refused('Every place of this machine is in use.')
+        try:
+            where = self.lists / str(place)
+            where.mkdir(parents=True, exist_ok=True)
+            _list(where / LISTED, *listed)
+            unit = unit_name(place)
+            if self.ctl.start(unit).returncode:
+                return 1, ''
+            conn = _connect(socket_path(place, self.sockets))
+            conn.settimeout(GIT_WAIT + 30)
+            with conn:
+                conn.sendall((json.dumps(request) + '\n').encode())
+                conn.shutdown(socket.SHUT_WR)
+                said = b''
+                while chunk := conn.recv(65536):
+                    said += chunk
+            until = time.monotonic() + GIT_WAIT + 30
+            while self.ctl.active(unit) and time.monotonic() < until:
+                time.sleep(0.1)
+            return self.ctl.status(unit), said.decode('utf-8', 'replace')
+        except OSError:
+            return 1, ''
         finally:
             self._give_back(place)
 

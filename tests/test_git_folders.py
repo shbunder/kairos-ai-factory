@@ -32,12 +32,9 @@ PROJECT = 'thing'
 
 
 def git(cwd: Path, *words: str) -> str:
-    env = {**os.environ, **IDENTITY}
-    if (
-        workspace.index_of(cwd) is not None
-    ):  # a session's git is given the index of its folder, as the runner names it
-        env['GIT_INDEX_FILE'] = str(workspace.index_of(cwd))
-    done = subprocess.run(['git', *words], cwd=cwd, capture_output=True, text=True, check=True, env=env)
+    done = subprocess.run(
+        ['git', *words], cwd=cwd, capture_output=True, text=True, check=True, env={**os.environ, **IDENTITY}
+    )
     return done.stdout.strip()
 
 
@@ -584,6 +581,12 @@ GIT_PLACES: dict[tuple[str, str], tuple[str, int, str]] = {
         GIT_DIR,
         1,
         "the copy for looking at a conversation is in the runner's notes, with its own git folder",
+    ),
+    ('slot_git.py', 'run_group'): (
+        GIT_DIR,
+        1,
+        "the session side's git, run by a place as the session user, not by the runner: its words name the "
+        'git folder of the clone or worktree it checked (slot_git.py)',
     ),
 }
 
