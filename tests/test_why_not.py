@@ -1,6 +1,5 @@
 """Why nobody works on a ticket: the board says the one reason, and starting a session goes by it too."""
 
-import gc
 import json
 import random
 import time
@@ -496,27 +495,66 @@ def tool(hub: Hub, name: str, **given: object) -> Row:
     return json.loads(answer.text[answer.text.index('{') :])['result']['structuredContent']
 
 
-def test_reading_a_long_board_stays_quick(store: Store, project: str) -> None:
-    """It grows with the number of tickets, not with its square: four times as many take not much more than
-    four times as long. Before, it was ten times and more."""
+def grow(store: Store, project: str, first: int, last: int) -> None:
+    with store.change():
+        for n in range(first, last):
+            after = [f'A-{n - 1}'] if n > first else []
+            tickets.add(store, OWNER, project, 'Work', key=f'A-{n}', state='ready', blocked_by=after)
 
-    def more(first: int, last: int) -> float:
-        with store.change():
-            for n in range(first, last):
-                after = [f'A-{n - 1}'] if n > first else []
-                tickets.add(store, OWNER, project, 'Work', key=f'A-{n}', state='ready', blocked_by=after)
-        tries = []
-        gc.collect()  # what earlier tests left is not timed as the board's; nor is a collection during a try
-        gc.disable()
-        try:
-            for _ in range(7):
-                began = time.process_time()
-                assert len(floor.board(store, OWNER, project)) >= last
-                tries.append(time.process_time() - began)
-        finally:
-            gc.enable()
-        return min(tries)
+
+def reads(store: Store, project: str, monkeypatch: pytest.MonkeyPatch, tickets_now: int) -> tuple[int, int]:
+    """What reading the board asks of the database: how many questions, and how many rows come back. Counted,
+    not timed, so the load of the machine cannot change it."""
+    asked: list[str] = []
+    came = [0]
+    real = store.all
+
+    def counted(sql: str, *values: Any) -> list[Row]:
+        rows = real(sql, *values)
+        came[0] += len(rows)
+        return rows
+
+    monkeypatch.setattr(store, 'all', counted)
+    store._db.set_trace_callback(asked.append)
+    try:
+        assert len(floor.board(store, OWNER, project)) == tickets_now
+    finally:
+        store._db.set_trace_callback(None)
+    return len(asked), came[0]
+
+
+def grows_as_a_line(few: tuple[int, int], many: tuple[int, int]) -> bool:
+    """Four times the tickets: the questions stay about the same, and the rows about four times as many.
+    A square would be sixteen times."""
+    (asked_few, rows_few), (asked_many, rows_many) = few, many
+    return asked_many <= asked_few * 2 and rows_many <= rows_few * 6
+
+
+def test_reading_a_long_board_stays_quick(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The board asks the database a fixed number of questions and reads one row per ticket, so four times as
+    many tickets are not more than about four times the work."""
+    ready(store)
+    grow(store, project, 0, 100)
+    few = reads(store, project, monkeypatch, 101)
+    grow(store, project, 100, 400)
+    assert grows_as_a_line(few, reads(store, project, monkeypatch, 401))
+
+
+def test_a_square_in_reading_a_board_is_seen(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On purpose: each ticket reads every other ticket. The check above must say no to that."""
+    real = floor._why_nobody
+
+    def every_other(here: floor.Scene, ticket: Row) -> Any:
+        here.store.all('SELECT key FROM tickets WHERE project = ?', here.id)
+        return real(here, ticket)
 
     ready(store)
-    few = more(0, 100)
-    assert more(100, 400) < few * 9
+    grow(store, project, 0, 100)
+    monkeypatch.setattr(floor, '_why_nobody', every_other)
+    few = reads(store, project, monkeypatch, 101)
+    grow(store, project, 100, 400)
+    assert not grows_as_a_line(few, reads(store, project, monkeypatch, 401))
