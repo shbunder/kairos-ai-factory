@@ -1,7 +1,7 @@
 """The crew of a project: its agents and the people beside them. Who can have a ticket, and who has it.
 
 An agent is a name with a role: the text in the document roles/<id>, or the factory's own. The orchestrator
-works for the whole project and hands out the tickets; every other agent is a worker, and works on tickets.
+works for the whole project and says what goes first; every other agent is a worker, and works on tickets.
 A session is one run of one agent. A session somebody opened by hand is that person at work.
 """
 

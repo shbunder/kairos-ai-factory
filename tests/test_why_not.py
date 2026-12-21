@@ -212,7 +212,7 @@ def test_the_project_does_not_start_work_by_itself(store: Store, project: str) -
     ready(store, 'T-1', 'T-2')
     left_alone(store, 'by_hand', 'does not start work by itself')
     settings(store, coordinator=True)
-    left_alone(store, 'by_hand', 'orchestrator', key='T-2')
+    left_alone(store, 'by_hand', 'Kairos starts it when its turn comes', key='T-2')
 
 
 def test_what_nobody_can_lift_by_hand_goes_first(store: Store, project: str) -> None:
