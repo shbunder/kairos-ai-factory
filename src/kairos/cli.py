@@ -62,7 +62,7 @@ def join(args: argparse.Namespace) -> None:
         raise Refused(f'{path} is already there. Add --again to replace it.')
     address = config.an_address(args.address)
     names = [config.a_header_name(one) for one in args.header]
-    secret = config.a_key(_asked("The machine's key, from Settings, Let a machine join"))
+    secret = config.a_key(_asked("The machine's key, from Settings, Connect a computer"))
     headers = {name: config.a_header(name, _asked(f'What goes in the header {name}')) for name in names}
     config.write(path, address, secret, args.repo, headers)
     print(f'Written: {path}. Start with `kairos runner`.')
@@ -70,8 +70,9 @@ def join(args: argparse.Namespace) -> None:
         _connect(address)
     else:
         print(
-            'To let the sessions you open here yourself reach the factory too: make a key under Settings, '
-            'Connect Claude Code, and run `kairos connect`.'
+            'To let the sessions you open here yourself reach the factory too: under Settings, '
+            'Connect a computer, choose only My own Claude sessions here can use Kairos, '
+            'and run `kairos connect`.'
         )
 
 
@@ -95,7 +96,7 @@ def _asked(what: str) -> str:
 
 def _connect(address: str) -> None:
     try:
-        key = _asked('The key for Claude Code, from Settings, Connect Claude Code')
+        key = _asked('The key for Claude Code, from Settings, Connect a computer')
         connect_agents(address, key, agents())
     except KeyboardInterrupt:
         raise Refused('Stopped before Claude Code was connected: run `kairos connect` again.') from None

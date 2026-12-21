@@ -374,6 +374,26 @@ def _shape_names(value: Any) -> bool:
     return type(value) is list and all(type(one) is str for one in value)
 
 
+def _shape_where(value: Any) -> bool:
+    """Per coding agent: whether it works outside the machine (`far`), and what that place is (`place`)."""
+    return type(value) is dict and all(
+        type(k) is str
+        and type(v) is dict
+        and set(v) == {'far', 'place'}
+        and type(v['far']) is bool
+        and type(v['place']) is str
+        for k, v in value.items()
+    )
+
+
+def _is_where(value: Any) -> bool:
+    return (
+        _shape_where(value)
+        and len(value) <= MANY
+        and all(_fits(k, NAME) and _fits(v['place'], NAME) for k, v in value.items())
+    )
+
+
 def _fits(value: Any, limit: int) -> bool:
     return type(value) is str and len(value) <= limit
 
@@ -408,6 +428,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner'), lambda v: _fits(v, NAME)),
     'trouble': lambda v: _fits(v, WHY),  # cut before it is checked: see _kept
     'agents': _is_names,
+    'where': _is_where,
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,
     'plan': _sized(_is_plan, LINES),
@@ -428,6 +449,7 @@ def _fitting(told: Row) -> Row:
 _SHAPE: dict[str, Callable[[Any], bool]] = {
     **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner', 'trouble'), lambda v: type(v) is str),
     'agents': _shape_names,
+    'where': _shape_where,
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,
     'plan': _is_plan,
@@ -597,6 +619,10 @@ def session(store: Store, id: str) -> Row:
     return row
 
 
+def _placed(store: Store, one: Row, every: list[Row]) -> Row:
+    return {**one, 'place': _where_it_runs(store, one, every)}
+
+
 def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
     if project:
         who.may_use(project)
@@ -606,8 +632,9 @@ def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
         " WHERE s.state NOT IN ('ended', 'failed') OR s.updated > ? ORDER BY s.updated DESC",
         now() - 3 * 86400,
     )
+    every = machines(store)
     shown = [
-        crew.shown(store, crew.as_seen(who, r))
+        _placed(store, crew.shown(store, crew.as_seen(who, r)), every)
         for r in rows
         if (not project or r['project'] == project) and who.sees(r['project'])
     ]
@@ -628,7 +655,8 @@ def log(store: Store, who: Who, id: str) -> list[Row]:
 
 def one_session(store: Store, who: Who, id: str) -> Row:
     said = log(store, who, id)  # first: it says no to whoever may not see this session
-    return {**_offer(crew.shown(store, crew.as_seen(who, session(store, id)))), 'log': said}
+    one = _placed(store, crew.shown(store, crew.as_seen(who, session(store, id))), machines(store))
+    return {**_offer(one), 'log': said}
 
 
 def _check_may_start(who: Who) -> None:
@@ -671,19 +699,63 @@ def _pick_machine(store: Store, settings: Row, wish: str, role: str) -> str:
 
 def _able_machines(every: list[Row], settings: Row, wish: str, role: str) -> tuple[list[Row], str]:
     """The one asked for, else the agent's own, the project's, or any that is on. Else why there is none."""
-    agent = crew.program(settings, role)
     name = wish or crew.agent(settings, role)['machine'] or settings['machine']
     if not name:
-        able = [m for m in every if m['on'] and agent in m['report'].get('agents', [])]
+        able = [m for m in every if m['on'] and not _agent_on(m, settings, role)[1]]
+        agent = crew.program(settings, role)
         return able, '' if able else f'No machine with {agent} is on: the ticket can start when one is.'
     chosen = next((m for m in every if m['id'] == name), None)
     if chosen is None:
         return [], f'The machine {name} does not exist. Choose another one in the project settings.'
     if not chosen['on']:
         return [], f'{chosen["name"]} is off: the ticket can start when it is on.'
-    if agent not in chosen['report'].get('agents', []):
-        return [], f'{chosen["name"]} does not have {agent}. Install it there, or choose another machine.'
-    return [chosen], ''
+    why = _agent_on(chosen, settings, role)[1]
+    return ([], why) if why else ([chosen], '')
+
+
+def _far(machine: Row, agent: str) -> bool:
+    """Whether this agent works outside the machine. A runner that does not say so, as an older one, does not:
+    its machine shows as it did before."""
+    return bool(machine['report'].get('where', {}).get(agent, {}).get('far'))
+
+
+def _agent_on(machine: Row, settings: Row, role: str) -> tuple[str, str]:
+    """The coding agent a session of this role runs on that machine, and why it cannot, when it cannot. The
+    orchestrator needs the factory's tools, which a place outside the machine does not have: where the
+    project's agent works only there, the orchestrator runs the machine's own program instead."""
+    lead = crew.agent(settings, role)['lead']
+    agent = crew.program(settings, role)
+    offered = machine['report'].get('agents', [])
+    if lead and _far(machine, agent):
+        agent = next((one for one in offered if not _far(machine, one)), agent)
+    if agent not in offered:
+        return agent, f'{machine["name"]} does not have {agent}. Install it there, or choose another machine.'
+    if lead and _far(machine, agent):
+        place = machine['report']['where'][agent]['place']
+        return (
+            agent,
+            f"The orchestrator needs the factory's tools, and {place} has none. Choose a machine"
+            ' with another program for the project.',
+        )
+    return agent, ''
+
+
+def _running_agent(store: Store, one: Row, settings: Row) -> str:
+    """The coding agent a session of the factory runs on its machine."""
+    found = next((m for m in machines(store) if m['id'] == one['machine']), None)
+    return _agent_on(found, settings, one['role'])[0] if found else crew.program(settings, one['role'])
+
+
+def _where_it_runs(store: Store, one: Row, every: list[Row]) -> str:
+    """Where a session of the factory works, in words the page shows as they are: the place outside its
+    machine and the machine it goes through. '' when it works on the machine itself."""
+    found = next((m for m in every if m['id'] == one['machine']), None)
+    if not (one['ours'] and one['role'] and one['project'] and found):
+        return ''
+    agent = _agent_on(found, projects.get(store, one['project'])['settings'], one['role'])[0]
+    if not _far(found, agent):
+        return ''
+    return f'{found["report"]["where"][agent]["place"]}, through {found["name"]}'
 
 
 def _takes(place: Row, address: str) -> bool:
@@ -1328,10 +1400,11 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
 def ticket(store: Store, who: Who, project: str, key: str) -> Row:
     """One ticket whole, with the same reason as on the board."""
     row = tickets.full(store, who, project, key)
+    every = machines(store)
     return {
         **row,
         'why': _why(Scene(store, project), who, row),
-        'sessions': [_offer(one) for one in row['sessions']],
+        'sessions': [_offer(_placed(store, one, every)) for one in row['sessions']],
     }
 
 
@@ -2574,7 +2647,7 @@ def _details(store: Store, one: Row) -> Row:
         'ticket': one['ticket'],
         'branch': one['branch'],
         'model': crew.agent(settings, one['role'])['model'],
-        'agent': crew.program(settings, one['role']),
+        'agent': _running_agent(store, one, settings),
         'permission_mode': settings['permission_mode'],
     }
 

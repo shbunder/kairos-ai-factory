@@ -21,7 +21,7 @@ uv tool install git+https://github.com/shbunder/kairos-ai-factory
 kairos hub            # http://127.0.0.1:7450; your key is in ~/.kairos/owner.key
 ```
 
-Sign in, open **Settings**, and follow *Let a machine join* and *Connect Claude Code*. Then, in a project's folder, ask Claude:
+Sign in, open **Settings**, and press *Connect a computer*. Tick what the computer is for, and follow the steps it shows. Then, in a project's folder, ask Claude:
 
 > Onboard this project to Kairos
 
