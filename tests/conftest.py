@@ -4,6 +4,7 @@ import atexit
 import fcntl
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -43,6 +44,32 @@ REACHES = (
     'KAIROS_ACCESS_AUDIENCE', 'KAIROS_OWNER_EMAIL', 'CLAUDE_PLUGIN_OPTION_ADDRESS',
     'CLAUDE_PLUGIN_OPTION_KEY',
 )  # fmt: skip
+
+
+def commit_led_by_zero(work: Path) -> str:
+    """Makes a commit on the branch checked out in `work`, whose short hash is digits alone and starts with 0
+    (KAI-256: uv reads such a version's commit as a number). It is the first of the messages `KAI-256 0`,
+    `KAI-256 1`, ... whose commit has such a hash, with fixed dates: the same commit on every run, found by a
+    search and not by luck. Returns the short hash."""
+    dates = {'GIT_AUTHOR_DATE': '2026-01-01T00:00:00Z', 'GIT_COMMITTER_DATE': '2026-01-01T00:00:00Z'}
+    env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@example.com', **dates)
+    env.update(GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@example.com')
+
+    def git(*args: str) -> str:
+        done = subprocess.run(
+            ['git', '-C', str(work), *args], capture_output=True, text=True, check=True, env=env
+        )
+        return done.stdout.strip()
+
+    tree, parent = git('rev-parse', 'HEAD^{tree}'), git('rev-parse', 'HEAD')
+    for number in range(100_000):
+        made = git('commit-tree', tree, '-p', parent, '-m', f'KAI-256 {number}')
+        if re.fullmatch(r'0[0-9]{6}', made[:7]):
+            git(
+                'update-ref', 'HEAD', made
+            )  # the tree is the same, so the files and the index stay as they are
+            return made[:7]
+    raise AssertionError('no commit of digits alone, starting with 0, was found')
 
 
 def shelter(folder: Path, env: pytest.MonkeyPatch) -> Path:
