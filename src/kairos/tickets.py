@@ -297,6 +297,7 @@ def add(
             raise Refused(f'There already is a ticket {key}.', 409)
         chosen = _clean(store, project, {**chosen, 'title': title}, key)
         if who.scheduled:
+            _check_run_has_room(store, who)
             _check_no_double(store, project, settings, title)
             chosen['found_by'] = who.session
         if not history and any(s['id'] == state and s['column'] == 'closed' for s in settings['states']):
@@ -414,10 +415,26 @@ def _check_scheduled_adds(who: Who, first: str, state: str, chosen: Row) -> None
     """A session on a schedule adds what it found, at the start of the board, and hands out nothing."""
     if not who.scheduled:
         return
-    if chosen.get('type') != 'finding' or state != first:
-        raise Refused(f'A session on a schedule adds tickets of the type finding only, in {first}.', 403)
+    if chosen.get('type') not in ('finding', 'bug') or state != first:
+        raise Refused(
+            f'A session on a schedule adds tickets of the type finding or bug only, in {first}.', 403
+        )
     if given := [name for name in ('key', 'assignee', 'branch', 'blocked_by') if chosen.get(name)]:
         raise Refused(f'A session on a schedule does not say {given[0]} of what it found.', 403)
+
+
+def _check_run_has_room(store: Store, who: Who) -> None:
+    """One session on a schedule adds as many findings as its line says, and no more: the board is read by
+    people."""
+    one = store.one('SELECT most FROM sessions WHERE id = ?', who.session)
+    most = one['most'].get('findings') if one else None
+    added = store.one('SELECT COUNT(*) AS n FROM tickets WHERE found_by = ?', who.session)['n']
+    if most and added >= most:
+        raise Refused(
+            f'This session added {projects.counted(added, "finding")}, the most for one session of its line.'
+            ' What else you know goes in a `comment` on a ticket that is open, or waits for the next time.',
+            409,
+        )
 
 
 def _check_no_double(store: Store, project: str, settings: Row, title: str) -> None:
