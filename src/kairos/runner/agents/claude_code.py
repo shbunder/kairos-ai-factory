@@ -4,6 +4,7 @@ The sign-in is never read, copied or sent anywhere.
 """
 
 import json
+import posixpath
 import re
 import shlex
 import shutil
@@ -61,10 +62,11 @@ class ClaudeCode:
             '--output-format', 'stream-json',
             '--replay-user-messages',  # it repeats each message at the moment it reads it
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
-            '--permission-mode', order.permission_mode, '--append-system-prompt', _prompt(order),
+            '--permission-mode', order.permission_mode,
+            '--append-system-prompt-file', str(_prompt_file(order)),
             # No settings of the project or the user are read: a settings file's hooks would run, and a
-            # session could write one itself. Its CLAUDE.md comes in the prompt above. Skills and agents of
-            # .claude are not read either (checked with the real Claude, 2.1.352).
+            # session could write one itself. The memory of main comes in the prompt file above. Skills and
+            # agents of .claude are not read either (checked with the real Claude, 2.1.352).
             '--setting-sources', '', '--settings',
             json.dumps(self._settings(order.notes, reads=order.reads_only)),
             '--mcp-config', str(tools), '--strict-mcp-config',
@@ -199,12 +201,161 @@ class ClaudeCode:
         ]
 
 
-def _prompt(order: Order) -> str:
-    """The role text, then the CLAUDE.md of the session's folder: the project's instructions, as the folder
-    has them. Claude Code reads a CLAUDE.md only together with the settings, which a session does not read."""
-    told = order.folder / 'CLAUDE.md'
-    project = told.read_text(errors='replace') if told.is_file() else ''
-    return '\n\n'.join(part for part in (order.role_text, project) if part)
+# What Claude Code loads from a project as memory when it starts, and what a runner session is given instead.
+# Claude Code reads these only together with the settings, which no session reads, so the runner builds the
+# text itself. It is read from main, as the runner's own clone of the project has it, and never from the
+# session's folder: a session can write any file there, on its branch. CLAUDE.local.md is not in git, so it is
+# not main's and is left out.
+MEMORY = ('CLAUDE.md', '.claude/CLAUDE.md')
+HOPS = 5  # how many imports deep an @import may go, as Claude Code allows
+IMPORT = re.compile(r'(?<![\w@])@([^\s@]+)')  # `@path`, not in the middle of a word or an address
+TAKEN_BYTES = 64_000  # the most memory text a session is given, in bytes of the files of main
+TAKEN_FILES = 40  # the most files of main read for it: the memory files, their imports and nested ones
+SAY_BYTES = 2_000  # kept back from TAKEN_BYTES for the one closing sentence, which names what was left out
+
+
+def _prompt_file(order: Order) -> Path:
+    """The role text and the memory, in a file in the runner's own folder for the session (the notes), which
+    is not in the session's folder. Not on the command line, where another user of the machine could read it
+    in the list of processes, and with no limit on its length. Claude Code reads it once, when the session
+    starts; a resumed session keeps what it read then."""
+    told = order.notes / 'prompt.md'
+    told.touch(mode=0o600)
+    memory = _memory(order.main, order.main_ref)
+    told.write_text('\n\n'.join(part for part in (order.role_text, memory) if part))
+    return told
+
+
+def _memory(main: Path | None, ref: str) -> str:
+    """What Claude Code would load as memory from the project at `ref`, as text: the root CLAUDE.md and
+    .claude/CLAUDE.md, with their @imports expanded, then the CLAUDE.md of each folder below the top (not
+    .claude), all as main's files stand in git. What the caps leave out
+    is named in one sentence at the end."""
+    if main is None:
+        raise Refused('The runner has no clone of the project to read its memory from.')
+    taken = _Taken(main, ref)
+    parts = []
+    for rel in MEMORY:
+        text = taken.take(rel) if rel in taken.files else None
+        if text is not None:
+            parts.append(taken.expand(rel, text, (rel,)))
+    for rel in taken.nested():
+        head = f'The CLAUDE.md of {posixpath.dirname(rel)}, as main has it:\n\n'
+        text = taken.take(rel, extra=len(head.encode()))  # its heading counts against the cap too
+        if text is not None:
+            parts.append(head + taken.expand(rel, text, (rel,)))
+    if taken.left:
+        parts.append(taken.closing())
+    return '\n\n'.join(parts)
+
+
+class _Taken:
+    """The files of main that the memory is made of, read from the runner's own clone of the project with
+    git: no file of a session's folder is read, and no git filter runs, so the text is what main stores.
+    Keeps count of what it takes, against the caps, and of what it leaves out."""
+
+    def __init__(self, main: Path, ref: str) -> None:
+        self.main = main
+        self.files: dict[str, str] = {}  # path -> object id, for each regular file of `ref`; a link is none
+        for line in _git(main, 'ls-tree', '-r', '-z', ref).split(b'\0'):
+            if line:
+                meta, path = line.decode('utf-8', 'surrogateescape').split('\t', 1)
+                mode, kind, sha = meta.split()
+                if kind == 'blob' and mode in ('100644', '100755'):
+                    self.files[path] = sha
+        self.size = 0
+        self.count = 0
+        self.left: list[str] = []
+
+    def closing(self) -> str:
+        """The one sentence at the end of the memory: what was left out, named as far as the room under
+        TAKEN_BYTES goes, and how many more were left out. The sentence is inside that limit too."""
+        names = list(dict.fromkeys(self.left))
+        says = (
+            f'Not all of the memory of main is here: at most {TAKEN_FILES} files and '
+            f'{TAKEN_BYTES // 1000} KB are given, and these were left out, so they are not in your '
+            'instructions'
+        )
+        room = (
+            TAKEN_BYTES
+            - self.size
+            - len(f'{says}, and {len(names)} more were left out, none of them named here.'.encode())
+        )
+        named = []
+        for name in names:
+            if len(name.encode()) + 2 > room:
+                break
+            room -= len(name.encode()) + 2
+            named.append(name)
+        more = len(names) - len(named)
+        if not named:
+            return f'{says}, and {more} more were left out, none of them named here.'
+        listed = ', '.join(named)
+        return f'{says}: {listed}' + (f', and {more} more were left out.' if more else '.')
+
+    def nested(self) -> list[str]:
+        """The CLAUDE.md files of the folders below the top, other than .claude's, in order."""
+        return sorted(
+            path
+            for path in self.files
+            if posixpath.basename(path) == 'CLAUDE.md' and '/' in path and not path.startswith('.claude/')
+        )
+
+    def take(self, rel: str, extra: int = 0) -> str | None:
+        """The text of a file of main, or None when the caps leave it out: it is then named as left out.
+        `extra` is the bytes of what is written around the text, such as its heading."""
+        if self.count < TAKEN_FILES:
+            data = _git(self.main, 'cat-file', 'blob', self.files[rel])
+            if self.size + len(data) + extra <= TAKEN_BYTES - SAY_BYTES:
+                self.count += 1
+                self.size += len(data) + extra
+                return data.decode('utf-8', 'replace')
+        self.left.append(rel)
+        return None
+
+    def expand(self, rel: str, text: str, chain: tuple[str, ...]) -> str:
+        """`text`, the file `rel` of main, with each @import in it in place of the import, as Claude Code
+        expands them: an import is `@path` outside code (a fenced block or a code span), taken from the folder
+        of the file that holds it, only when it is a file of main, not already on its way in (`chain`), and
+        not too deep. One that is not taken stays in the text with a note."""
+        out = []
+        fenced = False
+        for line in text.splitlines(keepends=True):
+            if line.lstrip().startswith(('```', '~~~')):
+                fenced = not fenced
+            elif not fenced:
+                line = self._imports_in(rel, line, chain)
+            out.append(line)
+        return ''.join(out)
+
+    def _imports_in(self, rel: str, line: str, chain: tuple[str, ...]) -> str:
+        parts = line.split('`')  # the odd parts lie between two backticks: code spans, which hold no import
+        for i in range(0, len(parts), 2):
+            parts[i] = IMPORT.sub(lambda found: self._import(rel, found.group(1), chain), parts[i])
+        return '`'.join(parts)
+
+    def _import(self, rel: str, token: str, chain: tuple[str, ...]) -> str:
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(rel), token))
+        if target in self.files and target not in chain and len(chain) <= HOPS:
+            text = self.take(target)
+            if text is not None:
+                return self.expand(target, text, (*chain, target))
+            return f'@{token} (left out: the memory text is full)'
+        return f'@{token} (not loaded: not a file of main, or a loop, or too deep)'
+
+
+def _git(main: Path, *words: str) -> bytes:
+    """What git prints in the runner's own clone of the project. Nothing is run in a session's folder."""
+    done = subprocess.run(
+        ['git', '-C', str(main), *words],
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        timeout=300,
+        check=False,
+    )
+    if done.returncode:
+        raise Refused(f'git {words[0]}: {done.stderr.decode("utf-8", "replace").strip()[-300:]}')
+    return done.stdout
 
 
 def _from_elsewhere() -> bool:
