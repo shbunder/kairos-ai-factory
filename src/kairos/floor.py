@@ -880,7 +880,7 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
         tickets.claim(store, OWNER, project, key, id, asked=who)
         taken_up = {'stopped': 0} if role in tickets.builder_roles(settings) else {}
         store.set('tickets', {'project': project, 'key': key}, branch=branch, **taken_up)
-        prompt = _ticket_prompt(store, tickets.get(store, project, key), settings, words)
+        prompt = _ticket_prompt(store, tickets.get(store, project, key), settings, words, role)
         said = [words] if words.strip() else []
         _tell(store, session(store, id), 'start', prompt, said, branch=branch, folder=key)
         called = one_machine(store, place)['name']
@@ -1816,15 +1816,85 @@ def _role_for(settings: Row, ticket: Row) -> str:
     return _worker(settings, ticket) or crew.by_state(settings, ticket) or 'builder'
 
 
-def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str) -> str:
+def _judges(settings: Row, ticket: Row, role: str) -> bool:
+    """Whether this role is next on the ticket in a state after building: then it judges what was built, and
+    builds nothing. Read from the project's own states and workers, so other names work the same."""
+    builders = tickets.builder_roles(settings)
+    order = [s['id'] for s in settings['states']]
+    building = [i for i, id in enumerate(order) if settings['workers'].get(id, '') in builders]
+    here = order.index(ticket['state']) if ticket['state'] in order else -1
+    return (
+        bool(role) and bool(building) and here > max(building) and role not in builders
+        and role == crew.by_state(settings, ticket)
+    )  # fmt: skip
+
+
+def _since_hand_over(store: Store, ticket: Row) -> list[str]:
+    """What stands on the ticket since its last hand-over: from its last move on, each move and comment."""
+    rows = store.all(
+        "SELECT * FROM activity WHERE project = ? AND ticket = ? AND kind IN ('move', 'comment')"
+        ' ORDER BY id',
+        ticket['project'], ticket['key'],
+    )  # fmt: skip
+    moves = [row['id'] for row in rows if row['kind'] == 'move']
+    since = moves[-1] if moves else 0
+    return [
+        _cut_to(f'{row["by"]}: {row["words"] or row["text"]}', 1000)
+        for row in rows if row['id'] >= since
+    ]  # fmt: skip
+
+
+def _judging(store: Store, ticket: Row, settings: Row) -> str:
+    """The opening of a session that judges a built ticket: its own work, that building is done by somebody
+    else, what stands on the ticket since the last hand-over, and the two ways it may end."""
+    states = settings['states']
+    builders = tickets.builder_roles(settings)
+    order = [s['id'] for s in states]
+    here = order.index(ticket['state'])
+    back = [
+        s['title']
+        for i, s in enumerate(states)
+        if i < here and settings['workers'].get(s['id'], '') in builders
+    ]
+    done = next(s['title'] for s in states if s['column'] == 'closed')
+    since = _since_hand_over(store, ticket)
+    lines = '\n'.join(f'- {line}' for line in since) if since else 'Nothing stands on it since then.'
+    judging = (
+        f'This session judges what is on the branch for {ticket["key"]}. '
+        'Another session built it: this one does not build.'
+    )
+    ends = (
+        "It ends one of two ways. Landed: land the branch as the project's landing steps say, and move the "
+        f'ticket to "{done}", with one sentence on what you checked. Sent back: comment on the ticket what '
+        f'must be repaired, and move it to "{back[-1]}". Any other stop: first a comment on the ticket that '
+        'says why, and the ticket is left where it stands.'
+    )
+    return '\n\n'.join([judging, f'Since its last hand-over:\n{lines}', ends])
+
+
+def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str, role: str = '') -> str:
     states = ' -> '.join(s['id'] for s in settings['states'])
-    review = (ticket['sent_back'] or {}).get('review')  # the last review, first: what to repair
-    parts = [
-        f'The last review sent this ticket back. Repair what it asks first:\n\n{review}' if review else '',
-        f'Your ticket is {ticket["key"]}: {ticket["title"]}',
-        ticket['body'],
-        f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
-        f'You are on the branch {ticket["branch"]}; the main branch is {settings["branch"]}.',
+    if _judges(settings, ticket, role):
+        parts = [
+            _judging(store, ticket, settings),
+            "What its builder was asked, as the ticket's text. The 'you' in it is that builder, not you:",
+            f'Ticket {ticket["key"]}: {ticket["title"]}',
+            ticket['body'],
+            f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
+            f'The branch to judge is {ticket["branch"]}; the main branch is {settings["branch"]}.',
+        ]
+    else:
+        review = (ticket['sent_back'] or {}).get('review')  # the last review, first: what to repair
+        parts = [
+            f'The last review sent this ticket back. Repair what it asks first:\n\n{review}'
+            if review
+            else '',
+            f'Your ticket is {ticket["key"]}: {ticket["title"]}',
+            ticket['body'],
+            f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
+            f'You are on the branch {ticket["branch"]}; the main branch is {settings["branch"]}.',
+        ]
+    parts += [
         f'States a ticket goes through: {states}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
         f"The project's check: {settings['check']}" if settings['check'] else '',
