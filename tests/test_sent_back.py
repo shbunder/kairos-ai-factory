@@ -1,0 +1,140 @@
+"""A ticket a reviewer sent back is not built again until its branch has a commit that was not there when it
+was sent back, as a machine sees it. The owner and the orchestrator may move it without one. A machine that
+has not reported lately means: wait and try again, not a yes."""
+
+import pytest
+
+from kairos import crew, floor, projects, tickets
+from kairos.errors import Refused
+from kairos.store import Store, now
+from kairos.who import OWNER, Who, make_key, who_has
+
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
+REVIEW = 'Does not merge with main: merge main, then run make check.'
+FIRST, SECOND = 'a' * 40, 'b' * 40
+
+
+def sees(store: Store, commit: str) -> None:
+    """What the machine box tells of story/T-1 now: its commit, as git has it."""
+    one = {
+        'name': 'story/T-1', 'commit': commit, 'at': 1, 'ahead': 1, 'behind': 0, 'files': [],
+        'remote': False, 'dirty': False, 'landed': False,
+    }  # fmt: skip
+    floor.report(store, 'box', {**BOX, 'setup': {'thing': {}}, 'branches': {'thing': [one]}})
+
+
+def session(store: Store, id: str, role: str) -> None:
+    """A session of Kairos on T-1, which now holds the ticket."""
+    store.add(
+        'sessions', id=id, project='thing', ticket='T-1', machine='box', role=role, name=f'{role} T-1',
+        state='working', ours=1, started=now(), updated=now(),
+    )  # fmt: skip
+    store.set('tickets', {'project': 'thing', 'key': 'T-1'}, session=id)
+
+
+def agent(store: Store, id: str) -> Who:
+    found = who_has(store, make_key(store, 'agent', id, 'thing', id))
+    assert found is not None
+    return found
+
+
+def state(store: Store) -> str:
+    return tickets.get(store, 'thing', 'T-1')['state']
+
+
+def sent_back_at(store: Store, commit: str) -> None:
+    """The reviewer found T-1 built on `commit`, commented, and sent it back to Building."""
+    floor.hello(store, 'box', BOX)
+    tickets.add(store, OWNER, 'thing', 'Build it', key='T-1', state='ready', branch='story/T-1')
+    tickets.move(store, OWNER, 'thing', 'T-1', 'built')
+    sees(store, commit)
+    session(store, 'reviewer', 'reviewer')
+    reviewer = agent(store, 'reviewer')
+    tickets.comment(store, reviewer, 'thing', 'T-1', REVIEW)
+    tickets.move(store, reviewer, 'thing', 'T-1', 'building', 'Merge main first.')
+    assert state(store) == 'building'
+
+
+def builder_moves_it_built(store: Store) -> None:
+    session(store, 'builder', 'builder')
+    tickets.move(store, agent(store, 'builder'), 'thing', 'T-1', 'built', 'Checked: make check passes.')
+
+
+def test_a_builder_cannot_move_a_sent_back_ticket_built_at_the_same_commit(
+    store: Store, project: str
+) -> None:
+    sent_back_at(store, FIRST)
+    with pytest.raises(Refused, match='T-1 was sent back') as told:
+        builder_moves_it_built(store)
+    assert REVIEW in str(told.value)
+    assert 'wait and try again' not in str(told.value)
+    assert state(store) == 'building'
+
+
+def test_a_new_commit_lets_the_builder_move_it_built(store: Store, project: str) -> None:
+    sent_back_at(store, FIRST)
+    sees(store, SECOND)
+    builder_moves_it_built(store)
+    assert state(store) == 'built'
+
+
+def test_the_owner_moves_a_sent_back_ticket_built_without_a_new_commit(store: Store, project: str) -> None:
+    sent_back_at(store, FIRST)
+    tickets.move(store, OWNER, 'thing', 'T-1', 'built', 'The cause was on the machine, not the branch.')
+    assert state(store) == 'built'
+
+
+def test_the_orchestrator_moves_a_sent_back_ticket_built_without_a_new_commit(
+    store: Store, project: str
+) -> None:
+    sent_back_at(store, FIRST)
+    store.add(
+        'sessions', id='lead', project='thing', ticket=None, machine='box', role=crew.ORCHESTRATOR,
+        name='Orchestrator', state='working', ours=1, started=now(), updated=now(),
+    )  # fmt: skip
+    tickets.move(
+        store, agent(store, 'lead'), 'thing', 'T-1', 'built', 'Same commit; cause outside the branch.'
+    )
+    assert state(store) == 'built'
+
+
+def test_a_machine_that_has_not_reported_lately_means_wait_and_try_again(store: Store, project: str) -> None:
+    sent_back_at(store, FIRST)
+    store.set('machines', {'id': 'box'}, seen=now() - 3600)
+    with pytest.raises(Refused, match='wait and try again'):
+        builder_moves_it_built(store)
+    assert state(store) == 'building'
+
+
+def test_a_new_commit_on_a_machine_that_is_quiet_is_not_yet_a_yes(store: Store, project: str) -> None:
+    sent_back_at(store, FIRST)
+    sees(store, SECOND)
+    store.set('machines', {'id': 'box'}, seen=now() - 3600)
+    with pytest.raises(Refused, match='wait and try again'):
+        builder_moves_it_built(store)
+    assert state(store) == 'building'
+
+
+def test_no_machine_that_sees_the_branch_means_wait_and_try_again(store: Store, project: str) -> None:
+    sent_back_at(store, FIRST)
+    store.run('DELETE FROM branches WHERE project = ?', 'thing')
+    with pytest.raises(Refused, match='wait and try again'):
+        builder_moves_it_built(store)
+    assert state(store) == 'building'
+
+
+def test_a_ticket_never_sent_back_is_built_as_before(store: Store, project: str) -> None:
+    floor.hello(store, 'box', BOX)
+    tickets.add(store, OWNER, 'thing', 'Build it', key='T-1', state='building', branch='story/T-1')
+    sees(store, FIRST)
+    builder_moves_it_built(store)
+    assert state(store) == 'built'
+
+
+def test_the_builder_is_told_the_last_review_first(store: Store, project: str) -> None:
+    sent_back_at(store, FIRST)
+    prompt = floor._ticket_prompt(
+        store, tickets.get(store, 'thing', 'T-1'), projects.get(store, 'thing')['settings'], ''
+    )
+    assert prompt.startswith('The last review sent this ticket back')
+    assert prompt.index(REVIEW) < prompt.index('Your ticket is T-1')

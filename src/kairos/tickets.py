@@ -19,6 +19,8 @@ EDITABLE: Shape = {
 NEW: Shape = {'key': str, 'state': str, **EDITABLE}
 CHANGE: Shape = {'version': int, **EDITABLE}
 _KEY = re.compile(r'[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)+')
+LATELY = 60.0  # seconds: a machine that reported longer ago has not reported lately (floor.ON is this too)
+REVIEW = 2000  # signs of what a review asked for, kept with the ticket it sent back
 
 
 class Unproven(Refused):
@@ -552,30 +554,98 @@ def move(
             raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
         if target['column'] == 'closed':
             _check_closes(store, who, project, ticket, state, why)
-        _stand(store, project, settings, ticket, target)
+        actor = asked or who
+        reviewed = _reviewed(settings, target)
+        if reviewed and not (_is_somebody(actor) or _is_lead(store, actor)):
+            _check_seen_since(store, project, ticket, target)
+        sent = _sent_back(store, actor, project, settings, ticket, target, why)
+        _stand(store, project, settings, ticket, target, sent_back=sent or ({} if reviewed else None))
         text = f'{target["title"]}{": " + why if why else ""}'
         note(store, project, key, 'move', text, asked or who, why, state=target['title'])
     store.tell(project, 'tickets')
     return get(store, project, key)
 
 
-def _stand(store: Store, project: str, settings: Row, ticket: Row, target: Row) -> None:
+def _stand(
+    store: Store, project: str, settings: Row, ticket: Row, target: Row, sent_back: Row | None = None
+) -> None:
     """The ticket stands in the state `target` from here on. Closed, or moved back to the backlog, its
-    session no longer has it."""
+    session no longer has it. `sent_back`: what a review sent it back with, when a move says so; None keeps
+    what it had, and a closed ticket has none."""
     key = ticket['key']
     stays = target['column'] == 'active' or _is_away(store, ticket['session'])
     session = ticket['session'] if stays else None
     if session is None:  # a session somebody opened by hand no longer shows it as its own
         _put_down(store, project, key)
+    closed = target['column'] == 'closed'
     store.set(
         'tickets',
         {'project': project, 'key': key},
         state=target['id'],
         session=session,
         assignee=_still_for(settings, ticket),
-        unproven={} if target['column'] == 'closed' else ticket['unproven'],
+        unproven={} if closed else ticket['unproven'],
+        sent_back=({} if closed else ticket['sent_back']) if sent_back is None else sent_back,
         version=ticket['version'] + 1,
         updated=now(),
+    )
+
+
+def _reviewed(settings: Row, target: Row) -> bool:
+    """A state a reviewer works on: an active one whose worker is not a builder. Built, here."""
+    role = settings['workers'].get(target['id'])
+    return target['column'] == 'active' and bool(role) and role not in builder_roles(settings)
+
+
+def _sent_back(
+    store: Store, actor: Who, project: str, settings: Row, ticket: Row, target: Row, why: str
+) -> Row | None:
+    """The review that sends the ticket back: the reviewer's session moves it from its state to an earlier
+    active one. Kept with it: the commits the machines see of its branch now, and what the review asked, which
+    is its last comment, or else the words of the move."""
+    if not actor.session or target['column'] != 'active':
+        return None
+    role = settings['workers'].get(ticket['state'])
+    seat = store.one('SELECT role FROM sessions WHERE id = ?', actor.session)
+    if not role or role in builder_roles(settings) or seat is None or seat['role'] != role:
+        return None
+    ids = [s['id'] for s in settings['states']]
+    if ids.index(target['id']) >= ids.index(ticket['state']):
+        return None
+    said = store.one(
+        "SELECT text FROM activity WHERE project = ? AND ticket = ? AND kind = 'comment'"
+        ' ORDER BY id DESC LIMIT 1',
+        project,
+        ticket['key'],
+    )
+    review = (said['text'] if said else '') or why.strip() or 'Sent back, with no words.'
+    commits = set().union(*(one['commits'] for one in landed.reports(store, project, ticket['branch'])))
+    return {'commits': sorted(commits), 'review': review[:REVIEW]}
+
+
+def _check_seen_since(store: Store, project: str, ticket: Row, target: Row) -> None:
+    """A ticket a review sent back goes on only once a machine sees a commit of its branch that was not there
+    at that review. A machine that has not reported lately may have one: then nothing is said yes, and the
+    answer is to wait. A ticket that no review sent back, or whose project has no repository, is not held."""
+    record = ticket['sent_back']
+    if not record or not ticket['branch'] or not projects.get(store, project)['repo']:
+        return
+    key, branch = ticket['key'], ticket['branch']
+    reports = landed.reports(store, project, branch)
+    lately = [one for one in reports if now() - one['seen'] < LATELY]
+    if any(one['commits'] - set(record['commits']) for one in lately):
+        return
+    if not lately or len(lately) < len(reports):
+        raise Refused(
+            f'{key} was sent back, and no machine has reported {branch} lately, so it cannot be seen yet'
+            ' whether there is a commit since the review. Please wait and try again.',
+            409,
+        )
+    raise Refused(
+        f'{key} was sent back, and {branch} has no commit since the review, as the machines see it. The'
+        f' review asked: {record["review"]} Repair that, commit it on {branch}, and then move the ticket to'
+        f' {target["title"]}.',
+        409,
     )
 
 
