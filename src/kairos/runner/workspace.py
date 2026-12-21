@@ -204,18 +204,21 @@ def _admin_of(main: Path, folder: Path) -> Path:
 
 # What the runner says of a git call that failed while it carried the owner's credential helper. Git's own
 # text is read only to choose one of these, and is kept nowhere: a helper can print its own words in pieces.
+# No sentence shows an address: the project's address stands in its settings, and is named by its name only.
 SIGN_IN_FAULT = (
-    'The server of {where} asks for a sign-in, and it was refused, or the credential helper of this '
-    "machine's ~/.gitconfig for it failed or gave none. Make a helper for that address there work, or give "
-    'the project an ssh (git@) address with an ssh key, and start again.'
+    "The server of this project's repository asks for a sign-in, and it was refused, or the credential "
+    "helper of this machine's ~/.gitconfig for it failed or gave none. Make a helper that works for it "
+    'there, or give the project an ssh (git@) address with an ssh key, and start again. Its address stands '
+    'in the settings of the project.'
 )
 NO_ANSWER_FAULT = (
-    'The server of {where} did not answer this machine. Check from this machine that the address answers, '
-    'and start again.'
+    "The server of this project's repository did not answer this machine. Check from this machine that its "
+    'address answers, and start again. Its address stands in the settings of the project.'
 )
 OTHER_FAULT = (
-    "git could not do what the runner asked for {where}; the runner keeps no more of git's words than this. "
-    'Check the address and git on this machine, and start again.'
+    "git could not do what the runner asked for this project's repository, and the runner keeps no more "
+    "of git's words than this. Check its address and git on this machine, and start again. Its address "
+    'stands in the settings of the project.'
 )
 _SIGN_IN_WORDS = (
     'terminal prompts disabled',
@@ -240,35 +243,18 @@ _NO_ANSWER_WORDS = (
 )
 
 
-def _address_of(words: Sequence[str]) -> str:
-    """The address a git call names: the word after `--`, or nothing when it names none."""
-    return words[words.index('--') + 1] if '--' in words and words.index('--') + 1 < len(words) else ''
-
-
-def _shown(address: str) -> str:
-    """An address as the runner says it: a sign-in in it is taken off, and so is any query."""
-    if not address:
-        return 'the repository of the project'
-    scheme, sep, rest = address.partition('://')
-    if not sep:  # an ssh address such as git@host:path: the part before its `@` is the user
-        return address.rpartition('@')[2]
-    head, slash, tail = rest.partition('/')
-    return f'{scheme}://{head.rpartition("@")[2]}{slash}{tail.split("?")[0]}'
-
-
 def failure_said(words: Sequence[str], stderr: str, tail: int = 600) -> str:
     """What the runner says of a git call that failed. A call that carried the owner's credential helper says
-    only the runner's own words: one of three, for the fault, with the address without any sign-in. Any other
-    call says git's text, as before."""
+    only the runner's own words: one of three, for the fault, and no address. Any other call says git's text,
+    as before."""
     if not _helper_pairs():
         return f'git {words[0]}: {stderr.strip()[-tail:]}'
-    where = _shown(_address_of(words))
     text = stderr.lower()
     if any(word.lower() in text for word in _SIGN_IN_WORDS):
-        return SIGN_IN_FAULT.format(where=where)
+        return SIGN_IN_FAULT
     if any(word.lower() in text for word in _NO_ANSWER_WORDS):
-        return NO_ANSWER_FAULT.format(where=where)
-    return OTHER_FAULT.format(where=where)
+        return NO_ANSWER_FAULT
+    return OTHER_FAULT
 
 
 def _git_run(

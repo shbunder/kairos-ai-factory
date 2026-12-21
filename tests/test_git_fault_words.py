@@ -1,10 +1,10 @@
 """What the runner says when git fails while it carries the owner's credential helper. Git's own words, and
-the words a helper prints, are kept nowhere: the runner says one of its own sentences, with the address and
-no sign-in in it. Three helpers are tried against the made-up https server of test_https_sign_in: one that
-is missing, one that prints its own text in pieces, and one whose credentials the server refuses. Each is
-looked at where the words go: the error the runner raises (its log line is that text, and the settings
-page's fetch status is the same), and the push check the hub gets. The challenger's reading and the cloud's
-git are looked at too."""
+the words a helper prints, are kept nowhere: the runner says one of its own sentences, which name no
+address and no sign-in in it. Three helpers are tried against the made-up https server of
+test_https_sign_in: one that is missing, one that prints its own text in pieces, and one whose credentials
+the server refuses. Each is looked at where the words go: the error the runner raises (its log line is that
+text, and the settings page's fetch status is the same), and the push check the hub gets. The challenger's
+reading and the cloud's git are looked at too."""
 
 import os
 from pathlib import Path
@@ -62,7 +62,7 @@ def assert_only_kairos_words(said: str, *forbidden: str) -> None:
 
 def test_a_missing_helper_says_only_the_runners_words(server: str, tmp_path: Path) -> None:
     """The owner's helper is not there. The error, its log line and the push status say the sign-in sentence,
-    with the address, and nothing of git's words or the path of the helper."""
+    and nothing of git's words or the path of the helper."""
     gives = helper(tmp_path, 'gives', GIVES)
     write_gitconfig(f'[credential]\n\thelper = {gives}\n')
     ws = spaces(tmp_path)
@@ -72,10 +72,10 @@ def test_a_missing_helper_says_only_the_runners_words(server: str, tmp_path: Pat
     with pytest.raises(Refused) as no:
         ws.refresh(PROJECT, server)
 
-    assert no.value.said == SIGN_IN_FAULT.format(where=server)
+    assert no.value.said == SIGN_IN_FAULT
     assert_only_kairos_words(no.value.said)
     pushed = ws.cannot_push(PROJECT, server, session_environment())  # the settings check, on the clone
-    assert pushed == SIGN_IN_FAULT.format(where=server)
+    assert pushed == SIGN_IN_FAULT
     assert_only_kairos_words(pushed)
 
 
@@ -93,10 +93,10 @@ def test_a_helper_that_prints_its_own_text_in_pieces_says_only_the_runners_words
     with pytest.raises(Refused) as no:
         ws.refresh(PROJECT, server)
 
-    assert no.value.said == SIGN_IN_FAULT.format(where=server)
+    assert no.value.said == SIGN_IN_FAULT
     assert_only_kairos_words(no.value.said)
     pushed = ws.cannot_push(PROJECT, server, session_environment())
-    assert pushed == SIGN_IN_FAULT.format(where=server)
+    assert pushed == SIGN_IN_FAULT
     assert_only_kairos_words(pushed)
 
 
@@ -109,12 +109,12 @@ def test_a_helper_the_server_refuses_says_only_the_runners_words(server: str, tm
     with pytest.raises(Refused) as no:
         ws.refresh(PROJECT, server)
 
-    assert no.value.said == SIGN_IN_FAULT.format(where=server)
+    assert no.value.said == SIGN_IN_FAULT
     assert_only_kairos_words(no.value.said, 'Authentication failed')
 
 
-def test_no_answer_says_the_no_answer_sentence_with_the_address_and_no_sign_in(tmp_path: Path) -> None:
-    """A helper is there and the address does not answer. The address is shown without its sign-in."""
+def test_no_answer_says_the_no_answer_sentence_and_no_address(tmp_path: Path) -> None:
+    """A helper is there and the address does not answer: the sentence names no address, sign-in or not."""
     gives = helper(tmp_path, 'gives', GIVES)
     write_gitconfig(f'[credential "https://127.0.0.1:9"]\n\thelper = {gives}\n')
     ws = spaces(tmp_path)
@@ -123,7 +123,7 @@ def test_no_answer_says_the_no_answer_sentence_with_the_address_and_no_sign_in(t
     with pytest.raises(Refused) as no:
         ws.refresh(PROJECT, address)
 
-    assert no.value.said == NO_ANSWER_FAULT.format(where='https://127.0.0.1:9/thing.git')
+    assert no.value.said == NO_ANSWER_FAULT
     assert USER not in no.value.said and PASSWORD not in no.value.said
 
 
@@ -137,7 +137,7 @@ def test_something_else_says_the_other_sentence(tmp_path: Path) -> None:
     with pytest.raises(Refused) as no:
         ws.refresh(PROJECT, address)
 
-    assert no.value.said == OTHER_FAULT.format(where=address)
+    assert no.value.said == OTHER_FAULT
 
 
 def test_the_challengers_reading_says_no_words_of_the_helper(tmp_path: Path) -> None:
@@ -173,5 +173,80 @@ def test_the_cloud_says_the_runners_words_when_its_git_fails(server: str, tmp_pa
     with pytest.raises(RuntimeError) as problem:
         cloud.git('fetch', '--quiet', server)
 
-    assert str(problem.value) == SIGN_IN_FAULT.format(where='the repository of the project')
+    assert str(problem.value) == SIGN_IN_FAULT
     assert_only_kairos_words(str(problem.value))
+
+
+# A sign-in written oddly, with a space, a "/", an "@" and a "%". Git reads an address only when the sign-in
+# is percent-encoded (a raw "/" ends its host part), so both written forms are tried: the decoded pieces and
+# the encoded ones must be in none of the runner's words.
+ODD_USER = 'made up/user@x'
+ODD_PASSWORD = 'sekret/pa@ss%word x'
+ENCODED_USER = 'made%20up%2Fuser%40x'
+ENCODED_PASSWORD = 'sekret%2Fpa%40ss%25word%20x'
+ODD_PIECES = (
+    'made up',
+    'user@x',
+    'made%20up',
+    'user%40x',
+    'sekret',
+    'pa@ss',
+    'pa%40ss',
+    '%word',
+    '%25word',
+    'word x',
+    'word%20x',
+    'sekret/pa@ss%word x',
+    ENCODED_PASSWORD,
+    ENCODED_USER,
+)
+
+
+@pytest.mark.parametrize('kind', ['refused', 'no answer', 'other'])
+def test_an_odd_address_with_a_sign_in_shows_none_of_the_sign_in(
+    server: str, tmp_path: Path, kind: str
+) -> None:
+    """An address with a sign-in written oddly, through each kind of fault. No piece of the sign-in is in the
+    error the runner raises (the log line is the same text), nor in the push status the hub gets: the
+    sentences name no address at all."""
+    gives = helper(tmp_path, 'gives', GIVES)
+    write_gitconfig(f'[credential]\n\thelper = {gives}\n')
+    ws = spaces(tmp_path)
+    ws.refresh(PROJECT, server)  # the clone exists, so the settings check runs on it
+    host = server.split('/thing.git')[0].split('://')[1]
+    address = {
+        'refused': f'https://{ENCODED_USER}:{ENCODED_PASSWORD}@{host}/thing.git',
+        'no answer': f'https://{ENCODED_USER}:{ENCODED_PASSWORD}@127.0.0.1:9/thing.git',
+        # a name the made-up certificate does not cover: a TLS fault, which is none of the other kinds
+        'other': f'https://{ENCODED_USER}:{ENCODED_PASSWORD}@localhost:{host.split(":")[1]}/thing.git',
+    }[kind]
+
+    with pytest.raises(Refused) as no:
+        ws.refresh(PROJECT, address)
+    pushed = ws.cannot_push(PROJECT, address, session_environment())
+
+    expected = {'refused': SIGN_IN_FAULT, 'no answer': NO_ANSWER_FAULT, 'other': OTHER_FAULT}[kind]
+    assert no.value.said == expected, no.value.said
+    assert pushed == expected, pushed
+    for text in (no.value.said, pushed):
+        for piece in ODD_PIECES:
+            assert piece not in text, f'a piece of the sign-in is in what the runner says: {piece!r}'
+
+
+def test_a_raw_odd_address_with_a_sign_in_shows_none_of_the_sign_in(server: str, tmp_path: Path) -> None:
+    """The same sign-in written raw, which git cannot read: whatever git says of it, no piece of the sign-in
+    is in what the runner raises or what the hub gets."""
+    gives = helper(tmp_path, 'gives', GIVES)
+    write_gitconfig(f'[credential]\n\thelper = {gives}\n')
+    ws = spaces(tmp_path)
+    ws.refresh(PROJECT, server)
+    address = f'https://{ODD_USER}:{ODD_PASSWORD}@127.0.0.1:9/thing.git'
+
+    with pytest.raises(Refused) as no:
+        ws.refresh(PROJECT, address)
+    pushed = ws.cannot_push(PROJECT, address, session_environment())
+
+    for text in (no.value.said, pushed):
+        assert text in (SIGN_IN_FAULT, NO_ANSWER_FAULT, OTHER_FAULT), text
+        for piece in ODD_PIECES:
+            assert piece not in text, f'a piece of the sign-in is in what the runner says: {piece!r}'
