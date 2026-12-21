@@ -1,7 +1,8 @@
 // The one place on the page to talk to the orchestrator, with the log of what it was told and said. It runs as a
 // session on one of the machines.
-import { html, useRef, useState, useEffect, Icon, useData, act, Markdown, Say, ago, mayRule } from './lib.js';
-import { orchestratorNow } from './orchestrator.js';
+import { html, useRef, useState, useEffect, Icon, useData, act, go, Markdown, Say, ago, mayRule } from './lib.js';
+import { typed, type } from './typed.js';
+import { orchestratorNow, aboutIn, withoutAbout, aboutWords } from './orchestrator.js';
 
 const Shut = ({ close }) => html`<button class="tool" title="Close the chat" aria-label="Close the chat" onClick=${close}><${Icon} name="x" size=${15} /></button>`;
 
@@ -23,6 +24,15 @@ function Talk({ project, overview, sessions, asks, name }) {
   const down = () => { near.current = true; setBelow(false); end.current.scrollTop = end.current.scrollHeight; };
   const moved = (e) => { const el = e.currentTarget; near.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; setBelow(!near.current); };
   useEffect(() => { if (end.current && near.current) down(); }, [count, data?.session?.state]);
+  // From the card of a question: its number stands ready to ask about, before what was typed already.
+  const about = aboutIn(location.search);
+  const asked = about && asks.find((a) => a.id === about);
+  useEffect(() => {
+    if (!about) return;
+    const where = `${overview.me.id} ${path}`;
+    if (asked && !typed(where).includes(aboutWords(asked))) type(where, aboutWords(asked) + typed(where));
+    go(withoutAbout(location.pathname + location.search), true, true);
+  }, [about, !!asked]);
   const one = data?.session;
   const able = overview.machines.some((m) => m.on);
   const now = orchestratorNow({ sessions, asks, on: able, machines: overview.machines });
