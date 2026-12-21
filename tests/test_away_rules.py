@@ -87,6 +87,7 @@ def test_a_key_ended_during_a_far_start_keeps_the_ticket_while_its_work_goes_on(
     real_give = it.runner._give
 
     def give_after_the_key_ends(running: Any, text: str, job: str) -> None:
+        it.store.run("UPDATE keys SET revoked = 1 WHERE kind = 'machine' AND name = 'box'")  # its key ends
         floor.leave(it.store, 'box')
         seen.append(floor.session(it.store, running.id))  # what the hub holds at that moment
         real_give(running, text, job)

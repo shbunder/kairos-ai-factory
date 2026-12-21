@@ -602,11 +602,12 @@ def _sent_back(
 ) -> Row | None:
     """The review that sends the ticket back: the reviewer's session moves it from its state to an earlier
     active one. Kept with it: the commits the machines see of its branch now, and what the review asked, which
-    is its last comment, or else the words of the move."""
+    is the last comment this reviewer's session wrote, or else the words of the move. Other people's comments
+    are not its review."""
     if not actor.session or target['column'] != 'active':
         return None
     role = settings['workers'].get(ticket['state'])
-    seat = store.one('SELECT role FROM sessions WHERE id = ?', actor.session)
+    seat = store.one('SELECT role, started FROM sessions WHERE id = ?', actor.session)
     if not role or role in builder_roles(settings) or seat is None or seat['role'] != role:
         return None
     ids = [s['id'] for s in settings['states']]
@@ -614,9 +615,12 @@ def _sent_back(
         return None
     said = store.one(
         "SELECT text FROM activity WHERE project = ? AND ticket = ? AND kind = 'comment'"
-        ' ORDER BY id DESC LIMIT 1',
+        ' AND by = ? AND speaker = ? AND at >= ? ORDER BY id DESC LIMIT 1',
         project,
         ticket['key'],
+        actor.name,
+        actor.kind,
+        seat['started'] or 0,
     )
     review = (said['text'] if said else '') or why.strip() or 'Sent back, with no words.'
     commits = set().union(*(one['commits'] for one in landed.reports(store, project, ticket['branch'])))

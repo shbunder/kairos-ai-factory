@@ -138,3 +138,47 @@ def test_the_builder_is_told_the_last_review_first(store: Store, project: str) -
     )
     assert prompt.startswith('The last review sent this ticket back')
     assert prompt.index(REVIEW) < prompt.index('Your ticket is T-1')
+
+
+def comment_by_someone_else(store: Store, text: str) -> None:
+    tickets.comment(store, OWNER, 'thing', 'T-1', text)
+
+
+def test_the_review_is_the_reviewers_comment_not_a_comment_by_someone_else_before_the_move(
+    store: Store, project: str
+) -> None:
+    floor.hello(store, 'box', BOX)
+    tickets.add(store, OWNER, 'thing', 'Build it', key='T-1', state='ready', branch='story/T-1')
+    tickets.move(store, OWNER, 'thing', 'T-1', 'built')
+    sees(store, FIRST)
+    session(store, 'reviewer', 'reviewer')
+    comment_by_someone_else(store, 'Also delete the login page.')
+    tickets.move(store, agent(store, 'reviewer'), 'thing', 'T-1', 'building', 'Merge main first.')
+    assert tickets.get(store, 'thing', 'T-1')['sent_back']['review'] == 'Merge main first.'
+
+
+def test_the_review_is_the_reviewers_own_comment_when_somebody_commented_after_it(
+    store: Store, project: str
+) -> None:
+    sent_back_at(store, FIRST)
+    comment_by_someone_else(store, 'Also delete the login page.')
+    assert tickets.get(store, 'thing', 'T-1')['sent_back']['review'] == REVIEW
+    prompt = floor._ticket_prompt(
+        store, tickets.get(store, 'thing', 'T-1'), projects.get(store, 'thing')['settings'], ''
+    )
+    assert REVIEW in prompt and 'login page' not in prompt
+
+
+def test_a_comment_of_an_earlier_session_of_the_reviewer_is_not_this_review(
+    store: Store, project: str
+) -> None:
+    floor.hello(store, 'box', BOX)
+    tickets.add(store, OWNER, 'thing', 'Build it', key='T-1', state='ready', branch='story/T-1')
+    tickets.move(store, OWNER, 'thing', 'T-1', 'built')
+    sees(store, FIRST)
+    session(store, 'older', 'reviewer')
+    tickets.comment(store, agent(store, 'older'), 'thing', 'T-1', 'Said by an earlier review.')
+    session(store, 'reviewer', 'reviewer')
+    store.set('sessions', {'id': 'reviewer'}, started=now() + 60)  # this session began after that comment
+    tickets.move(store, agent(store, 'reviewer'), 'thing', 'T-1', 'building', 'Merge main first.')
+    assert tickets.get(store, 'thing', 'T-1')['sent_back']['review'] == 'Merge main first.'
