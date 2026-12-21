@@ -3,9 +3,14 @@
 Everything stays under the runner's own root. Checkouts the owner uses are never touched.
 
 Every git call the runner makes names the git folder the runner owns for the folder it works on, with
-`--git-dir` and `--work-tree` (`git_words`), and reads no git config but its own. A session can write the
-`.git` of its folder and point it at a folder of its own, where a `core.fsmonitor` or a hook would run, so
-that `.git` is never named by the runner.
+`--git-dir` and `--work-tree` (`git_words`). A session can write the `.git` of its folder and point it at a
+folder of its own, where a `core.fsmonitor` or a hook would run, so that `.git` is never named by the runner.
+The runner fetches from the address the hub gave for the project, and takes main and what is pushed from the
+tips its last fetch recorded, never from a ref a session can move.
+
+Not closed here: the git configuration of a clone. A session can write it (the clone's own, which its
+worktrees share, and a copy's in `once-git`), and the runner's git reads it. Closing that is KAI-227, until
+sessions have a user of their own. docs/how-it-works.md says the same.
 """
 
 import os
@@ -49,6 +54,14 @@ INERT = ('output-styles', 'rules')
 # Where git is told to push from such a copy: no address, and it says why.
 NO_PUSH = '/a-session-on-a-schedule-does-not-push'
 NO_PUSH_HOOK = '#!/bin/sh\necho "A session on a schedule does not push." >&2\nexit 1\n'
+# An https address that asks for a sign-in. The runner reads no sign-in from the git settings of the user (a
+# credential helper there would run a program a session can write), so the project is refused with this.
+HTTPS_SIGN_IN = (
+    'The repository of this project is at an https address that asks for a sign-in, and the runner does not '
+    'use a sign-in kept in the git settings of this machine: give the project a repository address that '
+    'needs none, such as one that begins with git@ and signs in with an ssh key, and start again.'
+)
+SIGN_IN_WORDS = ('terminal prompts disabled', 'could not read Username', 'Authentication failed')
 
 
 def git_dir_of(folder: Path) -> Path:
@@ -153,25 +166,30 @@ class Workspaces:
         return self.root / project / MAIN
 
     def refresh(self, project: str, repo: str) -> Path:
-        """The project's clone, with what is new on the server of the repository. Records what each branch of
-        the server is, as this fetch found it: that is what main means to the runner from here on."""
+        """The project's clone, with what is new on the server at `repo`, the address the hub gave. Records
+        what each branch of that server is, as this fetch found it: that is what main means to the runner from
+        here on. The clone's `origin` is not used: a session can change its address."""
         folder = self.clone(project)
         with self._lock:
             if not (folder / '.git').exists():
                 folder.parent.mkdir(parents=True, exist_ok=True)
-                self._in_root(folder.parent, 'clone', '--quiet', '--', repo, folder.name)
+                _from_server(
+                    repo, lambda: self._in_root(folder.parent, 'clone', '--quiet', '--', repo, folder.name)
+                )
             for given, used in self.rewrite.items():  # the sessions that work here use git themselves
                 self._git(folder, 'config', f'url.{used}.insteadOf', given)
-            self._git(folder, 'fetch', '--quiet', '--prune', 'origin')
-            self._tips[project] = self._remote_tips(folder)
+            self._tips[project] = _from_server(repo, lambda: self._fetch(folder, repo))
         return folder
 
-    def _remote_tips(self, main: Path) -> dict[str, str]:
-        lines = self._git(main, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/remotes/origin')
-        return {
-            name.removeprefix('refs/remotes/origin/'): commit
-            for name, commit in (line.split() for line in lines.splitlines())
-        }
+    def _fetch(self, folder: Path, repo: str) -> dict[str, str]:
+        """Fetches every branch of `repo`, and returns the commit each branch is on the server. The branches
+        are listed first: the fetch brings the commits they name, so each one is in the clone, or it fails."""
+        tips = {}
+        for line in self._git(folder, 'ls-remote', '--heads', '--', repo).splitlines():
+            commit, name = line.split('\t')
+            tips[name.removeprefix('refs/heads/')] = commit
+        self._git(folder, 'fetch', '--quiet', '--prune', '--', repo, '+refs/heads/*:refs/remotes/origin/*')
+        return tips
 
     def _tip(self, project: str, base: str) -> str:
         """The commit the main branch of the server was at, at the last fetch of the runner."""
@@ -180,16 +198,17 @@ class Workspaces:
             raise Refused(f'The branch {base} of the project could not be read: fetch it first.')
         return tip
 
-    def cannot_push(self, project: str, environ: Mapping[str, str]) -> str:
+    def cannot_push(self, project: str, repo: str, environ: Mapping[str, str]) -> str:
         """Why a session here could not push its work, or nothing. `environ` is what a session is given, so
-        the push is tried the way a session's is. Asks the repository's server and sends nothing."""
+        the push is tried the way a session's is, to the address the hub gave. Sends nothing."""
         try:
             self._git(
                 self.clone(project),
                 'push',
                 '--dry-run',
                 '--quiet',
-                'origin',
+                '--',
+                repo,
                 'HEAD:refs/heads/kairos/try',
                 wait=60,
                 environ=environ,
@@ -216,19 +235,19 @@ class Workspaces:
             if folder.is_dir() and _known_worktree(main, folder):
                 return folder
             self._git(main, 'worktree', 'prune')
-            known = self._git(main, 'for-each-ref', '--format=%(refname)')
+            known = self._git(main, 'for-each-ref', '--format=%(refname)', 'refs/heads')
             if f'refs/heads/{branch}' in known.splitlines():
                 self._git(main, 'worktree', 'add', '--quiet', str(folder), branch)
-            else:
-                there = f'refs/remotes/origin/{branch}' in known.splitlines()
-                start = f'origin/{branch}' if there else self._tip(project, base)
+            else:  # the server's commit of the branch, as the last fetch recorded it, else main
+                start = self._tips.get(project, {}).get(branch) or self._tip(project, base)
                 self._git(main, 'worktree', 'add', '--quiet', '--no-track', '-b', branch, str(folder), start)
         return folder
 
     def for_once(self, project: str, repo: str, base: str, session: str) -> Path:
         """A copy of its own for a session on a schedule, on the newest main branch and on no branch. Its
-        commits and branches reach no other folder here, and its git folder is the runner's, in `once-git`, so
-        nothing the copy holds can point git elsewhere. A push is refused twice: by a hook, and, for when
+        commits and branches reach no other folder here. Its git folder is the runner's, in `once-git`, not in
+        the copy, so a `.git` the session writes points nowhere the runner reads. Its configuration is in that
+        git folder and the session can write it (KAI-227). A push is refused twice: by a hook, and, for when
         hooks are skipped, because git rewrites every address it pushes to into none. That stops a mistake.
         It does not stop a session that means to: it works as the user of this machine, with that user's
         git. What gets through stands in docs/how-it-works.md."""
@@ -349,23 +368,24 @@ class Workspaces:
             return []
         tip = self._tip(project, base)
         folders = self._folders(main)
-        parts = '%(refname)%09%(objectname)%09%(committerdate:unix)%09%(contents:subject)'
-        lines = self._git(main, 'for-each-ref', f'--format={parts}', 'refs/heads', 'refs/remotes/origin')
+        server = self._tips.get(project, {})  # each branch of the server, as the last fetch recorded it
+        when = self._commits(main, set(server.values()))  # the commit's time and subject, for those
+        parts = '%(refname:strip=2)%09%(objectname)%09%(committerdate:unix)%09%(contents:subject)'
+        lines = self._git(main, 'for-each-ref', f'--format={parts}', 'refs/heads')
+        here: dict[str, tuple[str, int, str]] = {}  # the branches of this clone
+        for line in lines.splitlines():
+            name, commit, at, subject = line.split('\t', 3)
+            here[name] = (commit, int(at), subject)
         found: dict[str, Row] = {}
-        server: dict[str, Row] = {}  # the commit each branch has there
-        for line in sorted(lines.splitlines(), reverse=True):  # remotes first, then what is here wins
-            ref, commit, at, subject = line.split('\t', 3)
-            name = re.sub(r'^refs/(heads|remotes/origin)/', '', ref)
-            if name in ('HEAD', base):
-                continue
+        for name in sorted((set(here) | set(server)) - {'HEAD', base}):
+            if name in here:
+                commit, at, subject = here[name]
+            else:
+                commit = server[name]
+                at, subject = when[commit]
             ahead, behind = self._distance(main, tip, commit)
-            one = {
-                'commit': commit, 'at': int(at), 'ahead': ahead,
-                'landed': not ahead or self._is_in(main, tip, commit),
-            }  # fmt: skip
-            if ref.startswith('refs/remotes'):
-                server[name] = one
-            there = server.get(name)
+            one = self._state(main, tip, commit, at)
+            there = self._state(main, tip, server[name], when[server[name]][0]) if name in server else None
             found[name] = {
                 'name': name, **one, 'subject': subject[:200], 'behind': behind,
                 'files': self._files(main, tip, commit) if ahead else [],
@@ -375,6 +395,25 @@ class Workspaces:
                 'folder': folders.get(name, ''), 'dirty': self._dirty(folders.get(name)),
             }  # fmt: skip
         return list(found.values())
+
+    def _state(self, main: Path, tip: str, commit: str, at: int) -> Row:
+        ahead, _ = self._distance(main, tip, commit)
+        return {
+            'commit': commit, 'at': at, 'ahead': ahead,
+            'landed': not ahead or self._is_in(main, tip, commit),
+        }  # fmt: skip
+
+    def _commits(self, main: Path, commits: set[str]) -> dict[str, tuple[int, str]]:
+        """The committer time and the subject of each commit given, as git has them in the clone."""
+        if not commits:
+            return {}
+        lines = self._git(
+            main, 'log', '--no-walk=unsorted', '--format=%H%x09%ct%x09%s', *sorted(commits), '--'
+        )
+        return {
+            sha: (int(at), subject)
+            for sha, at, subject in (line.split('\t', 2) for line in lines.splitlines())
+        }
 
     def _folders(self, main: Path) -> dict[str, str]:
         out, here = {}, ''
@@ -421,18 +460,21 @@ class Workspaces:
 
     def tidy(self, project: str, base: str, closed: list[str]) -> list[str]:
         """Removes the folders of finished branches: nothing uncommitted, and everything in the repository.
-        The folder is removed as files, and never by git inside it: git would read the `.git` the session
-        wrote. The clone then forgets the worktree."""
+        "In the repository" means in a commit the server had at the last fetch of the runner, so a ref a
+        session moved changes nothing here. A branch with no recorded tip has nothing pushed. The folder is
+        removed as files, and never by git inside it: git would read the `.git` the session wrote. The clone
+        then forgets the worktree."""
         main = self.clone(project)
         gone = []
         with self._lock:
+            server = list(self._tips.get(project, {}).values())
             for branch, folder in self._folders(main).items():
                 where = Path(folder)
                 if branch not in closed or self.root not in where.parents or where.is_symlink():
                     continue
                 if self._dirty(folder):
                     continue
-                if self._git(main, 'rev-list', '--max-count=1', branch, '--not', '--remotes=origin'):
+                if self._git(main, 'rev-list', '--max-count=1', branch, '--not', *server):
                     continue
                 shutil.rmtree(where)
                 self._git(main, 'worktree', 'prune')
@@ -458,6 +500,17 @@ class Workspaces:
             machine.ask(*git_words(folder), 'remote', 'get-url', 'origin', folder=folder),
             machine.ask(*git_words(folder), 'branch', '--show-current', folder=folder),
         )
+
+
+def _from_server[T](repo: str, call: Callable[[], T]) -> T:
+    """What `call` gets from the server at `repo`. An https address that asks for a sign-in is refused with
+    one sentence that says what to do, instead of git's words."""
+    try:
+        return call()
+    except Refused as no:
+        if repo.startswith('https:') and any(word in no.said for word in SIGN_IN_WORDS):
+            raise Refused(HTTPS_SIGN_IN) from None
+        raise
 
 
 def _known_worktree(main: Path, folder: Path) -> bool:

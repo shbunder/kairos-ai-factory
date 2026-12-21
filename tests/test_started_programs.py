@@ -264,7 +264,7 @@ def test_the_check_of_a_push_has_none_of_the_leaks_and_the_push_works(stands: St
     real_git('commit', '--quiet', '-m', 'one', cwd=work)
     stands.wrap_git()
 
-    problem = Workspaces(tmp_path / 'work').cannot_push('thing', config().session_environment())
+    problem = Workspaces(tmp_path / 'work').cannot_push('thing', str(remote), config().session_environment())
 
     assert problem == ''
     assert not no_leaks(stands.wait('git'))

@@ -563,7 +563,9 @@ class Runner:
                     self.spaces.refresh(project['id'], project['repo'])
                     self._setup[project['id']] = {
                         'fetch': '',
-                        'push': self.spaces.cannot_push(project['id'], self.config.session_environment()),
+                        'push': self.spaces.cannot_push(
+                            project['id'], project['repo'], self.config.session_environment()
+                        ),
                     }
                     for gone in self.spaces.tidy(project['id'], project['branch'], project['closed']):
                         say(f'{project["id"]}: removed the folder of the finished branch {gone}')

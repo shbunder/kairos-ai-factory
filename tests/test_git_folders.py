@@ -18,6 +18,7 @@ import pytest
 
 import kairos.runner as runner_package
 from kairos.errors import Refused
+from kairos.runner import workspace
 from kairos.runner.agents.claude_cloud import NO_SETTINGS, Cloud
 from kairos.runner.workspace import Workspaces
 
@@ -192,6 +193,91 @@ def test_a_scheduled_clone_with_a_redirect_runs_no_program(spaces: tuple[Workspa
     assert ws.for_once(PROJECT, remote, 'main', 'S-1') == folder
 
     assert not marked(tmp, 'once')
+
+
+def test_a_changed_remote_address_changes_nothing_the_runner_takes_for_main(
+    spaces: tuple[Workspaces, str, Path],
+) -> None:
+    """A session points the `origin` of its folder's clone at another repository, whose main branch is made
+    up. The runner fetches from the address the hub gave, so main is still the one the server has."""
+    ws, remote, tmp = spaces
+    real = ws._tip(PROJECT, 'main')
+    folder = ws.for_branch(PROJECT, remote, 'main', 'story/T-7')
+    evil = tmp / 'evil'
+    evil.mkdir()
+    git(evil, 'init', '-q', '-b', 'main')
+    git(evil, 'commit', '-q', '--allow-empty', '-m', 'made up by a session')
+    git(folder, 'config', 'remote.origin.url', str(evil))
+
+    ws.refresh(PROJECT, remote)
+
+    assert ws._tip(PROJECT, 'main') == real
+
+
+def test_a_commit_is_pushed_only_if_the_server_had_it_at_the_last_fetch(
+    spaces: tuple[Workspaces, str, Path],
+) -> None:
+    """A session makes a commit on its branch, then points the server's branch in the shared refs at it. The
+    commit is not on the server, so the folder is kept (KAI-250), and the branch is not listed as pushed."""
+    ws, remote, _tmp = spaces
+    folder = ws.for_branch(PROJECT, remote, 'main', 'story/T-11')
+    git(folder, 'commit', '-q', '--allow-empty', '-m', 'not pushed')
+    git(folder, 'update-ref', 'refs/remotes/origin/story/T-11', git(folder, 'rev-parse', 'HEAD'))
+
+    assert ws.tidy(PROJECT, 'main', ['story/T-11']) == []
+    assert folder.is_dir()
+    row = next(one for one in ws.branches(PROJECT, 'main') if one['name'] == 'story/T-11')
+    assert row['remote'] is False and row['pushed'] is False
+
+
+def test_a_new_worktree_starts_on_the_branch_the_server_had_at_the_last_fetch(
+    spaces: tuple[Workspaces, str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch is on the server. Right after the runner's fetch, a session moves its `origin` ref in the
+    shared refs to another commit. The worktree made for the branch starts on the commit the server had at
+    that fetch."""
+    ws, remote, tmp = spaces
+    seed = tmp / 'seed'
+    git(seed, 'checkout', '-q', '-b', 'story/T-12')
+    git(seed, 'commit', '-q', '--allow-empty', '-m', 'on the server')
+    on_server = git(seed, 'rev-parse', 'HEAD')
+    git(seed, 'push', '-q', remote, 'story/T-12')
+    fetch = Workspaces._fetch
+
+    def fetch_then_a_session_moves_the_ref(self: Workspaces, folder: Path, repo: str) -> dict[str, str]:
+        tips = fetch(self, folder, repo)
+        moved = git(folder, 'rev-parse', 'refs/remotes/origin/main')
+        git(folder, 'update-ref', 'refs/remotes/origin/story/T-12', moved)
+        return tips
+
+    monkeypatch.setattr(Workspaces, '_fetch', fetch_then_a_session_moves_the_ref)
+
+    folder = ws.for_branch(PROJECT, remote, 'main', 'story/T-12')
+
+    assert git(folder, 'rev-parse', 'HEAD') == on_server
+
+
+def test_an_https_address_that_asks_for_a_sign_in_is_refused_in_one_sentence(
+    spaces: tuple[Workspaces, str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner reads no sign-in of the user's git settings. Git's words for a missing sign-in are replaced
+    by the one sentence that says what to do. An ssh address keeps git's own words."""
+    ws, _remote, _tmp = spaces
+    said = (
+        "git fetch: fatal: could not read Username for 'https://example.invalid': terminal prompts disabled"
+    )
+
+    def refused(*_args: object) -> str:
+        raise Refused(said)
+
+    monkeypatch.setattr(workspace, '_git_run', refused)
+
+    with pytest.raises(Refused, match='asks for a sign-in') as https:
+        ws.refresh(PROJECT, 'https://example.invalid/thing.git')
+    assert said not in https.value.said
+    with pytest.raises(Refused) as ssh:
+        ws.refresh(PROJECT, 'git@example.invalid:thing.git')
+    assert ssh.value.said == said
 
 
 def test_the_git_configuration_of_the_user_is_not_read(spaces: tuple[Workspaces, str, Path]) -> None:
