@@ -18,7 +18,7 @@ import httpx
 from kairos import __version__
 from kairos.errors import Refused
 from kairos.projects import repo_key
-from kairos.runner import machine, reading
+from kairos.runner import machine, reading, slots
 from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
@@ -168,8 +168,11 @@ def _status(problem: httpx.HTTPStatusError) -> str:
 
 
 class Runner:
-    def __init__(self, config: Config, known: dict[str, CodingAgent] | None = None) -> None:
+    def __init__(
+        self, config: Config, known: dict[str, CodingAgent] | None = None, seats: slots.Stand | None = None
+    ) -> None:
         self.config = config
+        self.seats = seats  # where sessions run as the session user; None: as this runner's user, as now
         known = agents() if known is None else known
         self._known = known
         self.agents = {k: a for k, a in known.items() if k in config.agents and a.there()}
@@ -353,7 +356,7 @@ class Runner:
             if not (again := self._still_away(id)):
                 self.tell(id, {'state': 'ended', 'away': False})
                 return False
-            running = self.running[id] = Running(*again, self.tell)
+            running = self.running[id] = Running(*again, self.tell, self.seats)
         running.bid_farewell(bool(job.get('owner')))
         return True
 
@@ -365,7 +368,7 @@ class Runner:
         if not self._kept(id):
             raise Refused('This machine no longer has the notes of that session.')
         if again := self._still_away(id):
-            self.running[id] = Running(*again, self.tell)
+            self.running[id] = Running(*again, self.tell, self.seats)
         else:
             self.tell(id, {'state': 'idle', 'away': False})
 
@@ -449,7 +452,7 @@ class Runner:
         if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
             old.stop()  # two programs never follow the same work, nor are the same orchestrator
         self.tell(job['session'], {'state': 'starting', 'folder': str(folder)})
-        running = Running(agent, order, self.tell)
+        running = Running(agent, order, self.tell, self.seats)
         fresh = begun.with_suffix('.new')
         fresh.write_text(json.dumps({'agent': agent.id, 'folder': str(folder), 'first': order.first}))
         fresh.replace(begun)

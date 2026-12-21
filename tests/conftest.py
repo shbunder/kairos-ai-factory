@@ -25,6 +25,7 @@ from kairos import crew, floor, projects
 from kairos.hub import Server, make_hub
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
+from kairos.runner.slots import Stand
 from kairos.settings import Settings
 from kairos.store import Row, Store
 from kairos.who import OWNER, Who, make_key, signed_in
@@ -282,11 +283,20 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
+def stand() -> Stand:
+    """The stand-in for a session user's slots, in this user. Skipped where systemd has no user scope."""
+    seats = Stand()
+    if not seats.there():
+        pytest.skip('no systemd user scope here: the stand-in for a session user needs one')
+    return seats
+
+
+@pytest.fixture
 def go(store: Store, address: str, repo: Path, tmp_path: Path, fake: Path) -> Generator[Callable[..., Floor]]:
     projects.create(store, OWNER, 'thing', 'Thing', '', str(repo), {'prefix': 'T'})
     threads: list[tuple[Runner, threading.Thread]] = []
 
-    def begin(key: str = '', **more: object) -> Floor:
+    def begin(key: str = '', seats: Stand | None = None, **more: object) -> Floor:
         key = key or make_key(store, 'machine', 'box')  # a runner begun again may keep its key
         told = {
             'repos': (str(repo).lower().removesuffix('.git'),),
@@ -295,7 +305,7 @@ def go(store: Store, address: str, repo: Path, tmp_path: Path, fake: Path) -> Ge
             'environment': {k: v for k, v in os.environ.items() if k.startswith('FAKE_')},
             **more,
         }
-        runner = Runner(Config(address, key, name='Big Box', kind='server', **told))  # type: ignore[arg-type]
+        runner = Runner(Config(address, key, name='Big Box', kind='server', **told), seats=seats)  # type: ignore[arg-type]
         thread = threading.Thread(target=runner.run)
         thread.start()
         threads.append((runner, thread))
