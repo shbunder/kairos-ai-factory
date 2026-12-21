@@ -82,6 +82,7 @@ class Side:
     place. `on_server(commit)` says whether the runner's own git finds that commit on the server."""
 
     def __init__(self, places: slots.Places, on_server: Callable[[str], bool]) -> None:
+        """The side of one project, asked through `places`; `on_server` checks a commit with runner git."""
         self.places = places
         self.on_server = on_server
 
@@ -100,16 +101,19 @@ class Side:
     # Verbs that change the session side: a refusal when the place does not do them.
 
     def clone(self, folder: Path, url: str) -> None:
+        """Makes the project's clone in `folder` from the server, as the session user."""
         code, _ = self._ask('clone', folder, folder, {'url': url})
         if code:
             raise Refused('The session side did not clone the project from the server.')
 
     def fetch(self, clone: Path) -> None:
+        """Fetches the server's branches into the clone, as the session user."""
         code, _ = self._ask('fetch', clone, clone)
         if code:
             raise Refused('The session side did not fetch the project from the server.')
 
     def add_worktree(self, clone: Path, folder: Path, branch: str, base: str) -> None:
+        """Makes a worktree of the clone in `folder`, on a new branch that starts at the commit `base`."""
         if not _BRANCH.fullmatch(branch):
             raise Refused('A branch name that is not one is not made into a worktree.')
         code, _ = self._ask('worktree add', clone, folder, {'branch': branch, 'base': self._commit(base)})
@@ -117,16 +121,19 @@ class Side:
             raise Refused(f'The session side did not make a worktree for {branch}.')
 
     def remove_worktree(self, clone: Path, folder: Path) -> None:
+        """Removes the worktree in `folder`; git refuses it when work in it is not committed."""
         code, _ = self._ask('worktree remove', clone, folder)
         if code:
             raise Refused(f'The session side did not remove {folder}.')
 
     def prune(self, clone: Path) -> None:
+        """Drops the clone's records of worktrees whose folders are gone."""
         code, _ = self._ask('worktree prune', clone, clone)
         if code:
             raise Refused('The session side did not prune its worktrees.')
 
     def checkout(self, clone: Path, folder: Path, commit: str) -> None:
+        """Moves the worktree in `folder` to `commit`, detached: its branch does not move."""
         code, _ = self._ask('checkout --detach', clone, folder, {'commit': self._commit(commit)})
         if code:
             raise Refused(f'The session side did not check out a commit in {folder}.')
@@ -134,10 +141,12 @@ class Side:
     # Looks: what the place answers, or None when the answer is not known (its shape, its status).
 
     def status(self, clone: Path, folder: Path) -> list[str] | None:
+        """The names of the files that differ from HEAD in the worktree, or None when not known."""
         code, text = self._ask('status', clone, folder)
         return None if code else _status(text)
 
     def head(self, clone: Path, folder: Path) -> str | None:
+        """The commit HEAD of the worktree is at, or None when not known."""
         code, text = self._ask('rev-parse HEAD', clone, folder)
         return None if code else _one_id(text)
 
@@ -169,6 +178,7 @@ class Side:
         return None if code else _names(text)
 
     def merge_base(self, clone: Path, folder: Path, one: str, two: str) -> str | None:
+        """The best common ancestor of two commits, or None when not known."""
         code, text = self._ask(
             'merge-base', clone, folder, {'one': self._commit(one), 'two': self._commit(two)}
         )

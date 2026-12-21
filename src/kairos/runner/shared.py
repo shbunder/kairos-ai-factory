@@ -34,6 +34,7 @@ def share(folder: Path, group: int, mode: int = HOLDER_MODE) -> None:
 
 
 def note_mode(shared: bool) -> int:
+    """The mode of a session's note file: shared with its session user, or the runner's alone."""
     return NOTE_SHARED if shared else NOTE_OWN
 
 
