@@ -19,13 +19,16 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from kairos.errors import Refused
-from kairos.runner import reading
 from kairos.runner.agents import Heard, Order, claude_window
 from kairos.runner.config import without
 from kairos.runner.machine import ask
+from kairos.runner.workspace import failure_said, git_dir_of, git_env, git_words
 from kairos.store import Row
 
 # The orchestrator orders the work; it has no hands of its own.
+# LAZY_READING: reading.py imports the MCP library, which takes about three seconds to load. Only a challenger
+# needs it, so it is imported where a challenger is set up, not here: the cloud's program imports this module
+# and starts once for each words, and must not pay for it each time.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
 # A challenger has no tool of Claude Code's own: no file, shell or web tool. Its files come from one MCP
 # server, which serves one commit of the repository and nothing else (see reading.py). "" is none.
@@ -36,6 +39,7 @@ MARKETPLACE_NAME = 'kairos'
 PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
+PLAN_USED = re.compile(r'usage limit|limit reached', re.IGNORECASE)  # the Claude plan has no room for it now
 
 
 class ClaudeCode:
@@ -52,7 +56,11 @@ class ClaudeCode:
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
         servers: Row = {'kairos': kairos}
         if order.reads_only:  # the files of the commit it is given, from the runner's own clone
-            told = reading.command(order.folder / '.git', order.commit)
+            from kairos.runner import reading  # see LAZY_READING
+
+            told = reading.command(
+                git_dir_of(order.folder), order.commit
+            )  # the runner's, not the folder's .git
             servers[reading.NAME] = {'type': 'stdio', 'command': told[0], 'args': told[1:]}
         tools.write_text(json.dumps({'mcpServers': servers}))
         # A name somebody chose: at the start of an option's value, a dash would make it another option.
@@ -87,7 +95,11 @@ class ClaudeCode:
         command = f'"{sys.executable}" -I -m kairos.runner.approve {told}'
         approve = {'type': 'command', 'command': command, 'timeout': 43200}
         hooks: dict[str, list[Row]] = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
-        allow = ['mcp__kairos'] + ([f'mcp__{reading.NAME}'] if reads else [])
+        allow = ['mcp__kairos']
+        if reads:
+            from kairos.runner import reading  # see LAZY_READING
+
+            allow.append(f'mcp__{reading.NAME}')
         return {
             'permissions': {'allow': allow, 'disableBypassPermissionsMode': 'disable'},
             'hooks': hooks,
@@ -148,6 +160,15 @@ class ClaudeCode:
 
     def away(self, order: Order) -> bool:
         return False  # it ends with its program
+
+    def reason_of(self, text: str) -> str:
+        """Why a session that failed with these words failed, as the hub names it: its sign-in or the plan.
+        Otherwise '': the hub then says that it does not know a reason that passes."""
+        if SIGNED_OUT.search(text) or 'signed out' in text.lower():
+            return 'sign_in'
+        if PLAN_USED.search(text):
+            return 'plan'
+        return ''
 
     def farewell(self, owner: bool) -> str:
         return ''
@@ -345,16 +366,18 @@ class _Taken:
 
 
 def _git(main: Path, *words: str) -> bytes:
-    """What git prints in the runner's own clone of the project. Nothing is run in a session's folder."""
+    """What git prints in the runner's own clone of the project: through the git folder the runner owns for
+    it, with the runner's environment, so no configuration a session can write is read."""
     done = subprocess.run(
-        ['git', '-C', str(main), *words],
+        [*git_words(main), *words],
         capture_output=True,
         stdin=subprocess.DEVNULL,
         timeout=300,
         check=False,
+        env=git_env(),
     )
     if done.returncode:
-        raise Refused(f'git {words[0]}: {done.stderr.decode("utf-8", "replace").strip()[-300:]}')
+        raise Refused(failure_said(words, done.stderr.decode('utf-8', 'replace'), 300))
     return done.stdout
 
 

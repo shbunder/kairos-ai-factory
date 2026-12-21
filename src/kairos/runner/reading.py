@@ -59,12 +59,13 @@ def command(git_dir: Path, commit: str) -> list[str]:
     ]
 
 
-def tip(folder: Path) -> str:
-    """The commit the clone stands on: the newest main branch, as `for_reading` left it. Nothing is
+def tip(git_dir: Path) -> str:
+    """The commit the clone stands on: the newest main branch, as `for_reading` left it. `git_dir` is the
+    runner's own git folder of the clone, never the `.git` of the folder a session may write. Nothing is
     written."""
     try:
         data, _, code = _run(
-            ['git', '--git-dir', str(folder / '.git'), 'rev-parse', '--verify', '-q', 'HEAD^{commit}']
+            ['git', '--git-dir', str(git_dir), 'rev-parse', '--verify', '-q', 'HEAD^{commit}']
         )
     except ToolError as problem:
         raise Refused(str(problem)) from None
@@ -99,13 +100,17 @@ def probe(git_dir: Path, commit: str, given: Mapping[str, str]) -> None:
 
 
 def _env() -> dict[str, str]:
-    """Git with no configuration but its own defaults: no system file, no user file, and none of the
-    environment that a surrounding session left behind."""
+    """Git with no configuration but its own defaults and the one thing that keeps a hook of the folder from
+    running: no system file, no user file, and none of the environment that a surrounding session left
+    behind. The configuration is given in the environment, never on the command line."""
     return {
         'PATH': os.environ.get('PATH', ''),
         'GIT_CONFIG_NOSYSTEM': '1',
         'GIT_CONFIG_GLOBAL': os.devnull,
         'GIT_TERMINAL_PROMPT': '0',
+        'GIT_CONFIG_COUNT': '1',
+        'GIT_CONFIG_KEY_0': 'core.hooksPath',
+        'GIT_CONFIG_VALUE_0': os.devnull,
     }
 
 

@@ -187,7 +187,7 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .proj:hover { background: var(--state); }
 .proj h3 { font-size: 15px; font-weight: 600; }
 .split-bar { display: flex; gap: 2px; height: 8px; } .split-bar i { border-radius: 2px; min-width: 3px; }
-.machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+.machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); gap: 12px; }
 .machine { background: var(--container); border-radius: 10px; padding: 14px 16px; display: grid; gap: 12px; align-content: start; }
 .machine .logo { width: 40px; height: 40px; border-radius: 9px; display: grid; place-items: center; background: var(--container); color: var(--alive); }
 .machine.off .logo { color: var(--faint); }

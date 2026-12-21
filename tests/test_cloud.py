@@ -2,6 +2,8 @@
 
 import json
 import shutil
+import subprocess
+import sys
 from collections.abc import Callable, Generator
 from pathlib import Path
 
@@ -447,6 +449,18 @@ def test_only_the_owner_sends_the_work_of_a_project_to_another_program(store: St
     with pytest.raises(Refused, match='Only the owner can change agents'):
         projects.create(store, laptop, 'mine', 'Mine', settings={'agents': agents})
     assert store.one("SELECT 1 FROM projects WHERE id = 'mine'") is None
+
+
+def test_the_cloud_program_does_not_load_the_library_of_the_challenger() -> None:
+    """The cloud's program starts again for each words. Loading the MCP library takes seconds on a busy
+    machine, and only a challenger needs it: so claude_code imports reading.py where a challenger is set up
+    (LAZY_READING). Run as the runner starts the program: with -I."""
+    told = (
+        'import sys, kairos.runner.agents.claude_cloud\n'
+        'print(sorted(m for m in sys.modules if m.split(".")[0] in ("fastmcp", "mcp")))'
+    )
+    done = subprocess.run([sys.executable, '-I', '-c', told], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == '[]'
 
 
 @pytest.mark.parametrize('more', [{'permission_mode': 'manual'}, {'lead': True}])

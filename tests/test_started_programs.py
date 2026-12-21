@@ -20,10 +20,11 @@ from pathlib import Path
 
 import pytest
 import test_session_environment as session_tests
+from test_git_folders import made_project
 
 import kairos.runner as runner_package
 from kairos.errors import Refused
-from kairos.runner import reading
+from kairos.runner import reading, workspace
 from kairos.runner.agents import Order
 from kairos.runner.agents.claude_cloud import ClaudeCloud, Screen, Shown
 from kairos.runner.agents.claude_code import ClaudeCode
@@ -163,11 +164,10 @@ def test_a_session_woken_up_starts_with_none_of_the_leaks(
 def test_the_cloud_helper_and_what_it_starts_have_none_of_the_leaks(stands: Stands, tmp_path: Path) -> None:
     """The helper is started with what a session is given. It then runs git and `claude -p --cloud`: both
     are given what the helper has. The helper writes its own environment down too."""
-    folder = tmp_path / 'work'
-    folder.mkdir()
+    root, remote = made_project(tmp_path)
+    folder = Workspaces(root).for_branch('thing', remote, 'main', 'story/T-1')  # a worktree the runner keeps
     notes = folder / 'notes'  # as order_for makes it
     notes.mkdir()
-    subprocess.run(['git', 'init', '--quiet', str(folder)], check=True)
     stands.add('claude')
     stands.wrap_git()
     child = (
@@ -264,7 +264,7 @@ def test_the_check_of_a_push_has_none_of_the_leaks_and_the_push_works(stands: St
     real_git('commit', '--quiet', '-m', 'one', cwd=work)
     stands.wrap_git()
 
-    problem = Workspaces(tmp_path / 'work').cannot_push('thing', config().session_environment())
+    problem = Workspaces(tmp_path / 'work').cannot_push('thing', str(remote), config().session_environment())
 
     assert problem == ''
     assert not no_leaks(stands.wait('git'))
@@ -318,24 +318,22 @@ def test_the_runners_own_git_keeps_the_runners_environment(stands: Stands, tmp_p
 
 
 def test_the_runners_own_git_in_a_session_folder_keeps_the_runners_environment(
-    stands: Stands, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    stands: Stands, tmp_path: Path
 ) -> None:
     """Reading a session's folder for its address and branch: the runner's own git, with the runner's own
-    environment. This road proves the runner's environment is the one."""
-    folder = tmp_path / 'session'
-    folder.mkdir()
-    subprocess.run(['git', 'init', '--quiet', str(folder)], check=True)
-    real_git('remote', 'add', 'origin', 'https://example.invalid/made-up.git', cwd=folder)
+    environment, through the git folder the runner owns for that folder. This road proves the environment."""
+    root, remote = made_project(tmp_path)
+    folder = Workspaces(root).for_branch('thing', remote, 'main', 'story/T-1')
     stands.wrap_git()
 
     class Lists(ClaudeCode):
         def others(self, environment: dict[str, str]) -> list:
             return [{'id': 'other-1', 'name': '', 'state': 'working', 'waiting': '', 'folder': str(folder)}]
 
-    runner = Runner(config(root=tmp_path / 'kairos'), {'claude-code': Lists()})
+    runner = Runner(config(root=root), {'claude-code': Lists()})
     rows = runner._others() or []
 
-    assert rows and rows[0]['id'] == 'other-1'
+    assert rows and rows[0]['id'] == 'other-1' and rows[0]['branch'] == 'story/T-1'
     seen = stands.wait('git', count=2)
     assert all('SSH_AUTH_SOCK' in env for env in seen)
 
@@ -380,7 +378,7 @@ PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
         'test_a_session_woken_up_starts_with_none_of_the_leaks',
         '',
     ),
-    ('agents/claude_cloud.py', 'Cloud.git'): (
+    ('agents/claude_cloud.py', '_git_in'): (
         GIVEN,
         'test_the_cloud_helper_and_what_it_starts_have_none_of_the_leaks',
         '',
@@ -422,12 +420,18 @@ PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
         "Reads the memory of main out of the runner's own clone of the project, with git's own store: "
         'no network, no sign-in, and nothing of a session or of a branch runs in it.',
     ),
-    ('workspace.py', 'Workspaces._git'): (
+    ('workspace.py', '_git_run'): (
         OWN,
         'test_the_runners_own_git_keeps_the_runners_environment',
-        "The runner's clones of the projects: cloned and fetched with the runner's own sign-in, as before. "
-        'The check of a push passes the list at its call site: '
-        'test_the_setup_check_of_a_push_has_none_of_the_leaks proves it.',
+        "The runner's clones of the projects and its worktrees: run with the runner's own sign-in, as "
+        'before, each through the git folder the runner owns for it. The check of a push passes the list at '
+        'its call site: test_the_setup_check_of_a_push_has_none_of_the_leaks proves it.',
+    ),
+    ('workspace.py', '_helper_pairs'): (
+        OWN,
+        'test_the_user_git_settings_hand_git_only_their_credential_helpers',
+        "Reads the credential helpers of the user's ~/.gitconfig and nothing else of it, and hands them to "
+        'git for each of its calls, so an https address with a sign-in works as it did.',
     ),
     ('workspace.py', 'Workspaces._object'): (
         OWN,
@@ -455,6 +459,38 @@ def is_start(node: ast.Call) -> bool:
         or (receiver == 'os' and name.startswith(('exec', 'spawn')))
         or name == 'StdioTransport'
     )
+
+
+def test_the_user_git_settings_hand_git_only_their_credential_helpers(tmp_path: Path) -> None:
+    """The user's ~/.gitconfig is read for its credential helpers only. A helper for one address, an empty one
+    that clears the ones before it, and a helper that is not the first: all are handed to git in order. A
+    `core.fsmonitor` there is not handed to git, and an included file is not followed."""
+    home = Path(os.environ['HOME'])  # this test's own folder, by conftest
+    marks = tmp_path / 'marks'
+    (home / 'included').write_text(f'[credential]\n\thelper = touch {marks}/included\n')
+    (home / '.gitconfig').write_text(
+        '[core]\n'
+        f'\tfsmonitor = touch {marks}/fsmonitor\n'
+        '[include]\n'
+        f'\tpath = {home / "included"}\n'
+        '[credential]\n'
+        '\thelper = first-helper\n'
+        '\thelper =\n'
+        '[credential "https://made-up.example"]\n'
+        '\thelper = /usr/bin/made-up-helper\n'
+    )
+
+    pairs = workspace._helper_pairs()
+
+    assert pairs == [
+        ('credential.helper', 'first-helper'),
+        ('credential.helper', ''),
+        ('credential.https://made-up.example.helper', '/usr/bin/made-up-helper'),
+    ]
+    given = workspace.git_env()
+    assert given['GIT_CONFIG_COUNT'] == str(len(pairs) + 1)  # and core.hooksPath first
+    assert [given[f'GIT_CONFIG_KEY_{n}'] for n in range(1, len(pairs) + 1)] == [key for key, _ in pairs]
+    assert not marks.exists()  # nothing was run to read it
 
 
 def starts_in(source: str) -> set[str]:

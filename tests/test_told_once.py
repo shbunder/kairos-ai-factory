@@ -50,7 +50,9 @@ def test_nothing_is_told_past_what_did_not_arrive(tmp_path: Path) -> None:
     one, told = running(tmp_path, [assistant('a'), assistant('b'), assistant('c')], ['', 'idle', 'idle'])
     until(lambda: len(told) == 3)
     one.stop()
-    assert [[line['mark'] for line in news['lines']] for news in told[:3]] == [['a'], ['a', 'b'], ['c']]
+    # Each line is told once here. What the hub did not get is kept by the runner's `tell`, and told again
+    # with the next news, first: test_standing_news checks that.
+    assert [[line['mark'] for line in news['lines']] for news in told[:3]] == [['a'], ['b'], ['c']]
 
 
 def test_a_program_with_a_message_open_is_not_quiet(tmp_path: Path) -> None:
