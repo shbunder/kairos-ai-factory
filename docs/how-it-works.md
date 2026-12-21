@@ -121,7 +121,7 @@ Every ticket that is ready, or that an agent is next on, shows who works on it o
 
 The tool `board` gives the same sentence as `why`, and in `can_start` the tickets that `start_session` takes now. Members and guests read that a machine is full, and nothing of what fills it.
 
-Each runner tells the hub what its `runner.toml` allows, so the hub knows at once whether a machine takes a new project. Something strange about one ticket, such as a repository that was taken out of the project, is the reason of that ticket and leaves the others alone. An open page follows within a few seconds when a reason changes, also when only time or work on another project changed it.
+Each runner tells the hub what its `runner.toml` allows, so the hub knows at once whether a machine takes a new project. Each runner also tells the hub as whom its sessions run: today as the owner, since they run as the user the runner runs as. The machine's card says what that means. A runner from before says nothing, and the card then says Kairos does not know. Something strange about one ticket, such as a repository that was taken out of the project, is the reason of that ticket and leaves the others alone. An open page follows within a few seconds when a reason changes, also when only time or work on another project changed it.
 
 ## Sessions on a schedule
 

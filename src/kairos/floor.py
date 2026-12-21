@@ -112,7 +112,7 @@ def machines_for(store: Store, who: Who) -> list[Row]:
         return []
     out = []
     for one in every:
-        report = {k: v for k, v in one['report'].items() if k in ('agents', 'plan', 'runner')}
+        report = {k: v for k, v in one['report'].items() if k in ('agents', 'plan', 'runner', 'run_as')}
         setup = one['report'].get('setup') or {}
         report['setup'] = {k: v for k, v in setup.items() if who.sees(k)}
         report.update(_allows(one, repos, who.sees))
@@ -284,6 +284,11 @@ def _is_names(value: Any) -> bool:
     return type(value) is list and all(type(one) is str for one in value)
 
 
+# As whom a machine's sessions run. Any other word is no answer: it is left out, and the page says
+# that it is not known.
+RUN_AS = ('owner', 'session_user')
+
+
 # What a machine says about itself, and what each thing must be. Every project's round reads this.
 _REPORT: dict[str, Callable[[Any], bool]] = {
     **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner', 'trouble'), lambda v: type(v) is str),
@@ -294,6 +299,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'signed_in_until': lambda v: type(v) in (int, float),
     'setup': lambda v: type(v) is dict,
     'repos': _is_names,
+    'run_as': lambda v: type(v) is str,  # a word of RUN_AS, or not known: see _kept
 }
 
 
@@ -302,9 +308,14 @@ def _fitting(told: Row) -> Row:
 
 
 def _kept(told: Row) -> Row:
-    """A field that is empty (null) counts as not given."""
+    """A field that is empty (null) counts as not given. An unknown word for `run_as` counts as not known, and
+    is left out without refusing the rest of the report."""
     out = _fitting(told)
-    if wrong := [name for name in _REPORT if told.get(name) is not None and name not in out]:
+    if out.get('run_as') not in RUN_AS:
+        out.pop('run_as', None)
+    if wrong := [
+        name for name in _REPORT if told.get(name) is not None and name not in out and name != 'run_as'
+    ]:
         raise Refused(f'What this machine says about itself has the wrong type: {", ".join(wrong)}.')
     return out
 

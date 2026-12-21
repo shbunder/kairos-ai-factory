@@ -483,6 +483,7 @@ class Runner:
             'name': self.config.name or machine.name(),
             'kind': self.config.kind or machine.kind(),
             'system': machine.system(),
+            'run_as': machine.run_as(),
             'runner': __version__,
             'room': self.config.room,
             'agents': sorted(self.agents),
