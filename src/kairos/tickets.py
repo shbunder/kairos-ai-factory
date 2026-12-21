@@ -297,6 +297,7 @@ def add(
             raise Refused(f'There already is a ticket {key}.', 409)
         chosen = _clean(store, project, {**chosen, 'title': title}, key)
         if who.scheduled:
+            _check_run_has_room(store, who)
             _check_no_double(store, project, settings, title)
             chosen['found_by'] = who.session
         if not history and any(s['id'] == state and s['column'] == 'closed' for s in settings['states']):
@@ -315,7 +316,9 @@ def add(
         store.index(project, 'ticket', key, f'{key} {title}', _text(chosen))
         if not quiet:
             type = chosen.get('type', 'story')
-            note(store, project, key, 'new', f'New {type}: {title}', who, title=title, type=type)
+            # The state it was added in: where its time begins, as the moves of it are the time after.
+            start = next(s['title'] for s in settings['states'] if s['id'] == state)
+            note(store, project, key, 'new', f'New {type}: {title}', who, title=title, type=type, state=start)
     store.tell(project, 'tickets')
     return get(store, project, key)
 
@@ -359,25 +362,33 @@ def edit(
             after = get(store, project, key)
             store.index(project, 'ticket', key, f'{key} {after["title"]}', _text(after))
             if not quiet:
-                _note_edit(store, who, project, key, chosen, ticket['branch'])
+                _note_edit(store, who, project, key, chosen, ticket)
             store.tell(project, 'tickets')
     return get(store, project, key)
 
 
-def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row, branch: str) -> None:
-    """`branch`: the one it had. Which work a ticket stands for is to be seen afterwards."""
+def _note_edit(store: Store, who: Who, project: str, key: str, chosen: Row, ticket: Row) -> None:
+    """`ticket`: as it was before the change. An assignee, a branch and blocked-by keep what they were and
+    what they are now, in the words and in the names, so the change is seen afterwards."""
     if 'assignee' in chosen:
         settings = projects.get(store, project)['settings']
-        given = chosen['assignee']
-        to = crew.holder(store, settings, given)['name'] if given else 'nobody'
-        note(store, project, key, 'assign', f'Given to {to}', who, **{'for': to})
+        to = crew.holder(store, settings, chosen['assignee'])['name'] if chosen['assignee'] else 'nobody'
+        was = crew.holder(store, settings, ticket['assignee'])['name'] if ticket['assignee'] else 'nobody'
+        note(
+            store, project, key, 'assign', f'Given to {to}. It was given to {was}.', who,
+            **{'for': to, 'from': was},
+        )  # fmt: skip
     if others := [name.replace('_', ' ') for name in chosen if name != 'assignee']:
-        to = (
-            f'. The branch was {branch or "none"} and is {chosen["branch"] or "none"}'
-            if 'branch' in chosen
-            else ''
-        )
-        note(store, project, key, 'edit', f'Changed {", ".join(others)}{to}', who)
+        says = [f'Changed {", ".join(others)}']
+        names: dict[str, str] = {}
+        if 'branch' in chosen:
+            says.append(f'The branch was {ticket["branch"] or "none"} and is {chosen["branch"] or "none"}')
+            names |= {'branch_from': ticket['branch'], 'branch_to': chosen['branch']}
+        if 'blocked_by' in chosen:
+            was_, now_ = ', '.join(ticket['blocked_by']), ', '.join(chosen['blocked_by'])
+            says.append(f'It was blocked by {was_ or "nothing"} and is blocked by {now_ or "nothing"}')
+            names |= {'blocked_by_from': was_, 'blocked_by_to': now_}
+        note(store, project, key, 'edit', '. '.join(says), who, **names)
 
 
 def _works_on_one(store: Store, who: Who) -> Row | None:
@@ -404,10 +415,26 @@ def _check_scheduled_adds(who: Who, first: str, state: str, chosen: Row) -> None
     """A session on a schedule adds what it found, at the start of the board, and hands out nothing."""
     if not who.scheduled:
         return
-    if chosen.get('type') != 'finding' or state != first:
-        raise Refused(f'A session on a schedule adds tickets of the type finding only, in {first}.', 403)
+    if chosen.get('type') not in ('finding', 'bug') or state != first:
+        raise Refused(
+            f'A session on a schedule adds tickets of the type finding or bug only, in {first}.', 403
+        )
     if given := [name for name in ('key', 'assignee', 'branch', 'blocked_by') if chosen.get(name)]:
         raise Refused(f'A session on a schedule does not say {given[0]} of what it found.', 403)
+
+
+def _check_run_has_room(store: Store, who: Who) -> None:
+    """One session on a schedule adds as many findings as its line says, and no more: the board is read by
+    people."""
+    one = store.one('SELECT most FROM sessions WHERE id = ?', who.session)
+    most = one['most'].get('findings') if one else None
+    added = store.one('SELECT COUNT(*) AS n FROM tickets WHERE found_by = ?', who.session)['n']
+    if most and added >= most:
+        raise Refused(
+            f'This session added {projects.counted(added, "finding")}, the most for one session of its line.'
+            ' What else you know goes in a `comment` on a ticket that is open, or waits for the next time.',
+            409,
+        )
 
 
 def _check_no_double(store: Store, project: str, settings: Row, title: str) -> None:

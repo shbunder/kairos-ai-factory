@@ -461,26 +461,31 @@ def of_ticket(store: Store, project: str, key: str) -> Row:
     }
 
 
+def week_windows(at: float, count: int) -> list[tuple[str, float, float]]:
+    """The last `count` weeks, the newest first, as (the day it begins on, from, to). A week runs from Monday
+    0:00 to the next Monday 0:00 by the clock of the hub. The one place that says where a week is: time per
+    week and the work finished per week both count by it."""
+    this = datetime.fromtimestamp(at).replace(hour=0, minute=0, second=0, microsecond=0)
+    monday = this - timedelta(days=this.weekday())
+    out = []
+    for n in range(count):
+        begins = monday - timedelta(weeks=n)
+        out.append((begins.date().isoformat(), begins.timestamp(), (begins + timedelta(weeks=1)).timestamp()))
+    return out
+
+
 def weeks(store: Store, project: str, count: int = 8) -> list[Row]:
     """The parts of the time of all the project's sessions, per week, the newest first.
-    A week runs from Monday 0:00 to the next Monday 0:00 by the clock of the hub. Time that ran over a Monday
-    counts in both weeks."""
+    A week is as `week_windows` says. Time that ran over a Monday counts in both weeks."""
     with store.change():
         _look(store, [row['session'] for row in store.all(
             'SELECT DISTINCT session FROM clock WHERE project = ?', project)])  # fmt: skip
     at = _at(store)
-    this = datetime.fromtimestamp(at).replace(hour=0, minute=0, second=0, microsecond=0)
-    monday = this - timedelta(days=this.weekday())
-    starts = [monday - timedelta(weeks=n) for n in range(count)]
-    first = starts[-1].timestamp()
+    windows = week_windows(at, count)
+    first = windows[-1][1]
     rows = store.all(
         f'{SPANS} WHERE c.project = ? AND (c.end IS NULL OR c.end > ?)',
         project,
         first,
     )
-    out = []
-    for begins in starts:
-        lo = begins.timestamp()
-        hi = (begins + timedelta(weeks=1)).timestamp()
-        out.append({'week': begins.date().isoformat(), **_tally(rows, lo, hi, at)})
-    return out
+    return [{'week': day, **_tally(rows, lo, hi, at)} for day, lo, hi in windows]

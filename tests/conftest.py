@@ -19,7 +19,9 @@ from typing import Any
 import jwt
 import pytest
 import uvicorn
+from chrome import Chromium
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fake_claude import end_recorded
 from fastapi.testclient import TestClient
 
 from kairos import crew, floor, projects
@@ -114,6 +116,15 @@ def own_folder(tmp_path: Path) -> Generator[Path]:
     in a path, or a program a test starts all land here."""
     with sheltered(tmp_path) as home:
         yield home
+
+
+@pytest.fixture(scope='session', autouse=True)
+def chromium(tmp_path_factory: pytest.TempPathFactory) -> Generator[Chromium]:
+    """The one Chromium of this test process. The first page test that needs it starts it; the tests end it.
+    A test that never needs one never starts one (KAI-258)."""
+    one = Chromium(tmp_path_factory.mktemp('chromium'))
+    yield one
+    one.close()
 
 
 @pytest.fixture
@@ -293,7 +304,7 @@ class Floor:
 
 
 @pytest.fixture
-def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Path]:
     bin = tmp_path / 'bin'
     bin.mkdir()
     program = bin / 'claude'
@@ -301,11 +312,16 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).parent / "fake_claude.py"}" "$@"\n'
     )
     program.chmod(0o755)
+    hooks = tmp_path / 'hooks'  # the groups of the hooks the made-up agent starts, by number
     monkeypatch.setenv('PATH', f'{bin}:{os.environ["PATH"]}')
     monkeypatch.setenv('FAKE_LOG', str(tmp_path / 'claude.log'))
+    monkeypatch.setenv('FAKE_HOOKS', str(hooks))
     monkeypatch.setenv('ANTHROPIC_API_KEY', 'left behind')
     monkeypatch.setenv('CLAUDECODE', '1')
-    return tmp_path / 'claude.log'
+    yield tmp_path / 'claude.log'
+    # After the runner and its agents (they end first, as they use this one): a made-up agent ended hard did
+    # not end its hooks, so the test does, by their numbers, and checks that none of them is alive.
+    end_recorded(hooks)
 
 
 @pytest.fixture
