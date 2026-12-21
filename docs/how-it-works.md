@@ -58,21 +58,21 @@ A choice counts only once it is in a ticket, a document or the list of decisions
 
 The page *Who is at work* shows who is at work on what, since when, and for one in Claude's cloud where to open it there.
 
-## Where the orchestrator runs
+## The orchestrator
 
-The orchestrator is a Claude Code session like the others, with another role.
+The orchestrator is a Claude Code session like the others, with another role. Which machine it runs on is said in *Where work runs*.
 
 **There is one orchestrator in each project, with one log.** Only the owner talks to it and reads the log; nobody the owner invited does, and no session of theirs. The page of a session shows everybody in the project what the orchestrator said there.
 
 1. You write something in the chat on the web page.
-2. The hub picks a machine that is on: the one of the orchestrator or of the project in the settings, or any. It leaves a job for it.
-3. The runner there takes the job within a second and starts `claude` in its own clone of the project, with the orchestrator's role and the factory's tools. It can read the code, not change it: it has no shell and no editor.
+2. The hub picks its machine by the rule in *Where work runs*, and leaves a job for that machine.
+3. The runner there takes the job within a second and starts `claude` with the orchestrator's role and the factory's tools.
 4. It answers. Its words come back through the runner to the page.
 5. It stays open for your next message. After half an hour of quiet it is put away, and it wakes up with its memory when you write again.
 
 **When the machine of the orchestrator is off**, the page says that it is away and since when. What you write to it is kept, and it hears that when the machine is back.
 
-The orchestrator takes no place on its machine. A new one counts for the sessions of the day. When Kairos wakes it stands under *Kairos hands out the work*.
+A new one counts for the sessions of the day, and takes no place. When Kairos wakes it stands under *Kairos hands out the work*.
 
 What you say goes to the orchestrator that is there now. One that you stopped, or that failed, does not come back: what you write after that, an answer to a question it asked, or a decision you overturn starts a fresh one. The fresh one starts when the program of the other one has ended, so there are never two at work in one project. It does not wait for a machine that is off: the one there counts as over, its key is dead, so it can change nothing any more, and its program is stopped when that machine is back. When no machine is on and no orchestrator is there yet that could hear it later, a message is refused and you see why; an answer and an overturned decision are kept and told as soon as one is on.
 
@@ -271,12 +271,12 @@ It is told at most once every 45 seconds and 20 times an hour, never while it is
 
 ## Where work runs
 
-One rule decides the machine of every session. It goes to the machine asked for; else to its agent's machine; else to the project's; else to the first machine that is on, takes the project's repository and has a place. The orchestrator takes no place of its own and works on no repository, so for it the rule stops at the machine. The hub keeps this in `src/kairos/floor.py` (`_able_machines` and `_place`), and `tests/test_where_runs.py` checks each step.
+One rule decides the machine of every session. It goes to the machine asked for; else to its agent's machine; else to the project's; else to the first machine that is on, takes the project's repository and has a place. For the orchestrator the rule stops at the machine: it takes no place of its own, and the hub does not ask whether the machine takes the repository. The hub keeps this in `src/kairos/floor.py` (`_able_machines` and `_place`; the orchestrator's start, `_pick_machine`, stops at the machine), and `tests/test_where_runs.py` checks each step.
 
 On that machine the session runs one program, and only a worker on a ticket may run it in a place outside the machine:
 
 - **A worker on a ticket** runs the coding agent of its agent or of the project. Where that agent works in a place outside the machine, such as Claude's cloud, the session goes there, through its machine.
-- **The orchestrator, a challenge and a session on the Horae** need the factory's tools. They always run on their machine, with that machine's own program, and never in a place outside it. Where a machine has no program of its own that is not outside it, they cannot start there, and the page says so.
+- **The orchestrator, a challenge and a session on the Horae** need the factory's tools. They always run on their machine, with that machine's own program, and never in a place outside it. The orchestrator stands on the project's newest main in the runner's clone there, and can read the code but change nothing: it has no shell and no editor. Where a machine has no program of its own that is not outside it, they cannot start there, and the page says so.
 
 Only the owner chooses where work runs, on the settings page, in the Agents tab. *Where the project runs* holds the project's place, and *Runs on* of each agent its own; an agent with none of its own runs where the project does. An empty choice says what it comes to: *As the project: …* for an agent, and *Any that is on* for the project. A line of the Horae offers machines only, and its empty choice says *As its agent's: …*, *As the project's: …*, or *The first that is on, and takes the project*.
 
@@ -294,7 +294,7 @@ Only a machine whose owner put `"claude-cloud"` under `agents` in its `runner.to
 
 What is different there:
 
-- **It has none of the factory's tools**, because no key of the hub goes to the cloud. Its ticket is in its first message. It cannot move the ticket or ask a question by itself: it says so in its last words, and you or the orchestrator do it. So neither the orchestrator, nor a challenge, nor a session on the Horae ever runs there: where the project's agent works only in the cloud, they run the program of their machine instead, and a machine with no such program cannot start them.
+- **It has none of the factory's tools**, because no key of the hub goes to the cloud. Its ticket is in its first message. It cannot move the ticket or ask a question by itself: it says so in its last words, and you or the orchestrator do it. So neither the orchestrator, nor a challenge, nor a session on the Horae ever runs there (see *Where work runs*).
 - **It cannot ask for permission.** It works only with the permission modes `auto`, `acceptEdits` and `plan`.
 - **Stop is a request.** The session hears it at its next step, so a command that is running may finish first. Nothing can force it from here. Kairos shows the session as stopped, and frees its ticket, only when it sees that the work there is over.
 - **When Kairos cannot know whether it still works there, it says so.** This is so when the conversation cannot be read, when nothing new came for two hours (ten minutes after a stop), when a start was cut off halfway, or when its machine left the factory. The session then waits for you, with its address, and keeps its ticket. Look there. Stop tells it to stop; if Kairos still cannot see that it did, your next Stop counts as your word that it is over. Only yours counts, not the orchestrator's or a member's.
