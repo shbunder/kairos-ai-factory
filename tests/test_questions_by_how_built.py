@@ -66,7 +66,8 @@ def test_where_the_coordinator_is_off_the_roles_say_who_is_woken_and_who_is_not(
     assert 'nobody is woken by a comment or by a stop' in builder
     assert 'the orchestrator is woken when you stop without handing the ticket on' in builder
     assert 'moving a ticket back wakes nobody' in reviewer
-    assert 'not woken by a move alone' in reviewer
+    assert 'moving a ticket back wakes the orchestrator' in reviewer
+    assert 'it reads your comment then' in reviewer
 
 
 def test_the_ask_owner_tool_says_what_does_not_go_to_the_owner(store: Store) -> None:
@@ -85,4 +86,5 @@ def test_how_it_works_says_the_same_as_the_roles() -> None:
     assert TEST in text
     assert 'A done_when that the way of building cannot meet' in text
     assert 'Nobody is woken by a builder that stops or a reviewer that moves a ticket back' in text
-    assert 'a session that moves a ticket, starts, ends, comments or asks you' in text
+    assert 'a session that moves a ticket forward, starts, ends, comments or asks you' in text
+    assert 'a review that sent a ticket back to be built again' in text
