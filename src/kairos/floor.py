@@ -70,6 +70,17 @@ NEWS = (
 )  # fmt: skip
 MOST = 700  # signs of what others said or chose, in one line of news
 LAST = 40  # lines of news of each side: members, guests, and all others
+# Limits on what a machine says and what the hub keeps of it. A word that is read is cut, and the cut says so.
+# A name, a folder or a list that is too large, or of the wrong type, is left out, or the report is refused.
+LOG = 20000  # signs of one line of a session's conversation, and of what a session said last
+FINDINGS = 60000  # signs of what a challenger found in all: they reach the orchestrator whole, up to this
+JOB_ERROR = 4000  # signs of why a job failed: kept with the job, and told with its session
+NAME = 200  # signs of a name, a version, a kind, a branch, an id or a state a machine gives
+FOLDER = 1000  # signs of a folder or a repository address a machine gives
+MANY = 100  # names a machine may list: its agents and its repositories
+SEEN = 200  # sessions a machine may list in one report: more and the report is refused
+LINES = 8000  # signs of the plan and the windows of the Claude plan, as JSON
+SETUP = 20000  # signs of what a machine says of the setup of its repositories, as JSON
 ROLES = Path(__file__).parent / 'roles'
 # Why a session failed, as its runner says it. Only a reason that passes may be tried again, and only when
 # somebody presses Try again: nothing starts a failed session by itself. The others say what to do instead.
@@ -296,7 +307,26 @@ def _is_windows(value: Any) -> bool:
 
 
 def _is_names(value: Any) -> bool:
+    return _shape_names(value) and len(value) <= MANY and all(_fits(one, NAME) for one in value)
+
+
+def _shape_names(value: Any) -> bool:
     return type(value) is list and all(type(one) is str for one in value)
+
+
+def _fits(value: Any, limit: int) -> bool:
+    return type(value) is str and len(value) <= limit
+
+
+def _named(value: Any, limit: int) -> str:
+    """A word a machine gives, kept as it is when it is text no longer than `limit`. Any other value is left
+    out: it is '' here, and the page does not show it."""
+    return value if _fits(value, limit) else ''
+
+
+def _sized(fits: Callable[[Any], bool], limit: int) -> Callable[[Any], bool]:
+    """A list or a dict has no length of its own: what it holds, as JSON, is no longer than `limit`."""
+    return lambda value: fits(value) and len(json.dumps(value)) <= limit
 
 
 # As whom a machine's sessions run. Any other word is no answer: it is left out, and the page says
@@ -315,14 +345,15 @@ def _run_as_for(report: Row, who: Who) -> Row:
 
 # What a machine says about itself, and what each thing must be. Every project's round reads this.
 _REPORT: dict[str, Callable[[Any], bool]] = {
-    **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner', 'trouble'), lambda v: type(v) is str),
+    **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner'), lambda v: _fits(v, NAME)),
+    'trouble': lambda v: _fits(v, WHY),  # cut before it is checked: see _kept
     'agents': _is_names,
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,
-    'plan': _is_plan,
-    'windows': _is_windows,
+    'plan': _sized(_is_plan, LINES),
+    'windows': _sized(_is_windows, LINES),
     'signed_in_until': lambda v: type(v) in (int, float),
-    'setup': lambda v: type(v) is dict,
+    'setup': _sized(lambda v: type(v) is dict, SETUP),
     'repos': _is_names,
     'run_as': lambda v: type(v) is str,  # a word of RUN_AS, or not known: see _kept
 }
@@ -332,16 +363,39 @@ def _fitting(told: Row) -> Row:
     return {name: told[name] for name, fits in _REPORT.items() if name in told and fits(told[name])}
 
 
+# What each field is, whatever its size: a value that is this and is too large is refused as too large.
+_SHAPE: dict[str, Callable[[Any], bool]] = {
+    **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner', 'trouble'), lambda v: type(v) is str),
+    'agents': _shape_names,
+    'room': lambda v: type(v) is int,
+    'horae': lambda v: type(v) is int,
+    'plan': _is_plan,
+    'windows': _is_windows,
+    'signed_in_until': lambda v: type(v) in (int, float),
+    'setup': lambda v: type(v) is dict,
+    'repos': _shape_names,
+}
+
+
 def _kept(told: Row) -> Row:
     """A field that is empty (null) counts as not given. An unknown word for `run_as` counts as not known, and
-    is left out without refusing the rest of the report."""
+    is left out without refusing the rest of the report. A `trouble` too long is cut, and says so. Any other
+    field of the wrong type, or too large, refuses the report, and says which."""
+    if type(told.get('trouble')) is str:
+        told = {**told, 'trouble': _short(told['trouble'])}
     out = _fitting(told)
     if out.get('run_as') not in RUN_AS:
         out.pop('run_as', None)
-    if wrong := [
-        name for name in _REPORT if told.get(name) is not None and name not in out and name != 'run_as'
-    ]:
-        raise Refused(f'What this machine says about itself has the wrong type: {", ".join(wrong)}.')
+    left = [name for name in _REPORT if told.get(name) is not None and name not in out and name != 'run_as']
+    wrong = [name for name in left if not _SHAPE[name](told[name])]
+    large = [name for name in left if name not in wrong]
+    problems = []
+    if wrong:
+        problems.append(f'has the wrong type: {", ".join(wrong)}.')
+    if large:
+        problems.append(f'is too large: {", ".join(large)}.')
+    if problems:
+        raise Refused(f'What this machine says about itself {" and ".join(problems)}')
     return out
 
 
@@ -350,6 +404,8 @@ def report(store: Store, name: str, told: Row) -> None:
     before = next((m for m in machines(store) if m['id'] == name), None)
     was_on = bool(before and before['on'])
     kept = _kept(told)
+    if 'sessions' in told and (type(told['sessions']) is not list or len(told['sessions']) > SEEN):
+        raise Refused(f'What this machine says of its sessions is a list of at most {SEEN}, and it is not.')
     with store.change():
         store.put('machines', ('id',), id=name, seen=now(), report=kept)
         if 'sessions' in told:
@@ -362,34 +418,43 @@ def report(store: Store, name: str, told: Row) -> None:
         store.tell('', 'machines')
 
 
+def _see_one(store: Store, name: str, one: Row, known: dict[str, Row], looked: float) -> str | None:
+    """One session of a machine's list. A session without an id or a state that is a word of NAME is left out.
+    Answers the project it is on when it was put, or changed; None when nothing was."""
+    id, state = _named(one.get('id'), NAME), _named(one.get('state'), NAME)
+    if not id or not state:
+        return None
+    old = known.get(id) or store.one('SELECT * FROM sessions WHERE id = ?', id)
+    if old and (old['ours'] or old['machine'] not in (name, '')):  # '': only it told about itself
+        return None  # it tells its own news, or it is somebody else's
+    # It belongs where its ticket is; without one, where its folder is.
+    has = store.one('SELECT key, project FROM tickets WHERE session = ?', id)
+    project = {'id': has['project']} if has else projects.by_repo(store, _named(one.get('repo'), FOLDER))
+    if old is None and project is None:  # a trial in a scratch folder: no project, no ticket, no row
+        return None
+    new = {
+        'name': _named(one.get('name'), NAME), 'state': state, 'waiting': _words(one.get('waiting')),
+        'folder': _named(one.get('folder'), FOLDER), 'branch': _named(one.get('branch'), NAME),
+        'project': project['id'] if project else (old or {}).get('project'),
+    }  # fmt: skip
+    if old and looked < old['told_at'] + LAGS:
+        new |= {'state': old['state'], 'waiting': old['waiting']}
+    if old is None or old['machine'] != name or any(old[k] != v for k, v in new.items()):
+        started = one.get('started')
+        started = started if type(started) in (int, float) and started else now()
+        if old is None:  # it may have taken a ticket before this machine told about it
+            new |= {'ticket': has['key']} if has else {}
+        store.put('sessions', ('id',), id=id, machine=name, started=started, updated=now(), **new)
+        return new['project'] or ''
+    return None
+
+
 def _see_sessions(store: Store, name: str, seen: list[Row], looked: float) -> None:
     """Sessions somebody opened by hand. The ones Kairos started report for themselves. `looked`: when the
     machine saw this. What such a session told itself after that (see byhand.py) is newer."""
     known = {r['id']: r for r in store.all('SELECT * FROM sessions WHERE machine = ?', name)}
-    touched: set[str] = set()
-    for one in seen:
-        old = known.get(one['id']) or store.one('SELECT * FROM sessions WHERE id = ?', one['id'])
-        if old and (old['ours'] or old['machine'] not in (name, '')):  # '': only it told about itself
-            continue  # it tells its own news, or it is somebody else's
-        # It belongs where its ticket is; without one, where its folder is.
-        has = store.one('SELECT key, project FROM tickets WHERE session = ?', one['id'])
-        project = {'id': has['project']} if has else projects.by_repo(store, one.get('repo') or '')
-        if old is None and project is None:  # a trial in a scratch folder: no project, no ticket, no row
-            continue
-        new = {
-            'name': one.get('name') or '', 'state': one['state'], 'waiting': one.get('waiting') or '',
-            'folder': one.get('folder') or '', 'branch': one.get('branch') or '',
-            'project': project['id'] if project else (old or {}).get('project'),
-        }  # fmt: skip
-        if old and looked < old['told_at'] + LAGS:
-            new |= {'state': old['state'], 'waiting': old['waiting']}
-        if old is None or old['machine'] != name or any(old[k] != v for k, v in new.items()):
-            started = one.get('started') or now()
-            if old is None:  # it may have taken a ticket before this machine told about it
-                new |= {'ticket': has['key']} if has else {}
-            store.put('sessions', ('id',), id=one['id'], machine=name, started=started, updated=now(), **new)
-            touched.add(new['project'] or '')
-    here = {one['id'] for one in seen}
+    touched = {project for one in seen if (project := _see_one(store, name, one, known, looked)) is not None}
+    here = {_named(one.get('id'), NAME) for one in seen}
     for old in known.values():
         gone = old['state'] not in OVER and old['id'] not in here and looked >= old['told_at'] + LAGS
         if not old['ours'] and gone:
@@ -2096,11 +2161,22 @@ def _left_its_ticket(store: Store, one: Row) -> bool:
 WHY = 4000  # signs of why a session is over: the page gets it with every session of the list
 END = 1200  # of those, from the end: what to do about it is often said last
 CUT = ' … (the middle is left out: it was too long to keep) … '
+LEFT_OUT = ' … (the rest is left out: it was too long to keep)'
 
 
 def _short(why: str) -> str:
     """The start and the end of a reason that is too long to keep whole."""
     return why if len(why) <= WHY else why[: WHY - END - len(CUT)] + CUT + why[-END:]
+
+
+def _words(value: Any) -> str:
+    """Words a machine gives that the page reads: cut where they are too long, '' where they are no text."""
+    return _short(value) if type(value) is str else ''
+
+
+def _cut_to(text: str, limit: int) -> str:
+    """The start of a text that is too long to keep whole, and a word that says the rest is left out."""
+    return text if len(text) <= limit else text[: limit - len(LEFT_OUT)] + LEFT_OUT
 
 
 def shorten_reasons(store: Store) -> int:
@@ -2224,7 +2300,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         _hear_address(store, id, news)
         _hear_lines(store, one, news)
         _hear_settled(store, one, news)
-        state, waiting = _hear_away(store, one, news), news.get('waiting', '')
+        state, waiting = _hear_away(store, one, news), _words(news.get('waiting'))
         if state == 'turn':
             # Its turn is over, but its program may still finish something it left running. So the
             # session is over only when the program is: the runner closes it and says `idle` then.
@@ -2240,7 +2316,8 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             store.set('sessions', {'id': id}, state=state, waiting=waiting)
         cost = one['cost'] + _hear_costs(store, one, news)
         at = one['updated'] if one['state'] == 'held' else now()  # it keeps its turn in the line
-        store.set('sessions', {'id': id}, cost=cost, folder=news.get('folder') or one['folder'], updated=at)
+        folder = _named(news.get('folder'), FOLDER) or one['folder']
+        store.set('sessions', {'id': id}, cost=cost, folder=folder, updated=at)
         if state in OVER and one['state'] not in OVER:
             _over(store, id, state, waiting, news.get('reason', ''))
     store.tell(one['project'] or '', 'sessions')
@@ -2270,7 +2347,11 @@ def _hear_lines(store: Store, one: Row, news: Row) -> None:
     def known(mark: str) -> bool:
         return bool(store.one('SELECT 1 FROM session_log WHERE session = ? AND mark = ?', one['id'], mark))
 
-    told = [{**line, 'mark': str(line.get('mark') or '')[:100]} for line in news.get('lines') or []]
+    told = [
+        {**line, 'mark': str(line.get('mark') or '')[:100]}
+        for line in news.get('lines') or []
+        if type(line) is dict and _fits(line.get('kind'), NAME) and type(line.get('text')) is str
+    ]  # a line that is no text, or no kind, is left out
     old = {line['mark'] for line in told if line['mark'] and known(line['mark'])}
     for line in told:
         if line['mark'] not in old:
@@ -2278,14 +2359,16 @@ def _hear_lines(store: Store, one: Row, news: Row) -> None:
 
 
 def _hear_line(store: Store, one: Row, kind: str, text: str, mark: str = '') -> None:
-    _log(store, one['id'], kind, text, mark=mark)
+    _log(store, one['id'], kind, text, mark=mark)  # cut to LOG there, and it says so
     if kind == 'said':
         if one['role'] == crew.CHALLENGER:  # its findings are all its words, not only the last line
             so_far = store.one('SELECT said FROM sessions WHERE id = ?', one['id'])['said']
-            text = f'{so_far}\n\n{text}' if so_far else text
-        store.set('sessions', {'id': one['id']}, said=text)
+            said = _cut_to(f'{so_far}\n\n{text}' if so_far else text, FINDINGS)
+        else:
+            said = _cut_to(text, LOG)
+        store.set('sessions', {'id': one['id']}, said=said)
         if is_lead(one):
-            _keep(store, one['project'], crew.ORCHESTRATOR, text)
+            _keep(store, one['project'], crew.ORCHESTRATOR, said)
 
 
 def _hear_settled(store: Store, one: Row, news: Row) -> None:
@@ -2310,7 +2393,7 @@ def _hear_away(store: Store, one: Row, news: Row) -> str:
     the news tells of."""
     away = bool(news.get('away', one['away'])) and one['state'] not in OVER
     store.set('sessions', {'id': one['id']}, away=away)
-    state = news.get('state', '')
+    state = _named(news.get('state'), NAME)
     return 'working' if away and state in ('turn', 'idle') else state
 
 
@@ -2322,7 +2405,7 @@ def _hear_address(store: Store, id: str, news: Row) -> None:
 
 
 def _log(store: Store, id: str, kind: str, text: str, by: str = '', mark: str = '') -> None:
-    store.add('session_log', session=id, kind=kind, text=text[:20000], at=now(), by=by, mark=mark)
+    store.add('session_log', session=id, kind=kind, text=_cut_to(text, LOG), at=now(), by=by, mark=mark)
 
 
 # Jobs
@@ -2468,6 +2551,7 @@ def finished(
 ) -> None:
     """What came of a job, as its machine tells it. `away`: a stop that only asked for it, as the work goes on
     outside the machine: that session is over when its machine says so. `reason`: why it failed, if it did."""
+    error = _cut_to(error, JOB_ERROR)  # kept with the job, and told with its session
     row = store.one('SELECT * FROM jobs WHERE id = ? AND machine = ?', job, name)
     if row is None:
         raise missing('That job')
