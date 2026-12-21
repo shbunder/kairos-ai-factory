@@ -26,7 +26,7 @@ systemctl --user enable --now kairos-runner
 
 | Line | Meaning |
 |---|---|
-| `repos` | Which repositories may be worked on here |
+| `repos` | Which repositories may be worked on here, in the short form the settings page shows: `github.com/me/thing` for one, `github.com/me/*` for all of one owner's. A whole address such as `https://github.com/me/thing.git` does not work here: no machine reads it that way |
 | `agents` | Which coding agents may work for this machine: `["claude-code"]` unless you say otherwise. Add `"claude-cloud"` to let it start sessions in Claude's cloud |
 | `room` | How many sessions at once. One that waits for you does not count, up to this same number of them |
 | `horae` | How many of those may be sessions on a schedule, the Horae. 1 when the line is not there |

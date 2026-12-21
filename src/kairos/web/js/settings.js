@@ -126,7 +126,8 @@ function Setup({ project, machines }) {
     const found = (m.report.setup || {})[project.id];
     if (!m.on) return ['off', 'This machine is off.'];
     if (!found && (m.report.allows || []).includes(project.id)) return ['wait', 'Allowed, not fetched yet. The runner fetches it on its next round.'];
-    if (!found) return ['off', html`Not worked on here. To allow it, add <span class="mono">${project.repo}</span> to <span class="mono">repos</span> in <span class="mono">~/.config/kairos/runner.toml</span> on this machine and start the runner again.`];
+    if (!found && !project.repo_line) return ['off', html`Not worked on here, and no line of <span class="mono">repos</span> can allow it: a runner cannot compare this address with one. Give the repository a plain address, such as <span class="mono">https://github.com/me/thing.git</span>.`];
+    if (!found) return ['off', html`Not worked on here. To allow it, add <span class="mono">${project.repo_line}</span> to <span class="mono">repos</span> in <span class="mono">~/.config/kairos/runner.toml</span> on this machine and start the runner again.`];
     if (found.fetch) return ['bad', html`Cannot get the repository: <span class="mono">${found.fetch}</span>`];
     if (found.push) return ['bad', html`Can read but not push, so work done here would stay here. Give this machine a key for the repository's server, or a <span class="mono">[rewrite]</span> in its runner.toml. Git said: <span class="mono">${found.push}</span>`];
     return ['good', 'Ready: fetched, and it can push.'];
