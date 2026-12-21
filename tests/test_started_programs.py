@@ -577,8 +577,8 @@ def test_every_place_that_starts_a_program_is_named_with_its_road() -> None:
 def test_a_slot_starts_with_none_of_the_leaks(
     go: Callable[..., Floor], stand: Stand, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A session started in a slot: the runner's environment has the leaks, and what claude gets has none of
-    them. The slot itself is started with an environment of its own (`env -i`), so it has none either."""
+    """A session started in a slot: the runner's environment has the leaks, and neither what claude is given
+    nor the slot that runs it (in its scope) has any of them. The slot starts with `env -i`."""
     from kairos import floor, tickets
 
     for name in LEAKS:  # systemd-run needs the real user bus to reach the user's systemd: those keep theirs
@@ -590,15 +590,30 @@ def test_a_slot_starts_with_none_of_the_leaks(
     )
     it = go(seats=stand)
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
-    it.reaches(id, 'ended')
+    id = floor.start(it.store, OWNER, 'thing', 'T-1', words='please take long')['id']
+    it.reaches(id, 'working')
     given = dict(
         line.split('=', 1)
         for line in until(lambda: dump.exists() and dump.read_text()).splitlines()
         if '=' in line
     )
-    assert not set(LEAKS) & set(given)
+    assert not set(LEAKS) & set(given)  # what claude is given
     assert 'KAIROS_KEY' in given  # what a session is given does arrive
+    # The slot itself, the main process of its scope, has none of them either.
+    unit = (it.root / 'sessions' / id / 'program').read_text().removeprefix('unit ')
+    group = subprocess.run(
+        ['systemctl', '--user', 'show', '--property=ControlGroup', '--value', unit],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    members = Path('/sys/fs/cgroup', group.lstrip('/'), 'cgroup.procs').read_text().split()
+    slots = [pid for pid in members if b'kairos.runner.slot' in Path(f'/proc/{pid}/cmdline').read_bytes()]
+    assert len(slots) == 1
+    slot_env = Path(f'/proc/{slots[0]}/environ').read_bytes().decode().split('\0')
+    assert not {line.split('=', 1)[0] for line in slot_env if '=' in line} & set(LEAKS)
+    floor.stop(it.store, OWNER, id)
+    it.reaches(id, 'ended')
 
 
 def test_a_place_is_started_by_systemd_with_the_runners_own_environment_only(
