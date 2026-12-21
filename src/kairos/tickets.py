@@ -405,8 +405,10 @@ def _check_scheduled_adds(who: Who, first: str, state: str, chosen: Row) -> None
     """A session on a schedule adds what it found, at the start of the board, and hands out nothing."""
     if not who.scheduled:
         return
-    if chosen.get('type') != 'finding' or state != first:
-        raise Refused(f'A session on a schedule adds tickets of the type finding only, in {first}.', 403)
+    if chosen.get('type') not in ('finding', 'bug') or state != first:
+        raise Refused(
+            f'A session on a schedule adds tickets of the type finding or bug only, in {first}.', 403
+        )
     if given := [name for name in ('key', 'assignee', 'branch', 'blocked_by') if chosen.get(name)]:
         raise Refused(f'A session on a schedule does not say {given[0]} of what it found.', 403)
 

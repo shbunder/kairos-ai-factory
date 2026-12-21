@@ -400,6 +400,30 @@ def test_it_adds_only_findings_at_the_start_of_the_board(box: Store, more: Row) 
     assert tickets.get(box, 'thing', 'T-2')['state'] == 'idea'
 
 
+def test_it_may_add_a_bug_within_the_same_number(box: Store) -> None:
+    me = as_run(box, run(box, findings=2))
+    assert tickets.add(box, me, 'thing', 'Saving loses the title', type='bug')['type'] == 'bug'
+    assert tickets.add(box, me, 'thing', 'The README is old', type='finding')['type'] == 'finding'
+    with pytest.raises(Refused, match='the most for one session of its line'):
+        tickets.add(box, me, 'thing', 'One more goes wrong', type='bug')
+
+
+def test_a_machine_runs_one_at_a_time_unless_its_file_says_more(box: Store) -> None:
+    """Of every project together: the second waits, and starts when the first is over."""
+    first = run(box, name='Docs check')
+    line(box, name='Dead links')
+    assert schedule.start(box) == []
+    waits = {one['name']: one['why'] for one in schedule.every(box, OWNER, 'thing')['lines']}
+    assert 'Box runs 1 of the Horae at a time, and 1 is at work' in waits['Dead links']
+    floor.hello(box, 'box', {**BOX, 'horae': 2})
+    (second,) = schedule.start(box)
+    line(box, name='Third')
+    assert schedule.start(box) == []
+    box.set('sessions', {'id': first['id']}, state='ended')
+    box.set('sessions', {'id': second}, state='ended')
+    assert len(schedule.start(box)) == 1
+
+
 def test_nobody_gives_it_a_ticket(box: Store) -> None:
     tickets.add(box, OWNER, 'thing', 'Work', key='T-1')
     one = run(box)
@@ -435,7 +459,7 @@ def test_it_is_told_what_is_open_what_it_may_do_and_how_much(box: Store) -> None
     for part in (
         '| ticket: "T-1" | type: "finding" | title: "The README is old"',
         '45 minutes, and $2.5',
-        'called Docs check',
+        'one of the Horae, the sessions that start at a set time: Docs check.',
     ):
         assert part in job['prompt']
     assert 'T-2' not in job['prompt']

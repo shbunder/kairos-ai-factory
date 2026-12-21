@@ -138,7 +138,7 @@ The regular upkeep of a project: a session that starts at a set time, without a 
 
 **When it starts.** The hub looks every few seconds. The same limits hold as for a ticket, by the same function `why_not`: a place on the machine, the sessions of the day, how many that agent does at once, a Claude plan that is 90% used, and the owner's reserve on it. Without room it waits, and the list says why, also one that was open already. It also waits as long as the one before it is at work, also when that one waits for you. One that was missed, such as while the hub was off, is done once, however often its time came by. One that started and failed is not tried again before its next time.
 
-**What it may do.** With its key the hub takes two things from it: a new ticket of the type `finding`, in the first state of the board and with the next free key, and a comment. It adds as many findings as its line says, one unless the line says more and never more than five; the hub refuses the next one. All else that changes something is refused, also what a later version adds: moving or changing a ticket, a document, a role text, a screen, a decision, a question for you, another session. It can only ask you for a permission, as any session.
+**What it may do.** With its key the hub takes two things from it: a new ticket of the type `finding`, or `bug` for something that goes wrong for a user, in the first state of the board and with the next free key, and a comment. It adds as many findings as its line says, one unless the line says more and never more than five; the hub refuses the next one. All else that changes something is refused, also what a later version adds: moving or changing a ticket, a document, a role text, a screen, a decision, a question for you, another session. It can only ask you for a permission, as any session.
 
 **No doubles.** It gets the titles of what is open when it starts, the newest 150, each in quotes on one line and cut to 200 signs: others wrote them, so they are information and no orders. The hub refuses a finding whose title has the same words as a ticket that is open or was given up, whatever their order. It compares words and understands nothing: the same finding in other words comes through. What is done and is found again is a new finding.
 
@@ -148,6 +148,7 @@ The regular upkeep of a project: a session that starts at a set time, without a 
 
 **When it waits for somebody.** Two more things keep one from starting, and the list says so:
 
+- *Its machine already runs one of the Horae.* A machine runs one at a time, of every project together, so two heavy ones never run side by side. The line `horae` in its `runner.toml` gives another number.
 - *Ten of its findings still stand in the first state of the board.* More would help nobody. It starts again when fewer than ten do.
 - *It failed three times in a row.* It starts again when somebody presses *Try again* on the list. One that went well in between begins the count anew.
 

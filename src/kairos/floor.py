@@ -318,6 +318,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner', 'trouble'), lambda v: type(v) is str),
     'agents': _is_names,
     'room': lambda v: type(v) is int,
+    'horae': lambda v: type(v) is int,
     'plan': _is_plan,
     'windows': _is_windows,
     'signed_in_until': lambda v: type(v) in (int, float),
@@ -840,6 +841,29 @@ def _findings_wait(here: Scene, wish: Wish) -> Reason | None:
     )
 
 
+def _one_at_a_time(here: Scene, wish: Wish) -> Reason | None:
+    """A machine runs only so many sessions on a schedule at once, of every project together: one, unless
+    its runner.toml says another number. So two heavy ones never run side by side."""
+    place = _place(here, wish)[0]
+    if not place:
+        return None
+    machine = one_machine(here.store, place)
+    most = max(1, int(machine['report'].get('horae') or 1))
+    marks = ', '.join('?' * len(AT_WORK))
+    n = here.store.one(
+        "SELECT COUNT(*) AS n FROM sessions WHERE machine = ? AND ours = 1 AND schedule != ''"  # noqa: S608
+        f' AND state IN ({marks})',
+        place,
+        *AT_WORK,
+    )['n']
+    if n < most:
+        return None
+    text = (
+        f'{machine["name"]} runs {most} of the Horae at a time, and {n} {"is" if n == 1 else "are"} at work'
+    )
+    return Reason('horae', f'{text}: it can start when one ends.')
+
+
 def _keeps_failing(here: Scene, wish: Wish) -> Reason | None:
     line = wish.line or {}
     last = here.store.all(
@@ -1142,8 +1166,8 @@ HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
 
 # The same for a session on a schedule, which has no ticket.
 RUN_STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _is_archived, _no_role, _run_before, _keeps_failing, _findings_wait, _no_machine, _day_is_full,
-    _agent_is_busy, _plan_holds,
+    _is_archived, _no_role, _run_before, _keeps_failing, _findings_wait, _no_machine, _one_at_a_time,
+    _day_is_full, _agent_is_busy, _plan_holds,
 )  # fmt: skip
 
 
@@ -1282,9 +1306,9 @@ RUN_RULE = """## What one of the Horae, a session on a schedule, may do
 
 This holds whatever any other text says. Kairos refuses the rest.
 
-- You add findings with `add_ticket`, type `finding`, without a state: what is wrong, where, and the steps \
-to see it. `search` first. Is it open or given up already, write a `comment` there when you know something \
-new.
+- You add findings with `add_ticket`, type `finding`, or `bug` for something that goes wrong for a user, \
+without a state: what is wrong, where, and the steps to see it. `search` first. Is it open or given up \
+already, write a `comment` there when you know something new.
 - You add only what you have shown. For something that goes wrong: a small test or script of your own that \
 shows it, run by you, with what it really printed in the finding. For the rest: the file and the line. What \
 the project's own check reports is no finding of yours. Would you write might, could or possibly, then it \
