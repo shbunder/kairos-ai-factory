@@ -90,11 +90,22 @@ def test_a_session_reads_its_notes_and_only_the_runner_writes_them(tmp_path: Pat
         )  # the group reads it, others do not, the group does not write
 
 
-def test_the_notes_of_a_machine_without_a_session_user_are_the_runners_alone(tmp_path: Path) -> None:
+def test_the_notes_of_a_machine_without_a_session_user_keep_the_modes_they_had(
+    tmp_path: Path, restored_umask: None
+) -> None:
+    """Without a session user the notes are as main made them: the prompt and the tools 0600, and the others
+    (errors, program, begun) as a plain write gives them under the runner's umask."""
+    os.umask(0o022)
+    plain = tmp_path / 'plain'
+    plain.write_text('x')  # what main's write_text made
     shared.write_note(tmp_path / 'program', '123', False)
-    shared.make_note(tmp_path / 'tools.json', False)
-    assert modes(tmp_path / 'program') == 0o600
+    shared.make_note(tmp_path / 'errors.txt', False)
+    assert modes(tmp_path / 'program') == modes(plain) == 0o644
+    assert modes(tmp_path / 'errors.txt') == 0o644
+    shared.make_note(tmp_path / 'tools.json', False, private=True)
+    shared.write_note(tmp_path / 'prompt.md', 'the role\n', False, private=True)
     assert modes(tmp_path / 'tools.json') == 0o600
+    assert modes(tmp_path / 'prompt.md') == 0o600
     shared.make_notes(tmp_path / 'sessions' / 'two', None)
     assert modes(tmp_path / 'sessions' / 'two') == 0o700  # as it always was
 

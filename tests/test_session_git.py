@@ -395,6 +395,58 @@ def test_an_address_or_a_commit_or_a_branch_that_is_an_option_or_not_an_id_is_re
         assert (code, said) == (2, '')
 
 
+def test_a_commit_that_is_not_an_object_id_is_refused_in_a_real_worktree(
+    server: Path, folders: tuple[Path, Path]
+) -> None:
+    """The commit check alone: in a worktree the slot does own, git would run each of these, so the check must
+    refuse them there (in the clone, the worktree check would refuse first and hide a missing check)."""
+    clone, wt = worktree_of(server, folders)
+    bad = [
+        {'verb': 'checkout --detach', 'clone': str(clone), 'folder': str(wt), 'args': {'commit': 'HEAD'}},
+        {
+            'verb': 'diff --name-only -z',
+            'clone': str(clone),
+            'folder': str(wt),
+            'args': {'base': '--output=x'},
+        },
+    ]
+    for request in bad:
+        code, said, _ = ask(request, [clone, wt])
+        assert (code, said) == (2, ''), request
+    assert not (wt / 'x').exists()  # no git ran: the option that writes a file did not
+
+
+def test_an_address_that_is_an_option_is_refused_where_its_parent_is_there(
+    server: Path, folders: tuple[Path, Path]
+) -> None:
+    """The address check alone: the parent folder is there, so only the address can refuse the clone."""
+    _, wt = folders
+    wt.parent.mkdir(parents=True)
+    target = wt.parent / 'x'
+    code, said, _ = ask(
+        {'verb': 'clone', 'clone': str(target), 'folder': str(target), 'args': {'url': '--upload-pack=sh'}},
+        [target],
+    )
+    assert (code, said) == (2, '')
+    assert not target.exists()
+
+
+def test_a_folder_that_is_not_a_worktree_of_the_clone_is_refused_by_worktree_remove(
+    server: Path, folders: tuple[Path, Path]
+) -> None:
+    """The remove's own check: a folder with a git folder of its own is refused by the slot, and kept. Without
+    the check, git refuses it with its own status (1), and the answer is not a refusal."""
+    clone = clone_of(server, folders)
+    plain = clone.parent / 'plain'
+    (plain / '.git').mkdir(parents=True)
+    (plain / 'keep').write_text('mine\n')
+    code, said, _ = ask(
+        {'verb': 'worktree remove', 'clone': str(clone), 'folder': str(plain), 'args': {}}, [clone, plain]
+    )
+    assert (code, said) == (2, '')
+    assert (plain / 'keep').is_file()
+
+
 def test_the_time_limit_ends_the_whole_process_group(tmp_path: Path) -> None:
     """A command that starts a child and waits: when its time is over, the child is ended too. The child
     outlives the command's own wait, so a command left to end by itself would leave it running."""

@@ -52,7 +52,7 @@ class ClaudeCode:
 
     def command(self, order: Order) -> list[str]:
         tools = order.notes / 'tools.json'
-        shared.make_note(tools, order.shared)
+        shared.make_note(tools, order.shared, private=True)
         headers = {**order.headers, 'Authorization': f'Bearer {order.key}'}
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
         servers: Row = {'kairos': kairos}
@@ -242,7 +242,9 @@ def _prompt_file(order: Order) -> Path:
     starts; a resumed session keeps what it read then."""
     told = order.notes / 'prompt.md'
     memory = _memory(order.main, order.main_ref)
-    shared.write_note(told, '\n\n'.join(part for part in (order.role_text, memory) if part), order.shared)
+    shared.write_note(
+        told, '\n\n'.join(part for part in (order.role_text, memory) if part), order.shared, private=True
+    )
     return told
 
 

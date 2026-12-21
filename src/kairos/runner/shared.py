@@ -9,7 +9,8 @@ The notes of a session are read by its session user and written by the runner on
 a folder that holds the notes is sticky, so a session removes or renames only what it made itself. Each of
 these rules has a test that fails without it (tests/test_shared_folders.py).
 
-A machine without a session user keeps every mode as it was: nothing here is called for it.
+A machine without a session user keeps every mode as it was: nothing here is called for it, and a note that
+the runner always made private (the prompt and the tools) stays 0600 there; the other notes keep the umask.
 """
 
 import os
@@ -22,7 +23,7 @@ SHARED_UMASK = 0o002  # the runner's files and folders are group-writable: what 
 # root (its runner's lock, and each project's folder) and the notes of the sessions are such.
 HOLDER_MODE = 0o3770
 NOTE_SHARED = 0o640  # a file of a session's notes: read by its session user, written by the runner only
-NOTE_OWN = 0o600  # the same, on a machine without a session user
+NOTE_OWN = 0o600  # a note the runner always made private, on a machine without a session user
 
 
 def share(folder: Path, group: int, mode: int = HOLDER_MODE) -> None:
@@ -33,21 +34,30 @@ def share(folder: Path, group: int, mode: int = HOLDER_MODE) -> None:
     folder.chmod(mode)
 
 
-def note_mode(shared: bool) -> int:
-    """The mode of a session's note file: shared with its session user, or the runner's alone."""
-    return NOTE_SHARED if shared else NOTE_OWN
+def note_mode(shared: bool, private: bool) -> int | None:
+    """The mode of a session's note file. Shared with its session user: 0640. Else 0600 for a note the runner
+    always made private, and None for the others, which keep the mode the runner's umask gives them."""
+    if shared:
+        return NOTE_SHARED
+    return NOTE_OWN if private else None
 
 
-def write_note(path: Path, text: str, shared: bool) -> None:
+def write_note(path: Path, text: str, shared: bool, private: bool = False) -> None:
     """A file of a session's notes that the runner writes: with the mode of the machine's sharing."""
     path.write_text(text)
-    path.chmod(note_mode(shared))
+    mode = note_mode(shared, private)
+    if mode is not None:
+        path.chmod(mode)
 
 
-def make_note(path: Path, shared: bool) -> None:
+def make_note(path: Path, shared: bool, private: bool = False) -> None:
     """Makes an empty file of a session's notes, if there is none, with its mode; leaves its text as it is."""
-    path.touch(mode=note_mode(shared))
-    path.chmod(note_mode(shared))
+    mode = note_mode(shared, private)
+    if mode is None:
+        path.touch()
+        return
+    path.touch(mode=mode)
+    path.chmod(mode)
 
 
 def make_notes(notes: Path, group: int | None) -> None:
