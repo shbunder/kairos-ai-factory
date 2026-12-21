@@ -18,6 +18,7 @@ from typing import Any
 import jwt
 import pytest
 import uvicorn
+from chrome import Chromium
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fake_claude import end_recorded
 from fastapi.testclient import TestClient
@@ -88,6 +89,15 @@ def own_folder(tmp_path: Path) -> Generator[Path]:
     in a path, or a program a test starts all land here."""
     with sheltered(tmp_path) as home:
         yield home
+
+
+@pytest.fixture(scope='session', autouse=True)
+def chromium(tmp_path_factory: pytest.TempPathFactory) -> Generator[Chromium]:
+    """The one Chromium of this test process. The first page test that needs it starts it; the tests end it.
+    A test that never needs one never starts one (KAI-258)."""
+    one = Chromium(tmp_path_factory.mktemp('chromium'))
+    yield one
+    one.close()
 
 
 @pytest.fixture

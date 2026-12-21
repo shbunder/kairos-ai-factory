@@ -2,18 +2,16 @@
 and a refusal is read on the page. The hub is the one of the test, with the same store as its runner."""
 
 import json
-import subprocess
 import time
-import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
+from chrome import Chromium, needs_chromium
 from conftest import Floor, listening, until
 from fastapi.testclient import TestClient
-from test_asks_stay import CHROME, needs_chromium
 from websockets.sync.client import ClientConnection, connect
 
 from kairos import floor, projects, tickets
@@ -58,35 +56,14 @@ class Page:
 
 
 @contextmanager
-def browser(store: Store, tmp_path: Path, cookie: str) -> Iterator[Callable[[str], Page]]:
-    """A Chromium signed in as the owner, on a hub that shares the store of the test."""
+def browser(chromium: Chromium, store: Store, tmp_path: Path, cookie: str) -> Iterator[Callable[[str], Page]]:
+    """A page of the shared Chromium, in a browser context of its own, signed in as the owner, on a hub
+    that shares the store of the test."""
     app = make_hub(Settings(data=tmp_path / 'hub', address='http://testserver'), store, ticks=3600)
     with listening(app) as url:
-        profile = tmp_path / 'chrome'
-        proc = subprocess.Popen(
-            [
-                CHROME or '', '--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run',
-                '--remote-debugging-port=0', f'--user-data-dir={profile}', 'about:blank',
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )  # fmt: skip
+        address, release = chromium.new_page()
         try:
-            ports = profile / 'DevToolsActivePort'
-            until(ports.exists, 30)
-            port = int(ports.read_text().split()[0])
-            target = until(
-                lambda: next(
-                    (
-                        one
-                        for one in json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list'))
-                        if one['type'] == 'page'
-                    ),
-                    None,
-                ),
-                30,
-            )
-            with connect(target['webSocketDebuggerUrl'], max_size=None) as ws:
+            with connect(address, max_size=None) as ws:
                 page = Page(ws)
                 page.send('Page.enable')
                 page.send('Emulation.setDeviceMetricsOverride', width=1440, height=900,
@@ -102,8 +79,7 @@ def browser(store: Store, tmp_path: Path, cookie: str) -> Iterator[Callable[[str
 
                 yield open_
         finally:
-            proc.terminate()
-            proc.wait(timeout=20)
+            release()
 
 
 def owner_cookie(store: Store, tmp_path: Path) -> str:
@@ -129,11 +105,11 @@ def failed_on_machine(it: Floor) -> str:
 
 
 def test_one_press_starts_one_session_and_a_second_starts_none(
-    go: Callable[..., Floor], store: Store, tmp_path: Path
+    go: Callable[..., Floor], store: Store, tmp_path: Path, chromium: Chromium
 ) -> None:
     it = go()
     first = failed_on_machine(it)
-    with browser(store, tmp_path, owner_cookie(store, tmp_path)) as open_:
+    with browser(chromium, store, tmp_path, owner_cookie(store, tmp_path)) as open_:
         page = open_('/p/thing/board/T-1')
         until(lambda: page.shows('Try again'), 30)
         page.press('Try again')  # the first press
@@ -151,10 +127,12 @@ def test_one_press_starts_one_session_and_a_second_starts_none(
         assert len(on_ticket(store)) == 2
 
 
-def test_a_refusal_is_read_on_the_page(go: Callable[..., Floor], store: Store, tmp_path: Path) -> None:
+def test_a_refusal_is_read_on_the_page(
+    go: Callable[..., Floor], store: Store, tmp_path: Path, chromium: Chromium
+) -> None:
     it = go()
     first = failed_on_machine(it)
-    with browser(store, tmp_path, owner_cookie(store, tmp_path)) as open_:
+    with browser(chromium, store, tmp_path, owner_cookie(store, tmp_path)) as open_:
         page = open_('/p/thing/board/T-1')
         until(lambda: page.shows('Try again'), 30)
         # the owner lowers the ceiling while the page is open: the page does not know it yet
