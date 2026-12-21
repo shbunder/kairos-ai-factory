@@ -23,6 +23,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 LIFE = 300.0  # seconds: no test needs a made-up agent longer. Then it writes its stacks and ends itself.
 
@@ -48,11 +49,45 @@ def end_group(program: subprocess.Popen[str]) -> None:
 
 
 def start(command: list[str] | str, **more: object) -> subprocess.Popen[str]:
-    """A program in a group of its own: a hook starts programs too, and those must end with it."""
-    return subprocess.Popen(
+    """A program in a group of its own: a hook starts programs too, and those must end with it. Its group is
+    written down first (see `record`), so that a test can end it if this made-up agent is ended hard."""
+    program = subprocess.Popen(
         command, text=True, start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, **more,
     )  # fmt: skip
+    if where := os.environ.get('FAKE_HOOKS'):
+        with open(where, 'a') as file:  # appended before the hook can run: nothing is started unwritten
+            file.write(f'{program.pid}\n')
+    return program
+
+
+def group_alive(group: int) -> bool:
+    """Whether a program of this group is alive; a zombie is gone. Read from /proc, by the group's number."""
+    for stat in Path('/proc').glob('[0-9]*/stat'):
+        try:
+            fields = stat.read_text().rsplit(')', 1)[1].split()  # state, parent, group, ...
+        except OSError:  # it ended while it was looked at
+            continue
+        if int(fields[2]) == group and fields[0] != 'Z':
+            return True
+    return False
+
+
+def end_recorded(where: Path, wait: float = 5) -> None:
+    """Ends every hook group that the made-up agent of a test recorded in `where`, and checks that none of it
+    is alive. The groups are ended by their numbers, TERM first and KILL after `wait` seconds, and never by a
+    name. A made-up agent that was ended hard ends nothing of its own, so this is what ends its hooks."""
+    groups = [int(line) for line in where.read_text().split()] if where.exists() else []
+    for sign in (signal.SIGTERM, signal.SIGKILL):
+        for group in groups:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(group, sign)
+        end = time.monotonic() + wait
+        while time.monotonic() < end and any(group_alive(group) for group in groups):
+            time.sleep(0.05)
+    alive = [group for group in groups if group_alive(group)]
+    if alive:
+        raise AssertionError(f'Hooks of the made-up agent are still alive, groups {alive}.')
 
 
 def hook_says(command: str, told: str, wait: float) -> str:
@@ -77,15 +112,16 @@ def stop_a_part(text: str, turn: int) -> None:
     """As when a session stops a subagent that asks for something: Claude Code ends the hook."""
     command = json.loads(option('--settings'))['hooks']['PermissionRequest'][0]['hooks'][0]['command']
     asked: list[subprocess.Popen[str]] = []
+    commands = ('ls', 'rm')[: 2 if 'one of two' in text else 1]
     try:
-        for what in ('ls', 'rm')[: 2 if 'one of two' in text else 1]:
+        for what in commands:
             hook = start(shlex.split(command))  # in a group of its own: ended below, with what it started
             asked.append(hook)
             hook.stdin.write(
                 json.dumps({'tool_name': 'Bash', 'tool_input': {'command': what}, 'agent_id': what})
             )
             hook.stdin.close()
-        time.sleep(2)  # until each has asked: a hook says nothing before its answer
+        hub_holds(commands)  # each question is at the hub before any hook is ended: a hook says nothing
         said = {'content': [{'type': 'text', 'text': 'stopped a part'}]}
         if 'late' in text:
             tell(type='assistant', message=said)
@@ -117,16 +153,39 @@ def reads(line: str) -> str:
     return told['message']['content']
 
 
-def use(tool: str, **given: object) -> str:
-    """One of the factory's tools, with the key this session was started with."""
+def call(tool: str, **given: object) -> dict[str, Any]:
+    """One of the factory's tools, with the key this session was started with: its result as the hub gives it.
+    Bounded: a hub that does not answer in 30 seconds fails the call, and does not hang the made-up agent."""
     hub = json.loads(Path(option('--mcp-config')).read_text())['mcpServers']['kairos']
     told = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': tool, 'arguments': given}}
     headers = {**hub['headers'], 'Content-Type': 'application/json'}
     headers['Accept'] = 'application/json, text/event-stream'
     ask = urllib.request.Request(hub['url'], json.dumps(told).encode(), headers)  # noqa: S310 - the test's hub
-    with urllib.request.urlopen(ask) as answer:  # noqa: S310
+    with urllib.request.urlopen(ask, timeout=30) as answer:  # noqa: S310
         text = answer.read().decode()
-    return json.loads(text[text.index('{') :])['result']['content'][0]['text']
+    return json.loads(text[text.index('{') :])['result']
+
+
+def use(tool: str, **given: object) -> str:
+    return call(tool, **given)['content'][0]['text']
+
+
+def hub_holds(commands: tuple[str, ...], wait: float = 60) -> None:
+    """Until the hub holds a question about each of these commands, the commands the hooks ask about. The
+    made-up agent asks the hub what it holds for it, as a session does: no guess about the time it takes.
+    When it does not hold them in `wait` seconds, that is an error that says which ones it still lacks."""
+    end = time.monotonic() + wait
+    while True:
+        rows: list[Any] = []
+        for item in call('questions')['content']:
+            found = json.loads(item['text'])
+            rows += found if isinstance(found, list) else [found]
+        lacks = set(commands) - {row.get('advice') for row in rows}
+        if not lacks:
+            return
+        if time.monotonic() > end:
+            raise TimeoutError(f'The hub holds no question about {sorted(lacks)} after {wait:.0f} s.')
+        time.sleep(0.1)
 
 
 def look_round() -> str:

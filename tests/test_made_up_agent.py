@@ -28,6 +28,27 @@ def test_a_hook_that_runs_past_its_wait_leaves_no_program_behind(tmp_path: Path)
     assert until(lambda: child.exists() and not alive(int(child.read_text())), wait=5)
 
 
+def test_a_made_up_agent_ended_hard_leaves_its_hooks_to_the_test(fake: Path) -> None:
+    """A made-up agent killed hard ends no hook of its own: its hook lives on. The test's clean-up ends it by
+    the group's number, and checks that none of it is alive."""
+    hooks = Path(os.environ['FAKE_HOOKS'])
+    agent = subprocess.Popen(
+        [
+            sys.executable, '-c',
+            'import sys, time; sys.path.insert(0, sys.argv[1]); import fake_claude\n'
+            'print(fake_claude.start(["sleep", "300"]).pid, flush=True); time.sleep(300)',
+            str(Path(fake_claude.__file__).parent),
+        ],
+        stdout=subprocess.PIPE, text=True, start_new_session=True,
+    )  # fmt: skip
+    group = int(agent.stdout.readline())  # a hook's group is its own program's number
+    agent.kill()
+    agent.wait()
+    assert fake_claude.group_alive(group)  # the hook outlived its made-up agent
+    fake_claude.end_recorded(hooks)  # the clean-up of the test
+    assert not fake_claude.group_alive(group)
+
+
 def test_a_made_up_agent_that_outlives_its_life_shows_where_it_stood(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
