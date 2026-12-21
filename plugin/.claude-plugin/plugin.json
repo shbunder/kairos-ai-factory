@@ -12,7 +12,7 @@
     "key": {
       "type": "string",
       "title": "Key",
-      "description": "Made in Kairos under Settings, Connect Claude Code",
+      "description": "Made in Kairos under Settings, Connect a computer",
       "required": true,
       "sensitive": true
     }
