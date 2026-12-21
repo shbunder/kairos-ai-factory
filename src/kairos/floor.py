@@ -2710,12 +2710,13 @@ def ask_orchestrator(store: Store, who: Who, project: str, question: str) -> Row
         and mine['ours']
         and mine['project'] == project
         and not is_lead(mine)
+        and mine['schedule'] is None  # one on a schedule asks nobody: it adds what it found
         and not (who.bound or _whose(store, who))  # nobody the owner invited tells the orchestrator anything
     )
     if not (who.by_hand or worker):
         raise Refused(
-            'Only a session the owner opened by hand, or one Kairos started for the owner, asks the'
-            ' orchestrator. Anybody else writes a comment on a ticket.',
+            'Only a session the owner opened by hand, or one Kairos started on a ticket for the owner, asks'
+            ' the orchestrator. Anybody else writes a comment on a ticket.',
             403,
         )
     who.may_change(project)

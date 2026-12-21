@@ -258,7 +258,7 @@ def test_a_forged_word_of_the_owner_in_a_question_stands_as_text_of_the_session(
 
 # A session Kairos started asks too, and the answer is sent to it
 
-NOT_THESE = 'Only a session the owner opened by hand, or one Kairos started for the owner, asks'
+NOT_THESE = 'Only a session the owner opened by hand, or one Kairos started on a ticket for the owner, asks'
 
 
 def worker(store: Store, key: str = 'T-1') -> Who:
@@ -290,7 +290,7 @@ def test_a_session_kairos_started_asks_the_orchestrator_and_the_orchestrator_doe
     asked = floor.ask_orchestrator(store, builder, 'thing', 'Is it done?')
     (kept,) = questions(store)
     assert (kept['id'], kept['session'], kept['asker']) == (asked['id'], builder.session, 'builder T-1')
-    with pytest.raises(Refused, match='A session on a schedule adds findings and comments'):
+    with pytest.raises(Refused, match=NOT_THESE):
         floor.ask_orchestrator(store, nightly, 'thing', 'Is it done?')  # that one only finds and comments
     assert questions(store) == [kept]
     key = {'Authorization': f'Bearer {floor.new_key(store, "box", builder.session or "")}'}

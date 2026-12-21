@@ -2,8 +2,7 @@
 // session on one of the machines.
 import { html, useRef, useState, useEffect, Icon, useData, act, go, Markdown, Say, ago, mayRule } from './lib.js';
 import { typed, type } from './typed.js';
-import { aboutIn, withoutAbout, aboutWords } from './orchestrator.js';
-import { orchestratorNow } from './orchestrator.js';
+import { orchestratorNow, aboutIn, withoutAbout, aboutWords } from './orchestrator.js';
 
 const Shut = ({ close }) => html`<button class="tool" title="Close the chat" aria-label="Close the chat" onClick=${close}><${Icon} name="x" size=${15} /></button>`;
 

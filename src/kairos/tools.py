@@ -360,8 +360,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         deleting data, installing a new Kairos.
 
         `advised`: the label of the one option you advise. The card marks it, and the first
-        answer the owner gives wins. The answer comes back to a session Kairos started; another session reads
-        it with `answer`."""
+        answer the owner gives wins. The answer comes back to you as a message."""
         steps = [str(one.get('steps', '')) for one in options or []]
         given = [only(one, asks.OPTION) for one in options or []]
         if any(set(one) != set(asks.OPTION) for one in given):
