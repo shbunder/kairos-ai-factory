@@ -22,6 +22,7 @@ from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order, claude_window
 from kairos.runner.config import without
 from kairos.runner.machine import ask
+from kairos.runner.workspace import failure_said, git_dir_of, git_env, git_words
 from kairos.store import Row
 
 # The orchestrator orders the work; it has no hands of its own.
@@ -56,7 +57,9 @@ class ClaudeCode:
         if order.reads_only:  # the files of the commit it is given, from the runner's own clone
             from kairos.runner import reading  # see LAZY_READING
 
-            told = reading.command(order.folder / '.git', order.commit)
+            told = reading.command(
+                git_dir_of(order.folder), order.commit
+            )  # the runner's, not the folder's .git
             servers[reading.NAME] = {'type': 'stdio', 'command': told[0], 'args': told[1:]}
         tools.write_text(json.dumps({'mcpServers': servers}))
         # A name somebody chose: at the start of an option's value, a dash would make it another option.
@@ -353,16 +356,18 @@ class _Taken:
 
 
 def _git(main: Path, *words: str) -> bytes:
-    """What git prints in the runner's own clone of the project. Nothing is run in a session's folder."""
+    """What git prints in the runner's own clone of the project: through the git folder the runner owns for
+    it, with the runner's environment, so no configuration a session can write is read."""
     done = subprocess.run(
-        ['git', '-C', str(main), *words],
+        [*git_words(main), *words],
         capture_output=True,
         stdin=subprocess.DEVNULL,
         timeout=300,
         check=False,
+        env=git_env(),
     )
     if done.returncode:
-        raise Refused(f'git {words[0]}: {done.stderr.decode("utf-8", "replace").strip()[-300:]}')
+        raise Refused(failure_said(words, done.stderr.decode('utf-8', 'replace'), 300))
     return done.stdout
 
 
