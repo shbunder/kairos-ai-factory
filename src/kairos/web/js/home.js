@@ -4,11 +4,23 @@ import { Run } from './sessions.js';
 import { html, useState, useRef, Icon, MACHINE, act, go, ago, day, Ask, Copy, Dialog, atWork } from './lib.js';
 import { stays } from './stays.js';
 
+// As whom a machine's sessions run, in plain words. The hub says which words each viewer may see: `owner` and
+// `session_user` for the owner, `person` and `other_user` for anybody else. Any other word is not known.
+const RUN_AS = {
+  owner: 'The sessions on this machine run as you. They can read your files, your keys and your sign-in, and the files of other sessions.',
+  session_user: "The sessions on this machine run as a session user of their own. They cannot read your files or the machine's key, but they can reach each other's work and keys.",
+  person: "The sessions on this machine run as the person whose machine it is, so what a session can read is that person's.",
+  other_user: "The sessions on this machine run as a session user of their own. They cannot read the owner's files, but they can reach each other's work and keys.",
+};
+const RUN_AS_NOT_KNOWN = 'This runner does not say as whom its sessions run, so Kairos does not know.';
+
 // `kairos`: the factory's own version. With it, the card also says which version the runner has.
 export function Machine({ m, kairos }) {
   const plan = m.report.plan || [];
   const ends = m.report.signed_in_until;
   const days = ends && (ends - Date.now() / 1000) / 86400;
+  const word = m.report.run_as;
+  const runs = Object.hasOwn(RUN_AS, word) ? RUN_AS[word] : RUN_AS_NOT_KNOWN;
   return html`<article class="machine ${m.on ? '' : 'off'}">
     <div class="row" style="gap:12px"><span class="logo"><${Icon} name=${MACHINE[m.kind] || 'server'} size=${22} width=${1.4} /></span><div class="grow"><h3 class="cut">${m.name}</h3><div class="row dim" style="gap:6px;font-size:12px"><span class="dot ${m.on ? 'on' : 'off'}"></span><span class="cut">${m.on ? m.report.system || 'On' : m.seen ? `Off, last seen ${ago(m.seen)}` : 'Never seen'}</span></div></div></div>
     ${plan.map((p) => html`<div class="meter ${p.percent >= 90 ? 'full' : p.percent >= 75 ? 'high' : ''}"><div class="row"><span class="cut grow">${p.title.replace('Current ', '').replace(/^./, (c) => c.toUpperCase())}</span><span>${p.percent}%</span></div><i><b style=${`width:${Math.min(100, p.percent)}%`}></b></i>${p.resets && html`<small>Starts again ${p.resets}</small>`}</div>`)}
@@ -17,6 +29,7 @@ export function Machine({ m, kairos }) {
     ${kairos && m.report.runner && (m.old
       ? html`<div class="c-bronze"><p class="row" style="align-items:flex-start"><${Icon} name="triangle-alert" size=${14} /><span>It has Kairos ${m.report.runner}, and the factory has ${kairos}. It gets no work until it has the same. On this machine, run this, and then stop its runner and start it again:</span></p><${Copy} text="uv tool upgrade kairos" /></div>`
       : html`<p class="faint" style="font-size:12px">Kairos ${m.report.runner}</p>`)}
+    ${m.seen && html`<p class="dim" style="font-size:12px">${runs}</p>`}
   </article>`;
 }
 

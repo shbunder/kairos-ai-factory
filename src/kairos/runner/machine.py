@@ -46,6 +46,12 @@ def kind() -> str:
     return 'laptop' if chassis.is_file() and chassis.read_text().strip() in LAPTOP_CHASSIS else 'server'
 
 
+def run_as() -> str:
+    """As whom its sessions run: `owner`, or `session_user` once a session user of their own is made
+    (KAI-227). Until then they run as the user this runner runs as, and that is the owner's."""
+    return 'owner'
+
+
 def system() -> str:
     if platform.system() == 'Darwin':
         return f'macOS {platform.mac_ver()[0]}'
