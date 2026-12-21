@@ -12,14 +12,20 @@ Files beside the log change how it behaves while they are there: `held` (a start
 `refuses` (no start), `deaf` (no words arrive), `blind` (no copy is made), `busy` (no turn is over yet).
 """
 
+import contextlib
+import faulthandler
 import json
 import os
 import shlex
+import signal
 import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any
+
+LIFE = 300.0  # seconds: no test needs a made-up agent longer. Then it writes its stacks and ends itself.
 
 
 def option(name: str) -> str:
@@ -30,40 +36,113 @@ def tell(**what: object) -> None:
     print(json.dumps(what), flush=True)
 
 
+def end_group(program: subprocess.Popen[str]) -> None:
+    """Ends the group of the program, and so every program it started: TERM first, as a session ends a hook,
+    then KILL for whatever is left. Each program is started in a group of its own (start_new_session)."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(program.pid, signal.SIGTERM)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        program.wait(5)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(program.pid, signal.SIGKILL)
+    program.wait()
+
+
+def start(command: list[str] | str, **more: object) -> subprocess.Popen[str]:
+    """A program in a group of its own: a hook starts programs too, and those must end with it. Its group is
+    written down first (see `record`), so that a test can end it if this made-up agent is ended hard."""
+    program = subprocess.Popen(
+        command, text=True, start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, **more,
+    )  # fmt: skip
+    if where := os.environ.get('FAKE_HOOKS'):
+        with open(where, 'a') as file:  # appended before the hook can run: nothing is started unwritten
+            file.write(f'{program.pid}\n')
+    return program
+
+
+def group_alive(group: int) -> bool:
+    """Whether a program of this group is alive; a zombie is gone. Read from /proc, by the group's number."""
+    for stat in Path('/proc').glob('[0-9]*/stat'):
+        try:
+            fields = stat.read_text().rsplit(')', 1)[1].split()  # state, parent, group, ...
+        except OSError:  # it ended while it was looked at
+            continue
+        if int(fields[2]) == group and fields[0] != 'Z':
+            return True
+    return False
+
+
+def end_recorded(where: Path, wait: float = 5) -> None:
+    """Ends every hook group that the made-up agent of a test recorded in `where`, and checks that none of it
+    is alive. The groups are ended by their numbers, TERM first and KILL after `wait` seconds, and never by a
+    name. A made-up agent that was ended hard ends nothing of its own, so this is what ends its hooks."""
+    groups = [int(line) for line in where.read_text().split()] if where.exists() else []
+    for sign in (signal.SIGTERM, signal.SIGKILL):
+        for group in groups:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(group, sign)
+        end = time.monotonic() + wait
+        while time.monotonic() < end and any(group_alive(group) for group in groups):
+            time.sleep(0.05)
+    alive = [group for group in groups if group_alive(group)]
+    if alive:
+        raise AssertionError(f'Hooks of the made-up agent are still alive, groups {alive}.')
+
+
+def hook_says(command: str, told: str, wait: float) -> str:
+    """What a hook says, as Claude Code runs it: with the message on its input. When it has not ended in
+    `wait` seconds, the whole group is ended and the wait is an error: the test does not hang."""
+    hook = start(command, shell=True)  # noqa: S604 - that is how Claude Code runs a hook
+    try:
+        return hook.communicate(told, timeout=wait)[0]
+    finally:
+        end_group(hook)  # also when it ended: a program it left behind is ended too
+
+
 def permission() -> str:
     hook = json.loads(option('--settings'))['hooks']['PermissionRequest'][0]['hooks'][0]['command']
     told = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'rm -r old'}})
-    done = subprocess.run(hook, shell=True, input=told, capture_output=True, text=True, check=False)  # noqa: S602 - that is how Claude Code runs a hook
-    return json.loads(done.stdout)['hookSpecificOutput']['decision']['behavior']
+    # Bounded: the hook waits for an answer for hours, sleeping between its looks. A test whose answer
+    # never comes then fails here, in seconds, and the hook group is ended with it.
+    return json.loads(hook_says(hook, told, wait=60))['hookSpecificOutput']['decision']['behavior']
 
 
 def stop_a_part(text: str, turn: int) -> None:
     """As when a session stops a subagent that asks for something: Claude Code ends the hook."""
     command = json.loads(option('--settings'))['hooks']['PermissionRequest'][0]['hooks'][0]['command']
-    asked = []
-    for what in ('ls', 'rm')[: 2 if 'one of two' in text else 1]:
-        # Not in a group of its own: it ends with this program, whatever becomes of the test.
-        hook = subprocess.Popen(
-            shlex.split(command), text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE
-        )
-        asked.append(hook)
-        hook.stdin.write(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': what}, 'agent_id': what}))
-        hook.stdin.close()
-    time.sleep(2)  # until each has asked: a hook says nothing before its answer
-    said = {'content': [{'type': 'text', 'text': 'stopped a part'}]}
-    if 'late' in text:
-        tell(type='assistant', message=said)
-        tell(type='result', is_error=False, total_cost_usd=turn * 0.5)
-        time.sleep(1)
-    asked[0].terminate()
-    if 'late' not in text:
-        time.sleep(0 if 'at once' in text else 1)
-        tell(type='assistant', message=said)
-        tell(type='result', is_error=False, total_cost_usd=turn * 0.5)
-    for other in asked[1:]:
-        other.stdout.read()
-        tell(type='assistant', message=said)
-        tell(type='result', is_error=False, total_cost_usd=turn * 0.5, origin={'kind': 'task-notification'})
+    asked: list[subprocess.Popen[str]] = []
+    commands = ('ls', 'rm')[: 2 if 'one of two' in text else 1]
+    try:
+        for what in commands:
+            hook = start(shlex.split(command))  # in a group of its own: ended below, with what it started
+            asked.append(hook)
+            hook.stdin.write(
+                json.dumps({'tool_name': 'Bash', 'tool_input': {'command': what}, 'agent_id': what})
+            )
+            hook.stdin.close()
+        hub_holds(commands)  # each question is at the hub before any hook is ended: a hook says nothing
+        said = {'content': [{'type': 'text', 'text': 'stopped a part'}]}
+        if 'late' in text:
+            tell(type='assistant', message=said)
+            tell(type='result', is_error=False, total_cost_usd=turn * 0.5)
+            time.sleep(1)
+        end_group(asked[0])  # as a session ends its hook: TERM, so that the hook can withdraw its question
+        if 'late' not in text:
+            time.sleep(0 if 'at once' in text else 1)
+            tell(type='assistant', message=said)
+            tell(type='result', is_error=False, total_cost_usd=turn * 0.5)
+        for other in asked[1:]:
+            other.wait(
+                timeout=60
+            )  # it ends when it has answered; its stdin is closed already, so no communicate
+            tell(type='assistant', message=said)
+            tell(
+                type='result', is_error=False, total_cost_usd=turn * 0.5, origin={'kind': 'task-notification'}
+            )
+    finally:
+        for hook in asked:  # nothing of a hook lives on after this: not the ones that were not ended above
+            end_group(hook)
 
 
 def reads(line: str) -> str:
@@ -74,16 +153,39 @@ def reads(line: str) -> str:
     return told['message']['content']
 
 
-def use(tool: str, **given: object) -> str:
-    """One of the factory's tools, with the key this session was started with."""
+def call(tool: str, **given: object) -> dict[str, Any]:
+    """One of the factory's tools, with the key this session was started with: its result as the hub gives it.
+    Bounded: a hub that does not answer in 30 seconds fails the call, and does not hang the made-up agent."""
     hub = json.loads(Path(option('--mcp-config')).read_text())['mcpServers']['kairos']
     told = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': tool, 'arguments': given}}
     headers = {**hub['headers'], 'Content-Type': 'application/json'}
     headers['Accept'] = 'application/json, text/event-stream'
     ask = urllib.request.Request(hub['url'], json.dumps(told).encode(), headers)  # noqa: S310 - the test's hub
-    with urllib.request.urlopen(ask) as answer:  # noqa: S310
+    with urllib.request.urlopen(ask, timeout=30) as answer:  # noqa: S310
         text = answer.read().decode()
-    return json.loads(text[text.index('{') :])['result']['content'][0]['text']
+    return json.loads(text[text.index('{') :])['result']
+
+
+def use(tool: str, **given: object) -> str:
+    return call(tool, **given)['content'][0]['text']
+
+
+def hub_holds(commands: tuple[str, ...], wait: float = 60) -> None:
+    """Until the hub holds a question about each of these commands, the commands the hooks ask about. The
+    made-up agent asks the hub what it holds for it, as a session does: no guess about the time it takes.
+    When it does not hold them in `wait` seconds, that is an error that says which ones it still lacks."""
+    end = time.monotonic() + wait
+    while True:
+        rows: list[Any] = []
+        for item in call('questions')['content']:
+            found = json.loads(item['text'])
+            rows += found if isinstance(found, list) else [found]
+        lacks = set(commands) - {row.get('advice') for row in rows}
+        if not lacks:
+            return
+        if time.monotonic() > end:
+            raise TimeoutError(f'The hub holds no question about {sorted(lacks)} after {wait:.0f} s.')
+        time.sleep(0.1)
 
 
 def look_round() -> str:
@@ -268,6 +370,9 @@ def settings_hooks() -> None:
 
 
 def main() -> None:
+    # A made-up agent that outlives its test would stand still unseen. After its life it writes the stacks of
+    # its threads to its stderr, and ends with status 1: so a stand-still shows where it waits.
+    faulthandler.dump_traceback_later(float(os.environ.get('FAKE_LIFE') or LIFE), exit=True)
     if '--version' in sys.argv:
         print('9.9.9 (Claude Code)')
     elif sys.argv[1:3] == ['auth', 'status']:
