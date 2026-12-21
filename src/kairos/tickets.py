@@ -561,9 +561,7 @@ def move(
         sent = _sent_back(store, actor, project, settings, ticket, target, why)
         _stand(store, project, settings, ticket, target, sent_back=sent or ({} if reviewed else None))
         text = f'{target["title"]}{": " + why if why else ""}'
-        # A review that sends the ticket back is news that wakes the orchestrator: see floor._wakes.
-        extra = {'sent_back': 'yes'} if sent else {}
-        note(store, project, key, 'move', text, asked or who, why, state=target['title'], **extra)
+        note(store, project, key, 'move', text, asked or who, why, state=target['title'])
     store.tell(project, 'tickets')
     return get(store, project, key)
 

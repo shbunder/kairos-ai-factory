@@ -3099,13 +3099,10 @@ def _wakes(one: Row) -> bool:
     it: a new ticket, a session that failed or did not hand its ticket on, a close that Kairos refused, and
     what a person did with a ticket or said, a member also through their own Claude session. A session a
     person starts or stops is no such news.
-    A review that sends a ticket back wakes it too: the reviewer's move carries `sent_back`, and its comment
-    comes with the same news. A guest sets nothing going. All a guest can do is comment, so this is the one
-    place for that rule. What Kairos itself tells the owner wakes nobody either."""
+    A guest sets nothing going. All a guest can do is comment, so this is the one place for that rule. What
+    Kairos itself tells the owner wakes nobody either."""
     if one['invited'] == GUEST or (one['kind'] == 'ask' and asks.is_kairos(one)):
         return False
-    if one['kind'] == 'move' and 'sent_back' in one['names']:
-        return True
     by_a_person = one['speaker'] not in ('agent', KAIROS.kind) or one['invited'] == MEMBER
     return one['kind'] in WAKES or (by_a_person and one['kind'] not in COURSE)
 

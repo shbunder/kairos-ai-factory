@@ -840,26 +840,6 @@ def test_a_ticket_its_session_handed_on_goes_to_the_next_agent(store: Store, pro
     assert rounds(store, 2) == ['thing/T-1'] and sessions(store)[-1] == ('T-1', 'builder')
 
 
-def test_a_review_that_sends_a_ticket_back_wakes_the_orchestrator(store: Store, project: str) -> None:
-    box(store)
-    add(store, 'T-1')
-    on(store)
-    id, builder = working_session(store)
-    tickets.move(store, builder, project, 'T-1', 'built', 'It works')
-    floor.end(store, id, 'ended')
-    assert floor.wake(store) == []  # the builder handed on: the ordinary course
-    assert rounds(store, 2) == ['thing/T-1']
-    reviewer = tickets.get(store, project, 'T-1')['session']
-    tickets.comment(
-        store, Who('agent', 'reviewer T-1', project, reviewer), project, 'T-1', 'Two tests missing'
-    )
-    tickets.move(store, Who('agent', 'reviewer T-1', project, reviewer), project, 'T-1', 'building', 'No')
-    assert floor.wake(store) == [project]
-    (text,) = told(store)
-    assert 'moved a ticket | ticket: "T-1" | state: "Building" | sent_back: "yes"' in text
-    assert 'commented | ticket: "T-1" | text: "Two tests missing"' in text
-
-
 def test_a_session_ends_also_where_the_settings_of_its_project_are_broken(store: Store, project: str) -> None:
     box(store)
     add(store, 'T-1')

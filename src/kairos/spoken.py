@@ -89,7 +89,7 @@ SAYS = {
 IDS = ('question', 'option', 'decision')
 LABELS = (
     *IDS, 'ticket', 'title', 'type', 'state', 'for', 'from', 'role', 'machine', 'called', 'by', 'project',
-    'number', 'tickets', 'reason', 'sent_back',
+    'number', 'tickets', 'reason',
     'check', 'branch', 'job', 'test', 'run',
 )  # fmt: skip
 
