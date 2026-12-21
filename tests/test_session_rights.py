@@ -20,6 +20,7 @@ from kairos.runner.workspace import (
     SHARED_WORKTREE,
     Workspaces,
     git_dir_of,
+    index_of,
     protect,
 )
 
@@ -74,6 +75,11 @@ def test_what_git_reads_in_a_worktree_and_in_a_copy_on_a_schedule_is_not(
     tree = spaces.for_branch('thing', str(repo), 'main', 'story/T-1')
     admin = git_dir_of(tree)
     assert (admin / 'commondir').is_file() and (admin / 'gitdir').is_file()
+    assert {str(p.relative_to(admin)) for p in under(admin, SHARED_WORKTREE)} >= {
+        'commondir',
+        'gitdir',
+        'HEAD',
+    }
     assert not [p for p in under(admin, SHARED_WORKTREE) if writable_by_others(p)]
 
     copy = spaces.for_once('thing', str(repo), 'main', 'S-1')
@@ -97,7 +103,7 @@ def test_the_rule_takes_the_group_and_others_write_right_and_keeps_the_owners(tm
     config.write_text('[core]\n')
     config.chmod(0o664)
     (git_dir / 'refs' / 'remotes').chmod(0o775)
-    protect(git_dir, ('config', 'refs/remotes'))
+    protect(git_dir, ('config', 'refs/remotes'), tmp_path)
     assert config.stat().st_mode & 0o777 == 0o644  # the owner writes it still
     assert (git_dir / 'refs' / 'remotes').stat().st_mode & 0o777 == 0o755
 
@@ -133,3 +139,60 @@ def test_a_machine_without_a_session_user_has_no_sticky_folder(repo: Path, tmp_p
     git_dir = spaces.refresh('thing', str(repo)) / '.git'
     assert not sticky(git_dir)
     assert not sticky(git_dir / 'refs')
+
+
+def test_every_folder_above_a_protected_name_up_to_the_root_is_sticky(
+    repo: Path, tmp_path: Path, usual_umask: None
+) -> None:
+    """The folder that holds a protected name is not enough: a session in the group could rename the folder
+    that holds it (the clone's `main`, its `.git`, the `worktrees` of the clone, a worktree's administration
+    folder, the project's folder) and put its own in its place. Each of those is sticky too, up to the root.
+    Checked by the mode bit; the rename itself needs a second user (docs/install.md, step 13)."""
+    root = tmp_path / 'kairos'
+    spaces = Workspaces(root, shared=True)
+    tree = spaces.for_branch('thing', str(repo), 'main', 'story/T-1')
+    copy = spaces.for_once('thing', str(repo), 'main', 'S-1')
+    clone = spaces.for_reading(
+        'thing', str(repo), 'main'
+    )  # the clone's folder; its git folder is `.git` in it
+    for git_dir, names in (
+        (clone / '.git', SHARED_CLONE),
+        (git_dir_of(tree), SHARED_WORKTREE),
+        (git_dir_of(copy), SHARED_ONCE),
+    ):
+        for name in names:
+            if not (git_dir / name).exists():
+                continue
+            folder = (git_dir / name).parent
+            assert sticky(folder), folder
+            while folder != root:  # every folder above it, up to the root of the work
+                assert root in folder.parents, (folder, root)
+                folder = folder.parent
+                assert sticky(folder), folder
+    assert sticky(root)
+    assert sticky(root / 'thing')
+
+
+def test_the_index_folder_of_the_work_is_not_sticky_so_a_session_can_replace_its_index(
+    repo: Path, tmp_path: Path, usual_umask: None
+) -> None:
+    """A session commits by renaming its index.lock over its index: that needs a folder it can write and that
+    is not sticky. The index folder is outside the protected folders, so it stays so."""
+    spaces = Workspaces(tmp_path / 'kairos', shared=True)
+    tree = spaces.for_branch('thing', str(repo), 'main', 'story/T-1')
+    copy = spaces.for_once('thing', str(repo), 'main', 'S-1')
+    for folder in (tree, copy):
+        index = index_of(folder)
+        assert index is not None and index.is_file()
+        assert not sticky(index.parent), index.parent
+
+
+def test_the_clone_index_is_not_writable_by_others_after_the_checkout_of_main(
+    repo: Path, tmp_path: Path, usual_umask: None
+) -> None:
+    """The checkout of main rewrites the clone's index with the usual umask, so the rule runs after it too."""
+    spaces = Workspaces(tmp_path / 'kairos', shared=True)
+    folder = spaces.for_reading('thing', str(repo), 'main')
+    index = folder / '.git' / 'index'
+    assert index.is_file()
+    assert not writable_by_others(index)

@@ -12,12 +12,13 @@ The runner takes one thing from the git settings of the user's own `~/.gitconfig
 which it hands to git itself (`_helper_pairs`), so an https address with a sign-in works as it did. Nothing
 else of that file is read.
 
-With a session user (KAI-259), the folders that hold what git reads for the runner's own calls are
-sticky, so a session cannot rename or remove the runner's file in them (`protect`). A session's index is
-not in a worktree's or a copy's git folder: it is in the `index` folder of the project (`index_of`), named
-by `GIT_INDEX_FILE`, so the git folder can be sticky while the session still commits. What a session still
-writes is HEAD and the logs of a worktree, the objects and the branches; git reads none of those for a
-program. The user's `~/.gitconfig` is not a folder of the work and is read as before.
+With a session user (KAI-259), the folders that hold what git reads for the runner's own calls are sticky,
+and so is each folder above them up to the root of the work, so a session cannot rename or remove the
+runner's file or folder there (`protect`, `_sticky_up`). A session's index is not in a worktree's or a copy's
+git folder: it is in the `index` folder of the project (`index_of`), named by `GIT_INDEX_FILE`, so the git
+folder can be sticky while the session still commits. What a session still writes is the logs of a worktree,
+the objects and the branches; git reads none of those for a program. The user's `~/.gitconfig` is not a
+folder of the work and is read as before.
 """
 
 import os
@@ -93,6 +94,7 @@ SIGN_IN_WORDS = ('terminal prompts disabled', 'could not read Username', 'Authen
 SHARED_CLONE = (
     'config',
     'hooks',
+    'index',
     'packed-refs',
     'refs/remotes',
     'info',
@@ -101,25 +103,34 @@ SHARED_CLONE = (
     'objects/info',
 )  # a clone's git folder
 SHARED_ONCE = ('config', 'hooks', 'info', 'HEAD', 'shallow', 'objects/info')  # a copy on a schedule's
-SHARED_WORKTREE = ('config.worktree', 'commondir', 'gitdir')  # a worktree's administration folder
+SHARED_WORKTREE = ('config.worktree', 'commondir', 'gitdir', 'HEAD')  # a worktree's administration folder
 
 
-def protect(git_dir: Path, names: tuple[str, ...]) -> None:
+def protect(git_dir: Path, names: tuple[str, ...], root: Path) -> None:
     """Takes away the write right of the group and of others from each of these, and from what is in a folder
-    of them, and makes the folder that holds each sticky: a session can then neither rename nor remove it (a
-    rename needs write on its folder, and in a sticky folder only the owner of an entry may replace it). The
-    owner (the runner) keeps its own right to write them. A name that is not there is not made here: nothing
-    of what git reads is created by the runner for it."""
+    of them, and makes sticky the folder that holds each, and each folder above that one up to `root`: a
+    session can then neither rename nor remove a protected entry. A rename needs write on the folder it is in,
+    and in a sticky folder only the owner of an entry may replace it, so the folder of a git file and every
+    folder that holds that folder must be sticky, or a session renames the folder away and puts its own in its
+    place. The owner (the runner) keeps its own right to write them. A name that is not there is not made
+    here: nothing of what git reads is created by the runner for it. Folders above `root` are not touched."""
     for name in names:
         top = git_dir / name
-        holder = top.parent
-        if holder.is_dir() and not holder.is_symlink():
-            holder.chmod(holder.stat().st_mode | stat.S_ISVTX)
+        _sticky_up(top.parent, root)
         if not top.exists() and not top.is_symlink():
             continue
         for path in [top, *top.rglob('*')] if top.is_dir() else [top]:
             if not path.is_symlink():
                 path.chmod(path.stat().st_mode & ~0o022)
+
+
+def _sticky_up(folder: Path, root: Path) -> None:
+    """Makes `folder` sticky, and the folders above it up to `root`, if `folder` is inside `root`."""
+    if not folder.is_dir() or folder.is_symlink():
+        return
+    folder.chmod(folder.stat().st_mode | stat.S_ISVTX)
+    if root in folder.parents:
+        _sticky_up(folder.parent, root)
 
 
 def git_dir_of(folder: Path) -> Path:
@@ -392,7 +403,7 @@ class Workspaces:
 
     def _guard(self, git_dir: Path, names: tuple[str, ...]) -> None:
         if self.shared:
-            protect(git_dir, names)
+            protect(git_dir, names, self.root)
 
     def _in_root(self, parent: Path, *words: str) -> str:
         """git in a folder that holds clones and has no git folder of its own: only to make a clone there."""
@@ -474,6 +485,7 @@ class Workspaces:
         folder = self.refresh(project, repo)
         with self._lock:
             self._git(folder, 'checkout', '--quiet', '--force', '--detach', self._tip(project, base))
+            self._guard(folder / '.git', SHARED_CLONE)  # the checkout has written the clone's index again
         return folder
 
     def for_branch(self, project: str, repo: str, base: str, branch: str) -> Path:
