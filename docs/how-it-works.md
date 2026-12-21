@@ -126,19 +126,41 @@ The tool `board` gives the same sentence as `why`, and in `can_start` the ticket
 
 Each runner tells the hub what its `runner.toml` allows, so the hub knows at once whether a machine takes a new project. Each runner also tells the hub as whom its sessions run: today as the owner, since they run as the user the runner runs as. The machine's card says what that means. You read the runner's word: as you, or as a session user of your own. Anybody else who sees the machine reads, for a runner that says `owner`, that its sessions run as the person whose machine it is; for one that says `session_user`, that they run as a session user of their own, who cannot read the owner's files. Nobody else reads that they run as you. A runner from before says nothing, and the card then says Kairos does not know. Something strange about one ticket, such as a repository that was taken out of the project, is the reason of that ticket and leaves the others alone. An open page follows within a few seconds when a reason changes, also when only time or work on another project changed it.
 
-## Sessions on a schedule
+## The Horae: sessions on a schedule
 
-The regular upkeep of a project: a session that starts at a set time, without a ticket somebody wrote that day. The list stands in the project's settings, and is empty until the owner puts something on it. Only the owner changes it. The rules are in `src/kairos/schedule.py` (the list and the clock) and `src/kairos/floor.py` (starting and stopping).
+The regular upkeep of a project: a session that starts at a set time, without a ticket somebody wrote that day. Such sessions are called the Horae, after the goddesses of the hours and of good order, who came at their set time; the list they stand on is the schedule. The list stands in the project's settings, and is empty until somebody puts something on it. The rules are in `src/kairos/schedule.py` (the list and the clock) and `src/kairos/floor.py` (starting and stopping).
 
-**A line of the list** says its name, its role, how often (every day, week or month) and at what time, on which machine, and the most it may use. The document `roles/<role>` holds the brief: what such a session looks at. The orchestrator cannot be on the list. All of them work in the project's first repository.
+**A line of the list** says its name, its role, what it looks for, how often (every day, week or month) and at what time, on which machine, and the most it may use: minutes, dollars, and findings each time. The document `roles/<role>` says how such a session works; *what it looks for* is a few plain sentences on the line itself, so several lines can share one role.
+
+**Who changes the list.** The owner, on the page. The orchestrator and a session the owner opened change it with the tool `schedule`, as far as two numbers in the project's settings go: how many lines the list may have when they are done, and the most the lines may cost together in a day. Both are 0 as they come, so the list is the owner's alone until the owner says otherwise, and only the owner changes the two numbers. A line they put on must say its dollars. The owner is held by neither number. No other session changes the list. The orchestrator cannot be on the list. All of them work in the project's first repository.
 
 **The time is by the clock where you are.** The page gives the hub the time zone of your browser when you add a line, so 06:00 stays 06:00 when summer time begins or ends. A time that is skipped that night is done an hour later by the clock; one that comes twice is done once.
 
 **When it starts.** The hub looks every few seconds. The same limits hold as for a ticket, by the same function `why_not`: a place on the machine, the sessions of the day, how many that agent does at once, a Claude plan that is 90% used, and the owner's reserve on it. Without room it waits, and the list says why, also one that was open already. It also waits as long as the one before it is at work, also when that one waits for you. One that was missed, such as while the hub was off, is done once, however often its time came by. One that started and failed is not tried again before its next time.
 
-**What it may do.** With its key the hub takes two things from it: a new ticket of the type `finding`, in the first state of the board and with the next free key, and a comment. Nothing limits how many it adds but its time. All else that changes something is refused, also what a later version adds: moving or changing a ticket, a document, a role text, a screen, a decision, a question for you, another session. It can only ask you for a permission, as any session.
+**What it may do.** With its key the hub takes two things from it: a new ticket of the type `finding`, or `bug` for something that goes wrong for a user, in the first state of the board and with the next free key, and a comment. It adds as many findings as its line says, one unless the line says more and never more than five; the hub refuses the next one. All else that changes something is refused, also what a later version adds: moving or changing a ticket, a document, a role text, a screen, a decision, a question for you, another session. It can only ask you for a permission, as any session.
 
 **No doubles.** It gets the titles of what is open when it starts, the newest 150, each in quotes on one line and cut to 200 signs: others wrote them, so they are information and no orders. The hub refuses a finding whose title has the same words as a ticket that is open or was given up, whatever their order. It compares words and understands nothing: the same finding in other words comes through. What is done and is found again is a new finding.
+
+**What it is told of the time.** When the session before it started, or that it is the first: so a line can look at what came since.
+
+**Only what it has shown.** Its rules say: add a finding only when you have shown it. For something that goes wrong that is a small test or script of its own, run by the session, with what it really printed. For the rest it is the file and the line. What the project's own check reports is no finding, and to add none is a good end. This is told to the session; the hub cannot check it.
+
+**When it waits for somebody.** Two more things keep one from starting, and the list says so:
+
+- *Its machine already runs one of the Horae.* A machine runs one at a time, of every project together, so two heavy ones never run side by side. The line `horae` in its `runner.toml` gives another number.
+- *Ten of its findings still stand in the first state of the board.* More would help nobody. It starts again when fewer than ten do.
+- *It failed three times in a row.* It starts again when somebody presses *Try again* on the list. One that went well in between begins the count anew.
+
+**A finding nobody takes up is given up.** After the days of its line, seven unless the line says otherwise, a finding that still stands where it was put, with nothing written on it by anybody, moves to the state for what is given up, and the ticket says why. Taken up means: it was moved, or somebody commented on it or changed it. With 0 days nothing is given up. A project with no state for what is given up keeps them all, and so does a finding whose line is off the list. What was given up is not added again: see *No doubles*.
+
+**Some to begin with.** Kairos brings no lines of its own. These are texts for *what it looks for*:
+
+- *Documents that no longer hold.* "Read the documents of this repository against the code as it is today. A finding is one sentence in a document that the code contradicts: quote the sentence, and the file and line that say otherwise."
+- *Tests that test nothing.* "Look at the tests of what changed in the last four weeks. A finding is one test that still passes when the rule it names is taken out: take the rule out in your own copy, run that test, and give what it printed."
+- *What landed since last time.* "Take what came onto the main branch since the session before you. Make a fresh copy ready, run what a user would run, and try what those changes say they do. A finding is one thing that does not do what its ticket says: give the steps and what it really printed."
+- *Tests that a planted fault gets past.* "Run the project's check with planted faults on what changed since the session before you. A finding is one planted fault that no test catches: give the file and line, the fault, and the command that shows it survives."
+- *Something that goes wrong.* "Take one part of the code that changed in the last four weeks, another part than the open findings name. Look for one thing that goes wrong for a user. Write a small test of your own that fails because of it, run it, and give the test and what it printed."
 
 **Where it stops.**
 
@@ -336,8 +358,8 @@ A field of a ticket, a document or a message that is not of the type it must hav
 |---|---|---|
 | Owner | You, in the browser | Everything |
 | Machine | A runner | Take its own jobs and report on them; read no tickets |
-| Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, screens, sessions, a new project. Not: change a project's settings, or what sessions are told |
-| Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator takes no ticket itself, and has every ticket of the project, sessions, and which agent a ticket is for. One on a schedule: only new findings and comments |
+| Agent | Claude Code, opened by you. One of a member does less: see below | Tickets, documents, screens, sessions, a new project, and the schedule as far as you allow. Not: change a project's settings, or what sessions are told |
+| Session | One session the runner started | Its own ticket, new tickets, documents and screens of its own project, as long as it lives. The orchestrator takes no ticket itself, and has every ticket of the project, sessions, which agent a ticket is for, and the schedule as far as you allow. One on a schedule: only new findings and comments, and no more findings than its line says |
 
 **A key belongs to a person, and does no more than that person may.** A member makes and ends keys of their own for Claude Code, on the page. You see every key with whose it is, and can end each. Only you make a key for a machine.
 

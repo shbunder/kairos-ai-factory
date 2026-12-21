@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 import test_asks_stay
+from chrome import Chromium
 from test_asks_stay import Browser, needs_chromium
 
 # The whole app with the hub's answers faked: one project with its page, and its pace.
@@ -105,10 +106,10 @@ def page(pace: dict, theme: str = 'light') -> str:
 @pytest.mark.parametrize('width,height', [(1440, 900), (390, 844), (320, 640)])
 @pytest.mark.parametrize('theme', ['light', 'dark'])
 def test_how_fast_the_work_goes_is_on_the_page_and_fits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, width: int, height: int, theme: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
 ) -> None:
     monkeypatch.setattr(test_asks_stay, 'HARNESS', page(PACE, theme))
-    one = Browser(tmp_path / 'pace', width, height, theme)
+    one = Browser(tmp_path / 'pace', width, height, theme, chromium)
     try:
         one.wait("!!document.querySelector('.pace h2')")
         one.wait("!!document.querySelector('.pace .week')")
@@ -140,7 +141,9 @@ def test_how_fast_the_work_goes_is_on_the_page_and_fits(
 
 
 @needs_chromium
-def test_a_project_with_no_record_says_so_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_project_with_no_record_says_so_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium
+) -> None:
     nothing = {'stories': 0, 'timed': 0, 'median': None}
     empty = {
         **PACE,
@@ -151,7 +154,7 @@ def test_a_project_with_no_record_says_so_once(tmp_path: Path, monkeypatch: pyte
         'holes': {'start': 0, 'unrecorded': 0, 'visits_by_kairos': 0, 'closed_by_kairos': 0, 'no_ready': 0},
     }
     monkeypatch.setattr(test_asks_stay, 'HARNESS', page(empty, 'dark'))
-    one = Browser(tmp_path / 'empty', 1440, 900, 'light')
+    one = Browser(tmp_path / 'empty', 1440, 900, 'light', chromium)
     try:
         one.wait("!!document.querySelector('.pace h2')")
         text = one.js("document.querySelector('.pace').innerText")
