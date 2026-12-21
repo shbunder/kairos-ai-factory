@@ -3,12 +3,17 @@ there and says so. Only a builder's start counts (a wake-up of one too); a revie
 A ticket at its most asks the owner once, when a builder is needed again: Go on gives it room, Stop leaves
 it where it stands."""
 
+from pathlib import Path
+
 import pytest
+from fastapi.testclient import TestClient
 
 from kairos import asks, floor, projects, tickets
 from kairos.errors import Refused
+from kairos.hub import make_hub
+from kairos.settings import Settings
 from kairos.store import Row, Store, new_id, now
-from kairos.who import KAIROS, OWNER, Who
+from kairos.who import KAIROS, OWNER, Who, make_key
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 50}
 AGENT = Who('agent', 'a laptop')
@@ -117,6 +122,47 @@ def test_a_wake_up_of_a_builder_is_a_builder_start(store: Store, project: str) -
         floor.say(store, boss, old, 'And again')
     with pytest.raises(Refused, match='T-1 had 6 builder starts'):
         floor.say(store, OWNER, old, 'And again')
+
+
+def test_a_review_woken_at_the_most_goes_on(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    tickets.move(store, OWNER, project, 'T-1', 'built')
+    id = floor.start(store, OWNER, project, 'T-1', role='reviewer')['id']
+    floor.end(store, id, 'ended')
+    floor.say(store, orchestrator(store), id, 'Check the rename again')  # no Refused: a review is not counted
+    assert floor.session(store, id)['wakes'] == 0
+    assert floor.session(store, id)['state'] == 'starting'
+
+
+def test_a_builder_woken_by_the_orchestrator_takes_a_stopped_ticket_up(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    (ask,) = ticket_asks(store)
+    floor.answer_card(store, OWNER, ask['id'], 'Stop')
+    old = store.one("SELECT id FROM sessions WHERE ticket = 'T-1' ORDER BY rowid LIMIT 1")['id']
+    floor.say(store, orchestrator(store), old, 'Look again')
+    assert card(store)['stopped'] == 0
+    assert floor.session(store, old)['state'] == 'starting'
+
+
+def test_the_question_says_what_the_last_session_said(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 5)
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    floor.end(store, id, 'ended')
+    store.set('sessions', {'id': id}, said='The rename is still wrong. Check the old name first.')
+    (ask,) = ticket_asks(store)
+    assert ask['advice'] == 'Its last session, builder, said: The rename is still wrong.'
+
+
+def test_the_question_says_a_failure_said_nothing(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 5)
+    id = floor.start(store, OWNER, project, 'T-1')['id']
+    floor.end(store, id, 'failed')
+    (ask,) = ticket_asks(store)
+    assert ask['advice'] == 'Its last session, builder, failed and said nothing.'
 
 
 def test_a_project_gets_twenty_sessions_in_a_day_whoever_starts_them(store: Store, project: str) -> None:
@@ -243,6 +289,23 @@ def test_a_raised_number_takes_the_question_away(store: Store, project: str) -> 
     projects.update(store, OWNER, project, settings={'builder_starts_per_ticket': 7})
     assert ticket_asks(store) == []
     assert card(store)['at_ceiling'] == 0
+
+
+def test_the_owner_raising_the_number_in_the_hub_takes_the_question_away_at_once(
+    store: Store, project: str, tmp_path: Path
+) -> None:
+    ready(store)
+    had(store, 6)
+    floor.tell_ceilings(store)
+    assert len(asks.waiting(store, OWNER, project)) == 1
+    hub = TestClient(
+        make_hub(Settings(data=tmp_path / 'hub', address='http://testserver'), store, ticks=3600)
+    )
+    hub.headers['X-Kairos'] = '1'
+    assert hub.post('/api/sign-in', json={'key': make_key(store, 'owner', 'owner')}).status_code == 200
+    reply = hub.patch(f'/api/projects/{project}', json={'settings': {'builder_starts_per_ticket': 7}})
+    assert reply.status_code == 200
+    assert asks.waiting(store, OWNER, project) == []  # no call to tell_ceilings here: the hub's own
 
 
 def test_a_ticket_stuck_under_the_old_count_goes_on_by_itself(store: Store, project: str) -> None:
