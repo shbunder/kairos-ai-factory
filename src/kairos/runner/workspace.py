@@ -1,6 +1,11 @@
 """Folders to work in: one clone per project, and one worktree per branch.
 
 Everything stays under the runner's own root. Checkouts the owner uses are never touched.
+
+Every git call the runner makes names the git folder the runner owns for the folder it works on, with
+`--git-dir` and `--work-tree` (`git_words`), and reads no git config but its own. A session can write the
+`.git` of its folder and point it at a folder of its own, where a `core.fsmonitor` or a hook would run, so
+that `.git` is never named by the runner.
 """
 
 import os
@@ -17,22 +22,106 @@ from kairos.runner import machine
 from kairos.store import Row
 
 PROTOCOLS = 'https:ssh:file'  # not `ext`, which runs a program
+ENVIRONMENT = {  # what every git call of the runner is given: its own configuration, and nothing optional
+    'GIT_CONFIG_NOSYSTEM': '1',
+    'GIT_CONFIG_GLOBAL': os.devnull,
+    'GIT_OPTIONAL_LOCKS': '0',
+    'GIT_TERMINAL_PROMPT': '0',
+    'GIT_ALLOW_PROTOCOL': PROTOCOLS,
+}
 
 _BRANCH = re.compile(r'[A-Za-z0-9][\w./-]*')
 _ID = re.compile(r'[a-z][a-z0-9-]*')  # a project
 
 ONCE = 'once'  # the folder with the copies that are thrown away
+ONCE_GIT = 'once-git'  # the git folders of those copies: the runner's, not in the copy
+MAIN = 'main'  # the clone of a project: its git folder is its own `.git`, in a folder no session writes
 WORK = 'work'  # the folder with one worktree per branch
 CLAUDE = '.claude'  # the folder of Claude's settings
-# What Claude Code keeps in .claude, reads as text when it starts, and runs nothing from: rules/ and
-# output-styles/. Skills, commands and agents can define hooks and permissions that act in a session, and
-# workflows/ runs code, so none of them is on the list. Looked up in the Claude Code docs, "The .claude
-# directory" (https://code.claude.com/docs/en/claude-directory). A session started by the runner reads none
-# of these (`--setting-sources` is empty, see claude_code.py); the folder is still kept as main has it.
+# What Claude Code keeps in .claude and runs nothing from: rules/ and output-styles/. Skills, commands and
+# agents can define hooks and permissions that act in a session, and workflows/ runs code, so none of them is
+# on the list. Looked up in the Claude Code docs, "The .claude directory"
+# (https://code.claude.com/docs/en/claude-directory). No session started by the runner reads rules/ or
+# output-styles/ either: `--setting-sources` is empty, and the prompt carries only the memory files (see
+# `_memory` in claude_code.py). So a change there changes nothing a session does; the folder is still kept as
+# main has it.
 INERT = ('output-styles', 'rules')
 # Where git is told to push from such a copy: no address, and it says why.
 NO_PUSH = '/a-session-on-a-schedule-does-not-push'
 NO_PUSH_HOOK = '#!/bin/sh\necho "A session on a schedule does not push." >&2\nexit 1\n'
+
+
+def git_dir_of(folder: Path) -> Path:
+    """The git folder the runner owns for `folder`: never the `.git` in it, which a session can write. A
+    clone's is its own `.git`; a worktree's is the folder its clone keeps for it, found by where the clone's
+    own record says the worktree's `.git` is; a copy on a schedule's is in `once-git`. Refused for any other
+    folder: the runner runs no git in one."""
+    if folder.parent.name == WORK and _is_clone(folder.parent.parent / MAIN):
+        return _admin_of(folder.parent.parent / MAIN, folder)
+    if folder.parent.name == ONCE:
+        return folder.parent.parent / ONCE_GIT / folder.name
+    if folder.name == MAIN:
+        return folder / '.git'
+    raise Refused(f'{folder} is not a folder the runner keeps, so no git runs in it.')
+
+
+def git_words(folder: Path, rewrite: Mapping[str, str] | None = None) -> list[str]:
+    """The start of a git command on `folder`: the runner's git folder for it, and `folder` as its work tree.
+    `rewrite`: the addresses the runner's own clones take instead of the given ones, as a `-c` for each."""
+    return [
+        'git',
+        *_rewritten(rewrite or {}),
+        '--git-dir',
+        str(git_dir_of(folder)),
+        '--work-tree',
+        str(folder),
+    ]
+
+
+def _rewritten(rewrite: Mapping[str, str]) -> list[str]:
+    return [part for given, used in rewrite.items() for part in ('-c', f'url.{used}.insteadOf={given}')]
+
+
+def submodules_in(folder: Path) -> bool:
+    """Whether a folder has a submodule. Git does not look into one here, so its changes would not be seen: a
+    folder with one is kept as changed, and nothing of the submodule's own `.git` is read."""
+    if (folder / '.gitmodules').exists():
+        return True
+    listed = _git_run(git_words(folder), folder, ('ls-files', '--stage'), 300, None)
+    return any(line.startswith('160000 ') for line in listed.splitlines())
+
+
+def _is_clone(folder: Path) -> bool:
+    return (folder / '.git').is_dir()
+
+
+def _admin_of(main: Path, folder: Path) -> Path:
+    """The folder the clone keeps for this worktree: the one whose record names this folder's `.git`."""
+    there = str(folder / '.git')
+    for admin in sorted((main / '.git' / 'worktrees').glob('*')):
+        record = admin / 'gitdir'
+        if record.is_file() and record.read_text().strip() == there:
+            return admin
+    raise Refused(f'{folder} is not a worktree of the runner.')
+
+
+def _git_run(
+    start: list[str], folder: Path, words: tuple[str, ...], wait: float, environ: Mapping[str, str] | None
+) -> str:
+    """What git prints, run in `folder`. `environ`: what git runs with, the runner's own by default; a check
+    of what a session can do passes what a session is given, so that it asks the way a session asks."""
+    done = subprocess.run(
+        [*start, *words],
+        cwd=folder,
+        capture_output=True,
+        text=True,
+        timeout=wait,
+        stdin=subprocess.DEVNULL,
+        env={**(os.environ if environ is None else environ), **ENVIRONMENT},
+    )
+    if done.returncode:
+        raise Refused(f'git {words[0]}: {done.stderr.strip()[-600:]}')
+    return done.stdout.strip()
 
 
 class Workspaces:
@@ -44,47 +133,52 @@ class Workspaces:
         self._changed: dict[tuple[str, str], list[str]] = {}
         self._adds: dict[tuple[str, str], bool] = {}
         self._landed: set[str] = set()  # commits whose work was seen on the main branch: it stays there
+        # The branches of each project's server as the last fetch of the runner had them. Main is read from
+        # here, never from a ref a session could have moved.
+        self._tips: dict[str, dict[str, str]] = {}
 
     def _git(
         self, folder: Path, *words: str, wait: float = 300, environ: Mapping[str, str] | None = None
     ) -> str:
-        """`environ`: what git runs with. The runner's own by default; a check of what a session can do passes
-        what a session is given, so that it asks the way a session asks."""
-        own = [
-            part for given, used in self.rewrite.items() for part in ('-c', f'url.{used}.insteadOf={given}')
-        ]
-        done = subprocess.run(
-            ['git', *own, '-C', str(folder), *words],
-            capture_output=True,
-            text=True,
-            timeout=wait,
-            stdin=subprocess.DEVNULL,
-            env={
-                **(os.environ if environ is None else environ),
-                'GIT_TERMINAL_PROMPT': '0',
-                'GIT_ALLOW_PROTOCOL': PROTOCOLS,
-            },
-        )
-        if done.returncode:
-            raise Refused(f'git {words[0]}: {done.stderr.strip()[-600:]}')
-        return done.stdout.strip()
+        """git in a folder the runner keeps, through the git folder the runner owns for it."""
+        return _git_run(git_words(folder, self.rewrite), folder, words, wait, environ)
+
+    def _in_root(self, parent: Path, *words: str) -> str:
+        """git in a folder that holds clones and has no git folder of its own: only to make a clone there."""
+        return _git_run(['git', *_rewritten(self.rewrite), '-C', str(parent)], parent, words, 300, None)
 
     def clone(self, project: str) -> Path:
         if not _ID.fullmatch(project):
             raise Refused(f'{project} is not a project id.')
-        return self.root / project / 'main'
+        return self.root / project / MAIN
 
     def refresh(self, project: str, repo: str) -> Path:
-        """The project's clone, with what is new on the server of the repository."""
+        """The project's clone, with what is new on the server of the repository. Records what each branch of
+        the server is, as this fetch found it: that is what main means to the runner from here on."""
         folder = self.clone(project)
         with self._lock:
             if not (folder / '.git').exists():
                 folder.parent.mkdir(parents=True, exist_ok=True)
-                self._git(folder.parent, 'clone', '--quiet', '--', repo, folder.name)
+                self._in_root(folder.parent, 'clone', '--quiet', '--', repo, folder.name)
             for given, used in self.rewrite.items():  # the sessions that work here use git themselves
                 self._git(folder, 'config', f'url.{used}.insteadOf', given)
             self._git(folder, 'fetch', '--quiet', '--prune', 'origin')
+            self._tips[project] = self._remote_tips(folder)
         return folder
+
+    def _remote_tips(self, main: Path) -> dict[str, str]:
+        lines = self._git(main, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/remotes/origin')
+        return {
+            name.removeprefix('refs/remotes/origin/'): commit
+            for name, commit in (line.split() for line in lines.splitlines())
+        }
+
+    def _tip(self, project: str, base: str) -> str:
+        """The commit the main branch of the server was at, at the last fetch of the runner."""
+        tip = self._tips.get(project, {}).get(_branch(base), '')
+        if not tip:
+            raise Refused(f'The branch {base} of the project could not be read: fetch it first.')
+        return tip
 
     def cannot_push(self, project: str, environ: Mapping[str, str]) -> str:
         """Why a session here could not push its work, or nothing. `environ` is what a session is given, so
@@ -110,7 +204,7 @@ class Workspaces:
         """The clone itself, standing on the newest main branch. Nobody builds here."""
         folder = self.refresh(project, repo)
         with self._lock:
-            self._git(folder, 'checkout', '--quiet', '--force', '--detach', f'origin/{_branch(base)}')
+            self._git(folder, 'checkout', '--quiet', '--force', '--detach', self._tip(project, base))
         return folder
 
     def for_branch(self, project: str, repo: str, base: str, branch: str) -> Path:
@@ -119,7 +213,7 @@ class Workspaces:
         main = self.refresh(project, repo)
         folder = self.root / project / WORK / branch.replace('/', '--')
         with self._lock:
-            if (folder / '.git').exists():
+            if folder.is_dir() and _known_worktree(main, folder):
                 return folder
             self._git(main, 'worktree', 'prune')
             known = self._git(main, 'for-each-ref', '--format=%(refname)')
@@ -127,24 +221,37 @@ class Workspaces:
                 self._git(main, 'worktree', 'add', '--quiet', str(folder), branch)
             else:
                 there = f'refs/remotes/origin/{branch}' in known.splitlines()
-                start = f'origin/{branch}' if there else f'origin/{_branch(base)}'
+                start = f'origin/{branch}' if there else self._tip(project, base)
                 self._git(main, 'worktree', 'add', '--quiet', '--no-track', '-b', branch, str(folder), start)
         return folder
 
     def for_once(self, project: str, repo: str, base: str, session: str) -> Path:
         """A copy of its own for a session on a schedule, on the newest main branch and on no branch. Its
-        commits and branches reach no other folder here. A push is refused twice: by a hook, and, for when
+        commits and branches reach no other folder here, and its git folder is the runner's, in `once-git`, so
+        nothing the copy holds can point git elsewhere. A push is refused twice: by a hook, and, for when
         hooks are skipped, because git rewrites every address it pushes to into none. That stops a mistake.
         It does not stop a session that means to: it works as the user of this machine, with that user's
         git. What gets through stands in docs/how-it-works.md."""
         main = self.refresh(project, repo)
         folder = self.root / project / ONCE / session
+        gitdir = self.root / project / ONCE_GIT / session
         with self._lock:
-            if (folder / '.git').exists():
+            if folder.is_dir() and (gitdir / 'HEAD').is_file():
                 return folder
             self.throw_away(folder)  # half of one
+            tip = self._tip(project, base)
             folder.parent.mkdir(parents=True, exist_ok=True)
-            self._git(folder.parent, 'clone', '--quiet', '--no-checkout', '--', str(main), folder.name)
+            gitdir.parent.mkdir(parents=True, exist_ok=True)
+            self._in_root(
+                folder.parent,
+                'clone',
+                '--quiet',
+                '--no-checkout',
+                f'--separate-git-dir={gitdir}',
+                '--',
+                str(main),
+                folder.name,
+            )
             for given, used in self.rewrite.items():
                 self._git(folder, 'config', f'url.{used}.insteadOf', given)
             self._git(folder, 'remote', 'set-url', 'origin', repo)
@@ -153,9 +260,8 @@ class Workspaces:
             # the machine's own git may rewrite a part of its address.
             for address in ('', repo.removesuffix('.git')):
                 self._git(folder, 'config', '--add', f'url.{NO_PUSH}/.pushInsteadOf', address)
-            tip = self._git(main, 'rev-parse', f'origin/{_branch(base)}')
             self._git(folder, 'update-ref', f'refs/remotes/origin/{base}', tip)
-            hook = folder / '.git' / 'hooks' / 'pre-push'
+            hook = gitdir / 'hooks' / 'pre-push'
             hook.parent.mkdir(exist_ok=True)
             hook.write_text(NO_PUSH_HOOK)
             hook.chmod(0o755)
@@ -167,11 +273,14 @@ class Workspaces:
     def throw_away(self, folder: Path) -> None:
         if folder.parent.name == ONCE:
             shutil.rmtree(folder, ignore_errors=True)
+            shutil.rmtree(folder.parent.parent / ONCE_GIT / folder.name, ignore_errors=True)
 
     def throw_all_away(self) -> None:
         """What a runner that is gone left. No program works there any more."""
         for folder in self.root.glob(f'*/{ONCE}/*'):
             self.throw_away(folder)
+        for gitdir in self.root.glob(f'*/{ONCE_GIT}/*'):
+            shutil.rmtree(gitdir, ignore_errors=True)
 
     def same_settings(self, project: str, base: str, folder: Path) -> None:
         """Refuses unless what stands in this folder's `.claude`, and at the top under any name a file
@@ -182,11 +291,10 @@ class Workspaces:
         Each entry is compared by its exact name and kind, and a file by the object git would store for it.
         Git's own filters run on the folder's copy (line ends, and what the folder's attributes say), so a
         difference in line ends alone counts only where git stores it. No name is folded to match another.
-        Main is what the last fetch had: every road to a session fetches first (`refresh`), so
-        `origin/<base>` is never older than that start."""
-        ref = f'origin/{_branch(base)}'
+        Main is the commit the last fetch of the runner recorded, read from git's store by that commit: a ref
+        that a session moved (`origin/<base>`) is not read at all."""
         try:
-            theirs = self._main_claude(self.clone(project), ref)
+            theirs = self._main_claude(self.clone(project), self._tip(project, base))
             here = _folder_claude(folder, lambda rel: self._stored(folder, rel))
         except (Refused, OSError, ValueError, subprocess.SubprocessError):
             raise Refused(_cannot_compare(base)) from None
@@ -198,11 +306,11 @@ class Workspaces:
         """The object id git stores for this file of the folder, with git's filters run as on a commit."""
         return self._git(folder, 'hash-object', f'--path={rel}', '--', rel)
 
-    def _main_claude(self, main: Path, ref: str) -> dict[str, tuple[str, str]]:
-        """What `ref` has under any name a file system could take for `.claude`, by path: its kind and, for a
-        file, the object id git stores for it. Read from git's tree, so no filter runs."""
+    def _main_claude(self, main: Path, commit: str) -> dict[str, tuple[str, str]]:
+        """What `commit` has under any name a file system could take for `.claude`, by path: its kind and,
+        for a file, the object id git stores for it. Read from git's tree, so no filter runs."""
         out: dict[str, tuple[str, str]] = {}
-        for line in self._git(main, 'ls-tree', '-r', '-t', '-z', ref).split('\0'):
+        for line in self._git(main, 'ls-tree', '-r', '-t', '-z', commit).split('\0'):
             if not line:
                 continue
             meta, path = line.split('\t', 1)
@@ -222,11 +330,13 @@ class Workspaces:
     def _object(self, main: Path, sha: str) -> bytes:
         """The bytes git stores for this object, as committed: no filter, so no line ends are changed."""
         done = subprocess.run(
-            ['git', '-C', str(main), 'cat-file', 'blob', sha],
+            [*git_words(main), 'cat-file', 'blob', sha],
+            cwd=main,
             capture_output=True,
             stdin=subprocess.DEVNULL,
             timeout=300,
             check=False,
+            env={**os.environ, **ENVIRONMENT},
         )
         if done.returncode:
             raise Refused('git cat-file: an object could not be read')
@@ -237,6 +347,7 @@ class Workspaces:
         main = self.clone(project)
         if not (main / '.git').exists():
             return []
+        tip = self._tip(project, base)
         folders = self._folders(main)
         parts = '%(refname)%09%(objectname)%09%(committerdate:unix)%09%(contents:subject)'
         lines = self._git(main, 'for-each-ref', f'--format={parts}', 'refs/heads', 'refs/remotes/origin')
@@ -247,17 +358,17 @@ class Workspaces:
             name = re.sub(r'^refs/(heads|remotes/origin)/', '', ref)
             if name in ('HEAD', base):
                 continue
-            ahead, behind = self._distance(main, f'origin/{base}', commit)
+            ahead, behind = self._distance(main, tip, commit)
             one = {
                 'commit': commit, 'at': int(at), 'ahead': ahead,
-                'landed': not ahead or self._is_in(main, f'origin/{base}', commit),
+                'landed': not ahead or self._is_in(main, tip, commit),
             }  # fmt: skip
             if ref.startswith('refs/remotes'):
                 server[name] = one
             there = server.get(name)
             found[name] = {
                 'name': name, **one, 'subject': subject[:200], 'behind': behind,
-                'files': self._files(main, f'origin/{base}', commit) if ahead else [],
+                'files': self._files(main, tip, commit) if ahead else [],
                 'remote': there is not None,
                 'pushed': there is not None and not self._distance(main, there['commit'], commit)[0],
                 'there': there if there != one else None,
@@ -288,7 +399,7 @@ class Workspaces:
         Needs git 2.38; an older one says no."""
         tip = self._git(main, 'rev-parse', base)
         if commit not in self._landed and (tip, commit) not in self._adds:
-            merged = machine.ask('git', '-C', str(main), 'merge-tree', '--write-tree', tip, commit)
+            merged = machine.ask(*git_words(main), 'merge-tree', '--write-tree', tip, commit, folder=main)
             self._adds[tip, commit] = merged != self._git(main, 'rev-parse', f'{tip}^{{tree}}')
             if not self._adds[tip, commit]:
                 self._landed.add(commit)
@@ -306,26 +417,54 @@ class Workspaces:
 
     def _start(self, main: Path, base: str, tip: str) -> str:
         """Where the two parted; empty when they never were together."""
-        return machine.ask('git', '-C', str(main), 'merge-base', base, tip)
+        return machine.ask(*git_words(main), 'merge-base', base, tip, folder=main)
 
     def tidy(self, project: str, base: str, closed: list[str]) -> list[str]:
-        """Removes the folders of finished branches: nothing uncommitted, and everything in the repository."""
+        """Removes the folders of finished branches: nothing uncommitted, and everything in the repository.
+        The folder is removed as files, and never by git inside it: git would read the `.git` the session
+        wrote. The clone then forgets the worktree."""
         main = self.clone(project)
         gone = []
         with self._lock:
             for branch, folder in self._folders(main).items():
-                if branch not in closed or self.root not in Path(folder).parents or self._dirty(folder):
+                where = Path(folder)
+                if branch not in closed or self.root not in where.parents or where.is_symlink():
+                    continue
+                if self._dirty(folder):
                     continue
                 if self._git(main, 'rev-list', '--max-count=1', branch, '--not', '--remotes=origin'):
                     continue
-                self._git(main, 'worktree', 'remove', folder)
+                shutil.rmtree(where)
+                self._git(main, 'worktree', 'prune')
                 gone.append(branch)
         return gone
 
     def _dirty(self, folder: str | None) -> bool:
         if not folder or not Path(folder).is_dir():
             return False
-        return bool(self._git(Path(folder), '--no-optional-locks', 'status', '--porcelain'))
+        where = Path(folder)
+        if submodules_in(where):  # kept as changed: git does not look into a submodule here
+            return True
+        return bool(self._git(where, 'status', '--porcelain', '--ignore-submodules=all'))
+
+    def repo_and_branch(self, folder: Path) -> tuple[str, str]:
+        """The address and the branch of a folder the runner keeps, as git says them there. Nothing else is
+        asked: a folder the runner does not keep is named by nothing, and no program runs in it."""
+        try:
+            git_dir_of(folder)
+        except Refused:
+            return '', ''
+        return (
+            machine.ask(*git_words(folder), 'remote', 'get-url', 'origin', folder=folder),
+            machine.ask(*git_words(folder), 'branch', '--show-current', folder=folder),
+        )
+
+
+def _known_worktree(main: Path, folder: Path) -> bool:
+    try:
+        return _admin_of(main, folder).is_dir()
+    except Refused:
+        return False
 
 
 def _branch(name: str) -> str:

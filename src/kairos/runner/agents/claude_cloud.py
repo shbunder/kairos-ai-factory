@@ -31,6 +31,7 @@ from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.agents.claude_window import PLACE, plain, read, said, script, text_of, tmux, trust_step
+from kairos.runner.workspace import ENVIRONMENT, git_words, submodules_in
 from kairos.store import Row
 
 MODES = ('auto', 'acceptEdits', 'plan')  # the cloud has no way to ask the owner
@@ -210,6 +211,12 @@ class Screen(Shown):
         self.close()
 
 
+NO_SETTINGS = [
+    '--setting-sources',
+    '',
+]  # no settings of the session's folder: its .claude can hold hooks, and they would run here
+
+
 class Cloud:
     """One session there. What must outlive this program stands in cloud.json, in the session's notes."""
 
@@ -246,14 +253,22 @@ class Cloud:
         fresh.write_text(json.dumps(kept))
         fresh.replace(self._kept)
 
-    def git(self, *words: str, folder: Path | None = None) -> str:
-        done = subprocess.run(
-            ['git', '-C', str(folder or self.folder), *words], capture_output=True, text=True, timeout=300,
-            stdin=subprocess.DEVNULL, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'},
-        )  # fmt: skip
-        if done.returncode:
-            raise RuntimeError(f'git {words[0]}: {done.stderr.strip()[-600:]}')
-        return done.stdout.strip()
+    def git(self, *words: str) -> str:
+        """What git prints in the session's folder, through the runner's own git folder for it: never the
+        `.git` the session can write and point anywhere."""
+        try:
+            start = git_words(self.folder)
+        except (
+            Refused
+        ) as no:  # the folder is not one the runner keeps: a problem of this session, as git's are
+            raise RuntimeError(no.said) from None
+        return _git_in(start, self.folder, words)
+
+    def _has_submodules(self) -> bool:
+        try:
+            return submodules_in(self.folder)
+        except Refused as no:
+            raise RuntimeError(no.said) from None
 
     def prepare(self, text: str) -> list[str]:
         """The command that starts it. The cloud copies the branch from the repository's server, so first
@@ -266,7 +281,7 @@ class Cloud:
             self.more.append(text)
             self.keep()
         branch = self.git('branch', '--show-current')
-        if self.git('status', '--porcelain'):
+        if self._has_submodules() or self.git('status', '--porcelain', '--ignore-submodules=all'):
             raise RuntimeError(
                 f'{self.folder} has changes that are in no commit. The cloud would not see them.'
             )
@@ -275,7 +290,7 @@ class Cloud:
         prompt = '\n\n'.join([order['role'], TOLD.format(branch=branch), order['first'], *self.more])
         self.sent = [prompt]
         self.ids = {plain(prompt): [[id for times in self.ids.values() for ids in times for id in ids]]}
-        command = ['claude', '--cloud', prompt, '--permission-mode', order['mode']]
+        command = ['claude', '--cloud', prompt, '--permission-mode', order['mode'], *NO_SETTINGS]
         return command + (['--model', order['model']] if order['model'] else [])
 
     def start(self, command: list[str]) -> None:
@@ -325,7 +340,7 @@ class Cloud:
         """The first of the words that wait."""
         text = self.unsent[0]
         done = subprocess.run(
-            ['claude', '-p', '--cloud', self.id, '--output-format', 'json'],
+            ['claude', '-p', '--cloud', self.id, '--output-format', 'json', *NO_SETTINGS],
             input=text, capture_output=True, text=True, timeout=60, cwd=self.folder, env=self.env,
         )  # fmt: skip
         if done.returncode:
@@ -338,8 +353,9 @@ class Cloud:
         empty = self.notes / 'look'
         if not (empty / '.git').exists():
             empty.mkdir(exist_ok=True)
-            self.git('init', '--quiet', folder=empty)
-            self.git('remote', 'add', 'origin', self.git('remote', 'get-url', 'origin'), folder=empty)
+            _git_in(_own_copy(empty), empty, ('init', '--quiet'))
+            address = self.git('remote', 'get-url', 'origin')
+            _git_in(_own_copy(empty), empty, ('remote', 'add', 'origin', address))
         command = ['claude', '--teleport', self.id, '--permission-mode', 'plan']
         command += ['--setting-sources', 'project', '--strict-mcp-config']
         with Screen(f'{self.window}-look', empty, self.notes, self.env, command) as screen:
@@ -399,6 +415,21 @@ class Cloud:
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as problem:
             return note('trouble', f'The branch could not be brought here: {problem}')
         return note('tool', f'The branch {branch} arrived, at {after[:7]}. New commits: {count}.')
+
+
+def _git_in(start: list[str], folder: Path, words: tuple[str, ...]) -> str:
+    done = subprocess.run(
+        [*start, *words], cwd=folder, capture_output=True, text=True, timeout=300,
+        stdin=subprocess.DEVNULL, env={**os.environ, **ENVIRONMENT},
+    )  # fmt: skip
+    if done.returncode:
+        raise RuntimeError(f'git {words[0]}: {done.stderr.strip()[-600:]}')
+    return done.stdout.strip()
+
+
+def _own_copy(empty: Path) -> list[str]:
+    """The copy made for looking at the conversation, in the runner's notes: its git folder, made there."""
+    return ['git', '--git-dir', str(empty / '.git'), '--work-tree', str(empty)]
 
 
 def note(kind: str, text: str) -> str:

@@ -169,8 +169,8 @@ def test_a_challenger_key_reads_the_project_and_changes_nothing(store: Store, bo
 
 
 def test_a_challenger_gets_no_tool_of_claude_codes_own_and_the_files_of_its_commit(tmp_path: Path) -> None:
-    folder, notes = tmp_path / 'work', tmp_path / 'notes'
-    folder.mkdir()
+    folder, notes = tmp_path / 'root' / 'thing' / 'main', tmp_path / 'notes'  # a clone the runner keeps
+    folder.mkdir(parents=True)
     notes.mkdir()
     commit = 'a' * 40
     order = Order(

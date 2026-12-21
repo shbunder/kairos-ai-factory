@@ -59,12 +59,13 @@ def command(git_dir: Path, commit: str) -> list[str]:
     ]
 
 
-def tip(folder: Path) -> str:
-    """The commit the clone stands on: the newest main branch, as `for_reading` left it. Nothing is
+def tip(git_dir: Path) -> str:
+    """The commit the clone stands on: the newest main branch, as `for_reading` left it. `git_dir` is the
+    runner's own git folder of the clone, never the `.git` of the folder a session may write. Nothing is
     written."""
     try:
         data, _, code = _run(
-            ['git', '--git-dir', str(folder / '.git'), 'rev-parse', '--verify', '-q', 'HEAD^{commit}']
+            ['git', '--git-dir', str(git_dir), 'rev-parse', '--verify', '-q', 'HEAD^{commit}']
         )
     except ToolError as problem:
         raise Refused(str(problem)) from None

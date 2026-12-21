@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 import test_session_environment as session_tests
+from test_git_folders import made_project
 
 import kairos.runner as runner_package
 from kairos.errors import Refused
@@ -163,11 +164,10 @@ def test_a_session_woken_up_starts_with_none_of_the_leaks(
 def test_the_cloud_helper_and_what_it_starts_have_none_of_the_leaks(stands: Stands, tmp_path: Path) -> None:
     """The helper is started with what a session is given. It then runs git and `claude -p --cloud`: both
     are given what the helper has. The helper writes its own environment down too."""
-    folder = tmp_path / 'work'
-    folder.mkdir()
+    root, remote = made_project(tmp_path)
+    folder = Workspaces(root).for_branch('thing', remote, 'main', 'story/T-1')  # a worktree the runner keeps
     notes = folder / 'notes'  # as order_for makes it
     notes.mkdir()
-    subprocess.run(['git', 'init', '--quiet', str(folder)], check=True)
     stands.add('claude')
     stands.wrap_git()
     child = (
@@ -318,24 +318,22 @@ def test_the_runners_own_git_keeps_the_runners_environment(stands: Stands, tmp_p
 
 
 def test_the_runners_own_git_in_a_session_folder_keeps_the_runners_environment(
-    stands: Stands, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    stands: Stands, tmp_path: Path
 ) -> None:
     """Reading a session's folder for its address and branch: the runner's own git, with the runner's own
-    environment. This road proves the runner's environment is the one."""
-    folder = tmp_path / 'session'
-    folder.mkdir()
-    subprocess.run(['git', 'init', '--quiet', str(folder)], check=True)
-    real_git('remote', 'add', 'origin', 'https://example.invalid/made-up.git', cwd=folder)
+    environment, through the git folder the runner owns for that folder. This road proves the environment."""
+    root, remote = made_project(tmp_path)
+    folder = Workspaces(root).for_branch('thing', remote, 'main', 'story/T-1')
     stands.wrap_git()
 
     class Lists(ClaudeCode):
         def others(self, environment: dict[str, str]) -> list:
             return [{'id': 'other-1', 'name': '', 'state': 'working', 'waiting': '', 'folder': str(folder)}]
 
-    runner = Runner(config(root=tmp_path / 'kairos'), {'claude-code': Lists()})
+    runner = Runner(config(root=root), {'claude-code': Lists()})
     rows = runner._others() or []
 
-    assert rows and rows[0]['id'] == 'other-1'
+    assert rows and rows[0]['id'] == 'other-1' and rows[0]['branch'] == 'story/T-1'
     seen = stands.wait('git', count=2)
     assert all('SSH_AUTH_SOCK' in env for env in seen)
 
@@ -380,7 +378,7 @@ PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
         'test_a_session_woken_up_starts_with_none_of_the_leaks',
         '',
     ),
-    ('agents/claude_cloud.py', 'Cloud.git'): (
+    ('agents/claude_cloud.py', '_git_in'): (
         GIVEN,
         'test_the_cloud_helper_and_what_it_starts_have_none_of_the_leaks',
         '',
@@ -416,12 +414,12 @@ PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
         'test_connect_runs_claude_in_the_persons_own_environment',
         'Run by the person at the machine (`kairos connect`), for the plugin of that user.',
     ),
-    ('workspace.py', 'Workspaces._git'): (
+    ('workspace.py', '_git_run'): (
         OWN,
         'test_the_runners_own_git_keeps_the_runners_environment',
-        "The runner's clones of the projects: cloned and fetched with the runner's own sign-in, as before. "
-        'The check of a push passes the list at its call site: '
-        'test_the_setup_check_of_a_push_has_none_of_the_leaks proves it.',
+        "The runner's clones of the projects and its worktrees: run with the runner's own sign-in, as "
+        'before, each through the git folder the runner owns for it. The check of a push passes the list at '
+        'its call site: test_the_setup_check_of_a_push_has_none_of_the_leaks proves it.',
     ),
     ('workspace.py', 'Workspaces._object'): (
         OWN,

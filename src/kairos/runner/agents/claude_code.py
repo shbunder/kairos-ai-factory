@@ -22,6 +22,7 @@ from kairos.runner import reading
 from kairos.runner.agents import Heard, Order, claude_window
 from kairos.runner.config import without
 from kairos.runner.machine import ask
+from kairos.runner.workspace import git_dir_of
 from kairos.store import Row
 
 # The orchestrator hands out the work; it has no hands of its own.
@@ -51,7 +52,9 @@ class ClaudeCode:
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
         servers: Row = {'kairos': kairos}
         if order.reads_only:  # the files of the commit it is given, from the runner's own clone
-            told = reading.command(order.folder / '.git', order.commit)
+            told = reading.command(
+                git_dir_of(order.folder), order.commit
+            )  # the runner's, not the folder's .git
             servers[reading.NAME] = {'type': 'stdio', 'command': told[0], 'args': told[1:]}
         tools.write_text(json.dumps({'mcpServers': servers}))
         # A name somebody chose: at the start of an option's value, a dash would make it another option.
