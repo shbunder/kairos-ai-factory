@@ -29,10 +29,19 @@ BOX = {
 MAC = {'name': 'Mac', 'agents': ['claude-code'], 'room': 5, 'repos': []}  # a runner that offers no place
 
 
+WORKER = 'select[aria-label="Where Builder runs"]'  # the place of the builder, on the Agents tab
+
+
 @contextmanager
-def settings_page(store: Store, tmp_path: Path, chromium: Chromium) -> Iterator[Page]:
-    """The Agents part of the project's settings, as the owner sees it in Chromium. The names of agents are
-    the values of inputs, so the page is read once its selects are there."""
+def settings_page(
+    store: Store,
+    tmp_path: Path,
+    chromium: Chromium,
+    path: str = '/p/thing/settings/agents',
+    ready: str = WORKER,
+) -> Iterator[Page]:
+    """The Agents part of the project's settings, as the owner sees it in Chromium, or the page at `path` once
+    `ready` (a selector) is there."""
     cookie = owner_cookie(store, tmp_path)
     app = make_hub(Settings(data=tmp_path / 'hub', address='http://testserver'), store, ticks=3600)
     with listening(app) as url:
@@ -56,13 +65,8 @@ def settings_page(store: Store, tmp_path: Path, chromium: Chromium) -> Iterator[
                     httpOnly=True,
                     sameSite='Strict',
                 )
-                page.send('Page.navigate', url=f'{url}/p/thing/settings/agents')
-                until(
-                    lambda: page.js(
-                        'document.querySelector(\'select[aria-label="Where Builder runs"]\') !== null'
-                    ),
-                    30,
-                )
+                page.send('Page.navigate', url=f'{url}{path}')
+                until(lambda: page.js(f'document.querySelector({json.dumps(ready)}) !== null'), 30)
                 yield page
         finally:
             release()

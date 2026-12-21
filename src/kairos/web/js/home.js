@@ -30,7 +30,22 @@ export function Machine({ m, kairos }) {
       ? html`<div class="c-bronze"><p class="row" style="align-items:flex-start"><${Icon} name="triangle-alert" size=${14} /><span>It has Kairos ${m.report.runner}, and the factory has ${kairos}. It gets no work until it has the same. On this machine, run this, and then stop its runner and start it again:</span></p><${Copy} text="uv tool upgrade kairos" /></div>`
       : html`<p class="faint" style="font-size:12px">Kairos ${m.report.runner}</p>`)}
     ${m.seen && html`<p class="dim" style="font-size:12px">${runs}</p>`}
+    ${m.seen && html`<${Places} report=${m.report} />`}
   </article>`;
+}
+
+// What the runner says of its places: the sessions it takes at once, the Horae at once, and what it offers outside
+// itself. A runner that says none of them is shown without them, as it was.
+function Places({ report }) {
+  const room = Number.isInteger(report.room) ? report.room : null;
+  const horae = Number.isInteger(report.horae) ? report.horae : null;
+  const outside = Object.values(report.where || {}).filter((w) => w.far).map((w) => w.place);
+  const parts = [
+    room !== null && `${room} ${room === 1 ? 'place' : 'places'} for sessions`,
+    horae !== null && `${horae} of the Horae at once`,
+    report.where && (outside.length ? `Also offers ${outside.join(', ')}, outside itself` : 'Works on this machine only'),
+  ].filter(Boolean);
+  return parts.length ? html`<p class="dim" style="font-size:12px">${parts.join('. ')}.</p>` : null;
 }
 
 // A Claude plan, once for each account: the machines that use it are named beside its numbers. The numbers are the
