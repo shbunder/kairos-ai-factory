@@ -239,3 +239,112 @@ def test_a_gate_that_cannot_be_ended_leaves_the_others_alone(store: Store, proje
         {'project': 'gone', 'key': 'G-0'}
     ]
     assert tickets.get(store, project, 'G-1')['type'] == 'task'
+
+
+def left_behind(store: Store, project: str) -> list[str]:
+    return [s['id'] for s in projects.get(store, project)['settings']['states']]
+
+
+def agent_ids(store: Store, project: str) -> list[str]:
+    return [one['id'] for one in projects.get(store, project)['settings']['agents']]
+
+
+def with_agents(store: Store, project: str, *ids: str) -> None:
+    """Agents as an earlier version kept them: the stored settings, as they were."""
+    kept = store.one('SELECT settings FROM projects WHERE id = ?', project)['settings']
+    extra = [{'id': one, 'name': one.title()} for one in ids]
+    store.set('projects', {'id': project}, settings={**kept, 'agents': [*kept['agents'], *extra]})
+
+
+def with_workers(store: Store, project: str, workers: dict[str, str]) -> None:
+    kept = store.one('SELECT settings FROM projects WHERE id = ?', project)['settings']
+    store.set('projects', {'id': project}, settings={**kept, 'workers': workers})
+
+
+def scheduled(store: Store, project: str, role: str) -> None:
+    store.add(
+        'schedule', project=project, id='S-1', name='Look', role=role, every='day', day=0, at='09:00',
+        zone='UTC', machine='', minutes=0, cost=0, due=0, made=now(),
+    )  # fmt: skip
+
+
+def test_the_state_on_main_goes_when_no_ticket_and_no_worker_is_on_it(store: Store, project: str) -> None:
+    earlier(store)
+    assert tickets.end_left_behind(store) == 1
+    assert 'landed' not in left_behind(store, project)
+    told = store.all("SELECT text FROM activity WHERE project = ? AND kind = 'project' ORDER BY id", project)
+    assert (
+        told[-1]['text'] == 'The state On main is taken out: no ticket stands in it and no worker is on it.'
+    )
+
+
+def test_the_state_on_main_stays_while_a_ticket_stands_in_it(store: Store, project: str) -> None:
+    earlier(store)
+    stands(store, 'T-1', 'landed')
+    assert tickets.end_left_behind(store) == 0
+    assert 'landed' in left_behind(store, project)
+
+
+def test_the_state_on_main_stays_while_a_worker_is_on_it(store: Store, project: str) -> None:
+    earlier(store)
+    with_workers(
+        store, project, {'ready': 'builder', 'building': 'builder', 'built': 'reviewer', 'landed': 'builder'}
+    )
+    assert tickets.end_left_behind(store) == 0
+    assert 'landed' in left_behind(store, project)
+
+
+def test_the_agents_tester_and_lander_go_when_no_state_or_schedule_names_them(
+    store: Store, project: str
+) -> None:
+    with_agents(store, project, 'tester', 'lander')
+    assert tickets.end_left_behind(store) == 1
+    assert agent_ids(store, project) == ['orchestrator', 'builder', 'reviewer']
+
+
+def test_an_agent_a_state_names_stays(store: Store, project: str) -> None:
+    with_agents(store, project, 'tester', 'lander')
+    with_workers(store, project, {'ready': 'builder', 'building': 'lander', 'built': 'reviewer'})
+    tickets.end_left_behind(store)
+    assert agent_ids(store, project) == ['orchestrator', 'builder', 'reviewer', 'lander']
+
+
+def test_an_agent_a_schedule_line_names_stays(store: Store, project: str) -> None:
+    with_agents(store, project, 'tester', 'lander')
+    scheduled(store, project, 'tester')
+    tickets.end_left_behind(store)
+    assert agent_ids(store, project) == ['orchestrator', 'builder', 'reviewer', 'tester']
+
+
+def test_an_agent_a_ticket_is_for_stays(store: Store, project: str) -> None:
+    with_agents(store, project, 'tester')
+    stands(store, 'T-1', 'building')
+    store.set('tickets', {'project': project, 'key': 'T-1'}, assignee='tester')
+    tickets.end_left_behind(store)
+    assert agent_ids(store, project) == ['orchestrator', 'builder', 'reviewer', 'tester']
+
+
+def test_the_hub_takes_them_out_when_it_starts(store: Store, project: str, tmp_path: Path) -> None:
+    earlier(store)
+    with_agents(store, project, 'tester', 'lander')
+    make_hub(Settings(data=tmp_path / 'data', address='http://testserver'), store, ticks=3600)
+    assert 'landed' not in left_behind(store, project)
+    assert agent_ids(store, project) == ['orchestrator', 'builder', 'reviewer']
+
+
+def test_a_second_start_changes_nothing(store: Store, project: str) -> None:
+    earlier(store)
+    with_agents(store, project, 'tester', 'lander')
+    assert tickets.end_left_behind(store) == 1
+    before = (store.all('SELECT * FROM projects'), store.all('SELECT * FROM activity'))
+    assert tickets.end_left_behind(store) == 0
+    assert (store.all('SELECT * FROM projects'), store.all('SELECT * FROM activity')) == before
+
+
+def test_a_state_that_is_the_only_one_in_its_column_stays(store: Store, project: str) -> None:
+    """A project needs a state in each column: where On main is the only active one, it is kept."""
+    states = projects.get(store, project)['settings']['states']
+    only = [s for s in states if s['column'] != 'active'] + [ON_MAIN]
+    store.set('projects', {'id': project}, settings={'states': only})
+    assert tickets.end_left_behind(store) == 0
+    assert 'landed' in left_behind(store, project)

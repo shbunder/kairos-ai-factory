@@ -220,7 +220,7 @@ A new project has the states Idea, Ready, Building, Built, Done and Dropped.
 
 Which states a project has, and which role works where, is the project's own setting. What a role does exactly is the project's own document (`roles/builder`, `roles/reviewer`), or the text Kairos brings.
 
-A project from an earlier version keeps its states and agents, such as *On main*, QA and Lander: the hub does not rewrite a project's flow. That version had gates, tickets over other tickets that were landed and tested as one. Kairos has none any more. When the hub starts, each gate that is still there is closed and becomes a task, and a session at work on one is ended. A ticket that stood under an open gate, in a state in progress where no role works, with its work on the main branch, is done; one that is not on the main branch, or that stands in or before a state marked for the owner, stays where it is.
+A project from an earlier version may keep the state *On main* and the agents QA and Lander. That version had gates, tickets over other tickets that were landed and tested as one. Kairos has none any more. When the hub starts, each gate that is still there is closed and becomes a task, and a session at work on one is ended. Then the state *On main* goes if no ticket stands in it and no worker is on it, and each of the agents QA and Lander goes if no state, schedule line or ticket names it. A ticket that stood under an open gate, in a state in progress where no role works, with its work on the main branch, is done; one that is not on the main branch, or that stands in or before a state marked for the owner, stays where it is.
 
 ## Finished means proven
 
