@@ -411,7 +411,9 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.patch('/api/projects/{project}')
     def update(project: str, told: Json, who: Who = owner) -> Row:
-        return projects.update(store, who, project, **only(told, projects.CHANGE))
+        changed = projects.update(store, who, project, **only(told, projects.CHANGE))
+        floor.tell_ceilings(store)  # a raised number takes its questions away at once
+        return changed
 
     @hub.get('/api/projects/{project}/activity')
     def activity(project: str, who: Who = person, before: int = 0) -> list[Row]:

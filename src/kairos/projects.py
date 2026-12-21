@@ -29,8 +29,9 @@ DEFAULTS: Row = {
         {'id': 'dropped', 'title': 'Dropped', 'column': 'closed'},
     ],
     'at_most': {'building': 4},
-    # The most sessions Kairos starts: on one ticket, all roles together, and in any 24 hours.
-    'sessions_per_ticket': 6,
+    # The most Kairos starts: builder starts on one ticket (a wake-up counts too; a review or a landing does
+    # not), and sessions in any 24 hours.
+    'builder_starts_per_ticket': 6,
     'sessions_per_day': 20,
     # The owner's reserve on each window of the Claude plan, in percent: while less is left than this, nothing
     # starts by itself or by the orchestrator. It shrinks to nothing at the reset. 0 is off.
@@ -59,7 +60,7 @@ DEFAULTS: Row = {
 }
 
 CEILINGS = {
-    'sessions_per_ticket': 'Most sessions on one ticket',
+    'builder_starts_per_ticket': 'Most builder starts on one ticket',
     'sessions_per_day': 'Most sessions in 24 hours',
 }
 
@@ -165,7 +166,7 @@ def _check_workers(settings: Row) -> None:
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
-        'coordinator', 'permission_mode', 'sessions_per_ticket', 'sessions_per_day', 'agents', 'agent',
+        'coordinator', 'permission_mode', 'builder_starts_per_ticket', 'sessions_per_day', 'agents', 'agent',
         'reserve',
     )  # fmt: skip
     for rule in rules:
@@ -280,7 +281,12 @@ def get(store: Store, id: str) -> Row:
     if row is None:
         raise missing(f'The project {id}')
     # A setting that Kairos no longer has may still be kept with a project: it is left out.
-    settings = {**DEFAULTS, **row['settings']}
+    kept = dict(row['settings'])
+    if (
+        'builder_starts_per_ticket' in kept
+    ):  # the name before builder starts: the number a project has stays as it is
+        kept.setdefault('builder_starts_per_ticket', kept.pop('builder_starts_per_ticket'))
+    settings = {**DEFAULTS, **kept}
     settings['agents'] = _agents_now(settings['agents'])
     return {**row, 'settings': {name: settings[name] for name in DEFAULTS}}
 

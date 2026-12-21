@@ -384,7 +384,7 @@ def test_who_a_ticket_is_for_and_its_title_are_only_names(hub: Hub, project: str
 def test_a_ceiling_names_its_ticket_as_a_name(hub: Hub, project: str, fresh: bool) -> None:
     begin(hub.store, False)
     use(hub, hub.key('agent'), 'add_ticket', title='More', key=KEY, state='ready')
-    projects.update(hub.store, OWNER, project, settings={'sessions_per_ticket': 1})
+    projects.update(hub.store, OWNER, project, settings={'builder_starts_per_ticket': 1})
     floor.end(hub.store, floor.start(hub.store, OWNER, project, KEY)['id'], 'ended')
     floor.tell_ceilings(hub.store)
     (ask,) = asks.waiting(hub.store, OWNER)
@@ -467,12 +467,12 @@ def test_a_start_is_whoever_asked_for_it(store: Store, project: str) -> None:
 
 def test_a_ceiling_is_told_by_kairos(store: Store, project: str) -> None:
     coordinated(store)
-    projects.update(store, OWNER, project, settings={'sessions_per_ticket': 1})
+    projects.update(store, OWNER, project, settings={'builder_starts_per_ticket': 1})
     floor.end(store, floor.start(store, OWNER, project, 'T-1')['id'], 'ended')
     floor.tell_ceilings(store)
     (ask,) = asks.waiting(store, OWNER)
     assert (ask['by'], ask['speaker']) == ('Kairos', 'kairos')
-    asks.answer(store, OWNER, ask['id'], 'Seen')
+    asks.answer(store, OWNER, ask['id'], 'Go on')
     floor.wake(store)
     above, owners = parts(given(store)[-1])
     assert f'Kairos | {spoken.SAYS["ticket_full"]} | question: "{ask["id"]}" | ticket: "T-1"' in above
@@ -657,7 +657,7 @@ def test_a_fault_of_one_project_is_not_the_others(store: Store, project: str) ->
     for id in ('thing', 'another'):
         rule = decisions.by_rule(store, id, 'x', 'A rule', 'Nothing starts', 'Full', None)
         decisions.overturn(store, OWNER, rule['id'], f'Go on with {id}')
-    projects.update(store, OWNER, 'thing', settings={'sessions_per_ticket': 1})
+    projects.update(store, OWNER, 'thing', settings={'builder_starts_per_ticket': 1})
     store.run("UPDATE projects SET settings = 'null' WHERE id = 'another'")
     floor.start(store, OWNER, 'thing', 'T-1')
     floor.tell_overturned(store)

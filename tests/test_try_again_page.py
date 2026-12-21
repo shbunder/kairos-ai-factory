@@ -159,7 +159,7 @@ def test_a_refusal_is_read_on_the_page(go: Callable[..., Floor], store: Store, t
         until(lambda: page.shows('Try again'), 30)
         # the owner lowers the ceiling while the page is open: the page does not know it yet
         settings = projects.get(store, 'thing')['settings']
-        projects.update(store, OWNER, 'thing', settings={**settings, 'sessions_per_ticket': 1})
+        projects.update(store, OWNER, 'thing', settings={**settings, 'builder_starts_per_ticket': 1})
         with pytest.raises(Refused) as refused:  # what the hub says to a press that it refuses
             floor.retry(store, OWNER, first)
         page.press('Try again')

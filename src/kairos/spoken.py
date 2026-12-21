@@ -45,7 +45,8 @@ SAYS = {
     # to a session on a schedule
     'known': 'this ticket is open already. Add it no second time',
     # questions and answers
-    'ticket_full': 'told the owner: this ticket had all the sessions it may have. Nothing more starts on it',
+    'ticket_full': 'asked the owner whether a ticket that had all its builder starts goes on: nothing starts'
+    ' on it until the owner says Go on or Stop',
     'day_full': 'told the owner: this project had all the sessions it may have in 24 hours. Nothing more'
     ' starts until older ones are a day old',
     'option': 'gave that question this option',

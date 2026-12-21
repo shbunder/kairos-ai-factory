@@ -1,22 +1,32 @@
-"""The most sessions on one ticket and in one day: whoever starts them, the hub stops there and says so."""
+"""The most builder starts on one ticket, and the most sessions in one day: whoever starts them, the hub stops
+there and says so. Only a builder's start counts (a wake-up of one too); a review or a landing always goes on.
+A ticket at its most asks the owner once, when a builder is needed again: Go on gives it room, Stop leaves
+it where it stands."""
 
 import pytest
 
 from kairos import asks, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.store import Row, Store, new_id, now
-from kairos.who import OWNER, Who
+from kairos.who import KAIROS, OWNER, Who
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 50}
 AGENT = Who('agent', 'a laptop')
 
 
-def had(store: Store, number: int, ticket: str | None = 'T-1', ours: int = 1, ago: float = 60) -> None:
+def had(
+    store: Store,
+    number: int,
+    ticket: str | None = 'T-1',
+    ours: int = 1,
+    role: str = 'builder',
+    ago: float = 60,
+) -> None:
     """Sessions that came and went."""
     for _ in range(number):
         store.add(
             'sessions', id=new_id(), project='thing', ours=ours,
-            ticket=ticket, machine='box', role='reviewer', state='ended', started=now() - ago, updated=now(),
+            ticket=ticket, machine='box', role=role, state='ended', started=now() - ago, updated=now(),
         )  # fmt: skip
 
 
@@ -46,37 +56,67 @@ def told(store: Store) -> list[Row]:
     return asks.waiting(store, OWNER, 'thing')
 
 
+def ticket_asks(store: Store) -> list[Row]:
+    return [ask for ask in told(store) if ask['ticket']]
+
+
 def test_the_owner_decided_six_and_twenty(store: Store, project: str) -> None:
     settings = projects.get(store, project)['settings']
-    assert (settings['sessions_per_ticket'], settings['sessions_per_day']) == (6, 20)
+    assert (settings['builder_starts_per_ticket'], settings['sessions_per_day']) == (6, 20)
 
 
-def test_a_ticket_gets_six_sessions_whoever_starts_them(store: Store, project: str) -> None:
+def test_only_builder_starts_count_against_the_most(store: Store, project: str) -> None:
     ready(store)
-    had(store, 5)
+    had(store, 3)
+    had(store, 3, role='reviewer')  # reviews and landings do not count
     had(store, 3, ours=0)  # opened by hand: Kairos did not start these
     assert card(store)['at_ceiling'] == 0
-    boss = orchestrator(store)
-    last = floor.start(store, boss, project, 'T-1')['id']
-    floor.end(store, last, 'ended')
+    had(store, 3)
     assert card(store)['at_ceiling'] == 6
-    for who in (OWNER, Who('agent', 'orchestrator', 'thing', 'o')):
-        with pytest.raises(Refused, match='T-1 had 6 sessions'):
-            floor.start(store, who, project, 'T-1')
-        with pytest.raises(Refused, match='T-1 had 6 sessions'):
-            floor.say(store, who, last, 'Go on')  # it would wake up and work again
+
+
+def test_a_builder_at_the_most_waits_whoever_starts_it(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    boss = orchestrator(store)
+    with pytest.raises(Refused, match='T-1 had 6 builder starts, and at most 6 may start'):
+        floor.start(store, OWNER, project, 'T-1')
+    with pytest.raises(Refused, match='T-1 had 6 builder starts, and at most 6 may start'):
+        floor.start(store, boss, project, 'T-1')
+    with pytest.raises(Refused, match='T-1 had 6 builder starts, and at most 6 may start'):
+        floor._start(store, KAIROS, project, 'T-1', '', '', '')
     assert floor.start(store, boss, project, 'T-2')['state'] == 'queued'
     assert tickets.get(store, project, 'T-1')['session'] is None
-    projects.update(store, OWNER, project, settings={'sessions_per_ticket': 7})
-    assert card(store)['at_ceiling'] == 0
-    assert floor.start(store, boss, project, 'T-1')['state'] == 'queued'
+
+
+def test_a_review_at_the_most_goes_on(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    tickets.move(store, OWNER, project, 'T-1', 'built')
+    assert card(store)['at_ceiling'] == 6  # no builder is needed on a built ticket
+    assert floor.start(store, OWNER, project, 'T-1', role='reviewer')['role'] == 'reviewer'
 
 
 def test_a_session_at_work_still_hears_messages_at_the_ceiling(store: Store, project: str) -> None:
-    ready(store, sessions_per_ticket=1, sessions_per_day=1)
+    ready(store, builder_starts_per_ticket=1, sessions_per_day=1)
     id = floor.start(store, OWNER, project, 'T-1')['id']
     floor.say(store, OWNER, id, 'Blue, please')
     assert floor.session(store, id)['state'] == 'starting'
+
+
+def test_a_wake_up_of_a_builder_is_a_builder_start(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 5)
+    boss = orchestrator(store)
+    old = store.one("SELECT id FROM sessions WHERE ticket = 'T-1' ORDER BY rowid LIMIT 1")['id']
+    floor.say(store, boss, old, 'Look again')  # the sixth start: it wakes up and counts
+    assert floor.session(store, old)['wakes'] == 1
+    assert card(store)['at_ceiling'] == 6
+    floor.end(store, old, 'ended')
+    with pytest.raises(Refused, match='T-1 had 6 builder starts'):
+        floor.say(store, boss, old, 'And again')
+    with pytest.raises(Refused, match='T-1 had 6 builder starts'):
+        floor.say(store, OWNER, old, 'And again')
 
 
 def test_a_project_gets_twenty_sessions_in_a_day_whoever_starts_them(store: Store, project: str) -> None:
@@ -97,36 +137,127 @@ def test_a_project_gets_twenty_sessions_in_a_day_whoever_starts_them(store: Stor
     assert floor.start(store, OWNER, project, 'T-2')['state'] == 'queued'
 
 
-def test_the_owner_is_told_once_that_a_ticket_is_at_its_ceiling(store: Store, project: str) -> None:
+def test_an_old_question_that_only_says_seen_is_replaced_by_the_new_one(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    tickets.move(store, OWNER, project, 'T-1', 'ready')
+    old = 'T-1 had 6 sessions. Nothing more starts?'
+    asks.add(store, KAIROS, project, old, '', ['Seen'], 'T-1', says='ticket_full')
+    (ask,) = ticket_asks(store)
+    assert ask['options'] == ['Go on', 'Stop']
+    assert len(told(store)) == 1
+
+
+def test_the_owner_is_asked_once_when_a_builder_is_needed_again(store: Store, project: str) -> None:
     ready(store)
     had(store, 5)
     assert told(store) == []
     id = floor.start(store, OWNER, project, 'T-1')['id']
     assert told(store) == []  # the last one is still at work
     floor.end(store, id, 'ended')
-    (ask,) = told(store)
-    assert ask['ticket'] == 'T-1' and 'had 6 sessions' in ask['question']
-    asks.answer(store, OWNER, ask['id'], 'Seen')
-    assert told(store) == []
-    projects.update(store, OWNER, project, settings={'sessions_per_ticket': 7})
-    had(store, 1)
-    assert 'had 7 sessions' in told(store)[0]['question']
+    (ask,) = ticket_asks(store)
+    assert ask['ticket'] == 'T-1' and 'T-1 had 6 builder starts' in ask['question']
+    assert ask['options'] == ['Go on', 'Stop'] and ask['says'] == 'ticket_full'
+    assert told(store) == [ask] and told(store) == [ask]  # still one question, until the owner answers
 
 
-def test_one_session_is_not_called_sessions(store: Store, project: str) -> None:
-    ready(store, sessions_per_ticket=1, sessions_per_day=1)
-    had(store, 1)
-    said = [ask['question'] for ask in told(store)]
-    assert len(said) == 2
-    assert any('T-1 had 1 session, and at most 1 may start' in one for one in said)
-    assert any('This project had 1 session in the last 24 hours' in one for one in said)
-
-
-def test_the_owner_is_not_told_about_a_closed_ticket(store: Store, project: str) -> None:
+def test_nothing_is_asked_about_a_ticket_nobody_needs_a_builder_for(store: Store, project: str) -> None:
     ready(store)
     had(store, 6)
     tickets.move(store, OWNER, project, 'T-1', 'done')
     assert told(store) == [] and card(store)['at_ceiling'] == 0
+    tickets.move(store, OWNER, project, 'T-1', 'built')  # it waits for a review
+    assert told(store) == []
+
+
+def test_go_on_gives_that_ticket_room_for_as_many_again_and_starts_its_builder(
+    store: Store, project: str
+) -> None:
+    ready(store)
+    had(store, 6)
+    (ask,) = ticket_asks(store)
+    floor.answer_card(store, OWNER, ask['id'], 'Go on')
+    assert card(store)['at_ceiling'] == 0
+    started = tickets.get(store, project, 'T-1')['session']
+    assert started is not None and floor.session(store, started)['role'] == 'builder'
+    floor.end(store, started, 'ended')
+    assert tickets.get(store, project, 'T-1')['room'] == 6
+    assert ticket_asks(store) == []  # the ticket has room, and nothing is asked
+    assert floor.start(store, OWNER, project, 'T-1')['state'] == 'queued'  # room for six more: not seven
+
+
+def test_go_on_without_a_place_keeps_the_room_and_says_so(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    (ask,) = ticket_asks(store)
+    store.run('UPDATE machines SET seen = 0')  # no machine is on: the builder cannot start yet
+    floor.answer_card(store, OWNER, ask['id'], 'Go on')
+    assert tickets.get(store, project, 'T-1')['room'] == 6
+    assert tickets.get(store, project, 'T-1')['session'] is None
+    said = [a['text'] for a in tickets.full(store, OWNER, project, 'T-1')['activity']]
+    assert any(text.startswith('The owner said Go on') for text in said)
+    assert any(text.startswith('Its builder does not start yet') for text in said)
+
+
+def test_stop_starts_nothing_and_says_so_on_the_ticket(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    (ask,) = ticket_asks(store)
+    floor.answer_card(store, OWNER, ask['id'], 'Stop')
+    assert card(store)['stopped'] == 1
+    assert tickets.get(store, project, 'T-1')['session'] is None
+    with pytest.raises(Refused, match='the owner said Stop'):
+        floor._start(store, KAIROS, project, 'T-1', '', '', '')
+    assert ticket_asks(store) == []  # answered: no second question
+    said = [a['text'] for a in tickets.full(store, OWNER, project, 'T-1')['activity']]
+    assert any(text.startswith('The owner said Stop: nothing starts on T-1') for text in said)
+
+
+def test_the_owner_or_the_orchestrator_takes_up_a_stopped_ticket(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    (ask,) = ticket_asks(store)
+    floor.answer_card(store, OWNER, ask['id'], 'Stop')
+    boss = orchestrator(store)
+    taken = floor.start(store, boss, project, 'T-1')
+    assert taken['state'] == 'queued'
+    assert tickets.get(store, project, 'T-1')['stopped'] == 0
+
+
+def test_only_the_owner_answers_the_question_and_only_with_its_answers(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    (ask,) = ticket_asks(store)
+    with pytest.raises(Refused):
+        floor.answer_card(store, orchestrator(store), ask['id'], 'Go on')
+    with pytest.raises(Refused, match='Go on or Stop'):
+        floor.answer_card(store, OWNER, ask['id'], 'Seen')
+    assert ticket_asks(store) == [ask]  # still open, and nothing changed
+    assert tickets.get(store, project, 'T-1')['room'] == 0
+
+
+def test_a_raised_number_takes_the_question_away(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 6)
+    assert len(ticket_asks(store)) == 1
+    projects.update(store, OWNER, project, settings={'builder_starts_per_ticket': 7})
+    assert ticket_asks(store) == []
+    assert card(store)['at_ceiling'] == 0
+
+
+def test_a_ticket_stuck_under_the_old_count_goes_on_by_itself(store: Store, project: str) -> None:
+    ready(store)
+    had(store, 2)
+    had(store, 4, role='reviewer')  # six sessions in all, the old count: two builder starts now
+    assert card(store)['at_ceiling'] == 0
+    assert floor.start(store, OWNER, project, 'T-1')['state'] == 'queued'
+
+
+def test_the_number_kept_under_the_old_name_stays(store: Store, project: str) -> None:
+    current = projects.get(store, project)['settings']
+    old = {name: value for name, value in current.items() if name != 'builder_starts_per_ticket'}
+    store.set('projects', {'id': project}, settings={**old, 'builder_starts_per_ticket': 3})
+    assert projects.get(store, project)['settings']['builder_starts_per_ticket'] == 3
 
 
 def test_the_owner_is_told_once_a_day_that_the_day_is_full(store: Store, project: str) -> None:
@@ -139,7 +270,7 @@ def test_the_owner_is_told_once_a_day_that_the_day_is_full(store: Store, project
 
 
 def test_only_the_owner_changes_a_ceiling(store: Store, project: str) -> None:
-    for name in ('sessions_per_ticket', 'sessions_per_day'):
+    for name in ('builder_starts_per_ticket', 'sessions_per_day'):
         with pytest.raises(Refused, match="Only the owner can change a project's settings"):
             projects.update(store, AGENT, project, settings={name: 100})
         for wrong in (0, -1, '6', True, '', 2.5):

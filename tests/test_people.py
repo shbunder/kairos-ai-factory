@@ -342,7 +342,7 @@ def test_a_ticket_can_be_for_a_member(people: People, project: str) -> None:
     'told',
     [
         {'settings': {'sessions_per_day': 99}},
-        {'settings': {'sessions_per_ticket': 99}},
+        {'settings': {'builder_starts_per_ticket': 99}},
         {'settings': {'at_most': {'building': 99}}},
         {'settings': {'check': 'true'}},
         {'settings': {'machine': 'box'}},
@@ -791,10 +791,10 @@ def test_no_field_takes_a_value_of_another_type(people: People, project: str) ->
 
 def test_the_fault_of_one_project_does_not_stop_the_clock_for_others(people: People, store: Store) -> None:
     floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
-    wants = {'coordinator': True, 'sessions_per_ticket': 1, 'prefix': 'T'}
+    wants = {'coordinator': True, 'builder_starts_per_ticket': 1, 'prefix': 'T'}
     for id in ('bad-one', 'good', 'other-bad'):  # one before it and one after it
         projects.create(store, OWNER, id, id.title(), settings=wants)
-        tickets.add(store, OWNER, id, 'One', key='T-1')
+        tickets.add(store, OWNER, id, 'One', key='T-1', state='ready')
         session(store, id, f'{id}-over', 'ended')
         store.run("UPDATE sessions SET ticket = 'T-1' WHERE id = ?", f'{id}-over')
     floor.wake(store)  # from here on it is news

@@ -113,7 +113,7 @@ def test_a_retry_keeps_the_limits_of_a_start(go: Callable[..., Floor]) -> None:
     it.reaches(id, 'working')
     floor.end(it.store, id, 'failed', 'Its machine lost its notes.', 'machine')
     settings = projects.get(it.store, 'thing')['settings']
-    projects.update(it.store, OWNER, 'thing', settings={**settings, 'sessions_per_ticket': 1})
+    projects.update(it.store, OWNER, 'thing', settings={**settings, 'builder_starts_per_ticket': 1})
     with pytest.raises(Refused):  # one session on a ticket is the most: the failed one is that one
         floor.retry(it.store, OWNER, id)
     assert len(on_ticket(it)) == 1

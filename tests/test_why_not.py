@@ -143,9 +143,9 @@ def test_waking_one_up_does_not_move_its_ticket_past_the_owner_either(store: Sto
 
 
 def test_it_had_as_many_sessions_as_a_ticket_gets(store: Store, project: str) -> None:
-    ready(store, sessions_per_ticket=2)
-    had(store, 2)
-    holds(store, 'ticket_full', 'T-1 had 2 sessions', 'raise the number')
+    ready(store, builder_starts_per_ticket=2)
+    had(store, 2, role='builder')
+    holds(store, 'ticket_full', 'T-1 had 2 builder starts', 'Go on')
 
 
 def test_the_state_it_goes_to_is_full(store: Store, project: str) -> None:
@@ -243,7 +243,7 @@ def test_every_ready_ticket_has_somebody_or_a_reason_and_it_is_true(store: Store
     ready(store, *(f'T-{n}' for n in range(1, 9)), at_most={'building': 3})
     tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
     tickets.edit(store, OWNER, project, 'T-3', assignee='@owner')
-    had(store, 6, 'T-4')
+    had(store, 6, 'T-4', role='builder')
     free = [key for key, row in board(store).items() if row['why']['starts']]
     assert free == ['T-2', 'T-5', 'T-6', 'T-7', 'T-8']
     assert hand_out(store) == ['T-2', 'T-5', 'T-6']

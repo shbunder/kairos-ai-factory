@@ -295,7 +295,7 @@ def test_only_the_table_changes_the_state_of_a_job() -> None:
 
 @pytest.mark.parametrize('who', ['lead', 'ticket'])
 def test_words_that_went_along_share_the_fate_of_that_job(store: Store, project: str, who: str) -> None:
-    projects.update(store, OWNER, project, settings={'sessions_per_ticket': 20})
+    projects.update(store, OWNER, project, settings={'builder_starts_per_ticket': 20})
     case = Case(store, who, 'start')
     floor.end(store, case.id, 'ended')  # missed: nobody can have heard them
     for given, expected in ((False, 'new'), (False, 'new'), (True, 'new'), (True, 'maybe'), (False, 'maybe')):
@@ -810,7 +810,7 @@ class Stops:
 def test_whatever_gets_lost_around_a_stop_a_session_is_over_when_its_program_is(
     store: Store, project: str, seed: int
 ) -> None:
-    limits = {'sessions_per_day': 10000, 'sessions_per_ticket': 10000}
+    limits = {'sessions_per_day': 10000, 'builder_starts_per_ticket': 10000}
     projects.update(store, OWNER, project, settings=limits)
     days = Stops(store, seed)
     often = [days.start, days.say, days.stop, days.late, days.time_passes, days.take, days.work]

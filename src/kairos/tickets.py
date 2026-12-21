@@ -114,7 +114,7 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     settings = here.settings
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
-        ' assignee, unproven, position, version, updated FROM tickets WHERE project = ?'
+        ' assignee, unproven, position, version, updated, stopped FROM tickets WHERE project = ?'
         ' ORDER BY position, key',
         project,
     )
@@ -136,17 +136,41 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     ]
 
 
-def at_ceiling(store: Store, project: str) -> dict[str, int]:
-    """The open tickets that had as many sessions as the project allows on one, and how many that was."""
-    most = projects.get(store, project)['settings']['sessions_per_ticket']
+def builder_roles(settings: Row) -> set[str]:
+    """The agents that build: the ones that work on a ticket that is ready or being built. Only their starts
+    count against the most builder starts on one ticket; a review or a landing never does."""
+    roles = {settings['workers'].get(state, '') for state in ('ready', 'building')} - {''}
+    return roles or {'builder'}
+
+
+def begun(store: Store, project: str, roles: set[str]) -> dict[str, int]:
+    """Per ticket, how many builder starts it had: each session of a builder, and each wake-up of one."""
+    marks = ', '.join('?' * len(roles))
     rows = store.all(
-        'SELECT ticket, COUNT(*) AS n FROM sessions WHERE project = ? AND ours = 1 AND ticket IS NOT NULL'
-        ' GROUP BY ticket HAVING n >= ?',
+        'SELECT ticket, SUM(1 + wakes) AS n FROM sessions WHERE project = ? AND ours = 1'  # noqa: S608 - marks
+        f' AND ticket IS NOT NULL AND role IN ({marks}) GROUP BY ticket',
         project,
-        most,
+        *sorted(roles),
     )
+    return {row['ticket']: row['n'] for row in rows}
+
+
+def allowed(settings: Row, ticket: Row) -> int:
+    """How many builder starts this ticket may have: the project's most, and what the owner said Go on for."""
+    return settings['builder_starts_per_ticket'] + ticket['room']
+
+
+def at_ceiling(store: Store, project: str) -> dict[str, int]:
+    """The open tickets that had as many builder starts as they may have, and how many that was."""
+    settings = projects.get(store, project)['settings']
+    counts = begun(store, project, builder_roles(settings))
     closed = closed_keys(store, project)
-    return {row['ticket']: row['n'] for row in rows if row['ticket'] not in closed}
+    rows = store.all('SELECT key, room FROM tickets WHERE project = ?', project)
+    return {
+        row['key']: counts[row['key']]
+        for row in rows
+        if row['key'] in counts and row['key'] not in closed and counts[row['key']] >= allowed(settings, row)
+    }
 
 
 def closed_keys(store: Store, project: str) -> set[str]:

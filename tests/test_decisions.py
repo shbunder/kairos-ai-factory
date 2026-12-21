@@ -122,12 +122,12 @@ def test_a_decision_needs_a_reason_and_a_ticket_that_is_there(store: Store, proj
 
 def test_a_ceiling_is_decided_by_a_rule(store: Store, project: str) -> None:
     who = at_work(store)
-    projects.update(store, OWNER, project, settings={'sessions_per_ticket': 1})
+    projects.update(store, OWNER, project, settings={'builder_starts_per_ticket': 1})
     floor.end(store, who.session or '', 'ended')
     floor.tell_ceilings(store)
     (one,) = decisions.every(store, OWNER, project)
     assert (one['ticket'], one['decided_by']['kind']) == ('T-1', 'rule')
-    assert one['decided_by']['name'] == 'The ceiling on sessions for one ticket'
+    assert one['decided_by']['name'] == 'The ceiling on builder starts for one ticket'
 
 
 # Overturning

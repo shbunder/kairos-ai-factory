@@ -119,6 +119,12 @@ GROWN = (
     # What a gate covered, in an earlier version. Only `tickets.end_gates` reads it, and empties it.
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
+    # Builder starts the owner allowed on this ticket on top of the project's most: each Go on adds the most.
+    ('tickets', 'room', 'INTEGER NOT NULL DEFAULT 0'),
+    # The owner said Stop at the most: nothing starts on it until the owner or the orchestrator takes it up.
+    ('tickets', 'stopped', 'INTEGER NOT NULL DEFAULT 0'),
+    # Wake-ups of this builder by a message after its end: each one is a builder start on its ticket.
+    ('sessions', 'wakes', 'INTEGER NOT NULL DEFAULT 0'),
     # Why it did not close when a session last tried, and as which state: see proven.py.
     ('tickets', 'unproven', "TEXT NOT NULL DEFAULT '{}'"),
     # When it was removed; 0: it is there. It can be brought back.

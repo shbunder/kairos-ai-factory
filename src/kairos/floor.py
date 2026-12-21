@@ -678,7 +678,8 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
         branch = ticket['branch'] or f'story/{key}'
         _add_session(store, who, id, project, place, role, f'{role} {key}', branch)
         tickets.claim(store, OWNER, project, key, id, asked=who)
-        store.set('tickets', {'project': project, 'key': key}, branch=branch)
+        taken_up = {'stopped': 0} if role in tickets.builder_roles(settings) else {}
+        store.set('tickets', {'project': project, 'key': key}, branch=branch, **taken_up)
         prompt = _ticket_prompt(store, tickets.get(store, project, key), settings, words)
         said = [words] if words.strip() else []
         _tell(store, session(store, id), 'start', prompt, said, branch=branch, folder=key)
@@ -865,9 +866,16 @@ def _no_role(here: Scene, wish: Wish) -> Reason | None:
 
 
 def _had_its_sessions(here: Scene, wish: Wish) -> Reason | None:
+    """Only a builder start counts. At the most, a builder waits for the owner's Go on, and after Stop for the
+    owner or the orchestrator to take the ticket up. A review or a landing always goes on."""
     key = wish.ticket['key']
-    had = here.at_ceiling.get(key)
-    return Reason('ticket_full', f'{_ticket_full(here.store, here.id, key)} {RAISE}') if had else None
+    if wish.role not in tickets.builder_roles(here.settings) or key not in here.at_ceiling:
+        return None
+    if wish.ticket['stopped']:
+        if wish.who.kind != KAIROS.kind:
+            return None  # taken up by the owner or the orchestrator
+        return Reason('ticket_full', f'{_ticket_full(here.store, here.id, key)} {TAKE_UP}')
+    return Reason('ticket_full', f'{_ticket_full(here.store, here.id, key)} {RAISE_TICKET}')
 
 
 def _no_place_in_state(here: Scene, wish: Wish) -> Reason | None:
@@ -1090,6 +1098,10 @@ def _not_by_itself(here: Scene, wish: Wish) -> Reason | None:
 
 
 RAISE = 'The owner can raise the number in the project settings.'
+RAISE_TICKET = 'The owner says Go on for it, or raises the number in the project settings.'
+TAKE_UP = 'Nothing starts on it until the owner or the orchestrator takes it up.'
+GO_ON, STOP = 'Go on', 'Stop'  # the two answers to a ticket at its most
+TICKET_ANSWERS = [GO_ON, STOP]
 # What stops everybody, in the order it is told.
 STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
     _stands_nowhere, _waits, _for_a_person, _owner_moves_it, _no_role, _had_its_sessions,
@@ -1293,53 +1305,188 @@ def _day_full(store: Store, project: str) -> str:
 
 
 def _ticket_full(store: Store, project: str, key: str) -> str:
+    """The sentence that says why a ticket is at its most; '' when it is not."""
     had = tickets.at_ceiling(store, project).get(key)
-    most = projects.get(store, project)['settings']['sessions_per_ticket']
     if not had:
         return ''
-    return f'{key} had {projects.counted(had, "session")}, and at most {most} may start on one ticket.'
+    one = tickets.get(store, project, key)
+    came = projects.counted(had, 'builder start')
+    if one['stopped']:
+        return f'{key} had {came}, and the owner said Stop there.'
+    most = tickets.allowed(projects.get(store, project)['settings'], one)
+    return f'{key} had {came}, and at most {most} may start on one ticket.'
 
 
-def _check_ceilings(store: Store, project: str, key: str | None) -> None:
-    """Whoever asks, also the owner: past these numbers no session starts, or wakes up after its end."""
-    if full := (key and _ticket_full(store, project, key)) or _day_full(store, project):
+def _check_day(store: Store, project: str) -> None:
+    """Whoever asks, also the owner: past the day's number no session starts, or wakes up after its end."""
+    if full := _day_full(store, project):
         raise Refused(f'{full} {RAISE}', 409)
 
 
+def _check_room(store: Store, who: Who, one: Row) -> None:
+    """A builder that wakes up is a builder start: at its ticket's most it waits. Stop holds it for the owner
+    or the orchestrator to take up, and a review or a landing that wakes up always goes on."""
+    project, key = one['project'], one['ticket']
+    if not key or one['role'] not in tickets.builder_roles(projects.get(store, project)['settings']):
+        return
+    if key not in tickets.at_ceiling(store, project):
+        return
+    if tickets.get(store, project, key)['stopped'] and who.kind != KAIROS.kind:
+        return
+    raise Refused(f'{_ticket_full(store, project, key)} {RAISE_TICKET}', 409)
+
+
 def tell_ceilings(store: Store) -> None:
-    """One round: tells the owner what stands still at a ceiling. Once for a ticket and once a day for
-    the day, and again when the owner raised the number and that one is reached too."""
+    """One round, for each project. A ticket at its most that needs a builder again gets one question for the
+    owner, until the owner answers it: Go on or Stop. A day that is full gets one, once a day. A question that
+    no longer holds is taken away, so that no message says that nothing starts when something does."""
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         project = row['id']
         with apart(project):
             settings = projects.get(store, project)['settings']
-            for key in tickets.at_ceiling(store, project):
-                if tickets.get(store, project, key)['session'] is None:  # else the last one is still at work
-                    mark = f'{key} at {settings["sessions_per_ticket"]}'
-                    _tell_ceiling(store, project, key, mark, _ticket_full(store, project, key), 0)
+            wanted = [
+                key
+                for key in tickets.at_ceiling(store, project)
+                if _needs_builder(store, project, settings, key)
+            ]
+            for ask in _open_asks(store, project, 'ticket_full'):
+                if ask['ticket'] not in wanted or list(ask['options']) != TICKET_ANSWERS:
+                    _take_away(store, project, ask)
+            for key in wanted:
+                _ask_room(store, project, settings, key)
             if full := _day_full(store, project):
-                _tell_ceiling(
-                    store, project, None, f'day at {settings["sessions_per_day"]}', full, now() - DAY
-                )
+                _tell_day(store, project, settings, full)
+            else:
+                for ask in _open_asks(store, project, 'day_full'):
+                    _take_away(store, project, ask)
 
 
-def _tell_ceiling(store: Store, project: str, key: str | None, mark: str, full: str, since: float) -> None:
-    if store.one('SELECT 1 FROM marks WHERE project = ? AND name = ? AND value > ?', project, mark, since):
+def _needs_builder(store: Store, project: str, settings: Row, key: str) -> bool:
+    """A ticket that is free, not stopped, not waiting for another, and whose next session is a builder's."""
+    one = tickets.get(store, project, key)
+    if one['session'] is not None or one['stopped'] or tickets.open_blockers(store, project, one):
+        return False
+    return _worker(settings, one) in tickets.builder_roles(settings)
+
+
+def _open_asks(store: Store, project: str, says: str) -> list[Row]:
+    """The questions of Kairos of this kind that the owner has not answered."""
+    return store.all(
+        "SELECT * FROM asks WHERE project = ? AND says = ? AND kind = 'question' AND answered IS NULL",
+        project,
+        says,
+    )
+
+
+def _take_away(store: Store, project: str, ask: Row) -> None:
+    """Nothing is answered for it: the card is gone, and so is what it said."""
+    store.run('DELETE FROM asks WHERE id = ?', ask['id'])
+    store.tell(project, 'asks')
+
+
+def _ask_room(store: Store, project: str, settings: Row, key: str) -> None:
+    """Asks the owner once about a ticket at its most: Go on gives it room for as many builder starts as the
+    project's most, on this ticket alone; Stop leaves it where it stands."""
+    if store.one(
+        "SELECT 1 FROM asks WHERE project = ? AND ticket = ? AND says = 'ticket_full' AND answered IS NULL",
+        project,
+        key,
+    ):
         return
-    what = 'on this ticket' if key else 'until older ones are a day old'
+    had = tickets.at_ceiling(store, project)[key]
+    most = settings['builder_starts_per_ticket']
+    asks.add(
+        store, KAIROS, project,
+        f'{key} had {projects.counted(had, "builder start")}, the most it may have. Go on, or stop?',
+        _last_words(store, project, key),
+        TICKET_ANSWERS, key, says='ticket_full',
+        explains=[
+            f'It may have {most} more builder starts, on this ticket alone.',
+            'It stays as it is, with its work, until you or the orchestrator take it up.',
+        ],
+    )  # fmt: skip
+    decisions.by_rule(
+        store,
+        project,
+        'builder_starts_per_ticket',
+        'The ceiling on builder starts for one ticket',
+        'Nothing more starts on it until the owner says Go on or Stop',
+        f'{key} had {had} builder starts',
+        key,
+    )
+
+
+def _last_words(store: Store, project: str, key: str) -> str:
+    """A sentence of what the last session on the ticket said: a review's words, or that it failed and said
+    nothing."""
+    last = store.one(
+        'SELECT role, state, said FROM sessions WHERE project = ? AND ticket = ? AND ours = 1'
+        ' ORDER BY started DESC, rowid DESC LIMIT 1',
+        project,
+        key,
+    )  # fmt: skip
+    if last is None:
+        return ''
+    said = ' '.join((last['said'] or '').split())
+    if not said:
+        how = 'failed' if last['state'] == 'failed' else 'ended'
+        return f'Its last session, {last["role"]}, {how} and said nothing.'
+    sentence = re.split(r'(?<=[.!?])\s', said, maxsplit=1)[0]
+    if len(sentence) > 160:
+        sentence = sentence[:157] + '...'
+    return f'Its last session, {last["role"]}, said: {sentence}'
+
+
+def _tell_day(store: Store, project: str, settings: Row, full: str) -> None:
+    """Once a day that the day is full, and again once the owner raised the number and that is reached too."""
+    mark = f'day at {settings["sessions_per_day"]}'
+    if store.one(
+        'SELECT 1 FROM marks WHERE project = ? AND name = ? AND value > ?', project, mark, now() - DAY
+    ):
+        return
     with store.change():
         store.put('marks', ('project', 'name'), project=project, name=mark, value=now())
         asks.add(
-            store, KAIROS, project, f'{full} Nothing more starts {what}.',
+            store, KAIROS, project, f'{full} Nothing more starts until older ones are a day old.',
             'See what its sessions said before you let it go on. To let it, raise the number in the project'
-            ' settings.', ['Seen'], key, says='ticket_full' if key else 'day_full',
+            ' settings.', ['Seen'], None, says='day_full',
         )  # fmt: skip
-        rule, name = (
-            ('sessions_per_ticket', 'The ceiling on sessions for one ticket')
-            if key
-            else ('sessions_per_day', 'The ceiling on sessions in a day')
+        decisions.by_rule(
+            store,
+            project,
+            'sessions_per_day',
+            'The ceiling on sessions in a day',
+            'Nothing more starts until older ones are a day old',
+            full,
+            None,
         )
-        decisions.by_rule(store, project, rule, name, f'Nothing more starts {what}', full, key)
+
+
+def answer_to_ticket(store: Store, who: Who, ask: Row) -> None:
+    """The owner's answer to a ticket at its most. Go on gives it room for as many more builder starts as the
+    project's most, on this ticket alone, and starts its builder now if a place is free. Stop leaves it where
+    stands, and says so on the ticket. Nothing else answers it."""
+    project, key = ask['project'], ask['ticket']
+    settings = projects.get(store, project)['settings']
+    most = settings['builder_starts_per_ticket']
+    if ask['answer'] == GO_ON:
+        room = tickets.get(store, project, key)['room'] + most
+        store.set('tickets', {'project': project, 'key': key}, room=room)
+        said = f'The owner said Go on: {key} may have {most} more builder starts.'
+        tickets.note(store, project, key, 'ceiling', said, who)
+        try:
+            start(store, who, project, key)
+        except Refused as no:
+            tickets.note(store, project, key, 'ceiling', f'Its builder does not start yet: {no.said}', KAIROS)
+    elif ask['answer'] == STOP:
+        store.set('tickets', {'project': project, 'key': key}, stopped=1)
+        tickets.note(
+            store, project, key, 'ceiling',
+            f'The owner said Stop: nothing starts on {key} until the owner or the orchestrator takes it up.',
+            who,
+        )  # fmt: skip
+    else:
+        raise Refused(f'Answer {GO_ON} or {STOP}: the question gives those two.', 409)
 
 
 def _add_session(
@@ -1499,6 +1646,8 @@ def answer_card(store: Store, who: Who, id: str, text: str) -> Row:
             ask = asks.answer(store, who, id, text)
             if ask['kind'] == 'question':
                 decisions.from_answer(store, who, ask)
+                if ask['says'] == 'ticket_full':
+                    answer_to_ticket(store, who, ask)
                 _reach(store, who, ask)  # looks first: where nobody can hear it, the step is undone
     except Taken as nobody:  # the answer is not kept; the card opens again, and says why
         store.set('asks', {'id': id}, refused=str(nobody))
@@ -1646,7 +1795,8 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str, said: list[Any], 
                     'A session on a schedule that is over stays so. The next one comes at its time.', 409
                 )
             _check_may_start(who)
-            _check_ceilings(store, one['project'], one['ticket'])
+            _check_day(store, one['project'])
+            _check_room(store, who, one)
             _check_agent(store, one['project'], one['role'])
         elif leaving(store, id):
             raise Refused('This session is being stopped, so it hears nothing more.', 409)
@@ -1657,6 +1807,7 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str, said: list[Any], 
         if one['state'] in OVER and one['ticket']:
             tickets.claim(store, OWNER, one['project'], one['ticket'], id, asked=who)
         job = _tell(store, one, 'say', told or text, said)
+        _count_wake(store, who, one)
         if one['state'] != 'held':  # else it keeps its turn in the line
             state = 'starting' if one['state'] in AT_WORK else 'held'
             if not _asks_permission(store, id):  # else it hears this once that is answered
@@ -1665,6 +1816,18 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str, said: list[Any], 
         _log(store, id, by, text, who.name)
     store.tell(one['project'], 'sessions')
     return job
+
+
+def _count_wake(store: Store, who: Who, one: Row) -> None:
+    """A builder woken up after its end is one more builder start on its ticket. Whoever wakes it, the owner
+    or the orchestrator takes a stopped ticket up with it."""
+    if one['state'] not in OVER or not one['ticket']:
+        return
+    if one['role'] not in tickets.builder_roles(projects.get(store, one['project'])['settings']):
+        return
+    store.set('sessions', {'id': one['id']}, wakes=one['wakes'] + 1)
+    if who.kind != KAIROS.kind:
+        store.set('tickets', {'project': one['project'], 'key': one['ticket']}, stopped=0)
 
 
 def _tell(store: Store, one: Row, kind: str, text: str, said: list[Any], **more: str) -> str:
@@ -2290,7 +2453,7 @@ def _start_lead(store: Store, who: Who, project: str, entries: list[spoken.Entry
     if why := _plan_holds(Scene(store, project), Wish(NO_TICKET, who, lead)):
         raise Refused(why.text, 409)  # a start waits for the plan, as a ticket's does
     role_text(store, project, lead)  # one that nobody wrote yet does not start
-    _check_ceilings(store, project, None)
+    _check_day(store, project)
     place = _pick_machine(store, settings, '', lead)
     id = str(uuid.uuid4())
     _add_session(store, who, id, project, place, lead, lead, '', lead=True)
@@ -2327,7 +2490,7 @@ def challenge(store: Store, who: Who, project: str, document: str, question: str
         if why := _plan_holds(here, wish):
             raise Refused(why.text, 409)
         _check_agent(store, project, role)
-        _check_ceilings(store, project, None)
+        _check_day(store, project)
         place, why = _place(here, wish)
         if why:
             raise Refused(why.text, 409)
