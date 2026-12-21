@@ -107,7 +107,7 @@ def test_it_hears_that_a_session_stopped_and_what_it_said_last(store: Store, pro
     floor.heard(store, 'box', id, {'state': 'idle'})
     assert floor.wake(store) == ['thing']  # it stopped and did not move its ticket: that needs somebody
     (line,) = [one for one in told(store)[-1].splitlines() if one.startswith('Session "builder T-1"')]
-    assert line.startswith('Session "builder T-1" | stopped and left its ticket where it stood.')
+    assert line.startswith('Session "builder T-1" | stopped and did not hand its ticket on')
     assert line.endswith('| ticket: "T-1" | role: "builder" | text: "Built, 12 tests pass."')
 
 

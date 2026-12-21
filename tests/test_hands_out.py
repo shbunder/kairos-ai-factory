@@ -770,7 +770,7 @@ def test_the_board_of_the_tools_lists_the_free_tickets(hub: Hub, project: str) -
     assert board()['can_start'] == ['T-2', 'T-1']  # what Kairos started is no longer free
 
 
-# 8. What a session left, and what a member made ready, does not start by itself
+# 8. Never the same role twice in a row by itself, and nothing a member put there
 
 
 def test_a_session_the_owner_stops_wakes_nobody(store: Store, project: str) -> None:
@@ -780,11 +780,16 @@ def test_a_session_the_owner_stops_wakes_nobody(store: Store, project: str) -> N
     working_session(store)
     assert floor.wake(store) == []
     owner_stops_a_session(store)
-    assert floor.wake(store) == []
+    for job in floor.take(store, 'box'):
+        floor.finished(store, 'box', job['id'])
+    assert store.one("SELECT state FROM sessions WHERE ticket = 'T-1'")['state'] == 'ended'
+    assert floor.wake(store) == []  # the owner knows: it is told with the next news
+    assert not store.one("SELECT 1 FROM activity WHERE kind = 'left'")
+    assert rounds(store, 2) == []  # and Kairos starts no second builder by itself
 
 
 @pytest.mark.parametrize('how', ['failed', 'ended'])
-def test_a_ticket_its_session_left_where_it_stood_is_not_started_again_by_kairos(
+def test_kairos_never_starts_the_same_role_twice_in_a_row_on_a_ticket(
     store: Store, project: str, how: str
 ) -> None:
     box(store)
@@ -794,24 +799,29 @@ def test_a_ticket_its_session_left_where_it_stood_is_not_started_again_by_kairos
     floor.end(store, id, how, 'Out of memory' if how == 'failed' else '')
     assert rounds(store, 3) == [] and sessions(store) == [('T-1', 'builder')]
     said = why(store, 'T-1')
-    assert said and said['rule'] == 'left' and said['starts'] and 'left it where it stood' in said['text']
+    assert said and said['rule'] == 'left' and said['starts'] and 'was a builder too' in said['text']
     assert floor.wake(store) == [project]  # the orchestrator hears it, whichever way it ended
     if how == 'ended':
-        assert 'stopped and left its ticket where it stood' in told(store)[0]
+        assert 'stopped and did not hand its ticket on' in told(store)[0]
     tickets.comment(store, OWNER, project, 'T-1', 'Use less memory.')
-    assert rounds(store, 2) == ['thing/T-1']
-
-
-def test_the_owner_can_start_what_a_session_left(store: Store, project: str) -> None:
-    box(store)
-    add(store, 'T-1')
-    on(store)
-    id, _ = working_session(store)
-    floor.end(store, id, 'failed', 'Out of memory')
+    tickets.edit(store, OWNER, project, 'T-1', priority=1)
+    assert rounds(store, 2) == []  # no word frees it: somebody starts it
     assert floor.start(store, OWNER, project, 'T-1')['role'] == 'builder'
 
 
-def test_a_ticket_its_session_moved_on_goes_to_the_next_agent(store: Store, project: str) -> None:
+def test_a_ticket_moved_back_while_its_session_still_runs_gets_no_second_session(
+    store: Store, project: str
+) -> None:
+    box(store)
+    add(store, 'T-1')
+    on(store)
+    _, builder = working_session(store)
+    tickets.move(store, builder, project, 'T-1', 'ready', 'I cannot do this')
+    assert tickets.get(store, project, 'T-1')['session'] is None
+    assert rounds(store, 3) == [] and sessions(store) == [('T-1', 'builder')]
+
+
+def test_a_ticket_its_session_handed_on_goes_to_the_next_agent(store: Store, project: str) -> None:
     box(store)
     add(store, 'T-1')
     on(store)
@@ -826,21 +836,50 @@ def test_a_ticket_its_session_moved_on_goes_to_the_next_agent(store: Store, proj
     assert rounds(store, 2) == ['thing/T-1'] and sessions(store)[-1] == ('T-1', 'builder')
 
 
-def test_what_a_member_made_ready_does_not_start_by_itself(people: People, project: str) -> None:
+def test_a_session_ends_also_where_the_settings_of_its_project_are_broken(store: Store, project: str) -> None:
+    box(store)
+    add(store, 'T-1')
+    on(store)
+    id, _ = working_session(store)
+    store.run("UPDATE projects SET settings = 'null' WHERE id = 'thing'")
+    floor.end(store, id, 'ended')
+    assert store.one('SELECT state FROM sessions WHERE id = ?', id)['state'] == 'ended'
+
+
+def test_what_a_member_put_there_or_changed_does_not_start_by_itself(people: People, project: str) -> None:
     store = people.store
     box(store)
     on(store)
     people.invite('bob', thing='member')
-    bob = people.who('bob')
+    people.invite('gus', thing='guest')
+    bob, gus = people.who('bob'), people.who('gus')
     tickets.add(store, bob, project, 'Theirs', key='T-1', state='ready')
     tickets.add(store, OWNER, project, 'Idea', key='T-2', state='idea')
     tickets.move(store, bob, project, 'T-2', 'ready')
+    tickets.add(store, OWNER, project, 'The owner made it ready', key='T-3', state='ready')
+    tickets.edit(store, bob, project, 'T-3', body='Do something else.', priority=1)
     assert rounds(store, 3) == []
-    for key in ('T-1', 'T-2'):
+    for key in ('T-1', 'T-2', 'T-3'):
         said = why(store, key)
-        assert said and said['rule'] == 'member' and said['starts']
+        assert said and said['rule'] == 'member' and said['starts'], key
     assert floor.wake(store) == [project]  # the orchestrator hears of it, and may start it
-    tickets.move(store, OWNER, project, 'T-2', 'idea')
-    tickets.move(store, OWNER, project, 'T-2', 'ready')  # the owner put it there: it starts
-    assert rounds(store, 2) == ['thing/T-2']
+    for who in (bob, gus):  # no word of theirs starts it either
+        tickets.comment(store, who, project, 'T-1', 'Please start.')
+    assert rounds(store, 2) == []
+    tickets.edit(store, OWNER, project, 'T-3', body='Do this.')  # the owner changed it last: it starts
+    assert rounds(store, 2) == ['thing/T-3']
     assert floor.start(store, OWNER, project, 'T-1')['role'] == 'builder'
+
+
+def test_what_a_member_does_through_their_own_claude_session_wakes_the_orchestrator(
+    people: People, project: str
+) -> None:
+    store = people.store
+    box(store)
+    add(store, 'T-1', 'idea')
+    on(store)
+    people.invite('bob', thing='member')
+    theirs = Who('agent', 'laptop', roles={'thing': 'member'}, people=(people.ids['bob'],))
+    tickets.move(store, theirs, project, 'T-1', 'ready')
+    assert rounds(store, 2) == [] and (why(store, 'T-1') or {})['rule'] == 'member'
+    assert floor.wake(store) == [project]

@@ -401,7 +401,7 @@ def test_what_is_said_elsewhere_reaches_the_orchestrator_as_the_words_of_a_sessi
     assert floor.wake(store) == [project]  # it stopped and did not move its ticket
     told = store.all('SELECT payload FROM jobs ORDER BY rowid')[-1]['payload']['text'].splitlines()
     (line,) = [one for one in told if 'Put it live' in one]
-    assert line.startswith('Session "builder T-1" | stopped and left its ticket where it stood.')
+    assert line.startswith('Session "builder T-1" | stopped and did not hand its ticket on')
     assert spoken.OWNERS not in told  # the owner said nothing
 
 

@@ -995,49 +995,47 @@ def _window_holds(percent: int, machine: str, line: Row, at: float) -> Reason | 
 
 
 FREE = 'by_hand'  # the rule of a ticket that nothing holds: all that is left is who starts it
-SPOKEN_OF = ('move', 'comment', 'assign', 'edit')  # what somebody did with a ticket a session left
+GIVEN = ('new', 'move', 'edit', 'assign')  # what puts a ticket where it stands and says what it asks
 
 
-def _left_as_it_was(store: Store, settings: Row, ticket: Row) -> bool:
-    """Whether the last session Kairos started on the ticket is over and left it where it stood: the same
-    role is still next on it, and nobody moved it, changed it or commented on it since that session ended."""
+def _same_role_again(store: Store, settings: Row, ticket: Row) -> bool:
+    """Whether the role that is next on the ticket is the role of the last session Kairos started on it."""
     last = store.one(
-        'SELECT role, state, updated FROM sessions WHERE project = ? AND ticket = ? AND ours = 1'
+        'SELECT role FROM sessions WHERE project = ? AND ticket = ? AND ours = 1'
         ' ORDER BY started DESC, rowid DESC LIMIT 1',
         ticket['project'], ticket['key'],
     )  # fmt: skip
-    if last is None or last['state'] not in OVER or last['role'] != _role_for(settings, ticket):
-        return False
-    marks = ', '.join('?' * len(SPOKEN_OF))
-    return not store.one(
-        f'SELECT 1 FROM activity WHERE project = ? AND ticket = ? AND kind IN ({marks}) AND at > ? LIMIT 1',  # noqa: S608 - only marks
-        ticket['project'], ticket['key'], *SPOKEN_OF, last['updated'],
-    )  # fmt: skip
+    return last is not None and last['role'] == _role_for(settings, ticket)
 
 
 def _left_undone(here: Scene, wish: Wish) -> Reason | None:
-    """Kairos does not start a next session on a ticket that its last one left where it stood: a session that
-    failed, or that stopped without moving it, would only be started again and again. Somebody looks first."""
-    if not _left_as_it_was(here.store, here.settings, wish.ticket):
+    """Kairos never starts the same role twice in a row on a ticket by itself. A session that failed, that
+    stopped without handing its ticket on, or whose ticket was moved back, would only be started again and
+    again: somebody looks first. The owner or the orchestrator starts the next one."""
+    if not here.settings['coordinator'] or not _same_role_again(here.store, here.settings, wish.ticket):
         return None
     return Reason(
         'left',
-        'Its last session stopped and left it where it stood. Kairos starts no next one until somebody'
-        ' comments on it or moves it; the owner or the orchestrator can start one.',
+        f'Its last session was a {wish.role} too, and did not hand it on. Kairos starts no second one by'
+        ' itself: the owner or the orchestrator starts it.',
     )
 
 
 def _a_member_asked(here: Scene, wish: Wish) -> Reason | None:
-    """A session works on the owner's machine and plan. What a member made ready, Kairos does not start by
-    itself: the owner or the orchestrator does, as before Kairos handed out the work."""
+    """A session works on the owner's machine and plan. A ticket that a member put where it stands, or
+    changed last, Kairos does not start by itself: the owner or the orchestrator does, as before Kairos
+    handed out the work."""
+    if not here.settings['coordinator']:
+        return None
+    marks = ', '.join('?' * len(GIVEN))
     last = here.store.one(
-        "SELECT invited FROM activity WHERE project = ? AND ticket = ? AND kind IN ('new', 'move')"
+        f'SELECT invited FROM activity WHERE project = ? AND ticket = ? AND kind IN ({marks})'  # noqa: S608 - only marks
         ' ORDER BY id DESC LIMIT 1',
-        here.id, wish.ticket['key'],
+        here.id, wish.ticket['key'], *GIVEN,
     )  # fmt: skip
     if last is None or last['invited'] != MEMBER:
         return None
-    return Reason('member', 'A member put it here. The owner or the orchestrator starts it.')
+    return Reason('member', 'A member put it here or changed it. The owner or the orchestrator starts it.')
 
 
 def _not_by_itself(here: Scene, wish: Wish) -> Reason | None:
@@ -1730,6 +1728,26 @@ def _over(store: Store, id: str, state: str, why: str) -> None:
     store.tell(one['project'] or '', 'sessions')
 
 
+def _left_its_ticket(store: Store, one: Row) -> bool:
+    """Whether a session that stops by itself leaves its ticket to the role it has itself: then nobody is
+    next. Not when somebody stopped it: they know. A fault in the project keeps no session from ending."""
+    try:
+        ticket = tickets.get(store, one['project'], one['ticket'])
+        settings = projects.get(store, one['project'])['settings']
+        closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
+        newest = store.one(
+            'SELECT kind FROM activity WHERE project = ? AND ticket = ? ORDER BY id DESC LIMIT 1',
+            one['project'], one['ticket'],
+        )  # fmt: skip
+        stopped = newest is not None and newest['kind'] == 'stop'
+        return not stopped and ticket['state'] not in closed and one['role'] == _role_for(settings, ticket)
+    except Exception as problem:
+        print(
+            f'kairos: {one["project"]}: cannot tell where {one["ticket"]} was left: {problem!r}', flush=True
+        )
+        return False
+
+
 def end(store: Store, id: str, state: str, why: str = '') -> None:
     """The session is over: its ticket is free, its key is dead, and nobody waits for its questions."""
     one = session(store, id)
@@ -1757,16 +1775,13 @@ def end(store: Store, id: str, state: str, why: str = '') -> None:
                 )
             elif one['ours'] and one['state'] not in OVER:
                 last = f': {one["said"][:600]}' if one['said'] else ''
-                its = tickets.get(store, one['project'], one['ticket'])
-                settings = projects.get(store, one['project'])['settings']
-                closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
-                left = its['state'] not in closed and one['role'] == _role_for(settings, its)
+                left = _left_its_ticket(store, one)
                 tickets.note(
                     store,
                     one['project'],
                     one['ticket'],
                     'left' if left else 'end',
-                    f'The {one["role"]} stopped{" and left the ticket where it stood" if left else ""}{last}',
+                    f'The {one["role"]} stopped{" and did not hand the ticket on" if left else ""}{last}',
                     itself,
                     one['said'][:600],
                     role=one['role'],
@@ -2582,15 +2597,15 @@ COURSE = ('start', 'stop', 'end')  # of a session: no news that wakes, whoever s
 def _wakes(one: Row) -> bool:
     """Kairos hands out the work, so the ordinary course of it wakes nobody: a session that moves a ticket,
     starts, ends, comments or asks the owner. The orchestrator hears that with the next news that does wake
-    it: a new ticket, a session that failed or left its ticket where it stood, a close that Kairos refused,
-    and what a person did with a ticket or said. A session a person starts or stops is no such news.
+    it: a new ticket, a session that failed or did not hand its ticket on, a close that Kairos refused, and
+    what a person did with a ticket or said, a member also through their own Claude session. A session a
+    person starts or stops is no such news.
     A guest sets nothing going. All a guest can do is comment, so this is the one place for that rule. What
     Kairos itself tells the owner wakes nobody either."""
     if one['invited'] == GUEST or (one['kind'] == 'ask' and asks.is_kairos(one)):
         return False
-    return one['kind'] in WAKES or (
-        one['kind'] not in COURSE and one['speaker'] not in ('agent', KAIROS.kind)
-    )
+    by_a_person = one['speaker'] not in ('agent', KAIROS.kind) or one['invited'] == MEMBER
+    return one['kind'] in WAKES or (by_a_person and one['kind'] not in COURSE)
 
 
 def _may_wake(store: Store, project: str) -> bool:
