@@ -33,7 +33,11 @@ def tell(**what: object) -> None:
 def permission() -> str:
     hook = json.loads(option('--settings'))['hooks']['PermissionRequest'][0]['hooks'][0]['command']
     told = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'rm -r old'}})
-    done = subprocess.run(hook, shell=True, input=told, capture_output=True, text=True, check=False)  # noqa: S602 - that is how Claude Code runs a hook
+    # Bounded: the hook waits for an answer for hours, sleeping between its looks. A test whose answer
+    # never comes then fails here, in seconds, and the hook is ended with it. Unbounded, it waits forever.
+    done = subprocess.run(  # noqa: S602 - that is how Claude Code runs a hook
+        hook, shell=True, input=told, capture_output=True, text=True, check=False, timeout=60
+    )
     return json.loads(done.stdout)['hookSpecificOutput']['decision']['behavior']
 
 

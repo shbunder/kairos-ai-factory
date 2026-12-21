@@ -19,13 +19,15 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from kairos.errors import Refused
-from kairos.runner import reading
 from kairos.runner.agents import Heard, Order, claude_window
 from kairos.runner.config import without
 from kairos.runner.machine import ask
 from kairos.store import Row
 
 # The orchestrator orders the work; it has no hands of its own.
+# LAZY_READING: reading.py imports the MCP library, which takes about three seconds to load. Only a challenger
+# needs it, so it is imported where a challenger is set up, not here: the cloud's program imports this module
+# and starts once for each words, and must not pay for it each time.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
 # A challenger has no tool of Claude Code's own: no file, shell or web tool. Its files come from one MCP
 # server, which serves one commit of the repository and nothing else (see reading.py). "" is none.
@@ -52,6 +54,8 @@ class ClaudeCode:
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
         servers: Row = {'kairos': kairos}
         if order.reads_only:  # the files of the commit it is given, from the runner's own clone
+            from kairos.runner import reading  # see LAZY_READING
+
             told = reading.command(order.folder / '.git', order.commit)
             servers[reading.NAME] = {'type': 'stdio', 'command': told[0], 'args': told[1:]}
         tools.write_text(json.dumps({'mcpServers': servers}))
@@ -87,7 +91,11 @@ class ClaudeCode:
         command = f'"{sys.executable}" -I -m kairos.runner.approve {told}'
         approve = {'type': 'command', 'command': command, 'timeout': 43200}
         hooks: dict[str, list[Row]] = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
-        allow = ['mcp__kairos'] + ([f'mcp__{reading.NAME}'] if reads else [])
+        allow = ['mcp__kairos']
+        if reads:
+            from kairos.runner import reading  # see LAZY_READING
+
+            allow.append(f'mcp__{reading.NAME}')
         return {
             'permissions': {'allow': allow, 'disableBypassPermissionsMode': 'disable'},
             'hooks': hooks,
