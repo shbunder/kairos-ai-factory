@@ -11,7 +11,7 @@ TELLS = {'id': str, 'state': str, 'waiting': str, 'at': float, 'repo': str, 'fol
 STATES = ('working', 'waiting', 'idle', 'ended')
 SHOWN = ('waiting', 'folder', 'branch')
 LONGEST = 300  # characters of each of those
-SILENT = 2 * 3600.0  # a session by hand that said nothing this long, where no runner sees it, is over
+DAY = 86400.0  # a session by hand that said nothing this long, where no runner sees it, is over
 
 
 def heard(store: Store, who: Who, told: Row) -> bool:
@@ -54,12 +54,13 @@ def heard(store: Store, who: Who, told: Row) -> bool:
 
 
 def tidy(store: Store) -> None:
-    """One round: where no runner is, nobody tells that a session was cut off. After two hours without a word
-    it is over, and its ticket is free; a next word brings it back. One that never told anything, such as from
-    a plugin before this, is known only by its ticket, and stays."""
+    """One round: where no runner is, nobody tells that a session was cut off. After a day without a word
+    it is over, and its ticket is free; a next word brings it back. A person away for an afternoon keeps it.
+    One that never told anything, such as from a plugin before this, is known only by its ticket,
+    and stays."""
     for one in store.all(
         "SELECT id FROM sessions WHERE ours = 0 AND machine = '' AND told_at > 0 AND told_at < ?"
         " AND state NOT IN ('ended', 'failed')",
-        now() - SILENT,
+        now() - DAY,
     ):
         floor.end(store, one['id'], 'ended')

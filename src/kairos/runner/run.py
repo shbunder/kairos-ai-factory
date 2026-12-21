@@ -79,10 +79,23 @@ def anything(_: Any) -> bool:
     return True
 
 
+# News fields that are lists of ids: each id once, in the order it came. The others that add up are the cost,
+# which is per turn. Any other field is a standing: the newer one says what it is now.
+IDS = ('took', 'given', 'lost', 'settled')
+
+
 def _merged(older: Row, newer: Row) -> Row:
-    """News of one session as one: the newer says what is new, and the lines of both keep their order."""
-    lines = [*older.get('lines', []), *newer.get('lines', [])]
-    return {**older, **newer, **({'lines': lines} if lines else {})}
+    """News of one session as one, for what the hub did not get yet. Lines keep their order, the id lists are
+    joined, the cost of each turn is added, and any other field is what the newer one says."""
+    out = {**older, **newer}
+    if lines := [*older.get('lines', []), *newer.get('lines', [])]:
+        out['lines'] = lines
+    for name in IDS:
+        if name in older or name in newer:
+            out[name] = list(dict.fromkeys([*older.get(name, []), *newer.get(name, [])]))
+    if 'cost' in older or 'cost' in newer:
+        out['cost'] = float(older.get('cost') or 0) + float(newer.get('cost') or 0)
+    return out
 
 
 def is_row(body: Any) -> bool:
