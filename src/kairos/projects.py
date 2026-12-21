@@ -282,10 +282,9 @@ def get(store: Store, id: str) -> Row:
         raise missing(f'The project {id}')
     # A setting that Kairos no longer has may still be kept with a project: it is left out.
     kept = dict(row['settings'])
-    if (
-        'builder_starts_per_ticket' in kept
-    ):  # the name before builder starts: the number a project has stays as it is
-        kept.setdefault('builder_starts_per_ticket', kept.pop('builder_starts_per_ticket'))
+    # The name before builder starts: the number a project has stays as it is.
+    if 'sessions_per_ticket' in kept:
+        kept.setdefault('builder_starts_per_ticket', kept['sessions_per_ticket'])
     settings = {**DEFAULTS, **kept}
     settings['agents'] = _agents_now(settings['agents'])
     return {**row, 'settings': {name: settings[name] for name in DEFAULTS}}

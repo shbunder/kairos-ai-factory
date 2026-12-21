@@ -256,8 +256,10 @@ def test_a_ticket_stuck_under_the_old_count_goes_on_by_itself(store: Store, proj
 def test_the_number_kept_under_the_old_name_stays(store: Store, project: str) -> None:
     current = projects.get(store, project)['settings']
     old = {name: value for name, value in current.items() if name != 'builder_starts_per_ticket'}
-    store.set('projects', {'id': project}, settings={**old, 'builder_starts_per_ticket': 3})
-    assert projects.get(store, project)['settings']['builder_starts_per_ticket'] == 3
+    store.set('projects', {'id': project}, settings={**old, 'sessions_per_ticket': 3, 'sessions_per_day': 5})
+    settings = projects.get(store, project)['settings']
+    assert settings['builder_starts_per_ticket'] == 3
+    assert settings['sessions_per_day'] == 5
 
 
 def test_the_owner_is_told_once_a_day_that_the_day_is_full(store: Store, project: str) -> None:
