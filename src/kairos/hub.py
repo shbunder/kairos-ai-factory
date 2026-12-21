@@ -400,7 +400,12 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 for p in projects.overview(store, who)
             ],
             'asks': [
-                {**a, 'yours': asks.may_answer(store, who, a), 'owners': asks.owners_alone(a)}
+                {
+                    **a,
+                    'yours': asks.may_answer(store, who, a),
+                    'owners': asks.owners_alone(a),
+                    'chat': who.owner,
+                }
                 for a in asks.waiting(store, who)
             ],
             'on_its_way': [{**a, 'on_its_way': True} for a in floor.on_its_way(store, who)],

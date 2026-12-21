@@ -65,6 +65,7 @@ def bare(address: str) -> str:
 
 
 def had_sign_in(given: str) -> bool:
+    """True when the address as given holds a sign-in that `bare` takes out."""
     return bare(given) != given.strip()
 
 
