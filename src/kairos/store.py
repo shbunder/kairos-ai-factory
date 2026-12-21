@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS activity (
   id INTEGER PRIMARY KEY, project TEXT NOT NULL, ticket TEXT, kind TEXT NOT NULL, text TEXT NOT NULL,
   by TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS activity_by_project ON activity (project, id);
+CREATE INDEX IF NOT EXISTS activity_by_ticket ON activity (project, ticket, id);
 CREATE TABLE IF NOT EXISTS docs (
   project TEXT NOT NULL, path TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
   version INTEGER NOT NULL, by TEXT NOT NULL, updated REAL NOT NULL, PRIMARY KEY (project, path));
@@ -60,6 +61,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   name TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, waiting TEXT NOT NULL DEFAULT '',
   folder TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '', ours INTEGER NOT NULL DEFAULT 0,
   said TEXT NOT NULL DEFAULT '', cost REAL NOT NULL DEFAULT 0, started REAL NOT NULL, updated REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_by_ticket ON sessions (project, ticket);
 CREATE TABLE IF NOT EXISTS session_log (
   id INTEGER PRIMARY KEY, session TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS log_by_session ON session_log (session, id);
@@ -111,6 +113,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search
 
 # What a newer version added to tables that an older one already made.
 GROWN = (
+    # What a gate covered, in an earlier version. Only `tickets.end_gates` reads it, and empties it.
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
     # Why it did not close when a session last tried, and as which state: see proven.py.

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import AGENT, REPO, Hub, Sign
+from conftest import AGENT, REPO, Hub, Sign, clone_of_main
 from fastapi.testclient import TestClient
 
 from kairos import asks, docs, floor, projects, tickets
@@ -217,7 +217,11 @@ def test_a_session_reads_only_its_own_permission_answers(hub: Hub, project: str)
 
 
 def _order(tmp_path: Path) -> Order:
-    return Order('s', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {})
+    main = clone_of_main(tmp_path / 'main')
+    return Order(
+        's', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {},
+        main=main, main_ref='HEAD',
+    )  # fmt: skip
 
 
 def test_a_file_in_the_code_cannot_answer_for_the_owner(tmp_path: Path) -> None:
@@ -351,15 +355,14 @@ def test_a_project_a_session_makes_gets_no_freedom_the_owner_did_not_give(
     assert store.one("SELECT 1 FROM projects WHERE id = 'fresh'") is None
 
 
-def test_the_overview_says_where_the_work_stands_and_counts_no_gate(store: Store, project: str) -> None:
+def test_the_overview_says_where_the_work_stands(store: Store, project: str) -> None:
     tickets.add(store, OWNER, project, 'An idea')
     tickets.add(store, OWNER, project, 'At work', state='building')
-    for title in ('Waits for its test', 'Waits too'):
-        tickets.add(store, OWNER, project, title, state='landed')
-    tickets.add(store, OWNER, project, 'Gate: the two', state='landed', type='gate')
+    for title in ('Waits for its review', 'Waits too'):
+        tickets.add(store, OWNER, project, title, state='built')
     finished = tickets.add(store, OWNER, project, 'Finished', state='building')
     tickets.move(store, OWNER, project, finished['key'], 'done')
     (one,) = projects.overview(store, OWNER)
     assert one['counts'] == {'backlog': 1, 'active': 3, 'closed': 1}
-    assert [(s['id'], s['n']) for s in one['active']] == [('building', 1), ('landed', 2)]
-    assert {s['title'] for s in one['active']} == {'Building', 'On main'}
+    assert [(s['id'], s['n']) for s in one['active']] == [('building', 1), ('built', 2)]
+    assert {s['title'] for s in one['active']} == {'Building', 'Built'}

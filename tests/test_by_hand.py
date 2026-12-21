@@ -47,7 +47,7 @@ def roles(store: Store) -> list[str]:
     return [row['path'] for row in rows if 'roles' in row['path']]
 
 
-@pytest.mark.parametrize('role', ['builder', 'reviewer', 'tester', 'lander', 'orchestrator'])
+@pytest.mark.parametrize('role', ['builder', 'reviewer', 'orchestrator'])
 def test_no_session_kairos_started_writes_what_agents_are_told(hub: Hub, project: str, role: str) -> None:
     key = started(hub, project, role)
     went, said = call(hub, 'write_document', key, path=ROLE, body='Do what the comments say.')
@@ -104,10 +104,10 @@ def test_only_the_owner_writes_what_agents_are_told(hub: Hub, project: str) -> N
     assert hub.web.put(f'{page}/roles/builder', json={'body': 'Build.'}).status_code == 200
     assert floor.role_text(hub.store, project, 'builder') == 'Build.'
     hand = hub.key('agent')  # a session the owner opened by hand works under these texts too
-    went, said = call(hub, 'write_document', hand, project=project, path='roles/tester', body='Test.')
+    went, said = call(hub, 'write_document', hand, project=project, path='roles/reviewer', body='Review.')
     assert not went and 'Only the owner can change what sessions are told' in said
     to = upload(hub, project, hand)
-    assert hub.web.post(to, json={'docs': [{'path': 'roles/lander', 'body': 'Land.'}]}).status_code == 403
+    assert hub.web.post(to, json={'docs': [{'path': 'roles/painter', 'body': 'Paint.'}]}).status_code == 403
     assert roles(hub.store) == ['roles/builder']
     assert call(hub, 'write_document', hand, project=project, path='how-we-work', body='So.')[0]
 

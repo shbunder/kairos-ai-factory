@@ -5,7 +5,6 @@ import { html, useData, Icon } from './lib.js';
 export const PARTS = [
   ['working', 'Working'],
   ['checks', 'Checks'],
-  ['landing', 'Landing'],
   ['waiting', 'Waiting for you'],
   ['held', 'Held for a place or a machine'],
 ];

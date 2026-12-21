@@ -7,16 +7,22 @@ from pathlib import Path
 import pytest
 from conftest import AGENT, Floor, git, until
 from test_agents_door import use as use_at
-from test_gates import BOX, session_on
 
 from kairos import asks, floor, projects, proven, spoken, tickets
 from kairos.errors import Refused
 from kairos.hub import _tick
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
-from kairos.who import OWNER, Who, make_key
+from kairos.who import OWNER, Who, make_key, who_has
 
 HOW = 'All checks passed'
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
+
+
+def session_on(store: Store, key: str, role: str = '') -> Who:
+    floor.hello(store, 'box', BOX)
+    id = floor.start(store, OWNER, 'thing', key, role)['id']
+    return who_has(store, make_key(store, 'agent', 'a session', 'thing', id)) or AGENT
 
 
 def sees(store: Store, machine: str = 'box', project: str = 'thing', **more: object) -> None:
@@ -122,19 +128,6 @@ def test_two_machines_that_see_different_things(
     else:
         with pytest.raises(Refused, match='as Laptop sees it'):
             tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
-
-
-def test_a_gate_takes_along_only_what_is_on_main(store: Store, builder: Who) -> None:
-    tickets.add(store, OWNER, 'thing', 'Both', key='G-1', type='gate', covers=['T-1'])
-    for key in ('T-1', 'G-1'):
-        tickets.move(store, OWNER, 'thing', key, 'landed')
-    sees(store)
-    with pytest.raises(Refused, match='G-1 does not close: T-1: 2 commits'):
-        tickets.move(store, AGENT, 'thing', 'G-1', 'done', HOW)
-    assert (state(store), state(store, 'G-1')) == ('landed', 'landed')
-    sees(store, ahead=0)
-    tickets.move(store, AGENT, 'thing', 'G-1', 'done', HOW)
-    assert state(store) == 'done'
 
 
 def test_there_is_no_way_around_by_adding_or_editing(store: Store, builder: Who) -> None:
@@ -271,20 +264,6 @@ def test_the_reason_goes_when_the_owner_closes_it(store: Store, builder: Who) ->
     refused(store, builder, '2 commits')
     tickets.move(store, OWNER, 'thing', 'T-1', 'done')
     assert shown(store) == ''
-
-
-def test_a_gate_shows_what_is_missing_under_it(store: Store, builder: Who) -> None:
-    tickets.add(store, OWNER, 'thing', 'Both', key='G-1', type='gate', covers=['T-1'])
-    for key in ('T-1', 'G-1'):
-        tickets.move(store, OWNER, 'thing', key, 'landed')
-    sees(store)
-    with pytest.raises(Refused, match='G-1 does not close'):
-        proven.move(store, AGENT, 'thing', 'G-1', 'done', HOW)
-    proven.settle(store)
-    assert shown(store, 'G-1') == 'T-1: 2 commits of story/T-1 not on main, as Box sees it.'
-    sees(store, ahead=0)
-    proven.settle(store)
-    assert shown(store, 'G-1') == ''
 
 
 def test_the_orchestrator_hears_it_as_news(store: Store, builder: Who) -> None:

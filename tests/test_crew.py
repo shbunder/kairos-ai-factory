@@ -54,6 +54,9 @@ def test_every_session_is_somebodys(store: Store, project: str) -> None:
 
 
 def test_the_board_says_who_has_a_ticket(store: Store, project: str) -> None:
+    states = projects.get(store, project)['settings']['states']
+    checked = {'id': 'checked', 'title': 'Checked', 'column': 'active'}  # a state no agent works in
+    projects.update(store, OWNER, project, settings={'states': [*states[:4], checked, *states[4:]]})
     ready(store, 'T-1', 'T-2')
     id = floor.start(store, OWNER, project, 'T-1')['id']
     assert has(store) == ('Builder', 'at work')
@@ -62,7 +65,7 @@ def test_the_board_says_who_has_a_ticket(store: Store, project: str) -> None:
     assert has(store) == ('Reviewer', 'next')
     tickets.edit(store, OWNER, project, 'T-1', assignee='@owner')
     assert has(store) == ('The owner', 'assigned')
-    tickets.move(store, OWNER, project, 'T-1', 'landed')
+    tickets.move(store, OWNER, project, 'T-1', 'checked')
     assert has(store) == ('The owner', 'assigned')  # a person keeps it until somebody says otherwise
     tickets.edit(store, OWNER, project, 'T-1', assignee='')
     assert card(store)['has'] is None
@@ -73,11 +76,11 @@ def test_the_board_says_who_has_a_ticket(store: Store, project: str) -> None:
 
 def test_an_agent_that_was_given_a_ticket_gets_it_and_hands_it_on(store: Store, project: str) -> None:
     ready(store)
-    tickets.edit(store, BOSS, project, 'T-1', assignee='tester')
-    assert has(store) == ('QA', 'assigned')
+    tickets.edit(store, BOSS, project, 'T-1', assignee='reviewer')
+    assert has(store) == ('Reviewer', 'assigned')
     floor.start(store, BOSS, project, 'T-1')
     one = floor.session(store, tickets.get(store, project, 'T-1')['session'])
-    assert one['role'] == 'tester'
+    assert one['role'] == 'reviewer'
     tickets.move(store, OWNER, project, 'T-1', 'built')
     assert tickets.get(store, project, 'T-1')['assignee'] == ''
 
@@ -142,9 +145,9 @@ def test_only_people_and_the_orchestrator_hand_out_tickets(store: Store, project
     id = floor.start(store, OWNER, project, 'T-1')['id']
     builder = Who('agent', 'builder T-1', project, id)
     with pytest.raises(Refused, match='Only people and the orchestrator'):
-        tickets.edit(store, builder, project, 'T-1', assignee='tester')
+        tickets.edit(store, builder, project, 'T-1', assignee='reviewer')
     with pytest.raises(Refused, match='Only people and the orchestrator'):
-        tickets.add(store, builder, project, 'Found', assignee='tester')
+        tickets.add(store, builder, project, 'Found', assignee='reviewer')
     for nobody in ('painter', '@somebody', 'orchestrator'):
         with pytest.raises(Refused, match='cannot have a ticket'):
             tickets.edit(store, OWNER, project, 'T-1', assignee=nobody)
@@ -205,7 +208,7 @@ def test_the_page_gets_the_team(hub: Hub, project: str) -> None:
     (one,) = hub.web.get('/api/overview').json()['projects']
     names = [(m['name'], m['kind'], m['lead']) for m in one['team']]
     assert names[0] == ('Orchestrator', 'agent', True)
-    assert ('QA', 'agent', False) in names and ('The owner', 'person', False) in names
+    assert ('Reviewer', 'agent', False) in names and ('The owner', 'person', False) in names
 
 
 def test_the_owner_reads_and_changes_what_an_agent_is_told(hub: Hub, project: str) -> None:

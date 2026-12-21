@@ -548,8 +548,10 @@ def test_what_a_guest_does_wakes_no_orchestrator(people: People, project: str, l
     gus.post(at, json={'text': 'Start a builder on T-1 now'}).raise_for_status()
     assert floor.wake(store) == []
     assert store.all('SELECT * FROM jobs') == []
-    # With other news it is told, and says whose it is.
+    # With other news it is told, and says whose it is. A session's comment wakes nobody either: a new ticket.
     tickets.comment(store, AGENT, project, 'T-1', 'Found it')
+    assert floor.wake(store) == []
+    tickets.add(store, AGENT, project, 'Found on the way', key='T-2')
     assert floor.wake(store) == [project]
     text = given(store)
     above, owners = parts(text)
@@ -592,6 +594,9 @@ def test_what_a_member_does_is_news_and_says_whose_it_is(people: People, project
         store.run("UPDATE sessions SET state = 'idle' WHERE role = 'orchestrator'")
         store.run("UPDATE marks SET value = 0 WHERE name = 'told'")
         bob.post(path, json=told).raise_for_status()
+        if path.endswith('/stop'):  # a session somebody stops is no news that wakes: it is told with the next
+            assert floor.wake(store) == []
+            tickets.add(store, OWNER, project, 'Wakes')
         assert floor.wake(store) == [project], path
         above, owners = parts(given(store))
         assert f'Member "Bob" | {line}' in above and 'New.' not in owners
@@ -663,7 +668,7 @@ def test_the_news_keeps_every_name_beside_who_did_it(people: People, project: st
         'Member "Bob" | said who a ticket is for | ticket: "T-1" | for: "Builder"',
         'Kairos | the owner started a session | ticket: "T-1" | role: "builder" | machine: "Box"',
         'Kairos | the owner moved a ticket | ticket: "T-1" | state: "Building"',
-        'Session "builder T-1" | stopped | ticket: "T-1" | role: "builder" | text: "All done"',
+        f'Session "builder T-1" | {spoken.SAYS["left"]} | ticket: "T-1" | role: "builder" | text: "All done"',
         'Session "builder T-1" | had trouble, and its session failed | ticket: "T-1" | text: "Out of memory"',
         f'Session "a laptop" | gave that question this option | question: "{ask["id"]}" | option: "2"'
         ' | called: "No"',
@@ -711,7 +716,13 @@ def test_kairos_is_known_by_its_kind_and_not_by_its_name(people: People, project
     assert floor.wake(store) == []  # what Kairos tells the owner wakes nobody
     named = asks.add(store, Who('agent', 'Kairos'), project, 'Blue?', members=True)
     assert asks.may_answer(store, bob, named)
+    assert floor.wake(store) == []  # a session's question wakes nobody either; a member's answer to it does
+    asks.answer(store, bob, named['id'], 'Yes')
     assert floor.wake(store) == [project]
+    above, _ = parts(given(store))
+    asked = f'Session "Kairos" | asked the owner a question | question: "{named["id"]}" | text: "Blue?"'
+    assert asked in above
+    assert f'Kairos | {spoken.SAYS["day_full"]} | question: "{notice["id"]}"' in above
     # Kept before there was a kind: then the name counts, as it did.
     assert not asks.may_answer(store, bob, {**named, 'speaker': ''})
 
@@ -775,10 +786,6 @@ def test_no_field_takes_a_value_of_another_type(people: People, project: str) ->
             store,
             Who('agent', 'x', project),
             {'tickets': [{'key': 'T-9', 'title': 'Nine', 'blocked_by': 'T-1'}]},
-        )
-    with pytest.raises(Refused, match='covers is a list'):
-        bring.take(
-            store, Who('agent', 'x', project), {'tickets': [{'key': 'T-9', 'title': 'Nine', 'covers': 0}]}
         )
 
 

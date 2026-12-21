@@ -39,8 +39,11 @@ def asked(store: Store, who: Who) -> Row:
 
 
 def test_what_an_agent_decides_is_written_down_as_its_own(store: Store, project: str) -> None:
-    one = record(store, at_work(store, 'tester'), options=['Use two tables'])
-    assert (one['state'], one['decided_by']) == ('decided', {'kind': 'agent', 'id': 'tester', 'name': 'QA'})
+    one = record(store, at_work(store, 'reviewer'), options=['Use two tables'])
+    assert (one['state'], one['decided_by']) == (
+        'decided',
+        {'kind': 'agent', 'id': 'reviewer', 'name': 'Reviewer'},
+    )
     assert (one['ticket'], one['why'], one['options']) == ('T-1', 'It is simpler', ['Use two tables'])
     assert asks.waiting(store, OWNER) == []
     notes = [(n['kind'], n['text']) for n in tickets.full(store, OWNER, project, 'T-1')['activity']]

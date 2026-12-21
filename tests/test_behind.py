@@ -330,11 +330,7 @@ def test_a_session_no_machine_sees_is_at_work_as_long_as_it_has_a_ticket(
     assert floor.session(store, 'unseen')['state'] == 'ended'
     tickets.claim(store, who, project, 'T-1', 'unseen')
     assert floor.session(store, 'unseen')['state'] == 'working'
-    # Under a gate that passes, and for somebody who left, it is over too.
-    tickets.add(store, OWNER, project, 'Gate', key='T-9', type='gate', covers=['T-1'])
-    tickets.move(store, OWNER, project, 'T-1', 'landed')
-    tickets.move(store, OWNER, project, 'T-9', 'done')
-    assert floor.session(store, 'unseen')['state'] == 'ended'
+    # For somebody who left it is over too.
     tickets.add(store, OWNER, project, 'Last', key='T-3')
     tickets.claim(store, who, project, 'T-3', 'unseen')
     crew.let_into(store, OWNER, people.ids['bob'], project, 'guest')  # who has no tickets

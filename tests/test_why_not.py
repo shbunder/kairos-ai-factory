@@ -35,7 +35,7 @@ def ready(store: Store, *keys: str, box: Row | None = None, **changes: object) -
         settings(store, **changes)
 
 
-def had(store: Store, number: int, key: str | None = 'T-1', role: str = 'tester', **more: object) -> None:
+def had(store: Store, number: int, key: str | None = 'T-1', role: str = 'reviewer', **more: object) -> None:
     for _ in range(number):
         fields = {'project': 'thing', 'machine': 'box', 'state': 'ended', 'started': now(), **more}
         store.add('sessions', id=new_id(), ours=1, ticket=key, role=role, updated=now(), **fields)
@@ -98,14 +98,6 @@ def test_it_waits_for_another_ticket(store: Store, project: str) -> None:
     ready(store, 'T-1', 'T-2')
     tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
     holds(store, 'waits', 'T-1 waits for T-2 to be done')
-
-
-def test_a_gate_waits_for_what_is_under_it(store: Store, project: str) -> None:
-    """Also one that is to move on when a session takes it: then what is under it must be as far as that."""
-    ready(store, 'T-2', gate_workers={'ready': 'lander', 'landed': 'tester'})
-    tickets.add(store, OWNER, project, 'Under it', key='T-1')
-    tickets.add(store, OWNER, project, 'Both', key='G-1', type='gate', state='ready', covers=['T-1'])
-    holds(store, 'waits', 'G-1 waits for T-1 to come as far as Building', key='G-1')
 
 
 def test_it_is_for_a_person(store: Store, project: str) -> None:
@@ -220,7 +212,7 @@ def test_the_project_does_not_start_work_by_itself(store: Store, project: str) -
     ready(store, 'T-1', 'T-2')
     left_alone(store, 'by_hand', 'does not start work by itself')
     settings(store, coordinator=True)
-    left_alone(store, 'by_hand', 'orchestrator', key='T-2')
+    left_alone(store, 'by_hand', 'Kairos starts it when its turn comes', key='T-2')
 
 
 def test_what_nobody_can_lift_by_hand_goes_first(store: Store, project: str) -> None:
@@ -235,13 +227,15 @@ def test_what_nobody_can_lift_by_hand_goes_first(store: Store, project: str) -> 
 
 
 def test_only_what_waits_for_an_agent_says_why(store: Store, project: str) -> None:
-    ready(store)
-    for state in ('idea', 'building', 'built', 'landed', 'done'):
+    states = projects.get(store, project)['settings']['states']
+    checked = {'id': 'checked', 'title': 'Checked', 'column': 'active'}  # a state no agent works in
+    ready(store, states=[*states[:4], checked, *states[4:]])
+    for state in ('idea', 'building', 'built', 'checked', 'done'):
         tickets.add(store, OWNER, project, 'Work', key=f'T-{state}')
         if state != 'idea':
             tickets.move(store, OWNER, project, f'T-{state}', state)
     says = {key for key, row in board(store).items() if row['why']}
-    assert says == {'T-1', 'T-building', 'T-built'}  # an idea is not to start, and nobody is next on landed
+    assert says == {'T-1', 'T-building', 'T-built'}  # an idea is not to start, and nobody is next on checked
 
 
 def test_every_ready_ticket_has_somebody_or_a_reason_and_it_is_true(store: Store, project: str) -> None:
@@ -352,9 +346,6 @@ STRANGE: dict[str, Callable[[Store], None]] = {
     'nobody in particular': ticket_is(assignee='@'),
     'waits for one that is gone': ticket_is(blocked_by=['T-99']),
     'waits for itself': ticket_is(blocked_by=['T-1']),
-    'a gate over one that is gone': ticket_is(type='gate', covers=['T-99']),
-    'a gate over itself': ticket_is(type='gate', covers=['T-1']),
-    'a gate in a state that is gone': ticket_is(type='gate', covers=['T-2'], state='limbo'),
     'a type that is gone': ticket_is(type='riddle'),
     'an area that is gone': ticket_is(area='cellar'),
     'a session that is gone': ticket_is(session='nowhere'),

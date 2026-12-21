@@ -34,15 +34,14 @@ SAYS = {
     'start': 'started a session',
     'stop': 'stopped a session',
     'end': 'stopped',
+    'left': 'stopped and did not hand its ticket on: the same role is next. Kairos starts no second session'
+    ' of that role by itself',
     'trouble': 'had trouble, and its session failed',
     'comment': 'commented',
     'unproven': 'wanted to close a ticket, and Kairos said no: its work is not on the main branch as the'
     ' machines see it',
     'ask': 'asked the owner a question',
     'decision': 'was answered by the owner',  # only from before it was kept who speaks
-    'no_gate': 'a ticket is on main under no gate: no tester starts on it, so it never reaches done.'
-    ' Put it under a gate, or mark it done with a reason',
-    'no_gate_more': 'more tickets are on main under no gate, not named here: they come in a later message',
     # to a session on a schedule
     'known': 'this ticket is open already. Add it no second time',
     # questions and answers
@@ -72,8 +71,9 @@ SAYS = {
     'restarted': 'the machine restarted while you worked. See where you were, and go on',
     'news': 'what happened on the board since you were last told',
     'left_out': 'left out what is older than the rest. The tool `ticket` shows it',
-    'next': 'now look at the board and the sessions, and do what your role says a coordinator does. If'
-    ' nothing needs doing, say so in one line',
+    'next': 'what is free starts by itself. Now do what needs you: make a new ticket clear and ready or leave'
+    ' it, look at a ticket that was not handed on, set what goes first. If nothing'
+    ' needs doing, say so in one line',
     'afresh': 'you start afresh. The last messages before this, the oldest first, for context',
     'so_far': 'that was earlier. What follows is new',
     'maybe': 'not all of this is new. What is marked as maybe told before may have been heard, and done, by'
@@ -85,7 +85,7 @@ SAYS = {
 # Made by the hub itself, so these may also stand in the owner's part.
 IDS = ('question', 'option', 'decision')
 LABELS = (
-    *IDS, 'ticket', 'title', 'type', 'state', 'gate', 'for', 'role', 'machine', 'called', 'by', 'project',
+    *IDS, 'ticket', 'title', 'type', 'state', 'for', 'role', 'machine', 'called', 'by', 'project',
     'number', 'tickets', 'reason',
     'check', 'branch', 'job', 'test', 'run',
 )  # fmt: skip

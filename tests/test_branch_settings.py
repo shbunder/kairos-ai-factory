@@ -96,7 +96,7 @@ def test_main_settings_start_but_their_hook_does_not_run(
     seen = it.started()[0]
     args = seen['args']
     assert args[args.index('--setting-sources') + 1] == ''  # no settings of the project, or of the user
-    assert RULE in seen['rules']  # the project's CLAUDE.md reaches the session, in its prompt
+    assert RULE in seen['prompt']  # the project's CLAUDE.md reaches the session, in its prompt
     assert not mark.exists()
 
 

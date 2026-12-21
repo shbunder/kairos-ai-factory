@@ -19,7 +19,7 @@ from test_boundaries import call
 from kairos import asks, docs, floor, projects, schedule, spoken, tickets
 from kairos.door import Door
 from kairos.errors import Refused
-from kairos.hub import make_hub
+from kairos.hub import _tick, make_hub
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.workspace import Workspaces
 from kairos.settings import Settings
@@ -385,7 +385,7 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
 @pytest.mark.parametrize(
     'more',
     [
-        {'type': 'story'}, {'type': 'gate'}, {'state': 'ready'}, {'state': 'done'}, {'assignee': 'builder'},
+        {'type': 'story'}, {'state': 'ready'}, {'state': 'done'}, {'assignee': 'builder'},
         {'branch': 'story/T-1'}, {'blocked_by': ['T-1']},
     ],
 )  # fmt: skip
@@ -944,18 +944,30 @@ def test_the_tool_reads_the_list_and_puts_a_line_on_changes_it_and_takes_it_off(
     assert not call(hub, 'schedule', key, project=project, name='Dead links', remove=True)[0]
 
 
-def test_a_run_that_waits_only_for_a_place_names_its_machine_for_whoever_hands_out_work(box: Store) -> None:
-    assert floor.machines_a_run_waits_for(box) == set()
+class Once(threading.Event):
+    """A clock that lets the hub do one round."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked = 0
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.asked += 1
+        return self.asked > 1
+
+
+def test_a_place_that_comes_free_goes_to_the_run_that_waits_and_not_to_a_ticket(box: Store) -> None:
+    """Kairos hands out tickets in the same round as it starts the schedule, and the schedule goes first."""
     floor.hello(box, 'box', {**BOX, 'room': 1})
-    one = line(box)
-    assert floor.machines_a_run_waits_for(box) == set()  # there is room: it starts in a moment
+    projects.update(box, OWNER, 'thing', settings={'coordinator': True})
+    box.add('sessions', id='busy', ours=1, role='builder', project='thing', machine='box', state='working',
+            started=now(), updated=now())  # fmt: skip
+    line(box)
     tickets.add(box, OWNER, 'thing', 'Work', key='T-1', state='ready')
-    floor.start(box, OWNER, 'thing', 'T-1')  # takes the one place
-    assert schedule.start(box) == []
-    assert 'is full' in why(box)
-    assert floor.machines_a_run_waits_for(box) == {'box'}
-    box.set('schedule', {'id': one['id']}, due=now() + HOUR)
-    assert floor.machines_a_run_waits_for(box) == set()  # not due
-    box.set('schedule', {'id': one['id']}, due=now() - 60)
-    projects.update(box, OWNER, 'thing', settings={'sessions_per_day': 1})
-    assert floor.machines_a_run_waits_for(box) == set()  # the day is full: a free place would not start it
+    _tick(box, Once(), 0)
+    assert 'is full' in why(box) and tickets.get(box, 'thing', 'T-1')['session'] is None
+    box.set('sessions', {'id': 'busy'}, state='ended')
+    _tick(box, Once(), 0)
+    (run,) = box.all("SELECT * FROM sessions WHERE schedule != '' AND schedule IS NOT NULL")
+    assert run['state'] in floor.AT_WORK
+    assert tickets.get(box, 'thing', 'T-1')['session'] is None  # it waits: the one place is the run's

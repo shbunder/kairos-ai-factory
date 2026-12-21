@@ -16,7 +16,7 @@ CHANGE: Shape = {
     'name': str, 'about': str, 'repo': str, 'archived': bool, 'settings': dict,
 }  # fmt: skip
 COLUMNS = ('backlog', 'active', 'closed')
-ORCHESTRATOR = 'orchestrator'  # the one agent that works for the whole project and hands out the tickets
+ORCHESTRATOR = 'orchestrator'  # the one agent that works for the whole project: it says what goes first
 
 DEFAULTS: Row = {
     'prefix': '',
@@ -25,7 +25,6 @@ DEFAULTS: Row = {
         {'id': 'ready', 'title': 'Ready', 'column': 'backlog'},
         {'id': 'building', 'title': 'Building', 'column': 'active'},
         {'id': 'built', 'title': 'Built', 'column': 'active'},
-        {'id': 'landed', 'title': 'On main', 'column': 'active'},
         {'id': 'done', 'title': 'Done', 'column': 'closed'},
         {'id': 'dropped', 'title': 'Dropped', 'column': 'closed'},
     ],
@@ -51,15 +50,11 @@ DEFAULTS: Row = {
         {'id': ORCHESTRATOR, 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
         {'id': 'builder', 'name': 'Builder', 'machine': '', 'at_once': 0},
         {'id': 'reviewer', 'name': 'Reviewer', 'machine': '', 'at_once': 0},
-        {'id': 'tester', 'name': 'QA', 'machine': '', 'at_once': 0},
-        {'id': 'lander', 'name': 'Lander', 'machine': '', 'at_once': 0},
     ],
     'permission_mode': 'auto',
     # Which role works on a ticket that stands here.
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
-    # The same for a gate: a ticket over other tickets, worked on once they all came as far as it stands.
-    'gate_workers': {'landed': 'tester'},
-    # The orchestrator hears what happens on the board and hands out the work itself.
+    # Kairos hands out the work by itself, and tells the orchestrator what needs it.
     'coordinator': False,
     # What the orchestrator, and a session the owner opened, may put on the schedule: so many lines in all,
     # that together cost at most so many dollars a day. 0 lines: only the owner changes the schedule.
@@ -127,9 +122,8 @@ def _check_kinds(given: Row) -> None:
     numbers = given.get('at_most', {}).values()
     if any(type(number) is not int or number < 0 for number in numbers):
         raise Refused('The setting at_most holds whole numbers.')
-    for name in ('workers', 'gate_workers'):
-        if not all(isinstance(value, str) for value in given.get(name, {}).values()):
-            raise Refused(f'The setting {name} holds names.')
+    if not all(isinstance(value, str) for value in given.get('workers', {}).values()):
+        raise Refused('The setting workers holds names.')
 
 
 def _check_how_it_works(one: Row) -> None:
@@ -169,10 +163,9 @@ def _check_agents(agents: list[Row]) -> None:
 
 
 def _check_workers(settings: Row) -> None:
-    for name in ('workers', 'gate_workers'):
-        for state, agent in settings[name].items():
-            if agent == ORCHESTRATOR:
-                raise Refused(f'The orchestrator takes no tickets. Choose another agent for {state}.')
+    for state, agent in settings['workers'].items():
+        if agent == ORCHESTRATOR:
+            raise Refused(f'The orchestrator takes no tickets. Choose another agent for {state}.')
 
 
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
@@ -281,7 +274,7 @@ def _agents_in_use(store: Store, id: str, settings: Row) -> None:
     """An agent that still has tickets stays, and stays a worker. `@`: people are not in this list."""
     closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
     there = {one['id'] for one in settings['agents'] if one['id'] != ORCHESTRATOR}
-    there |= {*settings['workers'].values(), *settings['gate_workers'].values()}
+    there |= {*settings['workers'].values()}
     for row in store.all('SELECT key, state, assignee FROM tickets WHERE project = ?', id):
         given = row['assignee']
         if given and not given.startswith('@') and given not in there and row['state'] not in closed:
@@ -322,8 +315,7 @@ def counted(n: int, what: str) -> str:
 
 
 def overview(store: Store, who: Who) -> list[Row]:
-    """Every project this key may see, with how many tickets stand where and how many questions wait.
-    A gate is not counted: it is no work of its own, it stands for the tickets under it."""
+    """Every project this key may see, with how many tickets stand where and how many questions wait."""
     out = []
     for row in store.all('SELECT * FROM projects WHERE archived = 0 ORDER BY name'):
         if not who.sees(row['id']):
@@ -333,8 +325,7 @@ def overview(store: Store, who: Who) -> list[Row]:
         counts = dict.fromkeys(COLUMNS, 0)
         stands = {}
         for line in store.all(
-            "SELECT state, COUNT(*) AS n FROM tickets WHERE project = ? AND type != 'gate' GROUP BY state",
-            row['id'],
+            'SELECT state, COUNT(*) AS n FROM tickets WHERE project = ? GROUP BY state', row['id']
         ):
             counts[column.get(line['state'], 'backlog')] += line['n']
             stands[line['state']] = line['n']
