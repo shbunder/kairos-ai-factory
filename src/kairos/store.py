@@ -127,6 +127,8 @@ GROWN = (
     ('sessions', 'wakes', 'INTEGER NOT NULL DEFAULT 0'),
     # Why it did not close when a session last tried, and as which state: see proven.py.
     ('tickets', 'unproven', "TEXT NOT NULL DEFAULT '{}'"),
+    # What a review sent the ticket back with: the commits its machines saw, and what it asked. Empty: none.
+    ('tickets', 'sent_back', "TEXT NOT NULL DEFAULT '{}'"),
     # When it was removed; 0: it is there. It can be brought back.
     ('screens', 'removed', 'REAL NOT NULL DEFAULT 0'),
     # Where the agent's own app shows a session, and the name it has there.
@@ -224,6 +226,7 @@ JSON_FIELDS = {
     'payload',
     'people',
     'report',
+    'sent_back',
     'settings',
     'steps',
     'unproven',
