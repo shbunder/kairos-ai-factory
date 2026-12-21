@@ -13,7 +13,7 @@ systemctl --user enable --now kairos-hub kairos-backup.timer
 loginctl enable-linger      # keep going when you are not logged in
 ```
 
-Sign in at http://127.0.0.1:7450 with the key in `~/.kairos/owner.key`. Then **Settings**, *Let a machine join*, and:
+Sign in at http://127.0.0.1:7450 with the key in `~/.kairos/owner.key`. Then **Settings**, *Connect a computer*, with *Kairos may start work here* ticked, and:
 
 ```sh
 kairos join http://127.0.0.1:7450 --repo 'github.com/me/*'
@@ -70,7 +70,7 @@ A machine that starts sessions in Claude's cloud needs `tmux` (`sudo apt install
 
 ## Claude Code on a machine that joined
 
-The sessions Kairos starts reach the board by themselves. For the ones you open yourself, make a key under **Settings**, *Connect Claude Code*, and on that machine run:
+The sessions Kairos starts reach the board by themselves. For the ones you open yourself, press **Settings**, *Connect a computer*, tick *My own Claude sessions here can use Kairos*, and on that machine run:
 
 ```sh
 kairos connect

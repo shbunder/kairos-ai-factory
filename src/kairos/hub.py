@@ -637,7 +637,7 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
         session would answer for the owner; one of a session ends with it."""
         who = door.program(request)
         if who.kind != 'agent' or who.session:
-            raise Refused('It must be a key for Claude Code, made under Settings, Connect Claude Code.', 403)
+            raise Refused('It must be a key for Claude Code, made under Settings, Connect a computer.', 403)
         return {'project': who.project}
 
     @hub.post('/api/agent/bring/{word}')

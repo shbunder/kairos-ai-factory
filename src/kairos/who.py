@@ -236,7 +236,7 @@ def key_for(store: Store, who: Who, kind: str, name: str, project: str | None = 
         if not who.invited or MEMBER not in who.roles.values():
             raise Refused('Only the owner and members of a project make keys.', 403)
         if kind != 'agent':
-            who.only_owner('let a machine join')
+            who.only_owner('make a key for a machine')
         if project:
             who.may_change(project)
     if kind not in ('machine', 'agent') or not name.strip():
