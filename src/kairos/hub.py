@@ -29,6 +29,7 @@ from kairos import (
     decisions,
     docs,
     floor,
+    pace,
     page,
     projects,
     proven,
@@ -120,6 +121,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _removed_screen_routes(hub, store, door)
     _agent_routes(hub, store, door)
     _floor_routes(hub, store, door)
+    _pace_routes(hub, store, door)
     _retry_routes(hub, store, door)
     _schedule_routes(hub, store, door)
     _runner_routes(hub, store, door)
@@ -635,6 +637,16 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
         data = file.file.read(bring.LARGEST + 1)
         kind = file.content_type or ''
         return {'id': bring.picture(store, who, who.project or '', file.filename or '', kind, data)}
+
+
+def _pace_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    person = _person(door)
+
+    @hub.get('/api/projects/{project}/pace')
+    def pace_of(project: str, who: Who = person) -> Row:
+        """How fast the work goes, from the board's activity (see pace.py). Whoever may see the board."""
+        who.may_use(project)
+        return pace.flow(store, project)
 
 
 def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:

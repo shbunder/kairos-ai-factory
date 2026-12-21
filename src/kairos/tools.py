@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, clock, decisions, docs, floor, projects, proven, screens, sdk, tickets
+from kairos import asks, bring, clock, decisions, docs, floor, pace, projects, proven, screens, sdk, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -145,6 +145,21 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             'ready': [t['key'] for t in tickets.ready(store, me, id)],
             'closed': len(closed),
         }
+
+    @mcp.tool(name='pace', annotations=look)
+    def pace_of(project: str = '') -> Row:
+        """How fast the project's work goes, from its board's own activity.
+        `weeks`: stories finished per week, the newest first. `closed_by_kairos` counts apart those a move of
+        Kairos itself closed (a version that starts closes many at one moment).
+        `finished`: stories people or agents finished, and the median time from ready to done of those
+        (`timed` of them). `states`: each state's median and total time over the stretches that are timed,
+        how many tickets stand in it now, and how many stretches are not timed.
+        `holes`: what the activity does not show, counted: tickets whose starting state is not kept, tickets
+        with no record, stretches begun or ended by a move of Kairos, and finished stories with no record of
+        when they became ready. Nothing before `since`, the first line of the board, is known."""
+        me, id = who(), here(project)
+        me.may_use(id)
+        return pace.flow(store, id)
 
     @mcp.tool(annotations=look)
     def ticket(key: str, project: str = '') -> Row:
