@@ -351,8 +351,9 @@ def get(store: Store, id: str) -> Row:
 
 
 def by_repo(store: Store, url: str) -> Row | None:
-    """The project this repository belongs to, as its first one or as one more."""
-    wanted = repo_key(url)
+    """The project this repository belongs to, as its first one or as one more. What stands before an @ in the
+    address (a password or a token) is taken off first, so nothing after this line sees it."""
+    wanted = repo_key(bare(url))
     rows = store.all('SELECT id, repo, repos FROM projects') if wanted else []
     found = next((row['id'] for row in rows if wanted in _keys(row)), None)
     return get(store, found) if found else None

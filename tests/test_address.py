@@ -5,6 +5,8 @@ import re
 import sqlite3
 import subprocess
 import sys
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -177,6 +179,24 @@ def test_a_session_finds_its_project_and_is_told_to_leave_it_out(store: Store, a
         found = use(address, key, 'project', repo=given)
         assert found['id'] == 'mine' and 'TOKEN' not in json.dumps(found)
     assert re.search(r'Leave out what stands before an @', tools.INSTRUCTIONS)
+
+
+def test_the_hub_takes_the_sign_in_off_before_it_looks_a_repository_up(
+    store: Store, address: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects.create(store, OWNER, 'mine', 'Mine', '', CLEAN)
+    key = make_key(store, 'agent', 'laptop')
+    seen: list[str] = []
+    real = projects.repo_key
+    monkeypatch.setattr(projects, 'repo_key', lambda url: seen.append(url) or real(url))
+    assert use(address, key, 'project', repo=SECRET)['id'] == 'mine'
+    query = urllib.parse.urlencode({'repo': SECRET})
+    ask = urllib.request.Request(  # noqa: S310 - the test's own hub, on plain http
+        f'{address}/api/agent/project?{query}', headers={'Authorization': f'Bearer {key}'}
+    )
+    with urllib.request.urlopen(ask) as answer:  # noqa: S310
+        assert json.loads(answer.read())['id'] == 'mine'
+    assert seen and not [one for one in seen if 'TOKEN' in one]
 
 
 def test_what_a_database_already_holds_is_cleaned_when_it_opens(tmp_path: Path) -> None:
