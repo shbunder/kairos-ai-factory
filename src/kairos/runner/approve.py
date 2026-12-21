@@ -26,6 +26,9 @@ class Question:
     def __init__(self, told: dict[str, Any], notes: str) -> None:
         self.told, self.notes = told, notes
         self._waits = self._gone = False
+        self._agent = (
+            os.getppid()
+        )  # the agent that asked: when it is gone, nobody waits for the answer any more
         signal.signal(signal.SIGTERM, self._stop)
 
     def _stop(self, *_: Any) -> None:
@@ -44,7 +47,7 @@ class Question:
             self._waits = True
             if self._gone:
                 raise Gone
-            heard = _heard(hub, id)
+            heard = _heard(hub, id, self._agent)
             self._waits = False
         except (Gone, httpx.HTTPError):
             self._withdrawn(id)
@@ -57,9 +60,13 @@ class Question:
         return str(heard['answer'])
 
 
-def _heard(hub: httpx.Client, id: str) -> dict[str, Any] | None:
+def _heard(hub: httpx.Client, id: str, agent: int) -> dict[str, Any] | None:
+    """The owner's answer, or None when there is none in time. Raises `Gone` when the agent that asked has
+    ended: a program left without its parent is re-parented, and the question is then nobody's."""
     until = time.monotonic() + LONGEST
     while time.monotonic() < until:
+        if os.getppid() != agent:
+            raise Gone
         try:
             heard = hub.get(f'/api/hook/permission/{id}').raise_for_status().json()
         except httpx.TransportError:

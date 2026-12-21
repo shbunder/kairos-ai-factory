@@ -66,6 +66,11 @@ NO_TRUST_ONCE = (
 )
 
 
+class Leave(Exception):
+    """This runner is over before a program of the job would start: the job is not started here, and it stays
+    for the next runner, which the hub offers it to."""
+
+
 class Unheard(Refused):
     """An answer of the factory that is not the hub's words: a page, a redirect, JSON of another shape. The
     loops say it and try again; it is not a refusal of this machine's key, which ends the runner."""
@@ -209,6 +214,8 @@ class Runner:
         # Sessions in places share the work folders with their user: what git reads there is protected.
         self.spaces = Workspaces(config.root, config.rewrite, shared=self.seats is not None)
         self.running: dict[str, Running] = {}
+        # Under it no program starts once `over` is set, and none is missed when it is: see `_program`.
+        self._ending = threading.Lock()
         self._kinds = {
             'start': self._start,
             'say': self._say,
@@ -363,6 +370,8 @@ class Runner:
         with self._turns.setdefault(job.get('session', job['id']), threading.Lock()):
             try:
                 away = bool(self._kinds[job['kind']](job))
+            except Leave:
+                return  # this runner is over: the hub offers the job to the next one, and nothing is reported
             except (
                 Exception
             ) as problem:  # whatever went wrong belongs on the ticket, and its traceback in the log
@@ -431,7 +440,7 @@ class Runner:
                 return False
             # Only to say the farewell. The places run `claude` only, so this agent's program runs as this
             # runner, as before the places. A stop never opens a session: it only tells the work to end.
-            running = self.running[id] = Running(*again, self.tell, None)
+            running = self._program(id, lambda: Running(*again, self.tell, None))
         running.bid_farewell(bool(job.get('owner')))
         return True
 
@@ -444,7 +453,7 @@ class Runner:
         if not self._kept(id):
             raise Refused('This machine no longer has the notes of that session.', why='machine')
         if again := self._still_away(id):
-            self.running[id] = Running(*again, self.tell, self.seats)
+            self._program(id, lambda: Running(*again, self.tell, self.seats))
         else:
             self.tell(id, {'state': 'idle', 'away': False})
 
@@ -528,17 +537,35 @@ class Runner:
             scheduled=scheduled, most_cost=job.get('most_cost', 0),
             main=self.spaces.clone(space), main_ref=f'origin/{job["base"]}',
         )  # fmt: skip
-        if (agent.far or order.lead) and (old := self.running.pop(job['session'], None)):
-            old.stop()  # two programs never follow the same work, nor are the same orchestrator
+        # The program of this session that is still closing ends first: two never run for one session, and the
+        # orchestrator is never two. Only then the new one, and what it is told of itself is written.
+        self._ended_before(job['session'])
         self.tell(job['session'], {'state': 'starting', 'folder': str(folder)})
-        running = Running(agent, order, self.tell, self.seats)
+        running = self._program(job['session'], lambda: Running(agent, order, self.tell, self.seats))
         fresh = begun.with_suffix('.new')
         fresh.write_text(json.dumps({'agent': agent.id, 'folder': str(folder), 'first': order.first}))
         fresh.replace(begun)
-        self.running[job['session']] = running
         if scheduled:
             self._thrown[job['session']] = running
         return running
+
+    def _ended_before(self, id: str) -> None:
+        """Ends the program that is still closing for this session, if any. Its marker goes with it."""
+        if (old := self.running.get(id)) is not None:
+            old.stop()
+        with self._ending:
+            if self.running.get(id) is old:
+                self.running.pop(id, None)
+
+    def _program(self, id: str, start: Callable[[], Running]) -> Running:
+        """The one program of a session that starts now, and the one the runner keeps. Not once this runner is
+        over: the job is then left for the next runner (`Leave`). Whatever ran for the session ends first."""
+        self._ended_before(id)
+        with self._ending:
+            if self.over.is_set():
+                raise Leave()
+            running = self.running[id] = start()
+            return running
 
     def _folder(self, job: Row, scheduled: bool) -> Path:
         space = job['project']
@@ -745,7 +772,8 @@ class Runner:
         for loop in (self.watch, self.work):
             threading.Thread(target=loop, daemon=True).start()
         self.over.wait()
-        stopping = list(self.running.values())
+        with self._ending:  # from here no program starts, so this is every one of them
+            stopping = list(self.running.values())
         for running in stopping:  # first all of them, so that none is taken to have failed
             running.closing()
         stops = [threading.Thread(target=running.stop) for running in stopping]
