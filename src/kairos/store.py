@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from kairos import clock
+from kairos import address, clock
 
 type Row = dict[str, Any]
 
@@ -264,6 +264,7 @@ class Store:
         for table, column, kind in GROWN:
             if column not in {row['name'] for row in self._db.execute(f'PRAGMA table_info({table})')}:
                 self._db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {kind}')
+        address.clean(self._db)
         self._changed = threading.Condition()
         self._news: list[tuple[int, str, str]] = []
         self._count = 0

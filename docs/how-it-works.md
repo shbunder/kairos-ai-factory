@@ -322,7 +322,7 @@ Four, each small and replaceable:
 1. **Runner to hub**, HTTPS, always started by the runner: `/api/runner/hello`, `report`, `take`, `jobs/{id}` and `sessions/{id}`. No machine needs an open port. A runner works only with the same version of Kairos as the hub: with another one it gets no work, and both its log and the first page say which version it has and how to renew it.
 2. **Any coding agent to hub**, [MCP](https://modelcontextprotocol.io) at `/mcp`. Whatever speaks MCP can work with tickets and documents, also without a runner.
 3. **Runner to coding agent**, the class `CodingAgent` in `src/kairos/runner/agents`. Claude Code is the first: see [another agent](another-agent.md).
-4. **Project to hub**: only the address of its repository. A project's own rules, roles (`roles/builder` and so on) and screens are documents and data in the hub.
+4. **Project to hub**: only the address of its repository, without a password or token: the hub takes those off. A project's own rules, roles (`roles/builder` and so on) and screens are documents and data in the hub.
 
 A project has one repository. A machine works on the repositories its own settings allow.
 
