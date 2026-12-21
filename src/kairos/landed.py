@@ -45,6 +45,24 @@ def differences(store: Store, project: str, ticket: Row) -> list[str]:
     return out
 
 
+def reports(store: Store, project: str, branch: str) -> list[Row]:
+    """Per machine that has this branch: the commits it sees of it, and when it last reported. Where it has
+    none of its own, `seen` is 0: it has not reported at all."""
+    rows = store.all(
+        'SELECT b.data, COALESCE(m.seen, 0) AS seen FROM branches b LEFT JOIN machines m ON m.id = b.machine'
+        ' WHERE b.project = ? AND b.name = ?',
+        project,
+        branch,
+    )
+    return [
+        {
+            'seen': row['seen'],
+            'commits': {one['commit'] for one in _commits(row['data']) if one.get('commit')},
+        }
+        for row in rows
+    ]
+
+
 def stays_known(data: Row) -> bool:
     """Whether a branch that is gone still proves its work: a machine saw all of it on the main branch."""
     return not data.get('dirty') and all(_is_in(one) for one in _commits(data))

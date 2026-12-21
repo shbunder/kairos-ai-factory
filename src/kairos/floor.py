@@ -37,7 +37,7 @@ from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import GUEST, KAIROS, MEMBER, OWNER, READ_ONLY, Who, make_key, revoke, who_has
 
-ON = 60.0  # a machine seen this many seconds ago is on
+ON = tickets.LATELY  # a machine seen this many seconds ago is on, and has reported lately
 # At work, or about to be: it has a place on its machine. One that is `waiting` for a person gave its place
 # up. When it hears from that person it is `held` until there is a place again.
 AT_WORK = ('queued', 'starting', 'working')
@@ -1683,7 +1683,9 @@ def _role_for(settings: Row, ticket: Row) -> str:
 
 def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str) -> str:
     states = ' -> '.join(s['id'] for s in settings['states'])
+    review = (ticket['sent_back'] or {}).get('review')  # the last review, first: what to repair
     parts = [
+        f'The last review sent this ticket back. Repair what it asks first:\n\n{review}' if review else '',
         f'Your ticket is {ticket["key"]}: {ticket["title"]}',
         ticket['body'],
         f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
