@@ -73,17 +73,40 @@ def main(argv: list[str]) -> None:
         sys.exit(1)
 
 
+NO_CHROMIUM = 'no Chromium that starts here'  # what make check says when the page tests cannot run (KAI-247)
+
+
+def _run_check() -> None:
+    """Runs make check and shows what it prints. When it fails because no Chromium starts, the refusal says
+    that sentence, so the owner sees why nothing was installed."""
+    run = subprocess.Popen(
+        ['make', 'check'], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    )
+    said: list[str] = []
+    for line in run.stdout or []:
+        sys.stdout.write(line)
+        said.append(line)
+    if run.wait() == 0:
+        return
+    for line in said:
+        if NO_CHROMIUM in line:
+            sentence = line[line.index(NO_CHROMIUM) :].strip()
+            raise Stop(
+                f'make check stopped: {sentence}. Nothing was installed. Set KAIROS_CHROME or '
+                'LD_LIBRARY_PATH for the browser, then run make install again.'
+            )
+    raise Stop(
+        '`make check` failed, so nothing was installed. Fix what it says, then run make install again.'
+    )
+
+
 def install() -> None:
     with _locked():
-        _tidy()
         _git('fetch', 'origin')
         head = _git('rev-parse', 'HEAD')
         _must_be_main(head)
-        if subprocess.run(['make', 'check'], cwd=ROOT).returncode:
-            raise Stop(
-                '`make check` failed, so nothing was installed. Fix what it says, then run make install '
-                'again.'
-            )
+        _run_check()  # before anything is changed: a refusal here leaves the folders and the link as they are
+        _tidy()
         version = f'0.2.{_git("rev-list", "--count", "HEAD")}+{head[:7]}'
         BEFORE.mkdir(parents=True, exist_ok=True)
         BEFORE.chmod(0o700)

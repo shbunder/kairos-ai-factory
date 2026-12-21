@@ -361,6 +361,34 @@ def test_the_check_runs_first_and_its_failure_installs_nothing(world: dict[str, 
     assert _in_use(world) is None and _restarts(world) == 0
 
 
+def test_no_chromium_stops_the_install_with_its_sentence_and_changes_nothing(
+    world: dict[str, Path | str],
+) -> None:
+    """On a machine where no Chromium starts, make check fails with the sentence of KAI-247. The install
+    shows it, and stops before it changes anything: a leftover marked folder is still there, and no link,
+    uv or restart."""
+    work = Path(world['work'])
+    real = (work / 'Makefile').read_text()
+    sentence = (
+        'E   Failed: no Chromium that starts here: set KAIROS_CHROME, or LD_LIBRARY_PATH for its libraries'
+    )
+    stand_in = f'check:\n\techo "{sentence}" >&2\n\texit 1\n\n'
+    (work / 'Makefile').write_text(stand_in + real[real.index('install: ##') :])
+    _git(work, 'add', 'Makefile')
+    _git(work, 'commit', '-m', 'KAI-202 the stand-in for a machine with no Chromium')
+    _git(work, 'push', 'origin', 'main')
+    folder = _state(world) / 'versions' / '0.2.0+dead-aaaa'
+    folder.mkdir(parents=True)
+    marker = folder.with_name(folder.name + '.unfinished')
+    marker.touch()
+    done = _make(world, 'install')
+    out = _out(done)
+    assert done.returncode != 0 and 'no Chromium that starts here' in out, out
+    assert 'Nothing was installed' in out
+    assert folder.exists() and marker.exists() and 'did not finish' not in out
+    assert _uv_calls(world) == [] and _in_use(world) is None and _restarts(world) == 0
+
+
 def test_files_git_does_not_track_are_not_installed(world: dict[str, Path | str]) -> None:
     work = Path(world['work'])
     (work / 'src' / 'kairos' / 'stray.py').write_text('x = 1\n')
