@@ -375,9 +375,17 @@ def test_who_a_ticket_is_for_and_its_title_are_only_names(hub: Hub, project: str
     tickets.edit(hub.store, OWNER, project, 'T-2', assignee='builder')
     tickets.edit(hub.store, OWNER, project, 'T-2', assignee='')
     said = named(hub, project, fresh)
-    assert f'Kairos | the owner added a ticket | ticket: "T-2" | title: "{YES}" | type: "story"' in said
-    assert f'Kairos | the owner said who a ticket is for | ticket: "T-2" | for: "{YES}"' in said
-    assert 'Kairos | the owner said who a ticket is for | ticket: "T-2" | for: "nobody"' in said
+    assert (
+        f'Kairos | the owner added a ticket | ticket: "T-2" | title: "{YES}" | type: "story" | state: "Idea"'
+        in said
+    )
+    assert (
+        f'Kairos | the owner said who a ticket is for | ticket: "T-2" | for: "{YES}" | from: "nobody"' in said
+    )
+    assert (
+        'Kairos | the owner said who a ticket is for | ticket: "T-2" | for: "nobody" | from: "' + YES + '"'
+        in said
+    )
 
 
 @both

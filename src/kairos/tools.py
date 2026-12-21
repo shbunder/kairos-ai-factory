@@ -9,7 +9,21 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, clock, decisions, docs, floor, projects, proven, screens, sdk, tickets
+from kairos import (
+    asks,
+    bring,
+    clock,
+    decisions,
+    docs,
+    floor,
+    pace,
+    projects,
+    proven,
+    schedule,
+    screens,
+    sdk,
+    tickets,
+)  # fmt: skip
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -146,6 +160,21 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             'ready': [t['key'] for t in tickets.ready(store, me, id)],
             'closed': len(closed),
         }
+
+    @mcp.tool(name='pace', annotations=look)
+    def pace_of(project: str = '') -> Row:
+        """How fast the project's work goes, from its board's own activity.
+        `weeks`: stories finished per week, the newest first. `closed_by_kairos` counts apart those a move of
+        Kairos itself closed (a version that starts closes many at one moment).
+        `finished`: stories people or agents finished, and the median time from ready to done of those
+        (`timed` of them). `states`: each state's median and total time over the stretches that are timed,
+        how many tickets stand in it now, and how many stretches are not timed.
+        `holes`: what the activity does not show, counted: tickets whose starting state is not kept, tickets
+        with no record, stretches begun or ended by a move of Kairos, and finished stories with no record of
+        when they became ready. Nothing before `since`, the first line of the board, is known."""
+        me, id = who(), here(project)
+        me.may_use(id)
+        return pace.flow(store, id)
 
     @mcp.tool(annotations=look)
     def ticket(key: str, project: str = '') -> Row:
@@ -504,6 +533,39 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         machine is over, and its ticket free, only when that is seen: `sessions` shows it."""
         floor.stop(store, who(), id)
         return 'Stopping.'
+
+    @mcp.tool(annotations=change, name='schedule')
+    def the_schedule(
+        name: str = '',
+        role: str | None = None,
+        look: str | None = None,
+        every: str | None = None,
+        day: int | None = None,
+        at: str | None = None,
+        zone: str | None = None,
+        minutes: int | None = None,
+        cost: float | None = None,
+        findings: int | None = None,
+        days: int | None = None,
+        remove: bool = False,
+        project: str = '',
+    ) -> Row:
+        """The sessions on a schedule: the upkeep of the project that starts at a set time, looks, and adds
+        findings. Without `name`: the list as it is, and under `agents` how many lines and dollars a day the
+        owner lets you keep on it. With `name`: puts that line on, or changes the one of that name; with
+        `remove` takes it off.
+
+        `role`: an agent of the project that has a role text. `look`: what this one looks
+        for, in plain words. `every`: day, week or month; `day`: 0 (Monday) to 6, or 1 to 28 of the month;
+        `at`: like 06:30, in the time zone `zone`. `minutes` and `cost` (dollars): the most one session of
+        it uses; you must give a cost. `findings`: the most one session adds, 1 to 5. `days`: after so many
+        a finding nobody took up is given up; 0 is never."""
+        chosen = {
+            'role': role, 'look': look, 'every': every, 'day': day, 'at': at, 'zone': zone,
+            'minutes': minutes, 'cost': cost, 'findings': findings, 'days': days,
+        }  # fmt: skip
+        given = {k: float(v) if k == 'cost' else v for k, v in chosen.items() if v is not None}
+        return schedule.put(store, who(), here(project), name, given, remove)
 
     @mcp.tool(annotations=look)
     def project_screens(screen: str = '', project: str = '') -> Row:

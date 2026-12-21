@@ -581,7 +581,8 @@ def test_what_a_member_does_is_news_and_says_whose_it_is(people: People, project
     bob = people.invite('bob', thing='member')
     at = f'/api/projects/{project}/tickets'
     for path, told, line in (
-        (at, {'title': 'Two', 'key': 'T-2'}, 'added a ticket | ticket: "T-2" | title: "Two" | type: "story"'),
+        (at, {'title': 'Two', 'key': 'T-2'},
+         'added a ticket | ticket: "T-2" | title: "Two" | type: "story" | state: "Idea"'),
         (f'{at}/T-2/move', {'state': 'ready', 'why': 'It is time'},
          'moved a ticket | ticket: "T-2" | state: "Ready" | text: "It is time"'),
         (f'{at}/T-2/comment', {'text': 'Hm'}, 'commented | ticket: "T-2" | text: "Hm"'),
@@ -664,8 +665,8 @@ def test_the_news_keeps_every_name_beside_who_did_it(people: People, project: st
     floor.wake(store)
     above, owners = parts(given(store))
     for line in (
-        'Member "Bob" | said who a ticket is for | ticket: "T-1" | for: "Bob"',
-        'Member "Bob" | said who a ticket is for | ticket: "T-1" | for: "Builder"',
+        'Member "Bob" | said who a ticket is for | ticket: "T-1" | for: "Bob" | from: "nobody"',
+        'Member "Bob" | said who a ticket is for | ticket: "T-1" | for: "Builder" | from: "Bob"',
         'Kairos | the owner started a session | ticket: "T-1" | role: "builder" | machine: "Box"',
         'Kairos | the owner moved a ticket | ticket: "T-1" | state: "Building"',
         f'Session "builder T-1" | {spoken.SAYS["left"]} | ticket: "T-1" | role: "builder" | text: "All done"',

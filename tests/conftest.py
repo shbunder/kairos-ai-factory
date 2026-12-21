@@ -1,7 +1,10 @@
 """What the tests share: a hub in a temporary folder, one that really listens, and a runner for it."""
 
+import atexit
+import fcntl
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -18,6 +21,7 @@ from typing import Any
 import jwt
 import pytest
 import uvicorn
+from chrome import Chromium
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fake_claude import end_recorded
 from fastapi.testclient import TestClient
@@ -42,6 +46,32 @@ REACHES = (
 )  # fmt: skip
 
 
+def commit_led_by_zero(work: Path) -> str:
+    """Makes a commit on the branch checked out in `work`, whose short hash is digits alone and starts with 0
+    (KAI-256: uv reads such a version's commit as a number). It is the first of the messages `KAI-256 0`,
+    `KAI-256 1`, ... whose commit has such a hash, with fixed dates: the same commit on every run, found by a
+    search and not by luck. Returns the short hash."""
+    dates = {'GIT_AUTHOR_DATE': '2026-01-01T00:00:00Z', 'GIT_COMMITTER_DATE': '2026-01-01T00:00:00Z'}
+    env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@example.com', **dates)
+    env.update(GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@example.com')
+
+    def git(*args: str) -> str:
+        done = subprocess.run(
+            ['git', '-C', str(work), *args], capture_output=True, text=True, check=True, env=env
+        )
+        return done.stdout.strip()
+
+    tree, parent = git('rev-parse', 'HEAD^{tree}'), git('rev-parse', 'HEAD')
+    for number in range(100_000):
+        made = git('commit-tree', tree, '-p', parent, '-m', f'KAI-256 {number}')
+        if re.fullmatch(r'0[0-9]{6}', made[:7]):
+            git(
+                'update-ref', 'HEAD', made
+            )  # the tree is the same, so the files and the index stay as they are
+            return made[:7]
+    raise AssertionError('no commit of digits alone, starting with 0, was found')
+
+
 def shelter(folder: Path, env: pytest.MonkeyPatch) -> Path:
     """The home folder, the runner's file and the data are in `folder`; what points at a hub is taken away.
     `env` is the patch that holds the change: the fixture's own, or a test's (a test that calls it again with
@@ -59,6 +89,12 @@ def shelter(folder: Path, env: pytest.MonkeyPatch) -> Path:
     return home
 
 
+ROOT_NAME = f'kairos-tests-{os.getuid()}'  # the one folder of this user's tests make, in the temporary folder
+RUN_ENV = 'KAIROS_TESTS_RUN'  # this run's folder, handed on to the workers of a parallel run
+_run: Path | None = None
+_run_lock: int | None = None  # held open by the process that made the run: the lock says the run is going on
+
+
 def _end_tmux(folder: Path) -> None:
     """Ends the tmux server on this folder's own socket, if one is there, and removes this folder only."""
     socket_path = folder / f'tmux-{os.getuid()}' / 'default'
@@ -67,12 +103,75 @@ def _end_tmux(folder: Path) -> None:
     shutil.rmtree(folder, ignore_errors=True)
 
 
+def _ends_cut_off_runs(root: Path) -> None:
+    """Removes what a run left when it was cut off: a run whose process is gone holds no lock."""
+    for entry in os.scandir(root):
+        if not (entry.is_dir(follow_symlinks=False) and entry.name.startswith('r')):
+            continue
+        try:
+            fd = os.open(Path(entry.path) / 'lock', os.O_RDONLY)
+        except (
+            FileNotFoundError
+        ):  # made, and not yet locked, by a run starting now: only an old one is cut off
+            if time.time() - entry.stat(follow_symlinks=False).st_mtime > 600:
+                shutil.rmtree(entry.path, ignore_errors=True)
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            continue  # a run is going on in it: not ours to touch
+        try:
+            for child in os.scandir(entry.path):
+                if child.is_dir(follow_symlinks=False):
+                    _end_tmux(Path(child.path))  # a tmux server the cut-off test left is ended first
+            shutil.rmtree(entry.path, ignore_errors=True)
+        finally:
+            os.close(fd)
+
+
+def _end_run(run: Path) -> None:
+    """When the run ends, any server still on its socket is ended, and then the run's folder is gone."""
+    for child in run.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            _end_tmux(child)
+    shutil.rmtree(run, ignore_errors=True)
+
+
+def run_folder() -> Path:
+    """This run's folder: one for the whole run, in the temporary folder, and gone when the run ends.
+    Every temporary folder of the tests is made inside it. A parallel run's workers find it in the
+    environment and do not make a folder of their own."""
+    global _run, _run_lock
+    if _run is not None:
+        return _run
+    shared = os.environ.get(RUN_ENV)
+    if shared and Path(shared).is_dir():
+        _run = Path(shared)
+    else:
+        root = Path(tempfile.gettempdir()) / ROOT_NAME
+        root.mkdir(mode=0o700, exist_ok=True)
+        _ends_cut_off_runs(root)
+        _run = Path(tempfile.mkdtemp(prefix='r', dir=root))  # short: a tmux socket's path has a limit
+        _run_lock = os.open(_run / 'lock', os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(_run_lock, fcntl.LOCK_EX)
+        os.environ[RUN_ENV] = str(_run)
+        atexit.register(_end_run, _run)
+    tempfile.tempdir = str(_run)  # what tempfile makes with no folder given goes in this run's folder
+    os.environ['TMPDIR'] = str(_run)
+    return _run
+
+
+run_folder()  # before any test: the temporary folder is this run's, whatever the environment says
+
+
 @contextmanager
 def sheltered(folder: Path) -> Generator[Path]:
     """A shelter of its own: its changes are in a patch that a test's own `monkeypatch.undo()` does not reach.
-    tmux gets the folder made here, short enough for its socket path, so no test reaches the default server.
-    When the shelter ends, only that folder's server is ended and only that folder is removed."""
-    tmux = Path(tempfile.mkdtemp(prefix='kt-', dir='/tmp'))  # a tmux socket's path has a length limit
+    tmux gets a folder of its own in this run's folder, short enough for its socket path, so no test
+    reaches the default server. When the shelter ends, only that folder's server is ended, and only that
+    folder is removed."""
+    tmux = Path(tempfile.mkdtemp(prefix='t', dir=run_folder()))  # short: a tmux socket's path has a limit
     try:
         with pytest.MonkeyPatch.context() as env:
             env.setenv('TMUX_TMPDIR', str(tmux))
@@ -88,6 +187,15 @@ def own_folder(tmp_path: Path) -> Generator[Path]:
     in a path, or a program a test starts all land here."""
     with sheltered(tmp_path) as home:
         yield home
+
+
+@pytest.fixture(scope='session', autouse=True)
+def chromium(tmp_path_factory: pytest.TempPathFactory) -> Generator[Chromium]:
+    """The one Chromium of this test process. The first page test that needs it starts it; the tests end it.
+    A test that never needs one never starts one (KAI-258)."""
+    one = Chromium(tmp_path_factory.mktemp('chromium'))
+    yield one
+    one.close()
 
 
 @pytest.fixture

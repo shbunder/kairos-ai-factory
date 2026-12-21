@@ -249,3 +249,5 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .spent b { font-weight: 500; color: var(--faint); }
 .week { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 6px 0; font-size: 14px; }
 .week .spent { margin: 0; }
+.pace > h3 { font-size: 13px; font-weight: 600; color: var(--dim); margin: 18px 0 6px; }
+.pace > p { margin: 6px 0; font-size: 14px; }

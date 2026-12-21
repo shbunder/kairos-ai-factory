@@ -27,6 +27,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from conftest import commit_led_by_zero
 
 from kairos import __version__ as running_version
 from kairos.store import Store
@@ -258,7 +259,7 @@ def _running(world: dict[str, Path | str]) -> str:
 
 def _expected(work: Path) -> str:
     count = _git(work, 'rev-list', '--count', 'HEAD')
-    return f'kairos 0.2.{count}+{_git(work, "rev-parse", "--short=7", "HEAD")}'
+    return f'kairos 0.2.{count}+g{_git(work, "rev-parse", "--short=7", "HEAD")}'
 
 
 def _versions(world: dict[str, Path | str]) -> list[str]:
@@ -771,6 +772,28 @@ def test_real_uv_refuses_a_file_git_does_not_track(real_world: dict[str, Path | 
     done = _make(real_world, 'install')
     assert done.returncode != 0 and 'does not track' in _out(done)
     assert _in_use(real_world) is None
+
+
+def test_real_uv_a_commit_of_digits_alone_starting_with_zero_is_installed_and_put_back(
+    real_world: dict[str, Path | str],
+) -> None:
+    """KAI-256: a short commit of digits alone that starts with 0 (0528704) is installed like any other. uv
+    reads a local version of digits alone as a number and drops its zeros, so the version has a letter in
+    front of the commit, which uv keeps. The commit is made on purpose, by a search, not by luck."""
+    work = Path(real_world['work'])
+    assert _make(real_world, 'install').returncode == 0
+    first = _running(real_world)
+    short = commit_led_by_zero(work)
+    assert re.fullmatch(r'0[0-9]{6}', short)
+    _git(work, 'push', 'origin', 'main')
+    done = _make(real_world, 'install')
+    assert done.returncode == 0, _out(done)
+    assert _running(real_world) == _expected(work)
+    assert _running(real_world).endswith(f'+g{short}'), 'the version names the commit, zeros and all'
+    assert _make(real_world, 'back').returncode == 0
+    assert _running(real_world) == first
+    assert _make(real_world, 'install').returncode == 0
+    assert _running(real_world) == _expected(work)
 
 
 def test_real_uv_git_install_says_its_commit_and_is_not_dirty(real_world: dict[str, Path | str]) -> None:
