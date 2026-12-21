@@ -3,6 +3,7 @@ report. A machine away for a while does not lose how its session ended, and its 
 
 import time
 from collections.abc import Callable
+from typing import Any
 
 import httpx
 import pytest
@@ -92,27 +93,71 @@ def test_a_standing_the_hub_did_not_get_is_the_newer_one() -> None:
     }  # fmt: skip
 
 
-def test_the_cost_of_each_turn_the_hub_did_not_get_is_added(
-    go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Cost is sent per turn. Two turns while the hub is away are both counted: the dollar limit sees them."""
-    it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
-    before = settled_cost(it, id)
+def hub_faults(it: Floor, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """What the hub does with the reports of sessions: `lost` takes that many reports and loses their answers,
+    so the runner cannot know they were taken; `away` refuses all the others, nothing taken."""
+    faults: dict[str, Any] = {'away': False, 'lost': 0}
     real_post = it.runner.post
-    away = [True]
 
     def post(path: str, body: object, **more: object) -> object:
-        if away[0] and path.startswith('sessions/'):
+        if not path.startswith('sessions/'):
+            return real_post(path, body, **more)
+        if faults['lost']:
+            faults['lost'] -= 1
+            real_post(path, body, **more)  # the hub takes it, and its answer is lost
+            raise httpx.ReadError('the answer was lost')
+        if faults['away']:
             raise httpx.ConnectError('the factory is away')
         return real_post(path, body, **more)
 
     monkeypatch.setattr(it.runner, 'post', post)
     monkeypatch.setattr(run_module, 'TELLS', (0, 0))
-    it.runner.tell(id, {'cost': 0.5})
-    it.runner.tell(id, {'cost': 0.2})  # the second turn, while the hub is still away
-    assert it.runner._standing[id]['cost'] == pytest.approx(0.7)
-    away[0] = False
-    it.runner.report()
+    return faults
+
+
+def test_a_turn_the_hub_took_and_whose_answer_was_lost_is_counted_once(
+    go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Taken, the answer lost, and told again within the same tell: the turn counts once. The next turn adds
+    its own: 0.5 and 0.2 give 0.7."""
+    it = go()
+    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    before = settled_cost(it, id)
+    faults = hub_faults(it, monkeypatch)
+    faults['lost'] = 1  # the first answer is lost; the second attempt in this tell sends the same report
+    it.runner.tell(id, {'costs': [{'mark': 'turn-one', 'amount': 0.5}]})
+    assert it.session(id)['cost'] == pytest.approx(before + 0.5)
+    assert id not in it.runner._standing
+    it.runner.tell(id, {'costs': [{'mark': 'turn-two', 'amount': 0.2}]})
     assert it.session(id)['cost'] == pytest.approx(before + 0.7)
+
+
+def test_a_turn_taken_and_kept_is_counted_once_when_told_again(
+    go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub takes a turn and the answer is lost, then the hub is away for the next one: both are kept as
+    parts. Told again, the turn the hub had already counted adds nothing, and the next one adds once."""
+    it = go()
+    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    before = settled_cost(it, id)
+    faults = hub_faults(it, monkeypatch)
+    faults['lost'] = 1
+    faults['away'] = True  # the retry of the first turn finds the hub away: it is kept
+    it.runner.tell(id, {'costs': [{'mark': 'turn-one', 'amount': 0.5}]})
+    it.runner.tell(id, {'costs': [{'mark': 'turn-two', 'amount': 0.2}]})  # the hub is away: kept too
+    assert [part['mark'] for part in it.runner._standing[id]['costs']] == ['turn-one', 'turn-two']
+    faults['away'] = False
+    it.runner.report()
+    assert id not in it.runner._standing
+    assert it.session(id)['cost'] == pytest.approx(before + 0.7)
+
+
+def test_the_parts_of_kept_cost_are_joined_by_their_marks() -> None:
+    older = {'costs': [{'mark': 'a', 'amount': 0.5}]}
+    newer = {'costs': [{'mark': 'a', 'amount': 0.5}, {'mark': 'b', 'amount': 0.2}]}
+    assert run_module._merged(older, newer)['costs'] == [
+        {'mark': 'a', 'amount': 0.5},
+        {'mark': 'b', 'amount': 0.2},
+    ]

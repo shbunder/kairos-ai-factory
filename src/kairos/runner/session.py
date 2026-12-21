@@ -260,8 +260,10 @@ class Running:
             news |= {'address': heard.address, 'seen_as': heard.seen_as}
         news |= self._elsewhere(heard)
         if heard.turn_over:
-            # The agent counts from the start of its process; the hub adds up.
-            news |= {**self._turn_over(), 'cost': max(0.0, heard.cost - self._cost)}
+            # The agent counts from the start of its process: this turn's part is what it grew by. It has a
+            # mark of its own, so the hub counts it once however often it is told; the runner adds nothing.
+            part = {'mark': uuid.uuid4().hex, 'amount': max(0.0, heard.cost - self._cost)}
+            news |= {**self._turn_over(), 'costs': [part]}
             self._cost = max(self._cost, heard.cost)
             self.trouble = heard.trouble
             self._quiet = time.monotonic()

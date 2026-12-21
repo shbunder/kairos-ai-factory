@@ -51,6 +51,24 @@ def test_a_sign_in_failure_is_said_and_never_started_again(go: Callable[..., Flo
     assert len(on_ticket(it)) == 1
 
 
+def test_a_sign_in_that_fails_a_job_is_named_as_one(
+    go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failure reaches the hub as the job's error, not as the program's last words: the runner's agent
+    still names the sign-in, so it is never called `other`."""
+    it = go()
+
+    def start(job: Row) -> bool:
+        raise RuntimeError('Please run /login')  # the start fails before the program says anything
+
+    monkeypatch.setitem(it.runner._kinds, 'start', start)
+    id = begun(it)
+    one = it.reaches(id, 'failed')
+    assert one['failed_for'] == 'sign_in'
+    assert offered(it, id)['retry'] is False
+    assert offered(it, id)['todo'].startswith('Not tried again. Sign Claude Code in')
+
+
 @pytest.mark.parametrize('why', ['sign_in', 'plan', 'setting', 'other'])
 def test_a_reason_that_does_not_pass_is_said_and_not_tried(go: Callable[..., Floor], why: str) -> None:
     it = go()

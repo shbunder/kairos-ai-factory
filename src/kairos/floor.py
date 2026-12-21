@@ -1931,13 +1931,29 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         state, waiting = _may_go_on(store, one, state, waiting)
         if state and state not in OVER and one['state'] not in OVER:  # late news wakes nobody
             store.set('sessions', {'id': id}, state=state, waiting=waiting)
-        cost = one['cost'] + float(news.get('cost') or 0)
+        cost = one['cost'] + _hear_costs(store, one, news)
         at = one['updated'] if one['state'] == 'held' else now()  # it keeps its turn in the line
         store.set('sessions', {'id': id}, cost=cost, folder=news.get('folder') or one['folder'], updated=at)
         if state in OVER and one['state'] not in OVER:
             _over(store, id, state, waiting, news.get('reason', ''))
     store.tell(one['project'] or '', 'sessions')
     return 'closing' if closing else session(store, id)['state']
+
+
+def _hear_costs(store: Store, one: Row, news: Row) -> float:
+    """What the turns in this news add to the session's cost, each turn once: a runner tells a turn again
+    until the hub answers, and a report may come twice, so each part is counted by its mark, in the same
+    transaction as the cost. A part without a mark, and a runner from before the marks, which sends one
+    `cost`, are counted as they always were."""
+    added = float(news.get('cost') or 0)
+    for part in news.get('costs') or []:
+        mark = str(part.get('mark') or '')[:100]
+        if mark and store.one('SELECT 1 FROM session_costs WHERE session = ? AND mark = ?', one['id'], mark):
+            continue
+        if mark:
+            store.run('INSERT INTO session_costs (session, mark) VALUES (?, ?)', one['id'], mark)
+        added += float(part.get('amount') or 0)
+    return added
 
 
 def _hear_lines(store: Store, one: Row, news: Row) -> None:

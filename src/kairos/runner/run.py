@@ -79,22 +79,24 @@ def anything(_: Any) -> bool:
     return True
 
 
-# News fields that are lists of ids: each id once, in the order it came. The others that add up are the cost,
-# which is per turn. Any other field is a standing: the newer one says what it is now.
+# News fields that are lists of ids: each id once, in the order it came. `costs` are the parts of the cost,
+# one per turn, each with its mark: the hub counts each mark once. Any other field is a standing: the newer
+# one says what it is now.
 IDS = ('took', 'given', 'lost', 'settled')
 
 
 def _merged(older: Row, newer: Row) -> Row:
     """News of one session as one, for what the hub did not get yet. Lines keep their order, the id lists are
-    joined, the cost of each turn is added, and any other field is what the newer one says."""
+    joined, the cost parts are joined by their marks, and any other field is what the newer one says. No
+    amount is added here: a part is counted by the hub, once."""
     out = {**older, **newer}
     if lines := [*older.get('lines', []), *newer.get('lines', [])]:
         out['lines'] = lines
     for name in IDS:
         if name in older or name in newer:
             out[name] = list(dict.fromkeys([*older.get(name, []), *newer.get(name, [])]))
-    if 'cost' in older or 'cost' in newer:
-        out['cost'] = float(older.get('cost') or 0) + float(newer.get('cost') or 0)
+    if costs := [*older.get('costs', []), *newer.get('costs', [])]:
+        out['costs'] = list({part['mark']: part for part in costs}.values())
     return out
 
 
@@ -354,7 +356,9 @@ class Runner:
                 Exception
             ) as problem:  # whatever went wrong belongs on the ticket, and its traceback in the log
                 error = plain(problem)
-                reason = problem.why if isinstance(problem, Refused) else ''  # what the hub may act on
+                reason = self._reason_of(job, str(problem)) or (
+                    problem.why if isinstance(problem, Refused) else ''
+                )
                 say(f'{job["kind"]} failed: {error}')
                 self._fault(problem)
                 if 'session' in job and self._still_away(job['session']):
@@ -366,6 +370,12 @@ class Runner:
                 return  # cut off by this runner's own end: the next one is offered this again
             self._jobs[job['id']] = {'error': error, 'away': away, 'reason': reason}
             self._finished(job['id'])  # before the next job, such as a stop: else the hub hears that first
+
+    def _reason_of(self, job: Row, text: str) -> str:
+        """Why a job failed, as the agent of its session names it from the words of the failure, so that a
+        sign-in is named whichever report comes first. '' when the agent does not know."""
+        agent = self._known.get(job.get('agent') or '')
+        return agent.reason_of(text) if agent else ''
 
     def _finished(self, id: str) -> None:
         """Tells what came of a job. When this gets lost the hub offers the job again, and hears it then."""
