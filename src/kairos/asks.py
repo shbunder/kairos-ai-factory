@@ -1,4 +1,6 @@
-"""Questions a session asks. The owner answers, and the answer goes back to it.
+"""Questions to the owner. Only the orchestrator of a project asks them, and Kairos itself; the owner
+answers, and the answer goes back. Every other session asks the orchestrator: see `floor.ask_orchestrator`.
+Each has a number in its project, which the owner names it by in the chat with the orchestrator.
 
 A member of the project may answer only a question whose asker said so. Never: whether a session may do what
 Claude Code does not allow by itself, and what Kairos itself tells the owner, such as a limit that was
@@ -7,7 +9,7 @@ reached.
 
 import re
 
-from kairos import clock, hearing, projects, tickets
+from kairos import clock, crew, hearing, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, MEMBER, Who
@@ -20,6 +22,7 @@ QUESTION, ADVICE, ANSWER = 200, 400, 80
 # An answer with a sentence under it: a label of a few words, and what happens when it is picked.
 LABEL, EXPLAINS = 40, 140
 OPTION = {'label': str, 'description': str}  # what the tool takes for one answer
+STEPS = 1500  # of what the owner does by hand for one answer: the machine, and each command on a line
 # Names from the code say nothing to whoever has not opened it: a_name, a call(), a file.py, `anything`.
 # Looked for only in text that passed its limits, so it is short.
 CODE = re.compile(r'`[^`]*`?|\b[A-Za-z]+_[A-Za-z]\w*|\b\w+\(\)|\b\w+\.(?:py|toml)\b')
@@ -42,12 +45,15 @@ def ask(
     advised: str = '',
     explains: list[str] | None = None,
     members: bool = False,
+    steps: list[str] | None = None,
 ) -> Row:
-    """A question of a session. What is no question, or has no answers to pick from, goes back to it.
+    """A question of the orchestrator. What is no question, or has no answers to pick from, goes back to it.
     `below`: what Kairos itself adds under the advice. `advised`: the one of `options` the asker advises.
     `explains`: for each option, what happens when it is picked; the options are then short labels.
-    `members`: a member of the project may answer it too."""
+    `members`: a member of the project may answer it too. `steps`: for each option, what the owner does by
+    hand when they pick it, or '' where they do nothing."""
     who.may_change(project)
+    _only_orchestrator(store, who, project)
     question, options = question.strip(), [one.strip() for one in options or []]
     explains = [one.strip() for one in explains] if explains is not None else None
     if not question.endswith('?') or len(question.splitlines()) != 1 or len(question) > QUESTION:
@@ -73,6 +79,12 @@ def ask(
         raise Refused(
             f'The advice is {len(advice)} characters; {ADVICE} is the most. Keep what decides it.{HOW}'
         )
+    steps = [one.strip() for one in steps] if steps is not None else None
+    if steps is not None and (len(steps) != len(options) or any(len(one) > STEPS for one in steps)):
+        raise Refused(
+            f'The steps of an answer are at most {STEPS} characters: on which machine, and each command on'
+            ' a line of its own. An answer the owner only picks has none.'
+        )
     if code := CODE.search(' '.join([question, *options, *(explains or [])])):
         raise Refused(
             f'"{code[0]}" is a name from the code. Say in ordinary words what it is or does for them.{HOW}'
@@ -80,8 +92,21 @@ def ask(
     advice = '\n\n'.join(part for part in (advice.strip(), below) if part)
     return add(
         store, who, project, question, advice, options, ticket,
-        session=session, advised=advised, explains=explains, members=members,
+        session=session, advised=advised, explains=explains, members=members, steps=steps,
     )  # fmt: skip
+
+
+def _only_orchestrator(store: Store, who: Who, project: str) -> None:
+    """One voice to the owner. A session with a question asks the orchestrator, which answers it or asks."""
+    one = store.one('SELECT project, role, lead_of FROM sessions WHERE id = ?', who.session or '')
+    if one and (one['project'], one['role'], one['lead_of']) == (project, crew.ORCHESTRATOR, ''):
+        return
+    raise Refused(
+        'Only the orchestrator of a project asks the owner. Ask the orchestrator with `ask_orchestrator`:'
+        ' it answers you, or asks the owner in its own words. A session the owner opened asks the person'
+        ' it works with.',
+        403,
+    )
 
 
 def add(
@@ -98,6 +123,7 @@ def add(
     advised: str = '',
     explains: list[str] | None = None,
     members: bool = False,
+    steps: list[str] | None = None,
 ) -> Row:
     """`says`: for a question of Kairos itself, the sentence in spoken.py the orchestrator is told it with.
     `advised`: the one of `options` that the asker advises; the card marks it."""
@@ -115,10 +141,15 @@ def add(
         raise Refused('Ask something.')
     id = new_id()
     with store.change():
+        number = 0
+        if kind == 'question':  # a permission is no message: Claude Code asks it, and nobody talks it over
+            last = store.one('SELECT MAX(number) AS n FROM asks WHERE project = ?', project)
+            number = ((last or {})['n'] or 0) + 1
         store.add(
             'asks', id=id, project=project, ticket=ticket, session=who.session or session, kind=kind,
             question=question, advice=advice, options=options or [], by=who.name, advised=advised,
             explains=explains or [], members=int(members), speaker=who.kind, says=says, at=now(),
+            number=number, steps=steps or [],
         )  # fmt: skip
         if kind == 'question':
             tickets.note(store, project, ticket, 'ask', f'Asks you: {question}', who, ask=id)

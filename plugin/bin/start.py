@@ -24,7 +24,7 @@ def main() -> None:
     print(
         f'This repository is the project "{project["name"]}" (id {project["id"]}) in the factory Kairos. '
         'Its tickets, documents and decisions are there, behind the kairos tools, and not in the repository. '
-        f'Your session id, for claim_ticket and ask_owner, is {told.get("session_id", "")}.'
+        f'Your session id, for claim_ticket, is {told.get("session_id", "")}.'
     )
 
 

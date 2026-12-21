@@ -157,6 +157,12 @@ GROWN = (
     ('asks', 'explains', "TEXT NOT NULL DEFAULT '[]'"),
     # On its way: the job that brings the answer: see floor.on_its_way. `waits` is no longer read or written.
     ('asks', 'job', "TEXT NOT NULL DEFAULT ''"),
+    # The number the owner names a question by, counted in its project; 0: from before questions had one.
+    ('asks', 'number', 'INTEGER NOT NULL DEFAULT 0'),
+    # What the owner does by hand when they pick an option, in the order of `options`; '' where nothing.
+    ('asks', 'steps', "TEXT NOT NULL DEFAULT '[]'"),
+    # The session Kairos started that asked the orchestrator: the answer is sent to it. '' for any other.
+    ('lead_questions', 'session', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'waits', "TEXT NOT NULL DEFAULT ''"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
@@ -221,6 +227,7 @@ JSON_FIELDS = {
     'people',
     'report',
     'settings',
+    'steps',
     'unproven',
 }
 

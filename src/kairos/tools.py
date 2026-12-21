@@ -333,7 +333,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         advised: str = '',
         members: bool = False,
     ) -> Row:
-        """Asks the owner to decide something. They read it on a phone, between other things, and have not
+        """Asks the owner to decide something. Only the orchestrator of the project may: any other session
+        asks you with `ask_orchestrator`. They read it on a phone, between other things, and have not
         opened the ticket or the code. Ask only what you may not or cannot decide yourself.
 
         `question`: one real question, on one line, at most 200 characters. Name what changes for them, not
@@ -341,6 +342,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         answers, first the one you advise, each `{"label": ..., "description": ...}`. `label`: one to five
         words, at most 40 characters: what they pick. `description`: one sentence, at most 140 characters:
         what happens when they pick it. They can always answer in their own words, so add no "other".
+        `steps`, in an option: only when picking it means the owner does something by hand. Then all of it,
+        at most 1500 characters: on which machine, in which program, and each command complete on a line of
+        its own. Never an answer such as "You clear it by hand" without them.
         `advice`: at most 400 characters, and only what they need to choose: what happens now, and why you
         advise the first answer.
 
@@ -358,6 +362,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         `advised`: the label of the one option you advise. The card marks it, and the first
         answer the owner gives wins. The answer comes back to a session Kairos started; another session reads
         it with `answer`."""
+        steps = [str(one.get('steps', '')) for one in options or []]
         given = [only(one, asks.OPTION) for one in options or []]
         if any(set(one) != set(asks.OPTION) for one in given):
             raise Refused(f'Each of `options` has a `label` and a `description`.{asks.HOW}')
@@ -373,21 +378,25 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             advised=advised,
             explains=[one.get('description', '') for one in given],
             members=members,
+            steps=steps,
         )
-        return {
-            'id': ask['id'],
-            'told': 'The owner sees it. Stop here if you cannot go on without the answer.',
-        }
+        floor.in_the_chat(store, ask)
+        told = (
+            f'The owner sees it as question {ask["number"]}, on the first page and in your chat, and may ask'
+            ' you about it there by that number. Stop here if you cannot go on without the answer.'
+        )
+        return {'id': ask['id'], 'number': ask['number'], 'told': told}
 
     @mcp.tool(annotations=change)
     async def ask_orchestrator(question: str, project: str = '') -> Row:
-        """Asks the orchestrator of this project something, or tells it something, from a session the owner
-        opened by hand. The words stand in the orchestrator's log with the name of this session. They are
-        this session's, never the owner's yes: the orchestrator answers and advises. A session Kairos started
-        asks `ask_owner` instead.
+        """Asks the orchestrator of this project something, or tells it something: from a session the owner
+        opened by hand, or one Kairos started. The words stand in the orchestrator's log with the name of
+        this session. They are this session's, never the owner's yes: the orchestrator answers and advises,
+        and asks the owner itself when the choice is theirs.
 
         Waits up to half a minute for the answer. If it has none yet, go on, and call `orchestrator_answer`
-        with `id` and `read`. An orchestrator that is not at work is woken only where Kairos allows it; where
+        with `id` and `read`. To a session Kairos started the answer is also sent as a message, and wakes
+        one that stopped. An orchestrator that is not at work is woken only where Kairos allows it; where
         it does not, the question waits, and the orchestrator is told it once that changes."""
         me, here_id = who(), here(project)
         asked = await asyncio.to_thread(floor.ask_orchestrator, store, me, here_id, question)
@@ -450,7 +459,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         `why`: your reason. `options`: what else you could have done. The owner sees it on the page and can
         overturn it.
 
-        This asks nobody. What is the owner's to decide goes to them with `ask_owner`, before you act on it:
+        This asks nobody. What is the owner's to decide is asked first, before you act on it: the orchestrator
+        asks them with `ask_owner`, and any other session asks the orchestrator:
         what users notice, what cannot
         be undone, what "done" means, putting a version live, spending money, deleting data, and installing a
         new Kairos."""

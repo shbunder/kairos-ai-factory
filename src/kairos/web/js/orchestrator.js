@@ -40,3 +40,13 @@ export function keepChat(to, now) {
   const [next, here] = [read(to), read(now)];
   return here.searchParams.has('chat') && projectOf(next) && projectOf(next) === projectOf(here) ? withChat(to, true) : to;
 }
+
+// The card of a question opens the chat with `about`, the id of that question, in the address.
+export const aboutIn = (search) => new URLSearchParams(search).get('about') || '';
+export function withoutAbout(address) {
+  const url = read(address);
+  url.searchParams.delete('about');
+  return write(url);
+}
+// What stands ready in the box: which question, in the owner's own sentence to finish.
+export const aboutWords = (ask) => `About ${ask.number ? `question ${ask.number}` : 'your question'}, "${ask.question}": `;
