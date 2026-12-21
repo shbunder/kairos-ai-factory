@@ -5,7 +5,6 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import Hub
 
 from kairos import screens, sdk
 from kairos.errors import Refused
@@ -21,9 +20,9 @@ def page(*parts: object) -> Row:
 
 
 def test_the_example_every_agent_is_shown_is_right(store: Store, project: str) -> None:
-    saved = screens.save(store, OWNER, project, 'now', 'Now', 'panels', sdk.EXAMPLE)
+    saved = screens.save(store, OWNER, project, 'now', 'Now', sdk.EXAMPLE)
     assert json.loads(saved['content']) == sdk.EXAMPLE
-    screens.save(store, OWNER, project, 'now', 'Now', 'panels', json.dumps(page(TEXT)))
+    screens.save(store, OWNER, project, 'now', 'Now', json.dumps(page(TEXT)))
     screens.put_entry(store, OWNER, project, 'now', {'run': 1})
 
 
@@ -76,32 +75,6 @@ def test_what_is_not_right_is_refused_and_says_where(content: Row | str, said: s
 def test_a_picture_on_a_page_is_one_of_the_project(store: Store, project: str) -> None:
     with pytest.raises(Refused, match='The file nothing'):
         screens.save(
-            store, OWNER, project, 'p', 'P', 'panels',
+            store, OWNER, project, 'p', 'P',
             page({'part': 'pictures', 'items': [{'file': 'nothing'}]}),
         )  # fmt: skip
-
-
-def test_only_a_page_of_panels_is_data(store: Store, project: str) -> None:
-    with pytest.raises(Refused, match='is text'):
-        screens.save(store, OWNER, project, 'p', 'P', 'markdown', page(TEXT))
-
-
-def test_a_new_page_of_html_looks_like_kairos_and_one_from_before_stays_as_it_was(
-    hub: Hub, project: str
-) -> None:
-    def shown(id: str, theme: str = 'light') -> str:
-        answer = hub.web.get(f'/api/projects/{project}/screens/{id}/page?theme={theme}')
-        assert 'sandbox allow-scripts' in answer.headers['content-security-policy']
-        return answer.text
-
-    screens.save(hub.store, OWNER, project, 'new', 'New', 'page', '<p>Mine')
-    assert shown('new').startswith('<!doctype html><html data-theme="light"><style>')
-    assert '--surface:' in shown('new') and shown('new').endswith('<p>Mine')
-    assert 'data-theme="dark"' in shown('new', '"><script>') and '<script>' not in shown('new', '"><script>')
-    screens.save(hub.store, OWNER, project, 'new', 'New', 'page', '<p>More', {})
-    assert '--surface:' in shown('new')
-    old = {'project': project, 'id': 'old', 'title': 'Old', 'kind': 'page', 'settings': {}}
-    hub.store.add('screens', **old, content='<p>Old', position=9, updated=1)
-    assert shown('old') == '<p>Old'
-    screens.save(hub.store, OWNER, project, 'old', 'Old', 'page', '<p>Still')
-    assert shown('old') == '<p>Still'

@@ -9,12 +9,12 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from kairos import address
+from kairos import address, clock
 
 type Row = dict[str, Any]
 
@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS activity (
   id INTEGER PRIMARY KEY, project TEXT NOT NULL, ticket TEXT, kind TEXT NOT NULL, text TEXT NOT NULL,
   by TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS activity_by_project ON activity (project, id);
+CREATE INDEX IF NOT EXISTS activity_by_ticket ON activity (project, ticket, id);
 CREATE TABLE IF NOT EXISTS docs (
   project TEXT NOT NULL, path TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
   version INTEGER NOT NULL, by TEXT NOT NULL, updated REAL NOT NULL, PRIMARY KEY (project, path));
@@ -60,9 +61,13 @@ CREATE TABLE IF NOT EXISTS sessions (
   name TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, waiting TEXT NOT NULL DEFAULT '',
   folder TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '', ours INTEGER NOT NULL DEFAULT 0,
   said TEXT NOT NULL DEFAULT '', cost REAL NOT NULL DEFAULT 0, started REAL NOT NULL, updated REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_by_ticket ON sessions (project, ticket);
 CREATE TABLE IF NOT EXISTS session_log (
   id INTEGER PRIMARY KEY, session TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS log_by_session ON session_log (session, id);
+-- The turns of a session whose cost the hub has counted, by mark: a report told again adds nothing.
+CREATE TABLE IF NOT EXISTS session_costs (
+  session TEXT NOT NULL, mark TEXT NOT NULL, PRIMARY KEY (session, mark));
 CREATE TABLE IF NOT EXISTS branches (
   project TEXT NOT NULL, machine TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, seen REAL NOT NULL,
   PRIMARY KEY (project, machine, name));
@@ -94,15 +99,32 @@ CREATE TABLE IF NOT EXISTS schedule (
   project TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, every TEXT NOT NULL,
   day INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL, machine TEXT NOT NULL, minutes INTEGER NOT NULL,
   cost REAL NOT NULL, due REAL NOT NULL, made REAL NOT NULL, PRIMARY KEY (project, id));
+CREATE TABLE IF NOT EXISTS lead_questions (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, lead TEXT NOT NULL, person TEXT NOT NULL,
+  asker TEXT NOT NULL, asker_lead TEXT NOT NULL, question TEXT NOT NULL,
+  read_hash TEXT NOT NULL, woke INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL,
+  told REAL, answer TEXT, answered REAL);  -- told: when it was put to the orchestrator; NULL while it waits
+CREATE INDEX IF NOT EXISTS lead_questions_by_person ON lead_questions (project, person, at);
+CREATE TABLE IF NOT EXISTS findings (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, challenger TEXT NOT NULL, kind TEXT NOT NULL,
+  words TEXT NOT NULL, at REAL NOT NULL, woke INTEGER NOT NULL DEFAULT 0,
+  told REAL);  -- what a challenger said, for the orchestrator; told: when put to it, NULL while it waits
+CREATE INDEX IF NOT EXISTS findings_by_project ON findings (project, told);
 CREATE VIRTUAL TABLE IF NOT EXISTS search
   USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
 """
 
 # What a newer version added to tables that an older one already made.
 GROWN = (
+    # What a gate covered, in an earlier version. Only `tickets.end_gates` reads it, and empties it.
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
-    ('tickets', 'repo', "TEXT NOT NULL DEFAULT ''"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
+    # Builder starts the owner allowed on this ticket on top of the project's most: each Go on adds the most.
+    ('tickets', 'room', 'INTEGER NOT NULL DEFAULT 0'),
+    # The owner said Stop at the most: nothing starts on it until the owner or the orchestrator takes it up.
+    ('tickets', 'stopped', 'INTEGER NOT NULL DEFAULT 0'),
+    # Wake-ups of this builder by a message after its end: each one is a builder start on its ticket.
+    ('sessions', 'wakes', 'INTEGER NOT NULL DEFAULT 0'),
     # Why it did not close when a session last tried, and as which state: see proven.py.
     ('tickets', 'unproven', "TEXT NOT NULL DEFAULT '{}'"),
     # When it was removed; 0: it is there. It can be brought back.
@@ -110,15 +132,12 @@ GROWN = (
     # Where the agent's own app shows a session, and the name it has there.
     ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
     ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),
-    # Why it does not show there, as it was started: a word of floor.HIDDEN. Empty: it is to show.
-    ('sessions', 'hidden', "TEXT NOT NULL DEFAULT ''"),
     # The tickets a session opened by hand had before, as project/key.
     ('sessions', 'earlier', "TEXT NOT NULL DEFAULT '[]'"),
     # Its work goes on, or may go on, outside its machine. Only its runner says when that is over.
     ('sessions', 'away', 'INTEGER NOT NULL DEFAULT 0'),
     # When one opened by hand last told its own state, by the clock of its machine.
     ('sessions', 'told_at', 'REAL NOT NULL DEFAULT 0'),
-    ('projects', 'repos', "TEXT NOT NULL DEFAULT '[]'"),
     # The kind of key behind it: a name alone does not say who speaks.
     ('asks', 'speaker', "TEXT NOT NULL DEFAULT ''"),
     ('activity', 'speaker', "TEXT NOT NULL DEFAULT ''"),
@@ -132,6 +151,10 @@ GROWN = (
     # The option of a question that is advised, and why the last answer was taken back: see asks.py.
     ('asks', 'advised', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'refused', "TEXT NOT NULL DEFAULT ''"),
+    # 1: a member of the project may answer it too. What is the owner's to decide stays 0.
+    ('asks', 'members', 'INTEGER NOT NULL DEFAULT 0'),
+    # What each option means, in the order of `options`: one sentence under its label on the card.
+    ('asks', 'explains', "TEXT NOT NULL DEFAULT '[]'"),
     # On its way: the job that brings the answer: see floor.on_its_way. `waits` is no longer read or written.
     ('asks', 'job', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'waits', "TEXT NOT NULL DEFAULT ''"),
@@ -139,7 +162,7 @@ GROWN = (
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
     # What somebody said in it: see hearing.py.
     ('jobs', 'entries', "TEXT NOT NULL DEFAULT 'null'"),
-    # The job that brings it to the lead.
+    # The job that brings it to the orchestrator.
     ('messages', 'job', "TEXT NOT NULL DEFAULT ''"),
     # Whether an answer went on its way to a session. What is older than this counts as told.
     ('asks', 'told', 'INTEGER NOT NULL DEFAULT 1'),
@@ -160,15 +183,25 @@ GROWN = (
     ('sessions', 'people', "TEXT NOT NULL DEFAULT '[]'"),
     # Of one opened by hand: whose key it took its ticket with. Empty: the owner's. NULL: not known.
     ('sessions', 'person', 'TEXT'),
-    # Of a lead: whose conversation this session is; empty is the owner's. NULL: a worker, or opened by hand.
+    # Empty: a session of the orchestrator. NULL: a worker, or opened by hand.
     ('sessions', 'lead_of', 'TEXT'),
     # Of one on a schedule: which line of that list it is, and what it may use: `minutes`, `cost`, and
     # `reached` once it used all of one. NULL: it is not on a schedule.
     ('sessions', 'schedule', 'TEXT'),
     ('sessions', 'most', "TEXT NOT NULL DEFAULT '{}'"),
+    # Of a failed session: why, as one word the hub acts on (see floor.FAILED_FOR). Empty: it did not fail.
+    ('sessions', 'failed_for', "TEXT NOT NULL DEFAULT ''"),
     # The session on a schedule that added it.
     ('tickets', 'found_by', "TEXT NOT NULL DEFAULT ''"),
-    # The lead this conversation is with. There was one before this.
+    # Of a line of the schedule. `look`: what its session looks for, beside its role. `findings`: the most
+    # one session of it adds. `days`: after so many a finding of it that nobody took up is given up; 0 is
+    # never. `by`: who put it there. `again`: sessions that failed before this moment no longer count.
+    ('schedule', 'look', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'findings', 'INTEGER NOT NULL DEFAULT 1'),
+    ('schedule', 'days', 'INTEGER NOT NULL DEFAULT 7'),
+    ('schedule', 'by', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'again', 'REAL NOT NULL DEFAULT 0'),
+    # Always the orchestrator today. An earlier version had more agents to talk to.
     ('messages', 'lead', "TEXT NOT NULL DEFAULT 'orchestrator'"),
     # And of whom: somebody the owner invited. Empty, as all from before this: the owner.
     ('messages', 'person', "TEXT NOT NULL DEFAULT ''"),
@@ -180,13 +213,13 @@ JSON_FIELDS = {
     'data',
     'earlier',
     'entries',
+    'explains',
     'most',
     'names',
     'options',
     'payload',
     'people',
     'report',
-    'repos',
     'settings',
     'unproven',
 }
@@ -222,7 +255,7 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute('PRAGMA journal_mode=WAL')
         self._db.execute('PRAGMA synchronous=NORMAL')
-        self._db.executescript(SCHEMA)
+        self._db.executescript(SCHEMA + clock.SCHEMA)
         for table, column, kind in GROWN:
             if column not in {row['name'] for row in self._db.execute(f'PRAGMA table_info({table})')}:
                 self._db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {kind}')
@@ -248,17 +281,27 @@ class Store:
                 yield
             except BaseException:
                 self._depth -= 1
-                if outer:
-                    self._db.execute('ROLLBACK')
-                else:
-                    self._db.execute(f'ROLLBACK TO {point}')
-                    self._db.execute(f'RELEASE {point}')
+                # A full disk makes SQLite roll the whole transaction back by itself: nothing is left to undo.
+                if self._db.in_transaction:
+                    if outer:
+                        self._db.execute('ROLLBACK')
+                    else:
+                        self._db.execute(f'ROLLBACK TO {point}')
+                        self._db.execute(f'RELEASE {point}')
                 raise
             self._depth -= 1
             if outer:
                 self._db.execute('COMMIT')
             else:
                 self._db.execute(f'RELEASE {point}')
+
+    def changing(self) -> bool:
+        """Whether a change is open, so that a write made now is not alone in its transaction."""
+        return self._depth > 0
+
+    def standing(self) -> bool:
+        """Whether the transaction still stands: a full disk may roll it back under a failing statement."""
+        return self._db.in_transaction
 
     def run(self, sql: str, *values: Any) -> int:
         """How many rows it changed."""
@@ -274,15 +317,23 @@ class Store:
             row = self._db.execute(sql, values).fetchone()
         return _read(row) if row else None
 
+    def _watched[T](self, table: str, where: str, values: tuple[Any, ...], write: Callable[[], T]) -> T:
+        """A write to a table. A session's goes through `clock.around`, which keeps its times."""
+        return clock.around(self, where, values, write) if table == 'sessions' else write()
+
     def add(self, table: str, **fields: Any) -> int:
         names = ', '.join(fields)
         marks = ', '.join('?' * len(fields))
-        with self._lock:
-            done = self._db.execute(
-                f'INSERT INTO {table} ({names}) VALUES ({marks})',  # noqa: S608 - names come from the code
-                [_write(name, value) for name, value in fields.items()],
-            )
-            return done.lastrowid or 0
+
+        def write() -> int:
+            with self._lock:
+                done = self._db.execute(
+                    f'INSERT INTO {table} ({names}) VALUES ({marks})',  # noqa: S608 - names come from the code
+                    [_write(name, value) for name, value in fields.items()],
+                )
+                return done.lastrowid or 0
+
+        return self._watched(table, 'id = ?', (fields.get('id'),), write)
 
     def put(self, table: str, keys: Iterable[str], **fields: Any) -> None:
         """Adds the row, or changes the one with these keys."""
@@ -290,21 +341,31 @@ class Store:
         names = ', '.join(fields)
         marks = ', '.join('?' * len(fields))
         changes = ', '.join(f'{name} = excluded.{name}' for name in fields if name not in keys)
-        with self._lock:
-            self._db.execute(
-                f'INSERT INTO {table} ({names}) VALUES ({marks}) '  # noqa: S608 - names come from the code
-                f'ON CONFLICT ({", ".join(keys)}) DO UPDATE SET {changes}',
-                [_write(name, value) for name, value in fields.items()],
-            )
+
+        def write() -> None:
+            with self._lock:
+                self._db.execute(
+                    f'INSERT INTO {table} ({names}) VALUES ({marks}) '  # noqa: S608 - names come from the code
+                    f'ON CONFLICT ({", ".join(keys)}) DO UPDATE SET {changes}',
+                    [_write(name, value) for name, value in fields.items()],
+                )
+
+        self._watched(
+            table, ' AND '.join(f'{key} = ?' for key in keys), tuple(fields.get(k) for k in keys), write
+        )
 
     def set(self, table: str, where: Row, **fields: Any) -> int:
         changes = ', '.join(f'{name} = ?' for name in fields)
         which = ' AND '.join(f'{name} = ?' for name in where)
-        return self.run(
-            f'UPDATE {table} SET {changes} WHERE {which}',  # noqa: S608 - names come from the code
-            *[_write(name, value) for name, value in fields.items()],
-            *where.values(),
-        )
+
+        def write() -> int:
+            return self.run(
+                f'UPDATE {table} SET {changes} WHERE {which}',  # noqa: S608 - names come from the code
+                *[_write(name, value) for name, value in fields.items()],
+                *where.values(),
+            )
+
+        return self._watched(table, which, tuple(where.values()), write)
 
     def index(self, project: str, kind: str, ref: str, title: str, body: str) -> None:
         self.run('DELETE FROM search WHERE project = ? AND kind = ? AND ref = ?', project, kind, ref)

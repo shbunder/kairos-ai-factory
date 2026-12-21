@@ -101,7 +101,8 @@ def clean(db: sqlite3.Connection) -> None:
     db.execute('BEGIN IMMEDIATE')
     try:
         stands = db.execute('PRAGMA user_version').fetchone()[0]
-        taken = [one for row in db.execute('SELECT id, repo, repos FROM projects') for one in _given(row)]
+        projects = _projects(db)
+        taken = [one for project in projects for one in _given(project)]
         changed = False
         if taken or stands == NEW:
             before = db.total_changes
@@ -125,14 +126,27 @@ def clean(db: sqlite3.Connection) -> None:
         db.execute(f'PRAGMA user_version = {DONE}')
 
 
-def _given(row: sqlite3.Row) -> list[tuple[str, str, str]]:
+def _projects(db: sqlite3.Connection) -> list[tuple[str, str, list[dict[str, str]]]]:
+    """Each project with its address and its further ones. A database of today's version has no further ones:
+    the column is an older version's, and it is kept only where it stands."""
+    if not _has_columns(db, 'projects', 'repo', 'repos'):
+        return [(id, repo, []) for id, repo in db.execute('SELECT id, repo FROM projects').fetchall()]
+    rows = db.execute('SELECT id, repo, repos FROM projects').fetchall()
+    return [(id, repo, json.loads(repos)) for id, repo, repos in rows]
+
+
+def _given(project: tuple[str, str, list[dict[str, str]]]) -> list[tuple[str, str, str]]:
     """The project, the name of the repository and the address, for each address that held a sign-in."""
-    id, repo, repos = row
-    each = [('', repo)] + [(one['name'], one['address']) for one in json.loads(repos)]
+    id, repo, further = project
+    each = [('', repo)] + [(one['name'], one['address']) for one in further]
     return [(id, name, address.strip()) for name, address in each if had_sign_in(address)]
 
 
 def _clean_project(db: sqlite3.Connection, id: str) -> None:
+    if not _has_columns(db, 'projects', 'repos'):
+        repo = db.execute('SELECT repo FROM projects WHERE id = ?', (id,)).fetchone()[0]
+        db.execute('UPDATE projects SET repo = ? WHERE id = ?', (bare(repo), id))
+        return
     repo, kept = db.execute('SELECT repo, repos FROM projects WHERE id = ?', (id,)).fetchone()
     repos = [{**one, 'address': bare(one['address'])} for one in json.loads(kept)]
     values = bare(repo), json.dumps(repos, ensure_ascii=False), id
@@ -207,8 +221,8 @@ def _clean_checks(db: sqlite3.Connection) -> None:
     tables = [t for t in ('main_checks', 'main_looks') if _has_columns(db, t, 'project', 'repo')]
     if not tables:  # a database of a newer version, or one that never had them: nothing to clean
         return
-    for id, repo, repos in db.execute('SELECT id, repo, repos FROM projects').fetchall():
-        addresses = [repo, *(one['address'] for one in json.loads(repos))]
+    for id, repo, further in _projects(db):
+        addresses = [repo, *(one['address'] for one in further)]
         listed = Counter(repo_key(bare(address)) for address in addresses)
         for table in tables:
             query = f'SELECT DISTINCT repo FROM {table} WHERE project = ? AND instr(repo, ?)'  # noqa: S608

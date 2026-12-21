@@ -7,16 +7,22 @@ from pathlib import Path
 import pytest
 from conftest import AGENT, Floor, git, until
 from test_agents_door import use as use_at
-from test_gates import BOX, session_on
 
 from kairos import asks, floor, projects, proven, spoken, tickets
 from kairos.errors import Refused
 from kairos.hub import _tick
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
-from kairos.who import OWNER, Who, make_key
+from kairos.who import OWNER, Who, make_key, who_has
 
 HOW = 'All checks passed'
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
+
+
+def session_on(store: Store, key: str, role: str = '') -> Who:
+    floor.hello(store, 'box', BOX)
+    id = floor.start(store, OWNER, 'thing', key, role)['id']
+    return who_has(store, make_key(store, 'agent', 'a session', 'thing', id)) or AGENT
 
 
 def sees(store: Store, machine: str = 'box', project: str = 'thing', **more: object) -> None:
@@ -124,32 +130,9 @@ def test_two_machines_that_see_different_things(
             tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
 
 
-def test_a_branch_of_a_further_repository_is_its_own(store: Store, builder: Who) -> None:
-    more = [{'name': 'kit', 'address': 'https://github.com/someone/kit.git', 'branch': 'trunk'}]
-    projects.update(store, OWNER, 'thing', repos=more)
-    tickets.edit(store, OWNER, 'thing', 'T-1', repo='kit')
-    sees(store, ahead=0)  # the branch of that name in the first repository
-    sees(store, project='thing.kit')
-    with pytest.raises(Refused, match='kit:story/T-1 not on trunk'):
-        tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
-
-
-def test_a_gate_takes_along_only_what_is_on_main(store: Store, builder: Who) -> None:
-    tickets.add(store, OWNER, 'thing', 'Both', key='G-1', type='gate', covers=['T-1'])
-    for key in ('T-1', 'G-1'):
-        tickets.move(store, OWNER, 'thing', key, 'landed')
-    sees(store)
-    with pytest.raises(Refused, match='G-1 does not close: T-1: 2 commits'):
-        tickets.move(store, AGENT, 'thing', 'G-1', 'done', HOW)
-    assert (state(store), state(store, 'G-1')) == ('landed', 'landed')
-    sees(store, ahead=0)
-    tickets.move(store, AGENT, 'thing', 'G-1', 'done', HOW)
-    assert state(store) == 'done'
-
-
 def test_there_is_no_way_around_by_adding_or_editing(store: Store, builder: Who) -> None:
     sees(store)
-    with pytest.raises(Refused, match='not on main'):
+    with pytest.raises(Refused, match='Nobody adds a ticket in Done'):  # nobody adds in a closed state
         tickets.add(store, AGENT, 'thing', 'Two', state='done', branch='story/T-1')
     with pytest.raises(Refused, match='Only people take the branch'):
         tickets.edit(store, AGENT, 'thing', 'T-1', branch='')
@@ -166,11 +149,13 @@ def test_a_ticket_is_not_proven_by_calling_its_branch_the_main_branch(store: Sto
 
 def test_a_ticket_is_not_proven_by_calling_the_main_branch_its_branch(store: Store, builder: Who) -> None:
     sees(store)
-    projects.update(store, AGENT, 'thing', settings={'branch': 'story/T-1'})
+    with pytest.raises(Refused, match="Only the owner can change a project's settings"):
+        projects.update(store, AGENT, 'thing', settings={'branch': 'story/T-1'})
+    projects.update(store, OWNER, 'thing', settings={'branch': 'story/T-1'})  # also when the owner did it
     with pytest.raises(Refused, match='Its branch is story/T-1, the main branch itself'):
         tickets.move(store, AGENT, 'thing', 'T-1', 'done', HOW)
     (said,) = store.all("SELECT text, by FROM activity WHERE kind = 'project' AND text LIKE 'The main%'")
-    assert said == {'text': 'The main branch is now story/T-1. It was main', 'by': AGENT.name}
+    assert said == {'text': 'The main branch is now story/T-1. It was main', 'by': OWNER.name}
 
 
 IN = {'landed': True, 'ahead': 0}
@@ -237,7 +222,6 @@ def test_a_branch_deleted_before_it_landed_does_not(store: Store, builder: Who, 
 
 
 def test_a_refusal_is_on_the_ticket_and_the_owner_is_asked_nothing(store: Store, builder: Who) -> None:
-    projects.update(store, OWNER, 'thing', settings={'auto': True})
     sees(store)
     for _ in range(2):
         refused(store, builder, 'T-1 does not close: 2 commits of story/T-1 not on main, as Box sees it')
@@ -246,7 +230,7 @@ def test_a_refusal_is_on_the_ticket_and_the_owner_is_asked_nothing(store: Store,
     told = [a for a in tickets.full(store, OWNER, 'thing', 'T-1')['activity'] if a['kind'] == 'unproven']
     assert [a['by'] for a in told] == [builder.name]  # once, however often it tries
     floor.end(store, builder.session or '', 'ended')
-    assert floor.dispatch(store) == ['T-1']  # nothing is held up
+    assert floor.start(store, OWNER, 'thing', 'T-1')['state'] == 'queued'  # nothing is held up
 
 
 def test_the_reason_follows_what_the_machines_see_and_goes(store: Store, builder: Who) -> None:
@@ -282,20 +266,6 @@ def test_the_reason_goes_when_the_owner_closes_it(store: Store, builder: Who) ->
     assert shown(store) == ''
 
 
-def test_a_gate_shows_what_is_missing_under_it(store: Store, builder: Who) -> None:
-    tickets.add(store, OWNER, 'thing', 'Both', key='G-1', type='gate', covers=['T-1'])
-    for key in ('T-1', 'G-1'):
-        tickets.move(store, OWNER, 'thing', key, 'landed')
-    sees(store)
-    with pytest.raises(Refused, match='G-1 does not close'):
-        proven.move(store, AGENT, 'thing', 'G-1', 'done', HOW)
-    proven.settle(store)
-    assert shown(store, 'G-1') == 'T-1: 2 commits of story/T-1 not on main, as Box sees it.'
-    sees(store, ahead=0)
-    proven.settle(store)
-    assert shown(store, 'G-1') == ''
-
-
 def test_the_orchestrator_hears_it_as_news(store: Store, builder: Who) -> None:
     projects.update(store, OWNER, 'thing', settings={'coordinator': True})
     sees(store)
@@ -315,7 +285,7 @@ def test_the_machines_that_are_on_are_asked_to_look_again(store: Store, builder:
     store.run("UPDATE machines SET seen = 0 WHERE id = 'laptop'")
     for _ in range(2):  # one that still waits there is enough
         refused(store, builder, 'asked to look again: .*try again in half a minute')
-    assert looks(store) == [{'machine': 'box', 'payload': {'space': 'thing'}}]
+    assert looks(store) == [{'machine': 'box', 'payload': {'project': 'thing'}}]
     floor.take(store, 'box')  # it may have looked before this try
     refused(store, builder, 'asked to look again')
     assert len(looks(store)) == 2

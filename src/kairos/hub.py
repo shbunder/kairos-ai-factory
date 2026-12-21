@@ -24,16 +24,17 @@ from kairos import (
     asks,
     bring,
     byhand,
+    clock,
     crew,
     decisions,
     docs,
     floor,
+    pace,
     page,
     projects,
     proven,
     schedule,
     screens,
-    sorting,
     tickets,
 )
 from kairos.door import COOKIE, STAYS, Door
@@ -53,11 +54,12 @@ POLICY = (
     "font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; "
     "form-action 'self'; frame-ancestors 'none'"
 )
-SDK = WEB / 'sdk.css'  # also the look of a page of a project's own HTML
-SEALED = (
-    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    "img-src data: blob:; font-src data:; frame-ancestors 'self'"
-)
+
+MIB = 1024 * 1024
+# The one size every request body may have. Over it, the answer is 413 and no route or key looks at the body.
+# It is the largest picture (bring.LARGEST) and the form around it, so a document, a ticket, a bundle or a
+# runner's report of any size the factory takes passes the same test. See the decision recorded for KAI-205.
+LARGEST_BODY = bring.LARGEST + MIB
 
 TEXT = {'text': str}
 
@@ -80,6 +82,7 @@ class Server(uvicorn.Server):
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
     asks.tell_sign_ins(store)
+    clock.beat(store, first=True)  # the time since the last moment the hub was seen at work is not measured
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
 
@@ -96,6 +99,9 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
 
     hub = FastAPI(title='Kairos', docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     hub.state.store = store
+    floor.end_former_leads(store)
+    floor.end_gates(store)
+    floor.shorten_reasons(store)
     hub.state.door = door
     hub.state.version = page.version(WEB)
 
@@ -103,6 +109,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     async def _refused(_: Request, no: Refused) -> JSONResponse:
         return JSONResponse({'said': no.said}, no.status)
 
+    hub.add_middleware(_Size)  # inside _Headers, so that the refusal gets its headers too
     hub.add_middleware(_Headers)
     hub.add_middleware(Front, settings=settings)
     _door_routes(hub, door, settings)
@@ -116,6 +123,8 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _removed_screen_routes(hub, store, door)
     _agent_routes(hub, store, door)
     _floor_routes(hub, store, door)
+    _pace_routes(hub, store, door)
+    _retry_routes(hub, store, door)
     _schedule_routes(hub, store, door)
     _runner_routes(hub, store, door)
     _hook_routes(hub, store, door)
@@ -131,6 +140,77 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
         return HTMLResponse(page.first(WEB, hub.state.version), headers={'Cache-Control': 'no-cache'})
 
     return hub
+
+
+class _Size:
+    """Plain ASGI. A body over its size is refused before any route or key looks at it: at once when its
+    stated length is over, else at the first piece that takes it over, and no further is read. An answer
+    that has begun is left as it is."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] != 'http':
+            await self.app(scope, receive, send)
+            return
+        limit = LARGEST_BODY
+        stated = _stated_length(scope)
+        if stated is not None and stated > limit:
+            await _too_large(scope, receive, send, limit)
+            return
+        meter = _Meter(limit, receive, send)
+        try:
+            await self.app(scope, meter.receive, meter.send)
+        except Exception:  # the route may fail on the cut-off body; that is no reason to answer 500
+            if not meter.cut:
+                raise
+        if meter.cut and not meter.begun:
+            await _too_large(scope, receive, send, limit)
+
+
+class _Meter:
+    """Counts what the route reads of the body, and cuts it off at the limit. What the route then answers is
+    dropped: the refusal is the answer."""
+
+    def __init__(self, limit: int, receive: Receive, send: Send) -> None:
+        self.limit, self._receive, self._send = limit, receive, send
+        self.read, self.cut, self.begun = 0, False, False
+
+    async def receive(self) -> Message:
+        if self.cut:
+            return {'type': 'http.disconnect'}
+        message = await self._receive()
+        if message['type'] == 'http.request':
+            self.read += len(message.get('body', b''))
+            if self.read > self.limit:
+                self.cut = True
+                return {'type': 'http.disconnect'}
+        return message
+
+    async def send(self, message: Message) -> None:
+        if self.cut and not self.begun:
+            return
+        if message['type'] == 'http.response.start':
+            self.begun = True
+        await self._send(message)
+
+
+def _stated_length(scope: Scope) -> int | None:
+    """None when there is none, or it is not a number; the counting in `_Size` is what holds then."""
+    for name, value in scope['headers']:
+        if name == b'content-length':
+            return int(value) if value.isdigit() else None
+    return None
+
+
+async def _too_large(scope: Scope, receive: Receive, send: Send, limit: int) -> None:
+    answer = JSONResponse(
+        {'said': f'That is too large: this address takes at most {limit // MIB} MiB.'},
+        413,
+        headers={'Connection': 'close'},
+    )
+    await answer(scope, receive, send)
 
 
 class _Headers:
@@ -169,15 +249,16 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
     waits: dict[str, list[tuple[str, str]]] = {}
     while not over.wait(every):
         steps = (
+            clock.beat,  # first: a stretch since the last beat is a gap, before the steps write anything
             proven.settle,
             schedule.hold,
+            schedule.give_up,
             schedule.start,  # before the tickets, which would take each place that comes free
-            floor.dispatch,
+            floor.hand_out,  # after the schedule, whose sessions go first; before the news of it
             floor.wake,
             floor.tell_ceilings,
             floor.tell_overturned,
             floor.tell_answers,
-            floor.tell_no_gate,
             byhand.tidy,
         )
         for step in steps:
@@ -289,10 +370,6 @@ def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -
         given = only(told, {'address': str, 'name': str})
         return crew.invite(store, who, given.get('address', ''), given.get('name', ''), settings.owner_email)
 
-    @hub.post('/api/projects/{project}/leads')
-    def add_leads(project: str, told: Json, who: Who = owner) -> Row:
-        return crew.add_leads(store, who, project, only(told, {'lead': str}).get('lead', ''))
-
     @hub.put('/api/people/{id}/projects/{project}')
     def let_into(id: str, project: str, told: Json, who: Who = owner) -> Row:
         crew.let_into(store, who, id, project, only(told, {'role': str}).get('role', ''))
@@ -316,21 +393,14 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 {
                     **p,
                     'team': crew.team(store, p),
-                    'missing_leads': [
-                        {
-                            k: crew.agent({'agents': [one]}, one['id'])[k]
-                            for k in ('id', 'name', 'about', 'colour')
-                        }
-                        for one in crew.missing_leads(p['settings'])
-                    ],
                     'role': who.roles.get(p['id'], 'owner'),
-                    'kinds': sorting.every(p['settings']),
                     'week': decisions.week(store, p['id']),
+                    'reserve_gap': floor.reserve_gap(store, p['settings']) if who.owner else '',
                 }
                 for p in projects.overview(store, who)
             ],
             'asks': [
-                {**a, 'yours': asks.may_answer(store, who, a), 'owners': asks.owners_alone(store, a)}
+                {**a, 'yours': asks.may_answer(store, who, a), 'owners': asks.owners_alone(a)}
                 for a in asks.waiting(store, who)
             ],
             'on_its_way': [{**a, 'on_its_way': True} for a in floor.on_its_way(store, who)],
@@ -350,7 +420,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def update(project: str, told: Json, who: Who = owner) -> Row:
         changed = projects.update(store, who, project, **only(told, projects.CHANGE))
         asks.tell_sign_ins(store)
-        floor.renew_leads(store, project)
+        floor.tell_ceilings(store)  # a raised number takes its questions away at once
         return changed
 
     @hub.get('/api/projects/{project}/activity')
@@ -528,16 +598,6 @@ def _screen_routes(hub: FastAPI, store: Store, door: Door) -> None:
         screens.remove_entry(store, who, project, id, entry)
         return {'ok': True}
 
-    @hub.get('/api/projects/{project}/screens/{id}/page')
-    def page(project: str, id: str, theme: str = 'dark', who: Who = person) -> HTMLResponse:
-        """The project's own HTML. Sealed by this header, also when somebody opens the address itself."""
-        one = screens.get(store, who, project, id)
-        look = ''
-        if one['settings'].get('style') == 'kairos':
-            theme = 'light' if theme == 'light' else 'dark'
-            look = f'<!doctype html><html data-theme="{theme}"><style>{SDK.read_text("utf-8")}</style>'
-        return HTMLResponse(look + one['content'], headers={'Content-Security-Policy': SEALED})
-
     @hub.post('/api/projects/{project}/files')
     def upload(project: str, file: Annotated[UploadFile, File()], who: Who = person) -> Row:
         data = file.file.read(bring.LARGEST + 1)
@@ -587,9 +647,24 @@ def _agent_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return {'id': bring.picture(store, who, who.project or '', file.filename or '', kind, data)}
 
 
+def _pace_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    person = _person(door)
+
+    @hub.get('/api/projects/{project}/pace')
+    def pace_of(project: str, who: Who = person) -> Row:
+        """How fast the work goes, from the board's activity (see pace.py). Whoever may see the board."""
+        who.may_use(project)
+        return pace.flow(store, project)
+
+
 def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
     person = _person(door)
+
+    @hub.get('/api/projects/{project}/time')
+    def time_per_week(project: str, who: Who = person) -> list[Row]:
+        who.may_use(project)
+        return clock.weeks(store, project)
 
     @hub.get('/api/projects/{project}/sessions')
     def all(project: str, who: Who = person) -> list[Row]:
@@ -618,13 +693,21 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return floor.branches(store, who, project)
 
     @hub.get('/api/projects/{project}/thread')
-    def thread(project: str, lead: str = crew.ORCHESTRATOR, who: Who = person) -> Row:
-        return floor.conversation(store, who, project, lead)
+    def thread(project: str, who: Who = owner) -> Row:
+        return floor.conversation(store, who, project)
 
     @hub.post('/api/projects/{project}/thread')
-    def talk(project: str, told: Json, lead: str = crew.ORCHESTRATOR, who: Who = owner) -> Row:
-        floor.talk(store, who, project, only(told, TEXT).get('text', ''), lead)
+    def talk(project: str, told: Json, who: Who = owner) -> Row:
+        floor.talk(store, who, project, only(told, TEXT).get('text', ''))
         return {'ok': True}
+
+
+def _retry_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    person = _person(door)
+
+    @hub.post('/api/sessions/{id}/retry')
+    def retry(id: str, who: Who = person) -> Row:
+        return floor.retry(store, who, id)
 
 
 def _schedule_routes(hub: FastAPI, store: Store, door: Door) -> None:
@@ -649,6 +732,10 @@ def _schedule_routes(hub: FastAPI, store: Store, door: Door) -> None:
         schedule.remove(store, who, project, id)
         return {'ok': True}
 
+    @hub.post(base + '/{id}/again')
+    def again(project: str, id: str, who: Who = owner) -> Row:
+        return schedule.again(store, who, project, id)
+
 
 def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     known = _runner(door)
@@ -669,7 +756,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def report(told: Json, name: str = known) -> Row:
         floor.check_version(store, name, told)
         floor.report(store, name, told)
-        return {'repos': _repos(store), 'stay': floor.staying(store, name)}
+        return {'repos': _repos(store)}
 
     @hub.post('/api/runner/take')
     async def take(request: Request, name: str = machine) -> list[Row]:
@@ -685,7 +772,8 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/runner/jobs/{id}')
     def finished(id: str, told: Json, name: str = machine) -> Row:
-        floor.finished(store, name, id, str(told.get('error', '')), told.get('away') is True)
+        reason = str(told.get('reason') or '')
+        floor.finished(store, name, id, str(told.get('error', '')), told.get('away') is True, reason)
         return {'ok': True}
 
     @hub.post('/api/runner/sessions/{id}')
@@ -694,7 +782,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/runner/sessions/{id}/key')
     def session_key(id: str, name: str = machine) -> Row:
-        return {'key': floor.new_key(store, name, id), 'told': floor.told_up_to(store, id)}
+        return {'key': floor.new_key(store, name, id)}
 
 
 def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
@@ -720,6 +808,8 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
             held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
             if (row['answered'] is not None and not held) or store.over or time.monotonic() > until:
                 settled = row['answer'] == asks.ELSEWHERE and not row['answered_by']
+                if row['answered'] is not None and not held:
+                    floor.handed(store, row)  # from now on the answer is the program's, not words for it
                 return {'answer': None if held else row['answer'], **({'settled': True} if settled else {})}
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
 
@@ -731,22 +821,17 @@ def _repos(store: Store) -> list[Row]:
         project = projects.get(store, row['id'])
         done = tickets.closed_keys(store, row['id'])
         branches = store.all(
-            "SELECT key, branch, repo, session FROM tickets WHERE project = ? AND branch != ''", row['id']
+            "SELECT key, branch, session FROM tickets WHERE project = ? AND branch != ''", row['id']
         )
-        for its in projects.places(project):
-            closed = [
-                t['branch']
-                for t in branches
-                if t['key'] in done and t['repo'] == its['name'] and not t['session']
-            ]
-            out.append(
-                {
-                    'id': its['space'],
-                    'repo': its['address'],
-                    'branch': its['branch'],
-                    'closed': closed,
-                }
-            )
+        closed = [t['branch'] for t in branches if t['key'] in done and not t['session']]
+        out.append(
+            {
+                'id': project['id'],
+                'repo': project['repo'],
+                'branch': project['settings']['branch'],
+                'closed': closed,
+            }
+        )
     return out
 
 

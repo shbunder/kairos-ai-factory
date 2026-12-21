@@ -1,5 +1,7 @@
 """The tools a Claude session gets. The same rules as the web page, through the same functions."""
 
+import asyncio
+import time
 from typing import Any
 
 from fastmcp import FastMCP
@@ -7,7 +9,21 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from kairos import asks, bring, decisions, docs, floor, projects, proven, screens, sdk, sorting, tickets
+from kairos import (
+    asks,
+    bring,
+    clock,
+    decisions,
+    docs,
+    floor,
+    pace,
+    projects,
+    proven,
+    schedule,
+    screens,
+    sdk,
+    tickets,
+)  # fmt: skip
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.given import only
@@ -52,10 +68,6 @@ def _brief(ticket: Row) -> Row:
         'waits_for',
         'at_ceiling',
         'unproven',
-        'covers',
-        'gate',
-        'no_gate',
-        'repo',
         'assignee',
         'has',
     )
@@ -106,20 +118,21 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         id: str, name: str, about: str, repo: str, settings: dict[str, Any] | None = None
     ) -> Row:
         """Adds a project to the factory. States, unless you give others: idea and ready (backlog),
-        building, built and landed (active), done and dropped (closed). `repo`: the address of its
+        building and built (active), done and dropped (closed). `repo`: the address of its
         repository. Of an https address leave out what stands before an @, which can be a password or a
         token; in one for ssh the name stays, as in git@host:path.
 
         `settings` may hold: prefix (for ticket keys), states (a list of {id, title, column: backlog |
-        active | closed}), at_most ({state: number}), sessions_per_ticket and sessions_per_day (the most
-        Kairos starts; only the owner changes them), branch, setup (makes a fresh copy ready to work in),
+        active | closed}), at_most ({state: number}), builder_starts_per_ticket and sessions_per_day (the most
+        Kairos starts: builder starts on one ticket, and sessions in a day; only the owner changes them),
+        branch, setup (makes a fresh copy ready to work in),
         check (the command), land (how finished work reaches the main branch, in words), machine, agent
         (the coding agent; only the owner changes it), permission_mode, workers ({state: agent}),
-        agents (a list of {id, name, machine, at_once, lead, about}; the id is the role, with its text in the
-        document roles/<id>; `lead`: people talk to it, and it gets no tickets; `about`: what they go to it
-        for, in one line; only the owner changes them; left out, a new project has the standard ones),
-        decision_kinds (which decisions are the owner's; only the owner changes them), auto (start
-        sessions by itself)."""
+        agents (a list of {id, name, machine, at_once}; the id is the role, with its text in the document
+        roles/<id>; the orchestrator is always one of them, and gets no tickets; only the owner changes
+        them; left out, a new project has the standard ones).
+
+        Get them right here: after this, only the owner changes a project's settings, on the page."""
         made = projects.create(store, who(), id, name, about, repo, settings)
         asks.tell_sign_ins(store)
         return made
@@ -129,10 +142,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         project: str,
         name: str | None = None,
         about: str | None = None,
-        settings: dict[str, Any] | None = None,
     ) -> Row:
-        """Changes a project. Only the settings you give change."""
-        return projects.update(store, who(), project, name=name, about=about, settings=settings)
+        """Changes a project's name and what it is about. Its settings only the owner changes, on the page."""
+        return projects.update(store, who(), project, name=name, about=about)
 
     @mcp.tool(annotations=look)
     def board(project: str = '', state: str = '', include_closed: bool = False) -> Row:
@@ -144,9 +156,10 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         closed = tickets.closed_keys(store, id)
         every = floor.board(store, me, id)
         rows = [t for t in every if include_closed or t['key'] not in closed or state]
-        free = sorted(
+        far = {s['id']: n for n, s in enumerate(projects.get(store, id)['settings']['states'])}
+        free = sorted(  # the order in which Kairos hands them out: the nearest to done first
             (t for t in every if t['why'] and t['why']['starts']),
-            key=lambda t: (t['priority'], t['position']),
+            key=lambda t: (-far.get(t['state'], -1), t['priority'], t['position']),
         )
         return {
             'tickets': [_brief(t) for t in rows if not state or t['state'] == state],
@@ -154,6 +167,21 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             'ready': [t['key'] for t in tickets.ready(store, me, id)],
             'closed': len(closed),
         }
+
+    @mcp.tool(name='pace', annotations=look)
+    def pace_of(project: str = '') -> Row:
+        """How fast the project's work goes, from its board's own activity.
+        `weeks`: stories finished per week, the newest first. `closed_by_kairos` counts apart those a move of
+        Kairos itself closed (a version that starts closes many at one moment).
+        `finished`: stories people or agents finished, and the median time from ready to done of those
+        (`timed` of them). `states`: each state's median and total time over the stretches that are timed,
+        how many tickets stand in it now, and how many stretches are not timed.
+        `holes`: what the activity does not show, counted: tickets whose starting state is not kept, tickets
+        with no record, stretches begun or ended by a move of Kairos, and finished stories with no record of
+        when they became ready. Nothing before `since`, the first line of the board, is known."""
+        me, id = who(), here(project)
+        me.may_use(id)
+        return pace.flow(store, id)
 
     @mcp.tool(annotations=look)
     def ticket(key: str, project: str = '') -> Row:
@@ -172,32 +200,22 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         area: str = '',
         priority: int = 3,
         blocked_by: list[str] | None = None,
-        covers: list[str] | None = None,
-        gate: str = '',
-        repo: str = '',
         assignee: str = '',
         project: str = '',
     ) -> Row:
-        """Adds a ticket: type story, bug, finding, task or gate; priority 1 (first) to 5. `key` only when
+        """Adds a ticket: type story, bug, finding or task; priority 1 (first) to 5. `key` only when
         the ticket already had one. Without a state it starts in the backlog. `search` first: no doubles.
 
-        A gate is a ticket over the tickets it `covers`: work that is landed and tested as one. It can be
-        worked on once all of them came as far as the gate stands, and when it is done they are done with
-        it. `gate` puts a new ticket under a gate that is there, such as a finding from its test. `repo`: for
-        a project with several repositories, the name of the one this ticket is for; `project` lists them.
+        A session Kairos started adds in the first state only. Nobody adds in a closed state, or past a
+        state's limit.
         `assignee`: who it is for: an agent's id, or a person's, such as `@owner`. Left out, where
         it stands says who is next."""
         me, id = who(), here(project)
         fields = {
             'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone, 'area': area,
-            'priority': priority, 'blocked_by': blocked_by or [], 'covers': covers or [], 'repo': repo,
-            'assignee': assignee,
+            'priority': priority, 'blocked_by': blocked_by or [], 'assignee': assignee,
         }  # fmt: skip
-        with store.change():
-            made = tickets.add(store, me, id, title, key, state, **fields)
-            if gate:
-                over = tickets.get(store, id, gate)
-                tickets.edit(store, me, id, gate, covers=[*over['covers'], made['key']])
+        made = tickets.add(store, me, id, title, key, state, **fields)
         return _brief(made)
 
     @mcp.tool(annotations=change)
@@ -226,26 +244,37 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         priority: int | None = None,
         blocked_by: list[str] | None = None,
         branch: str | None = None,
-        covers: list[str] | None = None,
-        repo: str | None = None,
         assignee: str | None = None,
         project: str = '',
     ) -> Row:
-        """Changes what a ticket says. Only what you give changes. `covers`: all tickets under a gate.
-        `repo`: which of the project's repositories it is for, by name; '' is the first. `assignee`: who it
-        is for: an agent's id, a person's such as `@owner`, or '' for whoever is next where it stands."""
+        """Changes what a ticket says. Only what you give changes. `assignee`: who it is for: an agent's
+        id, a person's such as `@owner`, or '' for whoever is next where it stands."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
-            'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch, 'covers': covers,
-            'repo': repo, 'assignee': assignee,
+            'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch,
+            'assignee': assignee,
         }  # fmt: skip
         return _brief(tickets.edit(store, who(), here(project), key, **fields))
+
+    @mcp.tool(annotations=change)
+    def mark_phase(phase: str) -> str:
+        """Says what this session does now, for the time its ticket shows: `checks` just before the project's
+        own check runs, and `working` when it is over. One call each. A wait for a person or a hold brings it
+        back to working by itself. A session that does not say it counts all its time as working."""
+        me = who()
+        if me.scheduled:
+            raise Refused('A session on a schedule adds findings and comments, and no more.')
+        if not me.session or me.reads_only:  # a challenger works on no ticket
+            raise Refused('Only a session that works on a ticket says its phase.')
+        clock.mark(store, me.session, phase)
+        return 'Noted.'
 
     @mcp.tool(annotations=change)
     def move_ticket(key: str, state: str, why: str = '', project: str = '') -> Row:
         """Moves a ticket to another state, with one plain sentence on why or how it was proven. To
         close one, that sentence is needed and its branch must be on the main branch, as a machine sees it. If
-        not, this says why, and the ticket shows it until that is gone."""
+        not, this says why, and the ticket shows it until that is gone. A state the owner marks is the
+        owner's: only the owner moves a ticket into it or past it."""
         return _brief(proven.move(store, who(), here(project), key, state, why))
 
     @mcp.tool(annotations=change)
@@ -280,7 +309,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     ) -> Row:
         """Writes a document in Markdown. `version`: the one you read before changing it, so nobody's change
         is lost; 0 for a new one. Earlier versions are kept. Paths: how-we-work, design/…, decisions/…,
-        research/…, roles/builder (this project's own version of a role)."""
+        research/…. What sessions are told (roles/…) only the owner writes, on the page."""
         saved = docs.save(store, who(), here(project), path, body, title, version)
         return {k: saved[k] for k in ('path', 'title', 'version')}
 
@@ -289,7 +318,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         """An address that takes in files for one hour: many documents, tickets or pictures at once, without
         writing them out in a tool call. POST JSON {docs: [{path, body, title}], tickets: [the fields of
         add_ticket, each with a key]} to it; what is already there is left alone. A picture goes to the same
-        address with /picture behind it, as the form field `file`, and gives an id for a gallery entry.
+        address with /picture behind it, as the form field `file`, and gives the id a screen shows it by.
         The address holds a key: it goes in a file only you can read, never in a command."""
         word = bring.open_for(store, who(), here(project))
         base = str(get_http_request().base_url).rstrip('/').removesuffix('/mcp')
@@ -304,38 +333,53 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     def ask_owner(
         question: str,
         advice: str = '',
-        options: list[str] | None = None,
+        options: list[dict[str, str]] | None = None,
         ticket: str = '',
         session: str = '',
         project: str = '',
         advised: str = '',
+        members: bool = False,
     ) -> Row:
         """Asks the owner to decide something. They read it on a phone, between other things, and have not
         opened the ticket or the code. Ask only what you may not or cannot decide yourself.
 
         `question`: one real question, on one line, at most 200 characters. Name what changes for them, not
-        how it is built; no names from the code. `options`: two to four answers, at most 80 characters each,
-        first the one you advise. Each says what will happen, so that it can be picked without the rest.
-        `advice`: at most 700 characters: what happens now, which answer you advise and why, and what each
-        other answer costs.
+        how it is built. A name from the code is refused: say what the thing does. `options`: two to four
+        answers, first the one you advise, each `{"label": ..., "description": ...}`. `label`: one to five
+        words, at most 40 characters: what they pick. `description`: one sentence, at most 140 characters:
+        what happens when they pick it. They can always answer in their own words, so add no "other".
+        `advice`: at most 400 characters, and only what they need to choose: what happens now, and why you
+        advise the first answer.
 
         Not: "To decide: a failing check makes no finding when the owner's setting closes every open state",
         with "Yes, do this". But: "Tests on the main branch fail, and only you may add tickets. How do you
-        want to hear of it?", with "Only a warning above the board" and "Add a ticket all the same".
+        want to hear of it?", with `{"label": "Warn me on the board", "description": "A warning stands
+        above the board until the tests pass; no ticket is made."}` and `{"label": "Add a ticket anyway",
+        "description": "Kairos adds one ticket for the failing tests, although only you add tickets."}`.
 
-        `advised`: the one option you advise, the same text as in `options`. The card marks it, and the first
+        `members`: true only for a question about the work itself that a member of the project may answer
+        as well as the owner, such as how something is shown to be done. Never for what is the owner's: what
+        users notice, what cannot be undone, what "done" means, putting a version live, spending money,
+        deleting data, installing a new Kairos.
+
+        `advised`: the label of the one option you advise. The card marks it, and the first
         answer the owner gives wins. The answer comes back to a session Kairos started; another session reads
         it with `answer`."""
+        given = [only(one, asks.OPTION) for one in options or []]
+        if any(set(one) != set(asks.OPTION) for one in given):
+            raise Refused(f'Each of `options` has a `label` and a `description`.{asks.HOW}')
         ask = asks.ask(
             store,
             who(),
             here(project),
             question,
             advice,
-            options,
+            [one.get('label', '') for one in given],
             ticket or None,
             session or None,
             advised=advised,
+            explains=[one.get('description', '') for one in given],
+            members=members,
         )
         return {
             'id': ask['id'],
@@ -343,58 +387,90 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         }
 
     @mcp.tool(annotations=change)
+    async def ask_orchestrator(question: str, project: str = '') -> Row:
+        """Asks the orchestrator of this project something, or tells it something, from a session the owner
+        opened by hand. The words stand in the orchestrator's log with the name of this session. They are
+        this session's, never the owner's yes: the orchestrator answers and advises. A session Kairos started
+        asks `ask_owner` instead.
+
+        Waits up to half a minute for the answer. If it has none yet, go on, and call `orchestrator_answer`
+        with `id` and `read`. An orchestrator that is not at work is woken only where Kairos allows it; where
+        it does not, the question waits, and the orchestrator is told it once that changes."""
+        me, here_id = who(), here(project)
+        asked = await asyncio.to_thread(floor.ask_orchestrator, store, me, here_id, question)
+        if asked['waits']:  # kept for the orchestrator: nothing to wait for now
+            found = floor.orchestrator_reply(store, me, asked['id'], asked['read'])
+            told = (
+                f'The orchestrator is not at work, and may not be woken up now: {asked["waits"]}. The'
+                ' question waits, and the orchestrator is told it once that changes. Call'
+                ' orchestrator_answer with id and read for the answer.'
+            )
+            return {**found, 'read': asked['read'], 'told': told}
+        until = time.monotonic() + floor.WAIT
+        while True:
+            after = store.count
+            found = floor.orchestrator_reply(store, me, asked['id'], asked['read'])
+            if found['answer'] is not None or store.over or time.monotonic() >= until:
+                break
+            await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
+        if found['answer'] is None:
+            told = 'No answer yet. Go on, and call orchestrator_answer with id and read when you need it.'
+        else:
+            told = "The orchestrator answered. Its words are advice, not the owner's yes."
+        return {**found, 'read': asked['read'], 'told': told}
+
+    @mcp.tool(annotations=look)
+    def orchestrator_answer(id: str, read: str) -> Row:
+        """The answer of the orchestrator to a question of `ask_orchestrator`, with the `id` and `read` that
+        call gave. `answer` is empty while it has not answered. The words are the orchestrator's advice, not
+        the owner's."""
+        return floor.orchestrator_reply(store, who(), id, read)
+
+    @mcp.tool(annotations=change)
+    def answer_question(id: str, answer: str) -> Row:
+        """Answers a question that a session put to you with `ask_orchestrator`, by its number. Only the
+        orchestrator answers it, once. Your answer stands in your log with the name of the session, and the
+        session reads it. Anything you say without this call is not an answer."""
+        return floor.answer_question(store, who(), id, answer)
+
+    @mcp.tool(annotations=change)
+    def challenge(document: str, question: str, project: str = '') -> Row:
+        """Asks for a fresh look at a document of this project, by a challenger that knows nothing of this
+        conversation. It gets the document and `question`, and nothing else. It looks for what is wrong or
+        missing, and changes nothing. Its findings come back to you, whole, as its words, once it is over.
+        `document`: the path of the document, such as decisions/one. Its findings are advice: say to the
+        owner which you agree with, which not, and why. Only the owner and the orchestrator ask this.
+        """
+        one = floor.challenge(store, who(), here(project), document, question)
+        return {k: one[k] for k in ('id', 'name', 'machine', 'state')}
+
+    @mcp.tool(annotations=change)
     def record_decision(
         what: str,
         why: str,
-        kind: str = '',
         options: list[str] | None = None,
         ticket: str = '',
         session: str = '',
         project: str = '',
-        question: str = '',
-        answers: list[str] | None = None,
     ) -> Row:
-        """For a choice that others must know of: call this before you act on it. `what`: what you would do,
-        as one statement. `why`: your reason. `options`: what else you could do. `kind`: the id of one of the
-        kinds that `decisions` lists, such as `how` for how something is built behind what users see, and
-        `product` for what they notice. `unclear` only when you looked and none fits.
+        """Writes down a choice you made that others must know of. `what`: what you decided, as one statement.
+        `why`: your reason. `options`: what else you could have done. The owner sees it on the page and can
+        overturn it.
 
-        `question` and `answers`: only for what is the owner's to decide, also when it is `unclear`. They are
-        what the owner reads, so write them as `ask_owner` says for its `question` and `options`.
-
-        Kairos then says who decides. `decided` true: it is written down as yours, go on. False: it is the
-        owner's, who has the question now. Do not act on it, and do not record it again in other words."""
-        one = decisions.record(
-            store, who(), here(project), what, why, kind, options, ticket, session, question, answers
-        )
-        if one['state'] == 'waiting':
-            told = (
-                'Not decided. This one is for the owner, who sees it now. Do not act on it before the answer:'
-                ' stop here if you cannot go on without it. The answer comes to a session Kairos started;'
-                ' another one reads it with `answer`.'
-            )
-            return {
-                'id': one['id'],
-                'decided': False,
-                'because': one['sent'],
-                'ask': one['ask'],
-                'told': told,
-            }
-        by = one['decided_by']['name']
-        return {'id': one['id'], 'decided': True, 'told': f'Written down as decided by {by}. Go on.'}
+        This asks nobody. What is the owner's to decide goes to them with `ask_owner`, before you act on it:
+        what users notice, what cannot
+        be undone, what "done" means, putting a version live, spending money, deleting data, and installing a
+        new Kairos."""
+        one = decisions.record(store, who(), here(project), what, why, options, ticket, session)
+        return {'id': one['id'], 'told': f'Written down as decided by {one["decided_by"]["name"]}.'}
 
     @mcp.tool(annotations=look, name='decisions')
     def list_decisions(project: str = '', limit: int = 30) -> Row:
-        """The kinds of decision here, with whether each is the `owner`'s, and the last decisions: what was
-        decided, why, by whom, and what the owner overturned (`instead` then holds)."""
-        me, id = who(), here(project)
-        rows = decisions.every(store, me, id, limit=max(1, min(limit, 200)))
-        keep = ('id', 'state', 'ticket', 'what', 'why', 'kind', 'answer', 'instead', 'decided_by', 'at')
-        kinds = sorting.every(projects.get(store, id)['settings'])
-        return {
-            'kinds': [{k: one[k] for k in ('id', 'name', 'owner')} for one in kinds],
-            'decisions': [{k: row[k] for k in keep if row[k]} for row in rows],
-        }
+        """The last decisions: what was decided, why, by whom, and what the owner overturned (`instead` then
+        holds)."""
+        rows = decisions.every(store, who(), here(project), limit=max(1, min(limit, 200)))
+        keep = ('id', 'state', 'ticket', 'what', 'why', 'answer', 'instead', 'decided_by', 'at')
+        return {'decisions': [{k: row[k] for k in keep if row[k]} for row in rows]}
 
     @mcp.tool(annotations=look)
     def answer(id: str) -> Row:
@@ -402,6 +478,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         that was the owner. If not, a member of the project answered, whose word is not the owner's."""
         me, ask = who(), asks.get(store, id)
         me.may_use(ask['project'])
+        if me.reads_only:  # a challenger sees no question, as `questions` shows it none
+            raise Refused('A challenger sees no question.', 403)
         return {
             **{k: ask[k] for k in ('question', 'answer', 'answered_by')},
             'by_owner': asks.by_owner(ask),
@@ -415,8 +493,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     @mcp.tool(annotations=look)
     def sessions(project: str = '') -> Row:
         """The sessions on this project, the machines with whether they are on, and the branches. `who` has
-        the session: an agent, or a person who opened it by hand. `doing`: its ticket, or for a lead
-        orchestrating or in conversation."""
+        the session: an agent, or a person who opened it by hand. `doing`: its ticket, or
+        orchestrating."""
         me, id = who(), here(project)
         keep = (
             'id',
@@ -443,8 +521,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=change)
     def start_session(key: str, role: str = '', machine: str = '', words: str = '', project: str = '') -> Row:
-        """Lets an agent work on a ticket, in a new session. `role`: the agent's id, such as builder,
-        reviewer or tester. Left out, the agent and the machine follow from the ticket. `words`: anything
+        """Lets an agent work on a ticket, in a new session. `role`: the agent's id, such as builder
+        or reviewer. Left out, the agent and the machine follow from the ticket. `words`: anything
         extra it must know."""
         one = floor.start(store, who(), here(project), key, role, machine, words)
         return {k: one[k] for k in ('id', 'name', 'machine', 'state')}
@@ -463,15 +541,47 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         floor.stop(store, who(), id)
         return 'Stopping.'
 
+    @mcp.tool(annotations=change, name='schedule')
+    def the_schedule(
+        name: str = '',
+        role: str | None = None,
+        look: str | None = None,
+        every: str | None = None,
+        day: int | None = None,
+        at: str | None = None,
+        zone: str | None = None,
+        minutes: int | None = None,
+        cost: float | None = None,
+        findings: int | None = None,
+        days: int | None = None,
+        remove: bool = False,
+        project: str = '',
+    ) -> Row:
+        """The sessions on a schedule: the upkeep of the project that starts at a set time, looks, and adds
+        findings. Without `name`: the list as it is, and under `agents` how many lines and dollars a day the
+        owner lets you keep on it. With `name`: puts that line on, or changes the one of that name; with
+        `remove` takes it off.
+
+        `role`: an agent of the project that has a role text. `look`: what this one looks
+        for, in plain words. `every`: day, week or month; `day`: 0 (Monday) to 6, or 1 to 28 of the month;
+        `at`: like 06:30, in the time zone `zone`. `minutes` and `cost` (dollars): the most one session of
+        it uses; you must give a cost. `findings`: the most one session adds, 1 to 5. `days`: after so many
+        a finding nobody took up is given up; 0 is never."""
+        chosen = {
+            'role': role, 'look': look, 'every': every, 'day': day, 'at': at, 'zone': zone,
+            'minutes': minutes, 'cost': cost, 'findings': findings, 'days': days,
+        }  # fmt: skip
+        given = {k: float(v) if k == 'cost' else v for k, v in chosen.items() if v is not None}
+        return schedule.put(store, who(), here(project), name, given, remove)
+
     @mcp.tool(annotations=look)
     def project_screens(screen: str = '', project: str = '') -> Row:
-        """The screens of this project, and the kinds there are. Every project has the screen `links`. With
+        """The screens of this project, and what one is made of. Every project has the screen `links`. With
         `screen`: that one, with what is on it and the id of each entry."""
         if screen:
             return screens.get(store, who(), here(project), screen)
         return {
             'screens': screens.every(store, who(), here(project)),
-            'kinds': screens.KINDS,
             'panels': sdk.WHAT,
         }
 
@@ -479,31 +589,30 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     def save_screen(
         id: str,
         title: str,
-        kind: str,
-        content: str | dict[str, Any] = '',
+        content: str | dict[str, Any],
         settings: dict[str, Any] | None = None,
         project: str = '',
     ) -> str:
-        """Adds or changes a screen of the project. The kind `panels` is for most: `content` says which panels
-        stand where and what is in them, from the parts that `project_screens` gives. Others: scores, table,
-        gallery, markdown, or page (its own HTML, in a sealed frame). `settings.about` is one line under the
-        title. `settings.kept_by` is the id of the agent that keeps it true, and `settings.changes` says when,
-        in one line. Without `settings` they stay as they are. One that was removed is back, with what was on
+        """Adds or changes a screen of the project. `content` says which panels stand where and what is in
+        them, from the parts that `project_screens` gives. `settings.about` says in one line what it is.
+        `settings.kept_by` is the id of the agent that keeps it true, and `settings.changes` says when, in
+        one line. Without `settings` they stay as they are. One that was removed is back, with what was on
         it. Not for a list of links: every project has the screen `links` for those."""
-        screens.save(store, who(), here(project), id, title, kind, content, settings)
+        screens.save(store, who(), here(project), id, title, content, settings)
         return f'The screen {title} is there.'
 
     @mcp.tool(annotations=change)
     def post_to_screen(screen: str, data: dict[str, Any], id: str = '', project: str = '') -> str:
-        """Adds one entry to a scores, table, gallery or links screen. The same id again replaces it. A
-        page kept elsewhere, such as a Claude artifact, goes on the screen `links`: title, link, text."""
+        """Adds one entry to a screen: its part `entries` shows them, the newest first, one row each by
+        column name. The same id again replaces it. A page kept elsewhere, such as a Claude artifact, goes
+        on the screen `links`: title, link, text."""
         return screens.put_entry(store, who(), here(project), screen, data, id)
 
     @mcp.tool(annotations={**change, 'destructiveHint': True})
     def remove_screen(screen: str, why: str, project: str = '') -> str:
         """Takes a screen away that shows nothing true any more, or that another one replaced. `why`: in one
-        line, for who looks for it. Who may: a lead, and the agent that keeps it. `save_screen` with the same
-        id brings it back."""
+        line, for who looks for it. Who may: the orchestrator, and the agent that keeps it. `save_screen`
+        with the same id brings it back."""
         screens.remove(store, who(), here(project), screen, why)
         return f'The screen {screen} is gone. It can be brought back.'
 

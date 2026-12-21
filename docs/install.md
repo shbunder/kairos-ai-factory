@@ -7,7 +7,7 @@ On Linux with systemd, as your own user:
 ```sh
 uv tool install git+https://github.com/shbunder/kairos-ai-factory
 git clone https://github.com/shbunder/kairos-ai-factory && cd kairos-ai-factory
-mkdir -p ~/.config/systemd/user && cp deploy/* ~/.config/systemd/user/
+mkdir -p ~/.config/systemd/user && cp deploy/kairos-*.service deploy/kairos-*.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now kairos-hub kairos-backup.timer
 loginctl enable-linger      # keep going when you are not logged in
@@ -29,19 +29,33 @@ systemctl --user enable --now kairos-runner
 | `repos` | Which repositories may be worked on here |
 | `agents` | Which coding agents may work for this machine: `["claude-code"]` unless you say otherwise. Add `"claude-cloud"` to let it start sessions in Claude's cloud |
 | `room` | How many sessions at once. One that waits for you does not count, up to this same number of them |
+| `horae` | How many of those may be sessions on a schedule, the Horae. 1 when the line is not there |
 | `root` | Where the clones and folders go, `~/kairos` unless you say otherwise. Only one runner works on a root at a time: a second one on it says so, waits a minute for the first to end, then stops, and leaves the first one's sessions alone. Two roots on one machine are two runners |
 | `name`, `kind` | Another name for the machine; `server`, `laptop` or `computer` |
 | `[headers]` | Sent with every call, for a door in front of the hub |
 | `[environment]` | Given to the coding agent, like `ANTHROPIC_API_KEY` to use an API key instead of a Claude plan |
+| `pass_env` | Names of variables of this machine's own environment that sessions are given too. Nothing by default. A Mac whose push over SSH needs the agent (a key with a passphrase) may name `SSH_AUTH_SOCK` here, and then every session on it gets your SSH agent. See *What a session gets* in `how-it-works.md` |
+
+A session is given the list in *What a session gets* in `how-it-works.md`, and no more. Variables people most often miss, and that a session does not get unless the machine names them in `pass_env`:
+
+- `SSH_AUTH_SOCK`: the address of the SSH agent, for a push over SSH with a key that has a passphrase, as on a Mac.
+- `GH_TOKEN` and `GITHUB_TOKEN`: `gh`, and git over `https` with a token.
+- `GIT_SSH_COMMAND`: an `ssh` other than the default one.
+- `DOCKER_HOST`: a Docker that is not the default socket.
+- `DISPLAY` and `WAYLAND_DISPLAY`: a browser that a project's tests open on the screen.
+- `LD_LIBRARY_PATH`: libraries a project's tests load from a folder of their own.
+
+A variable a project needs that is not on this list is named here, by the owner, in `pass_env`, and then every session on the machine gets it.
 
 A session can do on a machine what its user can. If that user also holds things a session should never reach, make a user of its own for the runner.
 
 On a Mac, run `kairos runner` in a terminal, or from a launch agent.
 
-Kairos keeps no password or token with a repository's address. Of an `https` address everything before the `@` is taken off; of an address for SSH only a password, so the name in `git@example.com:me/thing.git` stays. So each machine has its own sign-in to a repository, in its own git: an SSH key, or a credential helper for `https`. An address that is not written plainly, such as one with a `/` in its password, is refused. A clone that a machine made with it keeps working there as it did; a new clone needs the machine's own sign-in, and the project's settings say so when it is missing. 
+Kairos keeps no password or token with a repository's address. Of an `https` address everything before the `@` is taken off; of an address for SSH only a password, so the name in `git@example.com:me/thing.git` stays. So each machine has its own sign-in to a repository, in its own git: an SSH key, or a credential helper for `https`. An address that is not written plainly, such as one with a `/` in its password, is refused. A clone that a machine made with it keeps working there as it did; a new clone needs the machine's own sign-in, and the project's settings say so when it is missing.
+
 What an earlier version kept is cleaned once, when the new version opens the database for the first time: the addresses of each project, what its sessions were told, and what they said (the activity, their last words, their log and the prompts of their jobs). A sign-in in those texts is found by its form, what stands between `://` and the `@` before a host, and taken out wherever it stands, in any project. The file is then written anew. The hub answers only after that: measured with a database of 420 MB on a busy machine it took 17 seconds, and a second start, or one with nothing to clean, less than a tenth of a second. Whenever Kairos took a sign-in out of an address, then or when somebody saves one, it tells the owner with a question on the page: which project, and never the token.
 
-Not cleaned is all other text: tickets (their titles and bodies), documents, questions, decisions, messages, the search index, the conversations with the orchestrator and other leads, and the setup command. In running text a sign-in is taken out only where it follows `://`. One with a `/` before its `@` but no `:` in front of that `/` stays, and so does an `@` after a `/`, which is a path. A check kept under the key of an address the project no longer has, with no sign-in in that key, stays as it is. Older copies of the hub's data and the files on the machines keep what they had too. So always end such a token at the repository's server.
+Not cleaned is all other text: tickets (their titles and bodies), documents, questions, decisions, messages, the search index, the conversations with the orchestrator and other leads, and the setup command. In running text a sign-in is taken out only where it follows `://`. One with a `/` before its `@` but no `:` in front of that `/` stays, and so does an `@` after a `/`, which is a path. A check an older version kept under a key with a sign-in, where no address the project has now has that key, is dropped when the database opens. Older copies of the hub's data and the files on the machines keep what they had too. So always end such a token at the repository's server.
 
 A machine that reaches GitHub with an SSH key, while the project gives an `https` address, says so in its `runner.toml`:
 
@@ -50,7 +64,9 @@ A machine that reaches GitHub with an SSH key, while the project gives an `https
 "https://github.com/" = "git@github.com:"
 ```
 
-With `tmux` on the machine (`sudo apt install tmux`, `brew install tmux`), the sessions started there can also show in the Claude app. Only those of agents that are set to it in the project's settings do; as it comes, those are the leads. They stay open there to answer, about 150 MB each, in at most a tenth of the machine's memory. `tmux attach -t kairos-<first eight characters of the session's id>` opens one that shows there in a terminal.
+A project whose `https` address asks for a sign-in gets the credential helper that the owner's `~/.gitconfig` names for that address (`git config --global credential.helper ...`, or `gh auth setup-git` for GitHub). The runner hands that helper to git and reads nothing else of the file. Without a helper that works there, the project is refused, and its address must be an ssh one (`git@`) with an ssh key. A session can write `~/.gitconfig` too, as its user, until sessions have a user of their own (KAI-227).
+
+A machine that starts sessions in Claude's cloud needs `tmux` (`sudo apt install tmux`, `brew install tmux`). Nothing else does.
 
 ## Claude Code on a machine that joined
 
@@ -73,7 +89,7 @@ This needs a key for Claude Code. The machine's own key only takes work, and you
 ## From outside, through Cloudflare
 
 1. A tunnel with `factory.example.com` to `http://localhost:7450`.
-2. Cloudflare Access in front: an application for the whole host name that lets in only your own address, and later the ones you invite.
+2. Cloudflare Access in front: an application for the whole host name that lets in only your own address, and later the ones you invite. Each host name needs its own Access application. One application that covers two host names lets a sign-in at one count at the other, and the hub takes any sign-in Access gives it as somebody's. The one exception is the plugin's application in step 3. A name the hub does not answer to gets *Not here*, whatever its sign-in.
 3. A way through for programs. For **runners**, a service token: make one in Access, add a policy with the action *Service Auth* for it to the application, and join with it. Nothing opens to the world:
 
    ```sh
@@ -83,7 +99,7 @@ This needs a key for Claude Code. The machine's own key only takes work, and you
 
    It asks for the machine's key, then for the ID and the secret of the token.
 
-   The **plugin** on another machine (see `kairos connect` above) cannot send a service token yet. It needs a second Access application with the policy *Bypass* for the paths `/mcp` and `/api/agent`. Programs go there with a Kairos key of their own; without one they get nothing.
+   The **plugin** on another machine (see `kairos connect` above) cannot send a service token yet. So it is the one exception to step 2: a second Access application on the same host name, with the policy *Bypass* for the paths `/mcp` and `/api/agent`. Programs go there with a Kairos key of their own; without one they get nothing.
 4. `~/.config/kairos/hub.env`, then `systemctl --user restart kairos-hub`:
 
 ```sh
@@ -105,13 +121,38 @@ With the Access lines, a sign-in at Cloudflare with your address is also your si
 
 ## A newer version
 
-On the machine of the hub:
+On the machine of the hub, in a checkout of the main branch that is clean and exactly at `origin/main` (`git switch main && git pull --ff-only`):
 
 ```sh
-uv tool upgrade kairos && systemctl --user restart kairos-hub kairos-runner
+make install
 ```
 
-Then, on every other machine, `uv tool upgrade kairos`, and start its runner again: `systemctl --user restart kairos-runner`, or on a Mac stop it with Ctrl-C and run `kairos runner`. A machine gets no work until it has the same version as the hub. The first page shows which version each runner has, and marks one that differs. The hub never updates a machine: you do. The last number of a version counts the changes up to it.
+It refuses a folder that is not clean, or whose commit is not exactly `refs/remotes/origin/main` after a fetch, and says what to do about it. Files that are not shown by git's settings count too: an untracked file always refuses it. A detached checkout exactly at `origin/main` is accepted. Then it runs `make check`, and installs nothing if that fails: it changes nothing before the check has passed. On a machine where no Chromium starts, `make check` fails with the sentence that says so, and the install shows that sentence as the reason; set `KAIROS_CHROME` or `LD_LIBRARY_PATH` for the browser, then run it again. It installs with the versions `uv.lock` names, not with newer ones, and refuses a build that holds a file git does not track. The version is the count of commits and the commit itself, such as `0.2.308+g6bbb348` (the `g` keeps a commit of digits alone from losing its leading zeros, as uv would do), so a version from a branch cannot pass for main's: `kairos --version` says it. A copy installed from a git address says its commit too, and is not `.dirty`: the file uv leaves in its own checkout is not a change.
+
+Each version gets a folder of its own under `~/.local/state/kairos/install/versions`, made at the place where it stays and never written to again. The new folder is checked first: the program starts and says its commit, and the hub can be imported. Only then is `~/.local/bin/kairos`, the program that the hub and the runner start, moved to it, with one rename. Then the hub and the runner are restarted. If the restart fails, the install is still in place, the command says so, and it exits with an error: start the hub and the runner by hand.
+
+The version it replaces is kept: it is the version before. To put that one back, run this in the same folder, and the hub and the runner are restarted:
+
+```sh
+make back
+```
+
+`make back` moves the link to the version before the one in use, and changes nothing else; the folders stay. It first checks that this version is whole and starts: `kairos --help` must exit 0. That is asked of every version, the first one from plain `uv tool install` included, because a version from before `--version` existed has none. `--help` only prints the usage, so the check starts no hub and writes nothing. If the version is not whole, or does not start, `make back` says so and changes nothing. The newest three versions are kept, and the one in use and the one before it are never let go.
+
+A folder that is removed as an old version is marked unfinished before its first file goes, and the mark goes only when it is gone. So a folder that is part gone is always marked, and never a version that `make back` goes to.
+
+Only one of `make install` and `make back` runs at a time; a second one is refused until the first has finished. A run that is cut off, by a power cut or a kill, leaves the link where it was, so the version in use keeps running. The next command removes a marked folder and says so.
+
+The tests of these commands run in `make check`. The ones that use the real uv read the locked packages and the build backend from this machine's uv cache, offline, and write nothing in the live install. Where that cache cannot serve them, they are skipped, and `make check` says why.
+
+Neither command changes the data. Before each install a copy of it goes to `~/.local/state/kairos/install/before`, with the newest fourteen kept. A version may not read what a newer one wrote, so going back can leave the data as the newer version left it, and `make back` says so. Restoring the copy from before the install loses everything that came after it, and that choice is yours.
+
+A Kairos that plain `uv tool install` made has no folder of its own. The first install leaves that one where it is, and `make back` starts it again. On the hub, `uv tool list` shows uv's own folder, which after the first install is not the one in use.
+
+Do not run `uv tool upgrade kairos` or `uv tool install` for Kairos on the hub. uv writes `~/.local/bin/kairos` itself, and it would move the link to its own folder without the checks above. Use `make install`.
+
+Then, on every other machine, `uv tool upgrade kairos`, and start its runner again: `systemctl --user restart kairos-runner`, or on a Mac stop it with Ctrl-C and run `kairos runner`. A machine gets no work until it has the same version as the hub. The first page shows which version each runner has, and marks one that differs. The hub never updates a machine: you do. A runner that says only the count of its version, from before the commit was in it, is the same as a hub with that count.
+
 
 At the step to the version that holds a root for its runner, see that the runner from before has ended (`systemctl --user status kairos-runner` shows it stopped, or on a Mac the terminal is back at its prompt) before you start a new one by hand: a runner from before keeps no hold on its root, so a new one cannot wait for it. A runner that finds its root held by another one says so and stops; under the service it tries again on its own, so it starts once the other one has ended.
 
@@ -126,3 +167,10 @@ Then open the Claude sessions there again, or type `/reload-plugins` in them. Th
 Sessions at work stop with the runner and go on where they were when it is back.
 
 The page in your browser is the new one when you next load it, also behind a door that keeps files. A page that was left open says that there is a newer version, with a button that loads it.
+
+## Sessions as a user of their own (Linux, for the owner)
+
+Not ready yet. The units, the polkit rule and the slot program are in `deploy/session-user/` and `src/kairos/runner/slot.py`, and
+they are tested, but a server does not run its sessions as a user of its own yet: the notes and the work folders are not shared
+with that user, and its cloud session still runs as the runner. A runner whose `runner.toml` names `session_user` says that this
+is not ready yet, and starts no session. So do not set `session_user`. Until the second half is built, sessions run as the user of the runner, as before.

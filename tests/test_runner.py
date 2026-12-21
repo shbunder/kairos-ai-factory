@@ -1,8 +1,8 @@
 """The whole way: a hub on a real port, a runner, git, and a program in Claude's place."""
 
 import threading
+import time
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -12,9 +12,7 @@ from conftest import Floor, git, until
 from kairos import __version__, asks, floor, projects, tickets
 from kairos.errors import Refused
 from kairos.runner import config
-from kairos.runner.agents import Order
-from kairos.runner.agents.claude_code import ClaudeCode
-from kairos.runner.run import Runner, plain
+from kairos.runner.run import FULL_AGAIN, Runner, plain
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
 from kairos.who import OWNER, make_key, who_has
@@ -23,8 +21,11 @@ from kairos.who import OWNER, make_key, who_has
 def test_a_machine_shows_its_own_name_and_plan(go: Callable[..., Floor]) -> None:
     place = floor.machines(go().store)[0]
     assert (place['id'], place['name'], place['kind'], place['on']) == ('box', 'Big Box', 'server', True)
-    plan = [{'title': 'Current week (all models)', 'percent': 78, 'resets': 'Dec 18, 2am (UTC)'}]
-    assert place['report']['plan'] == plan
+    (line,) = place['report']['plan']
+    assert {k: line[k] for k in ('title', 'percent', 'resets')} == {
+        'title': 'Current week (all models)', 'percent': 78, 'resets': 'Dec 18, 2am (UTC)',
+    }  # fmt: skip
+    assert type(line['reset_at']) is int  # the year is the one nearest to the day the test runs
     assert place['report']['agents'] == ['claude-code']
     assert place['report']['signed_in_until'] == 1893456000
 
@@ -121,49 +122,6 @@ def test_where_the_app_shows_a_session_reaches_the_hub(go: Callable[..., Floor])
     assert (one['address'], one['seen_as']) == ('https://app.example/s1', 'Thing - Builder - T-1')
 
 
-@pytest.mark.parametrize(
-    ('show', 'window', 'shown', 'why'),
-    [
-        (True, True, False, 'agent'),
-        (True, True, True, ''),
-        (True, False, True, 'window'),
-        (False, True, True, 'machine'),
-    ],
-)
-def test_the_hub_hears_why_a_session_started_hidden(
-    go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch, show: bool, window: bool, shown: bool, why: str
-) -> None:
-    monkeypatch.setattr(ClaudeCode, 'shows', lambda _: window)
-    orders: list[bool] = []
-    command = ClaudeCode.command
-
-    def hidden(self: ClaudeCode, order: Order) -> list[str]:
-        if not order.lead:  # those are opened by themselves
-            orders.append(order.show)
-        return command(self, replace(order, show=False))  # no real window in a test
-
-    monkeypatch.setattr(ClaudeCode, 'command', hidden)
-    it = go(show=show)
-    agents = [{**one, 'shown': shown} for one in projects.get(it.store, 'thing')['settings']['agents']]
-    projects.update(it.store, OWNER, 'thing', settings={'agents': agents})
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    one = it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
-    assert (one['hidden'], orders) == (why, [not why])
-    it.runner.report()
-    (box,) = floor.machines(it.store)
-    assert (box['report']['shows'], box['report']['hides']) == (window, not show)
-
-
-def test_a_session_woken_up_hidden_no_longer_has_its_old_address(go: Callable[..., Floor]) -> None:
-    it = go()
-    tickets.add(it.store, OWNER, 'thing', 'please show', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
-    assert it.reaches(id, 'ended')['address']
-    floor.say(it.store, OWNER, id, 'Go on.')
-    one = it.reaches(id, 'ended')
-    assert (one['address'], one['seen_as'], one['hidden']) == ('', '', 'machine')
-
-
 def test_a_crash_is_told_on_the_ticket(go: Callable[..., Floor]) -> None:
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'please crash', key='T-1')
@@ -229,31 +187,6 @@ def test_after_a_restart_the_work_goes_on(store: Store, project: str) -> None:
     floor.heard(store, 'box', id, {'state': 'working'})
     floor.hello(store, 'box', about)
     assert [(j['kind'], j['text']) for j in floor.take(store, 'box')] == [('say', floor.RESTARTED)]
-
-
-def test_work_starts_by_itself_only_where_that_is_wanted_and_the_plan_has_room(
-    store: Store, project: str
-) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
-    tickets.add(store, OWNER, project, 'An idea', key='T-2')
-    place = {'agents': ['claude-code'], 'plan': [{'title': 'Week', 'percent': 95}]}
-    floor.hello(store, 'box', place)
-    assert floor.dispatch(store) == []
-    projects.update(store, OWNER, project, settings={'auto': True})
-    assert floor.dispatch(store) == []
-    floor.hello(store, 'box', {**place, 'plan': [{'title': 'Week', 'percent': 50}]})
-    assert floor.dispatch(store) == ['T-1']
-    assert floor.dispatch(store) == []
-
-
-def test_a_ticket_that_keeps_failing_is_left_alone(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
-    projects.update(store, OWNER, project, settings={'auto': True})
-    floor.hello(store, 'box', {'agents': ['claude-code']})
-    for _ in range(floor.TRIES):
-        assert floor.dispatch(store) == ['T-1']
-        floor.end(store, tickets.get(store, project, 'T-1')['session'], 'failed', 'again')
-    assert floor.dispatch(store) == []
 
 
 def test_one_machine_cannot_speak_for_another(store: Store, address: str, project: str) -> None:
@@ -396,7 +329,11 @@ def test_a_machine_reaches_a_repository_its_own_way(repo: Path, tmp_path: Path) 
     assert 'story/T-1' in git(repo, 'branch', '--list', 'story/T-1')
 
 
-def test_a_machine_that_can_read_but_not_push_says_so(go: Callable[..., Floor], repo: Path) -> None:
+def test_the_push_check_asks_the_address_of_the_hub_not_the_clones_origin(
+    go: Callable[..., Floor], repo: Path
+) -> None:
+    """The check asks the repository the hub gave. A session that changes the push address of the clone's
+    `origin` changes nothing the check says, and the check sends nothing."""
     it = go()
     it.runner._fetched.clear()
     it.runner.report()
@@ -406,15 +343,30 @@ def test_a_machine_that_can_read_but_not_push_says_so(go: Callable[..., Floor], 
     it.runner._fetched.clear()
     it.runner.report()
     it.runner.report()
-    assert 'nowhere.git' in _setup(it)['thing']['push'] and not _setup(it)['thing']['fetch']
+    assert _setup(it)['thing'] == {'fetch': '', 'push': ''}
     assert not git(repo, 'branch', '--list', 'kairos/try')  # trying sends nothing
+
+
+def test_the_setup_check_tries_the_push_as_a_session_does(go: Callable[..., Floor], repo: Path) -> None:
+    """What the settings page says a session can push is tried with what a session is given: here only the
+    session's list breaks the push, so the page must say so."""
+    broken = {
+        'GIT_CONFIG_COUNT': '1',
+        'GIT_CONFIG_KEY_0': f'url.{repo.parent}/nowhere-made-up/.pushInsteadOf',
+        'GIT_CONFIG_VALUE_0': str(repo),
+    }
+    it = go(environment=broken)
+    it.runner._fetched.clear()
+    it.runner.report()
+    it.runner.report()
+    assert _setup(it)['thing']['push'] and not _setup(it)['thing']['fetch']
 
 
 def _setup(it: Floor) -> Row:
     return next(m['report']['setup'] for m in floor.machines(it.store) if m['report'].get('setup'))
 
 
-def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floor]) -> None:
+def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floor], repo: Path) -> None:
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     it.reaches(floor.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
@@ -425,7 +377,52 @@ def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floo
     git(folder, 'commit', '-q', '-a', '-m', 'Blue')
     assert spaces.tidy('thing', 'main', ['story/T-1']) == []  # not in the repository yet
     git(folder, 'push', '-q', 'origin', 'story/T-1')
+    assert spaces.tidy('thing', 'main', ['story/T-1']) == []  # pushed, but the runner has not fetched since
+    spaces.refresh('thing', str(repo))  # what every round of the runner does before it tidies
     assert spaces.tidy('thing', 'main', []) == []  # the ticket is still open
     assert folder.exists()
     assert spaces.tidy('thing', 'main', ['story/T-1']) == ['story/T-1']
     assert not folder.exists()
+
+
+def test_a_report_too_large_for_the_factory_goes_without_its_files(
+    store: Store,
+    address: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Thousands of branches, each with its files, can be more than the factory takes. The machine still
+    reports without the files, and says why once; a report too large even so is refused in one sentence."""
+    key = make_key(store, 'machine', 'box')
+    told = config.Config(address, key, (), name='Box', kind='server', root=tmp_path, room='3')  # type: ignore[arg-type]
+    runner = Runner(told, {})
+    monkeypatch.setattr(runner, '_branches', lambda: {'thing': [{'name': 'story/T-1', 'files': ['a.py']}]})
+    sent: list[Row] = []
+    limit = {'files': True, 'all': False}
+
+    def factory(path: str, told: Row, shaped: Callable[[object], bool]) -> Row:
+        sent.append(told)
+        files = [b['files'] for rows in told['branches'].values() for b in rows]
+        if limit['all'] or (limit['files'] and files != [[]]):
+            too = httpx.Response(
+                413, json={'said': 'That is too large'}, request=httpx.Request('POST', address)
+            )
+            raise httpx.HTTPStatusError('too large', request=too.request, response=too)
+        return {'repos': []}
+
+    monkeypatch.setattr(runner, 'post', factory)
+    runner.report()  # the full one is refused: the report goes without its files, and that is said
+    assert [b['files'] for b in sent[1]['branches']['thing']] == [[]]
+    assert 'too large for the factory' in capsys.readouterr().out
+    runner.report()  # within the while the full one is not tried again
+    assert [len(told['branches']['thing'][0]['files']) for told in sent[2:]] == [0]
+    assert len(sent) == 3
+    runner._lean_since = time.monotonic() - FULL_AGAIN - 1  # the while is over: the full one is tried again
+    limit['files'] = False
+    runner.report()
+    assert sent[-1]['branches']['thing'][0]['files'] == ['a.py']
+    limit['all'] = True  # too large even without the files
+    runner._lean_since = None
+    with pytest.raises(Refused, match='too large for the factory, even without its files'):
+        runner.report()

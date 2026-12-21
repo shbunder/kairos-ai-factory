@@ -4,45 +4,47 @@ The sign-in is never read, copied or sent anywhere.
 """
 
 import json
-import os
+import posixpath
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
-from datetime import datetime
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from kairos.errors import Refused
-from kairos.runner.agents import Heard, Order, claude_seen
+from kairos.runner.agents import Heard, Order, claude_window
 from kairos.runner.config import without
 from kairos.runner.machine import ask
+from kairos.runner.workspace import failure_said, git_dir_of, git_env, git_words
 from kairos.store import Row
 
-# A lead talks with people; it has no hands of its own.
+# The orchestrator orders the work; it has no hands of its own.
+# LAZY_READING: reading.py imports the MCP library, which takes about three seconds to load. Only a challenger
+# needs it, so it is imported where a challenger is set up, not here: the cloud's program imports this module
+# and starts once for each words, and must not pay for it each time.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
+# A challenger has no tool of Claude Code's own: no file, shell or web tool. Its files come from one MCP
+# server, which serves one commit of the repository and nothing else (see reading.py). "" is none.
+CHALLENGER_TOOLS = ''
 # Where the plugin comes from, and the name it has once it is there.
 MARKETPLACE = 'shbunder/kairos-ai-factory'
 MARKETPLACE_NAME = 'kairos'
 PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
-
-# What `/color` takes.
-COLOURS = {'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'}
-
-
-def _clean_environment() -> dict[str, str]:
-    """Without what a surrounding Claude session or a forgotten key would leave behind."""
-    return {k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE', 'ANTHROPIC_'))}
+PLAN_USED = re.compile(r'usage limit|limit reached', re.IGNORECASE)  # the Claude plan has no room for it now
 
 
 class ClaudeCode:
     id = 'claude-code'
     far = False
-    weighs = 150  # measured after hours of quiet: 120 for Claude Code, 25 for what stands beside it
 
     def there(self) -> bool:
         return shutil.which('claude') is not None
@@ -52,64 +54,60 @@ class ClaudeCode:
         tools.touch(mode=0o600)
         headers = {**order.headers, 'Authorization': f'Bearer {order.key}'}
         kairos = {'type': 'http', 'url': f'{order.hub}/mcp/', 'headers': headers}
-        tools.write_text(json.dumps({'mcpServers': {'kairos': kairos}}))
-        seen = order.show and self.shows()
+        servers: Row = {'kairos': kairos}
+        if order.reads_only:  # the files of the commit it is given, from the runner's own clone
+            from kairos.runner import reading  # see LAZY_READING
+
+            told = reading.command(
+                git_dir_of(order.folder), order.commit
+            )  # the runner's, not the folder's .git
+            servers[reading.NAME] = {'type': 'stdio', 'command': told[0], 'args': told[1:]}
+        tools.write_text(json.dumps({'mcpServers': servers}))
         # A name somebody chose: at the start of an option's value, a dash would make it another option.
         name = ' '.join(order.name.split()).lstrip('- ') or order.role
-        hidden = ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json']
-        hidden += ['--replay-user-messages']  # it repeats each message at the moment it reads it
-        if order.most_cost:
-            hidden += ['--max-budget-usd', f'{order.most_cost:.2f}']  # only the hidden kind keeps to it
         command = [
-            'claude', *(['--remote-control', name] if seen else hidden),
+            'claude', '--print', '--verbose', '--input-format', 'stream-json',
+            '--output-format', 'stream-json',
+            '--replay-user-messages',  # it repeats each message at the moment it reads it
             '--resume' if order.resume else '--session-id', order.session, '--name', name,
-            '--permission-mode', order.permission_mode, '--append-system-prompt', order.role_text,
-            '--setting-sources', 'project', '--settings', json.dumps(self._settings(order.notes, seen)),
+            '--permission-mode', order.permission_mode,
+            '--append-system-prompt-file', str(_prompt_file(order)),
+            # No settings of the project or the user are read: a settings file's hooks would run, and a
+            # session could write one itself. The memory of main comes in the prompt file above. Skills and
+            # agents of .claude are not read either (checked with the real Claude, 2.1.352).
+            '--setting-sources', '', '--settings',
+            json.dumps(self._settings(order.notes, reads=order.reads_only)),
             '--mcp-config', str(tools), '--strict-mcp-config',
         ]  # fmt: skip
+        if order.most_cost:
+            command += ['--max-budget-usd', f'{order.most_cost:.2f}']
         if order.lead:
             command += ['--tools', READ_ONLY]
+        if order.reads_only:
+            command += ['--tools', CHALLENGER_TOOLS]
         if order.model:
             command += ['--model', order.model]
-        if not seen:
-            return command
-        if order.lead and order.colour in COLOURS:
-            command += [
-                '--',
-                f'/color {order.colour}',
-            ]  # no words for the model: the program does this itself
-        start = order.notes / 'start.sh'
-        start.touch(mode=0o700)
-        start.write_text(claude_seen.script(self.environment(order), command))
-        window = _window(order.session)
-        told = [] if order.told is None else [order.told]
-        seen_by = [sys.executable, '-I', '-m', claude_seen.__name__]
-        return [*seen_by, window, str(order.folder), str(order.notes), *told]
+        return command
 
-    def shows(self) -> bool:
-        """Remote Control needs the ordinary program, and that needs a window to run in."""
-        return shutil.which('tmux') is not None
-
-    def _settings(self, notes: Path, seen: bool) -> Row:
+    def _settings(self, notes: Path, reads: bool = False) -> Row:
         # -I: a file in the folder it works in must not stand in for one of ours.
-        python = f'"{sys.executable}" -I -m'
-        told = shlex.quote(str(notes / claude_seen.NOTED))
-        approve = {'type': 'command', 'command': f'{python} kairos.runner.approve {told}', 'timeout': 43200}
+        told = shlex.quote(str(notes / claude_window.NOTED))
+        command = f'"{sys.executable}" -I -m kairos.runner.approve {told}'
+        approve = {'type': 'command', 'command': command, 'timeout': 43200}
         hooks: dict[str, list[Row]] = {'PermissionRequest': [{'matcher': '', 'hooks': [approve]}]}
-        if seen:
-            keep = {'type': 'command', 'command': f'{python} {claude_seen.__name__} --note {told}'}
-            for event in claude_seen.EVENTS:
-                hooks[event] = [{'matcher': '', 'hooks': [keep]}]
-            for event in claude_seen.RAN:
-                hooks[event] = [{'matcher': '', 'hooks': [{**keep, 'async': True}]}]
+        allow = ['mcp__kairos']
+        if reads:
+            from kairos.runner import reading  # see LAZY_READING
+
+            allow.append(f'mcp__{reading.NAME}')
         return {
-            'permissions': {'allow': ['mcp__kairos'], 'disableBypassPermissionsMode': 'disable'},
+            'permissions': {'allow': allow, 'disableBypassPermissionsMode': 'disable'},
             'hooks': hooks,
         }
 
     def environment(self, order: Order) -> dict[str, str]:
+        # What the session is given is order.environment, made by Config.session_environment: nothing else.
         return {
-            **_clean_environment(),
             **order.environment,
             'KAIROS_ADDRESS': order.hub,
             'KAIROS_KEY': order.key,
@@ -120,37 +118,28 @@ class ClaudeCode:
         return json.dumps({'type': 'user', 'uuid': id, 'message': {'role': 'user', 'content': text}})
 
     def beside(self, order: Order) -> Callable[[], list[str]]:
-        if order.show and self.shows():
-            return list  # the window reads them itself, with much more
-        return claude_seen.Tail(order.notes / claude_seen.NOTED, from_end=True).lines
+        return claude_window.Tail(order.notes / claude_window.NOTED, from_end=True).lines
 
     def read(self, line: str) -> Heard:
         try:
             told = json.loads(line)
         except ValueError:
             return Heard()
-        if told.get('hook_event_name') == claude_seen.WITHDRAWN:
+        if told.get('hook_event_name') == claude_window.WITHDRAWN:
             return Heard(settled=[told['ask']])
         if told.get('type') == 'assistant' and not told.get('parent_tool_use_id'):
             message = told.get('message', {})
             lines = [said for part in message.get('content') or [] if (said := _line(part))]
             # Claude Code says itself that it could not reach the model, in such a message.
             mark = str(told.get('uuid') or '')
-            took = message.get('model') != '<synthetic>' and not told.get('late')
+            took = message.get('model') != '<synthetic>'
             return Heard(lines=lines, took=took, mark=mark)
         if told.get('type') == 'user' and told.get('isReplay') and told.get('uuid'):
             return Heard(read=[told['uuid']])
         if told.get('type') == 'result':
             return self._result(told)
-        if told.get('type') == claude_seen.PLACE:
+        if told.get('type') == claude_window.PLACE:
             return Heard(address=told['address'], seen_as=told['name'])
-        if told.get('type') == claude_seen.TYPED:
-            unread = {'unread': True} if told.get('unread') else {}
-            return Heard(lines=[{'kind': 'typed', 'text': told['text'], **unread}], mark=told['uuid'])
-        if told.get('type') == claude_seen.CUT:
-            return Heard(cut=True)
-        if told.get('type') == claude_seen.HERE:
-            return Heard(at_work=told['at_work'], settled=told['settled'])
         return Heard()
 
     def _result(self, told: Row) -> Heard:
@@ -172,22 +161,31 @@ class ClaudeCode:
     def away(self, order: Order) -> bool:
         return False  # it ends with its program
 
+    def reason_of(self, text: str) -> str:
+        """Why a session that failed with these words failed, as the hub names it: its sign-in or the plan.
+        Otherwise '': the hub then says that it does not know a reason that passes."""
+        if SIGNED_OUT.search(text) or 'signed out' in text.lower():
+            return 'sign_in'
+        if PLAN_USED.search(text):
+            return 'plan'
+        return ''
+
     def farewell(self, owner: bool) -> str:
         return ''
 
-    def clear(self, session: str) -> None:
-        if shutil.which('tmux') is not None:
-            claude_seen.Window(_window(session), Path()).close()
-
-    def state(self) -> Row:
-        env = _clean_environment()
-        out: Row = {'version': ask('claude', '--version', env=env), 'shows': self.shows()}
+    def state(self, environment: dict[str, str]) -> Row:
+        env = environment  # what a session is given: no agent, no bus, no secret of the runner
+        out: Row = {'version': ask('claude', '--version', env=env)}
         login = _json(ask('claude', 'auth', 'status', '--json', env=env)) or {}
         if login.get('loggedIn') is False:
             out['trouble'] = 'Claude Code is signed out on this machine. Run: claude auth login'
         if ends := login.get('loginExpiresAt'):
             out['signed_in_until'] = datetime.fromisoformat(ends).timestamp()
-        out['plan'] = _plan(ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env))
+        now = time.time()
+        out['plan'] = _plan_lines(
+            ask('claude', '-p', '/usage', '--no-session-persistence', wait=60, env=env), now
+        )
+        out['windows'] = _windows(out['plan'], now)
         return out
 
     def connect(self, address: str, key: str) -> None:
@@ -206,8 +204,8 @@ class ClaudeCode:
         _plugin('update', PLUGIN)
         _plugin('configure', PLUGIN, '--values-stdin', given=json.dumps({'address': address, 'key': key}))
 
-    def others(self) -> list[Row] | None:
-        listed = _json(ask('claude', 'agents', '--json', env=_clean_environment()))
+    def others(self, environment: dict[str, str]) -> list[Row] | None:
+        listed = _json(ask('claude', 'agents', '--json', env=environment))
         if listed is None:
             return None
         return [
@@ -224,8 +222,163 @@ class ClaudeCode:
         ]
 
 
-def _window(session: str) -> str:
-    return f'kairos-{session[:8]}'
+# What Claude Code loads from a project as memory when it starts, and what a runner session is given instead.
+# Claude Code reads these only together with the settings, which no session reads, so the runner builds the
+# text itself. It is read from main, as the runner's own clone of the project has it, and never from the
+# session's folder: a session can write any file there, on its branch. CLAUDE.local.md is not in git, so it is
+# not main's and is left out.
+MEMORY = ('CLAUDE.md', '.claude/CLAUDE.md')
+HOPS = 5  # how many imports deep an @import may go, as Claude Code allows
+IMPORT = re.compile(r'(?<![\w@])@([^\s@]+)')  # `@path`, not in the middle of a word or an address
+TAKEN_BYTES = 64_000  # the most memory text a session is given, in bytes of the files of main
+TAKEN_FILES = 40  # the most files of main read for it: the memory files, their imports and nested ones
+SAY_BYTES = 2_000  # kept back from TAKEN_BYTES for the one closing sentence, which names what was left out
+
+
+def _prompt_file(order: Order) -> Path:
+    """The role text and the memory, in a file in the runner's own folder for the session (the notes), which
+    is not in the session's folder. Not on the command line, where another user of the machine could read it
+    in the list of processes, and with no limit on its length. Claude Code reads it once, when the session
+    starts; a resumed session keeps what it read then."""
+    told = order.notes / 'prompt.md'
+    told.touch(mode=0o600)
+    memory = _memory(order.main, order.main_ref)
+    told.write_text('\n\n'.join(part for part in (order.role_text, memory) if part))
+    return told
+
+
+def _memory(main: Path | None, ref: str) -> str:
+    """What Claude Code would load as memory from the project at `ref`, as text: the root CLAUDE.md and
+    .claude/CLAUDE.md, with their @imports expanded, then the CLAUDE.md of each folder below the top (not
+    .claude), all as main's files stand in git. What the caps leave out
+    is named in one sentence at the end."""
+    if main is None:
+        raise Refused('The runner has no clone of the project to read its memory from.')
+    taken = _Taken(main, ref)
+    parts = []
+    for rel in MEMORY:
+        text = taken.take(rel) if rel in taken.files else None
+        if text is not None:
+            parts.append(taken.expand(rel, text, (rel,)))
+    for rel in taken.nested():
+        head = f'The CLAUDE.md of {posixpath.dirname(rel)}, as main has it:\n\n'
+        text = taken.take(rel, extra=len(head.encode()))  # its heading counts against the cap too
+        if text is not None:
+            parts.append(head + taken.expand(rel, text, (rel,)))
+    if taken.left:
+        parts.append(taken.closing())
+    return '\n\n'.join(parts)
+
+
+class _Taken:
+    """The files of main that the memory is made of, read from the runner's own clone of the project with
+    git: no file of a session's folder is read, and no git filter runs, so the text is what main stores.
+    Keeps count of what it takes, against the caps, and of what it leaves out."""
+
+    def __init__(self, main: Path, ref: str) -> None:
+        self.main = main
+        self.files: dict[str, str] = {}  # path -> object id, for each regular file of `ref`; a link is none
+        for line in _git(main, 'ls-tree', '-r', '-z', ref).split(b'\0'):
+            if line:
+                meta, path = line.decode('utf-8', 'surrogateescape').split('\t', 1)
+                mode, kind, sha = meta.split()
+                if kind == 'blob' and mode in ('100644', '100755'):
+                    self.files[path] = sha
+        self.size = 0
+        self.count = 0
+        self.left: list[str] = []
+
+    def closing(self) -> str:
+        """The one sentence at the end of the memory: what was left out, named as far as the room under
+        TAKEN_BYTES goes, and how many more were left out. The sentence is inside that limit too."""
+        names = list(dict.fromkeys(self.left))
+        says = (
+            f'Not all of the memory of main is here: at most {TAKEN_FILES} files and '
+            f'{TAKEN_BYTES // 1000} KB are given, and these were left out, so they are not in your '
+            'instructions'
+        )
+        room = (
+            TAKEN_BYTES
+            - self.size
+            - len(f'{says}, and {len(names)} more were left out, none of them named here.'.encode())
+        )
+        named = []
+        for name in names:
+            if len(name.encode()) + 2 > room:
+                break
+            room -= len(name.encode()) + 2
+            named.append(name)
+        more = len(names) - len(named)
+        if not named:
+            return f'{says}, and {more} more were left out, none of them named here.'
+        listed = ', '.join(named)
+        return f'{says}: {listed}' + (f', and {more} more were left out.' if more else '.')
+
+    def nested(self) -> list[str]:
+        """The CLAUDE.md files of the folders below the top, other than .claude's, in order."""
+        return sorted(
+            path
+            for path in self.files
+            if posixpath.basename(path) == 'CLAUDE.md' and '/' in path and not path.startswith('.claude/')
+        )
+
+    def take(self, rel: str, extra: int = 0) -> str | None:
+        """The text of a file of main, or None when the caps leave it out: it is then named as left out.
+        `extra` is the bytes of what is written around the text, such as its heading."""
+        if self.count < TAKEN_FILES:
+            data = _git(self.main, 'cat-file', 'blob', self.files[rel])
+            if self.size + len(data) + extra <= TAKEN_BYTES - SAY_BYTES:
+                self.count += 1
+                self.size += len(data) + extra
+                return data.decode('utf-8', 'replace')
+        self.left.append(rel)
+        return None
+
+    def expand(self, rel: str, text: str, chain: tuple[str, ...]) -> str:
+        """`text`, the file `rel` of main, with each @import in it in place of the import, as Claude Code
+        expands them: an import is `@path` outside code (a fenced block or a code span), taken from the folder
+        of the file that holds it, only when it is a file of main, not already on its way in (`chain`), and
+        not too deep. One that is not taken stays in the text with a note."""
+        out = []
+        fenced = False
+        for line in text.splitlines(keepends=True):
+            if line.lstrip().startswith(('```', '~~~')):
+                fenced = not fenced
+            elif not fenced:
+                line = self._imports_in(rel, line, chain)
+            out.append(line)
+        return ''.join(out)
+
+    def _imports_in(self, rel: str, line: str, chain: tuple[str, ...]) -> str:
+        parts = line.split('`')  # the odd parts lie between two backticks: code spans, which hold no import
+        for i in range(0, len(parts), 2):
+            parts[i] = IMPORT.sub(lambda found: self._import(rel, found.group(1), chain), parts[i])
+        return '`'.join(parts)
+
+    def _import(self, rel: str, token: str, chain: tuple[str, ...]) -> str:
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(rel), token))
+        if target in self.files and target not in chain and len(chain) <= HOPS:
+            text = self.take(target)
+            if text is not None:
+                return self.expand(target, text, (*chain, target))
+            return f'@{token} (left out: the memory text is full)'
+        return f'@{token} (not loaded: not a file of main, or a loop, or too deep)'
+
+
+def _git(main: Path, *words: str) -> bytes:
+    """What git prints in the runner's own clone of the project: through the git folder the runner owns for
+    it, with the runner's environment, so no configuration a session can write is read."""
+    done = subprocess.run(
+        [*git_words(main), *words],
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        timeout=300,
+        check=False,
+        env=git_env(),
+    )
+    if done.returncode:
+        raise Refused(failure_said(words, done.stderr.decode('utf-8', 'replace'), 300))
+    return done.stdout
 
 
 def _from_elsewhere() -> bool:
@@ -272,6 +425,107 @@ def _line(part: Row) -> Row | None:
 
 
 def _plan(text: str) -> list[Row]:
-    """`Current week (all models): 78% used · resets Dec 20, 9am` is one line of the plan."""
-    found = re.findall(r'^\W*(Current [^:\n]+):\s*(\d+)% used(?:\s*\W\s*resets (.+))?$', text, re.MULTILINE)
-    return [{'title': title, 'percent': int(used), 'resets': resets.strip()} for title, used, resets in found]
+    """`Current week (all models): 32% used · day 1 of 7 · resets Dec 25, 2am (UTC)` is one line of the plan.
+    What follows `% used` is read as a whole: `day 1 of 7` sits between the percent and the reset."""
+    found = re.findall(r'^\W*(Current [^:\n]+):\s*(\d+)% used(.*)$', text, re.MULTILINE)
+    out = []
+    for title, used, rest in found:
+        reset = re.search(r'resets ([^·\n]+)', rest)
+        out.append({'title': title, 'percent': int(used), 'resets': reset.group(1).strip() if reset else ''})
+    return out
+
+
+# The plan's windows that the owner's reserve is kept on, by the title Claude Code gives them: the key the hub
+# knows them by, what the board calls them, and how long each lasts in seconds. The all-models week only: a
+# week for one model is not what the owner's own work runs on.
+DAY = 86400.0
+WINDOWS = {
+    'Current week (all models)': ('week', 'the weekly window', 7 * DAY),
+    'Current session': ('five_hour', 'the five-hour window', 5 * 3600.0),
+}
+# What a reset reads as: `Dec 25, 2am (UTC)`, `Dec 25 at 3:30am (Europe/Brussels)`, or `6pm`. The month, the
+# day and the zone in brackets are each optional. The zone is an IANA name, or UTC.
+RESET = re.compile(
+    r'(?:([A-Za-z]{3}) (\d{1,2}),?(?: at)? )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^()]+)\))?',
+    re.IGNORECASE,
+)
+
+
+def _zone(name: str) -> tzinfo | None:
+    """The zone a reset names: `UTC`, or a name such as `Europe/Brussels`. None when this machine does not
+    know it."""
+    if name == 'UTC':
+        return UTC
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+
+
+def _when(text: str, now: float) -> int | None:
+    """`Dec 25, 2am (UTC)` or `Dec 25 at 3am (Europe/Brussels)` as unix seconds, on the zone's own clock with
+    its summer and winter time. Claude Code gives no year: it is the year that puts the reset nearest to now,
+    so a January reset read in December is the coming one. `6pm` alone is the next such time of day after now.
+    Without a zone the time is this machine's. None when the text is not a reset, or its zone or hour is not
+    one this machine can read."""
+    found = RESET.fullmatch(text.strip())
+    if found is None:
+        return None
+    month, day, hour, minute, half, name = found.groups()
+    hour, minute = int(hour), int(minute or 0)
+    if not (1 <= hour <= 12 and minute < 60):
+        return None
+    hour = hour % 12 + (12 if half.lower() == 'pm' else 0)
+    zone = _zone(name) if name else None
+    if name and zone is None:
+        return None
+    if month is None:
+        return _time_of_day(hour, minute, zone, now)
+    return _date(month, day, hour, minute, zone, now)
+
+
+def _time_of_day(hour: int, minute: int, zone: tzinfo | None, now: float) -> int:
+    at = datetime.fromtimestamp(now, zone).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if at.timestamp() <= now:
+        at += timedelta(days=1)
+    return int(at.timestamp())
+
+
+def _date(month: str, day: str, hour: int, minute: int, zone: tzinfo | None, now: float) -> int | None:
+    try:
+        number = datetime.strptime(month, '%b').month
+    except ValueError:
+        return None
+    year = datetime.fromtimestamp(now, zone).year
+    options = []
+    for one in (year - 1, year, year + 1):
+        with suppress(ValueError):  # such as the 29th of February in a year without one
+            options.append(datetime(one, number, int(day), hour, minute, tzinfo=zone))
+    if not options:
+        return None
+    return int(min(options, key=lambda at: abs(at.timestamp() - now)).timestamp())
+
+
+def _plan_lines(text: str, now: float) -> list[Row]:
+    """The lines of the plan as the hub gets them, each with the unix time of its reset: None where the reset
+    cannot be read here. The hub names such a line, and it holds nothing."""
+    lines = _plan(text)
+    for line in lines:
+        line['reset_at'] = _when(line['resets'], now)
+    return lines
+
+
+def _windows(lines: list[Row], now: float) -> list[Row]:
+    """The windows of the plan as plain numbers: which window, how much is used (percent), when it resets
+    (unix seconds), when these numbers were read, and how long the window lasts. Nothing else leaves here."""
+    out = []
+    for line in lines:
+        known = WINDOWS.get(line['title'])
+        resets = _when(line['resets'], now) if line['resets'] else None
+        if known and resets is not None:
+            window, label, length = known
+            out.append({
+                'window': window, 'label': label, 'length': length, 'used': line['percent'],
+                'resets': resets, 'seen': int(now),
+            })  # fmt: skip
+    return out

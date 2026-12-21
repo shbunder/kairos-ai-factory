@@ -20,13 +20,10 @@ from urllib.parse import unquote
 import pytest
 from conftest import AGENT, Floor, Hub, People, git, until
 from test_behind import bearer, theirs
-from test_lost_and_late import Lingers
 from test_places import BOX, answer, begin, jobs, may_it, state
 
 from kairos import asks, byhand, crew, floor, tickets
-from kairos.runner.agents import Heard, Order, claude_seen
-from kairos.runner.agents.claude_code import ClaudeCode
-from kairos.runner.session import Running
+from kairos.runner.agents import claude_window
 from kairos.store import Row, Store, now
 from kairos.who import OWNER, make_key, who_has
 
@@ -118,6 +115,9 @@ def test_without_a_runner_one_that_fell_silent_gives_its_ticket_back(hub: Hub, p
     tickets.claim(store, AGENT, project, 'T-1', 'mine')
     tell(hub, 'working')
     assert floor.session(store, 'mine')['ticket'] == 'T-1'
+    byhand.tidy(store)
+    assert state(store, 'mine') == 'working'
+    store.run('UPDATE sessions SET told_at = ?', now() - 3 * 3600)  # an afternoon away is not too long
     byhand.tidy(store)
     assert state(store, 'mine') == 'working'
     store.run('UPDATE sessions SET told_at = ?', now() - 2 * 86400)
@@ -396,7 +396,7 @@ def test_with_two_questions_open_it_waits_until_both_are_answered(hub: Hub, proj
     assert state(store, id) == 'working'
 
 
-def test_an_answer_where_the_app_shows_it_gives_the_place_back(hub: Hub, project: str) -> None:
+def test_a_question_that_was_taken_back_gives_the_place_back(hub: Hub, project: str) -> None:
     store = hub.store
     (id,) = begin(store, 'T-1')
     ask, _ = may_it(hub, id)
@@ -411,13 +411,13 @@ def test_an_answer_where_the_app_shows_it_gives_the_place_back(hub: Hub, project
     assert floor.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]}) == 'working'
 
 
-def test_an_answer_in_the_window_closes_only_the_question_it_answers(hub: Hub, project: str) -> None:
+def test_a_question_taken_back_closes_only_that_question(hub: Hub, project: str) -> None:
     store = hub.store
     (id, other) = begin(store, 'T-1', 'T-2')
     own, key = may_it(hub, id)
     side, _ = may_it(hub, id)
     elsewhere, _ = may_it(hub, other)
-    assert floor.heard(store, 'box', id, {'state': 'working'}) == 'waiting'  # somebody typed something
+    assert floor.heard(store, 'box', id, {'state': 'working'}) == 'waiting'
     news = {'state': 'working', 'settled': [own['id'], elsewhere['id']]}
     assert floor.heard(store, 'box', id, news) == 'waiting'
     assert floor.session(store, id)['waiting'] == 'May builder T-1 use Bash?'
@@ -463,7 +463,7 @@ def _asking(store: Store, address: str, key: str, notes: Path) -> tuple[subproce
     hook.stdin.write(json.dumps(told))
     hook.stdin.close()
     hook.stdin = None
-    until(lambda: notes.exists())
+    until(lambda: any(one['id'] not in before for one in asks.waiting(store, OWNER)))
     return hook, next(one for one in asks.waiting(store, OWNER) if one['id'] not in before)
 
 
@@ -471,35 +471,31 @@ def noted(notes: Path) -> list[tuple[str, str]]:
     return [(one['hook_event_name'], one['ask']) for one in map(json.loads, notes.read_text().splitlines())]
 
 
-def test_what_was_answered_in_the_window_is_no_answer_to_claude(
+def test_a_question_that_needs_no_answer_any_more_gives_claude_none(
     store: Store, asking: Asking, project: str, tmp_path: Path
 ) -> None:
     (id,) = begin(store, 'T-1')
     hook, ask = asking(id, tmp_path / 'notes')
     floor.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]})
     assert (hook.communicate(timeout=15)[0], hook.returncode) == ('', 0)
-    assert noted(tmp_path / 'notes') == [(claude_seen.ASKED, ask['id'])]
+    assert not (tmp_path / 'notes').exists()
 
 
 def test_each_question_tells_what_became_of_it(
     store: Store, asking: Asking, project: str, tmp_path: Path
 ) -> None:
-    """Claude ends the hook of a question that somebody said no to in the window."""
+    """Claude ends the hook of a question it wants no answer to any more."""
     (id,) = begin(store, 'T-1')
     said_no, first = asking(id, tmp_path / 'first')
     allowed, second = asking(id, tmp_path / 'second')
     said_no.terminate()
     assert (said_no.communicate(timeout=15)[0], said_no.returncode) == ('', 0)
-    assert noted(tmp_path / 'first') == [
-        (claude_seen.ASKED, first['id']),
-        (claude_seen.WITHDRAWN, first['id']),
-    ]
-    assert noted(tmp_path / 'second') == [(claude_seen.ASKED, second['id'])]
+    assert noted(tmp_path / 'first') == [(claude_window.WITHDRAWN, first['id'])]
     asks.answer(store, OWNER, first['id'], 'Deny')
     asks.answer(store, OWNER, second['id'], 'Allow')
     jobs(store)
     assert '"allow"' in allowed.communicate(timeout=15)[0]
-    assert noted(tmp_path / 'second')[1:] == [(claude_seen.ANSWERED, second['id'])]
+    assert not (tmp_path / 'second').exists()
 
 
 def test_a_question_taken_back_after_the_turn_ends_the_session(hub: Hub, project: str) -> None:
@@ -549,153 +545,3 @@ def test_hidden_the_other_question_stays_open(go: Callable[..., Floor]) -> None:
     assert (ask['advice'], state(store, id)) == ('rm', 'waiting')
     asks.answer(store, OWNER, ask['id'], 'Allow')
     here.reaches(id, 'ended')
-
-
-class Seen:
-    """A window, what Claude's hooks note for it, and what its own list says."""
-
-    def __init__(self, notes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(claude_seen, 'status', lambda _: self.listed)
-        monkeypatch.setattr(claude_seen, 'LISTED', {True: 0.0, False: 0.0})
-        monkeypatch.setattr(claude_seen, 'STEADY', 0.0)
-        self.file, self.listed = notes / 'events.jsonl', 'busy'
-        self.window = claude_seen.Window('w', notes)
-
-    def __call__(self, event: str = '', listed: str = '', **more: Any) -> list[str]:
-        """What the runner reads after this event, with the questions that were closed."""
-        self.listed = listed or self.listed
-        if event:
-            claude_seen.keep(str(self.file), {'hook_event_name': event, 'session_id': 's', **more})
-        out = [ClaudeCode().read(line) for line in self.window.heard()]
-        words = {True: 'works', False: 'stopped'}
-        return [' '.join(['over' if o.turn_over else words[bool(o.at_work)], *o.settled]) for o in out]
-
-    def asks(self, ask: str, part: str = '', command: str = 'ls', tool: str = 'Bash') -> list[str]:
-        of = {'agent_id': part} if part else {}
-        return self(claude_seen.ASKED, ask=ask, tool_name=tool, tool_input={'command': command}, **of)
-
-    def ran(self, part: str = '', command: str = 'ls', **more: str) -> list[str]:
-        of = {'agent_id': part} if part else {}
-        return self('PostToolUse', tool_name='Bash', tool_input={'command': command, **more}, **of)
-
-
-@pytest.fixture
-def seen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Seen:
-    return Seen(tmp_path, monkeypatch)
-
-
-def test_the_window_tells_what_no_hook_does(seen: Seen) -> None:
-    assert seen('UserPromptSubmit', 'busy') == ['works']
-    assert seen.asks('q') == []
-    assert seen(listed='waiting') == []
-    assert seen(listed='busy') == []
-    assert seen() == ['works q']  # somebody said yes in the window
-    assert seen.asks('r') == []
-    assert seen(listed='waiting') == []
-    assert seen('UserPromptSubmit') == []  # another part of it was ready; the question is still open
-    assert seen('Stop', 'idle') == ['works r', 'over']
-    assert seen() == []
-    assert seen('UserPromptSubmit', 'busy') == ['works']
-    assert seen(listed='idle') == []
-    assert seen() == ['stopped']  # with Escape
-    assert seen('UserPromptSubmit', 'busy') == ['works']
-    assert seen('Stop', 'idle', background_tasks=[{'id': 'b'}]) == []
-    assert [*seen(), *seen()] == []
-
-
-def both(seen: Seen) -> None:
-    """The session asks, and so does a subagent it started."""
-    seen('UserPromptSubmit', 'busy')
-    assert [*seen.asks('own'), *seen.asks('side', part='a')] == []
-    assert seen(listed='waiting') == []
-
-
-def test_yes_in_the_window_leaves_the_question_of_a_subagent_open(seen: Seen) -> None:
-    both(seen)
-    assert [*seen(listed='busy'), *seen(), *seen()] == []  # one was answered, but the list does not say which
-    assert seen.ran(command='something else') == []
-    assert seen.ran(description='x') == ['works own']
-    assert [*seen(), *seen()] == []
-    assert seen('Stop', background_tasks=[{'id': 'a'}]) == []
-    assert [*seen(listed='waiting'), *seen(listed='busy'), *seen(), *seen()] == []  # its dialog is no sign
-    assert seen.ran(part='a') == ['works side']
-
-
-def test_no_in_the_window_leaves_the_question_of_a_subagent_open(seen: Seen) -> None:
-    both(seen)
-    assert seen(claude_seen.WITHDRAWN, 'busy', ask='own') == ['works own']
-    assert [*seen(), *seen()] == []
-    assert seen('SubagentStop', agent_id='b') == []
-    assert seen('SubagentStop', agent_id='a') == ['works side']
-
-
-def test_a_subagent_that_is_answered_leaves_the_question_of_the_session_open(seen: Seen) -> None:
-    both(seen)
-    assert seen(claude_seen.ANSWERED, ask='side', allowed=True) == []  # on the page: the hub knows
-    assert [*seen.ran(part='a'), *seen('SubagentStop', agent_id='a'), *seen()] == []
-    assert seen(claude_seen.ANSWERED, ask='own', allowed=False) == []
-    assert seen('Stop', 'idle') == ['over']
-
-
-def test_the_turn_of_the_session_ends_and_its_subagent_still_asks(seen: Seen) -> None:
-    both(seen)
-    assert seen('Stop', 'busy', background_tasks=[{'id': 'a'}]) == ['works own']
-    assert [*seen(), *seen()] == []
-
-
-def test_stopped_with_everything_it_had_started(seen: Seen) -> None:
-    both(seen)
-    assert seen(listed='idle') == []
-    assert seen() == ['stopped own side']
-
-
-def test_two_of_the_same_question_stay_open_when_one_of_them_ran(seen: Seen) -> None:
-    seen('UserPromptSubmit')
-    assert [*seen.asks('one'), *seen.asks('two')] == []
-    assert seen.ran() == []  # which one?
-    assert seen(claude_seen.ANSWERED, ask='one', allowed=True) == []
-    assert seen.ran() == []  # that was the one that was allowed on the page
-    assert seen.ran() == ['works two']
-
-
-def test_the_list_runs_behind(seen: Seen, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(claude_seen, 'STEADY', 60.0)
-    seen('UserPromptSubmit')
-    seen.asks('q')
-    assert [*seen(listed='waiting'), *seen(listed='busy'), *seen(), *seen(listed='idle'), *seen()] == []
-
-
-def test_what_was_written_or_run_is_not_kept_a_second_time(seen: Seen) -> None:
-    seen('PostToolUse', tool_name='Bash', tool_input={'command': 'a secret'}, tool_response='a secret')
-    assert 'secret' not in seen.file.read_text()
-
-
-class Window(Lingers):
-    """One that somebody stops, and then speaks to, where its app shows it."""
-
-    def command(self, order: object) -> list[str]:
-        told = 'print("stopped", flush=True); print("spoken to", flush=True); print("turn", flush=True)'
-        return [sys.executable, '-c', f'import sys; sys.stdin.readline(); {told}; sys.stdin.read()']
-
-    def read(self, line: str) -> Heard:
-        here = {'stopped': False, 'spoken to': True}.get(line.strip())
-        return Heard(at_work=here, settled=[] if here else ['q']) if here is not None else super().read(line)
-
-
-def test_the_runner_passes_it_on(tmp_path: Path) -> None:
-    told: list[Row] = []
-
-    def tell(_: str, news: Row) -> str:
-        told.append(news)
-        return ''
-
-    order = Order('s', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {})
-    running = Running(Window(), order, tell)  # type: ignore[arg-type]
-    running.say('Go')
-    try:
-        until(lambda: told and told[-1].get('state') == 'turn')  # the stopped turn does not count any more
-        assert [one['state'] for one in told] == ['working', 'waiting', 'working', 'turn']
-        assert told[1]['settled'] == ['q']
-        assert 'settled' not in told[2]  # words are no answer to what it asks
-    finally:
-        running.stop()

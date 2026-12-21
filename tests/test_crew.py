@@ -54,6 +54,9 @@ def test_every_session_is_somebodys(store: Store, project: str) -> None:
 
 
 def test_the_board_says_who_has_a_ticket(store: Store, project: str) -> None:
+    states = projects.get(store, project)['settings']['states']
+    checked = {'id': 'checked', 'title': 'Checked', 'column': 'active'}  # a state no agent works in
+    projects.update(store, OWNER, project, settings={'states': [*states[:4], checked, *states[4:]]})
     ready(store, 'T-1', 'T-2')
     id = floor.start(store, OWNER, project, 'T-1')['id']
     assert has(store) == ('Builder', 'at work')
@@ -62,7 +65,7 @@ def test_the_board_says_who_has_a_ticket(store: Store, project: str) -> None:
     assert has(store) == ('Reviewer', 'next')
     tickets.edit(store, OWNER, project, 'T-1', assignee='@owner')
     assert has(store) == ('The owner', 'assigned')
-    tickets.move(store, OWNER, project, 'T-1', 'landed')
+    tickets.move(store, OWNER, project, 'T-1', 'checked')
     assert has(store) == ('The owner', 'assigned')  # a person keeps it until somebody says otherwise
     tickets.edit(store, OWNER, project, 'T-1', assignee='')
     assert card(store)['has'] is None
@@ -72,20 +75,19 @@ def test_the_board_says_who_has_a_ticket(store: Store, project: str) -> None:
 
 
 def test_an_agent_that_was_given_a_ticket_gets_it_and_hands_it_on(store: Store, project: str) -> None:
-    ready(store, auto=True)
-    tickets.edit(store, BOSS, project, 'T-1', assignee='tester')
-    assert has(store) == ('QA', 'assigned')
-    assert floor.dispatch(store) == ['T-1']
+    ready(store)
+    tickets.edit(store, BOSS, project, 'T-1', assignee='reviewer')
+    assert has(store) == ('Reviewer', 'assigned')
+    floor.start(store, BOSS, project, 'T-1')
     one = floor.session(store, tickets.get(store, project, 'T-1')['session'])
-    assert one['role'] == 'tester'
+    assert one['role'] == 'reviewer'
     tickets.move(store, OWNER, project, 'T-1', 'built')
     assert tickets.get(store, project, 'T-1')['assignee'] == ''
 
 
 def test_a_ticket_of_a_person_is_not_handed_to_an_agent(store: Store, project: str) -> None:
-    ready(store, auto=True)
+    ready(store)
     tickets.edit(store, OWNER, project, 'T-1', assignee='@owner')
-    assert floor.dispatch(store) == []
     with pytest.raises(Refused, match='T-1 is for The owner'):
         floor.start(store, BOSS, project, 'T-1', 'builder')
     with pytest.raises(Refused, match='T-1 is for The owner'):
@@ -138,36 +140,24 @@ def test_no_agents_session_claims_a_persons_ticket(store: Store, project: str) -
     assert has(store) == ('The owner', 'at work')
 
 
-def test_starting_by_itself_looks_again_at_whose_ticket_it_is(
-    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ready(store, auto=True)
-    before = tickets.board(store, OWNER, project)
-    for_the_owner(store)  # just after the round read the board
-    monkeypatch.setattr(floor, '_waiting_for_a_worker', lambda *_: before)
-    assert floor.dispatch(store) == []
-    assert tickets.get(store, project, 'T-1')['session'] is None
-
-
 def test_only_people_and_the_orchestrator_hand_out_tickets(store: Store, project: str) -> None:
     ready(store)
     id = floor.start(store, OWNER, project, 'T-1')['id']
     builder = Who('agent', 'builder T-1', project, id)
     with pytest.raises(Refused, match='Only people and the orchestrator'):
-        tickets.edit(store, builder, project, 'T-1', assignee='tester')
+        tickets.edit(store, builder, project, 'T-1', assignee='reviewer')
     with pytest.raises(Refused, match='Only people and the orchestrator'):
-        tickets.add(store, builder, project, 'Found', assignee='tester')
+        tickets.add(store, builder, project, 'Found', assignee='reviewer')
     for nobody in ('painter', '@somebody', 'orchestrator'):
         with pytest.raises(Refused, match='cannot have a ticket'):
             tickets.edit(store, OWNER, project, 'T-1', assignee=nobody)
 
 
 def test_an_agent_works_on_so_many_at_once_whoever_starts_it(store: Store, project: str) -> None:
-    ready(store, 'T-1', 'T-2', auto=True, agents=crew(builder={'at_once': 1}))
+    ready(store, 'T-1', 'T-2', agents=crew(builder={'at_once': 1}))
     id = floor.start(store, OWNER, project, 'T-1')['id']
     with pytest.raises(Refused, match='Builder is at work on 1, and does at most 1 at once'):
         floor.start(store, OWNER, project, 'T-2')
-    assert floor.dispatch(store) == []
     floor.end(store, id, 'ended')
     floor.start(store, OWNER, project, 'T-2')
     with pytest.raises(Refused, match='at most 1 at once'):
@@ -186,7 +176,7 @@ def test_an_agent_runs_where_it_is_told(store: Store, project: str) -> None:
 
 def test_the_owner_says_which_agents_there_are(store: Store, project: str) -> None:
     ready(store)
-    with pytest.raises(Refused, match='Only the owner can change agents'):
+    with pytest.raises(Refused, match="Only the owner can change a project's settings"):
         projects.update(store, AGENT, project, settings={'agents': crew(builder={'at_once': 50})})
     painter = {'id': 'painter', 'name': 'Painter'}
     projects.update(store, OWNER, project, settings={'agents': [*crew(), painter]})
@@ -218,7 +208,7 @@ def test_the_page_gets_the_team(hub: Hub, project: str) -> None:
     (one,) = hub.web.get('/api/overview').json()['projects']
     names = [(m['name'], m['kind'], m['lead']) for m in one['team']]
     assert names[0] == ('Orchestrator', 'agent', True)
-    assert ('QA', 'agent', False) in names and ('The owner', 'person', False) in names
+    assert ('Reviewer', 'agent', False) in names and ('The owner', 'person', False) in names
 
 
 def test_the_owner_reads_and_changes_what_an_agent_is_told(hub: Hub, project: str) -> None:
@@ -239,37 +229,6 @@ def test_a_session_keeps_where_its_app_shows_it(store: Store, project: str) -> N
         floor.heard(store, 'box', id, {'address': wrong, 'seen_as': 'Other'})
     (row,) = tickets.full(store, OWNER, project, 'T-1')['sessions']
     assert (row['address'], row['seen_as']) == ('https://app.example/s1', 'Kairos thing')
-
-
-def test_a_session_keeps_why_its_app_does_not_show_it(store: Store, project: str) -> None:
-    ready(store)
-    id = floor.start(store, OWNER, project, 'T-1')['id']
-    assert floor.session(store, id)['hidden'] == 'agent'  # before its machine says a word
-    agents = projects.get(store, project)['settings']['agents']
-    agents = [{**one, 'shown': True} for one in agents]
-    projects.update(store, OWNER, project, settings={'agents': agents})
-    floor.heard(store, 'box', id, {'state': 'working'})
-    floor.heard(store, 'box', id, {'state': 'ended'})
-    (row,) = tickets.full(store, OWNER, project, 'T-1')['sessions']
-    assert (row['state'], row['hidden']) == ('ended', 'agent')
-    floor.heard(store, 'box', id, {'hidden': 'window'})  # its machine knows how it was started
-    floor.heard(store, 'box', id, {'hidden': 'nonsense'})
-    assert floor.session(store, id)['hidden'] == 'window'
-    floor.talk(store, OWNER, project, 'Hello')
-    lead = floor.orchestrator(store, project)
-    assert lead is not None and lead['hidden'] == ''
-
-
-def test_a_session_woken_up_hidden_forgets_where_its_app_showed_it(store: Store, project: str) -> None:
-    ready(store)
-    id = floor.start(store, OWNER, project, 'T-1')['id']
-    floor.heard(store, 'box', id, {'state': 'starting', 'hidden': ''})
-    floor.heard(store, 'box', id, {'address': 'https://app.example/s1', 'seen_as': 'Kairos thing'})
-    floor.heard(store, 'box', id, {'state': 'working'})
-    assert floor.session(store, id)['address'] == 'https://app.example/s1'
-    floor.heard(store, 'box', id, {'state': 'starting', 'hidden': 'agent'})
-    row = floor.session(store, id)
-    assert (row['address'], row['seen_as'], row['hidden']) == ('', '', 'agent')
 
 
 def test_a_ticket_keeps_the_sessions_that_were_opened_by_hand(store: Store, project: str) -> None:
@@ -309,8 +268,10 @@ def test_a_session_opened_by_hand_that_goes_on_frees_the_ticket_it_had(
 def test_a_session_kairos_started_holds_its_ticket_until_it_stops(store: Store, project: str) -> None:
     ready(store, 'T-1', 'T-2')
     id = floor.start(store, OWNER, project, 'T-1')['id']
-    tickets.claim(store, AGENT, project, 'T-2', id)
+    with pytest.raises(Refused, match='keeps it'):  # a session Kairos started never changes its ticket
+        tickets.claim(store, AGENT, project, 'T-2', id)
     assert tickets.get(store, project, 'T-1')['session'] == id
+    assert floor.session(store, id)['ticket'] == 'T-1'
 
 
 def test_a_key_for_one_project_does_not_free_a_ticket_of_another(store: Store, project: str) -> None:
@@ -340,23 +301,21 @@ def test_a_key_for_one_project_does_not_read_where_a_session_went_next(store: St
     assert (row['doing'], row['folder']) == ('O-1', '/other')
 
 
-def test_only_the_orchestrator_is_shown_in_the_app_unless_the_project_says_so(
-    store: Store, project: str
-) -> None:
+def test_a_session_runs_on_the_model_its_agent_is_set_to(store: Store, project: str) -> None:
     floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
     tickets.add(store, OWNER, 'thing', 'Something', key='T-1', state='ready')
     floor.talk(store, OWNER, 'thing', 'Go on.')
     floor.start(store, OWNER, 'thing', 'T-1', 'builder')
-    shown = {job['role']: (job['show'], job['model']) for job in floor.take(store, 'box')}
-    assert shown == {'orchestrator': (True, ''), 'builder': (False, '')}
+    assert {job['role']: job['model'] for job in floor.take(store, 'box')} == {
+        'orchestrator': '',
+        'builder': '',
+    }
     agents = projects.get(store, 'thing')['settings']['agents']
-    agents = [{**one, 'shown': True, 'model': 'sonnet'} if one['id'] == 'builder' else one for one in agents]
+    agents = [{**one, 'model': 'sonnet'} if one['id'] == 'builder' else one for one in agents]
     projects.update(store, OWNER, 'thing', settings={'agents': agents})
     tickets.add(store, OWNER, 'thing', 'Another', key='T-2', state='ready')
     floor.start(store, OWNER, 'thing', 'T-2', 'builder')
-    assert [(job['show'], job['model']) for job in floor.take(store, 'box') if job['ticket'] == 'T-2'] == [
-        (True, 'sonnet')
-    ]
-    for bad in ({'model': 'two words'}, {'shown': 'yes'}):
-        with pytest.raises(Refused):
-            projects.update(store, OWNER, 'thing', settings={'agents': [{**agents[0], **bad}, *agents[1:]]})
+    assert [job['model'] for job in floor.take(store, 'box') if job['ticket'] == 'T-2'] == ['sonnet']
+    with pytest.raises(Refused):
+        bad = {**agents[0], 'model': 'two words'}
+        projects.update(store, OWNER, 'thing', settings={'agents': [bad, *agents[1:]]})

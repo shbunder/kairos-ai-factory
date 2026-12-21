@@ -2,11 +2,11 @@
 
 What a project makes its own pages of. A page is panels in columns, as everywhere in Kairos. You do not write markup for it: you say which panels there are and what is in them, and Kairos draws them, in light and dark, on a screen and on a phone.
 
-You seldom write one yourself. Tell Design or the orchestrator what you want to see; they make it, say which agent keeps it true, and take it away when it is no longer needed. Bringing a project into Kairos makes its first ones.
+You seldom write one yourself. Tell the orchestrator what you want to see; it makes it, says which agent keeps it true, and takes it away when it is no longer needed. Bringing a project into Kairos makes its first ones.
 
 ## A page
 
-An agent saves it with the tool `save_screen`, with the kind `panels`:
+An agent saves it with the tool `save_screen`:
 
 ```json
 {
@@ -62,7 +62,3 @@ These come from the guidance of Material Design. An agent gets them together wit
 - Say each thing once. Leave out what is empty, what never changes and what nobody acts on.
 - Colour is for what needs somebody, with words beside it.
 - Titles are one to three words, with a capital only at the beginning.
-
-## When this is not enough
-
-A page can also be HTML of its own, with the kind `page`. It is shown in a sealed frame: it can draw anything and reach nothing, neither Kairos nor the internet. It gets the style of Kairos: the colours (`var(--surface)`, `var(--text)`, `var(--dim)`, `var(--line)`, `var(--bronze)`, `var(--alive)`, `var(--trouble)`) and the classes `btn`, `field`, `table`, `chip` and those of the parts. It stands in a panel already, so it draws none. They are in `src/kairos/web/sdk.css`, which the pages of Kairos itself use too. Use those and no colours of your own, so that the page is right in light and in dark.

@@ -26,28 +26,26 @@ class Order:
     hub: str
     key: str = field(repr=False)
     headers: dict[str, str] = field(repr=False)
-    environment: dict[str, str] = field(repr=False)
+    environment: dict[str, str] = field(repr=False)  # all the session is given: Config.session_environment
     model: str = ''
     permission_mode: str = 'auto'
     resume: bool = False
     first: str = ''  # what it was asked when it began
-    lead: bool = False  # people talk to it, and it only reads: no shell, no editor
-    # How far the hub was told of its conversation: a `mark`. '': nothing yet. None: that is not known.
-    told: str | None = None
+    lead: bool = False  # it is the orchestrator, which only reads: no shell, no editor
+    reads_only: bool = False  # a challenger: it changes nothing, and reads the files of `commit` only
+    commit: str = ''  # with `reads_only`: the commit of the repository whose files it reads (see reading.py)
     scheduled: bool = False  # nobody reads along, and nothing of what it does in its folder is kept
     most_cost: float = 0  # in dollars, as the agent counts it; it stops by itself there. 0: no such limit
-    colour: str = ''  # by which people know it, where its own app has colours
-    show: bool = False  # as a session its owner also sees in the agent's own app, where that can be
+    main: Path | None = None  # the runner's own clone of the project: the memory of main is read from it
+    main_ref: str = ''  # what of that clone is main: `origin/<base>`, as the runner last fetched it
 
 
 @dataclass
 class Heard:
     """What one line of the agent's output means."""
 
-    lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble | typed, text}
-    # `typed`: a person said this to it in the agent's own app. With `unread`: and the agent never saw it.
+    lines: list[Row] = field(default_factory=list)  # {kind: said | tool | trouble, text}
     mark: str = ''  # what the agent's own record of the conversation knows this line by
-    cut: bool = False  # its program before this one ended while it still had to answer such words
     turn_over: bool = False
     read: list[str] = field(default_factory=list)  # the agent read these messages just now, by their ids
     took: bool = False  # the agent itself did or said this, with all that it had read before
@@ -58,7 +56,6 @@ class Heard:
     trouble: str = ''  # something wrong with the machine's sign-in, for its owner
     away: bool | None = None  # its work goes on, or may go on, outside this machine; None: nothing new
     doubt: str = ''  # with `away`: why that cannot be known now, and what the owner can do
-    at_work: bool | None = None  # somebody spoke to it, or answered or stopped it, where the app shows it
     settled: list[str] = field(default_factory=list)  # the hub's names of questions it needs no answer to
     ended: bool = False  # it was asked to stop, and it did
 
@@ -66,7 +63,6 @@ class Heard:
 class CodingAgent(Protocol):
     id: str
     far: bool  # it works outside this machine, and goes on there when its program here ends
-    weighs: int  # how much memory one that is open and quiet takes here, in MB
 
     def there(self) -> bool:
         """Is it installed on this machine?"""
@@ -74,10 +70,6 @@ class CodingAgent(Protocol):
 
     def command(self, order: Order) -> list[str]:
         """The program and its options. It reads messages from its input until that closes."""
-        ...
-
-    def shows(self) -> bool:
-        """Can a session here be seen in the agent's own app?"""
         ...
 
     def environment(self, order: Order) -> dict[str, str]: ...
@@ -99,18 +91,19 @@ class CodingAgent(Protocol):
         session is not over, and only its program can say when it is."""
         ...
 
+    def reason_of(self, text: str) -> str:
+        """Why a session that failed with these last words of its program failed: `sign_in`, `plan`, or ''
+        when the agent does not know. The hub acts on the word only; see `floor.FAILED_FOR`."""
+        ...
+
     def farewell(self, owner: bool) -> str:
         """A line for its input while it is `away`: the work there is to stop, and the program ends once it
         sees that it did. `owner`: the owner asks, who may know what cannot be seen from here."""
         ...
 
-    def clear(self, session: str) -> None:
-        """Closes what a runner that is gone left open of this session on this machine, beside its program."""
-        ...
-
-    def state(self) -> Row:
-        """The machine's sign-in and plan: signed_in_until, plan, version, trouble, and `shows`: whether
-        its sessions can be seen in the agent's own app."""
+    def state(self, environment: dict[str, str]) -> Row:
+        """The machine's sign-in and plan: signed_in_until, plan, version, trouble. Asked with `environment`,
+        what a session is given."""
         ...
 
     def connect(self, address: str, key: str) -> None:
@@ -118,9 +111,9 @@ class CodingAgent(Protocol):
         goes where this agent keeps its secrets, and never on a command line."""
         ...
 
-    def others(self) -> list[Row] | None:
+    def others(self, environment: dict[str, str]) -> list[Row] | None:
         """Sessions a person opened on this machine: id, name, state, waiting, folder, started. None when
-        it cannot be told now: then nothing is taken to be over."""
+        it cannot be told now: then nothing is taken to be over. Asked with `environment`, as for `state`."""
         ...
 
 

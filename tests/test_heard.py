@@ -40,7 +40,8 @@ def does_all(store: Store) -> list[Row]:
 
 def ask(store: Store, id: str, question: str = 'Which colour?') -> str:
     one = floor.session(store, id)
-    return asks.add(store, Who('agent', one['name'], one['project'], id), one['project'], question)['id']
+    who = Who('agent', one['name'], one['project'], id)
+    return asks.add(store, who, one['project'], question, members=True)['id']
 
 
 # A question stands on the ticket

@@ -47,7 +47,9 @@ quote-style = "single"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --strict-markers -n 4"
+addopts = "-q -rs --strict-markers -n 4"  # -rs: every skip is printed with its reason
+# A test that runs longer than this writes the stacks of its process to the output, and goes on.
+faulthandler_timeout = 300
 
 [dependency-groups]
 dev = [

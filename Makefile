@@ -1,20 +1,22 @@
-.PHONY: check fmt test install
+.PHONY: check fmt test install back
 
 check: ## everything that must pass
-	uv run ruff format --check src tests plugin
-	uv run ruff check src tests plugin
+	uv run ruff format --check src tests plugin scripts
+	uv run ruff check src tests plugin scripts
 	uv run pyrefly check src
 	for file in src/kairos/web/js/*.js; do node --check --input-type=module < $$file || exit 1; done
 	! grep -rnE '^(<{7}|\|{7}|={7}|>{7})( |$$)' --include='*.js' --include='*.css' --include='*.html' src/kairos/web
-	uv run pytest
+	KAIROS_CHROME_REQUIRED=1 uv run pytest
 
 fmt:
-	uv run ruff format src tests plugin
-	uv run ruff check --fix src tests plugin
+	uv run ruff format src tests plugin scripts
+	uv run ruff check --fix src tests plugin scripts
 
 test:
 	uv run pytest
 
-install: ## puts this version on this machine and starts it again, if it runs here
-	uv tool install --force --reinstall-package kairos .
-	systemctl --user try-restart kairos-hub kairos-runner
+install: ## puts this version on this machine and starts it again: only what is on origin/main, checked
+	python3 scripts/install.py install
+
+back: ## puts the version before the last install back, and starts it again; the data stays as it is
+	python3 scripts/install.py back

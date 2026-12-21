@@ -1,121 +1,19 @@
-"""Decisions: the hub says which are the owner's, whatever a session calls them, and who made each one."""
+"""Decisions: what a session wrote down, what the owner answered, and who made each one."""
 
 from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import AGENT, Hub, until
+from conftest import AGENT, Hub, opts, until
 from fastapi.testclient import TestClient
 from test_boundaries import call
 
-from kairos import asks, decisions, floor, projects, sorting, spoken, tickets
+from kairos import asks, decisions, floor, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.hub import make_hub
 from kairos.settings import Settings
 from kairos.store import Row, Store, now
 from kairos.who import OWNER, Who
-
-
-def sorted_as(store: Store, kind: str, text: str = 'Use one table') -> str:
-    return sorting.sort(projects.get(store, 'thing')['settings'], kind, text)[1]
-
-
-@pytest.mark.parametrize('kind', ['live', 'money', 'data', 'kairos', 'product', 'no-way-back', 'done'])
-def test_an_important_kind_is_the_owners(store: Store, project: str, kind: str) -> None:
-    assert 'yours to decide' in sorted_as(store, kind)
-
-
-def test_what_is_not_important_is_not_the_owners(store: Store, project: str) -> None:
-    assert sorted_as(store, 'how') == sorted_as(store, 'work') == ''
-
-
-def test_a_kind_that_is_unclear_is_the_owners(store: Store, project: str) -> None:
-    assert 'could not tell' in sorted_as(store, 'unclear')
-
-
-@pytest.mark.parametrize('kind', ['', 'trifle'])
-def test_a_session_that_names_no_kind_is_asked_again_and_the_owner_is_not(
-    store: Store, project: str, kind: str
-) -> None:
-    with pytest.raises(Refused, match=r'how \(How something is built.*unclear'):
-        record(store, AGENT, kind)
-    assert asks.waiting(store, OWNER) == decisions.every(store, OWNER, project) == []
-
-
-@pytest.mark.parametrize(
-    ('text', 'points_to'),
-    [
-        ('Deploy it tonight', 'Putting a new version live'),
-        ('Buying a bigger plan', 'Spending real money'),
-        ('We are deleting the old customer data', 'Deleting data'),
-        ('Dropped the table with visits', 'Deleting data'),
-        ('Run make install', 'Installing a new Kairos'),
-        ('This is irreversible', 'cannot be undone'),
-    ],
-)
-def test_calling_it_something_small_does_not_help(
-    store: Store, project: str, text: str, points_to: str
-) -> None:
-    assert points_to in sorted_as(store, 'how', text)
-
-
-def test_everyday_words_are_not_signs(store: Store, project: str) -> None:
-    for text in ('Delete the unused function. Keep the data class', 'Good lives', 'A payload of bytes'):
-        assert sorted_as(store, 'how', text) == ''
-
-
-def test_the_docs_name_the_kinds_that_no_words_give_away(store: Store, project: str) -> None:
-    docs = (Path(__file__).parent.parent / 'docs' / 'how-it-works.md').read_text()
-    (said,) = [line for line in docs.splitlines() if 'A wrong name does not help' in line]
-    without = [one for one in sorting.KINDS if one['owner'] and not one['signs']]
-    assert [one['id'] for one in without] == ['product']
-    assert sorted_as(store, 'how', 'Change the home page so users see a new look') == ''
-    assert 'caught only when the session names it' in said
-    for one in without:
-        assert one['name'].lower() in said
-
-
-def test_a_project_adds_what_is_the_owners_there(store: Store, project: str) -> None:
-    mail = {'id': 'mail', 'name': 'Writing to customers', 'owner': True, 'signs': ['mail customer']}
-    projects.update(store, OWNER, project, settings={'decision_kinds': [*sorting.KINDS, mail]})
-    assert 'Writing to customers' in sorted_as(store, 'how', 'Mails all customers')
-
-
-def test_only_the_owner_changes_the_kinds(store: Store, project: str) -> None:
-    free: list[Row] = [{'id': 'all', 'name': 'Anything', 'owner': False}]
-    with pytest.raises(Refused, match='Only the owner can change decision_kinds'):
-        projects.update(store, AGENT, project, settings={'decision_kinds': free})
-    with pytest.raises(Refused, match='Only the owner can change decision_kinds'):
-        projects.create(store, AGENT, 'fresh', 'Fresh', settings={'decision_kinds': free})
-    projects.update(store, OWNER, project, settings={'decision_kinds': free})
-    assert sorted_as(store, 'all') == ''
-    assert sorted_as(store, 'data') and sorted_as(store, 'all', 'Wipe it')  # these no setting takes away
-
-
-@pytest.mark.parametrize(
-    'wrong',
-    [
-        {'id': 'data', 'name': 'Data', 'owner': False},
-        {'id': 'No Good', 'name': 'x', 'owner': True},
-        {'id': 'x', 'name': ' ', 'owner': True},
-        {'id': 'x', 'name': 'x'},
-        {'id': 'x', 'name': 'x', 'owner': 'no'},
-        {'id': 'x', 'name': 'x', 'owner': True, 'signs': ['?']},
-        {'id': 'x', 'name': 'x', 'owner': True, 'free': True},
-        {'id': 'how', 'name': 'Twice', 'owner': True},
-        {'id': 'unclear', 'name': 'x', 'owner': False},
-        'x',
-    ],
-)
-def test_a_list_of_kinds_that_says_nothing_clear_is_refused(store: Store, project: str, wrong: Row) -> None:
-    with pytest.raises(Refused):
-        projects.update(store, OWNER, project, settings={'decision_kinds': [*sorting.KINDS, wrong]})
-
-
-def test_a_project_from_before_has_the_kinds_too(store: Store, project: str) -> None:
-    store.run("UPDATE projects SET settings = json_remove(settings, '$.decision_kinds')")
-    assert sorted_as(store, 'product') and not sorted_as(store, 'how')
-
 
 # Who decided
 
@@ -131,44 +29,25 @@ def at_work(store: Store, role: str = 'builder') -> Who:
 ASKED: Row = {'question': 'One list or two?', 'answers': ['One list', 'Two lists']}
 
 
-def record(store: Store, who: Who, kind: str = 'how', what: str = 'Use one table', **more: Any) -> Row:
-    return decisions.record(store, who, 'thing', what, 'It is simpler', kind, **{**ASKED, **more})
+def record(store: Store, who: Who, what: str = 'Use one table', **more: Any) -> Row:
+    return decisions.record(store, who, 'thing', what, 'It is simpler', **more)
 
 
-def test_an_agent_decides_what_is_not_important(store: Store, project: str) -> None:
-    one = record(store, at_work(store, 'tester'), options=['Use two tables'])
-    assert (one['state'], one['decided_by']) == ('decided', {'kind': 'agent', 'id': 'tester', 'name': 'QA'})
+def asked(store: Store, who: Who) -> Row:
+    """What is the owner's goes to the owner as a question."""
+    return asks.ask(store, who, 'thing', 'One list or two?', 'One is simpler.', ['One list', 'Two lists'])
+
+
+def test_what_an_agent_decides_is_written_down_as_its_own(store: Store, project: str) -> None:
+    one = record(store, at_work(store, 'reviewer'), options=['Use two tables'])
+    assert (one['state'], one['decided_by']) == (
+        'decided',
+        {'kind': 'agent', 'id': 'reviewer', 'name': 'Reviewer'},
+    )
     assert (one['ticket'], one['why'], one['options']) == ('T-1', 'It is simpler', ['Use two tables'])
     assert asks.waiting(store, OWNER) == []
     notes = [(n['kind'], n['text']) for n in tickets.full(store, OWNER, project, 'T-1')['activity']]
     assert ('decided', 'Decided: Use one table') in notes
-
-
-@pytest.mark.parametrize('by_hand', [False, True])
-@pytest.mark.parametrize('kind', ['live', 'money', 'data', 'kairos', 'product', 'unclear'])
-def test_no_session_decides_what_is_the_owners(store: Store, project: str, kind: str, by_hand: bool) -> None:
-    one = record(store, AGENT if by_hand else at_work(store), kind)
-    assert (one['state'], one['decided_by']) == ('waiting', None)
-    (ask,) = asks.waiting(store, OWNER)
-    assert (ask['question'], ask['options']) == ('One list or two?', ['One list', 'Two lists'])
-    for told in ('It is simpler', 'Use one table', one['sent']):
-        assert told in ask['advice']
-    asks.answer(store, OWNER, ask['id'], 'One list')
-    one = decisions.get(store, one['id'])
-    assert (one['state'], one['answer']) == ('decided', 'One list')
-    assert (one['decided_by']['name'], one['by']['kind']) == ('The owner', 'agent')
-
-
-@pytest.mark.parametrize('missing', ['question', 'answers'])
-def test_what_is_the_owners_goes_back_until_it_is_a_question(
-    store: Store, project: str, missing: str
-) -> None:
-    with pytest.raises(Refused, match=r'this is for the owner.*`question` and `answers`'):
-        record(store, AGENT, 'product', **{missing: None if missing == 'answers' else ' '})
-    with pytest.raises(Refused, match='question mark'):
-        record(store, AGENT, 'product', question='To decide: use one table')
-    assert asks.waiting(store, OWNER) == decisions.every(store, OWNER, project) == []
-    assert record(store, AGENT, 'how', question='', answers=None)['state'] == 'decided'
 
 
 @pytest.mark.parametrize(
@@ -177,20 +56,32 @@ def test_what_is_the_owners_goes_back_until_it_is_a_question(
         ({'question': 'Use one table.'}, 'question mark'),
         ({'question': 'One?\nOr two?'}, 'on one line'),
         ({'question': 'x' * 200 + '?'}, 'at most 200'),
+        ({'question': 'Do we keep `one` list?'}, 'a name from the code'),
+        ({'question': 'Do we keep one_list?'}, 'a name from the code'),
+        ({'question': 'Is lists.py one list or two?'}, 'a name from the code'),
+        ({'question': 'Is it one() list or two?'}, 'one()'),
+        ({'question': 'x' * 300 + '_y?'}, 'at most 200'),
         ({'options': []}, 'two to four'),
-        ({'options': ['Yes']}, 'two to four'),
-        ({'options': ['Yes', 'yes ']}, 'different'),
-        ({'options': ['1', '2', '3', '4', '5']}, 'two to four'),
-        ({'options': ['Yes', ' ']}, 'Each answer'),
-        ({'options': ['Yes', 'No\nNever']}, 'Each answer'),
-        ({'options': ['Yes', 'x' * 81]}, 'at most 80'),
-        ({'advice': 'x' * 701}, '700 is the most'),
+        ({'options': opts('Yes')}, 'two to four'),
+        ({'options': opts('Yes', 'yes ')}, 'different'),
+        ({'options': opts('1', '2', '3', '4', '5')}, 'two to four'),
+        ({'options': opts('Yes', ' ')}, 'Each answer'),
+        ({'options': opts('Yes', 'No\nNever')}, 'Each answer'),
+        ({'options': opts('Yes', 'x' * 41)}, 'at most 40'),
+        ({'options': [*opts('Yes'), {'label': 'No'}]}, 'has a `label` and a `description`'),
+        ({'options': [*opts('Yes'), {'description': 'Then not.'}]}, 'has a `label` and a `description`'),
+        ({'options': [*opts('Yes'), {'label': 'No', 'description': 'x' * 141}]}, 'at most 140'),
+        (
+            {'options': [*opts('Yes'), {'label': 'No', 'description': 'It calls stop().'}]},
+            'a name from the code',
+        ),
+        ({'advice': 'x' * 401}, '400 is the most'),
     ],
 )
 def test_a_question_nobody_could_answer_goes_back_to_the_session(
     hub: Hub, project: str, wrong: Row, said: str
 ) -> None:
-    good = {'question': 'One list or two?', 'advice': 'One. It is simpler.', 'options': ['One', 'Two']}
+    good = {'question': 'One list or two?', 'advice': 'One. It is simpler.', 'options': opts('One', 'Two')}
     key = hub.key('agent')
     went, text = call(hub, 'ask_owner', key, project=project, **{**good, **wrong})
     assert not went and said in text and 'has not opened the ticket' in text
@@ -201,40 +92,26 @@ def test_a_question_nobody_could_answer_goes_back_to_the_session(
 
 def test_ask_owner_keeps_the_advised_option_and_the_limits_of_a_question(hub: Hub, project: str) -> None:
     # Guards both halves of the merge: the advised option reaches the card, and the limits still refuse.
-    good = {'question': 'One list or two?', 'advice': 'One. It is simpler.', 'options': ['One', 'Two']}
+    good = {'question': 'One list or two?', 'advice': 'One. It is simpler.', 'options': opts('One', 'Two')}
     key = hub.key('agent')
     went, text = call(hub, 'ask_owner', key, project=project, **good, advised='Two')
     assert went, text
     (ask,) = asks.waiting(hub.store, OWNER)
-    assert ask['advised'] == 'Two'
+    assert ask['advised'] == 'Two' and ask['options'] == ['One', 'Two']
+    assert ask['explains'] == ['Then it is one.', 'Then it is two.']
     went, text = call(hub, 'ask_owner', key, project=project, **good, advised='Maybe')
     assert not went and 'one of the options' in text
     went, text = call(hub, 'ask_owner', key, project=project, **{**good, 'question': 'x' * 200 + '?'})
     assert not went and 'at most 200' in text
 
 
-def test_the_first_answer_of_a_decision_is_the_one_advised(store: Store, project: str) -> None:
-    record(store, at_work(store), 'product', answers=['Only new users', 'Everyone'])
-    (ask,) = asks.waiting(store, OWNER)
-    assert (ask['advised'], ask['options']) == ('Only new users', ['Only new users', 'Everyone'])
-
-
 def test_what_is_decided_by_a_session_opened_by_hand_is_not_the_owners(store: Store, project: str) -> None:
     assert record(store, AGENT)['decided_by'] == {'kind': 'agent', 'id': '', 'name': 'a laptop'}
 
 
-def test_a_session_waits_for_the_owner_and_hears_the_answer(hub: Hub, project: str) -> None:
-    who = at_work(hub.store)
-    one = record(hub.store, who, 'product')
-    assert who.session
-    assert floor.heard(hub.store, 'box', who.session, {'state': 'idle'}) == 'waiting'
-    hub.web.post(f'/api/asks/{one["ask"]}', json={'answer': 'Only for new users'})
-    assert 'Only for new users' in floor.log(hub.store, OWNER, who.session)[-1]['text']
-
-
 def test_a_decision_needs_a_reason_and_a_ticket_that_is_there(store: Store, project: str) -> None:
     with pytest.raises(Refused, match='and why'):
-        decisions.record(store, AGENT, project, 'Use one table', ' ', 'how')
+        decisions.record(store, AGENT, project, 'Use one table', ' ')
     with pytest.raises(Refused, match='T-9'):
         record(store, AGENT, ticket='T-9')
     with pytest.raises(Refused, match='only'):
@@ -245,12 +122,12 @@ def test_a_decision_needs_a_reason_and_a_ticket_that_is_there(store: Store, proj
 
 def test_a_ceiling_is_decided_by_a_rule(store: Store, project: str) -> None:
     who = at_work(store)
-    projects.update(store, OWNER, project, settings={'sessions_per_ticket': 1})
+    projects.update(store, OWNER, project, settings={'builder_starts_per_ticket': 1})
     floor.end(store, who.session or '', 'ended')
     floor.tell_ceilings(store)
     (one,) = decisions.every(store, OWNER, project)
     assert (one['ticket'], one['decided_by']['kind']) == ('T-1', 'rule')
-    assert one['decided_by']['name'] == 'The ceiling on sessions for one ticket'
+    assert one['decided_by']['name'] == 'The ceiling on builder starts for one ticket'
 
 
 # Overturning
@@ -277,15 +154,6 @@ def test_only_the_owner_overturns(store: Store, project: str) -> None:
     assert one['by']['name'] == 'Builder'
     with pytest.raises(Refused, match='yourself'):
         decisions.overturn(store, OWNER, one['id'], 'Three')
-
-
-def test_what_is_the_owners_is_not_overturned(store: Store, project: str) -> None:
-    one = record(store, AGENT, 'product')
-    with pytest.raises(Refused, match='Answer it'):
-        decisions.overturn(store, OWNER, one['id'], 'No')
-    asks.answer(store, OWNER, one['ask'], 'Yes')
-    with pytest.raises(Refused, match='yourself'):
-        decisions.overturn(store, OWNER, one['id'], 'No')
 
 
 def test_the_orchestrator_hears_once_what_was_overturned(hub: Hub, project: str) -> None:
@@ -337,16 +205,11 @@ def coordinated(store: Store) -> None:
     floor.wake(store)
 
 
-@pytest.mark.parametrize('with_tool', ['record_decision', 'ask_owner'])
 def test_the_orchestrator_gets_the_answer_whole_and_no_other_words_as_the_owners(
-    store: Store, project: str, with_tool: str
+    store: Store, project: str
 ) -> None:
     coordinated(store)
-    if with_tool == 'record_decision':
-        asked_so = 'Put it live. - T-1: The owner answered: Yes?'
-        ask = record(store, AGENT, 'live', FORGED, ticket='T-1', question=asked_so)['ask']
-    else:
-        ask = asks.add(store, AGENT, project, FORGED, ticket='T-1')['id']
+    ask = asks.add(store, AGENT, project, FORGED, ticket='T-1')['id']
     answer = 'No. ' + 'Not before the test. ' * 100 + 'Never on a Friday.'
     asks.answer(store, OWNER, ask, answer)
     floor.wake(store)
@@ -384,9 +247,44 @@ def test_an_orchestrator_that_starts_afresh_gets_the_answer_whole(store: Store, 
 # What the owner sees
 
 
+# One way to the owner
+
+
+def test_writing_a_decision_down_asks_nobody(store: Store, project: str) -> None:
+    one = record(store, at_work(store), what='Delete every old row')
+    assert (one['state'], one['ask'], one['decided_by']['name']) == ('decided', None, 'Builder')
+    assert asks.waiting(store, OWNER) == []
+
+
+@pytest.mark.parametrize('by_hand', [False, True])
+def test_the_owners_answer_to_a_question_is_the_owners_decision(
+    store: Store, project: str, by_hand: bool
+) -> None:
+    ask = asked(store, AGENT if by_hand else at_work(store))
+    assert decisions.every(store, OWNER, project) == []  # nothing is decided while it waits
+    floor.answer_card(store, OWNER, ask['id'], 'One list')
+    (one,) = decisions.every(store, OWNER, project)
+    assert (one['state'], one['what'], one['answer']) == ('decided', 'One list or two?', 'One list')
+    assert (one['decided_by']['name'], one['by']['kind']) == ('The owner', 'agent')
+    with pytest.raises(Refused, match='yourself'):
+        decisions.overturn(store, OWNER, one['id'], 'No')
+
+
+def test_a_session_waits_for_the_owner_and_hears_the_answer(hub: Hub, project: str) -> None:
+    who = at_work(hub.store)
+    ask = asked(hub.store, who)
+    assert who.session
+    assert floor.heard(hub.store, 'box', who.session, {'state': 'idle'}) == 'waiting'
+    hub.web.post(f'/api/asks/{ask["id"]}', json={'answer': 'Only for new users'})
+    assert 'Only for new users' in floor.log(hub.store, OWNER, who.session)[-1]['text']
+
+
 def test_the_first_page_counts_the_last_seven_days(hub: Hub, project: str) -> None:
-    for kind in ('how', 'how', 'work', 'product', 'unclear'):
-        record(hub.store, AGENT, kind)
+    floor.hello(hub.store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
+    for _ in range(3):
+        record(hub.store, AGENT)
+    for _ in range(2):
+        floor.answer_card(hub.store, OWNER, asked(hub.store, AGENT)['id'], 'One list')
     record(hub.store, OWNER)  # the owner's own is not decided without the owner
     old = record(hub.store, AGENT)
     hub.store.run('UPDATE decisions SET at = ? WHERE id = ?', now() - decisions.WEEK - 1, old['id'])
@@ -400,15 +298,15 @@ def test_the_first_page_counts_the_last_seven_days(hub: Hub, project: str) -> No
 
 def test_a_session_records_and_reads_with_its_tools(hub: Hub, project: str) -> None:
     key = hub.key('agent')
-    given = {'project': project, 'what': 'Wipe the old rows', 'why': 'They are old', 'kind': 'how'}
+    given = {'project': project, 'what': 'Use one table', 'why': 'It is simpler'}
     went, text = call(hub, 'record_decision', key, **given)
-    assert not went and 'this is for the owner' in text and 'Deleting data' in text
-    given |= {'question': 'May the old rows go?', 'answers': ['Yes, delete them', 'No, keep them']}
-    went, text = call(hub, 'record_decision', key, **given)
-    assert went and 'Not decided' in text and 'Deleting data' in text
-    went, text = call(hub, 'record_decision', key, **{**given, 'what': 'Use one table'})
     assert went and 'Written down as decided by laptop' in text
+    went, text = call(hub, 'record_decision', key, **given, kind='how')
+    assert not went  # there are no kinds of decision
     went, text = call(hub, 'decisions', key, project=project)
-    assert (
-        went and 'Wipe the old rows' in text and 'Use one table' in text and 'Putting a new version' in text
-    )
+    assert went and 'Use one table' in text and 'kinds' not in text
+    with pytest.raises(Refused, match='Unknown settings'):
+        projects.update(hub.store, OWNER, project, settings={'decision_kinds': []})
+    new = {'id': 'fresh', 'name': 'Fresh', 'about': '', 'repo': '', 'settings': {'decision_kinds': []}}
+    went, text = call(hub, 'create_project', key, **new)
+    assert not went and 'Unknown settings' in text

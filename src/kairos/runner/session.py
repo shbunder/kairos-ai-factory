@@ -11,13 +11,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from kairos.runner import slots
 from kairos.runner.agents import CodingAgent, Heard, Order
 from kairos.runner.machine import ask
 from kairos.store import Row
 
 NOTHING_FOLLOWS = 30.0
 BESIDE = 0.4  # seconds between looks at what the agent's helpers noted
-STOPPED = 'Somebody stopped it where the app shows it. It waits for what you say next.'
 PATIENCE = 10.0  # for a program to end by itself, before it is killed
 PROGRAM = 'program'  # in its notes while its program runs: the number of that
 
@@ -36,24 +36,23 @@ class Given:
 
 
 class Running:
-    """`tell` reports to the hub and answers the state the session is in now. `quiet`: it is opened without
-    words, to be there when somebody says something."""
+    """`tell` reports to the hub and answers the state the session is in now."""
 
-    def __init__(self, agent: CodingAgent, order: Order, tell: Tell, quiet: bool = False) -> None:
+    def __init__(
+        self, agent: CodingAgent, order: Order, tell: Tell, seats: slots.Places | None = None
+    ) -> None:
         self.id = order.session
         self.agent = agent
         self.order = order
         self.tell = tell
         self.trouble: str | None = None  # '' after a good turn; None before any
-        self._quiet: float | None = time.monotonic() if quiet else None
-        self.up = threading.Event()  # its app shows it, or its program is gone
+        self._quiet: float | None = None
         self.away = False  # its work goes on outside this machine
         self._cost = 0.0
         self._closing = False
         self._over = False  # the hub has nothing more for it: when the program ends, so does the session
         self._stopped = False
         self._given: list[Given] = []
-        self._unsent: list[Row] = []  # lines the hub did not get yet
         self._well = False  # its last turn was no failure
         self._heard = 0
         self._in_turn = False  # the agent did something since its last turn ended
@@ -61,20 +60,28 @@ class Running:
         self._telling = threading.Lock()  # so what is told last is also the newest
         self._beside = agent.beside(order)
         self._errors = order.notes / 'errors.txt'
+        self._process: subprocess.Popen[str] | slots.Seat | slots.UnitSeat
         with self._errors.open('w') as errors:
-            self._process = subprocess.Popen(
-                agent.command(order),
-                cwd=order.folder,
-                env=agent.environment(order),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=errors,
-                text=True,
-                bufsize=1,
-                start_new_session=True,
-            )
+            if seats is None:
+                self._process = subprocess.Popen(
+                    agent.command(order),
+                    cwd=order.folder,
+                    env=agent.environment(order),
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=errors,
+                    text=True,
+                    bufsize=1,
+                    start_new_session=True,
+                )
+            else:  # the slot starts the command as the session user, in the folder the runner lists for it
+                self._process = seats.start(
+                    order.folder, order.notes, agent.command(order), agent.environment(order), errors
+                )
         self._program = order.notes / PROGRAM
-        self._program.write_text(str(self._process.pid))
+        self._program.write_text(
+            str(self._process.pid) if isinstance(self._process, subprocess.Popen) else self._process.marker
+        )
         self._reader = threading.Thread(target=self._listen, daemon=True)
         self._reader.start()
         threading.Thread(target=self._watch_beside, daemon=True).start()
@@ -145,7 +152,7 @@ class Running:
         self._closing = self._stopped = True
         for how in (signal.SIGTERM, signal.SIGKILL):
             try:
-                os.killpg(self._process.pid, how)
+                _signal_all(self._process, how)
             except ProcessLookupError:
                 break
             try:
@@ -210,8 +217,6 @@ class Running:
             self.close()
 
     def _elsewhere(self, heard: Heard) -> Row:
-        if heard.at_work is not None:
-            return self._here(heard.at_work, heard.settled)
         if heard.away is None:
             return {}
         self.away = bool(heard.away)
@@ -221,43 +226,23 @@ class Running:
             return {'away': True, 'state': 'waiting', 'waiting': heard.doubt}
         return {'away': True, 'state': 'working'} if self.away else {'away': False}
 
-    def _here(self, at_work: bool, settled: list[str]) -> Row:
-        """Somebody was at this session where the app shows it: spoke to it, answered it, or stopped it.
-        `settled`: the questions that were closed there."""
-        closed: Row = {'settled': settled} if settled else {}
-        if at_work:
-            self._quiet = None
-            return {'state': 'working', **closed}
-        with self._count:
-            for one in self._given:
-                one.over = True  # that turn never ends
-        self._quiet = time.monotonic()
-        return {'state': 'waiting', 'waiting': STOPPED, **closed}
-
     def _listen(self) -> None:
         for line in self._process.stdout or ():
             heard = self.agent.read(line)
-            if heard.address:
-                self.up.set()
-            else:  # where its app shows it is no sign of a next turn
+            if not heard.address:  # where its app shows it is no sign of a next turn
                 self._heard += 1
             self._signs(heard)
             with self._telling:
                 if news := self._news(heard):
                     self._heed(self._send({**news, 'took': self._jobs('took')}))
         code = self._process.wait()
-        self.up.set()
         self._hear_beside()
         self._ended(code)
 
     def _send(self, news: Row) -> str:
-        """With the lines that did not arrive before. The hub keeps how far it was told of the
-        conversation, so nothing may be told past what it did not get."""
-        if lines := [*self._unsent, *news.get('lines', [])]:
-            news = {**news, 'lines': lines}
-        state = self.tell(self.id, news)
-        self._unsent = [] if state else [line for line in lines if line.get('mark')]
-        return state
+        """The runner keeps what the hub did not get, lines included, and tells it again: so nothing is sent
+        twice from here."""
+        return self.tell(self.id, news)
 
     def _watch_beside(self) -> None:
         while self._process.poll() is None:
@@ -282,14 +267,14 @@ class Running:
         if heard.lines:
             mark = {'mark': heard.mark} if heard.mark else {}
             news['lines'] = [{**line, **mark} for line in heard.lines]
-        if heard.cut:
-            news['cut'] = True
         if heard.address:
             news |= {'address': heard.address, 'seen_as': heard.seen_as}
         news |= self._elsewhere(heard)
         if heard.turn_over:
-            # The agent counts from the start of its process; the hub adds up.
-            news |= {**self._turn_over(), 'cost': max(0.0, heard.cost - self._cost)}
+            # The agent counts from the start of its process: this turn's part is what it grew by. It has a
+            # mark of its own, so the hub counts it once however often it is told; the runner adds nothing.
+            part = {'mark': uuid.uuid4().hex, 'amount': max(0.0, heard.cost - self._cost)}
+            news |= {**self._turn_over(), 'costs': [part]}
             self._cost = max(self._cost, heard.cost)
             self.trouble = heard.trouble
             self._quiet = time.monotonic()
@@ -299,12 +284,12 @@ class Running:
         self._program.unlink(missing_ok=True)
         with self._count:
             given, took = self._jobs(), self._jobs('took')
-        # A lead goes on in a next program. What this one surely did not hear is told again then, marked.
+        # The orchestrator goes on in a next program. What this one surely did not hear is told again
+        # then, marked.
         lost: Row = {'lost': [job for job in given if job and job not in took]} if self.order.lead else {}
         if self._over and not self._stopped:
             self.tell(self.id, {'state': 'idle', 'given': given, 'took': took})
         elif not self._closing:
-            self.agent.clear(self.id)
             why = self.why() or f'The program stopped by itself ({code}).'
             if self.order.lead and self.quiet_since is not None and not self._in_turn:
                 # Nothing is lost: it opens again with its conversation.
@@ -312,18 +297,34 @@ class Running:
                 self.tell(self.id, {'lines': lines, 'took': took, **lost})
                 return
             away = self.agent.away(self.order)
-            self.tell(self.id, {'state': 'failed', 'waiting': why, 'away': away, 'took': took})
+            reason = self.agent.reason_of(f'{why} {self.trouble or ""}')
+            self.tell(
+                self.id, {'state': 'failed', 'waiting': why, 'away': away, 'took': took, 'reason': reason}
+            )
         elif lost.get('lost') or (took and not self._stopped):
             self.tell(self.id, {'took': took, **lost})
+
+
+def _signal_all(process: subprocess.Popen[str] | slots.Seat | slots.UnitSeat, how: signal.Signals) -> None:
+    """To every program of the session: its control group in a slot, its process group otherwise."""
+    if isinstance(process, subprocess.Popen):
+        os.killpg(process.pid, how)
+    else:
+        process.kill(how)
 
 
 def end_left_behind(notes: Path) -> bool:
     """Ends the program that a runner which is gone left at work for this session. Whether there was one."""
     file = notes / PROGRAM
     try:
-        pid = int(file.read_text() or 0)
+        text = file.read_text().strip()
     except FileNotFoundError:
         return False
+    if text.startswith('unit '):  # a slot: its whole control group ends with its unit
+        slots.end(text.removeprefix('unit '))
+        file.unlink(missing_ok=True)
+        return True
+    pid = int(text or 0)
 
     def there() -> bool:  # the number may be of another program by now
         return pid > 0 and notes.name in ask('ps', '-ww', '-o', 'args=', '-p', str(pid))

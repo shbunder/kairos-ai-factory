@@ -102,9 +102,8 @@ def test_an_address_that_is_not_written_plainly_is_refused_and_one_that_is_held_
     new = {'id': 'mine', 'name': 'Mine', 'repo': given}
     assert hub.web.post('/api/projects', json=new).status_code == 400
     hub.web.post('/api/projects', json={**new, 'repo': ''}).raise_for_status()
-    for told in ({'repo': given}, {'repos': [{'name': 'kit', 'address': given}]}):
-        no = hub.web.patch('/api/projects/mine', json=told)
-        assert (no.status_code, 'KEN' in no.text) == (400, False)
+    no = hub.web.patch('/api/projects/mine', json={'repo': given})
+    assert (no.status_code, 'KEN' in no.text) == (400, False)
     assert bare(given) == bare(bare(given)) == ODD[given]
     said = says_the_plugin(given, tmp_path).strip()
     assert said == nameless(given) and not re.search('TO|KEN', said)
@@ -127,10 +126,9 @@ def test_whoever_saves_a_sign_in_the_owner_hears_of_it_once_for_each(hub: Hub) -
     hub.web.post('/api/projects', json={'id': 'mine', 'name': 'Mine', 'repo': SECRET}).raise_for_status()
     assert len(told()) == 1 and 'the address of the repository of Mine' in told()[0]
     assert "end that password or token at the repository's server" in told()[0]
-    kit = {'repos': [{'name': 'kit', 'address': KIT}]}
-    hub.web.patch('/api/projects/mine', json=kit).raise_for_status()
-    assert len(told()) == 2 and 'the address of the repository kit of Mine' in told()[1]
-    plain = {'repo': CLEAN, 'repos': [{'name': 'kit', 'address': KIT_CLEAN}], 'about': 'More'}
+    hub.web.patch('/api/projects/mine', json={'repo': SECRET}).raise_for_status()
+    assert len(told()) == 2 and 'the address of the repository of Mine' in told()[1]
+    plain = {'repo': CLEAN, 'about': 'More'}
     hub.web.patch('/api/projects/mine', json=plain).raise_for_status()
     asks.tell_sign_ins(hub.store)
     assert len(told()) == 2 and not hub.store.all('SELECT * FROM marks')
@@ -151,15 +149,12 @@ def test_what_the_owner_gives_is_kept_and_shown_without_it(hub: Hub) -> None:
     api = '/api/projects'
     made = hub.web.post(api, json={'id': 'mine', 'name': 'Mine', 'repo': SECRET})
     assert (made.status_code, made.json()['repo']) == (200, CLEAN)
-    told = {'repo': SECRET, 'repos': [{'name': 'kit', 'address': KIT}]}
-    changed = hub.web.patch(f'{api}/mine', json=told)
-    assert (changed.status_code, changed.json()['repos'][0]['address']) == (200, KIT_CLEAN)
-    again = hub.web.post(api, json={'id': 'other', 'name': 'Other', 'repo': KIT})
+    changed = hub.web.patch(f'{api}/mine', json={'repo': SECRET})
+    assert (changed.status_code, changed.json()['repo']) == (200, CLEAN)
+    again = hub.web.post(api, json={'id': 'other', 'name': 'Other', 'repo': SECRET})
     assert again.status_code == 409  # compared without it too
-    twice = hub.web.patch(f'{api}/mine', json={'repos': [{'name': 'a', 'address': SECRET}]})
-    assert twice.status_code == 409 and 'already in use' in twice.text
-    everything = [made, changed, again, twice, hub.web.get('/api/overview')]
-    assert [one.status_code for one in everything] == [200, 200, 409, 409, 200]
+    everything = [made, changed, again, hub.web.get('/api/overview')]
+    assert [one.status_code for one in everything] == [200, 200, 409, 200]
     assert not [one for one in everything if 'TOKEN' in one.text]
     assert 'TOKEN' not in str([hub_._repos(hub.store), hub.store.all('SELECT * FROM projects')])
 
@@ -204,19 +199,15 @@ def test_what_a_database_already_holds_is_cleaned_when_it_opens(tmp_path: Path) 
     projects.create(old, OWNER, 'mine', 'Mine', '', CLEAN, {'prefix': 'T'})
     projects.create(old, OWNER, 'other', 'Other', '', '/srv/git/other.git')
     kit = {'name': 'kit', 'address': KIT, 'branch': 'trunk'}
-    old.set('projects', {'id': 'mine'}, repo=SECRET, repos=[kit])  # as a version before this rule did
-    tickets.add(old, OWNER, 'mine', 'Über', 'T-1', 'ready', repo='kit', body='Ask me@example.com')
-    floor.hello(old, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
-    floor.start(old, OWNER, 'mine', 'T-1', '')
-    assert 'TOKEN' in old.all('SELECT payload FROM jobs')[0]['payload']['prompt']
+    legacy_repos(old, 'mine', [kit])  # as a version before one repository per project did
+    tickets.add(old, OWNER, 'mine', 'Über', 'T-1', 'ready', body='Ask me@example.com')
     old.run('PRAGMA user_version = 0')
     old.close()
     new = Store(tmp_path / 'data')
-    its = projects.get(new, 'mine')
-    assert (its['repo'], its['repos']) == (CLEAN, [{**kit, 'address': KIT_CLEAN}])
+    assert projects.get(new, 'mine')['repo'] == CLEAN
+    kept = new.one('SELECT repo, repos FROM projects WHERE id = ?', 'mine')
+    assert (kept['repo'], json.loads(kept['repos'])) == (CLEAN, [{**kit, 'address': KIT_CLEAN}])
     assert projects.get(new, 'other')['repo'] == '/srv/git/other.git'
-    prompt = new.all('SELECT payload FROM jobs')[0]['payload']['prompt']
-    assert f'the repository kit: {KIT_CLEAN}\n' in prompt and 'Ask me@example.com' in prompt
     files = [one for one in (tmp_path / 'data').iterdir() if one.is_file()]
     assert files and not [one for one in files if b'TOKEN' in one.read_bytes()]
     assert tickets.get(new, 'mine', 'T-1')['title'] == 'Über'
@@ -231,6 +222,13 @@ def held(folder: Path, repo: str = SECRET) -> Store:
     old.set('projects', {'id': 'mine'}, repo=repo)
     old.run('PRAGMA user_version = 0')
     return old
+
+
+def legacy_repos(old: Store, id: str, further: list[dict[str, str]]) -> None:
+    """Gives a database the column `repos` that an older version had, with the further repositories of `id`.
+    Today's version has none, so the column is only there when a test puts it."""
+    old.run("ALTER TABLE projects ADD COLUMN repos TEXT NOT NULL DEFAULT '[]'")
+    old.run('UPDATE projects SET repos = ? WHERE id = ?', json.dumps(further), id)
 
 
 @pytest.mark.parametrize('given', ODD)
@@ -480,7 +478,7 @@ def test_the_address_changed_before_opening_leaves_no_key_with_the_sign_in(tmp_p
 
 def test_a_repository_listed_twice_keeps_no_ticket_under_the_key_both_listings_share(tmp_path: Path) -> None:
     old = held_old(tmp_path / 'data', SLASH)
-    old.set('projects', {'id': 'mine'}, repos=[{'name': 'b', 'address': 'https://github.com/me/ee'}])
+    legacy_repos(old, 'mine', [{'name': 'b', 'address': 'https://github.com/me/ee'}])
     old.add('main_checks', project='mine', repo=MADE, name='ci.yml', data=known(ticket='T-9'))
     old.add('main_looks', project='mine', repo=MADE, machine='box', why='', at=1)
     old.close()
@@ -566,9 +564,11 @@ def test_a_start_stopped_half_way_changes_nothing_and_the_next_one_finishes(
 
 
 def test_a_clone_made_with_such_an_address_goes_on_being_fetched(repo: Path, tmp_path: Path) -> None:
-    """Its own git keeps the sign-in; the address from the hub is for a new clone only."""
-    spaces = Workspaces(tmp_path / 'work', {'https://me:TOKEN@github.com/': f'{repo.parent}/'})
-    folder = spaces.refresh('thing', 'https://me:TOKEN@github.com/server.git')
+    """A clone whose remote still holds a sign-in from an older version goes on being fetched, from the
+    address the hub gives: that one has none, and the machine's own git reaches the server by its rewrite."""
+    spaces = Workspaces(tmp_path / 'work', {'https://github.com/': f'{repo.parent}/'})
+    folder = spaces.refresh('thing', 'https://github.com/server.git')
+    git(folder, 'remote', 'set-url', 'origin', 'https://me:TOKEN@github.com/server.git')
     (tmp_path / 'first' / 'more').write_text('more')
     git(tmp_path / 'first', 'add', 'more')
     git(tmp_path / 'first', 'commit', '-q', '-m', 'More')
@@ -610,9 +610,3 @@ def test_a_runner_still_gets_an_address_it_can_clone_over_ssh(
     assert said == [kept, kept]
     git(tmp_path, 'clone', '-q', '--', kept, 'clone')
     assert (tmp_path / 'clone' / 'README.md').exists()
-
-
-def test_the_owner_is_told_what_to_do_when_a_new_clone_needs_a_sign_in(tmp_path: Path) -> None:
-    gone = f'file://{tmp_path}/private.git'
-    with pytest.raises(Refused, match=r'sign git in to it on this machine, or say under \[rewrite\]'):
-        Workspaces(tmp_path / 'work').refresh('thing', gone)

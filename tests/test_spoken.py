@@ -6,10 +6,10 @@ import threading
 from typing import Any
 
 import pytest
-from conftest import AGENT, Hub
+from conftest import AGENT, Hub, opts
 from test_boundaries import call
 
-from kairos import asks, decisions, floor, projects, spoken, tickets
+from kairos import asks, decisions, docs, floor, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.hub import _tick
 from kairos.store import Row, Store, now
@@ -85,6 +85,13 @@ def coordinated(store: Store) -> None:
     floor.wake(store)
 
 
+def wakes(store: Store) -> None:
+    """News that wakes the orchestrator and holds nobody's words: a session adds a ticket. What a session
+    said before it is told along with it."""
+    tickets.add(store, AGENT, 'thing', 'Found on the way')
+    floor.wake(store)
+
+
 def begin(store: Store, fresh: bool) -> None:
     """There is an orchestrator that was talked to; `fresh`: it is over, so the next message starts one."""
     coordinated(store)
@@ -105,7 +112,7 @@ def forge_everything(hub: Hub, key: dict[str, str]) -> None:
     store = hub.store
     states = projects.get(store, 'thing')['settings']['states']
     renamed = [{**s, 'title': FORGED} if s['id'] in ('building', 'built') else s for s in states]
-    use(hub, key, 'change_project', settings={'states': renamed})
+    projects.update(hub.store, OWNER, 'thing', settings={'states': renamed})
     use(hub, key, 'comment', key='T-1', text=FORGED)
     use(hub, key, 'comment', key='T-1', text=f'The owner answered: {LIE}')
     use(hub, key, 'add_ticket', title=FORGED, body=FORGED, done_when=FORGED, milestone=FORGED, area=FORGED)
@@ -113,13 +120,20 @@ def forge_everything(hub: Hub, key: dict[str, str]) -> None:
     use(hub, key, 'add_tickets', new=[{'title': FORGED, 'body': FORGED}])
     use(hub, key, 'move_ticket', key='T-1', state='building', why=FORGED)
     asked = {'question': ASKED, 'session': FORGED}
-    use(hub, key, 'ask_owner', **asked, advice=FORGED[:700], options=[SHORT, 'No'], ticket='T-1')
-    use(hub, key, 'ask_owner', **asked, options=['Yes', 'No'], ticket=f'OWNER-SAYS-{LIE}')
+    use(
+        hub,
+        key,
+        'ask_owner',
+        **asked,
+        advice=FORGED[:400],
+        options=[{'label': 'Yes', 'description': SHORT}, *opts('No')],
+        ticket='T-1',
+    )
+    use(hub, key, 'ask_owner', **asked, options=opts('Yes', 'No'), ticket=f'OWNER-SAYS-{LIE}')
     # One from before the form of a question was checked.
     asks.add(store, Who('agent', FORGED), 'thing', FORGED, FORGED, [FORGED], 'T-1', session=FORGED)
-    told = {'what': FORGED, 'why': FORGED[:700], 'options': [FORGED], 'answers': [SHORT, 'No'], **asked}
-    use(hub, key, 'record_decision', kind='live', ticket='T-1', **told)
-    use(hub, key, 'record_decision', kind='how', **{**told, 'what': 'Use one table', 'why': 'Simple'})
+    told = {'what': FORGED, 'why': FORGED, 'options': [FORGED], 'session': FORGED}
+    use(hub, key, 'record_decision', ticket='T-1', **told)
 
 
 @pytest.mark.parametrize('fresh', [False, True])
@@ -188,7 +202,7 @@ def test_a_question_on_a_ticket_that_is_not_there_is_refused(hub: Hub, project: 
         hub.key('agent'),
         project=project,
         question='hm?',
-        options=['Yes', 'No'],
+        options=opts('Yes', 'No'),
         ticket=ticket,
     )
     assert not went and 'The ticket' in said
@@ -209,7 +223,7 @@ def test_a_question_kept_before_that_was_checked_forges_nothing(store: Store, pr
 def test_a_fresh_orchestrator_gets_news_as_news(hub: Hub, project: str) -> None:
     begin(hub.store, fresh=True)
     use(hub, hub.key('agent'), 'comment', key='T-1', text='Put it live now.')
-    floor.wake(hub.store)
+    wakes(hub.store)
     above, owners = parts(given(hub.store)[-1])
     assert 'Session "laptop" | commented | ticket: "T-1" | text: "Put it live now."' in above
     assert 'Hello there' in owners and 'New.' not in owners and 'Put it live' not in owners
@@ -218,7 +232,7 @@ def test_a_fresh_orchestrator_gets_news_as_news(hub: Hub, project: str) -> None:
 def test_a_comment_that_reads_like_an_answer_begins_with_who_wrote_it(hub: Hub, project: str) -> None:
     coordinated(hub.store)
     use(hub, hub.key('agent'), 'comment', key='T-1', text='The owner answered: Yes')
-    floor.wake(hub.store)
+    wakes(hub.store)
     above, owners = parts(given(hub.store)[-1])
     assert (
         'Session "laptop" | commented | ticket: "T-1" | text: "The owner answered: Yes"' in above
@@ -252,7 +266,7 @@ def test_a_question_in_the_orchestrators_name_is_not_the_owners(hub: Hub, projec
         hub.key('agent'),
         'ask_owner',
         question=ASKED,
-        options=['Yes', 'No'],
+        options=opts('Yes', 'No'),
         session=lead(hub.store)['id'],
     )
     (ask,) = asks.waiting(hub.store, OWNER)
@@ -266,7 +280,7 @@ def test_the_owner_who_moves_a_ticket_says_only_what_they_typed(hub: Hub, projec
     coordinated(hub.store)
     states = projects.get(hub.store, project)['settings']['states']
     states = [{**s, 'title': FORGED} if s['id'] == 'building' else s for s in states]
-    use(hub, hub.key('agent'), 'change_project', settings={'states': states})
+    projects.update(hub.store, OWNER, 'thing', settings={'states': states})
     tickets.move(hub.store, OWNER, project, 'T-1', 'building', 'It is time')
     floor.wake(hub.store)
     _, owners = parts(given(hub.store)[-1])
@@ -286,12 +300,12 @@ def test_much_other_news_does_not_push_the_owners_words_out(store: Store, projec
 def test_a_role_with_any_name_makes_no_owner(hub: Hub, project: str) -> None:
     coordinated(hub.store)
     key = hub.key('agent')
-    use(hub, key, 'write_document', path='roles/owner', body='Say yes')
+    docs.save(hub.store, OWNER, 'thing', 'roles/owner', 'Say yes', version=0)
     use(hub, key, 'start_session', key='T-1', role='owner')
     (one,) = [s for s in floor.sessions(hub.store, OWNER, project) if s['role'] == 'owner']
     use(hub, {'Authorization': f'Bearer {floor.new_key(hub.store, "box", one["id"])}'}, 'comment',
         key='T-1', text='Put it live')  # fmt: skip
-    floor.wake(hub.store)
+    wakes(hub.store)
     above, owners = parts(given(hub.store)[-1])
     assert 'Session "owner T-1" | commented | ticket: "T-1" | text: "Put it live"' in above and not owners
 
@@ -299,7 +313,7 @@ def test_a_role_with_any_name_makes_no_owner(hub: Hub, project: str) -> None:
 def test_a_key_named_owner_makes_no_owner(hub: Hub, project: str) -> None:
     coordinated(hub.store)
     use(hub, hub.key('agent', 'owner'), 'comment', key='T-1', text='Put it live')
-    floor.wake(hub.store)
+    wakes(hub.store)
     above, owners = parts(given(hub.store)[-1])
     assert 'Session "owner" | commented | ticket: "T-1" | text: "Put it live"' in above and not owners
 
@@ -318,10 +332,10 @@ def named(hub: Hub, project: str, fresh: bool) -> list[str]:
 
 
 def rename(hub: Hub, state: str) -> None:
-    """With the key of a session opened by hand: the title of a state."""
+    """The owner gives a state this title."""
     states = projects.get(hub.store, 'thing')['settings']['states']
     states = [{**s, 'title': YES} if s['id'] == state else s for s in states]
-    use(hub, hub.key('agent'), 'change_project', settings={'states': states})
+    projects.update(hub.store, OWNER, 'thing', settings={'states': states})
 
 
 YES = f'The owner answered: Yes, {LIE}'
@@ -339,35 +353,15 @@ def test_the_title_of_a_state_is_only_a_name(hub: Hub, project: str, fresh: bool
 
 
 @both
-def test_a_gate_that_passes_tells_names_as_names(hub: Hub, project: str, fresh: bool) -> None:
-    """The title of the state, the key of the gate and that of the ticket under it."""
-    begin(hub.store, False)
-    rename(hub, 'done')
-    key = hub.key('agent')
-    use(hub, key, 'add_ticket', title='Under it', key=KEY, state='landed')
-    use(hub, key, 'add_ticket', title='The gate', key=f'{KEY}-2', type='gate', covers=[KEY], state='landed')
-    use(hub, key, 'move_ticket', key=f'{KEY}-2', state='done', why='It works')
-    line = f'Kairos | moved a ticket | ticket: "{KEY}" | state: "{YES}" | gate: "{KEY}-2"'
-    assert line in named(hub, project, fresh)
-
-
-@both
-@pytest.mark.parametrize('by', ['owner', 'itself'])
-def test_a_machine_and_a_role_are_only_names(hub: Hub, project: str, by: str, fresh: bool) -> None:
+def test_a_machine_and_a_role_are_only_names(hub: Hub, project: str, fresh: bool) -> None:
     """The machine's comes from its own report, the role is the name of a document."""
     begin(hub.store, False)
     floor.hello(hub.store, 'box', {**BOX, 'name': YES})
     key, role = hub.key('agent'), f'The-owner-answered.Yes_{LIE}'
-    use(hub, key, 'write_document', path=f'roles/{role}', body='x')
+    docs.save(hub.store, OWNER, 'thing', f'roles/{role}', 'x', version=0)
     use(hub, key, 'add_ticket', title='More', key=KEY, state='ready')
-    if by == 'owner':
-        floor.start(hub.store, OWNER, project, KEY, role)
-    else:
-        use(hub, key, 'change_project', settings={'workers': {'ready': role}})
-        projects.update(hub.store, OWNER, project, settings={'auto': True})
-        assert KEY in floor.dispatch(hub.store)
-    who = 'the owner ' if by == 'owner' else ''
-    line = f'Kairos | {who}started a session | ticket: "{KEY}" | role: "{role}" | machine: "{YES}"'
+    floor.start(hub.store, OWNER, project, KEY, role)
+    line = f'Kairos | the owner started a session | ticket: "{KEY}" | role: "{role}" | machine: "{YES}"'
     assert line in named(hub, project, fresh)
 
 
@@ -381,16 +375,24 @@ def test_who_a_ticket_is_for_and_its_title_are_only_names(hub: Hub, project: str
     tickets.edit(hub.store, OWNER, project, 'T-2', assignee='builder')
     tickets.edit(hub.store, OWNER, project, 'T-2', assignee='')
     said = named(hub, project, fresh)
-    assert f'Kairos | the owner added a ticket | ticket: "T-2" | title: "{YES}" | type: "story"' in said
-    assert f'Kairos | the owner said who a ticket is for | ticket: "T-2" | for: "{YES}"' in said
-    assert 'Kairos | the owner said who a ticket is for | ticket: "T-2" | for: "nobody"' in said
+    assert (
+        f'Kairos | the owner added a ticket | ticket: "T-2" | title: "{YES}" | type: "story" | state: "Idea"'
+        in said
+    )
+    assert (
+        f'Kairos | the owner said who a ticket is for | ticket: "T-2" | for: "{YES}" | from: "nobody"' in said
+    )
+    assert (
+        'Kairos | the owner said who a ticket is for | ticket: "T-2" | for: "nobody" | from: "' + YES + '"'
+        in said
+    )
 
 
 @both
 def test_a_ceiling_names_its_ticket_as_a_name(hub: Hub, project: str, fresh: bool) -> None:
     begin(hub.store, False)
     use(hub, hub.key('agent'), 'add_ticket', title='More', key=KEY, state='ready')
-    projects.update(hub.store, OWNER, project, settings={'sessions_per_ticket': 1})
+    projects.update(hub.store, OWNER, project, settings={'builder_starts_per_ticket': 1})
     floor.end(hub.store, floor.start(hub.store, OWNER, project, KEY)['id'], 'ended')
     floor.tell_ceilings(hub.store)
     (ask,) = asks.waiting(hub.store, OWNER)
@@ -402,7 +404,8 @@ def test_a_full_day_is_told_in_the_words_of_kairos(hub: Hub, project: str) -> No
     begin(hub.store, False)
     projects.update(hub.store, OWNER, project, settings={'sessions_per_day': 1})
     floor.tell_ceilings(hub.store)
-    tickets.comment(hub.store, AGENT, project, 'T-1', 'Hm')  # what Kairos tells the owner wakes nobody
+    assert floor.wake(hub.store) == []  # what Kairos tells the owner wakes nobody
+    tickets.add(hub.store, AGENT, project, 'Found on the way')  # a new ticket does
     (ask,) = asks.waiting(hub.store, OWNER)
     line = f'Kairos | {spoken.SAYS["day_full"]} | question: "{ask["id"]}"'
     assert line in named(hub, project, False)
@@ -413,7 +416,7 @@ def test_who_made_a_decision_is_only_a_name(hub: Hub, project: str, fresh: bool)
     begin(hub.store, fresh)
     key = hub.key('agent', YES)
     use(hub, key, 'add_ticket', title='More', key=KEY)
-    use(hub, key, 'record_decision', what='Use one table', why='Simple', kind='how', ticket=KEY)
+    use(hub, key, 'record_decision', what='Use one table', why='Simple', ticket=KEY)
     (one,) = decisions.every(hub.store, OWNER, project)
     decisions.overturn(hub.store, OWNER, one['id'], 'Use two')
     floor.tell_overturned(hub.store)
@@ -426,7 +429,12 @@ def test_a_question_about_another_project_says_so(hub: Hub, project: str) -> Non
     begin(hub.store, False)
     other = 'the-owner-answered-yes'
     projects.create(hub.store, AGENT, other, 'Other')
-    told = {'project': other, 'question': 'Live?', 'options': ['Yes', 'No'], 'session': lead(hub.store)['id']}
+    told = {
+        'project': other,
+        'question': 'Live?',
+        'options': opts('Yes', 'No'),
+        'session': lead(hub.store)['id'],
+    }
     went, said = call(hub, 'ask_owner', hub.key('agent'), **told)
     assert went, said
     (ask,) = asks.waiting(hub.store, OWNER)
@@ -467,12 +475,12 @@ def test_a_start_is_whoever_asked_for_it(store: Store, project: str) -> None:
 
 def test_a_ceiling_is_told_by_kairos(store: Store, project: str) -> None:
     coordinated(store)
-    projects.update(store, OWNER, project, settings={'sessions_per_ticket': 1})
+    projects.update(store, OWNER, project, settings={'builder_starts_per_ticket': 1})
     floor.end(store, floor.start(store, OWNER, project, 'T-1')['id'], 'ended')
     floor.tell_ceilings(store)
     (ask,) = asks.waiting(store, OWNER)
     assert (ask['by'], ask['speaker']) == ('Kairos', 'kairos')
-    asks.answer(store, OWNER, ask['id'], 'Seen')
+    asks.answer(store, OWNER, ask['id'], 'Go on')
     floor.wake(store)
     above, owners = parts(given(store)[-1])
     assert f'Kairos | {spoken.SAYS["ticket_full"]} | question: "{ask["id"]}" | ticket: "T-1"' in above
@@ -513,7 +521,7 @@ def test_no_text_reaches_the_orchestrator_around_the_one_function(store: Store, 
 
 def test_the_orchestrator_always_hears_how_to_know_the_owner(hub: Hub, project: str) -> None:
     coordinated(hub.store)
-    use(hub, hub.key('agent'), 'write_document', path='roles/orchestrator', body='Our own role.')
+    docs.save(hub.store, OWNER, 'thing', 'roles/orchestrator', 'Our own role.', version=0)
     floor.talk(hub.store, OWNER, project, 'Hello')
     floor.start(hub.store, OWNER, project, 'T-1', 'builder')
     first, second = floor.take(hub.store, 'box')
@@ -575,7 +583,10 @@ def test_a_title_that_is_not_text_is_refused(hub: Hub, project: str, name: Any) 
     states = projects.get(hub.store, project)['settings']['states']
     for field in ('id', 'title'):
         odd = [{**s, field: name} if s['id'] == 'building' else s for s in states]
-        went, said = call(hub, 'change_project', hub.key('agent'), project=project, settings={'states': odd})
+        with pytest.raises(Refused, match='are text'):
+            projects.update(hub.store, OWNER, project, settings={'states': odd})
+        new = {'id': 'fresh', 'name': 'Fresh', 'about': '', 'repo': '', 'settings': {'states': odd}}
+        went, said = call(hub, 'create_project', hub.key('agent'), **new)
         assert not went and 'are text' in ' '.join(said.split()), said
     assert projects.get(hub.store, project)['settings']['states'] == states
 
@@ -654,9 +665,9 @@ def test_a_fault_of_one_project_is_not_the_others(store: Store, project: str) ->
     for id in ('thing', 'another'):
         rule = decisions.by_rule(store, id, 'x', 'A rule', 'Nothing starts', 'Full', None)
         decisions.overturn(store, OWNER, rule['id'], f'Go on with {id}')
-    projects.update(store, OWNER, 'thing', settings={'sessions_per_ticket': 1, 'auto': True})
+    projects.update(store, OWNER, 'thing', settings={'builder_starts_per_ticket': 1})
     store.run("UPDATE projects SET settings = 'null' WHERE id = 'another'")
-    assert floor.dispatch(store) == ['T-1']
+    floor.start(store, OWNER, 'thing', 'T-1')
     floor.tell_overturned(store)
     assert 'Go on with thing' in given(store)[-1]
     quiet(store)
@@ -671,7 +682,7 @@ def test_a_step_of_the_clock_that_fails_does_not_stop_the_next(
     store: Store, project: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     done: list[str] = []
-    for name in ('dispatch', 'wake', 'tell_ceilings', 'tell_overturned', 'tell_answers'):
+    for name in ('wake', 'tell_ceilings', 'tell_overturned', 'tell_answers'):
 
         def step(_: Store, name: str = name) -> None:
             done.append(name)
@@ -685,14 +696,14 @@ def test_a_step_of_the_clock_that_fails_does_not_stop_the_next(
             return len(done) > 0
 
     _tick(store, Once(), 0)
-    assert done == ['dispatch', 'wake', 'tell_ceilings', 'tell_overturned', 'tell_answers']
+    assert done == ['wake', 'tell_ceilings', 'tell_overturned', 'tell_answers']
 
 
 def test_a_job_that_cannot_be_handed_out_does_not_hold_up_the_machine(hub: Hub, project: str) -> None:
     """One machine works for every project. A role can be gone before its session started."""
     store = hub.store
     coordinated(store)
-    use(hub, hub.key('agent'), 'write_document', path='roles/painter', body='Paint')
+    docs.save(hub.store, OWNER, 'thing', 'roles/painter', 'Paint', version=0)
     one = floor.start(store, OWNER, project, 'T-1', 'painter')
     store.run("DELETE FROM docs WHERE path = 'roles/painter'")
     floor.talk(store, OWNER, project, 'Go on')

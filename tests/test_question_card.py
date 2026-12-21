@@ -18,7 +18,7 @@ def question(hub: Hub, project: str, key: str = 'T-1', advised: str = 'Yes') -> 
     one = work(hub.store, project, key)
     ask = asks.add(
         hub.store, as_session(one), project, 'Ship it?', 'The tests pass.', ['Yes', 'No'], session=one['id'],
-        advised=advised,
+        advised=advised, members=True,
     )  # fmt: skip
     return one, ask
 
@@ -49,7 +49,9 @@ def test_the_advised_option_is_one_of_the_options(hub: Hub, project: str) -> Non
 
 def test_advised_is_optional(store: Store, project: str) -> None:
     one = work(store, project, 'T-1')
-    ask = asks.add(store, as_session(one), project, 'Ship it?', options=['Yes', 'No'], session=one['id'])
+    ask = asks.add(
+        store, as_session(one), project, 'Ship it?', options=['Yes', 'No'], session=one['id'], members=True
+    )
     assert ask['advised'] == ''
     assert asks.add(store, as_session(one), project, 'Plain?', session=one['id'])['options'] == []
 
@@ -151,7 +153,9 @@ def test_a_members_words_reach_the_session_under_the_members_name(hub: Hub, proj
 
 def test_an_answer_that_reaches_the_session_clears_the_reason(store: Store, project: str) -> None:
     one = work(store, project, 'T-1')
-    ask = asks.add(store, as_session(one), project, 'Ship it?', options=['Yes'], session=one['id'])
+    ask = asks.add(
+        store, as_session(one), project, 'Ship it?', options=['Yes'], session=one['id'], members=True
+    )
     asks.untake(store, ask['id'], 'Its machine is off, so it cannot be woken.')
     assert asks.get(store, ask['id'])['refused']
     answered = asks.answer(store, OWNER, ask['id'], 'Yes')
