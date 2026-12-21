@@ -186,8 +186,8 @@ def _check_workers(settings: Row) -> None:
 def _owners_rules(who: Who, before: Row, after: Row) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
-        'coordinator', 'permission_mode', 'builder_starts_per_ticket', 'sessions_per_day', 'agents', 'agent',
-        'reserve', 'schedule_lines', 'schedule_dollars',
+        'coordinator', 'permission_mode', 'builder_starts_per_ticket', 'sessions_per_day', 'at_most',
+        'agents', 'agent', 'reserve', 'schedule_lines', 'schedule_dollars',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
