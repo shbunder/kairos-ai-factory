@@ -5,6 +5,7 @@ import { html, useState, useRef, useEffect, Icon, MACHINE, ago, day, moment, Ask
 import { stays } from './stays.js';
 import { AddProject } from './add.js';
 import { FirstSteps, firstSteps } from './first.js';
+import { Pie } from './pie.js';
 
 // As whom a machine's sessions run, in plain words. The hub says which words each viewer may see: `owner` and
 // `session_user` for the owner, `person` and `other_user` for anybody else. Any other word is not known.
@@ -96,6 +97,7 @@ export function Home({ overview }) {
     ${showSteps && html`<${FirstSteps} steps=${steps} project=${projects[0]} />`}
     ${cards.length > 0 && html`<div class="asks">${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} where=${names[a.project]} />`)}</div>`}
     ${(!showSteps || projects.length > 0) && html`<section class="sec"><h2>Projects<span class="grow"></span>${me.owner && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a project</button>`}</h2>
+      ${me.owner && overview.shares?.length > 0 && html`<div class="pie-share"><p class="dim">Each project's part of the work. Drag a part, or focus it and use the arrow keys.</p><${Pie} projects=${overview.shares} /></div>`}
       ${projects.length ? projects.map((p) => html`<${Project} key=${p.id} p=${p} />`) : html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}</section>`}
     ${me.owner && decided.length > 0 && html`<section class="sec"><h2>Decisions in the last seven days</h2>${decided.map((p) => html`<a key=${p.id} class="item row" style="display:flex;gap:16px" href=${`/p/${p.id}/decisions`}><span class="name grow cut">${p.name}</span><span class=${p.week.sent ? 'c-bronze' : 'dim'}>${p.week.sent} asked of you</span><span class="dim">${p.week.alone} decided without you</span><${Icon} name="chevron-right" size=${14} cls="faint" /></a>`)}</section>`}
     ${runs('At work now', busy)}${runs('Waiting for an answer or a place', resting)}

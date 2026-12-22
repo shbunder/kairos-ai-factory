@@ -133,7 +133,7 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     settings = here.settings
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
-        ' assignee, unproven, position, version, updated, stopped FROM tickets WHERE project = ?'
+        ' assignee, unproven, position, version, updated, stopped, needs FROM tickets WHERE project = ?'
         ' ORDER BY position, key',
         project,
     )

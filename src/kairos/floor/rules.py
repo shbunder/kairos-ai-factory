@@ -15,6 +15,7 @@ from kairos.store import Row, Store, now
 from kairos.who import KAIROS, MEMBER, Who
 
 PLAN_FULL = 90  # percent of the Claude plan; above it no orchestrator is woken and no schedule starts
+PLAN_LOW = 75  # percent of the Claude plan from which it is running low: reviews go before new builds
 
 
 def why_not(here: Scene, wish: Wish) -> Reason | None:
@@ -428,13 +429,14 @@ def _count_wake(store: Store, who: Who, one: Row) -> None:
         store.set('tickets', {'project': one['project'], 'key': one['ticket']}, stopped=0)
 
 
-def _full_line(place: Row, at: float) -> Row | None:
-    """The first limit of the plan on this machine that is nearly used up, and whose reading still counts."""
+def _full_line(place: Row, at: float, percent: int = PLAN_FULL) -> Row | None:
+    """The first limit of the plan on this machine that is used up from `percent` on, and whose reading still
+    counts."""
     lines = place['report'].get('plan') or []
     return next(
         (
             line for line in lines
-            if line.get('percent', 0) >= PLAN_FULL and reading_counts(line.get('reset_at'), at)
+            if line.get('percent', 0) >= percent and reading_counts(line.get('reset_at'), at)
         ),
         None,
     )  # fmt: skip

@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from fnmatch import fnmatchcase
 from typing import Any
 
-from kairos import needs
+from kairos import needs, shares
 from kairos.address import TOOK, bare, had_sign_in, is_plain, repo_key
 from kairos.errors import Refused, missing
 from kairos.given import Shape
@@ -244,6 +244,7 @@ def create(
     chosen = _settings(who, settings or {}, {**DEFAULTS, 'prefix': prefix}, new=True)
     with store.change():
         store.add('projects', id=id, name=name, about=about, repo=repo, settings=chosen, created=now())
+        shares.give(store, id, shares.TOTAL / len(shares.of(store)))  # an equal part of the pie
         _note_sign_in(store, id, given)
         store.add(
             'activity', project=id, kind='project', text=f'{name} joined the factory', by=who.name, at=now()
@@ -277,11 +278,23 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         raise Refused(f'That repository already belongs to the project {other["id"]}.', 409)
     if fields:
         with store.change():
+            _move_share(store, id, project, fields)
             store.set('projects', {'id': id}, **fields)
             _note_sign_in(store, id, changes.get('repo') or '')
             _note_main(store, who, id, project['settings'], fields.get('settings', project['settings']))
         store.tell('', 'projects')
     return get(store, id)
+
+
+def _move_share(store: Store, id: str, project: Row, fields: Row) -> None:
+    """Archiving gives the project's part back to the others. Unarchiving gives it an equal part,
+    as a new one has."""
+    if 'archived' not in fields or fields['archived'] == bool(project['archived']):
+        return
+    if fields['archived']:
+        shares.give(store, id, 0.0)
+    else:
+        shares.give(store, id, shares.TOTAL / (len(shares.of(store)) + 1))
 
 
 def _note_main(store: Store, who: Who, id: str, before: Row, after: Row) -> None:

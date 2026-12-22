@@ -21,6 +21,7 @@ from kairos import (
     projects,
     schedule,
     screens,
+    shares,
     tickets,
     tickets_move,
     tickets_write,
@@ -29,6 +30,7 @@ from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
 from kairos.floor import ceilings, orchestrator, rules, shared
+from kairos.floor import handout as floor_handout
 from kairos.floor import machines as floor_machines
 from kairos.floor import place as floor_place
 from kairos.floor import sessions as floor_sessions
@@ -110,6 +112,16 @@ def _people_routes(hub: FastAPI, store: Store, door: Door, settings: Settings) -
         return {'ok': True}
 
 
+def _share_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    """The owner's pie: the share of each project (see shares.py)."""
+    owner = _owner(door)
+
+    @hub.put('/api/projects/{project}/share')
+    def share(project: str, told: Json, who: Who = owner) -> Row:
+        shares.set_by(store, who, project, only(told, {'share': float}).get('share'))
+        return {'shares': floor_handout.report(store)}
+
+
 def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
     person = _person(door)
@@ -139,6 +151,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 for a in asks.waiting(store, who)
             ],
             'on_its_way': [{**a, 'on_its_way': True} for a in orchestrator.on_its_way(store, who)],
+            'shares': floor_handout.report(store) if who.owner else [],  # the owner's pie, with what each got
             'machines': machines,
             'plans': floor_machines.plans_of(
                 machines

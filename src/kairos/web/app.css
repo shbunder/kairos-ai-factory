@@ -264,3 +264,19 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .week .spent { margin: 0; }
 .pace > h3 { font-size: 13px; font-weight: 600; color: var(--dim); margin: 18px 0 6px; }
 .pace > p { margin: 6px 0; font-size: 14px; }
+
+/* The pie: one bar over the projects' shares (pie.js). A part is dragged at its right edge; the handle is a button
+   of 28 pixels, so it is as large as a mouse wants. The line is the edge, and a focus ring shows the keyboard. */
+.pie-share { display: grid; gap: 12px; margin-bottom: 16px; }
+.pie { display: grid; gap: 12px; }
+.pie-bar { position: relative; display: flex; height: 28px; border-radius: 6px; background: var(--container); }
+.pie-bar > i { display: block; height: 100%; min-width: 0; background: var(--highest); }
+.pie-bar > i:nth-child(even) { background: var(--high); }
+.pie-bar > i + i { border-left: 2px solid var(--container); }
+.pie-handle { position: absolute; top: -6px; bottom: -6px; width: 28px; margin-left: -14px; padding: 0; border: 0; background: transparent; cursor: ew-resize; touch-action: none; }
+.pie-handle::after { content: ''; position: absolute; left: 13px; top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--text); }
+.pie-handle:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
+.pie-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.pie-legend li { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; }
+.pie-name { min-width: 10ch; max-width: 100%; }
+.pie-why { flex-basis: 100%; color: var(--dim); }

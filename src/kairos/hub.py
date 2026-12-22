@@ -42,6 +42,7 @@ from kairos.hub_api import (
     _retry_routes,
     _schedule_routes,
     _screen_routes,
+    _share_routes,
     _ticket_routes,
 )
 from kairos.hub_runner import _hook_routes, _runner_routes
@@ -121,6 +122,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _door_routes(hub, door, settings)
     _people_routes(hub, store, door, settings)
     _project_routes(hub, store, door)
+    _share_routes(hub, store, door)
     _ticket_routes(hub, store, door)
     _ask_routes(hub, store, door)
     _decision_routes(hub, store, door)

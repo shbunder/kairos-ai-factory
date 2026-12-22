@@ -131,6 +131,10 @@ GROWN = (
     ('tickets', 'sent_back', "TEXT NOT NULL DEFAULT '{}'"),
     # When it was removed; 0: it is there. It can be brought back.
     ('screens', 'removed', 'REAL NOT NULL DEFAULT 0'),
+    # The share of the pie the owner gave this project, in percent: all of them together make 100. NULL: none
+    # was given yet (a project from before shares), and it shares what the others do not have
+    # (kairos/shares.py).
+    ('projects', 'share', 'REAL'),
     # Where the agent's own app shows a session, and the name it has there.
     ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
     ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),
