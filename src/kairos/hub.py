@@ -261,6 +261,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             orchestrator.wake,
             ceilings.tell_ceilings,
             floor_place.tell_needs,
+            floor_place.tell_places,
             orchestrator.tell_overturned,
             orchestrator.tell_answers,
             byhand.tidy,

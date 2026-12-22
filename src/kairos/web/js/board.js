@@ -233,7 +233,7 @@ function Start({ ticket, project, machines, close }) {
   const begin = async () => { const one = await act('POST', `projects/${project.id}/tickets/${ticket.key}/start`, { role, machine, words }); if (one) { close(); go(`/p/${project.id}/sessions/${one.id}`); } };
   return html`<${Dialog} title=${`Start an agent on ${ticket.key}`} close=${close} onSubmit=${begin}>
     <div class="pair"><label class="lab"><span>Agent</span><select class="field" value=${role} onChange=${(e) => setRole(e.target.value)}>${agents.map((one) => html`<option value=${one.id}>${one.name}</option>`)}</select></label>
-      <label class="lab"><span>Machine</span><select class="field" value=${machine} onChange=${(e) => setMachine(e.target.value)}><option value="">Where this agent runs</option>${machines.map((m) => html`<option value=${m.id} disabled=${!m.on}>${m.name}${m.on ? '' : ' (off)'}</option>`)}</select></label></div>
+      <label class="lab"><span>Machine</span><select class="field" value=${machine} onChange=${(e) => setMachine(e.target.value)}><option value="">Kairos picks</option>${machines.map((m) => html`<option value=${m.id} disabled=${!m.on}>${m.name}${m.on ? '' : ' (off)'}</option>`)}</select></label></div>
     <label class="lab"><span>Anything else it must know</span><textarea class="field" rows="3" value=${words} onInput=${(e) => setWords(e.target.value)}></textarea></label>
     ${ticket.waits_for.length > 0 && html`<p class="c-trouble">This ticket still waits for ${ticket.waits_for.join(', ')}.</p>`}
     <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act">Start</button></div>

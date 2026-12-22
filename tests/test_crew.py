@@ -170,14 +170,11 @@ def test_an_agent_works_on_so_many_at_once_whoever_starts_it(store: Store, proje
         floor_orchestrator.say(store, OWNER, id, 'Go on')  # it would wake up beside the other
 
 
-def test_an_agent_runs_where_it_is_told(store: Store, project: str) -> None:
-    ready(store, agents=crew(builder={'machine': 'mac'}, orchestrator={'machine': 'mac'}))
+def test_a_session_started_by_hand_runs_where_it_is_asked(store: Store, project: str) -> None:
+    ready(store)
     floor_sessions.hello(store, 'mac', BOX)
-    assert floor_sessions.start(store, OWNER, project, 'T-1')['machine'] == 'mac'
-    store.run("DELETE FROM sessions WHERE id = 'boss'")
-    floor_orchestrator.talk(store, OWNER, project, 'Hello')
-    one = floor_orchestrator.orchestrator(store, project)
-    assert one and one['machine'] == 'mac'
+    floor_sessions.hello(store, 'box', BOX)
+    assert floor_sessions.start(store, OWNER, project, 'T-1', machine='mac')['machine'] == 'mac'
 
 
 def test_the_owner_says_which_agents_there_are(store: Store, project: str) -> None:

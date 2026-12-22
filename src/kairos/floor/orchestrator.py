@@ -373,7 +373,7 @@ def challenge(store: Store, who: Who, project: str, document: str, question: str
             raise Refused(why.text, 409)
         _check_agent(store, project, role)
         _check_day(store, project)
-        place, why = _place(here, wish)
+        place, why, _ = _place(here, wish)
         if why:
             raise Refused(why.text, 409)
         _add_session(store, who, id, project, place, role, role, '')

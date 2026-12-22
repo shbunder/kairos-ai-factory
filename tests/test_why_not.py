@@ -175,8 +175,8 @@ def test_no_machine_is_on(store: Store, project: str) -> None:
     ready(store)
     store.run('UPDATE machines SET seen = seen - 120')
     holds(store, 'machine', 'No machine with claude-code is on')
-    settings(store, machine='box')
-    holds(store, 'machine', 'Box is off')
+    with pytest.raises(Refused, match='Box is off'):
+        floor_sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
 
 
 def test_the_machine_does_not_take_this_project(store: Store, project: str) -> None:
@@ -185,7 +185,6 @@ def test_the_machine_does_not_take_this_project(store: Store, project: str) -> N
     floor_sessions.hello(store, 'two', {**BOX, 'name': 'Two', 'repos': []})
     holds(store, 'machine', 'No machine that is on takes this project')
     floor_sessions.hello(store, 'two', {**BOX, 'name': 'Two', 'repos': ['github.com/Someone/*']})
-    settings(store, machine='')
     assert floor_sessions.start(store, OWNER, project, 'T-1')['machine'] == 'two'
 
 

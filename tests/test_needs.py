@@ -40,9 +40,11 @@ def test_a_ticket_waits_with_a_sentence_while_the_machine_that_has_it_is_full(
     ticket(store, project, 'T-1', needs=['xcodebuild'])
     ticket(store, project, 'T-2', needs=['xcodebuild'])
     sessions.start(store, OWNER, project, 'T-1')
-    with pytest.raises(Refused, match='Box is full') as full:
+    with pytest.raises(
+        Refused, match='Waits for Box: it needs xcodebuild, and its one place there is taken'
+    ) as full:
         sessions.start(store, OWNER, project, 'T-2')
-    assert 'the ticket can start when' in str(full.value)
+    assert 'the ticket can start when' not in str(full.value)
 
 
 def test_a_ticket_waits_with_a_sentence_while_the_machine_that_has_it_is_off(

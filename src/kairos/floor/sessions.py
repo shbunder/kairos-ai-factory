@@ -301,7 +301,8 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
         wish = Wish(ticket, who, role or _role_for(here.settings, ticket), machine)
         if (why := why_not(here, wish)) and not (who.kind == KAIROS.kind and why.rule == FREE):
             raise Refused(why.told(who), 409)
-        settings, role, place = here.settings, wish.role, _place(here, wish)[0]
+        settings, role = here.settings, wish.role
+        place, _, choice = _place(here, wish)
         branch = ticket['branch'] or f'story/{key}'
         _add_session(store, who, id, project, place, role, f'{role} {key}', branch)
         tickets_claim.claim(store, OWNER, project, key, id, asked=who)
@@ -312,7 +313,7 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
         _tell(store, session(store, id), 'start', prompt, said, branch=branch, folder=key)
         called = one_machine(store, place)['name']
         tickets.note(
-            store, project, key, 'start', f'A {role} starts on {called}', who, role=role, machine=called
+            store, project, key, 'start', f'A {role} starts. {choice}', who, role=role, machine=called
         )
     store.tell(project, 'sessions')
     return session(store, id)

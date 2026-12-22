@@ -4,7 +4,7 @@ import { Machines } from './home.js';
 import { Schedule } from './schedule.js';
 import { Pages } from './screens.js';
 import { NewKey } from './connect.js';
-import { runsOn, chosen, valueOf, labelOf, worksWith, farNote, placeOf, horaeDefault } from './places.js';
+import { programs } from './places.js';
 
 export const idOf = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 30).replace(/-+$/, '');
 const hasTickets = (one) => one.id !== 'orchestrator';
@@ -87,46 +87,32 @@ function RoleText({ project, one, close }) {
     <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!role?.text.trim()}>Save the text</button></div><//>`;
 }
 
-// A choice of "Runs on" sets the machine, and the agent when it is a place outside the machine.
-const placeChoice = (machines, one, value, project) => {
-  const [saved, program] = value.split('|');
-  const option = runsOn(machines, { project, lead: !hasTickets(one) }).find((o) => o.value === value) || { value, machine: saved, agent: program ?? null };
-  const { machine, agent } = chosen(machines, option, { machine: one.machine, agent: one.runs }, project);
-  return { machine, runs: agent };
+// Works with: the programs the machines offer, for the project or for one worker. Shown where there is a choice.
+const worksOffered = (machines, runs) => {
+  const all = programs(machines);
+  return all.length > 1 || (!!runs && !all.includes(runs));
 };
 
-// Works with is shown only where there is a real choice between the programs that work on the machine itself, or
-// where a saved program is not among them (it stays visible). Nothing is shown for a place outside the machine.
-const worksOffered = (machines, one) => {
-  const local = worksWith(machines, one.machine);
-  return !placeOf(machines, one.machine, one.runs) && (local.length > 1 || (!!one.runs && !local.includes(one.runs)));
-};
-
-// Where the project runs: the place of every agent that has none of its own, and of the work that stays on its machine.
-function Where({ s, set, machines }) {
-  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Where the project runs</h2>
-    <p class="dim" style="max-width:70ch;margin-bottom:6px">An agent with no place of its own runs here, as the project does. The orchestrator, a challenge and a session on the Horae always run on a program of their machine, never in a place outside it.</p>
-    <label class="lab"><span>Runs on, for the whole project</span>
-      <${Places} label="Where the project runs" width="100%" machines=${machines} machine=${s.machine} agent=${s.agent} project=${true} set=${(v) => { const made = placeChoice(machines, { machine: s.machine, runs: s.agent, id: 'project' }, v, true); set({ ...s, machine: made.machine, agent: made.runs }); }} />
-      ${farNote(machines, s.machine, s.agent) && html`<small class="dim" style="display:block;margin-top:3px">${farNote(machines, s.machine, s.agent)}</small>`}
-      ${worksOffered(machines, { machine: s.machine, runs: s.agent }) && html`<select class="field" style="margin-top:8px" aria-label="Works with, for the project" value=${s.agent} onChange=${(e) => set({ ...s, agent: e.target.value })}>${[...new Set([...worksWith(machines, s.machine), s.agent].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select>`}
-    </label></section>`;
+// The coding agent of the project: the default for every worker that names none. Where it runs is Kairos's choice.
+function Program({ s, set, machines }) {
+  if (!worksOffered(machines, s.agent)) return null;
+  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Coding agent</h2>
+    <p class="dim" style="max-width:70ch;margin-bottom:6px">The coding agent of the project, for each worker that names none. Kairos picks the machine it runs on, and says why on each ticket.</p>
+    <select class="field" style="width:200px" aria-label="Coding agent, for the project" value=${s.agent} onChange=${(e) => set({ ...s, agent: e.target.value })}>${[...new Set([...programs(machines), s.agent].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select>
+  </section>`;
 }
 
 function Workers({ project, s, set, machines }) {
   const [reading, setReading] = useState(null);
-  const projectWords = labelOf(machines, s.machine, s.agent, true);
   const [name, setName] = useState('');
   const id = idOf(name);
   const free = id && ![...s.agents, ...project.team].some((x) => x.id === id);
   const change = (one, fields) => set({ ...s, agents: s.agents.map((x) => (x === one ? { ...x, ...fields } : x)) });
-  const add = () => { if (free) { set({ ...s, agents: [...s.agents, { id, name: name.trim(), machine: '', at_once: 0 }] }); setName(''); } };
+  const add = () => { if (free) { set({ ...s, agents: [...s.agents, { id, name: name.trim(), at_once: 0 }] }); setName(''); } };
   return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">The orchestrator hands the tickets to the others and takes none itself. Every other session is one run of one agent on one ticket. Model: a name Claude Code knows, such as sonnet or opus; empty is what that machine uses.</p>
-    <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Runs on</th><th>Works with</th><th>At once</th><th>Model</th><th></th><th></th></tr></thead><tbody>${s.agents.map((one) => html`<tr key=${one.id}>
+    <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Works with</th><th>At once</th><th>Model</th><th></th><th></th></tr></thead><tbody>${s.agents.map((one) => html`<tr key=${one.id}>
       <td><input class="field" style="width:150px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
-      <td><${Places} label=${`Where ${one.name} runs`} width="200px" machines=${machines} machine=${one.machine} agent=${one.runs} lead=${!hasTickets(one)} projectWords=${projectWords} set=${(value) => change(one, placeChoice(machines, one, value, false))} />
-        ${farNote(machines, one.machine, one.runs) && html`<small class="dim" style="display:block;max-width:34ch;margin-top:3px">${farNote(machines, one.machine, one.runs)}</small>`}</td>
-      <td>${worksOffered(machines, one) && html`<select class="field" style="width:130px" aria-label=${`Coding agent of ${one.name}`} value=${one.runs || ''} onChange=${(e) => change(one, { runs: e.target.value })}><option value="">As the project</option>${[...new Set([...worksWith(machines, one.machine), one.runs].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select>`}</td>
+      <td>${worksOffered(machines, one.runs) && html`<select class="field" style="width:130px" aria-label=${`Coding agent of ${one.name}`} value=${one.runs || ''} onChange=${(e) => change(one, { runs: e.target.value })}><option value="">As the project</option>${[...new Set([...programs(machines), one.runs].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select>`}</td>
       <td>${hasTickets(one) && html`<input class="field" type="number" min="0" style="width:76px" placeholder="Any" aria-label=${`How many ${one.name} does at once`} value=${one.at_once || ''} onInput=${(e) => change(one, { at_once: Number(e.target.value) })} />`}</td>
       <td><input class="field mono" style="width:120px" placeholder="The machine's" aria-label=${`Model of ${one.name}`} value=${one.model || ''} onInput=${(e) => change(one, { model: e.target.value.trim() })} /></td>
       <td><button type="button" class="btn quiet" onClick=${() => setReading(one)}>Role text</button></td>
@@ -136,14 +122,6 @@ function Workers({ project, s, set, machines }) {
 }
 
 const Worker = ({ label, value, agents, set }) => html`<select class="field" style="width:130px" aria-label=${label} value=${value || ''} onChange=${(e) => set(e.target.value)}><option value="">Nobody</option>${agents.filter(hasTickets).map((one) => html`<option value=${one.id}>${one.name}</option>`)}${value && !agents.some((one) => one.id === value) && html`<option value=${value}>${value}</option>`}</select>`;
-
-// A select of places: the choices, with a choice that is saved but not offered now kept in the list.
-const Places = ({ label, machines, machine, agent, project, lead, projectWords, set, width }) => {
-  const options = runsOn(machines, { project, lead, projectWords });
-  const value = valueOf(machines, machine, agent);
-  if (!options.some((o) => o.value === value)) options.push({ value, label: labelOf(machines, machine, agent, project) });
-  return html`<select class="field" style="width:${width}" aria-label=${label} value=${value} onChange=${(e) => set(e.target.value)}>${options.map((o) => html`<option value=${o.value}>${o.label}</option>`)}</select>`;
-};
 
 // The two ceilings stay as they were typed until Save, also empty or halfway a number. The hub says what they must be.
 const number = (typed) => (typed === '' ? '' : Number(typed));
@@ -179,9 +157,9 @@ export function ProjectSettings({ project, overview, refresh, part }) {
     <label class="lab"><span>Getting a fresh copy ready to work in</span><input class="field mono" placeholder="make setup" value=${s.setup} onInput=${put('setup')} /></label>
     <label class="lab"><span>The project's check, run before a ticket is called built</span><input class="field mono" placeholder="make check" value=${s.check} onInput=${put('check')} /></label>
     <label class="lab"><span>How finished work reaches the main branch</span><textarea class="field" rows="3" value=${s.land} onInput=${put('land')}></textarea></label>`}
-    ${at === 'agents' && html`    <${Where} s=${s} set=${set} machines=${overview.machines} />
+    ${at === 'agents' && html`    <${Program} s=${s} set=${set} machines=${overview.machines} />
     <${Workers} project=${project} s=${s} set=${set} machines=${overview.machines} />
-    <${Schedule} project=${project} agents=${s.agents} settings=${s} machines=${overview.machines} Brief=${RoleText} />`}
+    <${Schedule} project=${project} agents=${s.agents} machines=${overview.machines} Brief=${RoleText} />`}
     ${at === 'flow' && html`    <div class="row" style="padding:10px 0"><span class="grow"><b>Kairos hands out the work</b><br /><span class="dim">A free place goes to the ticket nearest to done, a review before a new build, then by priority. The orchestrator hears of new tickets, failures and what people did. Every limit holds.</span></span><${Switch} label="Kairos hands out the work" on=${s.coordinator} set=${(coordinator) => set({ ...s, coordinator })} /></div>
     <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td></tr>`)}</tbody></table></div></section>
     <div class="pair"><label class="lab"><span>Most builder starts on one ticket. A builder woken up by a message counts too; a review or a landing does not</span><input class="field" type="number" min="1" value=${s.builder_starts_per_ticket} onInput=${(e) => set({ ...s, builder_starts_per_ticket: e.target.value })} /></label>

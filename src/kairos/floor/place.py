@@ -14,11 +14,27 @@ def _placed(store: Store, one: Row, every: list[Row]) -> Row:
 
 
 def _pick_machine(store: Store, settings: Row, wish: str, role: str) -> str:
-    """For the orchestrator, which needs no place and works on no repository of its own."""
+    """For the orchestrator, which needs no place and works on no repository of its own: the machine with the
+    most free places, as a worker's choice goes (see `in_order`)."""
     able, why = _able_machines(machines(store), settings, wish, role)
     if why:
         raise Refused(why, 409)
-    return able[0]['id']
+    free = {m['id']: _free(store, m['id']) for m in able}
+    return in_order([m['id'] for m in able], set(), set(), free)[0]
+
+
+def kept_places(needs_of_work: list[set[str]]) -> set[str]:
+    """The places that open work needs and only it can do: each piece of work that fits one place alone keeps
+    that place. Pure, so the rule is tested as it is used."""
+    return {next(iter(able)) for able in needs_of_work if len(able) == 1}
+
+
+def in_order(takes: list[str], kept: set[str], far: set[str], free: dict[str, int]) -> list[str]:
+    """The places a ticket may take, first to last. A place kept for work that only it can do is left out,
+    unless that leaves none. Then own machines before a place outside them (`far`: the agent works outside),
+    then the machine with the most free places. Ties keep the order given."""
+    alt = [m for m in takes if m not in kept] or list(takes)
+    return sorted(alt, key=lambda m: (m in far, -free[m]))
 
 
 def _needs_tools(settings: Row, role: str, scheduled: bool = False) -> bool:
@@ -47,14 +63,13 @@ def _able_machines(
     scheduled: bool = False,
     words: tuple[str, ...] = (),
 ) -> tuple[list[Row], str]:
-    """The one asked for, else the agent's own, the project's, or any that is on. Else why there is none.
-    Only a machine that has every need of `words` counts: work never starts where a need is missing."""
+    """The one asked for, else any that is on. Else why there is none. Only a machine that has every need of
+    `words` counts: work never starts where a need is missing."""
     if words and not any(_has(m, words) for m in every):
         return [], f'No machine has {_said_needs(words)}: the ticket can start when one does.'
-    name = wish or crew.agent(settings, role)['machine'] or settings['machine']
-    if not name:
+    if not wish:
         return _any_machine(every, settings, role, scheduled, words)
-    return _named_machine(every, settings, name, role, scheduled, words)
+    return _named_machine(every, settings, wish, role, scheduled, words)
 
 
 def _any_machine(
@@ -178,8 +193,9 @@ def _check_agent(store: Store, project: str, role: str) -> None:
         raise Refused(full, 409)
 
 
-def _place(here: Scene, wish: Wish) -> tuple[str, Reason | None]:
-    """The machine this session goes to: of those it may go to, the first with a place. Else why none."""
+def _place(here: Scene, wish: Wish) -> tuple[str, Reason | None, str]:
+    """The machine this session goes to, why none, and the one sentence on the ticket that says the choice: of
+    those it may go to, the one `in_order` puts first with a place. Else why none."""
     return here.once(_place_for, here, wish.machine, wish.role, wish.line is not None, _needs_of(here, wish))
 
 
@@ -190,29 +206,97 @@ def _needs_of(here: Scene, wish: Wish) -> tuple[str, ...]:
     return tuple(needs.of(here.settings, wish.ticket))
 
 
+def _free(store: Store, name: str) -> int:
+    """The places a machine has free: its places, less the sessions at work or held there."""
+    room, at_work, held, _ = _room(store, name)
+    return room - at_work - held
+
+
+def _kept_now(store: Store) -> set[str]:
+    """The places that open work of any project needs and only they can do. Open work is a ticket that nobody
+    holds, in a state a worker takes. It fits the machines that have its needs and take its repository."""
+    every, waiting = machines(store), []
+    for row in store.all('SELECT id, repo FROM projects WHERE archived = 0'):
+        try:
+            settings = projects.get(store, row['id'])['settings']
+        except Exception as problem:  # broken settings keep no place of the others: their own rules say so
+            print(f'kairos: {row["id"]}: its settings do not read: {problem!r}', flush=True)
+            continue
+        for ticket in store.all('SELECT * FROM tickets WHERE project = ? AND session IS NULL', row['id']):
+            if ticket['state'] not in settings['workers']:
+                continue
+            words = tuple(needs.of(settings, ticket))
+            waiting.append({m['id'] for m in every if _has(m, words) and _takes(m, row['repo'])})
+    return kept_places(waiting)
+
+
+def _chosen(place: Row, takes: list[Row], left: set[str], words: tuple[str, ...], asked: bool) -> str:
+    """The one sentence on the ticket that says where it runs, and why, in plain words."""
+    name = place['name']
+    if asked:
+        return f'Runs on {name}: it was asked for.'
+    if words:
+        return f'Runs on {name}: it needs {_said_needs(words)}.'
+    if held := [m['name'] for m in takes if m['id'] in left]:
+        return f'Runs on {name}: {", ".join(held)} is kept for work that only it can do.'
+    if len(takes) > 1:
+        return f'Runs on {name}: it has the most free places.'
+    return f'Runs on {name}: it is the only one that is on and takes this.'
+
+
 def _place_for(
     here: Scene, wish: str, role: str, scheduled: bool, words: tuple[str, ...]
-) -> tuple[str, Reason | None]:
+) -> tuple[str, Reason | None, str]:
     able, why = _able_machines(here.machines, here.settings, wish, role, scheduled, words)
     if why:
-        return '', Reason('machine', why)
+        return '', Reason('machine', why), ''
     takes = [m for m in able if _takes(m, here.project['repo'])]
     if not takes and not here.project['repo']:
         text = 'This project has no repository yet: the owner gives its address in the project settings.'
-        return '', Reason('repo', text)
+        return '', Reason('repo', text), ''
     if not takes:
         one = f'{able[0]["name"]} does not take' if len(able) == 1 else 'No machine that is on takes'
-        return '', Reason('machine', f'{one} this project. The runner.toml on a machine says what it takes.')
-    for place in takes:
-        if not here.once(here.places_taken, place['id']):
-            return place['id'], None
+        text = f'{one} this project. The runner.toml on a machine says what it takes.'
+        return '', Reason('machine', text), ''
+    kept = set() if wish else here.once(_kept_now, here.store)  # the owner's machine is not kept for others
+    far = {m['id'] for m in takes if _far(m, crew.program(here.settings, role))}
+    free = {m['id']: _free(here.store, m['id']) for m in takes}
+    order = in_order([m['id'] for m in takes], kept, far, free)
+    left = {m['id'] for m in takes if m['id'] in kept and m['id'] not in order}  # kept, and not to be taken
+    by_id = {m['id']: m for m in takes}
+    for place in order:
+        if not here.once(here.places_taken, place):
+            return place, None, _chosen(by_id[place], takes, left, words, bool(wish))
+    return '', _waiting_for(here, takes, order, left, words), ''
+
+
+def _waiting_for(
+    here: Scene, takes: list[Row], order: list[str], left: set[str], words: tuple[str, ...]
+) -> Reason:
+    """Why no place is free for this session: the places it may take are all full, or a place kept for other
+    work is the only free one left."""
+    by_id = {m['id']: m for m in takes}
+    told = ' or '.join(by_id[m]['name'] for m in order)
+    held = [m['name'] for m in takes if m['id'] in left]
+    if held:
+        text = (
+            f'Waits for {told}: {" and ".join(held)} is kept for work that only it can do,'
+            f' and {told} has no free place.'
+        )
+        return Reason('room', text)
+    if words:
+        room = sum(_room(here.store, m['id'])[0] for m in takes)
+        there = {1: 'its one place there is taken', 2: 'both places there are taken'}.get(
+            room, 'all places there are taken'
+        )
+        return Reason('room', f'Waits for {told}: it needs {_said_needs(words)}, and {there}.')
     if len(takes) > 1:
-        return '', Reason(
+        return Reason(
             'room',
             'Every machine that is on and takes this is full: the ticket can start when a place is free.',
         )
     text = f'{takes[0]["name"]} is full: the ticket can start when a place there is free.'
-    return '', Reason('room', text, here.once(here.places_taken, takes[0]['id']))
+    return Reason('room', text, here.once(here.places_taken, takes[0]['id']))
 
 
 def _add_session(
@@ -280,3 +364,37 @@ def _ask_needs(store: Store, project: str, key: str, words: tuple[str, ...]) -> 
             ' the ticket waits and nothing is started on it.',
             ['Seen'], key, says='needs',
         )  # fmt: skip
+
+
+PLACES_GONE = 'places-gone'  # the mark: the owner was told that the places they chose by hand are gone
+
+
+def tell_places(store: Store) -> None:
+    """Drops what the owner chose by hand for a project and for each agent (*Where the project runs*,
+    *Runs on*), now that Kairos picks the place by itself. Each project that had any is told so once, on the
+    page."""
+    for row in store.all('SELECT id, settings FROM projects'):
+        settings = row['settings'] or {}
+        agents = settings.get('agents') or []
+        if 'machine' not in settings and not any(
+            isinstance(one, dict) and 'machine' in one for one in agents
+        ):
+            continue
+        cleaned = {k: v for k, v in settings.items() if k != 'machine'}
+        cleaned['agents'] = [
+            {k: v for k, v in one.items() if k != 'machine'} if isinstance(one, dict) else one
+            for one in agents
+        ]
+        with store.change():
+            store.set('projects', {'id': row['id']}, settings=cleaned)
+            if store.one('SELECT 1 FROM marks WHERE project = ? AND name = ?', row['id'], PLACES_GONE):
+                continue
+            store.put('marks', ('project', 'name'), project=row['id'], name=PLACES_GONE, value=now())
+            asks.add(
+                store, KAIROS, row['id'],
+                'Where the project runs and Runs on are gone: Kairos picks the place by itself now.',
+                'What you chose there is dropped. Each ticket says in one sentence where it runs, and why.'
+                ' Asking for a machine when you start a session by hand still works.',
+                ['Seen'],
+            )  # fmt: skip
+        store.tell(row['id'], 'asks')

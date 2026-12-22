@@ -26,9 +26,9 @@ LIMITS: dict[str, object] = {
     'schedule_dollars': 100,
     'at_most': {'building': 50},
     'agents': [
-        {'id': 'orchestrator', 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
-        {'id': 'builder', 'name': 'Builder', 'machine': '', 'at_once': 3},
-        {'id': 'reviewer', 'name': 'Reviewer', 'machine': '', 'at_once': 0},
+        {'id': 'orchestrator', 'name': 'Orchestrator', 'at_once': 0},
+        {'id': 'builder', 'name': 'Builder', 'at_once': 3},
+        {'id': 'reviewer', 'name': 'Reviewer', 'at_once': 0},
     ],  # at_once: how many run at once, a limit too
     'coordinator': True,
     'permission_mode': 'dontAsk',

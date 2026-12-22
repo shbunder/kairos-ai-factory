@@ -120,7 +120,12 @@ def test_a_ready_ticket_gets_a_builder_from_kairos_with_a_note_and_a_job_for_the
     ]
     assert notes == [
         ('move', 'Kairos', 'kairos', 'Building'),
-        ('start', 'Kairos', 'kairos', 'A builder starts on Box'),
+        (
+            'start',
+            'Kairos',
+            'kairos',
+            'A builder starts. Runs on Box: it is the only one that is on and takes this.',
+        ),
     ]
     (job,) = floor_jobs.take(store, 'box')
     assert (job['kind'], job['session']) == ('start', one['id'])

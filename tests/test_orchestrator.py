@@ -135,17 +135,17 @@ def test_an_agent_from_an_earlier_version_that_was_a_lead_is_left_out(store: Sto
     """As an earlier version kept them: written straight into the row, past every check of today."""
     kept = store.one('SELECT settings FROM projects WHERE id = ?', project)['settings']
     earlier = [
-        {'id': ME, 'name': 'Chief', 'machine': '', 'at_once': 0, 'lead': True, 'about': 'x', 'colour': 1},
+        {'id': ME, 'name': 'Chief', 'at_once': 0, 'lead': True, 'about': 'x', 'colour': 1},
         {'id': 'product', 'name': 'Product', 'lead': True, 'about': 'What is made', 'colour': 2},
         {'id': 'architect', 'name': 'Architect', 'lead': True, 'shown': False},
-        {'id': 'builder', 'name': 'Bob', 'machine': '', 'at_once': 2, 'shown': True, 'colour': 3},
-        {'id': 'design', 'name': 'Painter', 'machine': '', 'at_once': 1, 'lead': False, 'about': 'y'},
+        {'id': 'builder', 'name': 'Bob', 'at_once': 2, 'shown': True, 'colour': 3},
+        {'id': 'design', 'name': 'Painter', 'at_once': 1, 'lead': False, 'about': 'y'},
     ]
     store.set('projects', {'id': project}, settings={**kept, 'agents': earlier})
     today = [
-        {'id': ME, 'name': 'Chief', 'machine': '', 'at_once': 0},
-        {'id': 'builder', 'name': 'Bob', 'machine': '', 'at_once': 2},
-        {'id': 'design', 'name': 'Painter', 'machine': '', 'at_once': 1},  # a worker of that name stays
+        {'id': ME, 'name': 'Chief', 'at_once': 0},
+        {'id': 'builder', 'name': 'Bob', 'at_once': 2},
+        {'id': 'design', 'name': 'Painter', 'at_once': 1},  # a worker of that name stays
     ]
     settings = projects.get(store, project)['settings']
     assert settings['agents'] == today
@@ -301,16 +301,11 @@ def test_the_orchestrator_hears_that_its_machine_restarted(store: Store, box: st
     assert parts(does(store)[ME]) == ([f'Kairos | {spoken.SAYS["restarted"]}'], '')
 
 
-def test_the_orchestrator_runs_where_it_is_told(store: Store, box: str) -> None:
-    floor_sessions.hello(store, 'mac', {**BOX, 'name': 'Mac'})
-    projects.update(store, OWNER, box, settings={'machine': 'box'})
+def test_the_orchestrator_runs_on_the_machine_with_the_most_free_places(store: Store, box: str) -> None:
+    floor_sessions.hello(store, 'mac', {**BOX, 'name': 'Mac', 'room': 1})
+    floor_sessions.hello(store, 'box', {**BOX, 'room': 5})
     floor_orchestrator.talk(store, OWNER, box, 'Hello')
-    first = now_there(store)
-    assert first['machine'] == 'box'  # where the project runs
-    floor_sessions.end(store, first['id'], 'ended')
-    projects.update(store, OWNER, box, settings={'agents': agents(store, orchestrator={'machine': 'mac'})})
-    floor_orchestrator.talk(store, OWNER, box, 'Hello')
-    assert now_there(store)['machine'] == 'mac'  # its own
+    assert now_there(store)['machine'] == 'box'  # five places free there, one on the Mac
 
 
 def test_without_a_role_text_the_orchestrator_does_not_start(

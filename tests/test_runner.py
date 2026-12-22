@@ -173,9 +173,8 @@ def test_a_full_machine_and_a_machine_that_is_off_take_nothing(store: Store, pro
         floor_sessions.start(store, OWNER, project, 'T-2')
     assert tickets.get(store, project, 'T-2')['state'] == 'idea'
     store.run('UPDATE machines SET seen = seen - 120')
-    projects.update(store, OWNER, project, settings={'machine': 'box'})
     with pytest.raises(Refused, match='Big Box is off'):
-        floor_sessions.start(store, OWNER, project, 'T-2')
+        floor_sessions.start(store, OWNER, project, 'T-2', machine='box')
 
 
 def test_after_a_restart_the_work_goes_on(store: Store, project: str) -> None:

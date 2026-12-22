@@ -289,7 +289,7 @@ def _role(store: Store) -> None:
 
 def _busy(store: Store) -> None:
     agents = projects.get(store, 'thing')['settings']['agents']
-    one = {'id': 'docs-check', 'name': 'Docs', 'machine': '', 'at_once': 1}
+    one = {'id': 'docs-check', 'name': 'Docs', 'at_once': 1}
     projects.update(store, OWNER, 'thing', settings={'agents': [*agents, one]})
     store.add('sessions', id='x', project='thing', machine='box', state='working', ours=1, role='docs-check',
               started=now(), updated=now())  # fmt: skip

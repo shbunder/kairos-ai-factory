@@ -34,15 +34,6 @@ def _set(store: Store, project: str, **settings: object) -> None:
     projects.update(store, OWNER, project, settings=settings)
 
 
-def _builder_on(store: Store, project: str, machine: str) -> None:
-    agents = _settings(store, project)['agents']
-    _set(
-        store,
-        project,
-        agents=[{**one, 'machine': machine} if one['id'] == 'builder' else one for one in agents],
-    )
-
-
 def _agent(store: Store, id: str, project: str) -> str:
     return floor_place._running_agent(store, shared.session(store, id), _settings(store, project))
 
@@ -104,25 +95,16 @@ def test_a_machine_with_only_the_cloud_takes_no_challenge_and_no_session_on_the_
     assert why == '' and [m['id'] for m in able] == ['cloud']  # a worker may go there
 
 
-def test_the_machine_asked_for_else_the_agents_else_the_projects_else_the_first_that_is_on(
-    store: Store, project: str
-) -> None:
-    for id in ('aaa', 'bbb', 'ccc'):
-        floor_sessions.hello(store, id, {'name': id.upper(), 'agents': ['claude-code'], 'room': 5})
-    first = machines.machines(store)[0]['id']
+def test_the_machine_asked_for_else_the_one_with_the_most_free_places(store: Store, project: str) -> None:
+    for id, room in (('aaa', 2), ('bbb', 5), ('ccc', 3)):
+        floor_sessions.hello(store, id, {'name': id.upper(), 'agents': ['claude-code'], 'room': room})
 
     def chosen(wish: str) -> str:
         here = scene.Scene(store, project)
         return floor_place._place(here, scene.Wish(scene.NO_TICKET, OWNER, 'builder', wish))[0]
 
-    _set(store, project, machine='ccc')
-    assert chosen('bbb') == 'bbb'  # asked for
-    assert chosen('') == 'ccc'  # the project's, as the agent has none of its own
-    _builder_on(store, project, 'bbb')
-    assert chosen('') == 'bbb'  # the agent's before the project's
-    _set(store, project, machine='')
-    _builder_on(store, project, '')
-    assert chosen('') == first  # else the first that is on
+    assert chosen('aaa') == 'aaa'  # asked for, whatever else has room
+    assert chosen('') == 'bbb'  # Kairos picks: the most free places
 
 
 def test_a_machine_that_does_not_take_the_repository_is_passed_over(store: Store, project: str) -> None:

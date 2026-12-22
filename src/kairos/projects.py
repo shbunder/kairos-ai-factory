@@ -42,17 +42,16 @@ DEFAULTS: Row = {
     'setup': '',
     'check': '',
     'land': '',
-    'machine': '',
     # Which coding agent does the work. Each machine says which ones it has.
     'agent': 'claude-code',
     # Who works here. The id is the role: its text is the document roles/<id>, or the factory's own.
-    # `machine`: where it runs, if not where the project does. `at_once`: 0 is as many as there is room for.
-    # `model`: which model it thinks with; none is what the machine uses. `runs`: the coding
-    # agent it works with, if not the project's. The orchestrator has no tickets; all others are workers.
+    # `at_once`: 0 is as many as there is room for. `model`: which model it thinks with; none is what the
+    # machine uses. `runs`: the coding agent it works with, if not the project's. Kairos picks the machine
+    # by itself (see floor/place.py). The orchestrator has no tickets; all others are workers.
     'agents': [
-        {'id': ORCHESTRATOR, 'name': 'Orchestrator', 'machine': '', 'at_once': 0},
-        {'id': 'builder', 'name': 'Builder', 'machine': '', 'at_once': 0},
-        {'id': 'reviewer', 'name': 'Reviewer', 'machine': '', 'at_once': 0},
+        {'id': ORCHESTRATOR, 'name': 'Orchestrator', 'at_once': 0},
+        {'id': 'builder', 'name': 'Builder', 'at_once': 0},
+        {'id': 'reviewer', 'name': 'Reviewer', 'at_once': 0},
     ],
     'permission_mode': 'auto',
     # Which role works on a ticket that stands here.
@@ -155,8 +154,8 @@ def _check_how_it_works(one: Row) -> None:
         raise Refused("What an agent runs is the name of a coding agent, or nothing for the project's.")
 
 
-KNOWN = {'id', 'name', 'machine', 'at_once', 'model', 'runs'}
-GONE = {'shown', 'lead', 'about', 'colour'}  # what an earlier version kept with an agent
+KNOWN = {'id', 'name', 'at_once', 'model', 'runs'}
+GONE = {'shown', 'lead', 'about', 'colour', 'machine'}  # what an earlier version kept with an agent
 
 
 def _check_agents(agents: list[Row]) -> None:
@@ -170,14 +169,12 @@ def _check_agents(agents: list[Row]) -> None:
         raise Refused('Each agent has an id of its own, and one of them is the orchestrator.')
     for one in agents:
         if set(one) - KNOWN:
-            raise Refused(
-                'An agent has an id, a name, a machine, how many it does at_once, a model and runs.'
-            )
+            raise Refused('An agent has an id, a name, how many it does at_once, a model and runs.')
         _check_how_it_works(one)
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', one.get('id', '')):
             raise Refused('The id of an agent is small letters, digits and dashes, and starts with a letter.')
-        if not one.get('name', '').strip() or not isinstance(one.get('machine', ''), str):
-            raise Refused('An agent needs a name, and its machine is a name too.')
+        if not one.get('name', '').strip():
+            raise Refused('An agent needs a name.')
         if type(one.get('at_once', 0)) is not int or one.get('at_once', 0) < 0:
             raise Refused('How many an agent does at_once is a whole number; 0 is any.')
 
@@ -326,8 +323,9 @@ def get(store: Store, id: str) -> Row:
     row = store.one('SELECT * FROM projects WHERE id = ?', id)
     if row is None:
         raise missing(f'The project {id}')
-    # A setting that Kairos no longer has may still be kept with a project: it is left out.
-    kept = dict(row['settings'])
+    # A setting that Kairos no longer has may still be kept with a project: it is left out. So are the places
+    # the owner chose before Kairos picked them itself: `machine`, of the project and of each agent.
+    kept = {k: v for k, v in dict(row['settings']).items() if k != 'machine'}
     # The name before builder starts: the number a project has stays as it is.
     if 'sessions_per_ticket' in kept:
         kept.setdefault('builder_starts_per_ticket', kept['sessions_per_ticket'])

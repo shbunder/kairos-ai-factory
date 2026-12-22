@@ -1,39 +1,54 @@
-"""Where work runs, as the owner sees it in Chromium: the project's place is on the Agents tab and not on the
-Project tab, an agent's empty choice says what it comes to, and a machine's card says its places and what it
-offers outside itself."""
+"""Where a session runs, as the owner sees it in Chromium: the settings have no place to choose, not for the
+project and not for an agent, and a machine's card says its places and what it offers outside itself. Wide and
+narrow; the pictures are saved when KAIROS_SHOTS names a folder."""
 
-import json
+import base64
+import os
 from pathlib import Path
 
+import pytest
 from chrome import Chromium, needs_chromium
-from test_cloud_place_browser import BOX, MAC, WORKER, settings_page
+from test_cloud_place_browser import BOX, MAC, settings_page
 
 from kairos.floor import sessions as floor_sessions
 
-PROJECT_PLACE = 'select[aria-label="Where the project runs"]'
+SIZES = [(1440, 900), (390, 844)]  # wide and narrow
+
+
+def _save(page, name: str) -> None:
+    folder = os.environ.get('KAIROS_SHOTS')
+    if not folder:
+        return
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    shot = page.send('Page.captureScreenshot', format='png')['data']
+    (Path(folder) / f'{name}.png').write_bytes(base64.b64decode(shot))
 
 
 @needs_chromium
-def test_the_agents_tab_holds_the_projects_place_and_each_default_says_what_it_comes_to(
-    store: object, project: str, tmp_path: Path, chromium: Chromium
+@pytest.mark.parametrize('width,height', SIZES)
+def test_the_agents_tab_has_no_place_to_choose_and_keeps_the_coding_agent(
+    store: object, project: str, tmp_path: Path, chromium: Chromium, width: int, height: int
 ) -> None:
     floor_sessions.hello(store, 'box', BOX)
     floor_sessions.hello(store, 'mac', MAC)
-    with settings_page(store, tmp_path, chromium) as page:
-        assert page.js(f'document.querySelector({json.dumps(PROJECT_PLACE)}) !== null')
-        assert page.shows('Where the project runs')
-        first = page.js(f'document.querySelector({json.dumps(WORKER)}).options[0].textContent')
-        assert first == 'As the project: Any that is on', first
+    with settings_page(store, tmp_path, chromium, width=width, height=height) as page:
+        heads = page.js("[...document.querySelectorAll('th')].map((t) => t.textContent)")
+        assert 'Runs on' not in heads and 'Works with' in heads, heads
+        assert not page.shows('Where the project runs') and not page.shows('Runs on')
+        assert page.js(
+            'document.querySelector(\'select[aria-label="Coding agent, for the project"]\') !== null'
+        )
+        assert page.js('document.documentElement.scrollWidth <= innerWidth')
+        _save(page, f'settings-agents-{width}')
 
 
 @needs_chromium
-def test_the_project_tab_no_longer_holds_its_place(
+def test_the_project_tab_holds_no_place(
     store: object, project: str, tmp_path: Path, chromium: Chromium
 ) -> None:
     floor_sessions.hello(store, 'box', BOX)
     with settings_page(store, tmp_path, chromium, path='/p/thing/settings', ready='input.mono') as page:
-        assert page.js(f'document.querySelector({json.dumps(PROJECT_PLACE)}) === null')
-        assert not page.shows('Runs on, also for the orchestrator')
+        assert not page.shows('Where the project runs') and not page.shows('Runs on')
 
 
 @needs_chromium
