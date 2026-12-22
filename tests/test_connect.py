@@ -497,7 +497,7 @@ def test_nothing_kairos_offers_puts_a_key_on_a_command_line() -> None:
         f: [x for x in lines if re.search(option, x.replace('key=${', ''))] for f, lines in found.items()
     }
     assert {f: lines for f, lines in found.items() if lines} == {}
-    page = (top / 'src/kairos/web/js/settings.js').read_text()
+    page = (top / 'src/kairos/web/js/connect.js').read_text()
     # The page shows each key by itself, and nowhere as part of a command.
     assert 'made.key' not in page
     assert page.count('<${Copy} text=${made.machine} />') == page.count('<${Copy} text=${made.agent} />') == 1
