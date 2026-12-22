@@ -9,7 +9,8 @@ schedule may do, and what it may not), `please spend` (until the amount it was g
 It also stands in for Claude's cloud: `--cloud` starts a session there, which commits and pushes to the
 branch it finds; `-p --cloud <id>` sends it words; `--teleport` shows a copy and saves it when left.
 Files beside the log change how it behaves while they are there: `held` (a start does not go on),
-`refuses` (no start), `deaf` (no words arrive), `blind` (no copy is made), `busy` (no turn is over yet).
+`refuses` (no start), `deaf` (no words arrive), `blind` (no copy is made), `busy` (no turn is over yet),
+`lingers` (once its input is closed it stays until the file is gone: a program still ending).
 """
 
 import contextlib
@@ -399,6 +400,10 @@ def main() -> None:
         tell(type='system', subtype='init')
         for turn, line in enumerate(sys.stdin, 1):
             answer(reads(line), turn)
+        while cloud_is(
+            'lingers'
+        ):  # its input is closed, and it stays a while: as a program that is still ending
+            time.sleep(0.05)
 
 
 if __name__ == '__main__':

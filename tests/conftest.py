@@ -415,8 +415,12 @@ def go(store: Store, address: str, repo: Path, tmp_path: Path, fake: Path) -> Ge
         told = {
             'repos': (str(repo).lower().removesuffix('.git'),),
             'root': tmp_path / 'kairos',
-            # The stand-in Claude reads what the tests set for it: a machine names that for its sessions.
-            'environment': {k: v for k, v in os.environ.items() if k.startswith('FAKE_')},
+            # The stand-in Claude reads what the tests set for it: a machine names that for its sessions. Its
+            # PATH too: a program started after a test is over must find the stand-in, not the real Claude.
+            'environment': {
+                **{k: v for k, v in os.environ.items() if k.startswith('FAKE_')},
+                'PATH': os.environ['PATH'],
+            },
             **more,
         }
         runner = Runner(Config(address, key, name='Big Box', kind='server', **told), seats=seats)  # type: ignore[arg-type]
@@ -430,6 +434,7 @@ def go(store: Store, address: str, repo: Path, tmp_path: Path, fake: Path) -> Ge
     for runner, thread in threads:
         runner.over.set()
         thread.join(30)
+        assert not thread.is_alive(), 'The runner did not end in 30 s: a test left it at work.'
 
 
 def _reported(store: Store, runner: Runner) -> list[Row]:

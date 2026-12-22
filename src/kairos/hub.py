@@ -6,7 +6,8 @@ import socket
 import threading
 import time
 import unicodedata
-from collections.abc import AsyncGenerator
+import uuid
+from collections.abc import AsyncGenerator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -745,8 +746,26 @@ def _schedule_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return schedule.again(store, who, project, id)
 
 
+class Takes:
+    """Per machine, the one call for work that counts. A runner that starts (hello) or asks again gives up the
+    calls before it: one still open would take a job and answer nowhere, and the job would wait for the next
+    offer (KAI-64)."""
+
+    def __init__(self) -> None:
+        self._newest: dict[str, str] = {}
+
+    def begin(self, name: str) -> Callable[[], bool]:
+        """A new call of the machine: what it returns says whether that call still counts."""
+        call = self._newest[name] = uuid.uuid4().hex
+        return lambda: self._newest.get(name) == call
+
+    def give_up(self, name: str) -> None:
+        self._newest.pop(name, None)
+
+
 def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     known = _runner(door)
+    takes = Takes()
 
     def check(name: str = known) -> str:
         floor.check_version(store, name)
@@ -757,6 +776,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.post('/api/runner/hello')
     def hello(told: Json, name: str = known) -> Row:
         floor.check_version(store, name, told)
+        takes.give_up(name)  # a runner that starts: the calls of the one before it give up
         floor.hello(store, name, told)
         return {'name': name}
 
@@ -768,15 +788,18 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/runner/take')
     async def take(request: Request, name: str = machine) -> list[Row]:
-        """Waits up to twenty seconds for work, so a job starts at once without asking all the time."""
+        """Waits up to twenty seconds for work, so a job starts at once without asking all the time. Only the
+        newest call of a machine gets work: an older one gives up (see `Takes`)."""
         until = time.monotonic() + 20
-        while True:
+        mine = takes.begin(name)
+        while mine():  # looks again at least once a second: a newer call of the machine gives this one up
             after = store.count
             await asyncio.to_thread(door.who, request)  # its key may have ended while it waited
-            jobs = await asyncio.to_thread(floor.take, store, name)
-            if jobs or store.over or time.monotonic() > until:
+            jobs = await asyncio.to_thread(floor.take, store, name, mine)
+            if jobs or store.over or time.monotonic() > until or not mine():
                 return jobs
-            await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
+            await asyncio.to_thread(store.wait, after, min(1.0, max(0.1, until - time.monotonic())))
+        return []
 
     @hub.post('/api/runner/jobs/{id}')
     def finished(id: str, told: Json, name: str = machine) -> Row:

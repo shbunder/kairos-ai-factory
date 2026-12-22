@@ -79,9 +79,10 @@ class Running:
                     order.folder, order.notes, agent.command(order), agent.environment(order), errors
                 )
         self._program = order.notes / PROGRAM
-        self._program.write_text(
+        self._mark = (
             str(self._process.pid) if isinstance(self._process, subprocess.Popen) else self._process.marker
         )
+        self._program.write_text(self._mark)
         self._reader = threading.Thread(target=self._listen, daemon=True)
         self._reader.start()
         threading.Thread(target=self._watch_beside, daemon=True).start()
@@ -281,7 +282,7 @@ class Running:
         return news
 
     def _ended(self, code: int) -> None:
-        self._program.unlink(missing_ok=True)
+        unmark(self._program, self._mark)
         with self._count:
             given, took = self._jobs(), self._jobs('took')
         # The orchestrator goes on in a next program. What this one surely did not hear is told again
@@ -303,6 +304,14 @@ class Running:
             )
         elif lost.get('lost') or (took and not self._stopped):
             self.tell(self.id, {'took': took, **lost})
+
+
+def unmark(program: Path, mine: str) -> None:
+    """Takes the marker of a program away, but only when it still names that program. One that ended late must
+    not take away the marker of the program that replaced it: after a hard kill, that one is found by it."""
+    with contextlib.suppress(FileNotFoundError):
+        if program.read_text() == mine:
+            program.unlink(missing_ok=True)
 
 
 def _signal_all(process: subprocess.Popen[str] | slots.Seat | slots.UnitSeat, how: signal.Signals) -> None:
