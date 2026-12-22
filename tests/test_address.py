@@ -16,7 +16,7 @@ from test_agents_door import PLUGIN, use
 
 import kairos
 from kairos import address as address_
-from kairos import asks, projects, spoken, tickets, tools
+from kairos import asks, hub_runner, projects, spoken, tickets, tools
 from kairos import hub as hub_
 from kairos.address import bare, is_plain, nameless
 from kairos.errors import Refused
@@ -158,7 +158,7 @@ def test_what_the_owner_gives_is_kept_and_shown_without_it(hub: Hub) -> None:
     everything = [made, changed, again, hub.web.get('/api/overview')]
     assert [one.status_code for one in everything] == [200, 200, 409, 200]
     assert not [one for one in everything if 'TOKEN' in one.text]
-    assert 'TOKEN' not in str([hub_._repos(hub.store), hub.store.all('SELECT * FROM projects')])
+    assert 'TOKEN' not in str([hub_runner._repos(hub.store), hub.store.all('SELECT * FROM projects')])
 
 
 def test_an_address_that_hides_another_is_still_refused(store: Store) -> None:

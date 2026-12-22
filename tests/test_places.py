@@ -126,7 +126,7 @@ def test_a_permission_is_passed_on_when_there_is_a_place(
     answer(hub, first, 'Allow')
     assert state(store, first) == 'held'
     clock = iter(range(0, 10_000, 30))
-    monkeypatch.setattr('kairos.hub.time.monotonic', lambda: next(clock))  # it does not wait for long
+    monkeypatch.setattr('kairos.hub_runner.time.monotonic', lambda: next(clock))  # it does not wait for long
     where = f'/api/hook/permission/{ask["id"]}'
     assert hub.web.get(where, headers=key).json() == {'answer': None}
     sessions.end(store, third, 'ended')
