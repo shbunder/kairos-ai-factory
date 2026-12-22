@@ -377,8 +377,9 @@ def test_the_step_for_an_untracked_file_works_in_a_branch_folder(tmp_path: Path,
     ws.same_settings('thing', 'main', folder)
 
 
-def test_the_step_for_a_branch_behind_main_works(tmp_path: Path, repo: Path) -> None:
-    """Main gets settings after the branch was made; main's file goes into the branch by the step."""
+def test_a_branch_only_behind_main_starts(tmp_path: Path, repo: Path) -> None:
+    """Main gets settings after the branch was made. The branch did not change them, so it is not a change of
+    the branch: it starts, and main's file is not needed in the branch to do so."""
     _seed(tmp_path, repo, main={'CLAUDE.md': RULE}, branch={'NOTES.md': 'x'})
     ws = Workspaces(tmp_path / 'kairos')
     folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
@@ -387,12 +388,39 @@ def test_the_step_for_a_branch_behind_main_works(tmp_path: Path, repo: Path) -> 
     git(tmp_path / 'seed', 'push', '-q', 'origin', 'main')
     ws.refresh('thing', str(repo))  # what every start does first
 
-    with pytest.raises(Refused) as no:
+    ws.same_settings('thing', 'main', folder)  # it starts
+    assert not (folder / '.claude' / 'settings.json').exists()
+
+
+def test_a_file_main_removed_that_the_branch_keeps_starts_and_a_change_to_it_is_refused(
+    tmp_path: Path, repo: Path
+) -> None:
+    """Main removed a file after the branch was made (as it did to a review agent): the branch still has it as
+    it was, so it starts. A change the branch made to that file is the branch's, and it is refused."""
+    _seed(
+        tmp_path,
+        repo,
+        main={
+            'CLAUDE.md': RULE,
+            '.claude/settings.json': MAIN,
+            '.claude/agents/test-critic.md': 'Old review agent.',
+        },
+        branch={'NOTES.md': 'x'},
+    )
+    ws = Workspaces(tmp_path / 'kairos')
+    folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
+    git(tmp_path / 'seed', 'checkout', '-q', 'main')
+    git(tmp_path / 'seed', 'rm', '-q', '.claude/agents/test-critic.md')
+    git(tmp_path / 'seed', 'commit', '-q', '-m', 'Remove the review agent')
+    git(tmp_path / 'seed', 'push', '-q', 'origin', 'main')
+    ws.refresh('thing', str(repo))
+    ws.same_settings('thing', 'main', folder)  # the branch has the file as it was: it starts
+
+    (folder / '.claude' / 'agents' / 'test-critic.md').write_text('Changed by the branch.')
+    with pytest.raises(
+        Refused, match=r'\.claude/agents/test-critic\.md is a file here, and main does not have it'
+    ):
         ws.same_settings('thing', 'main', folder)
-    assert '.claude/settings.json is missing here, and main has it' in no.value.said
-    git(folder, 'checkout', 'origin/main', '--', '.claude/settings.json')  # the step, as written
-    git(folder, 'commit', '-q', '-m', 'Take main settings')
-    ws.same_settings('thing', 'main', folder)  # the next start goes through
 
 
 def test_the_step_for_a_look_alike_at_the_top_works(tmp_path: Path, repo: Path) -> None:
@@ -451,16 +479,16 @@ def test_a_folder_main_does_not_have_is_named_once_and_a_long_list_is_cut(tmp_pa
     _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
     ws = Workspaces(tmp_path / 'kairos')
     folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
-    deep = folder / '.claude' / 'worktrees' / 'landing' / 'src'
+    deep = folder / '.claude' / 'scratch' / 'landing' / 'src'
     deep.mkdir(parents=True)
     for n in range(300):
         (deep / f'file{n}.py').write_text('x')
     with pytest.raises(Refused) as no:
         ws.same_settings('thing', 'main', folder)
-    assert '.claude/worktrees is a folder here, and main does not have it' in no.value.said
+    assert '.claude/scratch is a folder here, and main does not have it' in no.value.said
     assert 'landing' not in no.value.said and len(no.value.said) < 1500  # what is in it is not named
 
-    shutil.rmtree(folder / '.claude' / 'worktrees')
+    shutil.rmtree(folder / '.claude' / 'scratch')
     for n in range(50):
         (folder / '.claude' / f'extra{n:02}.json').write_text('{}')
     with pytest.raises(Refused) as no:
