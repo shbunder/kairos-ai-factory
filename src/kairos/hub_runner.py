@@ -6,6 +6,7 @@ import time
 import unicodedata
 import uuid
 from collections.abc import Callable
+from typing import Any
 
 from fastapi import Depends, FastAPI, Request
 
@@ -38,6 +39,25 @@ class Takes:
         self._newest.pop(name, None)
 
 
+def _stamp(told: Json) -> float | None:
+    """The stamp of a take a runner leaves (`left`), or None when it leaves none. Any other value is refused:
+    it must never read as a job that was done."""
+    if 'left' not in told:
+        return None
+    if isinstance(told['left'], bool) or not isinstance(told['left'], (int, float)):
+        raise Refused('A job a runner leaves names the time it was taken.', 400)
+    return float(told['left'])
+
+
+def _over_route(hub: FastAPI, takes: Takes, known: Any) -> None:
+    """A runner that is over takes no more work: its open call for work gives up now."""
+
+    @hub.post('/api/runner/over')
+    def over(name: str = known) -> Row:
+        takes.give_up(name)
+        return {'ok': True}
+
+
 def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     known = _runner(door)
     takes = Takes()
@@ -47,6 +67,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return name
 
     machine = Depends(check)
+    _over_route(hub, takes, known)
 
     @hub.post('/api/runner/hello')
     def hello(told: Json, name: str = known) -> Row:
@@ -79,7 +100,10 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.post('/api/runner/jobs/{id}')
     def finished(id: str, told: Json, name: str = machine) -> Row:
         reason = str(told.get('reason') or '')
-        floor_jobs.finished(store, name, id, str(told.get('error', '')), told.get('away') is True, reason)
+        left = _stamp(told)  # a runner over before the job would start: the stamp of the take it leaves
+        floor_jobs.finished(
+            store, name, id, str(told.get('error', '')), told.get('away') is True, reason, left
+        )
         return {'ok': True}
 
     @hub.post('/api/runner/sessions/{id}')

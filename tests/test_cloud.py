@@ -271,13 +271,15 @@ def test_a_runner_that_comes_back_looks_again_and_says_nothing(
     until(lambda: cloud.session(id)['address'] and cloud.session(id)['away'])
     cloud.runner.over.set()
     until(lambda: not any(one.alive for one in cloud.runner.running.values()))
-    shared._job(cloud.store, 'box', 'nothing', '', {})  # the old one still asked for work: it gets this
+    # The old one is over: it is given nothing, so it waits. This one starts nothing in the cloud any more,
+    # but follows what is there, and takes that job.
+    shared._job(cloud.store, 'box', 'nothing', '', {})
+    again = go()
     until(
         lambda: (
             not cloud.store.all("SELECT 1 FROM jobs WHERE state IN ('waiting', 'taken', 'again', 'retaken')")
         )
     )
-    again = go()  # this one starts nothing in the cloud any more, but follows what is there
     until(lambda: id in again.runner.running)
     assert holds(cloud, id)
     busy.unlink()
@@ -527,3 +529,100 @@ def test_a_session_does_not_wake_up_in_a_cloud_the_project_left(cloud: Floor) ->
     (notes / 'begun').write_text(json.dumps({'agent': 'claude-cloud', 'folder': str(notes), 'first': 'Go'}))
     with pytest.raises(Refused, match='the project no longer does'):
         cloud.runner._open({'session': 'old', 'agent': 'claude-code'})
+
+
+# What the cloud cannot take, and what a runner that is gone leaves behind (KAI-94, KAI-213, KAI-95, KAI-122)
+
+
+@tmux
+def test_a_ticket_too_long_for_the_cloud_fails_and_frees_its_ticket(cloud: Floor) -> None:
+    tickets_write.add(cloud.store, OWNER, 'thing', 'Paint', key='T-1', body='x' * 200_000)
+    id = floor_sessions.start(cloud.store, OWNER, 'thing', 'T-1')['id']
+    assert 'too long for the cloud' in cloud.reaches(id, 'failed')['waiting']
+    assert tickets.get(cloud.store, 'thing', 'T-1')['session'] is None  # it said itself that nothing began
+    assert begins(cloud) == []
+
+
+@tmux
+def test_a_branch_with_a_claude_settings_file_does_not_go_to_the_cloud(cloud: Floor, repo: Path) -> None:
+    work = repo.parent / 'first'
+    (work / '.claude').mkdir()
+    (work / '.claude' / 'settings.json').write_text('{"hooks": {}}\n')
+    git(work, 'add', '.claude')
+    git(work, 'commit', '-q', '-m', 'Settings')
+    git(work, 'push', '-q', str(repo), 'main')
+    id = begin(cloud, 'Make it blue')
+    assert 'settings file' in cloud.reaches(id, 'failed')['waiting']
+    assert tickets.get(cloud.store, 'thing', 'T-1')['session'] is None
+    assert begins(cloud) == []
+
+
+@tmux
+def test_a_runner_killed_hard_leaves_the_session_at_work(cloud: Floor, go: Callable[..., Floor]) -> None:
+    busy = cloud.log.with_name('busy')
+    busy.touch()
+    id = begin(cloud)
+    until(lambda: cloud.session(id)['address'] and cloud.session(id)['away'])
+    old = cloud.runner.running[id]
+
+    def killed_hard(line: str) -> None:
+        """What a hard kill of the runner does to its pipe: the end that it reads is closed, and it reads
+        no more. The program lives on and writes to a pipe that nobody reads. Closed here, by the reader."""
+        old._process.stdout.close()
+        raise SystemExit
+
+    old.agent.read = killed_hard  # the reader asks the agent about each line: the next line finds it gone
+    orchestrator.say(cloud.store, OWNER, id, 'And blue')  # what the program says next, the runner never reads
+    until(lambda: not old._reader.is_alive())
+    # The program writes now to a pipe that nobody reads.
+    orchestrator.say(cloud.store, OWNER, id, 'And green')
+    assert old._process.wait(timeout=60) == 0  # it ends quietly: nothing is said of the runner that is gone
+    cloud.runner.over.set()
+    until(lambda: not any(one.alive for one in cloud.runner.running.values()))
+    again = go()  # the next runner finds the session at work, and says nothing of the one that is gone
+    until(lambda: id in again.runner.running)
+    assert holds(cloud, id)
+    session = cloud.session(id)
+    assert session['away'] and session['waiting'] == ''
+    assert not any('Broken pipe' in line or 'went wrong' in line for line in cloud.lines(id))
+    busy.unlink()
+    cloud.reaches(id, 'ended')
+
+
+@pytest.mark.parametrize('kept', ['3', '{"job": "a"}', '[1]', '[{"job": "a", "other": 1}]', 'not json', ''])
+def test_a_pending_file_of_another_shape_holds_no_words(tmp_path: Path, kept: str) -> None:
+    file = tmp_path / 'given.json'
+    file.write_text(kept)
+    assert session_module._pending_of(file) == []
+
+
+def test_words_read_and_unfinished_are_read_back_as_they_were(tmp_path: Path) -> None:
+    file = tmp_path / 'given.json'
+    file.write_text(json.dumps([{'job': 'j1', 'id': 'i1', 'read': True, 'took': False}]))
+    assert session_module._pending_of(file) == [session_module.Given('j1', 'i1', True, False)]
+
+
+def pending(cloud: Floor, id: str) -> list[Row]:
+    file = cloud.runner.config.root / 'sessions' / id / 'given.json'
+    return json.loads(file.read_text()) if file.exists() else []
+
+
+@tmux
+def test_words_the_session_read_before_a_restart_are_heard_after_it(cloud: Floor) -> None:
+    busy = cloud.log.with_name('busy')
+    busy.touch()
+    id = begin(cloud, 'Paint')
+    until(lambda: cloud.session(id)['address'] and cloud.session(id)['away'])
+    orchestrator.say(cloud.store, OWNER, id, 'Paint it red')
+    until(lambda: any(one['read'] for one in pending(cloud, id)))  # the session has read it
+    cloud.runner.running[id]._process.kill()  # its program and runner are gone; the session is not
+    cloud.reaches(id, 'waiting')
+    busy.unlink()
+    orchestrator.say(cloud.store, OWNER, id, 'Go on')  # the next runner goes on from what was read
+    cloud.reaches(id, 'ended')
+    assert [job['state'] for job in hearing.of_session(cloud.store, id)] == [hearing.HEARD] * 3
+    shutil.rmtree(cloud.log.with_name('far'))  # the stand-in clones the branch afresh for each session
+    second = floor_sessions.start(cloud.store, OWNER, 'thing', 'T-1')['id']  # the next session on the ticket
+    until(lambda: len(begins(cloud)) == 2)
+    assert 'Paint it red' not in begins(cloud)[1]
+    until(lambda: cloud.session(second)['state'] in shared.OVER)  # the stand-in has nothing new to commit

@@ -32,20 +32,22 @@ def take(store: Store, name: str, mine: Callable[[], bool] = lambda: True) -> li
         for job in hearing.offered(store, name, now() - AGAIN):
             if job['kind'] in ('start', 'say') and not _may_hear(store, job['session']):
                 continue
+            taken = now()  # the take this is: a machine that leaves it says so by this stamp
             if not job['session']:
-                hearing.happens(store, 'take', [job], taken=now())
-                out.append({'id': job['id'], 'kind': job['kind'], **job['payload']})
+                hearing.happens(store, 'take', [job], taken=taken)
+                out.append({'id': job['id'], 'kind': job['kind'], 'taken': taken, **job['payload']})
                 continue
             one = session(store, job['session'])
             try:
                 details = {} if job['kind'] == 'stop' else _details(store, one)
                 payload = _given(store, one, job)
             except Exception as problem:  # such as a role that was removed: the other jobs go on
-                hearing.happens(store, 'take', [job], taken=now())
+                hearing.happens(store, 'take', [job], taken=taken)
                 finished(store, name, job['id'], f'This could not be handed to its machine: {problem}')
                 continue
-            hearing.happens(store, 'take', [job], taken=now())
-            out.append({'id': job['id'], 'kind': job['kind'], 'session': one['id'], **details, **payload})
+            hearing.happens(store, 'take', [job], taken=taken)
+            entry = {'id': job['id'], 'kind': job['kind'], 'taken': taken, 'session': one['id']}
+            out.append({**entry, **details, **payload})
     return out
 
 
@@ -115,17 +117,34 @@ def _keeps(store: Store, one: Row) -> str:
     )
 
 
+def _job_left(store: Store, row: Row, stamp: float) -> None:
+    """A machine leaves a job of the take at `stamp`. A job taken again since has another stamp: it stands."""
+    with store.change():
+        if row['taken'] == stamp:
+            hearing.happens(store, 'leave', [row])
+
+
 def finished(
-    store: Store, name: str, job: str, error: str = '', away: bool = False, reason: str = ''
+    store: Store,
+    name: str,
+    job: str,
+    error: str = '',
+    away: bool = False,
+    reason: str = '',
+    left: float | None = None,
 ) -> None:
     """What came of a job, as its machine tells it. `away`: a stop that only asked for it, as the work goes on
-    outside the machine: that session is over when its machine says so. `reason`: why it failed, if it did."""
+    outside the machine: that session is over when its machine says so. `reason`: why it failed, if it did.
+    `left`: the stamp of a take the machine is over for, before any program of the job would start: it is not
+    started there. A stamp of another take, which a newer one has replaced, changes nothing."""
     error = _cut_to(error, JOB_ERROR)  # kept with the job, and told with its session
     row = store.one('SELECT * FROM jobs WHERE id = ? AND machine = ?', job, name)
     if row is None:
         raise missing('That job')
     if row['state'] not in hearing.IN_HAND:  # told already, heard, or taken back when the runner began anew
         return
+    if left is not None:  # nothing of it was said to any session: its session is as it was
+        return _job_left(store, row, left)
     with store.change():
         hearing.happens(store, 'fail' if error else 'done', [row], error=error, finished=now())
         if not row['session']:

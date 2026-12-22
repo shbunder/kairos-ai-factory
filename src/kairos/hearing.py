@@ -17,6 +17,9 @@ so it is for the next. These are its states:
 `maybe`    The same, but that session may have heard it. The next one is told it, marked as such.
 `passed`   It went along in the job of a next session. What becomes of it is what becomes of that job.
 
+A runner that is over and does not start a job it took says so (`leave`): the job is then `waiting` again, and
+nobody is told that it may have been heard. A runner that says nothing leaves it `taken`, as before.
+
 An answer or an overturned decision for which no session can start yet is in no job: there `told` is 0.
 
 An answer to a permission question is words only when its program is gone before the hub hands it over. Then
@@ -48,6 +51,9 @@ WORDS = {
     # The runner began anew, and its session goes on. What was in hand is offered again. What was given goes
     # along with the next thing that session is told, which is that the machine restarted.
     'restart': {TAKEN: AGAIN, RETAKEN: AGAIN, GIVEN: MAYBE},
+    # The runner is over before a program of the job would start, and says so: nobody was given the words, so
+    # the job is offered again as it was. What was offered again before may have been heard, so it stays so.
+    'leave': {TAKEN: WAITING, RETAKEN: AGAIN},
     # It is over with its session: it ended, its program died, its machine left, a fresh one took its place.
     'over': {WAITING: MISSED, TAKEN: MAYBE, GIVEN: MAYBE, AGAIN: MAYBE, RETAKEN: MAYBE},
     # A next session, or the same one, is told it.
@@ -59,6 +65,7 @@ OTHER = {
     'done': {TAKEN: DONE},
     'fail': {TAKEN: FAILED},
     'restart': {TAKEN: WAITING},
+    'leave': {TAKEN: WAITING},
 }
 KINDS = ('start', 'say', 'kept')
 

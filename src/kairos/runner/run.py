@@ -412,8 +412,11 @@ class Runner:
         with self._turns.setdefault(job.get('session', job['id']), threading.Lock()):
             try:
                 away = bool(self._kinds[job['kind']](job))
-            except Leave:
-                return  # this runner is over: the hub offers the job to the next one, and nothing is reported
+            except Leave:  # this runner is over: nothing was said to the session, and the hub offers it on
+                if 'taken' in job:  # the stamp of this take: the hub may not know yet that it is over
+                    self._jobs[job['id']] = {'left': job['taken']}
+                    self._finished(job['id'])
+                return
             except (
                 Exception
             ) as problem:  # whatever went wrong belongs on the ticket, and its traceback in the log
@@ -801,6 +804,13 @@ class Runner:
         if self._refused is not None:  # the hub refused this machine's key: its sentence is the exit
             raise self._refused
 
+    def _let_go(self) -> None:
+        """Tells the factory that this runner is over, so its open call for work gives up: a job handed to
+        that call would be left. Silent when it fails: the work loops have said that the factory fails, and
+        the factory then hands over what it hands over (KAI-307)."""
+        with contextlib.suppress(httpx.HTTPError, Refused):
+            self.post('over', {})
+
     def _not_ready(self) -> None:
         """A session user named in the settings is not ready yet: no session starts while it is named."""
         if self.config.session_user:
@@ -825,6 +835,7 @@ class Runner:
         for loop in (self.watch, self.work):
             threading.Thread(target=loop, daemon=True).start()
         self.over.wait()
+        self._let_go()
         with self._ending:  # from here no program starts, so this is every one of them
             stopping = list(self.running.values())
         for running in stopping:  # first all of them, so that none is taken to have failed

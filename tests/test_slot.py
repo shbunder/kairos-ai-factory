@@ -164,12 +164,10 @@ def test_a_session_in_a_slot_goes_on_after_a_runner_restart(go: Callable[..., Fl
     assert again.reaches(id, 'ended')
     # The session reads as ended before the agent's answer is in the transcript: the answer comes a moment
     # later (KAI-270). It is waited for, and the test fails when it never comes.
-    # The answer to the owner's words, after the restart. A job the first runner took as it stopped is offered
-    # again on the restart, and then its words come with the note that they may have been told before
-    # (KAI-306): so the answer ends with the words, and does not have to begin with them.
-    until(
-        lambda: any(line.startswith('heard:') and line.endswith('One more coat') for line in again.lines(id))
-    )
+    # The answer to the owner's words, after the restart: exactly the words. A job the first runner took and
+    # did not start is not offered as maybe told before (KAI-307); one it may have started still is (KAI-306).
+    until(lambda: 'heard: One more coat' in again.lines(id))
+    assert not any('may have been' in line for line in again.lines(id))
     # The sessions' starts only, not the runner's own asks. The first began the session; each later one
     # resumes it: the runner's note that the machine restarted, and the owner's words.
     starts = [one for one in again.started() if '--input-format' in one['args']]

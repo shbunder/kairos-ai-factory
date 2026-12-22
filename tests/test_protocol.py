@@ -48,6 +48,15 @@ def test_a_higher_protocol_is_refused_and_the_sentence_names_the_factory(
     assert 'uv tool upgrade' not in no.value.said  # nothing to run on the machine
 
 
+def test_a_runner_on_the_number_before_the_leave_report_is_refused(store: Store) -> None:
+    """Protocol 1 hubs do not read `left`: they would mark a job the runner left as done. So a runner of 1 is
+    refused by this hub, and the sentence names the machine (KAI-307). Fails if PROTOCOL is still 1."""
+    with pytest.raises(Refused) as no:
+        machines.check_version(store, 'box', told(runner=OTHER_COMMIT, protocol=1))
+    assert 'This machine speaks protocol 1' in no.value.said
+    assert 'uv tool upgrade kairos' in no.value.said
+
+
 def test_a_runner_from_before_the_number_is_held_to_the_same_version(store: Store) -> None:
     """A runner that says no protocol counts as it did: only the same version works."""
     machines.check_version(store, 'box', told(runner=__version__))  # no refusal

@@ -86,6 +86,8 @@ Nothing you said counts as told before a session surely took it: before the agen
 
 *Marked* means: the hub says that they may have been heard and done before, and that the session must look at that first. So nothing is done twice because it was told twice. If the next session does not take them either, they go on to the one after it. Words for the next session do not start one by themselves: they go along with the next thing it is told.
 
+A runner that is over does not start the words it was handed, and says so to the hub. Those words are then in the hub again, as they were before the machine took them: as new, unless they were marked before. A runner that is over also tells the hub at once, so its open call for work is handed nothing more. A runner from before this rule says nothing, and its words stay with the machine, as in the table.
+
 The same table decides what a machine is offered again after its runner restarted, so nothing the agent surely read is offered twice.
 
 If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages of its conversation to read, each with who said it.
@@ -302,6 +304,10 @@ What is different there:
 - A message that cannot be sent is tried again for as long as the session is at work.
 - What you write to it on the Kairos page reaches it as a message from a script, not as words of your own.
 - It reaches only the internet addresses that your cloud environment at claude.ai allows.
+- **A branch with Claude settings does not go there.** A session in the cloud reads the shared `.claude/settings.json` of its clone, with the hooks in it. Claude Code's settings page says that a session on one repository reads it ("Shared project settings", under *Settings in cloud sessions*, at code.claude.com/docs/en/settings), and it names hooks as left out only for project threads and for several repositories. So a ticket whose branch tracks a `.claude/settings*.json` fails at its start with that reason, before anything is pushed, and frees its ticket. Taking the file out of the branch lets it go. Not tried: whether the `--setting-sources ''` the start is given reaches the cloud's own clone; no trial was paid for, and the refusal does not depend on it.
+- **A ticket too long for the cloud fails at its start.** Its words are one command argument, and Linux takes at most 128 KiB for one. Above about 120,000 bytes the start is refused with that reason, and the ticket is freed. Shorter tickets go on.
+- **A runner killed hard leaves its session at work.** It says nothing of the dead runner: the next runner follows the session from its notes.
+- **Words the session read before a runner restart count as read.** The runner keeps the messages it was given that the agent has read and that are not over, in the session's notes (`given.json`). A runner that begins again goes on from them, so the hub hears that they were read, and the next session on the ticket is not told them again.
 
 ## What a session gets
 
@@ -336,7 +342,7 @@ Until a session has its own git credential (KAI-228), this is the trade: a Mac t
 
 Four, each small and replaceable:
 
-1. **Runner to hub**, HTTPS, always started by the runner: `/api/runner/hello`, `report`, `take`, `jobs/{id}` and `sessions/{id}`. No machine needs an open port. A runner works only with the same version of Kairos as the hub: with another one it gets no work, and both its log and the first page say which version it has and how to renew it.
+1. **Runner to hub**, HTTPS, always started by the runner: `/api/runner/hello`, `report`, `take`, `over`, `jobs/{id}` and `sessions/{id}`. No machine needs an open port. A runner works only with the same version of Kairos as the hub: with another one it gets no work, and both its log and the first page say which version it has and how to renew it.
 2. **Any coding agent to hub**, [MCP](https://modelcontextprotocol.io) at `/mcp`. Whatever speaks MCP can work with tickets and documents, also without a runner.
 3. **Runner to coding agent**, the class `CodingAgent` in `src/kairos/runner/agents`. Claude Code is the first: see [another agent](another-agent.md).
 4. **Project to hub**: only the address of its repository, without a password or token: the hub takes those off. A project's own rules, roles (`roles/builder` and so on) and screens are documents and data in the hub.
