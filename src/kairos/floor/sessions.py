@@ -50,6 +50,18 @@ WHAT_TO_DO = {  # said under the reason, so they do not say it again
 }
 
 
+def busy(store: Store, name: str) -> list[str]:
+    """The names of the sessions this machine runs that are in a turn now: what an install waits for. One that
+    waits for a person holds nothing up, so it is not in this list."""
+    rows = store.all(
+        "SELECT name FROM sessions WHERE machine = ? AND ours = 1 AND state IN ('starting', 'working')"
+        ' ORDER BY started LIMIT ?',
+        name,
+        SEEN,
+    )
+    return [row['name'] or 'a session' for row in rows]
+
+
 def hello(store: Store, name: str, told: Row) -> None:
     """A runner starts, and nothing of the one before it runs there any more. What that one took and never
     finished is offered again; who was at work goes on."""

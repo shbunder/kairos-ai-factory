@@ -29,12 +29,36 @@ def machines(store: Store) -> list[Row]:
         {
             **row,
             'on': now() - row['seen'] < ON,
+            'installing': holding(row['report']),
             'name': row['report'].get('name') or row['id'],
             'kind': row['report'].get('kind') or 'server',
             'refused': refusal(row['report']),
         }
         for row in rows
     ]
+
+
+def _is_hold(value: Any) -> bool:
+    """What an install holding a machine tells: its start and its lease, and nothing else of any size."""
+    return (
+        type(value) is dict
+        and len(value) <= 2
+        and all(type(value.get(k)) in (int, float) for k in ('since', 'lease'))
+    )
+
+
+def holding(report: Row) -> Row | None:
+    """The install that holds this machine now, as its runner reports it: nothing new starts there while its
+    lease is in time. None when no install holds it, or when the lease has run out (a killed install)."""
+    told = report.get('installing')
+    if type(told) is not dict or type(told.get('lease')) not in (int, float) or told['lease'] <= now():
+        return None
+    return {'since': told.get('since'), 'lease': told['lease']}
+
+
+def is_installing(store: Store, name: str) -> bool:
+    """Whether an install holds this machine now: no new program starts on it, nor words go to one."""
+    return any(m['id'] == name and m['installing'] for m in machines(store))
 
 
 def _allows(one: Row, repos: list[Row], sees: Callable[[str], bool]) -> Row:
@@ -269,6 +293,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'signed_in_until': lambda v: type(v) in (int, float),
     'setup': _sized(lambda v: type(v) is dict, SETUP),
     'repos': _is_names,
+    'installing': _is_hold,  # an install holds this machine: see runner/installing.py
     'run_as': lambda v: type(v) is str,  # a word of RUN_AS, or not known: see _kept
     'account': lambda v: _fits(v, ACCOUNT),  # the mark of the Claude account: owner only, see machines_for
 }
@@ -292,6 +317,7 @@ _SHAPE: dict[str, Callable[[Any], bool]] = {
     'signed_in_until': lambda v: type(v) in (int, float),
     'setup': lambda v: type(v) is dict,
     'repos': _shape_names,
+    'installing': _is_hold,
     'account': lambda v: type(v) is str,
 }
 

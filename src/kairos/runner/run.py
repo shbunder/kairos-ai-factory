@@ -18,7 +18,7 @@ import httpx
 from kairos import PROTOCOL, __version__, needs
 from kairos.errors import Refused
 from kairos.projects import repo_key
-from kairos.runner import machine, reading
+from kairos.runner import installing, machine, reading
 from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
@@ -27,6 +27,8 @@ from kairos.runner.workspace import Workspaces, git_dir_of
 from kairos.store import Row
 
 REPORT = 15.0
+# The kinds of work that start a program or words to one: none starts while an install holds the machine.
+STARTS = ('start', 'say')
 # The pauses between the tries of one news for a session: about four minutes in all.
 TELLS = (1, 2, 5, 10, 30, 60, 60, 60)
 LOOK_AT_PLAN = 600.0
@@ -237,6 +239,8 @@ class Runner:
         self._projects: list[Row] = []
         self._words: list[str] = []  # the needs the factory names, as its last answer gave them
         self._lean_since: float | None = None  # when the factory last refused the full report, if it did
+        # What the factory counts at work here, from its last answer to a report; None when it gave none
+        self._hub_busy: list[str] | None = None
         self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
         self._keys: set[str] = {config.key}  # every key this runner was given: none may reach its log
         self._held = threading.Lock()  # one thread at a time reads or adds to the keys
@@ -407,11 +411,14 @@ class Runner:
         error, away, reason = '', False, ''
         with self._turns.setdefault(job.get('session', job['id']), threading.Lock()):
             try:
+                if job['kind'] in STARTS and installing.request() is not None:
+                    raise Leave()  # an install holds this machine: the factory offers the job on, after it
                 away = bool(self._kinds[job['kind']](job))
-            except Leave:  # this runner is over: nothing was said to the session, and the hub offers it on
-                if 'taken' in job:  # the stamp of this take: the hub may not know yet that it is over
+            except Leave:  # nothing was said to the session, and the hub offers the job on
+                if 'taken' in job:  # the stamp of this take: the hub may not know yet that it is left
                     self._jobs[job['id']] = {'left': job['taken']}
                     self._finished(job['id'])
+                self._jobs.pop(job['id'], None)  # not taken here any more: the next offer of it is run
                 return
             except (
                 Exception
@@ -638,7 +645,24 @@ class Runner:
                     # its traceback too, once: a fault that keeps coming is not written again
                     self._fault(problem)
                 failing = True
+                self._hub_busy = None  # what the factory counted is not known now
+            self._say_status()
             self.over.wait(REPORT)
+
+    def _say_status(self) -> None:
+        """While an install holds this machine: what is in a turn here, for the install to wait for. The
+        factory's count when it answered, else the sessions this runner sees in a turn."""
+        if installing.request() is None:
+            return
+        if self._hub_busy is not None:
+            busy, answered = self._hub_busy, True
+        else:
+            busy, answered = (
+                [r.id for r in list(self.running.values()) if r.alive and r.quiet_since is None],
+                False,
+            )
+        with contextlib.suppress(OSError):
+            installing.say_status(busy, answered)
 
     def about(self) -> Row:
         offered = self.agents
@@ -668,7 +692,10 @@ class Runner:
             told, looked = {**self.about(), 'branches': self._branches()}, time.time()
             if (others := self._others()) is not None:
                 told |= {'sessions': others, 'looked': looked}
+            if (hold := installing.request()) is not None:
+                told['installing'] = hold  # the factory gives no new work here meanwhile, and says why
             told = self._post_report(told)
+            self._hub_busy = told.get('busy') if type(told.get('busy')) is list else None
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
             self._words = _words_of(told)
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:

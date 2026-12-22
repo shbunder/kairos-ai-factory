@@ -80,7 +80,11 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def report(told: Json, name: str = known) -> Row:
         floor_machines.check_version(store, name, told)
         floor_sessions.report(store, name, told)
-        return {'repos': _repos(store), 'words': needs.in_use(store)}
+        return {
+            'repos': _repos(store),
+            'words': needs.in_use(store),
+            'busy': floor_sessions.busy(store, name),  # what an install on this machine waits for
+        }
 
     @hub.post('/api/runner/take')
     async def take(request: Request, name: str = machine) -> list[Row]:

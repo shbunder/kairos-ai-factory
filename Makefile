@@ -17,8 +17,8 @@ fmt:
 test:
 	uv run pytest
 
-install: ## puts this version on this machine and starts it again: only what is on origin/main, checked
-	python3 scripts/install.py install
+install: ## puts this version on this machine and starts it again: only what is on origin/main, checked; waits for sessions in a turn (ARGS="--wait 30 --go-on")
+	python3 scripts/install.py install $(ARGS)
 
 back: ## puts the version before the last install back, and starts it again; the data stays as it is
 	python3 scripts/install.py back

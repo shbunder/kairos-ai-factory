@@ -1,0 +1,347 @@
+"""An install holds its machine: while the hold stands no new work starts there and the ticket says why, a
+hold whose lease ran out holds nothing, and the install waits for the sessions in a turn, never for one that
+waits for a person. The install's hold and status are files, not keys: see runner/installing.py."""
+
+import importlib.util
+import json
+import threading
+import time
+from collections.abc import Callable, Generator
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from conftest import until
+from test_hands_out import add, box, on, rounds, why
+from test_held_restart import Hub, World, fill
+
+import kairos.runner.run as runner_run
+from kairos import crew, projects, tickets, tickets_write
+from kairos.errors import Refused
+from kairos.floor import handout
+from kairos.floor import jobs as floor_jobs
+from kairos.floor import place as floor_place
+from kairos.floor import sessions as floor_sessions
+from kairos.runner import installing
+from kairos.store import Store, now
+from kairos.who import OWNER
+
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 9}
+
+
+def returns_soon(call: Callable[[], object]) -> None:
+    """Runs `call` and raises what it raises. A wait that does not end fails the test rather than hangs it."""
+    outcome: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            call()
+        except BaseException as problem:  # what the call raised is shown below, in this thread's place
+            outcome.append(problem)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive(), 'The install waited on and did not return'
+    if outcome:
+        raise outcome[0]
+
+
+def install_script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        'install_script', Path(__file__).parent.parent / 'scripts' / 'install.py'
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _text(store: Store, key: str) -> str:
+    """What the board says of a ticket that does not start, or '' when it says nothing."""
+    reason = why(store, key)
+    return reason['text'] if reason else ''
+
+
+def hold_report(store: Store, lease_in: float = 60) -> None:
+    """What the machine reports while an install holds it, and what it reports once the install is over."""
+    told = {**BOX, 'installing': {'since': now(), 'lease': now() + lease_in}} if lease_in else BOX
+    floor_sessions.report(store, 'box', told)
+
+
+def session_at(store: Store, id: str, state: str, ours: int = 1, name: str = 'Builder T-1') -> None:
+    store.add(
+        'sessions', id=id, project='thing', ticket='T-1', role='builder', name=name, machine='box', ours=ours,
+        state=state, started=now(), updated=now(),
+    )  # fmt: skip
+
+
+# The hub: the ticket says why, and nothing starts or is taken while the hold stands
+
+
+def test_a_ready_ticket_does_not_start_on_a_machine_an_install_holds_and_says_why(
+    store: Store, project: str
+) -> None:
+    box(store)
+    on(store)
+    add(store, 'T-1')
+    hold_report(store)
+    assert rounds(store, 1) == []
+    assert 'is being installed' in _text(store, 'T-1')
+    hold_report(store, lease_in=0)  # the install is over: what the runner reports now holds nothing
+    assert rounds(store, 1) == ['thing/T-1']
+
+
+def test_a_hold_whose_lease_ran_out_holds_nothing(store: Store, project: str) -> None:
+    box(store)
+    on(store)
+    add(store, 'T-1')
+    hold_report(store, lease_in=-1)  # an install that was killed: its last renewal is long ago
+    assert rounds(store, 1) == ['thing/T-1']
+
+
+def test_a_job_queued_before_the_hold_is_not_taken_while_it_stands(store: Store, project: str) -> None:
+    box(store)
+    on(store)
+    add(store, 'T-1')
+    assert rounds(store, 1) == ['thing/T-1']  # the start is queued for the machine
+    hold_report(store)
+    assert floor_jobs.take(store, 'box') == []  # nothing new is handed to the machine
+    hold_report(store, lease_in=0)
+    assert 'start' in [job['kind'] for job in floor_jobs.take(store, 'box')]
+
+
+def test_busy_counts_only_sessions_in_a_turn_on_the_machine(store: Store, project: str) -> None:
+    box(store)
+    session_at(store, 'a', 'working', name='Builder T-1')
+    session_at(store, 'b', 'starting', name='Builder T-2')
+    session_at(store, 'c', 'waiting', name='Waits for the owner')  # holds nothing up
+    session_at(store, 'd', 'working', ours=0, name='Somebody else')  # not run by this machine
+    session_at(store, 'e', 'ended', name='Over')
+    assert sorted(floor_sessions.busy(store, 'box')) == ['Builder T-1', 'Builder T-2']
+
+
+# The runner: the hold file is read only while its lease is in time, and what is at work is said back
+
+
+def test_the_hold_file_is_read_only_while_its_lease_is_in_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('HOME', str(tmp_path))
+    folder = installing.folder()
+    folder.mkdir(parents=True)
+
+    def write(told: Any) -> None:
+        (folder / installing.HOLD).write_text(json.dumps(told))
+
+    assert installing.request() is None  # no install
+    write({'since': 1.0, 'lease': time.time() + 60})
+    assert installing.request() is not None and installing.request()['since'] == 1.0
+    write({'since': 1.0, 'lease': time.time() - 1})
+    assert installing.request() is None  # a killed install: the lease ran out by itself
+    write({'since': 'soon', 'lease': time.time() + 60})
+    assert installing.request() is None  # not a hold: not read at all
+    (folder / installing.HOLD).write_text('{ not json')
+    assert installing.request() is None
+
+
+def test_the_runner_says_what_is_at_work_for_the_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('HOME', str(tmp_path))
+    installing.say_status(['Builder T-1'], True)
+    told = json.loads((installing.folder() / installing.STATUS).read_text())
+    assert told['answered'] is True and told['busy'] == ['Builder T-1'] and told['at'] <= time.time()
+
+
+# The runner, with a hub: a start that comes while the hold stands is left for the factory to offer on
+
+
+@pytest.fixture
+def hub(tmp_path: Path) -> Generator[Hub]:
+    one = Hub(tmp_path / 'data')
+    one.start()
+    yield one
+    one.stop()
+    one.store.close()
+
+
+@pytest.fixture
+def world(
+    hub: Hub, tmp_path: Path, repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> Generator[World]:
+    # the install's folder of this machine, in the test's own folder: HOME stays as the sessions need it
+    monkeypatch.setattr(installing, 'folder', lambda: tmp_path / 'install')
+    monkeypatch.setattr(runner_run, 'REPORT', 0.2)  # a report, and so the hold, is heard quickly
+    one = World(hub, repo, tmp_path / 'kairos', with_hub=False)
+    yield one
+    if one.runner is not None:
+        one.runner.over.set()
+        one.thread.join(30)
+
+
+def hold_file(lease_in: float = 60) -> None:
+    folder = installing.folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / installing.HOLD).write_text(json.dumps({'since': time.time(), 'lease': time.time() + lease_in}))
+
+
+def test_a_ready_ticket_waits_while_a_long_command_runs_under_an_install(world: World) -> None:
+    it = world.begin()
+    on(it.store)  # the factory starts the ready tickets itself, as the owner switched it on
+    (busy,) = fill(it, 'T-1')  # a session in a long command, in a turn
+    hold_file()
+    tickets_add(it.store, 'T-2')
+    until(lambda: 'is being installed' in _text(it.store, 'T-2'))  # the factory heard the hold, and says why
+    until(lambda: _status().get('busy') == [it.session(busy)['name']] and _status()['answered'] is True)
+    assert it.session(busy)['state'] == 'working'  # the command is not broken off
+    assert not [s for s in it.started() if s['ticket'] == 'T-2']  # and nothing new started
+    (installing.folder() / installing.HOLD).unlink()  # the install switches, and is over
+
+    def started_t2() -> bool:
+        handout.hand_out(it.store)  # the round the hub runs on its own tick, run here by hand
+        id = tickets.get(it.store, 'thing', 'T-2')['session']
+        return bool(id) and it.session(id)['state'] in ('starting', 'working')
+
+    until(started_t2)  # work goes on
+
+
+def test_a_start_handed_out_while_the_hold_stands_is_left_for_the_factory(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.begin()
+    started: list[str] = []
+    monkeypatch.setitem(world.runner._kinds, 'start', lambda job: started.append(job['id']))
+    job = {'id': 'job-1', 'kind': 'start', 'session': 'x'}
+    hold_file()
+    world.runner.do(job)
+    assert started == []  # not started, and nothing was said to its session
+    (installing.folder() / installing.HOLD).unlink()
+    world.runner.do(job)
+    assert started == ['job-1']
+
+
+def _status() -> dict[str, Any]:
+    path = installing.folder() / installing.STATUS
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def tickets_add(store: Store, key: str) -> None:
+    tickets_write.add(store, OWNER, 'thing', f'Work {key}', key=key, state='ready')
+
+
+# The installer: it waits for the runner, never for a session that waits for a person, and stops when told
+
+
+def test_the_install_waits_until_the_runner_says_nothing_is_at_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = install_script()
+    monkeypatch.setattr(script, 'STATUS', tmp_path / 'status.json')
+    monkeypatch.setattr(script, 'RUNNER_CONFIG', tmp_path / 'runner.toml')
+    (tmp_path / 'runner.toml').write_text('')
+    monkeypatch.setattr(script, 'POLL', 0.01)
+    since = time.time()
+
+    def say(busy: list[str], answered: bool = True, at: float | None = None) -> None:
+        told = {'at': time.time() if at is None else at, 'answered': answered, 'busy': busy}
+        (tmp_path / 'status.json').write_text(json.dumps(told))
+
+    say(['Builder T-1'], at=since - 5)  # said before the hold: not an answer to it
+    say(['Builder T-1'])
+    with pytest.raises(script.Stop, match='Builder T-1'):
+        returns_soon(lambda: script._wait_for_quiet(since, 0.05, go_on=False))
+    say([])
+    returns_soon(lambda: script._wait_for_quiet(since, 0.05, go_on=False))  # quiet: it returns, and switches
+
+
+def test_the_install_stops_after_its_time_and_says_what_is_still_at_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = install_script()
+    monkeypatch.setattr(script, 'STATUS', tmp_path / 'status.json')
+    monkeypatch.setattr(script, 'RUNNER_CONFIG', tmp_path / 'runner.toml')
+    (tmp_path / 'runner.toml').write_text('')
+    monkeypatch.setattr(script, 'POLL', 0.01)
+    (tmp_path / 'status.json').write_text(
+        json.dumps({'at': time.time(), 'answered': True, 'busy': ['Builder KAI-19']})
+    )
+    with pytest.raises(script.Stop) as stopped:
+        returns_soon(lambda: script._wait_for_quiet(time.time() - 1, 0.05, go_on=False))
+    assert 'Builder KAI-19' in str(stopped.value) and 'Nothing was switched' in str(stopped.value)
+    returns_soon(lambda: script._wait_for_quiet(time.time() - 1, 0.05, go_on=True))  # told to go on
+
+
+def test_a_runner_that_never_answers_stops_the_install_unless_told_to_go_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = install_script()
+    monkeypatch.setattr(script, 'STATUS', tmp_path / 'status.json')
+    monkeypatch.setattr(script, 'RUNNER_CONFIG', tmp_path / 'runner.toml')
+    (tmp_path / 'runner.toml').write_text('')
+    monkeypatch.setattr(script, 'POLL', 0.01)
+    monkeypatch.setattr(script, 'ANSWER', 0.05)
+    with pytest.raises(script.Stop, match='did not say what is at work'):
+        script._wait_for_quiet(time.time(), 60, go_on=False)
+    script._wait_for_quiet(time.time(), 60, go_on=True)
+
+
+def test_a_machine_with_no_runner_has_nothing_to_wait_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = install_script()
+    monkeypatch.setattr(script, 'STATUS', tmp_path / 'status.json')
+    monkeypatch.setattr(script, 'RUNNER_CONFIG', tmp_path / 'no-runner.toml')
+    script._wait_for_quiet(time.time(), 0, go_on=False)  # at once: no status is coming
+
+
+def test_the_hold_is_removed_when_the_install_ends_however_it_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = install_script()
+    monkeypatch.setattr(script, 'HOLD', tmp_path / 'hold.json')
+    with pytest.raises(RuntimeError), script._Hold() as hold:
+        assert (tmp_path / 'hold.json').exists() and hold.since > 0
+        assert json.loads((tmp_path / 'hold.json').read_text())['lease'] > time.time()
+        raise RuntimeError('the install failed')
+    assert not (tmp_path / 'hold.json').exists()
+
+
+def test_a_killed_install_leaves_a_lease_that_runs_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = install_script()
+    monkeypatch.setenv('HOME', str(tmp_path))  # the file the runner reads is this home's
+    monkeypatch.setattr(script, 'HOLD', installing.folder() / installing.HOLD)
+    monkeypatch.setattr(script, 'LEASE', 0.05)
+    installing.folder().mkdir(parents=True)
+    since = time.time()
+    script._write_json(script.HOLD, {'since': since, 'lease': since + script.LEASE})
+    # the install is killed here: nothing renews the lease, and nothing removes the file
+    assert installing.request() is not None
+    time.sleep(0.1)
+    assert installing.request() is None  # the runner holds nothing once the lease ran out
+
+
+def test_the_install_arguments_say_how_long_it_waits_and_whether_it_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = install_script()
+    assert script._install_args([]) == (script.WAIT * 60, False)
+    assert script._install_args(['--wait', '5', '--go-on']) == (300.0, True)
+    for bad in (['--wait'], ['--wait', 'soon'], ['--wait', '-1'], ['--later']):
+        with pytest.raises(script.Stop):
+            script._install_args(bad)
+
+
+def test_no_orchestrator_starts_on_a_machine_an_install_holds(store: Store, project: str) -> None:
+    """The orchestrator is woken on the machine the factory picks for it: an install that holds the only
+    machine leaves none, and says why."""
+    box(store)
+    hold_report(store)
+    settings = projects.get(store, 'thing')['settings']
+    with pytest.raises(Refused, match='is being installed'):
+        floor_place._pick_machine(store, settings, '', crew.ORCHESTRATOR)
+    hold_report(store, lease_in=0)
+    assert floor_place._pick_machine(store, settings, '', crew.ORCHESTRATOR) == 'box'
