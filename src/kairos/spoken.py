@@ -40,6 +40,11 @@ SAYS = {
     'nobody': 'found a state in progress that no agent works in, with a ticket in it that nobody has. Nothing'
     ' starts on those tickets until the owner chooses an agent for that state, in the project settings under'
     ' Flow. Say so to the owner; do not change the settings yourself',
+    'stuck': 'has a ticket that Kairos starts no second session of by itself, because its last session did'
+    ' not hand it on. Only you or the owner starts it again: look at what it needs, and start it, or change'
+    ' the ticket so that it can start. Say so to the owner if unsure',
+    'on_main': 'has a built ticket whose work is on the main branch already, as the machines see it. Close'
+    ' it, with one sentence on how it was proven, or say to the owner why not',
     'missing': 'had a machine that lacks a program its ticket needs. The ticket needs it now, and it goes on'
     ' a machine that has it. Nothing to do, unless the same need comes up on more tickets of one area',
     'area_needs': 'saw that several open tickets of one area need the same program, and the area does not.'

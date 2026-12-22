@@ -658,10 +658,12 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
     failed_for = (reason if reason in FAILED_FOR else 'other') if state == 'failed' else ''
     if state == 'ended' and reason == MISSING:  # its machine lacks a need: not a failure, and `lacks` says it
         failed_for = MISSING
+    # Failed while its program was not yet seen to work, and before it said anything: its start was refused.
+    refused = int(state == 'failed' and one['state'] in ('queued', 'starting') and not one['said'])
     with store.change():
         store.set(
             'sessions', {'id': id}, state=state, waiting=why, away=0, updated=now(),
-            failed_for=failed_for,
+            failed_for=failed_for, refused=refused,
         )  # fmt: skip
         revoke(store, session=id)
         hearing.over(store, id)

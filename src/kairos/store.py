@@ -213,6 +213,9 @@ GROWN = (
     # Of a failed session: why, as one word the hub acts on (see FAILED_FOR in floor/sessions.py).
     # Empty: it did not fail.
     ('sessions', 'failed_for', "TEXT NOT NULL DEFAULT ''"),
+    # Of a failed session: 1 when it failed before its program was seen to work and said nothing, so its start
+    # was refused, not its ticket. Such a start does not count as the ticket's last session (see rules.py).
+    ('sessions', 'refused', 'INTEGER NOT NULL DEFAULT 0'),
     # The session on a schedule that added it.
     ('tickets', 'found_by', "TEXT NOT NULL DEFAULT ''"),
     # Of a line of the schedule. `look`: what its session looks for, beside its role. `findings`: the most

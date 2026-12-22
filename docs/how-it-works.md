@@ -67,9 +67,7 @@ The states of a project are its own setting. A new project has these:
 
 A ticket that a review sent back moves to Built again only when a machine sees a new commit on its branch.
 
-A done_when that the way of building cannot meet is not built around. The builder or the reviewer comments what
-cannot be met and what it advises, then stops, leaving the ticket where it stands. It does not send the ticket
-back and does not ask the owner. The orchestrator then changes the ticket, or asks the owner in plain words.
+A done_when that the way of building cannot meet is not built around: the builder or the reviewer comments what cannot be met and what it advises, then stops, leaving the ticket where it stands.
 
 **Finished means proven.** A session cannot close a ticket on its word alone. It says how the work was proven, and
 the hub checks that the ticket's branch is on main as the machines see it. Each runner reports what it sees of each
@@ -80,8 +78,7 @@ A finding, a new problem a session notices, is a ticket of its own in the backlo
 
 ## Who may do what
 
-There is one owner. The owner invites others by the address they sign in with, and adds them to projects as
-members or guests. The rights are in `src/kairos/who.py`.
+There is one owner. The owner invites others by the address they sign in with, as members or guests. The rights are in `src/kairos/who.py`.
 
 | | Owner | Member, in their projects | Guest, in their projects |
 |---|---|---|---|
@@ -100,7 +97,7 @@ its session, and opens its own ticket and its project's documents and tickets.
 putting a new version live, spending real money, deleting data, installing a new Kairos. A session asks the owner
 with `ask_owner`. Whatever a session decides that is not the owner's, it writes down with `record_decision`.
 
-**A question on how something is built is not asked of the owner.** The owner's is what "done" means for the project, such as whether a review or a test on a real device belongs to it. Whether one ticket's done_when can be met by the way the work is built is not theirs: a builder or a reviewer writes it on the ticket with `comment`, with what it advises, and stops without handing the ticket on: a builder leaves it in Building, a reviewer in Built. The test before any question goes to the owner: would somebody who has never seen the code know what each answer changes for them? If not, it is written on the ticket.
+**A question on how something is built is not asked of the owner.** The owner's is what "done" means for the project, such as whether a review or a test on a real device belongs to it. Whether a done_when can be met by the way the work is built is not theirs: a builder or a reviewer writes it on the ticket with `comment`, with what it advises, and stops without handing the ticket on: a builder leaves it in Building, a reviewer in Built. The test before any question goes to the owner: would somebody who has never seen the code know what each answer changes for them? If not, it is written on the ticket.
 
 **How the project works** is the document `how-we-work`. Only the owner, people the owner invited, and sessions
 the owner opened by hand may change it. A session Kairos started, the orchestrator included, is refused under any
@@ -119,7 +116,7 @@ Each time a place is free, Kairos goes through these steps in order, and the fir
    Claude's cloud through that machine.
 5. **Most free.** Then the machine with the most free places. A tie keeps the machines in name order.
 
-Each choice, and each wait, is one sentence on the ticket: *Runs on the Mac: it needs xcodebuild.*, or *Waits for
+Each choice or wait is one sentence on the ticket: *Runs on the Mac: it needs xcodebuild.*, or *Waits for
 the Mac: it needs xcodebuild, and both places there are taken.*
 
 **Needs** are plain words: a system (`linux`, `macos`) or a program on the path (`xcodebuild`). An area of the
@@ -144,12 +141,18 @@ runs its own program, never a place outside it.
 4. When its turn is over and it asked nothing, the session is finished and its key is dead. If it asked a question,
    it waits, keeps its folder and gives up its place on the machine, so other work goes on.
 
+**The hub never starts the same role twice in a row on a ticket by itself** (`_left_undone` in
+`src/kairos/floor/rules.py`). Where the role next on a ticket is the role of its last session (that session failed,
+stopped without handing the ticket on, or the ticket was moved back), the owner or the orchestrator starts the next
+one. A start that failed before the agent said anything, because its machine or its program refused it, does not
+count; after three such starts in a row, the ticket waits for a person.
+
 **Limits**, set by the owner in the project's settings and enforced in code:
 
-- At most 6 builder starts on one ticket (`builder_starts_per_ticket`). Only builder starts count; a review or a
-  landing never does (`tickets.builder_roles`).
-- At most 20 sessions in any 24 hours (`sessions_per_day`), except sessions that found their machine lacked a
-  program (`src/kairos/floor/ceilings.py`).
+- The most builder starts on one ticket is `builder_starts_per_ticket`, 6 by default. Only builder starts count; a
+  review or a landing never does (`tickets.builder_roles`).
+- The most sessions in any 24 hours is `sessions_per_day`, 20 by default, except sessions that found their machine
+  lacked a program (`src/kairos/floor/ceilings.py`).
 - A reserve on the Claude plan (`reserve`). At 75% of the plan, reviews and landings go before new builds; at 90%,
   nothing starts by itself and no orchestrator is woken (`src/kairos/floor/rules.py`).
 
@@ -167,20 +170,18 @@ is for a person. It cannot change the project's settings, the roles or `how-we-w
 list.
 
 It is woken only when the owner turned `coordinator` on. Then a new ticket, a session that failed or stopped
-without handing its ticket on, a close the hub refused, and what a person did or said wake it. The ordinary course
-of the work does not: a session that moves a ticket, starts, ends, comments or asks you does not wake the
-orchestrator. With `coordinator` off nothing starts by itself. Nobody is woken by a builder that stops or a reviewer that moves a ticket back: the ticket and its comment wait on the board for the owner or for the orchestrator the owner starts. What it hears is built in `src/kairos/spoken.py`, with the owner's words last, whole and as typed.
+without handing its ticket on, a close the hub refused, a ticket that only it or the owner starts again (*stuck*),
+a built ticket whose work is already on the main branch as the machines see it (told to close it), and what a
+person did or said wake it. Each of these is named once for each time its reason comes. The
+ordinary course of the work does not: a session that moves a ticket, starts, ends, comments or asks you does not
+wake the orchestrator. With `coordinator` off nothing starts by itself. Nobody is woken by a builder that stops or a reviewer that moves a ticket back: the ticket and its comment wait on the board for the owner or for the orchestrator the owner starts. What it hears is built in `src/kairos/spoken.py`, with the owner's words last, whole
+and as typed.
 
-**Words given to a session** count as told only once the session has surely taken them: the agent itself said it
-read them, and then did or said something. Words it may have heard without confirming are given to the next session
-marked as such, so nothing is done twice. The table is in `src/kairos/hearing.py`.
+**Words given to a session** count as told only once it surely took them. Words it may have heard without confirming go on to the next session, marked as such (`src/kairos/hearing.py`).
 
 ## The Horae: sessions on a schedule
 
-The regular upkeep of a project is a session that starts at a set time, with no ticket written that day: the
-Horae. The owner keeps the list on the page. The orchestrator and a session the owner opened may change it, within
-two numbers the owner sets, how many lines and the most dollars a day. Both are 0 as they come
-(`src/kairos/schedule.py`).
+The regular upkeep of a project is a session that starts at a set time, with no ticket written that day: the Horae. The orchestrator and a session the owner opened may change it, within the owner's limits of lines and dollars a day, both 0 as they come (`src/kairos/schedule.py`).
 
 A due line waits for a ticket that could start on the same place. A line late by half its own rhythm goes before
 new builds, but not before a review or a landing. A missed time is done once, however late. Each session stops at
@@ -190,7 +191,7 @@ within the days of its line is given up. The rules are in `src/kairos/floor/runs
 
 ## Interfaces
 
-Four, each small and replaceable:
+Four:
 
 1. **Runner to hub**, HTTPS, always started by the runner, under `/api/runner/` (`src/kairos/hub_runner.py`). No
    machine needs an open port. A runner of another protocol (`PROTOCOL`) or version gets no work.
@@ -198,7 +199,7 @@ Four, each small and replaceable:
    speaks MCP can work with tickets and documents, without a runner.
 3. **Runner to coding agent**, the `CodingAgent` protocol in `src/kairos/runner/agents/__init__.py`. Claude Code is
    the first; see [another agent](another-agent.md).
-4. **Project to hub**: only the address of its repository, without a password or token (`src/kairos/address.py`).
+4. **Project to hub**: only its repository's address, with no password or token (`src/kairos/address.py`).
    A project's rules, roles and pages are documents and data in the hub.
 
 ## What a session gets
@@ -212,16 +213,13 @@ runs in it. It gets the project's memory from **main**: the `CLAUDE.md` files of
 clone. A branch that changes `.claude` in a way that could run something does not start; the runner compares the
 folder with main before each start and names the step that brings it back (`src/kairos/runner/workspace.py`).
 
-These guards stop a mistake, not a session that means to get around them: a session runs as the user of its
-machine. The files still open are named at the top of `workspace.py`, until sessions have a user of their own
-(KAI-227).
+These guards stop a mistake, not a session that means to get around them, since a session runs as the user of its machine. The files still open are named at the top of `workspace.py` (KAI-227).
 
 ## Time and the page
 
-A ticket shows its time as working, checks, waiting for you, and held for a place or a machine that is away
-(`src/kairos/clock.py`). Time while the hub was off is shown as not measured, never guessed. The page is made of
-panels, and pages a project brings are made with the kairos-sdk (`docs/kairos-sdk.md`); its look is in
-`docs/page-design.md`.
+A ticket shows its time as working, checks, waiting for you, and held for a place or a machine that is away (`src/kairos/clock.py`). Time while the hub was off is shown as not measured, never guessed. Pages a project brings are made with the kairos-sdk (`docs/kairos-sdk.md`); the look is in `docs/page-design.md`.
+
+A project with open tickets, and nothing at work or asked of the owner, says on its page why nothing moves, with the reason of its first open ticket. The line is written again only when that reason changes, and it wakes nobody (`tell_idle` in `src/kairos/floor/board.py`).
 
 ## Where to read next
 
@@ -232,7 +230,6 @@ panels, and pages a project brings are made with the kairos-sdk (`docs/kairos-sd
 | Where a session goes | `src/kairos/floor/place.py`, `src/kairos/needs.py` |
 | What the orchestrator hears | `src/kairos/spoken.py`, `src/kairos/floor/orchestrator.py`, `src/kairos/hearing.py` |
 | Limits on sessions | `src/kairos/floor/ceilings.py`, `src/kairos/floor/handout.py` |
-| Sessions on a schedule | `src/kairos/schedule.py`, `src/kairos/floor/runs.py` |
 | Who may do what | `src/kairos/who.py`, `src/kairos/docs.py` |
 | What a session gets | `src/kairos/runner/config.py`, `src/kairos/runner/workspace.py` |
 | A session in Claude's cloud | `src/kairos/runner/agents/claude_cloud.py` |

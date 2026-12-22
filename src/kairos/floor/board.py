@@ -3,13 +3,14 @@
 import json
 from typing import Any
 
-from kairos import tickets
+from kairos import landed, projects, tickets
+from kairos.errors import Refused
 from kairos.floor.machines import machines
 from kairos.floor.place import _placed
-from kairos.floor.rules import NOBODY, nobody_text, why_not
+from kairos.floor.rules import LEFT_UNDONE, NOBODY, nobody_text, why_not
 from kairos.floor.scene import Reason, Scene, Wish
 from kairos.floor.sessions import _offer
-from kairos.floor.shared import apart
+from kairos.floor.shared import AT_WORK, apart
 from kairos.floor.words import _role_for, _worker
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, OWNER, Who
@@ -101,3 +102,120 @@ def _stuck(store: Store, here: Scene) -> dict[str, str]:
         if (why := _why_nobody(here, ticket)) and why.rule == NOBODY:
             stuck[ticket['state']] = here.title[ticket['state']]
     return stuck
+
+
+STUCK = 'stuck:'  # a mark per ticket: the orchestrator was told that only it or the owner starts it again
+ON_MAIN = 'on_main:'  # a mark per ticket: the orchestrator was told that its built work is on main already
+IDLE = 'idle:'  # a mark per reason: the owner was told that the project stands, and why
+
+
+def tell_stuck(store: Store) -> None:
+    """One round: a ticket that only the orchestrator or the owner starts again, and a built ticket whose work
+    is on the main branch as the machines see it, are news once each, as a state nobody works in is. That news
+    wakes the orchestrator, so that it is not left to the one round in which the reason first came. A mark per
+    ticket: the reason coming back is told again. A project whose settings do not coordinate says the same on
+    its page, but wakes nobody."""
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        with apart(project := row['id']):
+            here = Scene(store, project)
+            wanted = _waiting_marks(store, here)
+            for name in [m['name'] for m in store.all('SELECT name FROM marks WHERE project = ?', project)]:
+                if name.startswith((STUCK, ON_MAIN)) and name not in wanted:
+                    store.run('DELETE FROM marks WHERE project = ? AND name = ?', project, name)
+            for name, (kind, key, text) in wanted.items():
+                if store.one('SELECT 1 FROM marks WHERE project = ? AND name = ?', project, name):
+                    continue
+                with store.change():
+                    store.put('marks', ('project', 'name'), project=project, name=name, value=now())
+                    tickets.note(store, project, key, kind, text, KAIROS)
+
+
+def _waiting_marks(store: Store, here: Scene) -> dict[str, tuple[str, str, str]]:
+    """Each mark that stands for now, with what is told of it: the kind of news, the ticket and the words."""
+    wanted: dict[str, tuple[str, str, str]] = {}
+    built = _built_states(here.settings)
+    for ticket in store.all('SELECT * FROM tickets WHERE project = ? AND session IS NULL', here.id):
+        key = ticket['key']
+        if here.column.get(ticket['state']) == 'closed':
+            continue
+        why = _why_nobody(here, ticket)
+        if why and why.rule == LEFT_UNDONE:
+            wanted[STUCK + key] = ('stuck', key, why.text)
+        elif ticket['state'] in built and ticket['branch'] and here.project['repo']:
+            try:
+                on_main = not landed.differences(store, here.id, ticket)
+            except Refused:  # such as a repository that was taken out: nothing to compare with
+                continue
+            if on_main:
+                wanted[ON_MAIN + key] = (
+                    'on_main',
+                    key,
+                    'Its work is on the main branch as the machines see it, and it is built. Close it: its'
+                    ' session is over, so the orchestrator or the owner moves it to done.',
+                )
+    return wanted
+
+
+def _built_states(settings: Row) -> set[str]:
+    """The states after building: where a ticket waits for a review or a landing, not for a builder."""
+    order = [s['id'] for s in settings['states']]
+    builders = tickets.builder_roles(settings)
+    building = [i for i, id in enumerate(order) if settings['workers'].get(id, '') in builders]
+    if not building:
+        return set()
+    return {
+        s['id'] for i, s in enumerate(settings['states'])
+        if i > max(building) and s['column'] == 'active'
+    }  # fmt: skip
+
+
+def tell_idle(store: Store) -> None:
+    """One round: a project with open tickets where nothing is at work and nothing is asked of the owner says
+    so on its page, with the reason of its first open ticket. Told again only when that reason changes, and a
+    project that is busy or asks something has no such line. Nothing wakes on it."""
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        with apart(project := row['id']):
+            here = Scene(store, project)
+            found = _idle_reason(store, here)
+            current = f'{IDLE}{found[2].rule}' if found else ''
+            for name in [m['name'] for m in store.all('SELECT name FROM marks WHERE project = ?', project)]:
+                if name.startswith(IDLE) and name != current:
+                    store.run('DELETE FROM marks WHERE project = ? AND name = ?', project, name)
+            if not found or store.one('SELECT 1 FROM marks WHERE project = ? AND name = ?', project, current):
+                continue
+            with store.change():
+                store.put('marks', ('project', 'name'), project=project, name=current, value=now())
+                tickets.note(store, project, None, 'idle', _idle_words(*found), KAIROS)
+
+
+def _idle_reason(store: Store, here: Scene) -> tuple[int, str, Reason] | None:
+    """How many open tickets there are, and the first one with its reason; None when something is at work,
+    something is asked of the owner, or no ticket stands open."""
+    marks = ', '.join('?' * len(AT_WORK))
+    if store.one(
+        f"SELECT 1 FROM sessions WHERE project = ? AND ours = 1 AND state IN ({marks}, 'held')",  # noqa: S608
+        here.id, *AT_WORK,
+    ):  # fmt: skip
+        return None
+    if store.one('SELECT 1 FROM asks WHERE project = ? AND answered IS NULL', here.id):
+        return None
+    reasons = []
+    for ticket in store.all(
+        'SELECT * FROM tickets WHERE project = ? AND session IS NULL ORDER BY key', here.id
+    ):
+        if here.column.get(ticket['state']) == 'closed':
+            continue
+        if why := _why_nobody(here, ticket):
+            reasons.append((ticket['key'], why))
+    if not reasons:
+        return None
+    key, why = reasons[0]
+    return len(reasons), key, why
+
+
+def _idle_words(count: int, key: str, why: Reason) -> str:
+    return (
+        f'Nothing is at work on this project, and nothing is asked of the owner, while'
+        f' {projects.counted(count, "open ticket")} stand{"s" if count == 1 else ""} open.'
+        f' The first of them, {key}: {why.text}'
+    )
