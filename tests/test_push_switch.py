@@ -1,0 +1,100 @@
+"""The Settings switch that turns a device's notices of a question on and off (KAI-1): pressed in the
+page, with the browser's push service and the hub's answers faked. The hub gets the device's address and keys
+when the switch goes on, and is told to drop them when it goes off."""
+
+import json
+from collections.abc import Callable
+
+import pytest
+import test_asks_stay
+from test_asks_stay import Browser, browser, needs_chromium  # noqa: F401 (browser is a fixture)
+
+# A key of the shape a push service gives: a point on the curve, base64url without its padding.
+KEY = 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM'
+ENDPOINT = 'https://push.example.com/device-1'
+
+# The settings page, with the hub's answers and the browser's push service faked. `posted` records what the
+# page sends to the device routes; `subscribed` and `unsubscribed` count what it asks of the push service.
+PAGE = """<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="/web/sdk.css"><link rel="stylesheet" href="/web/app.css"></head>
+<body><div id="app"></div>
+<script>
+history.replaceState({}, '', '/settings');
+window.load = () => {};
+window.posted = [];
+window.subscribed = 0;
+window.unsubscribed = 0;
+let current = null;
+const subscription = {
+  endpoint: __ENDPOINT__,
+  toJSON: () => ({ endpoint: __ENDPOINT__, keys: { p256dh: __KEY__, auth: 'AUTH-SECRET-16B' } }),
+  unsubscribe: async () => { window.unsubscribed += 1; current = null; return true; },
+};
+const worker = {
+  pushManager: {
+    getSubscription: async () => current,
+    subscribe: async () => { window.subscribed += 1; current = subscription; return subscription; },
+  },
+};
+Object.defineProperty(navigator, 'serviceWorker', {
+  configurable: true,
+  value: { register: async () => worker, getRegistration: async () => worker },
+});
+Notification.requestPermission = async () => 'granted';
+const overview = {
+  me: { owner: true, name: 'Pat' }, projects: [], machines: [], version: '1.0',
+  sessions: [], asks: [], on_its_way: [],
+};
+window.fetch = async (url, opts = {}) => {
+  const json = (body, status = 200) => new Response(JSON.stringify(body), {
+    status, headers: { 'Content-Type': 'application/json' },
+  });
+  const path = String(url);
+  if (path.includes('overview')) return json(overview);
+  if (path.includes('people')) return json({ people: [], can_come: true });
+  if (path.endsWith('/api/push/key')) return json({ key: __KEY__ });
+  if (path.endsWith('/api/push/devices') && opts.method === 'POST') {
+    window.posted.push({ route: 'on', body: JSON.parse(opts.body) });
+    return json({ id: 'device-1' });
+  }
+  if (path.endsWith('/api/push/devices/off') && opts.method === 'POST') {
+    window.posted.push({ route: 'off', body: JSON.parse(opts.body) });
+    return json({ ok: true });
+  }
+  return json([]);
+};
+</script>
+<script type="module" src="/web/js/app.js"></script></body></html>
+"""
+
+SWITCH = 'document.querySelector(\'[role=switch][aria-label="Notices"]\')'
+
+
+def _open(make: Callable[..., Browser], monkeypatch: pytest.MonkeyPatch) -> Browser:
+    text = PAGE.replace('__ENDPOINT__', json.dumps(ENDPOINT)).replace('__KEY__', json.dumps(KEY))
+    monkeypatch.setattr(test_asks_stay, 'HARNESS', text)
+    page = make(1440, 900, 'light')
+    page.wait(f'!!{SWITCH}')
+    return page
+
+
+@needs_chromium
+def test_the_notices_switch_turns_this_device_on_and_off(
+    browser: Callable[..., Browser],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = _open(browser, monkeypatch)
+    assert page.js(f'{SWITCH}.getAttribute("aria-checked")') == 'false'
+
+    page.js(f'{SWITCH}.click()')
+    page.wait(f'{SWITCH}.getAttribute("aria-checked") === "true"')
+    assert page.js('window.subscribed') == 1
+    assert page.js('window.posted') == [
+        {'route': 'on', 'body': {'endpoint': ENDPOINT, 'keys': {'p256dh': KEY, 'auth': 'AUTH-SECRET-16B'}}}
+    ]
+
+    page.js(f'{SWITCH}.click()')
+    page.wait(f'{SWITCH}.getAttribute("aria-checked") === "false"')
+    assert page.js('window.unsubscribed') == 1
+    assert page.js('window.posted')[-1] == {'route': 'off', 'body': {'endpoint': ENDPOINT}}

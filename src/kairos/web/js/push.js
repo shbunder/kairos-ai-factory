@@ -4,6 +4,9 @@ import { call } from './lib.js';
 
 export const SUPPORTED = typeof Notification !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window;
 
+// Whether this device gets its notices by push: the switch is on (as settings.js shows it), and the browser allows it.
+export const pushOn = (look) => SUPPORTED && !!look.notify && Notification.permission === 'granted';
+
 // The hub's public key, which the push service checks each message with: base64url, without its padding.
 const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
