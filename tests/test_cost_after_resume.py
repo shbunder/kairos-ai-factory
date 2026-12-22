@@ -29,7 +29,9 @@ def test_a_session_resumed_twice_across_a_runner_restart_counts_each_turn_once(
     it.thread.join(30)
     again = go(key=key)
     floor.say(again.store, OWNER, id, 'Three')  # resumed after a restart: turn three, 1.5 in all
-    until(lambda: again.session(id)['said'] == 'heard: Three')
+    # The answer ends with the words; after a restart it may begin with the note that they may have been told
+    # before (KAI-306, see test_slot.py), so it need not equal them.
+    until(lambda: again.session(id)['said'].endswith('Three'))
     assert again.reaches(id, 'ended')['cost'] == 1.5
     args = again.started()[-1]['args']
     assert args[args.index('--resume') + 1] == id

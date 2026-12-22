@@ -22,13 +22,13 @@ export function Machine({ m, kairos }) {
   const days = ends && (ends - Date.now() / 1000) / 86400;
   const word = m.report.run_as;
   const runs = Object.hasOwn(RUN_AS, word) ? RUN_AS[word] : RUN_AS_NOT_KNOWN;
-  return html`<article class="machine ${m.on ? '' : 'off'}">
-    <div class="row" style="gap:12px"><span class="logo"><${Icon} name=${MACHINE[m.kind] || 'server'} size=${22} width=${1.4} /></span><div class="grow"><h3 class="cut">${m.name}</h3><div class="row dim" style="gap:6px;font-size:12px"><span class="dot ${m.on ? 'on' : 'off'}"></span><span class="cut">${m.on ? m.report.system || 'On' : m.seen ? `Off, last seen ${ago(m.seen)}` : 'Never seen'}</span></div></div></div>
+  return html`<article class="machine ${m.on || m.refused ? '' : 'off'}">
+    <div class="row" style="gap:12px"><span class="logo"><${Icon} name=${MACHINE[m.kind] || 'server'} size=${22} width=${1.4} /></span><div class="grow"><h3 class="cut">${m.name}</h3><div class="row dim" style="gap:6px;font-size:12px"><span class="dot ${m.refused ? 'failed' : m.on ? 'on' : 'off'}"></span><span class="cut">${m.refused ? 'Refused' : m.on ? m.report.system || 'On' : m.seen ? `Off, last seen ${ago(m.seen)}` : 'Never seen'}</span></div></div></div>
     ${m.report.trouble && html`<p class="c-trouble">${m.report.trouble}</p>`}
     ${days < 7 && html`<p class="row ${days < 3 ? 'c-trouble' : 'c-bronze'}" style="align-items:flex-start"><${Icon} name="key-round" size=${14} /><span>The Claude sign-in here ends ${day(ends)}. On this machine, run: <span class="mono">claude auth login</span></span></p>`}
-    ${kairos && m.report.runner && (m.old
-      ? html`<div class="c-bronze"><p class="row" style="align-items:flex-start"><${Icon} name="triangle-alert" size=${14} /><span>It has Kairos ${m.report.runner}, and the factory has ${kairos}. It gets no work until it has the same. On this machine, run this, and then stop its runner and start it again:</span></p><${Copy} text="uv tool upgrade kairos" /></div>`
-      : html`<p class="faint" style="font-size:12px">Kairos ${m.report.runner}</p>`)}
+    ${m.refused
+      ? html`<p class="c-trouble row" style="align-items:flex-start"><${Icon} name="triangle-alert" size=${14} /><span>It gets no work: ${m.refused.split('`').map((part, i) => (i % 2 ? html`<span class="mono">${part}</span>` : part))}</span></p>`
+      : kairos && m.report.runner && html`<p class="faint" style="font-size:12px">Kairos ${m.report.runner}</p>`}
     ${m.seen && html`<p class="dim" style="font-size:12px">${runs}</p>`}
     ${m.seen && html`<${Places} report=${m.report} />`}
   </article>`;

@@ -1,0 +1,84 @@
+"""A machine works with every version of Kairos that speaks the same protocol: the number decides, not the
+commit. A machine that speaks another number is refused, and the sentence names the side that is behind."""
+
+import pytest
+
+from kairos import PROTOCOL, __version__, floor, tickets
+from kairos.errors import Refused
+from kairos.store import Store
+from kairos.who import OWNER
+
+OTHER_COMMIT = '0.2.1+gdeadbee'  # a runner of another commit than the hub's
+
+
+def told(**fields: object) -> dict[str, object]:
+    return {'name': 'Box', 'agents': ['claude-code'], **fields}
+
+
+def test_a_runner_of_another_commit_with_the_same_protocol_gets_work(store: Store, project: str) -> None:
+    """Only the number of the protocol is compared: the commit may differ."""
+    tickets.add(store, OWNER, project, 'One', key='T-1')
+    about = told(runner=OTHER_COMMIT, protocol=PROTOCOL)
+    floor.check_version(store, 'box', about)  # no refusal
+    floor.hello(store, 'box', about)
+    assert floor.start(store, OWNER, project, 'T-1')['machine'] == 'box'
+
+
+def test_a_lower_protocol_is_refused_and_the_sentence_names_the_machine(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(floor, 'PROTOCOL', PROTOCOL + 1)  # the factory speaks a newer one
+    about = told(runner=OTHER_COMMIT, protocol=PROTOCOL)
+    with pytest.raises(Refused) as no:
+        floor.check_version(store, 'box', about)
+    assert 'This machine speaks protocol' in no.value.said
+    assert 'uv tool upgrade kairos' in no.value.said  # the command to run on the machine
+    assert 'factory' not in no.value.said
+
+
+def test_a_higher_protocol_is_refused_and_the_sentence_names_the_factory(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(floor, 'PROTOCOL', PROTOCOL)
+    about = told(runner=OTHER_COMMIT, protocol=PROTOCOL + 1)
+    with pytest.raises(Refused) as no:
+        floor.check_version(store, 'box', about)
+    assert 'factory is behind' in no.value.said
+    assert 'uv tool upgrade' not in no.value.said  # nothing to run on the machine
+
+
+def test_a_runner_from_before_the_number_is_held_to_the_same_version(store: Store) -> None:
+    """A runner that says no protocol counts as it did: only the same version works."""
+    floor.check_version(store, 'box', told(runner=__version__))  # no refusal
+    with pytest.raises(Refused, match='uv tool upgrade kairos'):
+        floor.check_version(store, 'box', told(runner=OTHER_COMMIT))
+
+
+def test_a_refused_machine_is_shown_as_refused_with_its_sentence(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(floor, 'PROTOCOL', PROTOCOL + 1)
+    with pytest.raises(Refused):
+        floor.check_version(store, 'box', told(runner=OTHER_COMMIT, protocol=PROTOCOL))
+    (box,) = floor.machines(store)
+    assert box['refused'].startswith('This machine speaks protocol')
+    assert box['refused'] == floor.refusal(box['report'])
+
+
+def test_a_machine_that_works_is_not_refused(store: Store) -> None:
+    floor.check_version(store, 'box', told(runner=OTHER_COMMIT, protocol=PROTOCOL))
+    (box,) = floor.machines(store)
+    assert box['refused'] == ''
+
+
+def test_the_report_shape_reminds_of_the_protocol(store: Store) -> None:
+    """A field added to or taken from a report is a change of what hub and runner say to each other. Raise
+    PROTOCOL in src/kairos/__init__.py when they would misunderstand each other, then update the list here."""
+    fields = {
+        'name', 'kind', 'version', 'system', 'runner', 'protocol', 'trouble', 'agents', 'where', 'room',
+        'horae', 'plan', 'windows', 'signed_in_until', 'setup', 'repos', 'run_as', 'account',
+    }  # fmt: skip
+    assert set(floor._REPORT) == fields, (
+        'The fields of a runner report changed. If hub and runner would now misunderstand each other, raise '
+        'PROTOCOL in src/kairos/__init__.py (the rule is in CLAUDE.md), then update the fields here.'
+    )

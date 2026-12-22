@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from kairos import (
+    PROTOCOL,
     __version__,
     asks,
     crew,
@@ -108,7 +109,7 @@ def machines(store: Store) -> list[Row]:
             'on': now() - row['seen'] < ON,
             'name': row['report'].get('name') or row['id'],
             'kind': row['report'].get('kind') or 'server',
-            'old': not _same_version(row['report'].get('runner', __version__), __version__),
+            'refused': refusal(row['report']),
         }
         for row in rows
     ]
@@ -219,22 +220,44 @@ def _same_version(has: str, want: str) -> bool:
     return has.split('+')[0] == want.split('+')[0]
 
 
+def refusal(report: Row) -> str:
+    """Why a runner with this report may not work for the factory, in one sentence that names the side that is
+    behind; '' when it may. A runner that says its protocol works with any commit of the same number. One that
+    says none is held to the same version, as it was before the number."""
+    told = report.get('protocol')
+    if type(told) is not int:
+        has = report.get('runner', '')
+        if _same_version(has, __version__):
+            return ''
+        return (
+            f'This machine has Kairos {has or "of a version it does not say"}, and the factory has'
+            f' {__version__}. Bring the same one here: `uv tool upgrade kairos`, and start the runner again.'
+        )
+    if told == PROTOCOL:
+        return ''
+    if told < PROTOCOL:  # the machine is behind: the command is run there
+        return (
+            f'This machine speaks protocol {told} of Kairos, and Kairos speaks {PROTOCOL}. Upgrade Kairos on'
+            ' this machine: `uv tool upgrade kairos`, and start the runner again.'
+        )
+    return (  # the factory is behind: nothing is run on a machine
+        f'This machine speaks protocol {told} of Kairos, and the factory speaks {PROTOCOL}: the factory is'
+        ' behind. Put the newer Kairos on the factory, then restart it.'
+    )
+
+
 def check_version(store: Store, name: str, told: Row | None = None) -> None:
-    """A runner works for the factory only with the version of Kairos the hub has: so each knows all the
-    other says. `told`: what the runner says of itself when it starts. It is kept, so the page shows which
-    version that machine has, but the machine does not count as on."""
+    """A runner works for the factory only when it speaks the same protocol (see `refusal`): so each knows all
+    the other says. `told`: what the runner says of itself when it starts. It is kept, so the page shows which
+    version that machine has and why it is refused, but the machine does not count as on."""
     with store.change():
         row = store.one('SELECT seen, report FROM machines WHERE id = ?', name)
         if told is not None:
             row = {'seen': row['seen'] if row else 0, 'report': _kept(told)}
             store.put('machines', ('id',), id=name, **row)
-    has = _fitting(row['report']).get('runner', '') if row else ''
-    if not _same_version(has, __version__):
-        raise Refused(
-            f'This machine has Kairos {has or "of a version it does not say"}, and the factory has'
-            f' {__version__}. Bring the same one here: `uv tool upgrade kairos`, and start the runner again.',
-            409,
-        )
+    said = refusal(_fitting(row['report']) if row else {})
+    if said:
+        raise Refused(said, 409)
 
 
 def hello(store: Store, name: str, told: Row) -> None:
@@ -429,6 +452,7 @@ def _run_as_for(report: Row, who: Who) -> Row:
 # What a machine says about itself, and what each thing must be. Every project's round reads this.
 _REPORT: dict[str, Callable[[Any], bool]] = {
     **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner'), lambda v: _fits(v, NAME)),
+    'protocol': lambda v: type(v) is int,
     'trouble': lambda v: _fits(v, WHY),  # cut before it is checked: see _kept
     'agents': _is_names,
     'where': _is_where,
@@ -451,6 +475,7 @@ def _fitting(told: Row) -> Row:
 # What each field is, whatever its size: a value that is this and is too large is refused as too large.
 _SHAPE: dict[str, Callable[[Any], bool]] = {
     **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner', 'trouble'), lambda v: type(v) is str),
+    'protocol': lambda v: type(v) is int,
     'agents': _shape_names,
     'where': _shape_where,
     'room': lambda v: type(v) is int,

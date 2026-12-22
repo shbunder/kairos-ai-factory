@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from packaging.version import Version
 
-from kairos import __version__, floor
+from kairos import PROTOCOL, __version__, floor
 from kairos.cli import main
 from kairos.errors import Refused
 from kairos.runner import config
@@ -510,13 +510,19 @@ def test_a_session_of_the_factory_has_no_key_to_hand_on(hub: Hub, store: Store) 
 
 def test_the_page_hears_which_runner_is_old(hub: Hub, store: Store) -> None:
     floor.hello(store, 'mac', {'runner': '0.1.0'})
-    floor.hello(store, 'server', {'runner': __version__})
+    floor.hello(store, 'server', {'runner': __version__, 'protocol': PROTOCOL})
+    floor.hello(
+        store, 'other', {'runner': '0.2.1+gdeadbee', 'protocol': PROTOCOL}
+    )  # another commit, same number
     told: dict[str, Any] = hub.web.get('/api/overview').json()
     assert told['version'] == __version__
-    assert {m['id']: (m['report']['runner'], m['old']) for m in told['machines']} == {
+    assert {m['id']: (m['report']['runner'], bool(m['refused'])) for m in told['machines']} == {
         'mac': ('0.1.0', True),
         'server': (__version__, False),
+        'other': ('0.2.1+gdeadbee', False),
     }
+    (mac,) = (m for m in told['machines'] if m['id'] == 'mac')
+    assert mac['refused'].startswith('This machine has Kairos 0.1.0')  # the sentence the page shows
 
 
 def test_a_commit_led_by_zero_has_a_version_that_uv_keeps_and_a_hub_takes(

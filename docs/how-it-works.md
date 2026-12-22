@@ -304,6 +304,10 @@ What is different there:
 - A message that cannot be sent is tried again for as long as the session is at work.
 - What you write to it on the Kairos page reaches it as a message from a script, not as words of your own.
 - It reaches only the internet addresses that your cloud environment at claude.ai allows.
+- **A branch with Claude settings does not go there.** A session in the cloud reads the shared `.claude/settings.json` of its clone, with the hooks in it. Claude Code's settings page says that a session on one repository reads it ("Shared project settings", under *Settings in cloud sessions*, at code.claude.com/docs/en/settings), and it names hooks as left out only for project threads and for several repositories. So a ticket whose branch tracks a `.claude/settings*.json` fails at its start with that reason, before anything is pushed, and frees its ticket. Taking the file out of the branch lets it go. Not tried: whether the `--setting-sources ''` the start is given reaches the cloud's own clone; no trial was paid for, and the refusal does not depend on it.
+- **A ticket too long for the cloud fails at its start.** Its words are one command argument, and Linux takes at most 128 KiB for one. Above about 120,000 bytes the start is refused with that reason, and the ticket is freed. Shorter tickets go on.
+- **A runner killed hard leaves its session at work.** It says nothing of the dead runner: the next runner follows the session from its notes.
+- **Words the session read before a runner restart count as read.** The runner keeps the messages it was given that the agent has read and that are not over, in the session's notes (`given.json`). A runner that begins again goes on from them, so the hub hears that they were read, and the next session on the ticket is not told them again.
 
 ## What a session gets
 
