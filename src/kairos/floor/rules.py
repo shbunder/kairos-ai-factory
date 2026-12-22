@@ -433,25 +433,45 @@ FREE = 'by_hand'  # the rule of a ticket that nothing holds: all that is left is
 GIVEN = ('new', 'move', 'edit', 'assign')  # what puts a ticket where it stands and says what it asks
 
 
+REFUSED_LIMIT = (
+    3  # starts refused before the agent said anything, in a row, before the ticket waits for a person
+)
+LEFT_UNDONE = 'left'
+
+
+def _refused_before_speech(row: Row) -> bool:
+    """A session whose start was refused before its agent said anything (see `end` in floor/sessions.py): the
+    machine or the program refused it, not the ticket. Once the cause is gone, it does not count as the
+    ticket's last session."""
+    return bool(row['refused'])
+
+
 def _same_role_again(store: Store, settings: Row, ticket: Row) -> bool:
     """Whether the role that is next on the ticket is the role of the last session on it. A session somebody
-    opened by hand has no role."""
-    last = store.one(
-        'SELECT role FROM sessions WHERE project = ? AND ticket = ?'
-        ' ORDER BY started DESC, rowid DESC LIMIT 1',
-        ticket['project'], ticket['key'],
+    opened by hand has no role. Starts refused before the agent spoke are skipped, up to REFUSED_LIMIT in a
+    row: after that the ticket waits for a person, as for any role that failed again and again."""
+    rows = store.all(
+        'SELECT role, refused FROM sessions WHERE project = ? AND ticket = ?'
+        ' ORDER BY started DESC, rowid DESC LIMIT ?',
+        ticket['project'], ticket['key'], REFUSED_LIMIT,
     )  # fmt: skip
-    return last is not None and last['role'] == _role_for(settings, ticket)
+    refused = 0
+    for row in rows:
+        if not _refused_before_speech(row):
+            return row['role'] == _role_for(settings, ticket)
+        refused += 1
+    return refused >= REFUSED_LIMIT  # only refused starts, as many as the limit: the ticket waits
 
 
 def _left_undone(here: Scene, wish: Wish) -> Reason | None:
     """Kairos never starts the same role twice in a row on a ticket by itself. A session that failed, that
     stopped without handing its ticket on, or whose ticket was moved back, would only be started again and
-    again: somebody looks first. The owner or the orchestrator starts the next one."""
+    again: somebody looks first. The owner or the orchestrator starts the next one. A start refused before
+    the agent spoke does not count, up to REFUSED_LIMIT of them, once its cause is gone."""
     if not here.settings['coordinator'] or not _same_role_again(here.store, here.settings, wish.ticket):
         return None
     return Reason(
-        'left',
+        LEFT_UNDONE,
         f'Its last session was a {wish.role} too, and did not hand it on. Kairos starts no second one by'
         ' itself: the owner or the orchestrator starts it.',
     )
