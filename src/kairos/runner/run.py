@@ -109,6 +109,14 @@ def is_row(body: Any) -> bool:
     return isinstance(body, dict)
 
 
+def _hub_words(answer: httpx.Response) -> bool:
+    """Whether the answer is the hub's own JSON. A page of a proxy or of a sign-in is not."""
+    try:
+        return isinstance(answer.json(), dict)
+    except ValueError:
+        return False
+
+
 def is_key(body: Any) -> bool:
     return isinstance(body, dict) and isinstance(body.get('key'), str)
 
@@ -238,6 +246,8 @@ class Runner:
         self._held = threading.Lock()  # one thread at a time reads or adds to the keys
         self._standing: dict[str, Row] = {}  # news of a session that the hub did not get yet
         self._standing_lock = threading.Lock()
+        # The hub refused this machine's key: `run` raises that sentence once the runner has ended.
+        self._refused: Refused | None = None
         self.hub = httpx.Client(
             base_url=config.address,
             headers={**config.headers, 'Authorization': f'Bearer {config.key}'},
@@ -248,13 +258,19 @@ class Runner:
 
     def post(self, path: str, told: Row, shaped: Callable[[Any], bool] = anything) -> Any:
         """The one place where an answer of the hub is read. Whatever is not what it should be, a page of a
-        proxy, a redirect, JSON of another shape, is `Refused` with one sentence, so that every loop that
-        catches `Refused` also goes on trying at its own pace."""
+        proxy, a redirect, JSON of another shape, is `Unheard`, which every loop tries again at its own pace.
+        A 401 or 403 that is the hub's own JSON refuses this machine's key: the runner ends (`_key_ended`).
+        A 401 or 403 that is a page is a sign-in or a proxy in front of the hub: it is tried again."""
         answer = self.hub.post(f'/api/runner/{path}', json=told)
         # A refused machine key is one sentence. The hub's own words are not shown for it: the key may be in
         # them. A session's key is refused for reasons of its own, which the hub says in plain words.
-        if answer.status_code == 401 or (answer.status_code == 403 and not SESSION_KEY.fullmatch(path)):
-            raise Refused(UNKNOWN, 403)
+        refused_key = answer.status_code == 401 or (
+            answer.status_code == 403 and not SESSION_KEY.fullmatch(path)
+        )
+        if refused_key and _hub_words(answer):
+            raise self._key_ended(Refused(UNKNOWN, 403))
+        if refused_key:
+            raise Unheard(SIGN_IN.format(code=answer.status_code))
         if 300 <= answer.status_code < 400:
             raise Unheard(REDIRECTED.format(code=answer.status_code))
         answer.raise_for_status()
@@ -286,9 +302,8 @@ class Runner:
         for pause in TELLS:
             try:
                 return self.post(f'sessions/{session}', news, shaped=has_state)['state']
-            except (httpx.TransportError, httpx.HTTPStatusError, Unheard) as problem:
-                if isinstance(problem, httpx.HTTPStatusError) and problem.response.status_code < 500:
-                    say(plain(problem))
+            except (httpx.TransportError, httpx.HTTPStatusError, Refused) as problem:
+                if not self._tried_again(problem):
                     return ''
                 if self.over.wait(pause):
                     break
@@ -304,18 +319,45 @@ class Runner:
         with self._standing_lock:
             self._standing[session] = _merged(news, self._standing.get(session, {}))
 
+    def _tried_again(self, problem: BaseException) -> bool:
+        """Whether news that did not reach the hub is kept to be sent again. Not when the hub said no to it in
+        its own words: no try changes that, so it is said once. Not when the hub refuses this machine's key:
+        the runner is ending then (see `post`)."""
+        if isinstance(problem, Unheard):
+            return True
+        if isinstance(problem, Refused):
+            return False
+        if (
+            isinstance(problem, httpx.HTTPStatusError)
+            and problem.response.status_code < 500
+            and _hub_words(problem.response)
+        ):
+            say(plain(problem))
+            return False
+        return True
+
+    def _key_ended(self, no: Refused) -> Refused:
+        """The hub does not know this machine's key any more, or refuses it: nothing this runner does reaches
+        the factory now, so it ends. Its programs end, and `run` raises the sentence once they have."""
+        if self._refused is None:
+            self._refused = no
+        self.over.set()
+        return no
+
     def _tell_standing(self) -> None:
-        """Tells the hub again what it did not get, once a round, and keeps what still does not arrive."""
+        """Tells the hub again what it did not get, once a round, and keeps what still does not arrive. Each
+        session's news goes on its own: a refusal or a failure of one does not cost the news of the others."""
         with self._standing_lock:
-            pending, self._standing = self._standing, {}
-        for session, news in pending.items():
+            sessions = list(self._standing)
+        for session in sessions:
+            news = self._take_standing(session)
+            if not news:
+                continue
             try:
                 self.post(f'sessions/{session}', news, shaped=has_state)
-            except (httpx.TransportError, httpx.HTTPStatusError, Unheard) as problem:
-                if isinstance(problem, httpx.HTTPStatusError) and problem.response.status_code < 500:
-                    say(plain(problem))  # the hub refuses it: no round would change that
-                    continue
-                self._keep_standing(session, news)
+            except (httpx.TransportError, httpx.HTTPStatusError, Refused) as problem:
+                if self._tried_again(problem):
+                    self._keep_standing(session, news)
 
     def _fault(self, problem: BaseException) -> None:
         """A fault in this code, not an answer of the factory: its whole traceback goes to the runner's log.
@@ -755,6 +797,8 @@ class Runner:
             self._run()
         finally:
             lock.close()
+        if self._refused is not None:  # the hub refused this machine's key: its sentence is the exit
+            raise self._refused
 
     def _not_ready(self) -> None:
         """A session user named in the settings is not ready yet: no session starts while it is named."""

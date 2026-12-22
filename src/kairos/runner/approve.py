@@ -1,5 +1,6 @@
 """Run by a coding agent when it wants to do something it may not decide itself. Asks the owner, through
-the hub, and waits. Anything that goes wrong is a no.
+the hub, and waits. Anything that goes wrong is a no, except a hub that is away for a moment: the question
+waits for it.
 
 In the file that is its argument it notes when the agent wants no answer any more: the agent ends this
 program then, and only this program knows the hub's name for the question."""
@@ -16,6 +17,7 @@ import httpx
 from kairos.runner.agents import claude_window
 
 LONGEST = 11 * 3600
+PAUSE = 5.0  # between two asks while the hub is away
 
 
 class Gone(Exception):
@@ -62,19 +64,36 @@ class Question:
 
 def _heard(hub: httpx.Client, id: str, agent: int) -> dict[str, Any] | None:
     """The owner's answer, or None when there is none in time. Raises `Gone` when the agent that asked has
-    ended: a program left without its parent is re-parented, and the question is then nobody's."""
+    ended: a program left without its parent is re-parented, and the question is then nobody's. Only the
+    hub's own refusal ends the wait with an error; a hub that restarts, or a proxy in front of it that fails
+    or shows a page, is waited for."""
     until = time.monotonic() + LONGEST
     while time.monotonic() < until:
         if os.getppid() != agent:
             raise Gone
         try:
-            heard = hub.get(f'/api/hook/permission/{id}').raise_for_status().json()
+            answer = hub.get(f'/api/hook/permission/{id}')
+            answer.raise_for_status()
+            heard = answer.json()
         except httpx.TransportError:
-            time.sleep(5)  # the hub restarts; the question is still there
+            time.sleep(PAUSE)  # the hub restarts; the question is still there
+            continue
+        except httpx.HTTPStatusError as problem:
+            if problem.response.status_code < 500 and _hub_words(problem.response):
+                raise
+            time.sleep(PAUSE)  # a 5xx, or a page of a proxy or a sign-in: the question is still there
             continue
         if heard.get('settled') or heard['answer'] is not None:
             return dict(heard)
     return None
+
+
+def _hub_words(answer: httpx.Response) -> bool:
+    """Whether the answer is the hub's own JSON. A page of a proxy or of a sign-in is not."""
+    try:
+        return isinstance(answer.json(), dict)
+    except ValueError:
+        return False
 
 
 def main() -> None:
