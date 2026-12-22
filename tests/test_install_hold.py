@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import Callable, Generator
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -345,3 +345,148 @@ def test_no_orchestrator_starts_on_a_machine_an_install_holds(store: Store, proj
         floor_place._pick_machine(store, settings, '', crew.ORCHESTRATOR)
     hold_report(store, lease_in=0)
     assert floor_place._pick_machine(store, settings, '', crew.ORCHESTRATOR) == 'box'
+
+
+# install() itself, run in the test's folder: the build, the version making, the switch and the restart are
+# stand-ins that record what the hold was at that moment. These tests fail when a rule of install() moves.
+
+
+class _Seen:
+    """What the stand-ins of an install saw: whether the hold stood when make check ran, and when the link
+    moved and whether the hold stood then."""
+
+    def __init__(self) -> None:
+        self.checked: list[bool] = []
+        self.switched: list[tuple[float, bool]] = []
+        self.restarts = 0
+        self.released = 0.0
+        self.timers: list[threading.Timer] = []
+        self.on_check: Callable[[], None] = lambda: None  # what the runner says, when make check runs
+
+
+def _say(path: Path, busy: list[str]) -> None:
+    path.write_text(json.dumps({'at': time.time(), 'answered': True, 'busy': busy}))
+
+
+def _stand_in_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check_fails: bool = False
+) -> tuple[ModuleType, _Seen]:
+    script = install_script()
+    seen = _Seen()
+    told = tmp_path / 'status.json'
+    state = tmp_path / 'state'
+    monkeypatch.setattr(script, 'STATE', state)
+    monkeypatch.setattr(script, 'LOCK', state / 'lock')
+    monkeypatch.setattr(script, 'HOLD', state / 'hold.json')
+    monkeypatch.setattr(script, 'BEFORE', state / 'before')
+    monkeypatch.setattr(script, 'VERSIONS', state / 'versions')
+    monkeypatch.setattr(script, 'STATUS', told)
+    monkeypatch.setattr(script, 'RUNNER_CONFIG', tmp_path / 'runner.toml')
+    (tmp_path / 'runner.toml').write_text('')
+    monkeypatch.setattr(script, 'POLL', 0.01)
+    monkeypatch.setattr(script, 'signal', SimpleNamespace(SIGTERM=15, signal=lambda *args: None))
+    monkeypatch.setattr(script, '_must_be_main', lambda head: None)
+
+    def git(*args: str) -> str:
+        if args[:1] == ('rev-parse',):
+            return 'f' * 40
+        return '5' if args[:1] == ('rev-list',) else ''
+
+    def run_check() -> None:
+        seen.checked.append(script.HOLD.exists())
+        seen.on_check()
+        if check_fails:
+            raise script.Stop('`make check` failed, so nothing was installed.')
+
+    def switch(target: Path) -> None:
+        seen.switched.append((time.time(), script.HOLD.exists()))
+
+    def restart() -> bool:
+        seen.restarts += 1
+        return True
+
+    seen.on_check = lambda: _say(told, [])
+    monkeypatch.setattr(script, '_git', git)
+    monkeypatch.setattr(script, '_run_check', run_check)
+    monkeypatch.setattr(script, '_tidy', lambda: [])
+    monkeypatch.setattr(script, '_uv', lambda *args, **kwargs: None)
+    monkeypatch.setattr(script, '_build', lambda work, version: work / 'kairos.whl')
+    monkeypatch.setattr(script, '_data', lambda: tmp_path / 'data')
+    made = state / 'versions' / 'v' / 'tools' / 'kairos' / 'bin' / 'kairos'
+    monkeypatch.setattr(script, '_make_version', lambda wheel, constraints, version: made)
+    monkeypatch.setattr(script, '_in_use', lambda: None)
+    monkeypatch.setattr(script, '_switch', switch)
+    monkeypatch.setattr(script, '_prune', lambda current, before: None)
+    monkeypatch.setattr(script, '_restart', restart)
+    return script, seen
+
+
+def test_the_link_does_not_move_while_a_session_is_in_a_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script, seen = _stand_in_install(tmp_path, monkeypatch)
+    told = tmp_path / 'status.json'
+
+    def busy_then_quiet() -> None:
+        _say(told, ['Builder T-1'])  # a session in a long command, as the runner says it
+
+        def release() -> None:
+            seen.released = time.time()
+            _say(told, [])
+
+        timer = threading.Timer(0.3, release)
+        seen.timers.append(timer)
+        timer.start()
+
+    seen.on_check = busy_then_quiet
+    returns_soon(lambda: script.install(10, False))
+    for timer in seen.timers:
+        timer.join()
+    ((when, _),) = seen.switched
+    assert seen.released > 0 and when >= seen.released, (
+        'the link moved while the runner said work was at work'
+    )
+    assert seen.restarts == 1
+
+
+def test_a_session_still_at_work_after_the_wait_stops_the_install_and_nothing_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script, seen = _stand_in_install(tmp_path, monkeypatch)
+    told = tmp_path / 'status.json'
+    seen.on_check = lambda: _say(told, ['Builder KAI-19'])
+    with pytest.raises(script.Stop, match='Builder KAI-19'):
+        returns_soon(lambda: script.install(0.05, False))
+    assert seen.switched == [] and seen.restarts == 0
+    assert not script.HOLD.exists()
+
+
+def test_with_go_on_the_install_switches_after_the_wait_though_work_is_at_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script, seen = _stand_in_install(tmp_path, monkeypatch)
+    told = tmp_path / 'status.json'
+    seen.on_check = lambda: _say(told, ['Builder KAI-19'])
+    returns_soon(lambda: script.install(0.05, True))
+    assert len(seen.switched) == 1 and seen.restarts == 1
+
+
+def test_the_hold_stands_while_make_check_runs_and_is_gone_when_the_install_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script, seen = _stand_in_install(tmp_path, monkeypatch)
+    returns_soon(lambda: script.install(0, False))
+    assert seen.checked == [True], 'the hold must stand before make check runs'
+    assert len(seen.switched) == 1
+    assert not script.HOLD.exists()
+
+
+def test_a_failed_check_leaves_no_hold_and_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script, seen = _stand_in_install(tmp_path, monkeypatch, check_fails=True)
+    with pytest.raises(script.Stop, match='nothing was installed'):
+        returns_soon(lambda: script.install(0, False))
+    assert seen.checked == [True]
+    assert seen.switched == [] and seen.restarts == 0
+    assert not script.HOLD.exists()
