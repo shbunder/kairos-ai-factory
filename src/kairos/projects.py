@@ -54,7 +54,8 @@ DEFAULTS: Row = {
         {'id': 'reviewer', 'name': 'Reviewer', 'at_once': 0},
     ],
     'permission_mode': 'auto',
-    # Which role works on a ticket that stands here.
+    # Which role works on a ticket that stands here. A state with no agent is kept as ''; one that is missing
+    # from an old project gets the default below, see `get`.
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
     # Kairos hands out the work by itself, and tells the orchestrator what needs it.
     'coordinator': False,
@@ -329,7 +330,11 @@ def get(store: Store, id: str) -> Row:
     # The name before builder starts: the number a project has stays as it is.
     if 'sessions_per_ticket' in kept:
         kept.setdefault('builder_starts_per_ticket', kept['sessions_per_ticket'])
-    settings = {**DEFAULTS, **kept}
+    # An old project with no agent for the state after building gets the reviewer, as a new one has. Nobody on
+    # purpose is '' and stays so.
+    workers = dict(kept.get('workers', DEFAULTS['workers']))
+    workers.setdefault('built', DEFAULTS['workers']['built'])
+    settings = {**DEFAULTS, **kept, 'workers': workers}
     settings['agents'] = _agents_now(settings['agents'])
     return {**row, 'settings': {name: settings[name] for name in DEFAULTS}}
 

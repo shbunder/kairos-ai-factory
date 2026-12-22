@@ -23,9 +23,10 @@ function Has({ has, session, column, machines }) {
 const WAITS = { waits: 'lock', person: 'user', owner: 'user', left: 'user', member: 'user' };
 // A ceiling is a warning in words too: its sentence takes the warning colour on its own span (KAI-44).
 const CEILINGS = ['ticket_full', 'day_full'];
-const Why = ({ why, size }) => why && html`<div class="why ${why.starts ? '' : 'c-trouble'}"><${Icon} name=${WAITS[why.rule] || (why.starts ? 'play' : 'triangle-alert')} size=${size} /><span class=${CEILINGS.includes(why.rule) ? 'c-trouble' : ''}>${why.text}</span></div>`;
+// `flow`: where the project's agents are chosen. A state that nobody works in says so, with a way there.
+const Why = ({ why, size, flow }) => why && html`<div class="why ${why.starts ? '' : 'c-trouble'}"><${Icon} name=${WAITS[why.rule] || (why.starts ? 'play' : 'triangle-alert')} size=${size} /><span class=${CEILINGS.includes(why.rule) ? 'c-trouble' : ''}>${why.text}</span>${flow && why.rule === 'nobody_next' && html` <span role="link" tabindex="0" style="text-decoration:underline;cursor:pointer" onClick=${(e) => { e.preventDefault(); go(flow); }} onKeyDown=${(e) => { if (e.key === 'Enter') go(flow); }}>Flow settings</span>`}</div>`;
 
-function Card({ ticket, session, column, drag, base, machines }) {
+function Card({ ticket, session, column, drag, base, machines, flow }) {
   const [icon, word] = TYPE[ticket.type];
   return html`<a class="card ${column} ${drag.key === ticket.key ? 'drag' : ''} ${drag.before === ticket.key ? 'above' : ''}" href=${`${base}/${ticket.key}`}
     draggable=${drag.able ? 'true' : 'false'} data-key=${ticket.key}
@@ -37,7 +38,7 @@ function Card({ ticket, session, column, drag, base, machines }) {
     ${ticket.at_ceiling > 0 && !ticket.why && html`<div class="meta c-trouble"><${Icon} name="triangle-alert" size=${12} /><span>${ticket.stopped ? 'Stopped by the owner' : `Had ${ticket.at_ceiling} builder ${ticket.at_ceiling === 1 ? 'start' : 'starts'}: the owner says Go on or Stop`}</span></div>`}
     ${ticket.unproven.why && html`<div class="meta c-trouble" title=${ticket.unproven.why}><${Icon} name="triangle-alert" size=${12} /><span>Did not close: not on the main branch</span></div>`}
     ${ticket.why?.rule !== 'person' && html`<${Has} has=${ticket.has} session=${session} column=${column} machines=${machines} />`}
-    <${Why} why=${ticket.why} size=${12} />
+    <${Why} why=${ticket.why} size=${12} flow=${flow} />
   </a>`;
 }
 
@@ -49,7 +50,7 @@ function Group({ state, tickets, most, sessions, column, drag, base, project, ma
     onDragOver=${(e) => { e.preventDefault(); const card = e.target.closest('.card'); drag.move(state.id, card && card.dataset.key !== drag.key ? card.dataset.key : null); }}
     onDrop=${(e) => { e.preventDefault(); drag.drop(state.id); }}>
     <button aria-expanded=${String(!shut)} onClick=${() => setShut(!shut)}><${Icon} name="chevron-down" size=${14} />${state.title}<span class="faint">${tickets.length}${most ? ` of ${most}` : ''}</span></button>
-    ${!shut && shown.map((t) => html`<${Card} key=${t.key} ticket=${t} column=${column} session=${sessions[t.session]} drag=${drag} base=${base} machines=${machines} />`)}
+    ${!shut && shown.map((t) => html`<${Card} key=${t.key} ticket=${t} column=${column} session=${sessions[t.session]} drag=${drag} base=${base} machines=${machines} flow=${`/p/${project}/settings/flow`} />`)}
     ${!shut && shown.length < tickets.length && html`<button class="none" onClick=${() => setAll(true)}>Show ${tickets.length - shown.length} more</button>`}
   </div>`;
 }
@@ -175,7 +176,7 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
       : html`<div class="what"><h1>${t.title}</h1>
         ${t.time && html`<${Spent} time=${t.time} />`}
         ${now && html`<${Past} s=${now} ...${each} />`}
-        ${!t.waits_for.length && !(t.why?.rule === 'ticket_full') && html`<${Why} why=${t.why} size=${14} />`}
+        ${!t.waits_for.length && !(t.why?.rule === 'ticket_full') && html`<${Why} why=${t.why} size=${14} flow=${`/p/${project.id}/settings/flow`} />`}
         ${t.waits_for.length > 0 && html`<div class="row c-trouble" style="flex-wrap:wrap"><${Icon} name="lock" size=${14} />Cannot start before these close: ${t.waits_for.map((k) => html`<a class="chip mono" href=${`/p/${project.id}/board/${k}`}>${k}</a>`)}</div>`}
         ${t.at_ceiling > 0 && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} />${t.stopped
           ? 'The owner said Stop. Nothing starts on it until the owner or the orchestrator takes it up.'

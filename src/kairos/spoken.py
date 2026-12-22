@@ -37,6 +37,9 @@ SAYS = {
     'end': 'stopped',
     'left': 'stopped and did not hand its ticket on: the same role is next. Kairos starts no second session'
     ' of that role by itself',
+    'nobody': 'found a state in progress that no agent works in, with a ticket in it that nobody has. Nothing'
+    ' starts on those tickets until the owner chooses an agent for that state, in the project settings under'
+    ' Flow. Say so to the owner; do not change the settings yourself',
     'trouble': 'had trouble, and its session failed',
     'comment': 'commented',
     'unproven': 'wanted to close a ticket, and Kairos said no: its work is not on the main branch as the'

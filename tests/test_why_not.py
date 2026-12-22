@@ -238,7 +238,64 @@ def test_only_what_waits_for_an_agent_says_why(store: Store, project: str) -> No
         if state != 'idea':
             tickets_move.move(store, OWNER, project, f'T-{state}', state)
     says = {key for key, row in board(store).items() if row['why']}
-    assert says == {'T-1', 'T-building', 'T-built'}  # an idea is not to start, and nobody is next on checked
+    # an idea is not to start; nobody is next on checked, which is in progress, so it says so too
+    assert says == {'T-1', 'T-building', 'T-built', 'T-checked'}
+    assert board(store)['T-checked']['why']['rule'] == 'nobody_next'
+
+
+NOBODY_SAYS = "No agent works on tickets in Built. Choose one in the project's settings, under Flow."
+
+
+def built_with_nobody(store: Store, project: str, key: str = 'T-2') -> None:
+    settings(store, workers={'ready': 'builder', 'building': 'builder', 'built': ''})
+    tickets_write.add(store, OWNER, project, 'Work', key=key, state='built')
+
+
+def test_a_ticket_in_progress_that_nobody_is_next_on_says_so(store: Store, project: str) -> None:
+    ready(store)
+    built_with_nobody(store, project)
+    holds(store, 'nobody_next', 'No agent works on tickets in Built', 'Flow', key='T-2')
+    assert board(store)['T-2']['why']['text'] == NOBODY_SAYS
+    assert board(store)['T-1']['why']['rule'] == 'by_hand'  # the ready ticket is not changed by it
+
+
+def test_the_reason_of_a_state_with_nobody_is_on_the_tool_board(hub: Hub, project: str) -> None:
+    ready(hub.store)
+    built_with_nobody(hub.store, project)
+    said = {t['key']: t.get('why') for t in tool(hub, 'board')['tickets']}
+    assert said['T-2'] == NOBODY_SAYS
+
+
+def test_a_person_has_a_ticket_in_progress_and_no_agent_says_nothing(store: Store, project: str) -> None:
+    built_with_nobody(store, project)
+    tickets_write.edit(store, OWNER, project, 'T-2', assignee='@owner')
+    assert board(store)['T-2']['why'] is None
+    assert floor_board.ticket(store, OWNER, project, 'T-2')['why'] is None
+
+
+def test_an_agent_that_is_next_on_a_ticket_in_progress_is_no_reason_of_nobody(
+    store: Store, project: str
+) -> None:
+    built_with_nobody(store, project)
+    tickets_write.edit(store, OWNER, project, 'T-2', assignee='reviewer')
+    assert board(store)['T-2']['why']['rule'] != 'nobody_next'
+
+
+def test_the_orchestrator_is_told_of_a_state_with_nobody_once(store: Store, project: str) -> None:
+    built_with_nobody(store, project)
+    floor_board.tell_nobody(store)
+    floor_board.tell_nobody(store)  # a later round says nothing new
+    told = store.all("SELECT * FROM activity WHERE project = ? AND kind = 'nobody'", project)
+    assert [one['text'] for one in told] == [NOBODY_SAYS]
+    news = floor_orchestrator._news(store, project, 0)
+    assert [one['kind'] for one in news if one['kind'] == 'nobody'] == ['nobody']
+    assert floor_orchestrator._wakes(told[0])  # the news wakes it
+    settings(store, workers={'ready': 'builder', 'building': 'builder', 'built': 'reviewer'})
+    floor_board.tell_nobody(store)  # somebody is next on it again: nothing to tell
+    settings(store, workers={'ready': 'builder', 'building': 'builder', 'built': ''})
+    floor_board.tell_nobody(store)  # and when nobody is again, it is told again
+    told = store.all("SELECT * FROM activity WHERE project = ? AND kind = 'nobody'", project)
+    assert len(told) == 2
 
 
 def test_every_ready_ticket_has_somebody_or_a_reason_and_it_is_true(store: Store, project: str) -> None:

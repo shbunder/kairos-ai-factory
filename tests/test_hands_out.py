@@ -459,8 +459,18 @@ def test_an_idea_and_a_closed_ticket_never_start(store: Store, project: str) -> 
 def test_a_state_that_no_agent_works_on_starts_nothing(store: Store, project: str) -> None:
     box(store)
     add(store, 'T-1', 'built')
-    on(store, workers={'ready': 'builder', 'building': 'builder'})
+    on(store, workers={'ready': 'builder', 'building': 'builder', 'built': ''})  # nobody, on purpose
     assert rounds(store, 2) == [] and sessions(store) == []
+    assert why(store, 'T-1')['rule'] == 'nobody_next'
+
+
+def test_an_old_project_without_an_agent_for_built_hands_it_to_the_reviewer(
+    store: Store, project: str
+) -> None:
+    box(store)
+    add(store, 'T-1', 'built')
+    on(store, workers={'ready': 'builder', 'building': 'builder'})  # no setting for built: the reviewer
+    assert rounds(store, 2) == ['thing/T-1'] and sessions(store) == [('T-1', 'reviewer')]
 
 
 def test_a_project_whose_settings_are_broken_does_not_keep_the_others_from_their_work(

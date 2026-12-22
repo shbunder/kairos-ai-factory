@@ -223,7 +223,7 @@ def _kept_now(store: Store) -> set[str]:
             print(f'kairos: {row["id"]}: its settings do not read: {problem!r}', flush=True)
             continue
         for ticket in store.all('SELECT * FROM tickets WHERE project = ? AND session IS NULL', row['id']):
-            if ticket['state'] not in settings['workers']:
+            if not settings['workers'].get(ticket['state']):
                 continue
             words = tuple(needs.of(settings, ticket))
             waiting.append({m['id'] for m in every if _has(m, words) and _takes(m, row['repo'])})

@@ -42,6 +42,19 @@ def test_a_new_project_goes_from_idea_to_done_with_a_builder_and_a_reviewer(
     assert settings['workers'] == {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'}
 
 
+def test_an_old_project_with_no_agent_after_building_gets_the_reviewer_and_a_cleared_one_stays_empty(
+    store: Store, project: str
+) -> None:
+    projects.update(store, OWNER, project, settings={'workers': {'ready': 'builder', 'building': 'builder'}})
+    assert projects.get(store, project)['settings']['workers']['built'] == 'reviewer'
+    projects.update(
+        store, OWNER, project, settings={'workers': {'ready': 'builder', 'building': 'builder', 'built': ''}}
+    )
+    assert projects.get(store, project)['settings']['workers'] == {
+        'ready': 'builder', 'building': 'builder', 'built': '',
+    }  # fmt: skip
+
+
 def test_a_reviewer_closes_its_ticket_once_its_branch_is_on_main(store: Store, project: str) -> None:
     floor_sessions.hello(store, 'box', BOX)
     tickets_write.add(store, OWNER, project, 'One', key='T-1', state='ready')

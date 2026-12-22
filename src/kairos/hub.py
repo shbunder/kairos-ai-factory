@@ -255,6 +255,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
         steps = (
             clock.beat,  # first: a stretch since the last beat is a gap, before the steps write anything
             proven.settle,
+            floor_board.tell_nobody,  # before the news of the round, which may wake the orchestrator with it
             schedule.hold,
             schedule.give_up,
             schedule.start,  # before the tickets, which would take each place that comes free

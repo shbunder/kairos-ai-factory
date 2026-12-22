@@ -167,6 +167,26 @@ def _owner_moves_it(here: Scene, wish: Wish) -> Reason | None:
     return None
 
 
+NOBODY = 'nobody_next'  # a state in progress that no agent works in, and a ticket in it that nobody has
+
+
+def nobody_text(title: str) -> str:
+    return f"No agent works on tickets in {title}. Choose one in the project's settings, under Flow."
+
+
+def _nobody_next(here: Scene, wish: Wish) -> Reason | None:
+    """A ticket in a state in progress that no agent is next on, and that nobody has: the owner chooses one
+    in the project's settings. A ticket a person has is that person's; one with an agent has that agent."""
+    ticket = wish.ticket
+    if (
+        here.column.get(ticket['state']) != 'active'
+        or ticket['assignee']
+        or crew.by_state(here.settings, ticket)
+    ):
+        return None
+    return Reason(NOBODY, nobody_text(here.title[ticket['state']]))
+
+
 def _no_role(here: Scene, wish: Wish) -> Reason | None:
     try:
         crew.check_ticket_worker(here.settings, wish.role)
@@ -399,7 +419,7 @@ TAKE_UP = 'Nothing starts on it until the owner or the orchestrator takes it up.
 
 # What stops everybody, in the order it is told.
 STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, _no_role, _had_its_sessions,
+    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, _nobody_next, _no_role, _had_its_sessions,
     _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
 )  # fmt: skip
 

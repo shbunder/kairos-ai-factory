@@ -136,7 +136,7 @@ export function ProjectSettings({ project, overview, refresh, part }) {
   useEffect(() => { set(project.settings); setAbout(project.about); setRepo(project.repo); }, [project.id]);
   const put = (name) => (e) => set({ ...s, [name]: e.target.value });
   const limit = (state, n) => { const at_most = { ...s.at_most }; if (n) at_most[state] = Number(n); else delete at_most[state]; set({ ...s, at_most }); };
-  const worker = (state, role) => { const workers = { ...s.workers }; if (role) workers[state] = role; else delete workers[state]; set({ ...s, workers }); };
+  const worker = (state, role) => set({ ...s, workers: { ...s.workers, [state]: role } });
   const save = async () => {
     setBusy(true);
     const kept = await act('PATCH', `projects/${project.id}`, { about, repo, settings: { ...s, builder_starts_per_ticket: number(s.builder_starts_per_ticket), sessions_per_day: number(s.sessions_per_day), reserve: number(s.reserve) || 0, schedule_lines: number(s.schedule_lines) || 0, schedule_dollars: number(s.schedule_dollars) || 0 } });
