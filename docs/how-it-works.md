@@ -127,7 +127,7 @@ Every ticket that is ready, or that an agent is next on, shows who works on it o
 
 The tool `board` gives the same sentence as `why`, and in `can_start` the tickets that `start_session` takes now. Members and guests read that a machine is full, and nothing of what fills it.
 
-Each runner tells the hub what its `runner.toml` allows, so the hub knows at once whether a machine takes a new project. Each runner also tells the hub as whom its sessions run: today as the owner, since they run as the user the runner runs as. The machine's card says what that means. You read the runner's word: as you, or as a session user of your own. Anybody else who sees the machine reads, for a runner that says `owner`, that its sessions run as the person whose machine it is; for one that says `session_user`, that they run as a session user of their own, who cannot read the owner's files. Nobody else reads that they run as you. A runner from before says nothing, and the card then says Kairos does not know. Something strange about one ticket, such as a repository that was taken out of the project, is the reason of that ticket and leaves the others alone. An open page follows within a few seconds when a reason changes, also when only time or work on another project changed it.
+Each runner tells the hub what its `runner.toml` allows, so the hub knows at once whether a machine takes a new project. Each runner also tells the hub as whom its sessions run: as the user the runner runs as, which is the owner's. The machine's card says what that means. The owner reads the runner's word, as you. Anybody else who sees the machine reads that its sessions run as the person whose machine it is, and never that they run as you. A runner from before says nothing, and the card then says Kairos does not know. Something strange about one ticket, such as a repository that was taken out of the project, is the reason of that ticket and leaves the others alone. An open page follows within a few seconds when a reason changes, also when only time or work on another project changed it.
 
 ## The Horae: sessions on a schedule
 
@@ -176,7 +176,7 @@ The list then says *Stopped at its limit*, and which. One that is over is not wo
 
 **What the hub cannot hold.** The hub rules over its own tickets and documents, and not over a machine. There the runner does what it can: the session works in a copy of the repository of its own, on no branch, which is removed within a minute after it ends. A `git push` from that copy is refused twice: by a hook, also when the machine's git looks for hooks elsewhere, and, when hooks are skipped, because the copy's git turns every address it pushes to into one that does not exist.
 
-That stops a mistake, and not a session that means to get around it. It has a shell and runs as the same user as the runner (on a machine with a session user of its own, as that user, which can still reach the other sessions' folders and keys), so it can do what that user can:
+That stops a mistake, and not a session that means to get around it. It has a shell and runs as the same user as the runner, so it can do what that user can:
 
 - *Push all the same:* change the git settings of its copy, give a remote an address of its own for pushing, use another folder or a clone it makes itself, or a program other than `git push`, such as `gh`. One case needs no change of settings: when the machine's own git has a `pushInsteadOf` for an address, a push there that skips the hook goes through. The address of this repository as the project has it is refused then too, unless that `pushInsteadOf` is for exactly this address and the session types the address out.
 - *Take another key of Kairos:* it can read `runner.toml`, with the key of the machine, and the keys of other sessions on that machine. With the machine's key it can get the key of a session there. To the hub it then is that session, and may do what that one may, such as move a ticket. This is so for every session a runner starts, and the hub cannot see it.
@@ -222,8 +222,6 @@ A new project has the states Idea, Ready, Building, Built, Done and Dropped.
 - **A finding is a ticket of its own**, in the backlog, whoever found it. It holds up no other ticket.
 
 Which states a project has, and which role works where, is the project's own setting. What a role does exactly is the project's own document (`roles/builder`, `roles/reviewer`), or the text Kairos brings.
-
-A project from an earlier version may keep the state *On main* and the agents QA and Lander. That version had gates, tickets over other tickets that were landed and tested as one. Kairos has none any more. When the hub starts, each gate that is still there is closed and becomes a task, and a session at work on one is ended. Then the state *On main* goes if no ticket stands in it and no worker is on it, and each of the agents QA and Lander goes if no state, schedule line or ticket names it. A ticket that stood under an open gate, in a state in progress where no role works, with its work on the main branch, is done; one that is not on the main branch, or that stands in or before a state marked for the owner, stays where it is.
 
 ## Finished means proven
 

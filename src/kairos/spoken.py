@@ -18,6 +18,7 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from kairos import crew
 from kairos.store import Row
 from kairos.who import KAIROS, Who
 
@@ -207,7 +208,7 @@ def again(message: Row) -> list[Entry]:
     """The entries of an earlier message. Only the orchestrator's own words are cut."""
     if message['entries']:
         return [_read(one) for one in message['entries']]
-    if message['who'] == message['lead']:
+    if message['who'] == crew.ORCHESTRATOR:  # the orchestrator's own words
         return [Entry('you', '', 'said', {}, message['text'][:OWN])]
     # From before messages kept their entries: it does not say who said what. Also one that was kept as the
     # owner's: Kairos put some of those together itself, with names in them that others chose.

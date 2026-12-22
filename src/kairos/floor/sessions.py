@@ -25,7 +25,6 @@ from kairos.floor.shared import (
     RESTARTED,
     RETRY_PASSES,
     SEEN,
-    WHY,
     _cut_to,
     _fits,
     _job,
@@ -491,18 +490,6 @@ def _left_its_ticket(store: Store, one: Row) -> bool:
             f'kairos: {one["project"]}: cannot tell where {one["ticket"]} was left: {problem!r}', flush=True
         )
         return False
-
-
-def shorten_reasons(store: Store) -> int:
-    """An earlier version kept a reason whole, however long a machine made it: one of 6 MB made the list of
-    sessions too heavy for the page. Done when the hub starts; says how many it cut."""
-    with store.change():
-        long = store.all(
-            "SELECT id, waiting FROM sessions WHERE state IN ('ended', 'failed') AND length(waiting) > ?", WHY
-        )
-        for one in long:
-            store.set('sessions', {'id': one['id']}, waiting=_short(one['waiting']))
-    return len(long)
 
 
 def _refused(store: Store, one: Row, why: str) -> None:

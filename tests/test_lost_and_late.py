@@ -406,24 +406,3 @@ def test_why_a_session_is_over_is_kept_short_however_long_a_machine_makes_it(
     other = work(store, 'T-2')
     floor_sessions.end(store, other, 'failed', 'It ran out of time.')
     assert shared.session(store, other)['waiting'] == 'It ran out of time.'  # a short one is kept whole
-
-
-def test_reasons_kept_whole_by_an_earlier_version_are_cut_when_the_hub_starts(
-    store: Store, project: str
-) -> None:
-    id, asks_ = work(store), work(store, 'T-2')
-    floor_sessions.end(store, id, 'failed', 'short')
-    store.set('sessions', {'id': id}, waiting='y' * 50_000)  # as an earlier version kept it
-    store.set('sessions', {'id': asks_}, waiting='q' * 5000)  # a session still there: its words stay
-    assert floor_sessions.shorten_reasons(store) == 1
-    assert len(shared.session(store, id)['waiting']) == shared.WHY
-    assert len(shared.session(store, asks_)['waiting']) == 5000
-    assert floor_sessions.shorten_reasons(store) == 0
-
-
-def test_the_hub_cuts_them_when_it_starts(store: Store, project: str, tmp_path: Path) -> None:
-    id = work(store)
-    floor_sessions.end(store, id, 'failed', 'short')
-    store.set('sessions', {'id': id}, waiting='y' * 50_000)
-    make_hub(Settings(data=tmp_path / 'data'), store, ticks=3600)
-    assert len(shared.session(store, id)['waiting']) == shared.WHY

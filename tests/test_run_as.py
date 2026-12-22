@@ -1,5 +1,5 @@
-"""A machine says as whom its sessions run: the owner, or a session user of its own. The hub keeps only those
-two words; any other word, or none from an older runner, is not known, and the page says so."""
+"""A machine says as whom its sessions run: the owner. The hub keeps only that word; any other word, or
+none from an older runner, is not known, and the page says so."""
 
 from pathlib import Path
 
@@ -21,11 +21,6 @@ def _box(store: Store, who: Who = OWNER) -> dict:
 def test_a_machine_as_the_owner_says_its_sessions_run_as_the_owner(store: Store) -> None:
     floor_sessions.hello(store, 'box', {**BOX, 'run_as': 'owner'})
     assert _box(store)['report']['run_as'] == 'owner'
-
-
-def test_a_machine_as_a_session_user_says_so(store: Store) -> None:
-    floor_sessions.hello(store, 'box', {**BOX, 'run_as': 'session_user'})
-    assert _box(store)['report']['run_as'] == 'session_user'
 
 
 def test_an_older_runner_says_nothing_of_as_whom_its_sessions_run(store: Store) -> None:
@@ -52,12 +47,6 @@ def _member(role: str = MEMBER) -> Who:
 def test_a_member_on_the_owners_machine_is_never_told_as_you(store: Store, project: str) -> None:
     floor_sessions.hello(store, 'box', {**BOX, 'run_as': 'owner', 'repos': []})
     assert _box(store, _member())['report']['run_as'] == 'person'  # not 'owner': that word says "as you"
-
-
-def test_a_member_is_told_of_a_session_user_in_words_for_them(store: Store, project: str) -> None:
-    floor_sessions.hello(store, 'box', {**BOX, 'run_as': 'session_user', 'repos': []})
-    assert _box(store, _member())['report']['run_as'] == 'other_user'
-    assert _box(store)['report']['run_as'] == 'session_user'  # the owner is told the runner's word
 
 
 def test_a_guest_who_sees_the_machine_is_told_in_the_members_words(store: Store, project: str) -> None:

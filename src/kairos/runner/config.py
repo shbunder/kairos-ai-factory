@@ -42,7 +42,6 @@ HIDDEN_HEADER = 'a header'
 SHAPE = {
     'address': str, 'key': str, 'repos': [str], 'name': str, 'kind': str, 'root': str, 'room': int,
     'horae': int, 'agents': [str], 'rewrite': dict, 'headers': dict, 'environment': dict, 'pass_env': [str],
-    'session_user': str,
 }  # fmt: skip
 
 
@@ -171,9 +170,6 @@ class Config:
     headers: dict[str, str] = field(default_factory=dict, repr=False)
     environment: dict[str, str] = field(default_factory=dict, repr=False)
     pass_env: tuple[str, ...] = ()
-    # The user that sessions run as, on Linux, when the owner made one (deploy/session-user). '' is none: the
-    # sessions then run as the user of this runner, as they always did.
-    session_user: str = ''
 
     def allows(self, repo: str) -> bool:
         return allowed(repo, self.repos)

@@ -390,6 +390,7 @@ def test_keys_from_before_this_are_the_owners_and_go_on_working(tmp_path: Path) 
     folder.mkdir()
     with sqlite3.connect(folder / 'kairos.sqlite') as old:
         old.executescript(SCHEMA)
+        old.execute('PRAGMA user_version = 2')  # as the version before left it: opened and cleaned
         for kind in ('owner', 'machine', 'agent'):
             row = (kind, _hash(f'old-{kind}'), kind, 'old', 1.0)
             old.execute('INSERT INTO keys (id, hash, kind, name, created) VALUES (?, ?, ?, ?, ?)', row)

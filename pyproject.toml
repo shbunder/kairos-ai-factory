@@ -82,7 +82,6 @@ pylint.max-statements = 50
 "src/kairos/runner/reading.py" = [ "D102", "D103", "D107"]
 "src/kairos/runner/run.py" = [ "D101", "D102", "D103", "D107", "PLR0911"]
 "src/kairos/runner/session.py" = [ "D102", "D107"]
-"src/kairos/runner/slots.py" = [ "D102", "D103", "D107"]
 "src/kairos/runner/workspace.py" = [ "D101", "D102", "D107", "PLR0913"]
 "src/kairos/schedule.py" = [ "D103", "PLR0913"]
 "src/kairos/screens.py" = [ "D103", "PLR0913"]
@@ -91,7 +90,6 @@ pylint.max-statements = 50
 "src/kairos/store.py" = [ "D102", "D103", "D107"]
 "src/kairos/tickets.py" = [ "D102", "D103", "D107", "PLR0913"]
 "src/kairos/tickets_claim.py" = [ "D102", "D103", "D107", "PLR0913"]
-"src/kairos/tickets_gate.py" = [ "D102", "D103", "D107", "PLR0913"]
 "src/kairos/tickets_move.py" = [ "D102", "D103", "D107", "PLR0913"]
 "src/kairos/tickets_write.py" = [ "D102", "D103", "D107", "PLR0913"]
 "src/kairos/tools.py" = [ "D103", "PLR0913", "PLR0915"]
@@ -133,7 +131,7 @@ forbidden_modules = [
     "kairos.front", "kairos.hearing", "kairos.hub", "kairos.hub_api", "kairos.hub_common", "kairos.hub_runner",
     "kairos.landed", "kairos.pace",
     "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
-    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim", "kairos.tickets_gate",
+    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim",
     "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who",
     "kairos.projects", "kairos.sdk", "kairos.cli",
 ]
@@ -163,7 +161,7 @@ source_modules = [
     "kairos.front", "kairos.hearing", "kairos.hub", "kairos.hub_api", "kairos.hub_common", "kairos.hub_runner",
     "kairos.landed", "kairos.pace",
     "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
-    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim", "kairos.tickets_gate",
+    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim",
     "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who",
 ]
 forbidden_modules = ["kairos.runner"]
@@ -189,7 +187,7 @@ layers = [
 name = "The parts of the tickets stand in one order, and no part imports one above it"
 type = "layers"
 layers = [
-    "kairos.tickets_claim | kairos.tickets_gate",
+    "kairos.tickets_claim",
     "kairos.tickets_write",
     "kairos.tickets_move",
     "kairos.tickets",
@@ -200,8 +198,7 @@ source = ["kairos"]
 branch = true
 
 [tool.coverage.report]
-# Measured at 92.003% in the poorest run here: no XDG_RUNTIME_DIR, so the five systemd stand-in tests skip. The floor
-# is a whole point under that, so a skipped test does not fail the check and a real loss of a point does. Raised as
-# tests are added; never lowered.
+# Measured at 93.10% in the full run here. The floor is a whole point under the poorest run, so a skipped test does
+# not fail the check and a real loss of a point does. Raised as tests are added; never lowered.
 fail_under = 91
 skip_covered = true

@@ -240,11 +240,11 @@ def _is_where(value: Any) -> bool:
 
 # As whom a machine's sessions run. Any other word is no answer: it is left out, and the page says
 # that it is not known. The owner is told the word the runner said. Anybody else is told the word of their own
-# (`person`, `other_user`), so that "you" is never said to someone who is not the owner.
-RUN_AS = ('owner', 'session_user')
+# (`person`), so that "you" is never said to someone who is not the owner.
+RUN_AS = ('owner',)
 
 
-_TOLD_OTHERS = {'owner': 'person', 'session_user': 'other_user'}
+_TOLD_OTHERS = {'owner': 'person'}
 
 
 def _run_as_for(report: Row, who: Who) -> Row:

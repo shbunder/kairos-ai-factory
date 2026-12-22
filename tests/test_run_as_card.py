@@ -1,7 +1,7 @@
 """The machine's card says as whom its sessions run, in plain words. The owner reads the runner's word ("as
-you", or "a session user of their own"). Anybody else reads words true for them ("the person whose machine it
-is"), never "as you". A runner from before, or a word nobody knows, says that Kairos does not know. Each card
-fits at 1440, 1000, 390 and 320 pixels, light and dark."""
+you"). Anybody else reads words true for them ("the person whose machine it is"), never "as you". A runner
+from before, or a word nobody knows, says that Kairos does not know. Each card fits at 1440, 1000, 390 and 320
+pixels, light and dark."""
 
 import json
 from collections.abc import Callable
@@ -33,20 +33,12 @@ OWNER_SAYS = (
     'The sessions on this machine run as you. They can read your files, your keys and your sign-in,'
     ' and the files of other sessions.'
 )
-SESSION_USER_SAYS = (
-    'The sessions on this machine run as a session user of their own. They cannot read your files or the'
-    " machine's key, but they can reach each other's work and keys."
-)
 PERSON_SAYS = (
     'The sessions on this machine run as the person whose machine it is, so what a session can read is that'
     " person's."
 )
-OTHER_USER_SAYS = (
-    "The sessions on this machine run as a session user of their own. They cannot read the owner's files, but"
-    " they can reach each other's work and keys."
-)
 NOT_KNOWN = 'This runner does not say as whom its sessions run, so Kairos does not know.'
-SENTENCES = [OWNER_SAYS, SESSION_USER_SAYS, PERSON_SAYS, OTHER_USER_SAYS, NOT_KNOWN]
+SENTENCES = [OWNER_SAYS, PERSON_SAYS, NOT_KNOWN]
 
 NOW = 1797774000
 SIZES = [(1440, 900), (1000, 900), (390, 844), (320, 640)]
@@ -72,7 +64,6 @@ OWNER_VIEW = {
     'me': {'owner': True},
     'machines': [
         _machine('Owner box', 'owner'),
-        _machine('Session box', 'session_user'),
         _machine('Old box', None),
         _machine('Odd box', 'root'),  # never sent by the hub; the page still says not known
     ],
@@ -82,18 +73,16 @@ OTHER_VIEW = {
     'me': {'owner': False},
     'machines': [
         _machine('Owner box', 'person'),
-        _machine('Session box', 'other_user'),
         _machine('Old box', None),
     ],
 }
 EXPECT = {
     'owner': {
         'Owner box': OWNER_SAYS,
-        'Session box': SESSION_USER_SAYS,
         'Old box': NOT_KNOWN,
         'Odd box': NOT_KNOWN,
     },
-    'member': {'Owner box': PERSON_SAYS, 'Session box': OTHER_USER_SAYS, 'Old box': NOT_KNOWN},
+    'member': {'Owner box': PERSON_SAYS, 'Old box': NOT_KNOWN},
 }
 VIEWS = {'owner': OWNER_VIEW, 'member': OTHER_VIEW, 'guest': OTHER_VIEW}
 

@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from kairos import crew, hearing, spoken, tickets
+from kairos import hearing, spoken, tickets
 from kairos.errors import missing
 from kairos.store import Row, Store, new_id, now
 
@@ -193,10 +193,7 @@ def _keep(
     store: Store, project: str, by: str, text: str, entries: list[Row] | None = None, job: str = ''
 ) -> None:
     """`by`: `you`, Kairos, the orchestrator itself, or the name of a session that asked it something."""
-    store.add(
-        'messages', project=project, lead=crew.ORCHESTRATOR, person='', who=by, text=text,
-        at=now(), entries=entries or [], job=job,
-    )  # fmt: skip
+    store.add('messages', project=project, who=by, text=text, at=now(), entries=entries or [], job=job)
     store.tell(project, 'thread')
 
 

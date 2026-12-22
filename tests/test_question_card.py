@@ -220,7 +220,9 @@ def test_a_kept_answer_of_a_lead_is_told_when_its_machine_is_back(
     def cannot_start(*args: object) -> None:
         raise Refused('The lead cannot start yet.', 409)
 
-    monkeypatch.setattr(floor_orchestrator, '_tell_lead', cannot_start)  # no place for the lead yet: kept
+    monkeypatch.setattr(
+        floor_orchestrator, '_tell_orchestrator', cannot_start
+    )  # no place for the lead yet: kept
     assert floor_orchestrator.answer_card(store, OWNER, id, 'Navy')['answer'] == 'Navy'
     kept = asks.get(store, id)
     assert kept['told'] == 0 and kept['refused'] == ''
@@ -255,7 +257,7 @@ def test_a_kept_answer_whose_waking_fails_later_is_taken_back_in_one_step(
     def cannot_start(*args: object) -> None:
         raise Refused('The lead cannot start yet.', 409)
 
-    monkeypatch.setattr(floor_orchestrator, '_tell_lead', cannot_start)
+    monkeypatch.setattr(floor_orchestrator, '_tell_orchestrator', cannot_start)
     floor_orchestrator.answer_card(store, OWNER, id, 'Navy')
     assert decided(store, id)  # kept: its decision and its line are there
 

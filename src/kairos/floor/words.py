@@ -204,10 +204,9 @@ def _given(store: Store, one: Row, job: Row) -> Row:
 def _earlier(store: Store, one: Row) -> list[spoken.Entry]:
     """The last messages, for the orchestrator that starts afresh; not those it is told as new."""
     rows = store.all(
-        "SELECT * FROM messages WHERE project = ? AND lead = ? AND person = ''"
+        'SELECT * FROM messages WHERE project = ?'
         ' AND job NOT IN (SELECT id FROM jobs WHERE session = ?) ORDER BY id DESC LIMIT 12',
         one['project'],
-        crew.ORCHESTRATOR,
         one['id'],
     )
     return [entry for row in reversed(rows) for entry in spoken.again(row)]
