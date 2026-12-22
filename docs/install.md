@@ -36,7 +36,7 @@ systemctl --user enable --now kairos-runner
 | `[environment]` | Given to the coding agent, like `ANTHROPIC_API_KEY` to use an API key instead of a Claude plan |
 | `pass_env` | Names of variables of this machine's own environment that sessions are given too. Nothing by default. A Mac whose push over SSH needs the agent (a key with a passphrase) may name `SSH_AUTH_SOCK` here, and then every session on it gets your SSH agent. See *What a session gets* in `how-it-works.md` |
 
-A line this version does not know, such as `session_user` from an earlier version, stops the runner with a sentence that names it.
+A line this version does not know stops the runner with a sentence that names it.
 
 A session is given the list in *What a session gets* in `how-it-works.md`, and no more. Variables people most often miss, and that a session does not get unless the machine names them in `pass_env`:
 
@@ -55,7 +55,7 @@ On a Mac, run `kairos runner` in a terminal, or from a launch agent.
 
 Kairos keeps no password or token with a repository's address. Of an `https` address everything before the `@` is taken off; of an address for SSH only a password, so the name in `git@example.com:me/thing.git` stays. So each machine has its own sign-in to a repository, in its own git: an SSH key, or a credential helper for `https`. An address that is not written plainly, such as one with a `/` in its password, is refused. A clone that a machine made with it keeps working there as it did; a new clone needs the machine's own sign-in, and the project's settings say so when it is missing.
 
-What an earlier version kept was cleaned once, when the database was first opened by a version that cleans: the addresses of each project, what its sessions were told, and what they said (the activity, their last words, their log and the prompts of their jobs). A sign-in in those texts is found by its form, what stands between `://` and the `@` before a host, and taken out wherever it stands, in any project. The file is then written anew. The hub answers only after that: measured with a database of 420 MB on a busy machine it took 17 seconds, and a second start, or one with nothing to clean, less than a tenth of a second. Since 0.2.583 an older database is refused instead (see *A newer version*), so that cleaning is not done again. Whenever Kairos took a sign-in out of an address, then or when somebody saves one, it tells the owner with a question on the page: which project, and never the token.
+What an earlier version kept was cleaned once, when the database was first opened by a version that cleans: the addresses of each project, what its sessions were told, and what they said (the activity, their last words, their log and the prompts of their jobs). A sign-in in those texts is found by its form, what stands between `://` and the `@` before a host, and taken out wherever it stands, in any project. The file is then written anew. The hub answers only after that: measured with a database of 420 MB on a busy machine it took 17 seconds, and a second start, or one with nothing to clean, less than a tenth of a second. Since 0.2.588 an older database is refused instead (see *A newer version*), so that cleaning is not done again. Whenever Kairos took a sign-in out of an address, then or when somebody saves one, it tells the owner with a question on the page: which project, and never the token.
 
 Not cleaned is all other text: tickets (their titles and bodies), documents, questions, decisions, messages, the search index, the conversations with the orchestrator, and the setup command. In running text a sign-in is taken out only where it follows `://`. One with a `/` before its `@` but no `:` in front of that `/` stays, and so does an `@` after a `/`, which is a path. Older copies of the hub's data and the files on the machines keep what they had too. So always end such a token at the repository's server.
 
@@ -123,7 +123,7 @@ With the Access lines, a sign-in at Cloudflare with your address is also your si
 
 ## A newer version
 
-An update to this version starts from version 0.2.583, the one before it. A database that an older version opened is refused at the start, in one sentence that names 0.2.583: update to that version first, start its hub once, then start this one. Nothing is written to such a database. A database that 0.2.583 or this version opened is read as it is; what 0.2.583 left in it that this version does not use is taken out when it opens, with its rows kept.
+An update to this version starts from version 0.2.588, the one before it. A database that an older version opened is refused at the start, in one sentence that names 0.2.588: update to that version first, start its hub once, then start this one. Nothing is written to such a database. A database that 0.2.588 or this version opened is read as it is; what 0.2.588 left in it that this version does not use is taken out when it opens, with its rows kept.
 
 On the machine of the hub, in a checkout of the main branch that is clean and exactly at `origin/main` (`git switch main && git pull --ff-only`):
 

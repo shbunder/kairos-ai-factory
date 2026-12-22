@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from kairos import PROTOCOL, __version__, landed, projects, tickets
+from kairos import PROTOCOL, __version__, landed, needs, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.floor.shared import MANY, NAME, ON, WHY, _fits, _job, _short, _sized
 from kairos.store import Row, Store, now
@@ -260,6 +260,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'protocol': lambda v: type(v) is int,
     'trouble': lambda v: _fits(v, WHY),  # cut before it is checked: see _kept
     'agents': _is_names,
+    'has': lambda v: _shape_names(v) and len(v) <= needs.TOTAL and all(_fits(w, NAME) for w in v),
     'where': _is_where,
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,
@@ -282,6 +283,7 @@ _SHAPE: dict[str, Callable[[Any], bool]] = {
     **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner', 'trouble'), lambda v: type(v) is str),
     'protocol': lambda v: type(v) is int,
     'agents': _shape_names,
+    'has': _shape_names,
     'where': _shape_where,
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,

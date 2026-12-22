@@ -1,0 +1,78 @@
+"""Needs: the words a ticket needs of a machine, and the words a machine answers to.
+
+A need is one plain word: a system (`macos`, `linux`) or the name of a program (`xcodebuild`, `docker`).
+Work starts only on a machine that has every need of its ticket. The hub knows no list of needs: the words in
+use are those that the projects and tickets name. Only the error type is shared, so the runner may import it.
+"""
+
+import platform
+import re
+import shutil
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from kairos.errors import Refused
+
+WORD = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,63}')  # a plain name: no path, no space, no shell sign
+MOST = 20  # needs of one ticket, or of one area
+TOTAL = 500  # words in use in all: a machine is asked about no more, and its answer lists no more
+
+
+def plain(word: Any) -> bool:
+    """Whether a word is a need: text, one plain name, and nothing before or after it."""
+    return type(word) is str and WORD.fullmatch(word) is not None
+
+
+def check(words: Any) -> None:
+    """A refusal in the words a person or an agent gave: a list of plain names, at most MOST."""
+    if type(words) is not list or len(words) > MOST or not all(plain(word) for word in words):
+        raise Refused(
+            'A need is a plain name: a system such as linux or macos, or a program such as docker. It has no'
+            f' spaces, slashes or dots at the ends, and there are at most {MOST}.'
+        )
+
+
+def check_areas(areas: Any) -> None:
+    """Each area is a name of text that holds a list of needs; an empty list holds none."""
+    if type(areas) is not dict or not all(type(name) is str and name.strip() for name in areas):
+        raise Refused('The setting areas holds, for each area, the needs its tickets take over.')
+    for words in areas.values():
+        check(words)
+
+
+def of(settings: Mapping[str, Any], ticket: Mapping[str, Any]) -> list[str]:
+    """What a ticket needs: its own needs, when it has any, else the needs of its area. A ticket's own needs
+    take the place of its area's, they do not add to them."""
+    own = list(ticket.get('needs') or [])
+    if own:
+        return own
+    return list((settings.get('areas') or {}).get(ticket.get('area') or '', []))
+
+
+def in_use(store: Any) -> list[str]:
+    """Every word that a project's areas or a ticket names, each once, in order: what a machine is asked."""
+    words: set[str] = set()
+    for row in store.all('SELECT settings FROM projects'):
+        words |= {word for ws in (row['settings'].get('areas') or {}).values() for word in ws}
+    for row in store.all('SELECT needs FROM tickets WHERE needs != ?', '[]'):
+        words |= set(row['needs'])
+    return sorted(word for word in words if plain(word))[:TOTAL]
+
+
+def system_word() -> str:
+    """The system of this machine as a need: `macos` or `linux`, and the lower-case name of any other."""
+    return {'darwin': 'macos'}.get(platform.system().lower(), platform.system().lower())
+
+
+def has(words: Iterable[Any], environment: Mapping[str, str]) -> list[str]:
+    """Which of these words this machine has: its system, or a program of that name on the path its sessions
+    get. It only looks: no program is run, and a word that is not a plain name is left out."""
+    path = environment.get('PATH', '')
+    system = system_word()
+    found = []
+    for word in dict.fromkeys(words):
+        if not plain(word):
+            continue
+        if word == system or (path and shutil.which(word, path=path)):
+            found.append(word)
+    return found

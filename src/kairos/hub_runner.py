@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Request
 
-from kairos import asks, projects, tickets
+from kairos import asks, needs, projects, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.floor import jobs as floor_jobs
@@ -80,7 +80,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def report(told: Json, name: str = known) -> Row:
         floor_machines.check_version(store, name, told)
         floor_sessions.report(store, name, told)
-        return {'repos': _repos(store)}
+        return {'repos': _repos(store), 'words': needs.in_use(store)}
 
     @hub.post('/api/runner/take')
     async def take(request: Request, name: str = machine) -> list[Row]:

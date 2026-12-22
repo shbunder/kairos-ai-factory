@@ -48,6 +48,8 @@ SAYS = {
     # questions and answers
     'ticket_full': 'asked the owner whether a ticket that had all its builder starts goes on: nothing starts'
     ' on it until the owner says Go on or Stop',
+    'needs': 'asked the owner about a ticket whose needs no machine has all of: nothing starts on it'
+    ' until one does',
     'day_full': 'told the owner: this project had all the sessions it may have in 24 hours. Nothing more'
     ' starts until older ones are a day old',
     'sign_in': 'told the owner: a sign-in stood in the address of a repository, and was taken out. The owner'

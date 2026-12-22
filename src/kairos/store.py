@@ -23,7 +23,7 @@ type Row = dict[str, Any]
 # 1 and 2 when an earlier version did (see address.clean), and NOW once this one has taken out what that
 # version left. A database at 0 that holds tables is one this version does not read: refused at the start.
 NOW = 3
-FROM = '0.2.583'  # the last version before this one: an update to this one starts from it
+FROM = '0.2.588'  # the last version before this one: an update to this one starts from it
 OLDER = (
     f'This database was last opened by a Kairos older than {FROM}, which this version does not read, so it is'
     f' refused unchanged: update Kairos to {FROM} first, start its hub once, then start this one'
@@ -217,10 +217,13 @@ GROWN = (
     ('schedule', 'days', 'INTEGER NOT NULL DEFAULT 7'),
     ('schedule', 'by', "TEXT NOT NULL DEFAULT ''"),
     ('schedule', 'again', 'REAL NOT NULL DEFAULT 0'),
+    # What a ticket needs of a machine, as plain words: its own, in place of its area's. Empty: none.
+    ('tickets', 'needs', "TEXT NOT NULL DEFAULT '[]'"),
 )
 
 JSON_FIELDS = {
     'blocked_by',
+    'needs',
     'data',
     'earlier',
     'entries',

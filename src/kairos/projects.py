@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from fnmatch import fnmatchcase
 from typing import Any
 
+from kairos import needs
 from kairos.address import TOOK, bare, had_sign_in, is_plain, repo_key
 from kairos.errors import Refused, missing
 from kairos.given import Shape
@@ -62,6 +63,8 @@ DEFAULTS: Row = {
     # that together cost at most so many dollars a day. 0 lines: only the owner changes the schedule.
     'schedule_lines': 0,
     'schedule_dollars': 0,
+    # The needs of each area of the project, by its name: its tickets take them over (see kairos/needs.py).
+    'areas': {},
 }
 
 CEILINGS = {
@@ -137,6 +140,8 @@ def _check_kinds(given: Row) -> None:
     numbers = given.get('at_most', {}).values()
     if any(type(number) is not int or number < 0 for number in numbers):
         raise Refused('The setting at_most holds whole numbers.')
+    if 'areas' in given:
+        needs.check_areas(given['areas'])
     if not all(isinstance(value, str) for value in given.get('workers', {}).values()):
         raise Refused('The setting workers holds names.')
 

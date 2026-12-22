@@ -6,7 +6,7 @@ The moves, the writes and the claims are in tickets_move, tickets_write and tick
 import re
 from dataclasses import dataclass
 
-from kairos import clock, crew, projects
+from kairos import clock, crew, needs, projects
 from kairos.errors import Refused, missing
 from kairos.given import Shape
 from kairos.store import Row, Store, now
@@ -17,7 +17,7 @@ TYPES = ('story', 'bug', 'finding', 'task')
 
 EDITABLE: Shape = {
     'title': str, 'body': str, 'done_when': str, 'type': str, 'milestone': str, 'area': str, 'priority': int,
-    'blocked_by': [str], 'branch': str, 'assignee': str,
+    'blocked_by': [str], 'branch': str, 'assignee': str, 'needs': [str],
 }  # fmt: skip
 
 
@@ -247,6 +247,8 @@ def _clean(store: Store, project: str, fields: Row, key: str | None = None) -> R
         if blocker == key:
             raise Refused('A ticket cannot wait for itself.')
         get(store, project, blocker)
+    if 'needs' in fields:
+        needs.check(fields['needs'])
     if fields.get('assignee'):
         crew.check_assignee(store, projects.get(store, project), fields['assignee'])
     return fields
