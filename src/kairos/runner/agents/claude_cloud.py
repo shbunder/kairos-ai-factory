@@ -1,6 +1,14 @@
 """Claude Code in Claude's own cloud: it counts on the plan of the person at this machine, and works in a
 computer of Anthropic's, on the ticket's branch in the repository.
 
+What is different there: it has none of the factory's tools, since no key of the hub goes along, so it cannot
+move its ticket or ask a question; it cannot ask for permission, so only the modes in MODES run; Stop is a
+request and the session hears it at its next step; when Kairos cannot tell whether it still works (nothing new
+for SILENT seconds, or SILENT_STOPPED once told to stop, a read that fails, a start cut off) it waits for the
+owner and keeps its ticket; a branch that tracks a `.claude/settings*.json` (SETTINGS) fails at its start,
+before anything is pushed; and a ticket whose words are longer than ARGUMENT bytes fails at its start, since
+they are one command argument. The guide's section on it is docs/how-it-works.md, *Where work runs*.
+
 A small program stands here for each such session. It starts the session and sends it words with
 `claude --cloud`, reads what was said from a copy that `claude --teleport` makes, and fetches the branch
 when a turn is over. No key of the hub goes along, so the session has none of the factory's tools.
