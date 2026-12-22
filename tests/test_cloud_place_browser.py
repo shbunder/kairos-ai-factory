@@ -13,7 +13,8 @@ from conftest import listening, until
 from test_try_again_page import Page, owner_cookie
 from websockets.sync.client import connect
 
-from kairos import floor, projects
+from kairos import projects
+from kairos.floor import sessions
 from kairos.hub import make_hub
 from kairos.settings import Settings
 from kairos.store import Store
@@ -94,8 +95,8 @@ def choose(page: Page, value: str) -> None:
 def test_the_owner_chooses_claude_s_cloud_through_a_machine_that_offers_it(
     store: Store, project: str, tmp_path: Path, chromium: Chromium
 ) -> None:
-    floor.hello(store, 'box', BOX)
-    floor.hello(store, 'mac', MAC)
+    sessions.hello(store, 'box', BOX)
+    sessions.hello(store, 'mac', MAC)
     with settings_page(store, tmp_path, chromium) as page:
         listed = options(page)
         assert f'{PLACE}, through Box' in listed, listed
@@ -116,7 +117,7 @@ def test_the_owner_chooses_claude_s_cloud_through_a_machine_that_offers_it(
 def test_saving_a_choice_made_before_unchanged_changes_nothing(
     store: Store, project: str, tmp_path: Path, chromium: Chromium
 ) -> None:
-    floor.hello(store, 'box', BOX)
+    sessions.hello(store, 'box', BOX)
     agents = [
         {**one, 'machine': 'box', 'runs': 'claude-cloud'} if one['id'] == 'builder' else one
         for one in projects.get(store, 'thing')['settings']['agents']

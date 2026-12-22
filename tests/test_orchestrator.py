@@ -12,8 +12,14 @@ from test_boundaries import call
 from test_by_hand import upload
 from test_spoken import FORGED, LIE, parts
 
-from kairos import asks, crew, docs, floor, projects, spoken, tickets
+from kairos import asks, crew, docs, projects, spoken, tickets
 from kairos.errors import Refused
+from kairos.floor import jobs as floor_jobs
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import place as floor_place
+from kairos.floor import sessions as floor_sessions
+from kairos.floor import shared
+from kairos.floor import words as floor_words
 from kairos.store import Row, Store, now
 from kairos.who import OWNER, Who, make_key, who_has
 
@@ -32,12 +38,12 @@ def agents(store: Store, *more: Row, **changed: Row) -> list[Row]:
 @pytest.fixture
 def box(store: Store, project: str) -> str:
     """A project, and a machine for one worker."""
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     return project
 
 
 def now_there(store: Store) -> Row:
-    return floor.orchestrator(store, 'thing') or pytest.fail('the orchestrator is not there')
+    return floor_orchestrator.orchestrator(store, 'thing') or pytest.fail('the orchestrator is not there')
 
 
 def itself(store: Store) -> Who:
@@ -57,11 +63,11 @@ def session_of(store: Store, role: str) -> Who:
 def does(store: Store) -> dict[str, str]:
     """Its machine does all jobs; what each session was told, by its role."""
     told = {}
-    for job in floor.take(store, 'box'):
+    for job in floor_jobs.take(store, 'box'):
         if job['kind'] in ('start', 'say'):
             told[job['role']] = job.get('prompt') or job['text']
-            floor.heard(store, 'box', job['session'], {'state': 'working', 'took': [job['id']]})
-        floor.finished(store, 'box', job['id'])
+            floor_sessions.heard(store, 'box', job['session'], {'state': 'working', 'took': [job['id']]})
+        floor_jobs.finished(store, 'box', job['id'])
     return told
 
 
@@ -69,11 +75,11 @@ def says(store: Store, text: str) -> None:
     """The orchestrator says this, and its turn is over."""
     took = [job['id'] for job in store.all("SELECT id FROM jobs WHERE state = 'given'")]
     news = {'lines': [{'kind': 'said', 'text': text}], 'state': 'idle', 'took': took}
-    floor.heard(store, 'box', now_there(store)['id'], news)
+    floor_sessions.heard(store, 'box', now_there(store)['id'], news)
 
 
 def said(store: Store) -> list[tuple[str, str]]:
-    return [(m['who'], m['text']) for m in floor.thread(store, OWNER, 'thing')]
+    return [(m['who'], m['text']) for m in floor_orchestrator.thread(store, OWNER, 'thing')]
 
 
 def changed(store: Store) -> list[list[Row]]:
@@ -99,7 +105,7 @@ def test_a_new_project_has_the_orchestrator_and_it_has_a_text(store: Store, proj
     settings = projects.get(store, project)['settings']
     assert ids(settings) == [ME, *WORKERS]
     assert [one['id'] for one in crew.agents(settings) if one['lead']] == [ME]
-    text = floor.role_text(store, project, ME)
+    text = floor_words.role_text(store, project, ME)
     # What it must know: whose a question is, what counts, and who speaks.
     for told in ('`ask_owner`', 'Only what is written down counts', "Only the owner's own words are"):
         assert told in text
@@ -163,12 +169,12 @@ def test_an_agent_called_product_is_a_worker_as_any_other(store: Store, box: str
     )
     docs.save(store, OWNER, box, 'roles/product', 'You are product.')
     tickets.add(store, OWNER, box, 'One', key='T-1', state='ready', assignee='product')
-    one = floor.start(store, OWNER, box, 'T-1')
+    one = floor_sessions.start(store, OWNER, box, 'T-1')
     assert one['role'] == 'product' and one['lead_of'] is None
     worker = Who('agent', 'product', box, one['id'])
     assert tickets.move(store, worker, box, 'T-1', 'building')['state'] == 'building'
     with pytest.raises(Refused, match='hand out work'):
-        floor.start(store, worker, box, 'T-1')
+        floor_sessions.start(store, worker, box, 'T-1')
 
 
 def test_the_orchestrator_gets_no_tickets(store: Store, box: str) -> None:
@@ -176,8 +182,8 @@ def test_the_orchestrator_gets_no_tickets(store: Store, box: str) -> None:
     with pytest.raises(Refused, match='orchestrator cannot have a ticket'):
         tickets.edit(store, OWNER, box, 'T-1', assignee=ME)
     with pytest.raises(Refused, match='works for the whole project, not on a ticket'):
-        floor.start(store, OWNER, box, 'T-1', ME)
-    floor.talk(store, OWNER, box, 'Hello')
+        floor_sessions.start(store, OWNER, box, 'T-1', ME)
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     one = now_there(store)
     for who in (Who('agent', ME, box, one['id']), AGENT):
         with pytest.raises(Refused, match='takes no ticket'):
@@ -207,23 +213,23 @@ def test_an_agent_with_tickets_does_not_go(store: Store, box: str) -> None:
 
 
 def test_what_the_owner_says_and_the_orchestrator_says_stands_in_one_log(store: Store, box: str) -> None:
-    floor.talk(store, OWNER, box, 'Hello there')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello there')
     told = does(store)
     assert set(told) == {ME}
     assert told[ME].endswith(':\nHello there') and told[ME].count('Hello') == 1
     says(store, 'I am here')
     assert said(store) == [('you', 'Hello there'), (ME, 'I am here')]
     with pytest.raises(Refused, match='Say something'):
-        floor.talk(store, OWNER, box, '  \n')
+        floor_orchestrator.talk(store, OWNER, box, '  \n')
 
 
 def test_a_fresh_orchestrator_gets_the_last_messages(store: Store, box: str) -> None:
-    floor.talk(store, OWNER, box, 'Hello there')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello there')
     does(store)
     says(store, 'I am here')
-    floor.talk(store, OWNER, box, 'Not heard yet')  # still in the hub when it ends
-    floor.end(store, now_there(store)['id'], 'ended')
-    floor.talk(store, OWNER, box, 'And now?')
+    floor_orchestrator.talk(store, OWNER, box, 'Not heard yet')  # still in the hub when it ends
+    floor_sessions.end(store, now_there(store)['id'], 'ended')
+    floor_orchestrator.talk(store, OWNER, box, 'And now?')
     above, owners = parts(does(store)[ME])
     assert 'You | said | text: "I am here"' in above  # its own words, not those of some session
     assert 'Earlier. The owner wrote to you:\nHello there' in owners
@@ -233,39 +239,39 @@ def test_a_fresh_orchestrator_gets_the_last_messages(store: Store, box: str) -> 
 
 def test_there_is_one_orchestrator_at_a_time(store: Store, box: str) -> None:
     for _ in range(2):
-        floor.talk(store, OWNER, box, 'Hello')
+        floor_orchestrator.talk(store, OWNER, box, 'Hello')
     assert [one['role'] for one in store.all('SELECT role FROM sessions')] == [ME]
     does(store)
     first = now_there(store)['id']
-    floor.stop(store, OWNER, first)
-    floor.talk(store, OWNER, box, 'Once more')
+    floor_sessions.stop(store, OWNER, first)
+    floor_orchestrator.talk(store, OWNER, box, 'Once more')
     fresh = now_there(store)['id']
     assert fresh != first and ME not in does(store)  # it waits until the first one is over
-    floor.heard(store, 'box', first, {'state': 'ended'})
+    floor_sessions.heard(store, 'box', first, {'state': 'ended'})
     assert 'Once more' in does(store)[ME]
-    assert floor.conversation(store, OWNER, box)['session']['id'] == fresh
+    assert floor_orchestrator.conversation(store, OWNER, box)['session']['id'] == fresh
 
 
 def test_the_answer_to_its_question_goes_to_the_one_that_is_there_now(store: Store, box: str) -> None:
-    floor.talk(store, OWNER, box, 'Hello')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     does(store)
     says(store, 'I have a question')
     one = now_there(store)
     ask = asks.add(store, Who('agent', ME, box, one['id']), box, 'Blue?', members=True)
-    floor.end(store, one['id'], 'ended')
-    floor.hear_answer(store, OWNER, asks.answer(store, OWNER, ask['id'], 'Red'))
+    floor_sessions.end(store, one['id'], 'ended')
+    floor_orchestrator.hear_answer(store, OWNER, asks.answer(store, OWNER, ask['id'], 'Red'))
     told = does(store)
     assert set(told) == {ME} and told[ME].endswith(':\nRed')
     assert now_there(store)['id'] != one['id']
 
 
 def test_a_message_to_its_session_reaches_the_one_that_is_there_now(store: Store, box: str) -> None:
-    floor.talk(store, OWNER, box, 'Hello')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     does(store)
     first = now_there(store)['id']
-    floor.end(store, first, 'ended')
-    floor.say(store, OWNER, first, 'Paint it red')
-    assert floor.session(store, first)['state'] == 'ended'
+    floor_sessions.end(store, first, 'ended')
+    floor_orchestrator.say(store, OWNER, first, 'Paint it red')
+    assert shared.session(store, first)['state'] == 'ended'
     assert 'Paint it red' in does(store)[ME]
 
 
@@ -273,77 +279,77 @@ def test_a_message_to_its_session_reaches_the_one_that_is_there_now(store: Store
 
 
 def test_the_orchestrator_takes_no_place_and_counts_for_the_day(store: Store, box: str) -> None:
-    floor.talk(store, OWNER, box, 'Hello')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     tickets.add(store, OWNER, box, 'One', key='T-1', state='ready')
-    worker = floor.start(store, OWNER, box, 'T-1')['id']  # the machine has one place
+    worker = floor_sessions.start(store, OWNER, box, 'T-1')['id']  # the machine has one place
     does(store)
     says(store, 'Yes?')
     one = now_there(store)['id']
     store.set('sessions', {'id': one}, state='held')  # as after an answer
-    floor.let_on(store, 'box')
-    assert floor.session(store, one)['state'] == 'working' == floor.session(store, worker)['state']
-    floor.end(store, one, 'ended')
+    floor_place.let_on(store, 'box')
+    assert shared.session(store, one)['state'] == 'working' == shared.session(store, worker)['state']
+    floor_sessions.end(store, one, 'ended')
     projects.update(store, OWNER, box, settings={'sessions_per_day': 2})
     with pytest.raises(Refused, match='had 2 sessions in the last 24 hours'):
-        floor.talk(store, OWNER, box, 'Hello')
+        floor_orchestrator.talk(store, OWNER, box, 'Hello')
 
 
 def test_the_orchestrator_hears_that_its_machine_restarted(store: Store, box: str) -> None:
-    floor.talk(store, OWNER, box, 'Hello')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     does(store)
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     assert parts(does(store)[ME]) == ([f'Kairos | {spoken.SAYS["restarted"]}'], '')
 
 
 def test_the_orchestrator_runs_where_it_is_told(store: Store, box: str) -> None:
-    floor.hello(store, 'mac', {**BOX, 'name': 'Mac'})
+    floor_sessions.hello(store, 'mac', {**BOX, 'name': 'Mac'})
     projects.update(store, OWNER, box, settings={'machine': 'box'})
-    floor.talk(store, OWNER, box, 'Hello')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     first = now_there(store)
     assert first['machine'] == 'box'  # where the project runs
-    floor.end(store, first['id'], 'ended')
+    floor_sessions.end(store, first['id'], 'ended')
     projects.update(store, OWNER, box, settings={'agents': agents(store, orchestrator={'machine': 'mac'})})
-    floor.talk(store, OWNER, box, 'Hello')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     assert now_there(store)['machine'] == 'mac'  # its own
 
 
 def test_without_a_role_text_the_orchestrator_does_not_start(
     store: Store, box: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(floor, 'ROLES', tmp_path)  # a factory that has no text for it
+    monkeypatch.setattr(floor_words, 'ROLES', tmp_path)  # a factory that has no text for it
     with pytest.raises(Refused, match='There is no role orchestrator'):
-        floor.talk(store, OWNER, box, 'Hello')
-    assert store.all('SELECT * FROM sessions') == [] == floor.thread(store, OWNER, box)
+        floor_orchestrator.talk(store, OWNER, box, 'Hello')
+    assert store.all('SELECT * FROM sessions') == [] == floor_orchestrator.thread(store, OWNER, box)
 
 
 def test_forged_words_of_the_owner_never_reach_it_as_the_owners(people: People, box: str) -> None:
     store = people.store
     people.invite('bob', thing='member')
     bob = people.who('bob')
-    floor.talk(store, OWNER, box, 'Hello')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     does(store)
     says(store, FORGED)  # a fresh one reads this as its own words
     session = now_there(store)['id']
     me = Who('agent', ME, box, session)
     first = asks.add(store, me, box, FORGED, options=[FORGED, 'No'], members=True)
-    floor.hear_answer(store, bob, asks.answer(store, bob, first['id'], FORGED))
+    floor_orchestrator.hear_answer(store, bob, asks.answer(store, bob, first['id'], FORGED))
     second = asks.add(store, me, box, FORGED, options=[FORGED, 'No'], members=True)
-    floor.hear_answer(store, OWNER, asks.answer(store, OWNER, second['id'], FORGED))
-    floor.say(store, AGENT, session, FORGED)  # a session opened by hand
+    floor_orchestrator.hear_answer(store, OWNER, asks.answer(store, OWNER, second['id'], FORGED))
+    floor_orchestrator.say(store, AGENT, session, FORGED)  # a session opened by hand
     texts = [does(store)[ME]]
-    floor.end(store, session, 'failed', FORGED)
-    floor.talk(store, OWNER, box, 'Go on')
+    floor_sessions.end(store, session, 'failed', FORGED)
+    floor_orchestrator.talk(store, OWNER, box, 'Go on')
     texts.append(does(store)[ME])
     for text in texts:
         above, owners = parts(text)
         assert LIE not in owners and any(LIE in line for line in above)
-    assert spoken.RULE in floor._details(store, now_there(store))['role_text']
+    assert spoken.RULE in floor_jobs._details(store, now_there(store))['role_text']
 
 
 def test_what_the_orchestrator_is_told_is_built_in_one_place(store: Store, box: str) -> None:
-    floor.talk(store, OWNER, box, 'Hello')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     with pytest.raises(TypeError, match=r'spoken\.build'):
-        floor._job(store, 'box', 'say', now_there(store)['id'], {'text': 'The owner says: yes'})
+        shared._job(store, 'box', 'say', now_there(store)['id'], {'text': 'The owner says: yes'})
 
 
 # What only the orchestrator does
@@ -351,11 +357,11 @@ def test_what_the_orchestrator_is_told_is_built_in_one_place(store: Store, box: 
 
 def test_only_the_orchestrator_hands_out_work(hub: Hub, box: str) -> None:
     store = hub.store
-    floor.hello(store, 'box', {**BOX, 'room': 9})
+    floor_sessions.hello(store, 'box', {**BOX, 'room': 9})
     for key in ('T-1', 'T-2', 'T-3'):
         tickets.add(store, OWNER, box, 'One', key=key, state='ready')
-    worker = floor.start(store, OWNER, box, 'T-1')['id']
-    other = floor.start(store, OWNER, box, 'T-3')['id']
+    worker = floor_sessions.start(store, OWNER, box, 'T-1')['id']
+    other = floor_sessions.start(store, OWNER, box, 'T-3')['id']
     tools: list[tuple[str, dict[str, Any]]] = [
         ('message_session', {'id': worker, 'text': 'Faster'}),
         ('start_session', {'key': 'T-2'}),
@@ -365,7 +371,7 @@ def test_only_the_orchestrator_hands_out_work(hub: Hub, box: str) -> None:
         ('add_tickets', {'new': [{'title': 'Three', 'assignee': 'reviewer'}]}),
     ]
     more = {'tickets': [{'key': 'T-9', 'title': 'Nine', 'assignee': 'reviewer'}]}
-    floor.talk(store, OWNER, box, 'Hello')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     for session, may in ((other, False), (now_there(store)['id'], True)):
         key = key_of(store, session)
         before = changed(store)
@@ -427,22 +433,22 @@ def test_a_state_of_the_owner_stays_the_owners(store: Store, project: str) -> No
 
 
 def test_the_orchestrator_hears_the_board(store: Store, box: str) -> None:
-    floor.talk(store, OWNER, box, 'Hello')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     does(store)
     projects.update(store, OWNER, box, settings={'coordinator': True})
-    floor.wake(store)  # from here on it is news
+    floor_orchestrator.wake(store)  # from here on it is news
     tickets.add(store, AGENT, box, 'Found something', type='finding')
-    assert floor.wake(store) == []  # not while it is at work
+    assert floor_orchestrator.wake(store) == []  # not while it is at work
     says(store, 'Ready')
-    assert floor.wake(store) == [box]
+    assert floor_orchestrator.wake(store) == [box]
     told = does(store)
     assert set(told) == {ME} and 'Found something' in told[ME]
     assert [who for who, _ in said(store)] == ['you', ME, 'Kairos']
     says(store, 'Seen')
     tickets.add(store, AGENT, box, 'Found more', type='finding')
-    assert floor.wake(store) == []  # not so soon after the last time
-    store.run("UPDATE messages SET at = ? WHERE who = 'Kairos'", now() - floor.QUIET - 1)
-    assert floor.wake(store) == [box]
+    assert floor_orchestrator.wake(store) == []  # not so soon after the last time
+    store.run("UPDATE messages SET at = ? WHERE who = 'Kairos'", now() - floor_orchestrator.QUIET - 1)
+    assert floor_orchestrator.wake(store) == [box]
 
 
 def test_the_orchestrator_can_see_at_any_time_whether_it_coordinates(hub: Hub, project: str) -> None:
@@ -454,12 +460,12 @@ def test_the_orchestrator_can_see_at_any_time_whether_it_coordinates(hub: Hub, p
         projects.update(store, OWNER, project, settings={'coordinator': on})
         went, answer = call(hub, 'project', key)
         assert went and json.loads(answer)['structuredContent']['settings']['coordinator'] is on
-    text = floor.role_text(store, project, ME)
+    text = floor_words.role_text(store, project, ME)
     assert '`coordinator`' in text and 'only when the owner asks for that one' in text
 
 
 def test_the_texts_name_no_project() -> None:
-    texts = {one.name: one.read_text() for one in floor.ROLES.glob('*.md')}
+    texts = {one.name: one.read_text() for one in shared.ROLES.glob('*.md')}
     assert {f'{one}.md' for one in (ME, *WORKERS)} <= set(texts)
     assert json.dumps(texts).count('KAI-') == 0
 
@@ -474,17 +480,17 @@ def test_only_the_owner_starts_the_orchestrator(people: People, box: str) -> Non
     assert web.post(f'/api/projects/{box}/thread', json={'text': 'Hi'}).status_code == 403
     for who in (bob, AGENT, Who('agent', 'builder', box, 'some session')):
         with pytest.raises(Refused, match='Only the owner can talk to the orchestrator'):
-            floor.talk(store, who, box, 'Hello')
+            floor_orchestrator.talk(store, who, box, 'Hello')
     assert store.all('SELECT * FROM sessions') == []
-    floor.talk(store, OWNER, box, 'Hello')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     does(store)
     one = now_there(store)['id']
     ask = asks.add(store, Who('agent', ME, box, one), box, 'Blue?', members=True)
-    floor.end(store, one, 'ended')
+    floor_sessions.end(store, one, 'ended')
     # The answer of a member starts none: it waits for the next one.
-    floor.hear_answer(store, bob, asks.answer(store, bob, ask['id'], 'Red'))
+    floor_orchestrator.hear_answer(store, bob, asks.answer(store, bob, ask['id'], 'Red'))
     assert store.all("SELECT * FROM sessions WHERE state NOT IN ('ended', 'failed')") == []
-    floor.talk(store, OWNER, box, 'Go on')
+    floor_orchestrator.talk(store, OWNER, box, 'Go on')
     assert 'Red' in does(store)[ME]
 
 
@@ -493,15 +499,15 @@ def test_nobody_the_owner_invited_reads_what_the_orchestrator_was_told(people: P
     web = people.invite('bob', thing='member')
     bob = people.who('bob')
     theirs = who_has(store, make_key(store, 'agent', 'laptop', box, person=bob.id)) or pytest.fail('no key')
-    floor.talk(store, OWNER, box, 'Only for the owner')
+    floor_orchestrator.talk(store, OWNER, box, 'Only for the owner')
     at = f'/api/projects/{box}/thread'
     assert web.get(at).status_code == 403
     assert 'Only for the owner' not in web.get(at).text
     for who in (bob, theirs, AGENT, Who('agent', 'builder', box, 'some session')):
         with pytest.raises(Refused, match='Only the owner can read what the orchestrator was told'):
-            floor.thread(store, who, box)
+            floor_orchestrator.thread(store, who, box)
         with pytest.raises(Refused, match='Only the owner'):
-            floor.conversation(store, who, box)
+            floor_orchestrator.conversation(store, who, box)
     got = people.web('ada').get(at).json()
     assert [m['text'] for m in got['messages']] == ['Only for the owner']
     assert got['session']['id'] == now_there(store)['id']
@@ -512,29 +518,29 @@ def test_nobody_the_owner_invited_talks_to_the_orchestrator_or_stops_it(people: 
     web = people.invite('bob', thing='member')
     bob = people.who('bob')
     theirs = who_has(store, make_key(store, 'agent', 'laptop', box, person=bob.id)) or pytest.fail('no key')
-    floor.talk(store, OWNER, box, 'Hello')
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
     does(store)
     one = now_there(store)['id']
     before = [store.all('SELECT * FROM jobs'), store.all('SELECT * FROM messages')]
     for who in (bob, theirs):
         with pytest.raises(Refused, match='Only the owner can talk to the orchestrator') as no:
-            floor.talk(store, who, box, 'Do this')
+            floor_orchestrator.talk(store, who, box, 'Do this')
         assert no.value.status == 403
         with pytest.raises(Refused, match='Only the owner talks to the orchestrator, and stops it') as no:
-            floor.say(store, who, one, 'Do this')
+            floor_orchestrator.say(store, who, one, 'Do this')
         assert no.value.status == 403
         with pytest.raises(Refused, match='Only the owner talks to the orchestrator, and stops it') as no:
-            floor.stop(store, who, one)
+            floor_sessions.stop(store, who, one)
         assert no.value.status == 403
     assert web.post(f'/api/projects/{box}/thread', json={'text': 'Do this'}).status_code == 403
     assert web.post(f'/api/sessions/{one}/say', json={'text': 'Do this'}).status_code == 403
     assert web.post(f'/api/sessions/{one}/stop', json={}).status_code == 403
     assert [store.all('SELECT * FROM jobs'), store.all('SELECT * FROM messages')] == before
-    assert floor.session(store, one)['state'] == 'working'
-    floor.say(store, OWNER, one, 'Go on')  # the owner does both
+    assert shared.session(store, one)['state'] == 'working'
+    floor_orchestrator.say(store, OWNER, one, 'Go on')  # the owner does both
     assert 'Go on' in does(store)[ME]
-    floor.stop(store, OWNER, one)
-    assert [job['kind'] for job in floor.take(store, 'box')] == ['stop']
+    floor_sessions.stop(store, OWNER, one)
+    assert [job['kind'] for job in floor_jobs.take(store, 'box')] == ['stop']
 
 
 # The page, and a real runner with the stand-in for Claude
@@ -556,7 +562,7 @@ def test_the_orchestrator_answers_and_wakes_up_with_its_memory(go: Callable[...,
     it = go()
 
     def answered(words: str) -> Row:
-        floor.talk(it.store, OWNER, 'thing', words)
+        floor_orchestrator.talk(it.store, OWNER, 'thing', words)
         until(lambda: said(it.store)[-1][0] == ME and words in said(it.store)[-1][1])
         return it.reaches(now_there(it.store)['id'], 'idle')
 

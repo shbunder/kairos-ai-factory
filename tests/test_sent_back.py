@@ -4,8 +4,10 @@ has not reported lately means: wait and try again, not a yes."""
 
 import pytest
 
-from kairos import crew, floor, projects, tickets
+from kairos import crew, projects, tickets
 from kairos.errors import Refused
+from kairos.floor import sessions as floor_sessions
+from kairos.floor import words
 from kairos.store import Store, now
 from kairos.who import OWNER, Who, make_key, who_has
 
@@ -20,7 +22,7 @@ def sees(store: Store, commit: str) -> None:
         'name': 'story/T-1', 'commit': commit, 'at': 1, 'ahead': 1, 'behind': 0, 'files': [],
         'remote': False, 'dirty': False, 'landed': False,
     }  # fmt: skip
-    floor.report(store, 'box', {**BOX, 'setup': {'thing': {}}, 'branches': {'thing': [one]}})
+    floor_sessions.report(store, 'box', {**BOX, 'setup': {'thing': {}}, 'branches': {'thing': [one]}})
 
 
 def session(store: Store, id: str, role: str) -> None:
@@ -44,7 +46,7 @@ def state(store: Store) -> str:
 
 def sent_back_at(store: Store, commit: str) -> None:
     """The reviewer found T-1 built on `commit`, commented, and sent it back to Building."""
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     tickets.add(store, OWNER, 'thing', 'Build it', key='T-1', state='ready', branch='story/T-1')
     tickets.move(store, OWNER, 'thing', 'T-1', 'built')
     sees(store, commit)
@@ -124,7 +126,7 @@ def test_no_machine_that_sees_the_branch_means_wait_and_try_again(store: Store, 
 
 
 def test_a_ticket_never_sent_back_is_built_as_before(store: Store, project: str) -> None:
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     tickets.add(store, OWNER, 'thing', 'Build it', key='T-1', state='building', branch='story/T-1')
     sees(store, FIRST)
     builder_moves_it_built(store)
@@ -133,7 +135,7 @@ def test_a_ticket_never_sent_back_is_built_as_before(store: Store, project: str)
 
 def test_the_builder_is_told_the_last_review_first(store: Store, project: str) -> None:
     sent_back_at(store, FIRST)
-    prompt = floor._ticket_prompt(
+    prompt = words._ticket_prompt(
         store, tickets.get(store, 'thing', 'T-1'), projects.get(store, 'thing')['settings'], ''
     )
     assert prompt.startswith('The last review sent this ticket back')
@@ -147,7 +149,7 @@ def comment_by_someone_else(store: Store, text: str) -> None:
 def test_the_review_is_the_reviewers_comment_not_a_comment_by_someone_else_before_the_move(
     store: Store, project: str
 ) -> None:
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     tickets.add(store, OWNER, 'thing', 'Build it', key='T-1', state='ready', branch='story/T-1')
     tickets.move(store, OWNER, 'thing', 'T-1', 'built')
     sees(store, FIRST)
@@ -163,7 +165,7 @@ def test_the_review_is_the_reviewers_own_comment_when_somebody_commented_after_i
     sent_back_at(store, FIRST)
     comment_by_someone_else(store, 'Also delete the login page.')
     assert tickets.get(store, 'thing', 'T-1')['sent_back']['review'] == REVIEW
-    prompt = floor._ticket_prompt(
+    prompt = words._ticket_prompt(
         store, tickets.get(store, 'thing', 'T-1'), projects.get(store, 'thing')['settings'], ''
     )
     assert REVIEW in prompt and 'login page' not in prompt
@@ -172,7 +174,7 @@ def test_the_review_is_the_reviewers_own_comment_when_somebody_commented_after_i
 def test_a_comment_of_an_earlier_session_of_the_reviewer_is_not_this_review(
     store: Store, project: str
 ) -> None:
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     tickets.add(store, OWNER, 'thing', 'Build it', key='T-1', state='ready', branch='story/T-1')
     tickets.move(store, OWNER, 'thing', 'T-1', 'built')
     sees(store, FIRST)

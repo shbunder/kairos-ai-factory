@@ -5,7 +5,8 @@ use. The owner changes it, and within what the owner allows in the project's set
 session the owner opened. `due` is the next time. It moves on only when a session started: so one that was
 missed, or had to wait for a place, is done once, however often its time came by meanwhile.
 
-What keeps one from starting is said in floor.py, with the same limits as for a ticket. What one may do is
+What keeps one from starting is said in floor/rules.py, with the same limits as for a ticket. What one may
+do is
 said in who.py and tickets.py: it adds findings and comments, and no more findings than its line says. A
 finding of it that nobody took up is given up here, after the days of its line.
 """
@@ -16,8 +17,11 @@ from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock
 from zoneinfo import ZoneInfo
 
-from kairos import crew, floor, projects, tickets
+from kairos import crew, projects, tickets
 from kairos.errors import Refused, missing
+from kairos.floor import ceilings, machines, runs, shared
+from kairos.floor import sessions as floor_sessions
+from kairos.floor import words as floor_words
 from kairos.given import Shape
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, OWNER, Who
@@ -79,13 +83,13 @@ def _why(store: Store, who: Who, line: Row) -> str:
         _zone(line['zone'])
     except Refused as no:  # this server knew it before
         return no.said
-    why = floor.why_no_run(store, line)
+    why = runs.why_no_run(store, line)
     return why.told(who) if why else 'It starts in a moment.'
 
 
 def _stuck(store: Store, line: Row) -> bool:
     """It waits for somebody to say: try it again."""
-    why = floor.why_no_run(store, line) if line['due'] <= now() else None
+    why = runs.why_no_run(store, line) if line['due'] <= now() else None
     return why is not None and why.rule == 'failing'
 
 
@@ -256,9 +260,9 @@ def _check(store: Store, project: str, line: Row) -> None:
         raise Refused('The orchestrator works for the whole project, at no set time. Choose another role.')
     if line['role'] == crew.CHALLENGER:
         raise Refused('A challenger is asked for on a document, not on a schedule. Choose another role.')
-    floor.role_text(store, project, line['role'])  # it says so when there is none
+    floor_words.role_text(store, project, line['role'])  # it says so when there is none
     if line['machine']:
-        floor.one_machine(store, line['machine'])
+        machines.one_machine(store, line['machine'])
     if line['every'] not in DAYS:
         raise Refused(f'How often is one of: {", ".join(DAYS)}.')
     if line['every'] != 'day' and line['day'] not in DAYS[line['every']]:
@@ -326,11 +330,11 @@ def start(store: Store) -> list[str]:
         now(),
     ):
         # In one step, so that it starts once, also when two look at the same moment.
-        with floor.apart(row['project']), suppress(Refused), store.change():
+        with shared.apart(row['project']), suppress(Refused), store.change():
             line = get(store, row['project'], row['id'])
             if line['due'] <= now():
                 due = next_time(line, now())
-                id = floor.start_run(store, line)['id']
+                id = runs.start_run(store, line)['id']
                 store.set('schedule', {'project': line['project'], 'id': line['id']}, due=due)
                 started.append(id)
     for project in {row['project'] for row in store.all('SELECT project FROM schedule') if started}:
@@ -342,7 +346,7 @@ def tell_reasons(store: Store, told: dict[str, list[tuple[str, str]]]) -> None:
     """One round: an open list is read again when a reason on it changed, also when only time passed. `told`:
     those of the round before, by project."""
     for row in store.all('SELECT DISTINCT project FROM schedule'):
-        with floor.apart(project := row['project']):
+        with shared.apart(project := row['project']):
             lines = store.all('SELECT * FROM schedule WHERE project = ? ORDER BY rowid', project)
             said = [(line['id'], why) for line in lines if (why := _why(store, OWNER, line))]
             if said != told.get(project, []):
@@ -364,7 +368,7 @@ def give_up(store: Store) -> list[str]:
         now(),
     ):
         project, key = row['project'], row['key']
-        with floor.apart(project), store.change():
+        with shared.apart(project), store.change():
             states = projects.get(store, project)['settings']['states']
             closed = [state['id'] for state in states if state['column'] == 'closed']
             written = (
@@ -385,16 +389,16 @@ def hold(store: Store) -> None:
     for row in store.all(
         "SELECT id, project FROM sessions WHERE schedule IS NOT NULL AND state NOT IN ('ended', 'failed')"
     ):
-        with floor.apart(row['project']), store.change():
-            one = floor.session(store, row['id'])
-            if one['state'] in floor.OVER or not (reached := floor.used_up(one)):
+        with shared.apart(row['project']), store.change():
+            one = shared.session(store, row['id'])
+            if one['state'] in shared.OVER or not (reached := ceilings.used_up(one)):
                 continue
             if not one['most'].get('reached'):
-                floor.reaches_limit(store, one, reached)
-            if not floor.leaving(store, one['id']):
-                floor.stop(store, KAIROS, one['id'])
-            on = any(m['id'] == one['machine'] and m['on'] for m in floor.machines(store))
-            if not on and floor.session(store, one['id'])['state'] not in floor.OVER:
+                ceilings.reaches_limit(store, one, reached)
+            if not shared.leaving(store, one['id']):
+                floor_sessions.stop(store, KAIROS, one['id'])
+            on = any(m['id'] == one['machine'] and m['on'] for m in machines.machines(store))
+            if not on and shared.session(store, one['id'])['state'] not in shared.OVER:
                 # Nobody can stop it there now. Its key ends here, and its program as soon as that machine
                 # is back.
-                floor.end(store, one['id'], 'ended')
+                floor_sessions.end(store, one['id'], 'ended')

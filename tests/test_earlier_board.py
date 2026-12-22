@@ -7,8 +7,9 @@ limits as any add; so does a session Kairos started.
 import pytest
 from conftest import People
 
-from kairos import bring, floor, projects, tickets
+from kairos import bring, projects, tickets
 from kairos.errors import Refused
+from kairos.floor import sessions
 from kairos.store import Store
 from kairos.who import OWNER, Who, make_key, who_has
 
@@ -32,9 +33,9 @@ def members(people: People, project: str, name: str = 'bob') -> Who:
 
 
 def session_of_kairos(store: Store, project: str) -> Who:
-    floor.hello(store, 'box', BOX)
+    sessions.hello(store, 'box', BOX)
     tickets.add(store, OWNER, project, 'Work', key='T-9')
-    id = floor.start(store, OWNER, project, 'T-9', '')['id']
+    id = sessions.start(store, OWNER, project, 'T-9', '')['id']
     return who_has(store, make_key(store, 'agent', 'a session', project, id)) or pytest.fail('no key')
 
 

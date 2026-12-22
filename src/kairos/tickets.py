@@ -19,7 +19,9 @@ EDITABLE: Shape = {
 NEW: Shape = {'key': str, 'state': str, **EDITABLE}
 CHANGE: Shape = {'version': int, **EDITABLE}
 _KEY = re.compile(r'[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)+')
-LATELY = 60.0  # seconds: a machine that reported longer ago has not reported lately (floor.ON is this too)
+LATELY = (
+    60.0  # seconds: a machine that reported longer ago has not reported lately (floor/shared.py ON: the same)
+)
 REVIEW = 2000  # signs of what a review asked for, kept with the ticket it sent back
 
 
@@ -712,8 +714,8 @@ def end_gates(store: Store) -> int:
     """An earlier version had gates: tickets of the type `gate` over other tickets, which closed only with
     their gate after a test of what landed. Done means reviewed and on the main branch, so each ticket
     under an open gate that waited there closes, and each gate is closed and becomes a task over nothing.
-    Done when the hub starts, after `floor.end_gates` ended the sessions on them; says how many gates it
-    ended. A fault with one gate leaves the others alone."""
+    Done when the hub starts, after `end_gates` in floor/orchestrator.py ended the sessions. It says how many
+    gates it ended. A fault with one gate leaves the others alone."""
     ended = 0
     for row in store.all("SELECT project, key FROM tickets WHERE type = 'gate' ORDER BY project, key"):
         try:

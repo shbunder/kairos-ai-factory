@@ -13,8 +13,11 @@ import httpx
 import pytest
 from conftest import Floor, listening, until
 
-from kairos import __version__, asks, floor, projects, tickets
+from kairos import __version__, asks, projects, tickets
 from kairos.errors import Refused
+from kairos.floor import jobs as floor_jobs
+from kairos.floor import orchestrator, shared
+from kairos.floor import sessions as floor_sessions
 from kairos.hub import make_hub
 from kairos.runner import session as session_module
 from kairos.runner.agents import Heard, Order
@@ -27,14 +30,14 @@ BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': __version_
 
 
 def work(store: Store, key: str = 'T-1') -> str:
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     tickets.add(store, OWNER, 'thing', 'Something', key=key)
-    return floor.start(store, OWNER, 'thing', key)['id']
+    return floor_sessions.start(store, OWNER, 'thing', key)['id']
 
 
 def finish_all(store: Store) -> None:
-    for job in floor.take(store, 'box'):
-        floor.finished(store, 'box', job['id'])
+    for job in floor_jobs.take(store, 'box'):
+        floor_jobs.finished(store, 'box', job['id'])
 
 
 # On the hub
@@ -43,37 +46,37 @@ def finish_all(store: Store) -> None:
 def test_an_answer_during_the_turn_keeps_the_session(store: Store, project: str) -> None:
     id = work(store)
     finish_all(store)
-    floor.heard(store, 'box', id, {'state': 'working'})
-    floor.say(store, OWNER, id, 'Blue')
-    job = floor.take(store, 'box')[0]['id']
-    assert floor.heard(store, 'box', id, {'state': 'idle', 'given': []}) == 'working'
+    floor_sessions.heard(store, 'box', id, {'state': 'working'})
+    orchestrator.say(store, OWNER, id, 'Blue')
+    job = floor_jobs.take(store, 'box')[0]['id']
+    assert floor_sessions.heard(store, 'box', id, {'state': 'idle', 'given': []}) == 'working'
     assert tickets.get(store, project, 'T-1')['session'] == id
-    assert floor.heard(store, 'box', id, {'state': 'idle', 'given': [job]}) == 'ended'
+    assert floor_sessions.heard(store, 'box', id, {'state': 'idle', 'given': [job]}) == 'ended'
 
 
 def test_late_news_wakes_nobody(store: Store, project: str) -> None:
     id = work(store)
-    floor.end(store, id, 'ended')
-    assert floor.heard(store, 'box', id, {'state': 'working'}) == 'ended'
+    floor_sessions.end(store, id, 'ended')
+    assert floor_sessions.heard(store, 'box', id, {'state': 'working'}) == 'ended'
 
 
 def test_a_job_that_got_lost_is_offered_again(store: Store, project: str) -> None:
     work(store)
-    first = floor.take(store, 'box')
-    assert floor.take(store, 'box') == []
+    first = floor_jobs.take(store, 'box')
+    assert floor_jobs.take(store, 'box') == []
     store.run('UPDATE jobs SET taken = ?', now() - 60)
-    assert [job['id'] for job in floor.take(store, 'box')] == [first[0]['id']]
-    floor.finished(store, 'box', first[0]['id'])
+    assert [job['id'] for job in floor_jobs.take(store, 'box')] == [first[0]['id']]
+    floor_jobs.finished(store, 'box', first[0]['id'])
     store.run('UPDATE jobs SET taken = ?', now() - 60)
-    assert floor.take(store, 'box') == []
+    assert floor_jobs.take(store, 'box') == []
 
 
 def test_a_message_that_could_not_be_given_frees_the_ticket(store: Store, project: str) -> None:
     id = work(store)
     finish_all(store)
-    floor.say(store, OWNER, id, 'Go on')
-    floor.finished(store, 'box', floor.take(store, 'box')[0]['id'], 'no network')
-    assert floor.session(store, id)['state'] == 'failed'
+    orchestrator.say(store, OWNER, id, 'Go on')
+    floor_jobs.finished(store, 'box', floor_jobs.take(store, 'box')[0]['id'], 'no network')
+    assert shared.session(store, id)['state'] == 'failed'
     assert tickets.get(store, project, 'T-1')['session'] is None
 
 
@@ -82,19 +85,19 @@ def test_after_a_restart_one_that_waited_for_permission_goes_on(store: Store, pr
     finish_all(store)
     ask = asks.add(store, Who('agent', 'b', project, id), project, 'May it?', 'ls', kind='permission')
     store.set('sessions', {'id': id}, state='waiting')
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     assert asks.get(store, ask['id'])['answered'] is not None
-    assert [(j['kind'], j['session']) for j in floor.take(store, 'box')] == [('say', id)]
+    assert [(j['kind'], j['session']) for j in floor_jobs.take(store, 'box')] == [('say', id)]
 
 
 def test_a_ticket_taken_before_the_first_report_is_freed_at_the_end(store: Store, project: str) -> None:
     tickets.add(store, OWNER, project, 'Something', key='T-1')
     tickets.claim(store, OWNER, project, 'T-1', 'by-hand')
-    floor.report(store, 'box', {**BOX, 'sessions': [{'id': 'by-hand', 'state': 'working'}]})
-    assert floor.session(store, 'by-hand')['ticket'] == 'T-1'
-    floor.report(store, 'box', BOX)  # it could not tell: nothing is over
+    floor_sessions.report(store, 'box', {**BOX, 'sessions': [{'id': 'by-hand', 'state': 'working'}]})
+    assert shared.session(store, 'by-hand')['ticket'] == 'T-1'
+    floor_sessions.report(store, 'box', BOX)  # it could not tell: nothing is over
     assert tickets.get(store, project, 'T-1')['session'] == 'by-hand'
-    floor.report(store, 'box', {**BOX, 'sessions': []})
+    floor_sessions.report(store, 'box', {**BOX, 'sessions': []})
     assert tickets.get(store, project, 'T-1')['session'] is None
 
 
@@ -102,16 +105,16 @@ def test_a_session_opened_elsewhere_counts_where_its_ticket_is(store: Store, pro
     projects.create(store, OWNER, 'other', 'Other', repo='https://github.com/someone/other')
     tickets.add(store, OWNER, 'other', 'Something', key='O-1')
     seen = {**BOX, 'sessions': [{'id': 'by-hand', 'state': 'working', 'repo': 'github.com/someone/thing'}]}
-    floor.report(store, 'box', seen)
-    assert floor.session(store, 'by-hand')['project'] == project
+    floor_sessions.report(store, 'box', seen)
+    assert shared.session(store, 'by-hand')['project'] == project
     with pytest.raises(Refused, match='another project'):
         tickets.claim(store, Who('agent', 'a', 'other'), 'other', 'O-1', 'by-hand')
     tickets.claim(store, Who('agent', 'a'), 'other', 'O-1', 'by-hand')
-    floor.report(store, 'box', seen)
-    assert floor.session(store, 'by-hand')['project'] == 'other'
+    floor_sessions.report(store, 'box', seen)
+    assert shared.session(store, 'by-hand')['project'] == 'other'
     tickets.move(store, OWNER, 'other', 'O-1', 'done')
-    floor.report(store, 'box', seen)
-    assert floor.session(store, 'by-hand')['project'] == project
+    floor_sessions.report(store, 'box', seen)
+    assert shared.session(store, 'by-hand')['project'] == project
 
 
 # On a machine
@@ -131,7 +134,9 @@ def test_stopping_the_runner_fails_no_session(go: Callable[..., Floor]) -> None:
     ids = []
     for number in range(3):
         tickets.add(it.store, OWNER, 'thing', 'Slow', key=f'T-{number}')
-        ids.append(floor.start(it.store, OWNER, 'thing', f'T-{number}', words='please take long')['id'])
+        ids.append(
+            floor_sessions.start(it.store, OWNER, 'thing', f'T-{number}', words='please take long')['id']
+        )
     for id in ids:
         it.reaches(id, 'working')
     until(lambda: len(it.runner.running) == 3)
@@ -166,10 +171,10 @@ def test_two_messages_are_two_turns_or_one(
     monkeypatch.setattr(session_module, 'NOTHING_FOLLOWS', 0.3)
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1', words='please take along')['id']
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1', words='please take along')['id']
     it.reaches(id, 'working')
     until(lambda: id in it.runner.running)
-    floor.say(it.store, OWNER, id, 'And blue')
+    orchestrator.say(it.store, OWNER, id, 'And blue')
     it.reaches(id, 'ended')
     assert any('And blue' in line for line in it.lines(id) if line.startswith('together'))
 
@@ -182,7 +187,7 @@ def test_a_hub_that_stops_lets_go_of_whoever_waits(
 ) -> None:
     id = work(store)
     finish_all(store)
-    session = {'Authorization': f'Bearer {floor.new_key(store, "box", id)}'}
+    session = {'Authorization': f'Bearer {floor_sessions.new_key(store, "box", id)}'}
     key = {'Authorization': f'Bearer {make_key(store, "machine", "box")}'}
     owner = {'Authorization': f'Bearer {make_key(store, "owner", "owner")}', 'X-Kairos': '1'}
     inside: list[str] = []  # who waits at this moment
@@ -251,12 +256,12 @@ def test_the_service_stops_the_runner_first() -> None:
 def test_a_turn_that_ends_does_not_end_a_session_whose_program_still_runs(store: Store, project: str) -> None:
     id = work(store)
     finish_all(store)
-    key = floor.new_key(store, 'box', id)
-    assert floor.heard(store, 'box', id, {'state': 'turn'}) == 'closing'
-    assert floor.session(store, id)['state'] == 'working'
+    key = floor_sessions.new_key(store, 'box', id)
+    assert floor_sessions.heard(store, 'box', id, {'state': 'turn'}) == 'closing'
+    assert shared.session(store, id)['state'] == 'working'
     assert who_has(store, key) is not None  # what it left running may still move its ticket
     assert tickets.get(store, 'thing', 'T-1')['session'] == id
-    assert floor.heard(store, 'box', id, {'state': 'idle'}) == 'ended'
+    assert floor_sessions.heard(store, 'box', id, {'state': 'idle'}) == 'ended'
     assert who_has(store, key) is None
 
 
@@ -342,35 +347,35 @@ def test_why_a_session_is_over_is_kept_short_however_long_a_machine_makes_it(
 ) -> None:
     """One reason of 6 MB, sent with every session of the list, was too heavy for the page."""
     id = work(store)
-    floor.end(store, id, 'failed', 'The folder differs: ' + 'x' * 1_000_000)
-    kept = floor.session(store, id)['waiting']
-    assert len(kept) == floor.WHY and kept.startswith('The folder differs: xxx') and floor.CUT in kept
+    floor_sessions.end(store, id, 'failed', 'The folder differs: ' + 'x' * 1_000_000)
+    kept = shared.session(store, id)['waiting']
+    assert len(kept) == shared.WHY and kept.startswith('The folder differs: xxx') and shared.CUT in kept
     told = store.all("SELECT * FROM activity WHERE ticket = 'T-1' AND kind = 'trouble'")
-    assert told and all(len(a['text']) < floor.WHY + 100 and len(a['words']) <= floor.WHY for a in told)
+    assert told and all(len(a['text']) < shared.WHY + 100 and len(a['words']) <= shared.WHY for a in told)
     step = work(store, 'T-3')
-    floor.end(store, step, 'failed', 'z' * 100_000 + ' Then start again.')
-    assert floor.session(store, step)['waiting'].endswith(' Then start again.')  # what to do is said last
+    floor_sessions.end(store, step, 'failed', 'z' * 100_000 + ' Then start again.')
+    assert shared.session(store, step)['waiting'].endswith(' Then start again.')  # what to do is said last
     other = work(store, 'T-2')
-    floor.end(store, other, 'failed', 'It ran out of time.')
-    assert floor.session(store, other)['waiting'] == 'It ran out of time.'  # a short one is kept whole
+    floor_sessions.end(store, other, 'failed', 'It ran out of time.')
+    assert shared.session(store, other)['waiting'] == 'It ran out of time.'  # a short one is kept whole
 
 
 def test_reasons_kept_whole_by_an_earlier_version_are_cut_when_the_hub_starts(
     store: Store, project: str
 ) -> None:
     id, asks_ = work(store), work(store, 'T-2')
-    floor.end(store, id, 'failed', 'short')
+    floor_sessions.end(store, id, 'failed', 'short')
     store.set('sessions', {'id': id}, waiting='y' * 50_000)  # as an earlier version kept it
     store.set('sessions', {'id': asks_}, waiting='q' * 5000)  # a session still there: its words stay
-    assert floor.shorten_reasons(store) == 1
-    assert len(floor.session(store, id)['waiting']) == floor.WHY
-    assert len(floor.session(store, asks_)['waiting']) == 5000
-    assert floor.shorten_reasons(store) == 0
+    assert floor_sessions.shorten_reasons(store) == 1
+    assert len(shared.session(store, id)['waiting']) == shared.WHY
+    assert len(shared.session(store, asks_)['waiting']) == 5000
+    assert floor_sessions.shorten_reasons(store) == 0
 
 
 def test_the_hub_cuts_them_when_it_starts(store: Store, project: str, tmp_path: Path) -> None:
     id = work(store)
-    floor.end(store, id, 'failed', 'short')
+    floor_sessions.end(store, id, 'failed', 'short')
     store.set('sessions', {'id': id}, waiting='y' * 50_000)
     make_hub(Settings(data=tmp_path / 'data'), store, ticks=3600)
-    assert len(floor.session(store, id)['waiting']) == floor.WHY
+    assert len(shared.session(store, id)['waiting']) == shared.WHY

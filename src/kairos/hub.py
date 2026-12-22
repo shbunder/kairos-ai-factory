@@ -29,7 +29,6 @@ from kairos import (
     crew,
     decisions,
     docs,
-    floor,
     pace,
     page,
     projects,
@@ -40,6 +39,13 @@ from kairos import (
 )
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
+from kairos.floor import board as floor_board
+from kairos.floor import ceilings, handout, orchestrator, rules, shared
+from kairos.floor import jobs as floor_jobs
+from kairos.floor import machines as floor_machines
+from kairos.floor import place as floor_place
+from kairos.floor import sessions as floor_sessions
+from kairos.floor import words as floor_words
 from kairos.front import Front
 from kairos.given import only
 from kairos.settings import Settings
@@ -100,10 +106,10 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
 
     hub = FastAPI(title='Kairos', docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     hub.state.store = store
-    floor.end_former_leads(store)
-    floor.end_gates(store)
+    orchestrator.end_former_leads(store)
+    orchestrator.end_gates(store)
     tickets.end_left_behind(store)
-    floor.shorten_reasons(store)
+    floor_sessions.shorten_reasons(store)
     hub.state.door = door
     hub.state.version = page.version(WEB)
 
@@ -256,11 +262,11 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             schedule.hold,
             schedule.give_up,
             schedule.start,  # before the tickets, which would take each place that comes free
-            floor.hand_out,  # after the schedule, whose sessions go first; before the news of it
-            floor.wake,
-            floor.tell_ceilings,
-            floor.tell_overturned,
-            floor.tell_answers,
+            handout.hand_out,  # after the schedule, whose sessions go first; before the news of it
+            orchestrator.wake,
+            ceilings.tell_ceilings,
+            orchestrator.tell_overturned,
+            orchestrator.tell_answers,
             byhand.tidy,
         )
         for step in steps:
@@ -269,9 +275,9 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             except Exception as problem:  # one bad step ends neither the clock nor the steps after it
                 print(f'kairos: {step.__name__} failed: {problem!r}', flush=True)
         try:
-            floor.tell_reasons(store, reasons)
+            floor_board.tell_reasons(store, reasons)
             schedule.tell_reasons(store, waits)
-            fresh = {m['id'] for m in floor.machines(store) if m['on']}
+            fresh = {m['id'] for m in floor_machines.machines(store) if m['on']}
             if fresh != on:
                 on = fresh
                 store.tell('', 'machines')
@@ -354,7 +360,7 @@ def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
     def ends(id: str, who: Who = person) -> Row:
         ended = end_key(door.store, who, id)
         if ended and ended['kind'] == 'machine':
-            floor.leave(door.store, ended['name'])
+            floor_sessions.leave(door.store, ended['name'])
         door.store.tell('', 'keys')
         return {'ended': 1 if ended else 0}
 
@@ -389,7 +395,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/overview')
     def overview(who: Who = person) -> Row:
-        machines = floor.machines_for(store, who)
+        machines = floor_machines.machines_for(store, who)
         return {
             'me': {'owner': who.owner, 'name': who.name, 'id': who.people[0] if who.people else ''},
             'projects': [
@@ -398,7 +404,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'team': crew.team(store, p),
                     'role': who.roles.get(p['id'], 'owner'),
                     'week': decisions.week(store, p['id']),
-                    'reserve_gap': floor.reserve_gap(store, p['settings']) if who.owner else '',
+                    'reserve_gap': rules.reserve_gap(store, p['settings']) if who.owner else '',
                 }
                 for p in projects.overview(store, who)
             ],
@@ -411,11 +417,13 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 }
                 for a in asks.waiting(store, who)
             ],
-            'on_its_way': [{**a, 'on_its_way': True} for a in floor.on_its_way(store, who)],
+            'on_its_way': [{**a, 'on_its_way': True} for a in orchestrator.on_its_way(store, who)],
             'machines': machines,
-            'plans': floor.plans_of(machines),  # the Claude plans, each once, with the machines that use it
+            'plans': floor_machines.plans_of(
+                machines
+            ),  # the Claude plans, each once, with the machines that use it
             'version': __version__,
-            'sessions': floor.sessions(store, who),
+            'sessions': floor_sessions.sessions(store, who),
             'at': now(),
         }
 
@@ -429,7 +437,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def update(project: str, told: Json, who: Who = owner) -> Row:
         changed = projects.update(store, who, project, **only(told, projects.CHANGE))
         asks.tell_sign_ins(store)
-        floor.tell_ceilings(store)  # a raised number takes its questions away at once
+        ceilings.tell_ceilings(store)  # a raised number takes its questions away at once
         return changed
 
     @hub.get('/api/projects/{project}/activity')
@@ -480,7 +488,7 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get(base)
     def board(project: str, who: Who = person) -> list[Row]:
-        return floor.board(store, who, project)
+        return floor_board.board(store, who, project)
 
     @hub.post(base)
     def add(project: str, told: Json, who: Who = person) -> Row:
@@ -488,7 +496,7 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get(base + '/{key}')
     def one(project: str, key: str, who: Who = person) -> Row:
-        return floor.ticket(store, who, project, key)
+        return floor_board.ticket(store, who, project, key)
 
     @hub.patch(base + '/{key}')
     def edit(project: str, key: str, told: Json, who: Who = person) -> Row:
@@ -502,16 +510,16 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 tickets.move(store, who, project, key, given['state'], given.get('why', ''))
             if 'before' in told:  # null puts it last
                 tickets.place(store, who, project, key, given.get('before'))
-        return floor.ticket(store, who, project, key)
+        return floor_board.ticket(store, who, project, key)
 
     @hub.post(base + '/{key}/comment')
     def comment(project: str, key: str, told: Json, who: Who = person) -> Row:
         tickets.comment(store, who, project, key, only(told, TEXT).get('text', ''))
-        return floor.ticket(store, who, project, key)
+        return floor_board.ticket(store, who, project, key)
 
     @hub.post(base + '/{key}/start')
     def start(project: str, key: str, told: Json, who: Who = person) -> Row:
-        return floor.start(
+        return floor_sessions.start(
             store, who, project, key, **only(told, {'role': str, 'machine': str, 'words': str})
         )
 
@@ -523,9 +531,9 @@ def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def answer(id: str, told: Json, who: Who = person) -> Row:
         """The first valid answer wins, and it wakes exactly the session that asked. Where nobody can hear it,
         nothing is kept, and the question stays open with the reason."""
-        ask = floor.answer_card(store, who, id, only(told, {'answer': str}).get('answer', ''))
+        ask = orchestrator.answer_card(store, who, id, only(told, {'answer': str}).get('answer', ''))
         if ask['kind'] == 'permission':
-            floor.let_on(store, floor.session(store, ask['session'])['machine'])
+            floor_place.let_on(store, shared.session(store, ask['session'])['machine'])
         return ask
 
 
@@ -540,7 +548,7 @@ def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.post('/api/decisions/{id}/overturn')
     def overturn(id: str, told: Json, who: Who = owner) -> Row:
         one = decisions.overturn(store, who, id, only(told, {'instead': str}).get('instead', ''))
-        floor.tell_overturned(store)
+        orchestrator.tell_overturned(store)
         return one
 
 
@@ -677,37 +685,37 @@ def _floor_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/projects/{project}/sessions')
     def all(project: str, who: Who = person) -> list[Row]:
-        return floor.sessions(store, who, project)
+        return floor_sessions.sessions(store, who, project)
 
     @hub.get('/api/projects/{project}/roles/{id}')
     def role(project: str, id: str, who: Who = person) -> Row:
-        return floor.role(store, who, project, id)
+        return floor_words.role(store, who, project, id)
 
     @hub.get('/api/sessions/{id}')
     def one(id: str, who: Who = person) -> Row:
-        return floor.one_session(store, who, id)
+        return floor_sessions.one_session(store, who, id)
 
     @hub.post('/api/sessions/{id}/say')
     def say(id: str, told: Json, who: Who = person) -> Row:
-        floor.say(store, who, id, only(told, TEXT).get('text', ''))
+        orchestrator.say(store, who, id, only(told, TEXT).get('text', ''))
         return {'ok': True}
 
     @hub.post('/api/sessions/{id}/stop')
     def stop(id: str, who: Who = person) -> Row:
-        floor.stop(store, who, id)
+        floor_sessions.stop(store, who, id)
         return {'ok': True}
 
     @hub.get('/api/projects/{project}/branches')
     def branches(project: str, who: Who = person) -> list[Row]:
-        return floor.branches(store, who, project)
+        return floor_machines.branches(store, who, project)
 
     @hub.get('/api/projects/{project}/thread')
     def thread(project: str, who: Who = owner) -> Row:
-        return floor.conversation(store, who, project)
+        return orchestrator.conversation(store, who, project)
 
     @hub.post('/api/projects/{project}/thread')
     def talk(project: str, told: Json, who: Who = owner) -> Row:
-        floor.talk(store, who, project, only(told, TEXT).get('text', ''))
+        orchestrator.talk(store, who, project, only(told, TEXT).get('text', ''))
         return {'ok': True}
 
 
@@ -716,7 +724,7 @@ def _retry_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post('/api/sessions/{id}/retry')
     def retry(id: str, who: Who = person) -> Row:
-        return floor.retry(store, who, id)
+        return floor_sessions.retry(store, who, id)
 
 
 def _schedule_routes(hub: FastAPI, store: Store, door: Door) -> None:
@@ -768,22 +776,22 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     takes = Takes()
 
     def check(name: str = known) -> str:
-        floor.check_version(store, name)
+        floor_machines.check_version(store, name)
         return name
 
     machine = Depends(check)
 
     @hub.post('/api/runner/hello')
     def hello(told: Json, name: str = known) -> Row:
-        floor.check_version(store, name, told)
+        floor_machines.check_version(store, name, told)
         takes.give_up(name)  # a runner that starts: the calls of the one before it give up
-        floor.hello(store, name, told)
+        floor_sessions.hello(store, name, told)
         return {'name': name}
 
     @hub.post('/api/runner/report')
     def report(told: Json, name: str = known) -> Row:
-        floor.check_version(store, name, told)
-        floor.report(store, name, told)
+        floor_machines.check_version(store, name, told)
+        floor_sessions.report(store, name, told)
         return {'repos': _repos(store)}
 
     @hub.post('/api/runner/take')
@@ -795,7 +803,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
         while mine():  # looks again at least once a second: a newer call of the machine gives this one up
             after = store.count
             await asyncio.to_thread(door.who, request)  # its key may have ended while it waited
-            jobs = await asyncio.to_thread(floor.take, store, name, mine)
+            jobs = await asyncio.to_thread(floor_jobs.take, store, name, mine)
             if jobs or store.over or time.monotonic() > until or not mine():
                 return jobs
             await asyncio.to_thread(store.wait, after, min(1.0, max(0.1, until - time.monotonic())))
@@ -804,16 +812,16 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.post('/api/runner/jobs/{id}')
     def finished(id: str, told: Json, name: str = machine) -> Row:
         reason = str(told.get('reason') or '')
-        floor.finished(store, name, id, str(told.get('error', '')), told.get('away') is True, reason)
+        floor_jobs.finished(store, name, id, str(told.get('error', '')), told.get('away') is True, reason)
         return {'ok': True}
 
     @hub.post('/api/runner/sessions/{id}')
     def heard(id: str, told: Json, name: str = machine) -> Row:
-        return {'state': floor.heard(store, name, id, told)}
+        return {'state': floor_sessions.heard(store, name, id, told)}
 
     @hub.post('/api/runner/sessions/{id}/key')
     def session_key(id: str, name: str = machine) -> Row:
-        return {'key': floor.new_key(store, name, id)}
+        return {'key': floor_sessions.new_key(store, name, id)}
 
 
 def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
@@ -836,11 +844,13 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
             if who.session is None or row['session'] != who.session:
                 raise Refused('That is not your question.', 403)
             who.may_add(row['project'])  # nor is it allowed anything once somebody behind it left
-            held = floor.session(store, who.session)['state'] == 'held'  # there is no place for it yet
+            held = shared.session(store, who.session)['state'] == 'held'  # there is no place for it yet
             if (row['answered'] is not None and not held) or store.over or time.monotonic() > until:
                 settled = row['answer'] == asks.ELSEWHERE and not row['answered_by']
                 if row['answered'] is not None and not held:
-                    floor.handed(store, row)  # from now on the answer is the program's, not words for it
+                    floor_sessions.handed(
+                        store, row
+                    )  # from now on the answer is the program's, not words for it
                 return {'answer': None if held else row['answer'], **({'settled': True} if settled else {})}
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
 
@@ -885,7 +895,7 @@ def _shown(given: Row) -> tuple[str, list[str]]:
 
 
 def _permission_ask(store: Store, who: Who, told: Row) -> Row:
-    one = floor.session(store, who.session or '')
+    one = shared.session(store, who.session or '')
     tool, given = str(told.get('tool_name', 'a tool')), told.get('tool_input') or {}
     detail, options = _shown(given)
     question = f'May {one["name"]} use {tool}?'
@@ -894,7 +904,7 @@ def _permission_ask(store: Store, who: Who, told: Row) -> Row:
             store, who, one['project'], question, detail, options, one['ticket'],
             'permission',
         )  # fmt: skip
-        if floor.session(store, one['id'])['state'] != 'held':
+        if shared.session(store, one['id'])['state'] != 'held':
             store.set('sessions', {'id': one['id']}, state='waiting', waiting=question, updated=now())
     store.tell(one['project'], 'sessions')
     return ask

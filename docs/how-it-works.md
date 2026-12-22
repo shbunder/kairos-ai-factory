@@ -90,7 +90,7 @@ The same table decides what a machine is offered again after its runner restarte
 
 If it is lost altogether, nothing that matters is: tickets and documents are in the hub, and a new one gets the last messages of its conversation to read, each with who said it.
 
-**A session asks the orchestrator.** A Claude session that the owner opened by hand can ask the orchestrator something, or tell it something, with `ask_orchestrator`. The words stand in the orchestrator's log with the name of the session, and the orchestrator is told them as that session's words, never as the owner's yes. The orchestrator answers with `answer_question`, by the question's number, once; what it says otherwise is not an answer. The session gets the answer back with a read number that only it has: `ask_orchestrator` waits half a minute, and `orchestrator_answer` with the id and read gives it later. A session that Kairos started keeps `ask_owner`, and a member's session writes a comment on a ticket: the hub refuses both this tool. The limits are in `src/kairos/floor.py`: twenty questions an hour in one project; an orchestrator that is not at work is woken only where the rule for waking allows it, and a question that wakes it counts as a wake.
+**A session asks the orchestrator.** A Claude session that the owner opened by hand can ask the orchestrator something, or tell it something, with `ask_orchestrator`. The words stand in the orchestrator's log with the name of the session, and the orchestrator is told them as that session's words, never as the owner's yes. The orchestrator answers with `answer_question`, by the question's number, once; what it says otherwise is not an answer. The session gets the answer back with a read number that only it has: `ask_orchestrator` waits half a minute, and `orchestrator_answer` with the id and read gives it later. A session that Kairos started keeps `ask_owner`, and a member's session writes a comment on a ticket: the hub refuses both this tool. The limits are in `src/kairos/floor/orchestrator.py`: twenty questions an hour in one project; an orchestrator that is not at work is woken only where the rule for waking allows it, and a question that wakes it counts as a wake.
 
 ## How more sessions are opened
 
@@ -115,7 +115,7 @@ A model never keeps the rules. It can only ask the hub, and the hub can say no.
 
 ## Why a ticket does not start
 
-Every ticket that is ready, or that an agent is next on, shows who works on it or the one reason that nobody does, with what frees it. One function decides that, `why_not` in `src/kairos/floor.py`. Starting a session goes by it too, so what the board says and what the hub does are the same. The first of these that holds is the reason:
+Every ticket that is ready, or that an agent is next on, shows who works on it or the one reason that nobody does, with what frees it. One function decides that, `why_not` in `src/kairos/floor/rules.py`. Starting a session goes by it too, so what the board says and what the hub does are the same. The first of these that holds is the reason:
 
 1. **What stops everybody:** it waits for another ticket; it is for a person; only the owner moves tickets to the state it goes to; no role works on it there; its repository is not in the project any more; it had as many sessions as a ticket gets; no machine with the right agent is on, takes the project and has a place; the project had its sessions of the day; its agent is busy with as many as it does at once; the state it goes to is full.
 2. **What the board says of a ticket that is free:** the project is archived; the Claude plan is 90% used, and then no orchestrator is woken to hand out work; the owner's reserve on the Claude plan is reached (for starts by Kairos and by the orchestrator). Else it is free to start, and who starts it. Whoever may hand out work can start it all the same.
@@ -128,7 +128,7 @@ Each runner tells the hub what its `runner.toml` allows, so the hub knows at onc
 
 ## The Horae: sessions on a schedule
 
-The regular upkeep of a project: a session that starts at a set time, without a ticket somebody wrote that day. Such sessions are called the Horae, after the goddesses of the hours and of good order, who came at their set time; the list they stand on is the schedule. The list stands in the project's settings, and is empty until somebody puts something on it. The rules are in `src/kairos/schedule.py` (the list and the clock) and `src/kairos/floor.py` (starting and stopping).
+The regular upkeep of a project: a session that starts at a set time, without a ticket somebody wrote that day. Such sessions are called the Horae, after the goddesses of the hours and of good order, who came at their set time; the list they stand on is the schedule. The list stands in the project's settings, and is empty until somebody puts something on it. The rules are in `src/kairos/schedule.py` (the list and the clock) and `src/kairos/floor/runs.py` and `sessions.py` (starting and stopping).
 
 **A line of the list** says its name, its role, what it looks for, how often (every day, week or month) and at what time, on which machine, and the most it may use: minutes, dollars, and findings each time. The document `roles/<role>` says how such a session works; *what it looks for* is a few plain sentences on the line itself, so several lines can share one role.
 
@@ -242,7 +242,7 @@ Without such a request a runner looks at the repository's server every three min
 
 ## Kairos hands out the work
 
-With *Kairos hands out the work* on, the hub starts the work itself, in plain code (`hand_out` in `floor.py`), every few seconds:
+With *Kairos hands out the work* on, the hub starts the work itself, in plain code (`hand_out` in `src/kairos/floor/handout.py`), every few seconds:
 
 - **A free place goes to the ticket nearest to done.** The state furthest on comes first, so a review goes before a new build. Within a state the priority counts (1 first), then the place on the board.
 - **One ticket of each project in a round**, and the project with the fewest sessions at work first, so no project takes every place of a machine.
@@ -271,7 +271,7 @@ It is told at most once every 45 seconds and 20 times an hour, never while it is
 
 ## Where work runs
 
-One rule decides the machine of every session. It goes to the machine asked for; else to its agent's machine; else to the project's; else to the first machine that is on, takes the project's repository and has a place. For the orchestrator the rule stops at the machine: it takes no place of its own, and the hub does not ask whether the machine takes the repository. The hub keeps this in `src/kairos/floor.py` (`_able_machines` and `_place`; the orchestrator's start, `_pick_machine`, stops at the machine), and `tests/test_where_runs.py` checks each step.
+One rule decides the machine of every session. It goes to the machine asked for; else to its agent's machine; else to the project's; else to the first machine that is on, takes the project's repository and has a place. For the orchestrator the rule stops at the machine: it takes no place of its own, and the hub does not ask whether the machine takes the repository. The hub keeps this in `src/kairos/floor/place.py` (`_able_machines` and `_place`; the orchestrator's start, `_pick_machine`, stops at the machine), and `tests/test_where_runs.py` checks each step.
 
 On that machine the session runs one program, and only a worker on a ticket may run it in a place outside the machine:
 

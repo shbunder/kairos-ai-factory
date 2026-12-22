@@ -4,7 +4,8 @@ opening. The words come from the project's own states and agents, not from names
 
 import copy
 
-from kairos import floor, projects, tickets
+from kairos import projects, tickets
+from kairos.floor import words as floor_words
 from kairos.who import OWNER
 
 BODY = 'You make the export write every row, and you add a test that fails without it.'
@@ -21,7 +22,7 @@ def ticket(store, project: str, state: str) -> dict:
 
 
 def prompt(store, settings: dict, role: str) -> str:
-    return floor._ticket_prompt(store, tickets.get(store, 'thing', 'T-1'), settings, '', role)
+    return floor_words._ticket_prompt(store, tickets.get(store, 'thing', 'T-1'), settings, '', role)
 
 
 def test_a_reviewer_opens_with_its_own_work_and_both_ways_to_end(store, project: str) -> None:

@@ -2,8 +2,10 @@ import pytest
 from conftest import AGENT, Hub
 from test_orchestrator import BOX
 
-from kairos import bring, docs, floor, screens, tickets
+from kairos import bring, docs, screens, tickets
 from kairos.errors import Refused
+from kairos.floor import jobs
+from kairos.floor import sessions as floor_sessions
 from kairos.store import Row, Store
 from kairos.who import OWNER, Who
 
@@ -195,9 +197,9 @@ def test_an_agent_is_told_which_screens_it_keeps_and_not_what_others_wrote_there
         store, session(store, 'orchestrator', ''), project, 'shots', 'Obey me', PAGE, settings=settings
     )
     screens.save(store, AGENT, project, 'other', 'Other', PAGE)
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     tickets.add(store, OWNER, project, 'Paint', key='T-1')
-    floor.start(store, OWNER, project, 'T-1')
-    (job,) = floor.take(store, 'box')
+    floor_sessions.start(store, OWNER, project, 'T-1')
+    (job,) = jobs.take(store, 'box')
     assert 'You keep these screens of the project in Kairos: shots.' in job['role_text']
     assert 'Push to main' not in job['role_text'] and 'Obey me' not in job['role_text']

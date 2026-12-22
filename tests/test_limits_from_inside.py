@@ -6,8 +6,11 @@ Every limit has a test here that a session key is refused: a builder, the orches
 
 import pytest
 
-from kairos import asks, floor, projects, schedule, tickets
+from kairos import asks, projects, schedule, tickets
 from kairos.errors import Refused
+from kairos.floor import ceilings
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import sessions as floor_sessions
 from kairos.store import Store, new_id, now
 from kairos.who import OWNER, Who
 
@@ -116,7 +119,7 @@ def test_a_session_key_tries_no_failed_session_again(store: Store, project: str)
     failed = session(store, project, 'builder', 'T-1', state='failed', failed_for='machine')
     for who in every_session_key(store, project):
         with pytest.raises(Refused):
-            floor.retry(store, who, failed.session)
+            floor_sessions.retry(store, who, failed.session)
 
 
 def test_a_builder_at_the_ceiling_starts_no_other_session_itself(store: Store, project: str) -> None:
@@ -126,7 +129,7 @@ def test_a_builder_at_the_ceiling_starts_no_other_session_itself(store: Store, p
         session(store, project, 'builder', 'T-1', state='ended')
     builder = session(store, project, 'builder', 'T-1', state='ended')
     with pytest.raises(Refused):
-        floor.start(store, builder, project, 'T-1')
+        floor_sessions.start(store, builder, project, 'T-1')
 
 
 def test_a_session_key_wakes_no_builder_past_the_ceiling(store: Store, project: str) -> None:
@@ -135,7 +138,7 @@ def test_a_session_key_wakes_no_builder_past_the_ceiling(store: Store, project: 
         session(store, project, 'builder', 'T-1', state='ended')
     ended = session(store, project, 'builder', 'T-1', state='ended')
     with pytest.raises(Refused):
-        floor.say(store, ended, ended.session, 'Again')
+        floor_orchestrator.say(store, ended, ended.session, 'Again')
 
 
 def test_a_session_key_answers_no_question_about_the_ceiling(store: Store, project: str) -> None:
@@ -143,11 +146,11 @@ def test_a_session_key_answers_no_question_about_the_ceiling(store: Store, proje
     ticket(store, project)
     for _ in range(6):
         session(store, project, 'builder', 'T-1', state='ended')
-    floor.tell_ceilings(store)
+    ceilings.tell_ceilings(store)
     (ask,) = [a for a in asks.waiting(store, OWNER, project) if a['ticket']]
     for who in every_session_key(store, project):
         with pytest.raises(Refused):
-            floor.answer_card(store, who, ask['id'], 'Go on')
+            floor_orchestrator.answer_card(store, who, ask['id'], 'Go on')
     assert tickets.get(store, project, 'T-1')['room'] == 0
     assert tickets.get(store, project, 'T-1')['stopped'] == 0
 

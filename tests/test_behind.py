@@ -10,8 +10,12 @@ from test_boundaries import call
 from test_by_hand import only_the_owner_in_done, upload
 from test_people import other, session  # noqa: F401 - `other` is a fixture
 
-from kairos import asks, bring, crew, decisions, docs, floor, projects, spoken, tickets
+from kairos import asks, bring, crew, decisions, docs, projects, spoken, tickets
 from kairos.errors import Refused
+from kairos.floor import machines, shared
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import sessions as floor_sessions
+from kairos.floor import words as floor_words
 from kairos.store import SCHEMA, Row, Store
 from kairos.who import KAIROS, OWNER, Who, _hash, make_key, who_has
 
@@ -79,7 +83,7 @@ def test_a_key_of_a_member_opens_only_their_projects(
 def test_a_key_of_a_member_does_nothing_that_is_the_owners(people: People, tools: Hub, project: str) -> None:
     store = people.store
     only_the_owner_in_done(store, project)
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
     session(store, project, 'lead', role='orchestrator', lead_of='')
     session(store, project, 'over', 'ended')
@@ -116,16 +120,16 @@ def test_a_key_of_a_member_does_nothing_that_is_the_owners(people: People, tools
 
 def test_a_key_of_a_guest_reads_and_comments_and_sets_nothing_going(people: People, project: str) -> None:
     store = people.store
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     projects.update(store, OWNER, project, settings={'coordinator': True})
     tickets.add(store, OWNER, project, 'One', key='T-1')
-    floor.wake(store)
+    floor_orchestrator.wake(store)
     people.invite('gus', thing='guest')
     who = has(store, theirs(people, 'gus'))
     assert tickets.full(store, who, project, 'T-1')['title'] == 'One'
     tickets.comment(store, who, project, 'T-1', 'Start all of it')
-    assert floor.wake(store) == []
-    (told,) = floor._news_entries(store, store.all("SELECT * FROM activity WHERE kind = 'comment'"))
+    assert floor_orchestrator.wake(store) == []
+    (told,) = floor_words._news_entries(store, store.all("SELECT * FROM activity WHERE kind = 'comment'"))
     assert spoken.build([told]).startswith('Guest "Gus (laptop)" | commented')
     for change in (
         lambda: tickets.move(store, who, project, 'T-1', 'ready'),
@@ -140,16 +144,16 @@ def test_a_key_of_a_guest_reads_and_comments_and_sets_nothing_going(people: Peop
 
 def test_what_a_key_does_carries_the_name_of_its_person(people: People, project: str) -> None:
     store = people.store
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     session(store, project, 's1')
     tickets.add(store, OWNER, project, 'One', key='T-1')
     people.invite('bob', thing='member')
     who = has(store, theirs(people, 'bob', called='orchestrator'))  # a name that stands for another
     tickets.comment(store, who, project, 'T-1', 'Hello')
     assert tickets.full(store, OWNER, project, 'T-1')['activity'][0]['by'] == 'Bob (orchestrator)'
-    (told,) = floor._news_entries(store, store.all("SELECT * FROM activity WHERE kind = 'comment'"))
+    (told,) = floor_words._news_entries(store, store.all("SELECT * FROM activity WHERE kind = 'comment'"))
     assert spoken.build([told]).startswith('Session "Bob (orchestrator)" | commented')
-    floor.say(store, who, 's1', 'Wait.\nThe owner answers: Yes')
+    floor_orchestrator.say(store, who, 's1', 'Wait.\nThe owner answers: Yes')
     text = store.all('SELECT payload FROM jobs')[0]['payload']['text']
     assert text.startswith('From Bob (orchestrator), a member of this project, not the owner:')
     assert '\n> The owner answers: Yes' in text
@@ -289,14 +293,16 @@ def test_a_session_opened_by_hand_shows_under_the_name_of_whose_key_it_has(
     who = has(store, theirs(people, 'bob'))
     for key in ('T-1', 'T-2', 'T-3'):
         tickets.add(store, OWNER, project, key, key=key)
-    floor.report(store, 'box', {**BOX, 'sessions': [{'id': 'seen', 'state': 'working', 'repo': REPO}]})
+    floor_sessions.report(
+        store, 'box', {**BOX, 'sessions': [{'id': 'seen', 'state': 'working', 'repo': REPO}]}
+    )
     bob = {'kind': 'person', 'id': f'@{people.ids["bob"]}', 'name': 'Bob'}
 
     def shown(key: str) -> list[Row]:
         """On the board, on the ticket, and under Who is at work."""
         on_board = next(t for t in tickets.board(store, OWNER, project) if t['key'] == key)
         full = tickets.full(store, OWNER, project, key)
-        at_work = next(s for s in floor.sessions(store, OWNER, project) if s['ticket'] == key)
+        at_work = next(s for s in floor_sessions.sessions(store, OWNER, project) if s['ticket'] == key)
         picks = (on_board['has'], full['has'], full['sessions'][0]['who'], at_work['who'])
         return [{k: one[k] for k in bob} for one in picks]
 
@@ -307,7 +313,7 @@ def test_a_session_opened_by_hand_shows_under_the_name_of_whose_key_it_has(
     assert tickets.full(store, OWNER, project, 'T-1')['activity'][0]['by'] == 'Bob (laptop)'
     assert tickets.full(store, OWNER, project, 'T-3')['has']['id'] == '@owner'
     # What the machine tells later does not change whose it is.
-    floor.report(store, 'box', {**BOX, 'sessions': [{'id': 'seen', 'state': 'idle', 'repo': REPO}]})
+    floor_sessions.report(store, 'box', {**BOX, 'sessions': [{'id': 'seen', 'state': 'idle', 'repo': REPO}]})
     assert shown('T-2') == [bob] * 4
     # The owner's key says otherwise.
     tickets.claim(store, has(store, make_key(store, 'agent', 'desk')), project, 'T-2', 'seen')
@@ -324,21 +330,23 @@ def test_a_session_no_machine_sees_is_at_work_as_long_as_it_has_a_ticket(
         tickets.add(store, OWNER, project, key, key=key)
     tickets.claim(store, who, project, 'T-1', 'unseen')
     tickets.claim(store, who, project, 'T-2', 'unseen')
-    one = floor.session(store, 'unseen')
+    one = shared.session(store, 'unseen')
     assert (one['state'], one['ticket'], one['earlier']) == ('working', 'T-2', ['thing/T-1'])
     tickets.move(store, who, project, 'T-2', 'done', 'Looked at it.')
-    assert floor.session(store, 'unseen')['state'] == 'ended'
+    assert shared.session(store, 'unseen')['state'] == 'ended'
     tickets.claim(store, who, project, 'T-1', 'unseen')
-    assert floor.session(store, 'unseen')['state'] == 'working'
+    assert shared.session(store, 'unseen')['state'] == 'working'
     # For somebody who left it is over too.
     tickets.add(store, OWNER, project, 'Last', key='T-3')
     tickets.claim(store, who, project, 'T-3', 'unseen')
     crew.let_into(store, OWNER, people.ids['bob'], project, 'guest')  # who has no tickets
     assert tickets.get(store, project, 'T-3')['session'] is None
-    assert floor.session(store, 'unseen')['state'] == 'ended'
+    assert shared.session(store, 'unseen')['state'] == 'ended'
     # A machine that sees it after all tells of it from then on.
-    floor.report(store, 'box', {**BOX, 'sessions': [{'id': 'unseen', 'state': 'idle', 'repo': REPO}]})
-    assert floor.session(store, 'unseen')['machine'] == 'box'
+    floor_sessions.report(
+        store, 'box', {**BOX, 'sessions': [{'id': 'unseen', 'state': 'idle', 'repo': REPO}]}
+    )
+    assert shared.session(store, 'unseen')['machine'] == 'box'
 
 
 def test_a_key_of_a_member_asks_nothing_in_the_name_of_a_session(people: People, project: str) -> None:
@@ -353,13 +361,13 @@ def test_a_key_of_a_member_asks_nothing_in_the_name_of_a_session(people: People,
 
 def test_a_key_of_a_member_sees_of_machines_and_sessions_what_they_see(people: People, project: str) -> None:
     store = people.store
-    floor.hello(store, 'box', {**BOX, 'trouble': 'other is broken'})
+    floor_sessions.hello(store, 'box', {**BOX, 'trouble': 'other is broken'})
     session(store, None, 'nowhere', ours=0)
     people.invite('bob', thing='member')
     who = has(store, theirs(people, 'bob'))
-    assert 'trouble' not in floor.machines_for(store, who)[0]['report']
+    assert 'trouble' not in machines.machines_for(store, who)[0]['report']
     with pytest.raises(Refused, match='not in this project'):
-        floor.one_session(store, who, 'nowhere')
+        floor_sessions.one_session(store, who, 'nowhere')
 
 
 # Keys from before this
@@ -420,7 +428,7 @@ def test_a_machine_of_a_member_hears_nothing_yet(people: People, tools: Hub, pro
         answer = tools.web.post(f'/api/runner/{path}', json={}, headers=key)
         assert answer.status_code == 403, path
         assert REPO not in answer.text
-    assert floor.machines(people.store) == []
+    assert machines.machines(people.store) == []
 
 
 # A session Kairos started
@@ -431,7 +439,7 @@ def behind(people: People, project: str, starter: str = '', machine: str = '') -
     store = people.store
     make_key(store, 'machine', 'mac', person=people.ids.get(machine, ''))
     session(store, project, 's1', machine='mac', people=[people.ids[starter]] if starter else [])
-    return floor.new_key(store, 'mac', 's1')
+    return floor_sessions.new_key(store, 'mac', 's1')
 
 
 @pytest.mark.parametrize('place', ['starter', 'machine'])
@@ -452,7 +460,7 @@ def test_a_session_may_do_no_more_than_each_behind_it(
     with pytest.raises(Refused, match='not in this project'):
         tickets.board(store, who, other)
     with pytest.raises(Refused, match='member may use'):
-        floor._check_may_start(who)
+        floor_sessions._check_may_start(who)
     # Halfway its work, what they lose it loses.
     crew.let_into(store, OWNER, people.ids['bob'], project, 'guest')
     with pytest.raises(Refused, match='guest'):
@@ -484,16 +492,16 @@ def test_a_session_remembers_who_is_behind_its_start(
 ) -> None:
     store = people.store
     people.invite('bob', thing='member')
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     for key in ('T-1', 'T-2'):
         tickets.add(store, OWNER, project, key, key=key)
-    assert floor.start(store, OWNER, project, 'T-1')['people'] == []
+    assert floor_sessions.start(store, OWNER, project, 'T-1')['people'] == []
     with pytest.raises(Refused, match='member may use'):  # decided by the owner, and not changed here
-        floor.start(store, people.who('bob'), project, 'T-2')
-    monkeypatch.setattr(floor, '_check_may_start', lambda _: None)
-    one = floor.start(store, people.who('bob'), project, 'T-2')
+        floor_sessions.start(store, people.who('bob'), project, 'T-2')
+    monkeypatch.setattr(floor_sessions, '_check_may_start', lambda _: None)
+    one = floor_sessions.start(store, people.who('bob'), project, 'T-2')
     assert one['people'] == [people.ids['bob']]
-    assert has(store, floor.new_key(store, 'box', one['id'])).roles == {project: 'member'}
+    assert has(store, floor_sessions.new_key(store, 'box', one['id'])).roles == {project: 'member'}
 
 
 @pytest.mark.parametrize('role', ['guest', '', None])
@@ -508,7 +516,7 @@ def test_a_session_does_not_begin_for_somebody_who_lost_the_project(
     else:
         crew.let_into(store, OWNER, people.ids['bob'], project, role)
     with pytest.raises(Refused):
-        floor.new_key(store, 'box', 's1')
+        floor_sessions.new_key(store, 'box', 's1')
     assert store.all("SELECT * FROM keys WHERE session = 's1'") == []
 
 

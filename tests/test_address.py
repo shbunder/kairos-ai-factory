@@ -16,10 +16,11 @@ from test_agents_door import PLUGIN, use
 
 import kairos
 from kairos import address as address_
-from kairos import asks, floor, projects, spoken, tickets, tools
+from kairos import asks, projects, spoken, tickets, tools
 from kairos import hub as hub_
 from kairos.address import bare, is_plain, nameless
 from kairos.errors import Refused
+from kairos.floor import sessions as floor_sessions
 from kairos.runner.config import Config
 from kairos.runner.workspace import Workspaces
 from kairos.store import Store
@@ -605,7 +606,7 @@ def test_a_runner_still_gets_an_address_it_can_clone_over_ssh(
     hello = {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': kairos.__version__}
     hub.web.post('/api/runner/hello', json=hello, headers=runner).raise_for_status()
     told = hub.web.post('/api/runner/report', json=hello, headers=runner).json()
-    floor.start(hub.store, OWNER, 'mine', 'M-1', '')
+    floor_sessions.start(hub.store, OWNER, 'mine', 'M-1', '')
     job = hub.web.post('/api/runner/take', json={}, headers=runner).json()
     said = [one['repo'] for one in told['repos']] + re.findall(r'"repo": "([^"]+)"', json.dumps(job))
     assert said == [kept, kept]

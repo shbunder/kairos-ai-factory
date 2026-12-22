@@ -20,9 +20,13 @@ from conftest import Floor, Hub, clone_of_main, until
 from fastapi.routing import APIRoute
 from test_boundaries import call
 
-from kairos import asks, docs, floor, schedule, tickets
+from kairos import asks, docs, schedule, tickets
 from kairos.door import Door
 from kairos.errors import Refused
+from kairos.floor import jobs as floor_jobs
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import place as floor_place
+from kairos.floor import sessions as floor_sessions
 from kairos.runner import reading
 from kairos.runner.agents import Order
 from kairos.runner.agents.claude_code import READ_ONLY, ClaudeCode
@@ -42,7 +46,7 @@ ASKED = 'Shall we drop the sessions table altogether?'  # a question of the orch
 
 @pytest.fixture
 def box(store: Store, project: str) -> str:
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     docs.save(store, OWNER, project, DOCUMENT, BODY)
     return project
 
@@ -50,24 +54,24 @@ def box(store: Store, project: str) -> str:
 def does(store: Store) -> dict[str, str]:
     """Its machine does all jobs; what each session was told, by its role."""
     told = {}
-    for job in floor.take(store, 'box'):
+    for job in floor_jobs.take(store, 'box'):
         if job['kind'] in ('start', 'say'):
             told[job['role']] = job.get('prompt') or job['text']
-            floor.heard(store, 'box', job['session'], {'state': 'working', 'took': [job['id']]})
-        floor.finished(store, 'box', job['id'])
+            floor_sessions.heard(store, 'box', job['session'], {'state': 'working', 'took': [job['id']]})
+        floor_jobs.finished(store, 'box', job['id'])
     return told
 
 
 def orchestrator(store: Store) -> Who:
     """The orchestrator the owner talks to; it starts when it is not there."""
-    floor.talk(store, OWNER, 'thing', 'hello')
-    one = floor.orchestrator(store, 'thing')
+    floor_orchestrator.talk(store, OWNER, 'thing', 'hello')
+    one = floor_orchestrator.orchestrator(store, 'thing')
     return Who('agent', 'orchestrator', 'thing', one['id'])
 
 
 def worker(store: Store, role: str) -> Who:
     id = f'{role}-session'
-    floor._add_session(store, OWNER, id, 'thing', 'box', role, role, 'story/T-1')
+    floor_place._add_session(store, OWNER, id, 'thing', 'box', role, role, 'story/T-1')
     return Who('agent', role, 'thing', id)
 
 
@@ -77,12 +81,20 @@ def challenger_key(store: Store, id: str) -> Who:
 
 def finish(store: Store, id: str, words: str) -> None:
     """The challenger says its words, and its program ends."""
-    floor.heard(store, 'box', id, {'lines': [{'kind': 'said', 'text': words}], 'state': 'idle', 'took': []})
-    floor.end(store, id, 'ended')
+    floor_sessions.heard(
+        store, 'box', id, {'lines': [{'kind': 'said', 'text': words}], 'state': 'idle', 'took': []}
+    )
+    floor_sessions.end(store, id, 'ended')
 
 
 def the_log(store: Store) -> list[tuple[str, str]]:
-    return [(m['who'], m['text']) for m in floor.thread(store, OWNER, 'thing')]
+    return [(m['who'], m['text']) for m in floor_orchestrator.thread(store, OWNER, 'thing')]
+
+
+def told_by_a_round(store: Store) -> bool:
+    """The hub's clock is not running here: a round of it is run, and then the log is read."""
+    floor_orchestrator.wake(store)
+    return any(who == 'challenger' for who, _ in the_log(store))
 
 
 # Who asks, and what starts
@@ -92,9 +104,9 @@ def test_the_orchestrator_starts_a_challenger_with_the_document_and_the_question
     store: Store, box: str
 ) -> None:
     lead = orchestrator(store)
-    floor.talk(store, OWNER, 'thing', 'SECRET WORDS of the conversation')
+    floor_orchestrator.talk(store, OWNER, 'thing', 'SECRET WORDS of the conversation')
     does(store)
-    one = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)
+    one = floor_orchestrator.challenge(store, lead, 'thing', DOCUMENT, QUESTION)
     assert one['role'] == 'challenger' and one['machine'] == 'box' and one['ticket'] is None
     prompt = does(store)['challenger']
     assert BODY in prompt and QUESTION in prompt and DOCUMENT in prompt
@@ -102,26 +114,26 @@ def test_the_orchestrator_starts_a_challenger_with_the_document_and_the_question
 
 
 def test_the_owner_may_ask_for_one_too(store: Store, box: str) -> None:
-    one = floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)
+    one = floor_orchestrator.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)
     assert one['role'] == 'challenger'
 
 
 def test_a_worker_is_refused_a_challenge(store: Store, box: str) -> None:
     with pytest.raises(Refused) as no:
-        floor.challenge(store, worker(store, 'builder'), 'thing', DOCUMENT, QUESTION)
+        floor_orchestrator.challenge(store, worker(store, 'builder'), 'thing', DOCUMENT, QUESTION)
     assert no.value.status == 403
     assert store.one("SELECT 1 FROM sessions WHERE role = 'challenger'") is None
 
 
 def test_a_session_opened_by_hand_is_refused_a_challenge(store: Store, box: str) -> None:
     with pytest.raises(Refused):
-        floor.challenge(store, Who('agent', 'laptop', 'thing'), 'thing', DOCUMENT, QUESTION)
+        floor_orchestrator.challenge(store, Who('agent', 'laptop', 'thing'), 'thing', DOCUMENT, QUESTION)
 
 
 def test_a_challenger_is_never_started_on_a_ticket(store: Store, box: str) -> None:
     tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
     with pytest.raises(Refused):
-        floor.start(store, OWNER, 'thing', 'T-1', role='challenger')
+        floor_sessions.start(store, OWNER, 'thing', 'T-1', role='challenger')
     assert store.one("SELECT 1 FROM sessions WHERE role = 'challenger'") is None
 
 
@@ -131,24 +143,26 @@ def test_a_challenger_is_never_on_a_schedule(store: Store, box: str) -> None:
 
 
 def test_a_document_too_long_is_refused(store: Store, box: str) -> None:
-    docs.save(store, OWNER, 'thing', 'decisions/long', 'x' * (floor.CHALLENGE_TO + 1))
+    docs.save(store, OWNER, 'thing', 'decisions/long', 'x' * (floor_orchestrator.CHALLENGE_TO + 1))
     with pytest.raises(Refused):
-        floor.challenge(store, OWNER, 'thing', 'decisions/long', QUESTION)
+        floor_orchestrator.challenge(store, OWNER, 'thing', 'decisions/long', QUESTION)
 
 
 def test_a_challenger_takes_a_place_on_its_machine(store: Store, box: str) -> None:
-    floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)
+    floor_orchestrator.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)
     with pytest.raises(Refused):
-        floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)
+        floor_orchestrator.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)
 
 
 def test_the_plan_gate_holds_a_challenge_the_orchestrator_asks_for(
     store: Store, box: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     lead = orchestrator(store)
-    monkeypatch.setattr(floor, '_plan_holds', lambda here, wish: SimpleNamespace(text='The plan holds.'))
+    monkeypatch.setattr(
+        floor_orchestrator, '_plan_holds', lambda here, wish: SimpleNamespace(text='The plan holds.')
+    )
     with pytest.raises(Refused, match='The plan holds'):
-        floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)
+        floor_orchestrator.challenge(store, lead, 'thing', DOCUMENT, QUESTION)
     assert store.one("SELECT 1 FROM sessions WHERE role = 'challenger'") is None
 
 
@@ -158,7 +172,7 @@ def test_the_plan_gate_holds_a_challenge_the_orchestrator_asks_for(
 def test_a_challenger_key_reads_the_project_and_changes_nothing(store: Store, box: str) -> None:
     lead = orchestrator(store)
     tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
-    id = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
+    id = floor_orchestrator.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
     who = challenger_key(store, id)
     assert docs.get(store, who, 'thing', DOCUMENT)['body'] == BODY
     with pytest.raises(Refused, match='reads and changes nothing'):
@@ -204,12 +218,14 @@ def test_a_challenger_gets_no_tool_of_claude_codes_own_and_the_files_of_its_comm
 
 def test_a_challenger_sees_its_own_session_and_no_words_of_another(store: Store, box: str) -> None:
     lead = orchestrator(store)
-    floor.heard(
+    floor_sessions.heard(
         store, 'box', lead.session, {'lines': [{'kind': 'said', 'text': SAID}], 'state': 'idle', 'took': []}
     )
-    assert SAID in json.dumps(floor.sessions(store, lead, 'thing'))  # the orchestrator sees its own words
-    id = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
-    seen = floor.sessions(store, challenger_key(store, id), 'thing')
+    assert SAID in json.dumps(
+        floor_sessions.sessions(store, lead, 'thing')
+    )  # the orchestrator sees its own words
+    id = floor_orchestrator.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
+    seen = floor_sessions.sessions(store, challenger_key(store, id), 'thing')
     assert [one['id'] for one in seen] == [id]
     assert SAID not in json.dumps(seen)
 
@@ -218,19 +234,19 @@ def test_a_challenger_sees_no_question_of_the_owner(store: Store, box: str) -> N
     lead = orchestrator(store)
     ask = asks.add(store, lead, 'thing', ASKED, session=lead.session)
     assert [one['id'] for one in asks.waiting(store, OWNER, 'thing')] == [ask['id']]
-    id = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
+    id = floor_orchestrator.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
     assert asks.waiting(store, challenger_key(store, id), 'thing') == []
 
 
 def test_the_hub_refuses_a_challenger_every_tool_that_changes_something(hub: Hub, box: str) -> None:
     store = hub.store
     lead = orchestrator(store)
-    floor.heard(
+    floor_sessions.heard(
         store, 'box', lead.session, {'lines': [{'kind': 'said', 'text': SAID}], 'state': 'idle', 'took': []}
     )
     tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
     ask = asks.add(store, lead, 'thing', ASKED, session=lead.session)
-    id = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
+    id = floor_orchestrator.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
     headers = {'Authorization': f'Bearer {make_key(store, "agent", "challenger", "thing", session=id)}'}
     tools = asyncio.run(make_tools(store, Door(store, Settings(data=store.folder))).list_tools())
     given: dict[str, Any] = {
@@ -300,7 +316,7 @@ def test_every_writing_path_of_the_hub_refuses_a_challenger(hub: Hub, box: str) 
     key: each is refused, and nothing in the store changes."""
     store = hub.store
     lead = orchestrator(store)
-    id = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
+    id = floor_orchestrator.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
     headers = {'Authorization': f'Bearer {make_key(store, "agent", "challenger", "thing", session=id)}'}
     before = {query: store.all(query) for query in QUERIES}
     walked = []
@@ -326,20 +342,22 @@ def test_every_writing_path_of_the_hub_refuses_a_challenger(hub: Hub, box: str) 
 
 def test_the_findings_reach_the_orchestrator_whole_and_once(store: Store, box: str) -> None:
     lead = orchestrator(store)
-    id = floor.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
+    id = floor_orchestrator.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
     does(store)
     words = f'{FINDINGS}\n\nSecond line, with "quotes" and ünïcode.\n' + 'Detail. ' * 400
     finish(store, id, words)
-    floor.end(store, id, 'ended')  # told once, also when the end is said twice
+    floor_sessions.end(store, id, 'ended')  # told once, also when the end is said twice
+    floor_orchestrator.wake(store)  # the round tells it
     told = [text for who, text in the_log(store) if who == 'challenger']
     assert told == [words]
     assert FINDINGS in does(store)['orchestrator']  # what it is told: the words, quoted, with nothing lost
 
 
 def test_a_challenger_that_ends_without_findings_tells_the_orchestrator_once(store: Store, box: str) -> None:
-    id = floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)['id']
-    floor.end(store, id, 'failed', 'out of memory')
-    floor.end(store, id, 'failed', 'out of memory')
+    id = floor_orchestrator.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)['id']
+    floor_sessions.end(store, id, 'failed', 'out of memory')
+    floor_sessions.end(store, id, 'failed', 'out of memory')
+    floor_orchestrator.wake(store)  # the round tells it
     told = [text for who, text in the_log(store) if who == 'challenger']
     assert len(told) == 1 and 'out of memory' in told[0]
 
@@ -349,15 +367,16 @@ def test_findings_wait_for_an_orchestrator_that_may_not_be_woken_and_are_told_th
 ) -> None:
     lead = orchestrator(store)
     store.set('sessions', {'id': lead.session}, state='ended')  # not at work: the next finding wakes it
-    first = floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)['id']
+    first = floor_orchestrator.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)['id']
     finish(store, first, FINDINGS)
-    woken = floor.orchestrator(store, 'thing')
+    floor_orchestrator.wake(store)  # the round tells it, and wakes the orchestrator
+    woken = floor_orchestrator.orchestrator(store, 'thing')
     store.set('sessions', {'id': woken['id']}, state='held')  # on hold, so no longer at work
-    second = floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)['id']
+    second = floor_orchestrator.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)['id']
     finish(store, second, 'A second look: the same point.')
     assert not any('A second look' in text for _, text in the_log(store))  # woken a moment ago: it waits
-    monkeypatch.setattr(floor, 'QUIET', 0)
-    floor.wake(store)
+    monkeypatch.setattr(floor_orchestrator, 'QUIET', 0)
+    floor_orchestrator.wake(store)
     assert 'A second look: the same point.' in [text for _, text in the_log(store)]
 
 
@@ -369,8 +388,8 @@ def test_with_the_stand_in_the_orchestrator_starts_a_challenger_and_the_findings
 ) -> None:
     it = go()
     docs.save(it.store, OWNER, 'thing', DOCUMENT, BODY)
-    floor.talk(it.store, OWNER, 'thing', 'please challenge it')
-    until(lambda: any(who == 'challenger' for who, _ in the_log(it.store)))
+    floor_orchestrator.talk(it.store, OWNER, 'thing', 'please challenge it')
+    until(lambda: told_by_a_round(it.store))
     findings = next(text for who, text in the_log(it.store) if who == 'challenger')
     assert 'I was given the document' in findings and 'please' not in findings
     (challenger,) = [
@@ -384,17 +403,18 @@ def test_with_the_stand_in_the_orchestrator_starts_a_challenger_and_the_findings
 def test_all_that_a_challenger_says_reaches_the_orchestrator_not_only_its_last_line(
     store: Store, box: str
 ) -> None:
-    id = floor.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)['id']
-    floor.heard(
+    id = floor_orchestrator.challenge(store, OWNER, 'thing', DOCUMENT, QUESTION)['id']
+    floor_sessions.heard(
         store,
         'box',
         id,
         {'lines': [{'kind': 'said', 'text': 'First point.'}], 'state': 'working', 'took': []},
     )
-    floor.heard(
+    floor_sessions.heard(
         store, 'box', id, {'lines': [{'kind': 'said', 'text': 'Last point.'}], 'state': 'idle', 'took': []}
     )
-    floor.end(store, id, 'ended')
+    floor_sessions.end(store, id, 'ended')
+    floor_orchestrator.wake(store)  # the round tells it
     told = [text for who, text in the_log(store) if who == 'challenger']
     assert told == ['First point.\n\nLast point.']
 
@@ -406,8 +426,8 @@ def test_a_challenger_whose_files_do_not_serve_does_not_begin_and_the_orchestrat
     monkeypatch.setattr(reading, 'command', lambda git_dir, commit: broken)
     it = go()
     docs.save(it.store, OWNER, 'thing', DOCUMENT, BODY)
-    floor.talk(it.store, OWNER, 'thing', 'please challenge it')
-    until(lambda: any(who == 'challenger' for who, _ in the_log(it.store)))
+    floor_orchestrator.talk(it.store, OWNER, 'thing', 'please challenge it')
+    until(lambda: told_by_a_round(it.store))
     told = next(text for who, text in the_log(it.store) if who == 'challenger')
     assert 'could not be served to the challenger' in told
     assert not any(

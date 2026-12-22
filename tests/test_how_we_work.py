@@ -10,8 +10,9 @@ import pytest
 from conftest import Hub
 from test_boundaries import call, work
 
-from kairos import bring, docs, floor
+from kairos import bring, docs
 from kairos.errors import Refused
+from kairos.floor import sessions as floor_sessions
 from kairos.store import Store, now
 from kairos.who import OWNER, Who
 
@@ -115,9 +116,9 @@ def test_a_person_may_write_how_we_work_over_the_web(hub: Hub, project: str) -> 
 
 def test_a_session_may_not_write_how_we_work_over_the_web(hub: Hub, project: str) -> None:
     """The hub's own PUT road, from a session Kairos started, in several spellings."""
-    floor.hello(hub.store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
+    floor_sessions.hello(hub.store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
     id = work(hub.store, project, 'T-1', role='builder')['id']
-    headers = {'Authorization': f'Bearer {floor.new_key(hub.store, "box", id)}'}
+    headers = {'Authorization': f'Bearer {floor_sessions.new_key(hub.store, "box", id)}'}
     for spelling in ('How-We-Work', 'how-we-work.md', 'how-we-work/x'):
         answer = hub.web.put(
             f'/api/projects/{project}/docs/{spelling}', json={'body': 'Be quick.'}, headers=headers
@@ -128,9 +129,9 @@ def test_a_session_may_not_write_how_we_work_over_the_web(hub: Hub, project: str
 
 def test_a_session_may_not_write_how_we_work_by_a_tool(hub: Hub, project: str) -> None:
     """The write_document road of the tools, from a session Kairos started."""
-    floor.hello(hub.store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
+    floor_sessions.hello(hub.store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
     id = work(hub.store, project, 'T-1', role='builder')['id']
-    headers = {'Authorization': f'Bearer {floor.new_key(hub.store, "box", id)}'}
+    headers = {'Authorization': f'Bearer {floor_sessions.new_key(hub.store, "box", id)}'}
     went, said = call(hub, 'write_document', headers, project=project, path='HOW-We-work', body='Be quick.')
     assert not went and 'says how the project works' in said
     assert not has_doc(hub.store, project, 'how-we-work')

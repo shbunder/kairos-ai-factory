@@ -14,7 +14,8 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 
-from kairos import asks, docs, floor, projects, screens, tickets
+from kairos import asks, docs, projects, screens, tickets
+from kairos.floor import sessions
 from kairos.store import Store, now
 from kairos.who import OWNER, make_key
 
@@ -183,10 +184,10 @@ def test_a_picture_reaches_a_screen(store: Store, address: str, project: str, tm
 def test_a_session_of_the_factory_needs_to_say_nothing_about_itself(
     store: Store, address: str, project: str
 ) -> None:
-    floor.hello(store, 'box', {'agents': ['claude-code']})
+    sessions.hello(store, 'box', {'agents': ['claude-code']})
     tickets.add(store, OWNER, project, 'Paint', key='T-1')
-    id = floor.start(store, OWNER, project, 'T-1')['id']
-    key = floor.new_key(store, 'box', id)
+    id = sessions.start(store, OWNER, project, 'T-1')['id']
+    key = sessions.new_key(store, 'box', id)
     assert use(address, key, 'project')['id'] == project
     use(address, key, 'ask_owner', question='Which blue?', options=opts('Navy', 'Sky'))
     ask = asks.waiting(store, OWNER)[0]

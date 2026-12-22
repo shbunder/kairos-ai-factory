@@ -6,9 +6,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-from kairos import __version__, floor, tickets
+from kairos import __version__, tickets
 from kairos.cli import main
 from kairos.errors import Refused
+from kairos.floor import jobs
+from kairos.floor import sessions as floor_sessions
 from kairos.runner import config
 from kairos.runner.run import Runner
 from kairos.store import Store
@@ -38,11 +40,11 @@ def test_a_key_the_factory_does_not_know_is_one_line_and_a_failed_exit(
 def test_a_session_stopped_before_it_had_its_key_says_one_plain_sentence(
     store: Store, address: str, project: str, tmp_path: Path
 ) -> None:
-    floor.hello(store, 'box', {'agents': ['claude-code'], 'runner': __version__})
+    floor_sessions.hello(store, 'box', {'agents': ['claude-code'], 'runner': __version__})
     tickets.add(store, OWNER, project, 'One', key='T-1')
-    id = floor.start(store, OWNER, project, 'T-1')['id']
-    assert floor.take(store, 'box')  # the machine has the start, and has not asked for its key yet
-    floor.stop(store, OWNER, id)  # the owner stops it at once
+    id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
+    assert jobs.take(store, 'box')  # the machine has the start, and has not asked for its key yet
+    floor_sessions.stop(store, OWNER, id)  # the owner stops it at once
     key = make_key(store, 'machine', 'box')
     told = config.Config(address, key, ('github.com/someone/*',), root=tmp_path / 'kairos')
     runner = Runner(told, {})

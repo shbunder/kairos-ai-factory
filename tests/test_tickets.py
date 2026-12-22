@@ -1,8 +1,10 @@
 import pytest
 from conftest import AGENT
 
-from kairos import floor, projects, tickets
+from kairos import projects, tickets
 from kairos.errors import Refused
+from kairos.floor import sessions as floor_sessions
+from kairos.floor import shared
 from kairos.store import Store, now
 from kairos.who import OWNER, Who
 
@@ -126,14 +128,16 @@ def test_a_project_is_found_by_any_spelling_of_its_repository(store: Store, proj
 def test_taking_a_ticket_over_clears_it_from_who_had_it(store: Store, project: str) -> None:
     tickets.add(store, OWNER, 'thing', 'Something', key='T-1', state='ready')
     seen = [{'id': name, 'state': 'idle', 'repo': 'github.com/someone/thing'} for name in ('old', 'new')]
-    floor.report(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'sessions': seen})
+    floor_sessions.report(
+        store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'sessions': seen}
+    )
     tickets.claim(store, AGENT, 'thing', 'T-1', 'old')
     tickets.move(store, OWNER, 'thing', 'T-1', 'ready')
-    assert floor.session(store, 'old')['ticket'] is None
+    assert shared.session(store, 'old')['ticket'] is None
     tickets.claim(store, AGENT, 'thing', 'T-1', 'old')
     store.run("UPDATE tickets SET session = NULL WHERE key = 'T-1'")
     tickets.claim(store, AGENT, 'thing', 'T-1', 'new')
-    assert (floor.session(store, 'old')['ticket'], floor.session(store, 'new')['ticket']) == (None, 'T-1')
+    assert (shared.session(store, 'old')['ticket'], shared.session(store, 'new')['ticket']) == (None, 'T-1')
 
 
 def test_a_session_started_on_a_ticket_keeps_it(store: Store, project: str) -> None:

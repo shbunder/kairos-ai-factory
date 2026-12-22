@@ -157,7 +157,8 @@ GROWN = (
     ('asks', 'members', 'INTEGER NOT NULL DEFAULT 0'),
     # What each option means, in the order of `options`: one sentence under its label on the card.
     ('asks', 'explains', "TEXT NOT NULL DEFAULT '[]'"),
-    # On its way: the job that brings the answer: see floor.on_its_way. `waits` is no longer read or written.
+    # On its way: the job that brings the answer: see on_its_way in floor/orchestrator.py.
+    # `waits` is no longer read or written.
     ('asks', 'job', "TEXT NOT NULL DEFAULT ''"),
     # The number the owner names a question by, counted in its project; 0: from before questions had one.
     ('asks', 'number', 'INTEGER NOT NULL DEFAULT 0'),
@@ -195,7 +196,8 @@ GROWN = (
     # `reached` once it used all of one. NULL: it is not on a schedule.
     ('sessions', 'schedule', 'TEXT'),
     ('sessions', 'most', "TEXT NOT NULL DEFAULT '{}'"),
-    # Of a failed session: why, as one word the hub acts on (see floor.FAILED_FOR). Empty: it did not fail.
+    # Of a failed session: why, as one word the hub acts on (see FAILED_FOR in floor/sessions.py).
+    # Empty: it did not fail.
     ('sessions', 'failed_for', "TEXT NOT NULL DEFAULT ''"),
     # The session on a schedule that added it.
     ('tickets', 'found_by', "TEXT NOT NULL DEFAULT ''"),

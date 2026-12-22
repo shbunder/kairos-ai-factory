@@ -9,7 +9,8 @@ import httpx
 import pytest
 from conftest import Floor, until
 
-from kairos import floor, tickets
+from kairos import tickets
+from kairos.floor import sessions as floor_sessions
 from kairos.runner import run as run_module
 from kairos.who import OWNER
 
@@ -19,7 +20,7 @@ def test_an_end_the_hub_missed_is_told_again_with_the_next_report(
 ) -> None:
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     it.reaches(id, 'working')
     until(lambda: id in it.runner.running)
     real_post = it.runner.post
@@ -48,7 +49,7 @@ def test_lines_the_hub_missed_come_before_the_next_ones(
 ) -> None:
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     it.reaches(id, 'working')
     until(lambda: id in it.runner.running)
     real_post = it.runner.post
@@ -122,7 +123,7 @@ def test_a_turn_the_hub_took_and_whose_answer_was_lost_is_counted_once(
     its own: 0.5 and 0.2 give 0.7."""
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     before = settled_cost(it, id)
     faults = hub_faults(it, monkeypatch)
     faults['lost'] = 1  # the first answer is lost; the second attempt in this tell sends the same report
@@ -140,7 +141,7 @@ def test_a_turn_taken_and_kept_is_counted_once_when_told_again(
     parts. Told again, the turn the hub had already counted adds nothing, and the next one adds once."""
     it = go()
     tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     before = settled_cost(it, id)
     faults = hub_faults(it, monkeypatch)
     faults['lost'] = 1

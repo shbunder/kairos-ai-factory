@@ -71,7 +71,7 @@ def had_sign_in(given: str) -> bool:
 
 # What a database already holds
 
-TOLD = 'You work in the repository '  # as floor.py tells a session, with a name and the address after it
+TOLD = 'You work in the repository '  # as floor/words.py tells a session: with a name and the address after
 TOOK = 'sign-in taken out of '  # a mark, with the name of the repository: asks.py tells the owner, once
 # How far a database is, in its `user_version`: not looked at, its file still to be written anew, or done.
 NEW, TO_WRITE, DONE = 0, 1, 2

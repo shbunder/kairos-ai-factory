@@ -17,8 +17,12 @@ from pathlib import Path
 import pytest
 from conftest import Floor, until
 
-from kairos import asks, floor, hearing, projects, spoken, tickets
+from kairos import asks, hearing, projects, spoken, tickets
 from kairos.errors import Refused
+from kairos.floor import jobs as floor_jobs
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import sessions as floor_sessions
+from kairos.floor import shared
 from kairos.runner import session as session_module
 from kairos.runner.agents import Heard, Order
 from kairos.runner.agents.claude_code import ClaudeCode
@@ -36,7 +40,7 @@ class Case:
 
     def __init__(self, store: Store, who: str, kind: str) -> None:
         self.store, self.who, self.kind = store, who, kind
-        floor.hello(store, 'box', BOX)
+        floor_sessions.hello(store, 'box', BOX)
         if who == 'ticket':
             tickets.add(store, OWNER, 'thing', 'Something', key='T-1')
         self.id = self.begin(WORDS if kind == 'start' else 'Hello')
@@ -47,27 +51,29 @@ class Case:
 
     def begin(self, words: str) -> str:
         if self.who == 'lead':
-            floor.talk(self.store, OWNER, 'thing', words)
-            return (floor.orchestrator(self.store, 'thing') or {})['id']
-        return floor.start(self.store, OWNER, 'thing', 'T-1', words=words)['id']
+            floor_orchestrator.talk(self.store, OWNER, 'thing', words)
+            return (floor_orchestrator.orchestrator(self.store, 'thing') or {})['id']
+        return floor_sessions.start(self.store, OWNER, 'thing', 'T-1', words=words)['id']
 
     def talk(self, words: str) -> None:
-        floor.say(self.store, OWNER, self.id, words)
+        floor_orchestrator.say(self.store, OWNER, self.id, words)
 
     def takes(self) -> list[Row]:
-        return floor.take(self.store, 'box')
+        return floor_jobs.take(self.store, 'box')
 
     def does(self) -> list[Row]:
         jobs = self.takes()
         for job in jobs:
-            floor.heard(self.store, 'box', job['session'], {'state': 'working', 'took': []})
-            floor.finished(self.store, 'box', job['id'])
+            floor_sessions.heard(self.store, 'box', job['session'], {'state': 'working', 'took': []})
+            floor_jobs.finished(self.store, 'box', job['id'])
         return jobs
 
     def sign(self) -> None:
         """The agent did something after all it was given."""
         given = [job['id'] for job in hearing.of_session(self.store, self.id)]
-        floor.heard(self.store, 'box', self.id, {'lines': [{'kind': 'tool', 'text': 'x'}], 'took': given})
+        floor_sessions.heard(
+            self.store, 'box', self.id, {'lines': [{'kind': 'tool', 'text': 'x'}], 'took': given}
+        )
 
     @property
     def job(self) -> Row:
@@ -89,9 +95,9 @@ class Case:
             return '' if not new else 'maybe' if '] Maybe told before.' in new[0] else 'new'
         before, there, _ = text.partition(WORDS)
         assert text.count(WORDS) < 2
-        marks = (floor.TOLD_AGAIN, floor.MAYBE_HEARD, floor.UNHEARD)
+        marks = (shared.TOLD_AGAIN, shared.MAYBE_HEARD, shared.UNHEARD)
         last = max(marks, key=before.rfind)
-        return '' if not there else 'maybe' if last in before and last != floor.UNHEARD else 'new'
+        return '' if not there else 'maybe' if last in before and last != shared.UNHEARD else 'new'
 
 
 # The states, as a machine brings them about
@@ -111,7 +117,7 @@ def passed_on(case: Case) -> None:
 
 def again(case: Case) -> None:
     case.takes()
-    floor.hello(case.store, 'box', BOX)
+    floor_sessions.hello(case.store, 'box', BOX)
 
 
 def again_taken(case: Case) -> None:
@@ -154,11 +160,11 @@ def nothing(case: Case) -> None:
 
 
 def stop(case: Case) -> None:
-    floor.stop(case.store, OWNER, case.id)
+    floor_sessions.stop(case.store, OWNER, case.id)
 
 
 def restart(case: Case) -> None:
-    floor.hello(case.store, 'box', BOX)
+    floor_sessions.hello(case.store, 'box', BOX)
 
 
 def stop_restart(case: Case) -> None:
@@ -172,12 +178,12 @@ def restart_stop(case: Case) -> None:
 
 
 def dies(case: Case) -> None:
-    floor.heard(case.store, 'box', case.id, {'state': 'failed', 'waiting': 'exit 1', 'took': []})
+    floor_sessions.heard(case.store, 'box', case.id, {'state': 'failed', 'waiting': 'exit 1', 'took': []})
 
 
 def job_fails(case: Case) -> None:
     for job in hearing.of_session(case.store, case.id, hearing.IN_HAND):
-        floor.finished(case.store, 'box', job['id'], 'no network')
+        floor_jobs.finished(case.store, 'box', job['id'], 'no network')
 
 
 def stop_then_job_fails(case: Case) -> None:
@@ -192,7 +198,7 @@ def job_lost(case: Case) -> None:
 
 
 def machine_leaves(case: Case) -> None:
-    floor.leave(case.store, 'box')
+    floor_sessions.leave(case.store, 'box')
 
 
 # What the same session is told after it, and what the next one is told once that session is over.
@@ -268,14 +274,14 @@ def test_each_state_with_each_event(
     assert case.told(jobs, case.id) == same
     if 'stop' in event.__name__:  # it is opened for nothing more
         assert {job['kind'] for job in jobs} <= {'stop'}
-    floor.end(store, case.id, 'ended')
+    floor_sessions.end(store, case.id, 'ended')
     fresh = case.begin('And the door')
     jobs = case.does()
     assert case.told(jobs, fresh) == next_one and case.told(jobs, case.id) == ''
     # That one took them, or there was nothing to take: nobody after it is told.
     case.id = fresh
     case.sign()
-    floor.end(store, fresh, 'ended')
+    floor_sessions.end(store, fresh, 'ended')
     after = case.begin('The last')
     assert case.told(case.does(), after) == ''
 
@@ -297,27 +303,27 @@ def test_only_the_table_changes_the_state_of_a_job() -> None:
 def test_words_that_went_along_share_the_fate_of_that_job(store: Store, project: str, who: str) -> None:
     projects.update(store, OWNER, project, settings={'builder_starts_per_ticket': 20})
     case = Case(store, who, 'start')
-    floor.end(store, case.id, 'ended')  # missed: nobody can have heard them
+    floor_sessions.end(store, case.id, 'ended')  # missed: nobody can have heard them
     for given, expected in ((False, 'new'), (False, 'new'), (True, 'new'), (True, 'maybe'), (False, 'maybe')):
         case.id = case.begin('Next')
         jobs = case.does() if given else case.takes()
         assert case.told(jobs, case.id) == expected
         if not given:  # this one never gets them either
             job_fails(case)
-        floor.end(store, case.id, 'ended')
+        floor_sessions.end(store, case.id, 'ended')
     case.id = case.begin('Next')
     assert case.told(case.does(), case.id) == 'maybe'
     case.sign()
-    floor.end(store, case.id, 'ended')
+    floor_sessions.end(store, case.id, 'ended')
     fresh = case.begin('Next')
     assert case.told(case.does(), fresh) == ''
 
 
 def test_words_for_one_ticket_are_not_told_on_another(store: Store, project: str) -> None:
     case = Case(store, 'ticket', 'start')
-    floor.end(store, case.id, 'ended')  # missed: they are for the next one on T-1
+    floor_sessions.end(store, case.id, 'ended')  # missed: they are for the next one on T-1
     tickets.add(store, OWNER, project, 'Something else', key='T-2')
-    other = floor.start(store, OWNER, project, 'T-2', words='Next')['id']
+    other = floor_sessions.start(store, OWNER, project, 'T-2', words='Next')['id']
     assert case.told(case.does(), other) == ''
     fresh = case.begin('Next')
     assert case.told(case.does(), fresh) == 'new'
@@ -329,7 +335,7 @@ def test_what_is_marked_stands_in_the_order_it_was_said(store: Store, project: s
     case.talk('No, blue')
     stop(case)
     case.does()
-    floor.end(store, case.id, 'ended')
+    floor_sessions.end(store, case.id, 'ended')
     case.begin('And the door')
     (job,) = case.takes()
     above, _, owners = job['prompt'].partition(spoken.OWNERS)
@@ -346,7 +352,7 @@ def test_that_the_machine_restarted_is_no_news_to_the_next(store: Store, project
     case.does()
     restart(case)
     assert spoken.SAYS['restarted'] in case.does()[-1]['text']
-    floor.end(store, case.id, 'ended')
+    floor_sessions.end(store, case.id, 'ended')
     case.begin('And the door')
     (job,) = case.takes()
     assert spoken.SAYS['restarted'] not in job['prompt'] and 'Hello' in job['prompt']
@@ -357,14 +363,14 @@ def test_a_job_offered_twice_is_the_same_job(store: Store, project: str) -> None
     old = Case(store, 'ticket', 'start')
     old.does()
     old.sign()
-    floor.end(store, old.id, 'ended')
+    floor_sessions.end(store, old.id, 'ended')
     case = Case.__new__(Case)
     case.store, case.who, case.id = store, 'ticket', old.begin('Next')
     (first,) = case.takes()
-    floor._job(store, 'box', 'kept', old.id, {}, hearing.said([WORDS]), hearing.MISSED)
+    shared._job(store, 'box', 'kept', old.id, {}, hearing.said([WORDS]), hearing.MISSED)
     job_lost(case)
     assert case.takes() == [first]
-    floor.end(store, case.id, 'ended')
+    floor_sessions.end(store, case.id, 'ended')
     fresh = case.begin('The last')
     assert case.told(case.takes(), fresh) == 'new'
 
@@ -384,7 +390,7 @@ def test_late_news_of_a_job_does_not_take_it_from_the_new_runner(store: Store, p
     case = Case(store, 'ticket', 'say')
     (job,) = case.takes()
     restart(case)
-    floor.finished(store, 'box', job['id'])
+    floor_jobs.finished(store, 'box', job['id'])
     assert case.told(case.takes(), case.id) == 'maybe'
 
 
@@ -392,7 +398,7 @@ def test_after_a_stop_that_failed_the_session_still_gets_what_waited(store: Stor
     case = Case(store, 'ticket', 'say')
     stop(case)
     (job,) = case.takes()
-    floor.finished(store, 'box', job['id'], 'it would not')
+    floor_jobs.finished(store, 'box', job['id'], 'it would not')
     assert case.told(case.takes(), case.id) == 'new'
 
 
@@ -400,7 +406,7 @@ def test_a_runner_that_does_not_know_what_was_read_leaves_it_in_doubt(store: Sto
     """Its turn may have been one that the agent began by itself."""
     case = Case(store, 'ticket', 'start')
     (job,) = case.does()
-    floor.heard(store, 'box', case.id, {'state': 'idle', 'given': [job['id']]})
+    floor_sessions.heard(store, 'box', case.id, {'state': 'idle', 'given': [job['id']]})
     assert case.job['state'] == hearing.MAYBE
     fresh = case.begin('And the door')
     assert case.told(case.does(), fresh) == 'maybe'
@@ -409,8 +415,8 @@ def test_a_runner_that_does_not_know_what_was_read_leaves_it_in_doubt(store: Sto
 def test_one_that_was_given_its_words_and_said_nothing_hears_of_a_restart(store: Store, project: str) -> None:
     case = Case(store, 'lead', 'start')
     (job,) = case.takes()
-    floor.finished(store, 'box', job['id'])
-    assert floor.session(store, case.id)['state'] == 'queued'
+    floor_jobs.finished(store, 'box', job['id'])
+    assert shared.session(store, case.id)['state'] == 'queued'
     restart(case)
     assert case.told(case.does(), case.id) == 'maybe'
 
@@ -418,7 +424,7 @@ def test_one_that_was_given_its_words_and_said_nothing_hears_of_a_restart(store:
 def test_an_answer_nobody_waits_for_is_settled_at_once(store: Store, project: str) -> None:
     one = asks.add(store, KAIROS, project, 'This project is full.', says='day_full')
     asks.answer(store, OWNER, one['id'], 'Seen')
-    floor.tell_answers(store)
+    floor_orchestrator.tell_answers(store)
     assert asks.get(store, one['id'])['told'] == 1 and store.all('SELECT 1 FROM jobs') == []
 
 
@@ -427,17 +433,17 @@ def test_an_answer_nobody_waits_for_is_settled_at_once(store: Store, project: st
 
 def test_one_that_comes_back_is_not_opened_beside_the_fresh_one(store: Store, project: str) -> None:
     case = Case(store, 'lead', 'say')
-    key = floor.new_key(store, 'box', case.id)
+    key = floor_sessions.new_key(store, 'box', case.id)
     case.takes()
     stop(case)
     store.run('UPDATE machines SET seen = 0')
-    floor.hello(store, 'mac', BOX)
-    floor.talk(store, OWNER, project, 'And the door')
-    (job,) = floor.take(store, 'mac')
+    floor_sessions.hello(store, 'mac', BOX)
+    floor_orchestrator.talk(store, OWNER, project, 'And the door')
+    (job,) = floor_jobs.take(store, 'mac')
     assert case.told([job], job['session']) == 'maybe'
-    assert floor.session(store, case.id)['state'] == 'ended' and who_has(store, key) is None
-    floor.hello(store, 'box', BOX)
-    assert [(job['kind'], job['session']) for job in floor.take(store, 'box')] == [('stop', case.id)]
+    assert shared.session(store, case.id)['state'] == 'ended' and who_has(store, key) is None
+    floor_sessions.hello(store, 'box', BOX)
+    assert [(job['kind'], job['session']) for job in floor_jobs.take(store, 'box')] == [('stop', case.id)]
 
 
 def test_a_machine_that_asks_for_work_is_on(store: Store, project: str) -> None:
@@ -445,17 +451,17 @@ def test_a_machine_that_asks_for_work_is_on(store: Store, project: str) -> None:
     case.does()
     case.sign()
     stop(case)
-    floor.talk(store, OWNER, project, 'And the door')
+    floor_orchestrator.talk(store, OWNER, project, 'And the door')
     store.run('UPDATE machines SET seen = seen - 90')
-    assert [job['kind'] for job in floor.take(store, 'box')] == ['stop']
-    assert floor.take(store, 'box') == []
+    assert [job['kind'] for job in floor_jobs.take(store, 'box')] == ['stop']
+    assert floor_jobs.take(store, 'box') == []
 
 
 def test_a_stop_that_was_done_makes_way_also_when_that_news_got_lost(store: Store, project: str) -> None:
     case = Case(store, 'lead', 'start')
     case.does()
     stop(case)
-    floor.talk(store, OWNER, project, 'And the door')
+    floor_orchestrator.talk(store, OWNER, project, 'And the door')
     assert [job['kind'] for job in case.does()] == ['stop']
     assert [job['kind'] for job in case.does()] == ['start']
 
@@ -465,11 +471,11 @@ def test_a_stop_that_was_done_frees_the_ticket_also_when_that_news_got_lost(
 ) -> None:
     case = Case(store, 'ticket', 'start')
     case.does()
-    key = floor.new_key(store, 'box', case.id)
+    key = floor_sessions.new_key(store, 'box', case.id)
     stop(case)
     assert tickets.get(store, project, 'T-1')['session'] == case.id  # no machine stopped it yet
     assert [job['kind'] for job in case.does()] == ['stop']
-    assert floor.session(store, case.id)['state'] == 'ended' and who_has(store, key) is None
+    assert shared.session(store, case.id)['state'] == 'ended' and who_has(store, key) is None
     assert tickets.get(store, project, 'T-1')['session'] is None
     fresh = case.begin('And the door')
     assert case.told(case.does(), fresh) == 'maybe'
@@ -481,10 +487,10 @@ def test_an_old_stop_does_not_end_one_that_was_woken_up_since(store: Store, proj
     case.does()
     stop(case)
     (job,) = case.takes()
-    floor.heard(store, 'box', case.id, {'state': 'ended'})
+    floor_sessions.heard(store, 'box', case.id, {'state': 'ended'})
     case.talk('Go on')
-    floor.finished(store, 'box', job['id'])
-    assert floor.session(store, case.id)['state'] == 'starting'
+    floor_jobs.finished(store, 'box', job['id'])
+    assert shared.session(store, case.id)['state'] == 'starting'
     assert tickets.get(store, project, 'T-1')['session'] == case.id
 
 
@@ -495,15 +501,15 @@ def test_an_old_stop_does_not_end_one_that_is_at_work_again_and_about_to_be_stop
     case.does()
     stop(case)
     (old,) = case.takes()
-    floor.heard(store, 'box', case.id, {'state': 'ended'})
+    floor_sessions.heard(store, 'box', case.id, {'state': 'ended'})
     case.talk('Go on')
     case.does()
     stop(case)
-    floor.finished(store, 'box', old['id'])
-    assert floor.session(store, case.id)['state'] == 'working'  # its program runs: no machine took that stop
+    floor_jobs.finished(store, 'box', old['id'])
+    assert shared.session(store, case.id)['state'] == 'working'  # its program runs: no machine took that stop
     assert tickets.get(store, project, 'T-1')['session'] == case.id
     assert [job['kind'] for job in case.does()] == ['stop']  # and this one is about the program that runs
-    assert floor.session(store, case.id)['state'] == 'ended'
+    assert shared.session(store, case.id)['state'] == 'ended'
     assert tickets.get(store, project, 'T-1')['session'] is None
 
 
@@ -517,10 +523,10 @@ def test_an_old_stop_does_not_end_one_that_goes_on_after_the_newest_stop_failed(
     (old,) = case.takes()
     stop(case)
     (new,) = case.takes()
-    floor.finished(store, 'box', new['id'], 'no such program')
+    floor_jobs.finished(store, 'box', new['id'], 'no such program')
     assert [job['kind'] for job in case.does()] == ['say']
-    floor.finished(store, 'box', old['id'])
-    assert floor.session(store, case.id)['state'] == 'working'
+    floor_jobs.finished(store, 'box', old['id'])
+    assert shared.session(store, case.id)['state'] == 'working'
     assert tickets.get(store, project, 'T-1')['session'] == case.id
 
 
@@ -529,11 +535,11 @@ def test_no_key_for_one_that_is_being_stopped(store: Store, project: str) -> Non
     case.takes()
     stop(case)
     with pytest.raises(Refused, match='being stopped'):
-        floor.new_key(store, 'box', case.id)
+        floor_sessions.new_key(store, 'box', case.id)
     job_fails(case)
-    assert floor.session(store, case.id)['state'] == 'queued'  # not failed: the stop ends it
-    floor.heard(store, 'box', case.id, {'state': 'ended'})
-    assert floor.session(store, case.id)['state'] == 'ended'
+    assert shared.session(store, case.id)['state'] == 'queued'  # not failed: the stop ends it
+    floor_sessions.heard(store, 'box', case.id, {'state': 'ended'})
+    assert shared.session(store, case.id)['state'] == 'ended'
 
 
 def test_stop_of_one_whose_start_a_machine_has_is_sent_to_that_machine(store: Store, project: str) -> None:
@@ -553,10 +559,10 @@ class Place:
         self.keys: dict[str, str] = {}
         self.hand: list[Row] = []
         self.given: list[str] = []
-        floor.hello(store, name, {**BOX, 'name': name})
+        floor_sessions.hello(store, name, {**BOX, 'name': name})
 
     def take(self) -> None:
-        self.hand += floor.take(self.store, self.name)
+        self.hand += floor_jobs.take(self.store, self.name)
 
     def work(self, how: str) -> None:
         if not self.hand:
@@ -565,35 +571,39 @@ class Place:
         id = job['session']
         if job['kind'] == 'stop':
             self.open.pop(id, None)
-            floor.heard(self.store, self.name, id, {'state': 'ended'})
+            floor_sessions.heard(self.store, self.name, id, {'state': 'ended'})
         else:
             try:
                 if how == 'broken':
                     raise Refused('no network')
                 if id not in self.open:
-                    self.keys[id] = floor.new_key(self.store, self.name, id)
+                    self.keys[id] = floor_sessions.new_key(self.store, self.name, id)
                     self.open[id] = []
-                floor.heard(self.store, self.name, id, {'state': 'working', 'took': []})
+                floor_sessions.heard(self.store, self.name, id, {'state': 'working', 'took': []})
                 self.open[id].append(job)
                 self.given.append(job.get('prompt') or job['text'])
             except Refused as no:
                 error = no.said
         if how != 'lost':
-            floor.finished(self.store, self.name, job['id'], error)
+            floor_jobs.finished(self.store, self.name, job['id'], error)
 
     def sign(self, heard: list[str]) -> None:
         for id, jobs in self.open.items():
             heard += [job.get('prompt') or job['text'] for job in jobs]
-            floor.heard(self.store, self.name, id, {'state': 'turn', 'took': [job['id'] for job in jobs]})
+            floor_sessions.heard(
+                self.store, self.name, id, {'state': 'turn', 'took': [job['id'] for job in jobs]}
+            )
 
     def die(self) -> None:
         for id in list(self.open)[:1]:
             del self.open[id]
-            floor.heard(self.store, self.name, id, {'state': 'failed', 'waiting': 'exit 1', 'took': []})
+            floor_sessions.heard(
+                self.store, self.name, id, {'state': 'failed', 'waiting': 'exit 1', 'took': []}
+            )
 
     def restart(self) -> None:
         self.open, self.hand, self.on = {}, [], True
-        floor.hello(self.store, self.name, {**BOX, 'name': self.name})
+        floor_sessions.hello(self.store, self.name, {**BOX, 'name': self.name})
 
     def off(self) -> None:
         self.on = False
@@ -612,15 +622,15 @@ class Days:
     def talk(self) -> None:
         word = f'<word {len(self.said)}>'
         try:
-            floor.talk(self.store, OWNER, 'thing', word)
+            floor_orchestrator.talk(self.store, OWNER, 'thing', word)
         except Refused:
             assert not any(place.on for place in self.places)
         else:
             self.said.append(word)
 
     def stop(self) -> None:
-        if one := floor.orchestrator(self.store, 'thing'):
-            floor.stop(self.store, OWNER, one['id'])
+        if one := floor_orchestrator.orchestrator(self.store, 'thing'):
+            floor_sessions.stop(self.store, OWNER, one['id'])
 
     def hub_restarts(self) -> None:
         """The machines go on, and call the new one."""
@@ -702,7 +712,7 @@ class Stops:
         self.came: dict[str, str | None] = {}  # of each job; None while it is in hand
         self.sent: list[tuple[str, str]] = []  # reports of jobs: each may arrive later, or once more
         self.good = False  # nothing gets lost any more
-        floor.hello(store, 'box', BOX)
+        floor_sessions.hello(store, 'box', BOX)
         tickets.add(store, OWNER, 'thing', 'Something', key='T-1')
 
     def chance(self, of: float) -> bool:
@@ -712,21 +722,21 @@ class Stops:
 
     def start(self) -> None:
         if tickets.get(self.store, 'thing', 'T-1')['session'] is None:
-            self.ids.append(floor.start(self.store, OWNER, 'thing', 'T-1')['id'])
+            self.ids.append(floor_sessions.start(self.store, OWNER, 'thing', 'T-1')['id'])
 
     def say(self) -> None:
         if self.ids:
             with contextlib.suppress(Refused):  # it is being stopped, or another has the ticket
-                floor.say(self.store, OWNER, self.dice.choice(self.ids[-2:]), 'Go on')
+                floor_orchestrator.say(self.store, OWNER, self.dice.choice(self.ids[-2:]), 'Go on')
 
     def stop(self) -> None:
         if self.ids:
-            floor.stop(self.store, OWNER, self.ids[-1])
+            floor_sessions.stop(self.store, OWNER, self.ids[-1])
 
     # The machine
 
     def take(self) -> None:
-        for job in floor.take(self.store, 'box'):
+        for job in floor_jobs.take(self.store, 'box'):
             if job['id'] not in self.came:
                 self.came[job['id']] = None
                 self.hand.append(job)
@@ -737,14 +747,14 @@ class Stops:
         self.sent.append((job, self.came[job] or ''))
         # That words could not be given arrives at once: what it does when it is late is not about a stop.
         if self.came[job] or not self.chance(0.4):
-            floor.finished(self.store, 'box', *self.sent[-1])
+            floor_jobs.finished(self.store, 'box', *self.sent[-1])
 
     def late(self) -> None:
         if self.sent:
-            floor.finished(self.store, 'box', *self.dice.choice(self.sent[-5:]))
+            floor_jobs.finished(self.store, 'box', *self.dice.choice(self.sent[-5:]))
 
     def tell(self, id: str, state: str) -> str:
-        return '' if self.chance(0.4) else floor.heard(self.store, 'box', id, {'state': state})
+        return '' if self.chance(0.4) else floor_sessions.heard(self.store, 'box', id, {'state': state})
 
     def work(self) -> None:
         if not self.hand:
@@ -761,9 +771,9 @@ class Stops:
                 if id not in self.open:
                     if self.chance(0.1):
                         raise Refused('no network')
-                    floor.new_key(self.store, 'box', id)
+                    floor_sessions.new_key(self.store, 'box', id)
                     self.tell(id, 'starting')
-                if self.tell(id, 'working') in floor.OVER:
+                if self.tell(id, 'working') in shared.OVER:
                     raise Refused('It is over.')
                 self.open.add(id)
             except Refused as no:
@@ -773,23 +783,23 @@ class Stops:
 
     def turn(self) -> None:
         for id in list(self.open):
-            if floor.heard(self.store, 'box', id, {'state': 'turn'}) == 'closing':
+            if floor_sessions.heard(self.store, 'box', id, {'state': 'turn'}) == 'closing':
                 self.open.discard(id)
-                floor.heard(self.store, 'box', id, {'state': 'idle'})
+                floor_sessions.heard(self.store, 'box', id, {'state': 'idle'})
 
     def time_passes(self) -> None:
         self.store.run('UPDATE jobs SET taken = taken - 60')
 
     def restart(self) -> None:
         self.open, self.hand, self.came = set(), [], {}
-        floor.hello(self.store, 'box', BOX)
+        floor_sessions.hello(self.store, 'box', BOX)
 
     # What must hold
 
     def check(self) -> None:
         has = tickets.get(self.store, 'thing', 'T-1')['session']
         for id in self.ids:
-            over = floor.session(self.store, id)['state'] in floor.OVER
+            over = shared.session(self.store, id)['state'] in shared.OVER
             assert not (over and id in self.open), 'its program runs, and it is called over'
             assert over == (has != id), 'it has its ticket as long as it is not over'
 
@@ -802,7 +812,7 @@ class Stops:
                 self.work()
         self.good = False
         self.check()
-        at_work = {id for id in self.ids if floor.session(self.store, id)['state'] not in floor.OVER}
+        at_work = {id for id in self.ids if shared.session(self.store, id)['state'] not in shared.OVER}
         assert at_work == self.open, 'one whose program is gone is over, and its ticket is free'
 
 
@@ -825,8 +835,8 @@ def test_whatever_gets_lost_around_a_stop_a_session_is_over_when_its_program_is(
 
 
 def begin(it: Floor, words: str) -> str:
-    floor.talk(it.store, OWNER, 'thing', words)
-    return (floor.orchestrator(it.store, 'thing') or {})['id']
+    floor_orchestrator.talk(it.store, OWNER, 'thing', words)
+    return (floor_orchestrator.orchestrator(it.store, 'thing') or {})['id']
 
 
 def owners(it: Floor, id: str) -> str:
@@ -864,7 +874,7 @@ def test_stop_while_its_program_is_being_opened(
     monkeypatch.setattr(Runner, 'post', slow_post)
     old = begin(it, WORDS)
     until(lambda: opening)
-    floor.stop(it.store, OWNER, old)
+    floor_sessions.stop(it.store, OWNER, old)
     fresh = begin(it, 'And the door')
     opening.append('go on')
     it.reaches(fresh, 'idle')

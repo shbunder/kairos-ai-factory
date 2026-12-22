@@ -9,8 +9,10 @@ from conftest import BOX, Hub, People, opts, orchestrator, orchestrator_key
 from test_boundaries import call
 from test_spoken import parts
 
-from kairos import asks, floor, projects, tickets
+from kairos import asks, projects, tickets
 from kairos.errors import Refused
+from kairos.floor import ceilings, sessions
+from kairos.floor import orchestrator as floor_orchestrator
 from kairos.store import Row, Store
 from kairos.who import KAIROS, OWNER, Who, who_has
 
@@ -23,14 +25,14 @@ def ask(store: Store, who: Who, project: str = 'thing', question: str = 'One lis
 
 def started(store: Store, key: str, role: str = '') -> Who:
     """A session Kairos started on a ticket, as it comes with the key its machine got for it."""
-    floor.hello(store, 'box', BOX)
+    sessions.hello(store, 'box', BOX)
     tickets.add(store, OWNER, 'thing', 'Work', key=key, state='ready')
-    one = floor.start(store, OWNER, 'thing', key, role)
-    return who_has(store, floor.new_key(store, 'box', one['id'])) or pytest.fail('no key')
+    one = sessions.start(store, OWNER, 'thing', key, role)
+    return who_has(store, sessions.new_key(store, 'box', one['id'])) or pytest.fail('no key')
 
 
 def chat(store: Store, project: str = 'thing') -> list[tuple[str, str]]:
-    return [(m['who'], m['text']) for m in floor.thread(store, OWNER, project)]
+    return [(m['who'], m['text']) for m in floor_orchestrator.thread(store, OWNER, project)]
 
 
 def number_in(text: str) -> int:
@@ -49,7 +51,7 @@ def test_a_question_of_another_session_has_its_number_and_does_not_stand_in_the_
     """The chat holds what the orchestrator said. A builder's question is not its words."""
     store = hub.store
     builder = started(store, 'T-1')
-    key = {'Authorization': f'Bearer {floor.new_key(store, "box", builder.session or "")}'}
+    key = {'Authorization': f'Bearer {sessions.new_key(store, "box", builder.session or "")}'}
     orchestrator(store)
     before = chat(store)
     went, text = call(hub, 'ask_owner', key, project=project, **GOOD)
@@ -102,7 +104,7 @@ def test_a_question_that_names_the_orchestrators_session_is_not_put_in_its_chat(
     projects.create(store, OWNER, 'other', 'Other')  # nor the orchestrator of another project, here
     there = orchestrator(store, 'other')
     asked = asks.add(store, OWNER, project, 'One or two?', options=['One', 'Two'])
-    floor.in_the_chat(store, there, asked)
+    floor_orchestrator.in_the_chat(store, there, asked)
     assert chat(store) == before
     assert not any('One or two?' in text for _, text in chat(store, 'other'))
 
@@ -152,8 +154,8 @@ def full_ticket(store: Store) -> Row:
     """T-1 had the most builder starts it may have, so Kairos asks the owner about it."""
     builder = started(store, 'T-1')
     projects.update(store, OWNER, 'thing', settings={'builder_starts_per_ticket': 1})
-    floor.end(store, builder.session or '', 'ended')
-    floor.tell_ceilings(store)
+    sessions.end(store, builder.session or '', 'ended')
+    ceilings.tell_ceilings(store)
     (one,) = [a for a in asks.waiting(store, OWNER) if a['says'] == 'ticket_full']
     return one
 
@@ -163,7 +165,7 @@ def test_a_number_is_never_given_out_twice(store: Store, project: str) -> None:
     assert ask(store, lead)['number'] == 1
     assert full_ticket(store)['number'] == 2
     projects.update(store, OWNER, project, settings={'builder_starts_per_ticket': 5})
-    floor.tell_ceilings(store)  # it no longer holds, so Kairos takes its question away
+    ceilings.tell_ceilings(store)  # it no longer holds, so Kairos takes its question away
     assert [a['number'] for a in asks.waiting(store, OWNER)] == [1]
     assert ask(store, lead)['number'] == 3  # and not 2 again: the owner may have named that one already
 
@@ -275,8 +277,8 @@ def test_a_fresh_orchestrator_is_told_its_earlier_question_as_its_own_words(hub:
     went, text = call(hub, 'ask_owner', orchestrator_key(store), project=project, **GOOD)
     assert went, text
     full_ticket(store)  # and Kairos asks one of its own, which is in no message
-    floor.end(store, orchestrator(store).session or '', 'ended')
-    floor.talk(store, OWNER, project, 'Go on')
+    sessions.end(store, orchestrator(store).session or '', 'ended')
+    floor_orchestrator.talk(store, OWNER, project, 'Go on')
     job = store.one("SELECT payload FROM jobs WHERE kind = 'start' ORDER BY rowid DESC LIMIT 1")
     assert job
     above, owners = parts(job['payload']['prompt'])

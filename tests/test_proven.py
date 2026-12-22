@@ -8,8 +8,11 @@ import pytest
 from conftest import AGENT, Floor, git, until
 from test_agents_door import use as use_at
 
-from kairos import asks, floor, projects, proven, spoken, tickets
+from kairos import asks, projects, proven, spoken, tickets
 from kairos.errors import Refused
+from kairos.floor import jobs as floor_jobs
+from kairos.floor import machines as floor_machines
+from kairos.floor import orchestrator, sessions
 from kairos.hub import _tick
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
@@ -20,8 +23,8 @@ BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
 
 
 def session_on(store: Store, key: str, role: str = '') -> Who:
-    floor.hello(store, 'box', BOX)
-    id = floor.start(store, OWNER, 'thing', key, role)['id']
+    sessions.hello(store, 'box', BOX)
+    id = sessions.start(store, OWNER, 'thing', key, role)['id']
     return who_has(store, make_key(store, 'agent', 'a session', 'thing', id)) or AGENT
 
 
@@ -29,7 +32,7 @@ def sees(store: Store, machine: str = 'box', project: str = 'thing', **more: obj
     """What a machine tells about the branch of T-1."""
     one = {'name': 'story/T-1', 'at': 1, 'ahead': 2, 'behind': 0, 'files': [], 'remote': True, 'dirty': False}
     told = {**BOX, 'name': machine.title(), 'setup': {project: {}}, 'branches': {project: [{**one, **more}]}}
-    floor.report(store, machine, told)
+    sessions.report(store, machine, told)
 
 
 def state(store: Store, key: str = 'T-1') -> str:
@@ -206,8 +209,8 @@ def test_what_is_only_on_one_machine_counts_however_old(store: Store, builder: W
 def test_a_branch_deleted_after_it_landed_still_counts(store: Store, builder: Who) -> None:
     sees(store, ahead=0, landed=True)
     for _ in range(2):
-        floor.report(store, 'box', {**BOX, 'branches': {'thing': []}})
-    assert floor.branches(store, OWNER, 'thing') == []
+        sessions.report(store, 'box', {**BOX, 'branches': {'thing': []}})
+    assert floor_machines.branches(store, OWNER, 'thing') == []
     assert tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
 
 
@@ -216,7 +219,7 @@ def test_a_branch_deleted_after_it_landed_still_counts(store: Store, builder: Wh
 )
 def test_a_branch_deleted_before_it_landed_does_not(store: Store, builder: Who, last: Row) -> None:
     sees(store, **last)
-    floor.report(store, 'box', {**BOX, 'branches': {'thing': []}})
+    sessions.report(store, 'box', {**BOX, 'branches': {'thing': []}})
     with pytest.raises(Refused, match='No machine sees its branch'):
         tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
 
@@ -229,8 +232,8 @@ def test_a_refusal_is_on_the_ticket_and_the_owner_is_asked_nothing(store: Store,
     assert state(store) == 'building' and asks.waiting(store, OWNER) == []
     told = [a for a in tickets.full(store, OWNER, 'thing', 'T-1')['activity'] if a['kind'] == 'unproven']
     assert [a['by'] for a in told] == [builder.name]  # once, however often it tries
-    floor.end(store, builder.session or '', 'ended')
-    assert floor.start(store, OWNER, 'thing', 'T-1')['state'] == 'queued'  # nothing is held up
+    sessions.end(store, builder.session or '', 'ended')
+    assert sessions.start(store, OWNER, 'thing', 'T-1')['state'] == 'queued'  # nothing is held up
 
 
 def test_the_reason_follows_what_the_machines_see_and_goes(store: Store, builder: Who) -> None:
@@ -269,9 +272,9 @@ def test_the_reason_goes_when_the_owner_closes_it(store: Store, builder: Who) ->
 def test_the_orchestrator_hears_it_as_news(store: Store, builder: Who) -> None:
     projects.update(store, OWNER, 'thing', settings={'coordinator': True})
     sees(store)
-    floor.wake(store)  # from here on it is news
+    orchestrator.wake(store)  # from here on it is news
     refused(store, builder, '2 commits')
-    assert floor.wake(store) == ['thing']
+    assert orchestrator.wake(store) == ['thing']
     (said,) = store.all("SELECT text FROM messages WHERE who = 'Kairos'")
     reason = '2 commits of story/T-1 not on main, as Box sees it.'
     says = f'{spoken.SAYS["unproven"]} | ticket: "T-1" | reason: "{reason}"'
@@ -286,7 +289,7 @@ def test_the_machines_that_are_on_are_asked_to_look_again(store: Store, builder:
     for _ in range(2):  # one that still waits there is enough
         refused(store, builder, 'asked to look again: .*try again in half a minute')
     assert looks(store) == [{'machine': 'box', 'payload': {'project': 'thing'}}]
-    floor.take(store, 'box')  # it may have looked before this try
+    floor_jobs.take(store, 'box')  # it may have looked before this try
     refused(store, builder, 'asked to look again')
     assert len(looks(store)) == 2
 
@@ -308,7 +311,7 @@ def test_the_tool_keeps_the_rule(store: Store, address: str, builder: Who) -> No
 
 def test_what_landed_from_another_computer_is_seen_at_once(go: Callable[..., Floor], repo: Path) -> None:
     it = go()
-    until(lambda: any('thing' in (m['report'].get('setup') or {}) for m in floor.machines(it.store)))
+    until(lambda: any('thing' in (m['report'].get('setup') or {}) for m in floor_machines.machines(it.store)))
     tickets.add(it.store, OWNER, 'thing', 'One', key='T-1')
     tickets.edit(it.store, OWNER, 'thing', 'T-1', branch='story/T-1')
     first = repo.parent / 'first'

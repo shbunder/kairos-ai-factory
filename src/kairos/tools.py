@@ -15,7 +15,6 @@ from kairos import (
     clock,
     decisions,
     docs,
-    floor,
     pace,
     projects,
     proven,
@@ -26,6 +25,10 @@ from kairos import (
 )  # fmt: skip
 from kairos.door import Door
 from kairos.errors import Refused
+from kairos.floor import board as floor_board
+from kairos.floor import machines as floor_machines
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import sessions as floor_sessions
 from kairos.given import only
 from kairos.store import Row, Store
 from kairos.who import Who
@@ -154,7 +157,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         what is ready, has nobody on it and waits for nothing."""
         me, id = who(), here(project)
         closed = tickets.closed_keys(store, id)
-        every = floor.board(store, me, id)
+        every = floor_board.board(store, me, id)
         rows = [t for t in every if include_closed or t['key'] not in closed or state]
         far = {s['id']: n for n, s in enumerate(projects.get(store, id)['settings']['states'])}
         free = sorted(  # the order in which Kairos hands them out: the nearest to done first
@@ -186,7 +189,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     @mcp.tool(annotations=look)
     def ticket(key: str, project: str = '') -> Row:
         """One ticket whole: text, how it is shown to be done, what it waits for, and what happened to it."""
-        return floor.ticket(store, who(), here(project), key)
+        return floor_board.ticket(store, who(), here(project), key)
 
     @mcp.tool(annotations=change)
     def add_ticket(
@@ -395,7 +398,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             members=members,
             steps=steps,
         )
-        floor.in_the_chat(store, who(), ask)
+        floor_orchestrator.in_the_chat(store, who(), ask)
         told = (
             f'The owner sees it as question {ask["number"]}, and may ask the orchestrator about it by that'
             ' number. Stop here if you cannot go on without the answer.'
@@ -413,19 +416,19 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         with `id` and `read`. An orchestrator that is not at work is woken only where Kairos allows it; where
         it does not, the question waits, and the orchestrator is told it once that changes."""
         me, here_id = who(), here(project)
-        asked = await asyncio.to_thread(floor.ask_orchestrator, store, me, here_id, question)
+        asked = await asyncio.to_thread(floor_orchestrator.ask_orchestrator, store, me, here_id, question)
         if asked['waits']:  # kept for the orchestrator: nothing to wait for now
-            found = floor.orchestrator_reply(store, me, asked['id'], asked['read'])
+            found = floor_orchestrator.orchestrator_reply(store, me, asked['id'], asked['read'])
             told = (
                 f'The orchestrator is not at work, and may not be woken up now: {asked["waits"]}. The'
                 ' question waits, and the orchestrator is told it once that changes. Call'
                 ' orchestrator_answer with id and read for the answer.'
             )
             return {**found, 'read': asked['read'], 'told': told}
-        until = time.monotonic() + floor.WAIT
+        until = time.monotonic() + floor_orchestrator.WAIT
         while True:
             after = store.count
-            found = floor.orchestrator_reply(store, me, asked['id'], asked['read'])
+            found = floor_orchestrator.orchestrator_reply(store, me, asked['id'], asked['read'])
             if found['answer'] is not None or store.over or time.monotonic() >= until:
                 break
             await asyncio.to_thread(store.wait, after, max(0.1, until - time.monotonic()))
@@ -440,14 +443,14 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         """The answer of the orchestrator to a question of `ask_orchestrator`, with the `id` and `read` that
         call gave. `answer` is empty while it has not answered. The words are the orchestrator's advice, not
         the owner's."""
-        return floor.orchestrator_reply(store, who(), id, read)
+        return floor_orchestrator.orchestrator_reply(store, who(), id, read)
 
     @mcp.tool(annotations=change)
     def answer_question(id: str, answer: str) -> Row:
         """Answers a question that a session put to you with `ask_orchestrator`, by its number. Only the
         orchestrator answers it, once. Your answer stands in your log with the name of the session, and the
         session reads it. Anything you say without this call is not an answer."""
-        return floor.answer_question(store, who(), id, answer)
+        return floor_orchestrator.answer_question(store, who(), id, answer)
 
     @mcp.tool(annotations=change)
     def challenge(document: str, question: str, project: str = '') -> Row:
@@ -457,7 +460,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         `document`: the path of the document, such as decisions/one. Its findings are advice: say to the
         owner which you agree with, which not, and why. Only the owner and the orchestrator ask this.
         """
-        one = floor.challenge(store, who(), here(project), document, question)
+        one = floor_orchestrator.challenge(store, who(), here(project), document, question)
         return {k: one[k] for k in ('id', 'name', 'machine', 'state')}
 
     @mcp.tool(annotations=change)
@@ -534,12 +537,13 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             'seen_as',
         )
         places = [
-            {'name': m['id'], 'on': m['on'], 'plan': m['report'].get('plan')} for m in floor.machines(store)
+            {'name': m['id'], 'on': m['on'], 'plan': m['report'].get('plan')}
+            for m in floor_machines.machines(store)
         ]
         return {
-            'sessions': [{k: s[k] for k in keep if s[k]} for s in floor.sessions(store, me, id)],
+            'sessions': [{k: s[k] for k in keep if s[k]} for s in floor_sessions.sessions(store, me, id)],
             'machines': places,
-            'branches': floor.branches(store, me, id),
+            'branches': floor_machines.branches(store, me, id),
         }
 
     @mcp.tool(annotations=change)
@@ -547,21 +551,21 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         """Lets an agent work on a ticket, in a new session. `role`: the agent's id, such as builder
         or reviewer. Left out, the agent and the machine follow from the ticket. `words`: anything
         extra it must know."""
-        one = floor.start(store, who(), here(project), key, role, machine, words)
+        one = floor_sessions.start(store, who(), here(project), key, role, machine, words)
         return {k: one[k] for k in ('id', 'name', 'machine', 'state')}
 
     @mcp.tool(annotations=change)
     def message_session(id: str, text: str) -> str:
         """Says something to a session Kairos runs. One that had stopped goes on; for the
         orchestrator, the one that is there now hears it."""
-        floor.say(store, who(), id, text)
+        floor_orchestrator.say(store, who(), id, text)
         return 'On its way.'
 
     @mcp.tool(annotations={**change, 'destructiveHint': True})
     def stop_session(id: str) -> str:
         """Asks a session Kairos runs to stop. Its branch and its folder stay. One that works outside its
         machine is over, and its ticket free, only when that is seen: `sessions` shows it."""
-        floor.stop(store, who(), id)
+        floor_sessions.stop(store, who(), id)
         return 'Stopping.'
 
     @mcp.tool(annotations=change, name='schedule')

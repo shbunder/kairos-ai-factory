@@ -1,0 +1,148 @@
+"""Jobs: the work a machine takes, and what it hands back when it finishes."""
+
+from collections.abc import Callable
+
+from kairos import crew, hearing, projects, screens, spoken
+from kairos.errors import missing
+from kairos.floor.machines import machines
+from kairos.floor.place import _running_agent, let_on
+from kairos.floor.runs import RUN_RULE
+from kairos.floor.sessions import _over, _said_after, end
+from kairos.floor.shared import OVER, _cut_to, _job, _log, is_lead, leaving, session
+from kairos.floor.words import _given, role_text
+from kairos.store import Row, Store, now
+from kairos.who import READ_ONLY
+
+AGAIN = 30.0  # a job taken this many seconds ago, and not finished, is offered again
+
+
+JOB_ERROR = 4000  # signs of why a job failed: kept with the job, and told with its session
+
+
+def take(store: Store, name: str, mine: Callable[[], bool] = lambda: True) -> list[Row]:
+    """The jobs for this machine, in order, each with what its session needs. One it took and said nothing
+    about is offered again: the answer may have got lost on the way. A runner does each job once. `mine` says
+    whether the call asking still counts; when it does not, it takes none."""
+    out = []
+    with store.change():
+        if not mine():
+            return out
+        store.set('machines', {'id': name}, seen=now())  # whoever asks for work is on
+        let_on(store, name)
+        for job in hearing.offered(store, name, now() - AGAIN):
+            if job['kind'] in ('start', 'say') and not _may_hear(store, job['session']):
+                continue
+            if not job['session']:
+                hearing.happens(store, 'take', [job], taken=now())
+                out.append({'id': job['id'], 'kind': job['kind'], **job['payload']})
+                continue
+            one = session(store, job['session'])
+            try:
+                details = {} if job['kind'] == 'stop' else _details(store, one)
+                payload = _given(store, one, job)
+            except Exception as problem:  # such as a role that was removed: the other jobs go on
+                hearing.happens(store, 'take', [job], taken=now())
+                finished(store, name, job['id'], f'This could not be handed to its machine: {problem}')
+                continue
+            hearing.happens(store, 'take', [job], taken=now())
+            out.append({'id': job['id'], 'kind': job['kind'], 'session': one['id'], **details, **payload})
+    return out
+
+
+def _may_hear(store: Store, id: str) -> bool:
+    """Whether words go to this session now. One that is over or has to stop is never opened for them, and one
+    that is held waits for a place.
+
+    There are never two orchestrators at work in one project: a fresh one starts only when the one before it
+    is over. When that one's machine is off nobody can stop it now, so it is over for the hub: its key is
+    dead, and its program is stopped as soon as that machine is back."""
+    one = session(store, id)
+    if one['state'] in (*OVER, 'held') or leaving(store, id):
+        return False
+    if not is_lead(one) or not hearing.waits(store, id, 'start'):
+        return True
+    others = store.all(
+        'SELECT id, machine FROM sessions WHERE project = ? AND role = ? AND id != ? AND ours = 1'
+        " AND lead_of = '' AND state NOT IN ('ended', 'failed')",
+        one['project'],
+        one['role'],
+        id,
+    )
+    on = {m['id'] for m in machines(store) if m['on']} if others else set()
+    if any(other['machine'] in on for other in others):
+        return False
+    for other in others:
+        if not leaving(store, other['id']):
+            _job(store, other['machine'], 'stop', other['id'], {'owner': False, 'away': False})
+        end(store, other['id'], 'ended', 'Its machine was off when a fresh one started.')
+    return True
+
+
+def _details(store: Store, one: Row) -> Row:
+    project = projects.get(store, one['project'])
+    settings = project['settings']
+    return {
+        'project': project['id'],
+        'repo': project['repo'],
+        'base': settings['branch'],
+        'role': one['role'],
+        'lead': is_lead(one),
+        'reads_only': one['role'] in READ_ONLY,  # it reads, and its tools say so
+        'role_text': role_text(store, project['id'], one['role'])
+        + (f'\n\n{spoken.RULE}' if is_lead(one) else '')
+        + (f'\n\n{RUN_RULE}' if one['schedule'] is not None else _keeps(store, one)),
+        'scheduled': one['schedule'] is not None,
+        'most_cost': max(0.01, one['most']['cost'] - one['cost']) if one['most'].get('cost') else 0,
+        'name': one['name'],
+        'called': crew.called(project, one),
+        'ticket': one['ticket'],
+        'branch': one['branch'],
+        'model': crew.agent(settings, one['role'])['model'],
+        'agent': _running_agent(store, one, settings),
+        'permission_mode': settings['permission_mode'],
+    }
+
+
+def _keeps(store: Store, one: Row) -> str:
+    """Only the ids of its pages: other agents wrote the rest, and nobody but the owner says what an agent is
+    told."""
+    if not (kept := screens.kept_by(store, one['project'], one['role'])):
+        return ''
+    return (
+        f'\n\n## Pages you keep\n\nYou keep these screens of the project in Kairos: {", ".join(kept)}.'
+        ' `project_screens` says what each is for and when it changes. Keep them true with `save_screen` and'
+        ' `post_to_screen`, and take away what no longer holds with `remove_from_screen` and `remove_screen`.'
+    )
+
+
+def finished(
+    store: Store, name: str, job: str, error: str = '', away: bool = False, reason: str = ''
+) -> None:
+    """What came of a job, as its machine tells it. `away`: a stop that only asked for it, as the work goes on
+    outside the machine: that session is over when its machine says so. `reason`: why it failed, if it did."""
+    error = _cut_to(error, JOB_ERROR)  # kept with the job, and told with its session
+    row = store.one('SELECT * FROM jobs WHERE id = ? AND machine = ?', job, name)
+    if row is None:
+        raise missing('That job')
+    if row['state'] not in hearing.IN_HAND:  # told already, heard, or taken back when the runner began anew
+        return
+    with store.change():
+        hearing.happens(store, 'fail' if error else 'done', [row], error=error, finished=now())
+        if not row['session']:
+            return
+        one = session(store, row['session'])
+        leaves = leaving(store, one['id'])  # else it was woken up since
+        if error:
+            stops = row['kind'] != 'look' and leaves  # its end is up to that
+            if row['kind'] not in ('start', 'say', 'look') or stops:
+                _log(store, one['id'], 'trouble', error)
+            elif one['state'] not in OVER:  # else how it ended stays as it is
+                _over(store, one['id'], 'failed', error, reason)
+        elif (
+            row['kind'] == 'stop'
+            and leaves
+            and not (away or one['away'] or one['state'] in OVER or _said_after(store, row))
+        ):
+            end(store, one['id'], 'ended')  # its program is gone, and that news got lost
+    if error:
+        store.tell(one['project'] or '', 'sessions')
