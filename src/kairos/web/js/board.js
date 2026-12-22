@@ -1,6 +1,7 @@
 // The board: every ticket in three columns, grouped by state. Drag one to change its state or its place.
-import { html, useState, useMemo, useRef, useEffect, Icon, whoIcon, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Open, Dialog, Problem, toast, mayChange, mayRule } from './lib.js';
+import { html, useState, useMemo, useRef, useEffect, Icon, whoIcon, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Open, Dialog, Problem, toast, mayChange, mayRule, offMachine, stateWord, dotOf } from './lib.js';
 import { Spent } from './time.js';
+import { cutAtSentence } from './cut.js';
 
 const COLUMNS = { backlog: 'Backlog', active: 'In progress', closed: 'Closed' };
 const TYPE = { story: ['bookmark', 'Story'], bug: ['bug', 'Bug'], finding: ['lightbulb', 'Finding'], task: ['list-todo', 'Task'] };
@@ -10,7 +11,9 @@ const PRIORITY = { 1: 'First', 2: 'Soon', 3: 'Normal', 4: 'Later', 5: 'Last' };
 const Priority = ({ n }) => n === 3 ? null : html`<span title=${`Priority: ${PRIORITY[n]}`} class="row" style="gap:2px">${[1, 2, 3].map((i) => html`<i style=${`width:3px;height:${4 + i * 2}px;border-radius:1px;align-self:flex-end;background:${i <= (n === 1 ? 3 : n === 2 ? 2 : n === 4 ? 1 : 0) ? (n === 1 ? 'var(--trouble)' : 'var(--dim)') : 'var(--line-strong)'}`}></i>`)}</span>`;
 
 // Who has this ticket. In the backlog only when somebody was given it.
-function Has({ has, session, column }) {
+function Has({ has, session, column, machines }) {
+  const off = session && offMachine(session, machines); // not at work: its machine is off, and the page says since when
+  if (has?.how === 'at work' && off) return html`<div class="live"><${Icon} name=${whoIcon(has)} size=${13} cls="faint" /><span>${has.name}, on a machine that is off since ${moment(off.seen)}</span></div>`;
   if (has?.how === 'at work') return html`<div class="live"><${Icon} name=${whoIcon(has)} size=${13} cls=${session?.state === 'waiting' ? 'c-bronze' : 'c-alive'} /><span>${has.name}${session?.state === 'waiting' ? ' waits for you' : session?.state === 'held' ? ' goes on when there is a place' : ''}</span><span class="meander ${session?.state === 'working' ? '' : session?.state === 'waiting' ? 'waiting' : 'still'}"></span></div>`;
   if (column === 'closed' || (column === 'backlog' && has?.how !== 'assigned')) return null;
   return html`<div class="live">${has && html`<${Icon} name=${whoIcon(has)} size=${13} />`}<span>${!has ? 'Nobody has it' : has.how === 'assigned' ? `For ${has.name}` : `${has.name} is next`}</span></div>`;
@@ -22,7 +25,7 @@ const WAITS = { waits: 'lock', person: 'user', owner: 'user', left: 'user', memb
 const CEILINGS = ['ticket_full', 'day_full'];
 const Why = ({ why, size }) => why && html`<div class="why ${why.starts ? '' : 'c-trouble'}"><${Icon} name=${WAITS[why.rule] || (why.starts ? 'play' : 'triangle-alert')} size=${size} /><span class=${CEILINGS.includes(why.rule) ? 'c-trouble' : ''}>${why.text}</span></div>`;
 
-function Card({ ticket, session, column, drag, base }) {
+function Card({ ticket, session, column, drag, base, machines }) {
   const [icon, word] = TYPE[ticket.type];
   return html`<a class="card ${column} ${drag.key === ticket.key ? 'drag' : ''} ${drag.before === ticket.key ? 'above' : ''}" href=${`${base}/${ticket.key}`}
     draggable=${drag.able ? 'true' : 'false'} data-key=${ticket.key}
@@ -33,12 +36,12 @@ function Card({ ticket, session, column, drag, base }) {
     ${column !== 'closed' && (ticket.area || ticket.milestone) && html`<div class="meta">${ticket.milestone && html`<span>${ticket.milestone}</span>`}${ticket.milestone && ticket.area && html`<span>·</span>`}${ticket.area && html`<span>${ticket.area}</span>`}</div>`}
     ${ticket.at_ceiling > 0 && !ticket.why && html`<div class="meta c-trouble"><${Icon} name="triangle-alert" size=${12} /><span>${ticket.stopped ? 'Stopped by the owner' : `Had ${ticket.at_ceiling} builder ${ticket.at_ceiling === 1 ? 'start' : 'starts'}: the owner says Go on or Stop`}</span></div>`}
     ${ticket.unproven.why && html`<div class="meta c-trouble" title=${ticket.unproven.why}><${Icon} name="triangle-alert" size=${12} /><span>Did not close: not on the main branch</span></div>`}
-    ${ticket.why?.rule !== 'person' && html`<${Has} has=${ticket.has} session=${session} column=${column} />`}
+    ${ticket.why?.rule !== 'person' && html`<${Has} has=${ticket.has} session=${session} column=${column} machines=${machines} />`}
     <${Why} why=${ticket.why} size=${12} />
   </a>`;
 }
 
-function Group({ state, tickets, most, sessions, column, drag, base, project }) {
+function Group({ state, tickets, most, sessions, column, drag, base, project, machines }) {
   const [shut, setShut] = remembered(`shut.${project}.${state.id}`, false);
   const [all, setAll] = useState(false);
   const shown = all ? tickets : tickets.slice(0, FIRST_ROWS);
@@ -46,7 +49,7 @@ function Group({ state, tickets, most, sessions, column, drag, base, project }) 
     onDragOver=${(e) => { e.preventDefault(); const card = e.target.closest('.card'); drag.move(state.id, card && card.dataset.key !== drag.key ? card.dataset.key : null); }}
     onDrop=${(e) => { e.preventDefault(); drag.drop(state.id); }}>
     <button aria-expanded=${String(!shut)} onClick=${() => setShut(!shut)}><${Icon} name="chevron-down" size=${14} />${state.title}<span class="faint">${tickets.length}${most ? ` of ${most}` : ''}</span></button>
-    ${!shut && shown.map((t) => html`<${Card} key=${t.key} ticket=${t} column=${column} session=${sessions[t.session]} drag=${drag} base=${base} />`)}
+    ${!shut && shown.map((t) => html`<${Card} key=${t.key} ticket=${t} column=${column} session=${sessions[t.session]} drag=${drag} base=${base} machines=${machines} />`)}
     ${!shut && shown.length < tickets.length && html`<button class="none" onClick=${() => setAll(true)}>Show ${tickets.length - shown.length} more</button>`}
   </div>`;
 }
@@ -100,7 +103,7 @@ export function Board({ project, part, sessions, asks, overview }) {
       ${tickets.length === 0 ? html`<div class="page"><div class="empty"><h2>No tickets yet</h2><p>${mayRule(project) ? `Add the first one, or tell the orchestrator what you want and let it write them.` : writes ? 'Add the first one.' : 'The owner and the members add them.'}</p></div></div>` : html`<div class="board">
         ${Object.entries(COLUMNS).map(([id, title]) => { const mine = states.filter((s) => s.column === id); const inside = seen.filter((t) => mine.some((s) => s.id === t.state));
           return html`<section class="col" aria-label=${title}><header><h2>${title}</h2><span class="faint">${inside.length}${filtered ? ` of ${tickets.filter((t) => mine.some((s) => s.id === t.state)).length}` : ''}</span></header>
-            <div>${(id === 'backlog' ? [...mine].reverse() : mine).map((state) => html`<${Group} key=${state.id} state=${state} column=${id} project=${project.id} tickets=${order(inside.filter((t) => t.state === state.id), id)} most=${at_most[state.id]} sessions=${byId} drag=${drag} base=${base} />`)}</div></section>`; })}
+            <div>${(id === 'backlog' ? [...mine].reverse() : mine).map((state) => html`<${Group} key=${state.id} state=${state} column=${id} project=${project.id} tickets=${order(inside.filter((t) => t.state === state.id), id)} most=${at_most[state.id]} sessions=${byId} drag=${drag} base=${base} machines=${overview.machines} />`)}</div></section>`; })}
       </div>`}
     </div>
     ${open && html`<${Ticket} key=${open} project=${project} id=${open} close=${() => go(base)} sessions=${sessions} tickets=${tickets} asks=${asks} machines=${overview.machines} />`}
@@ -186,7 +189,7 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
           <label class="lab"><span>Type</span><select class="field" value=${t.type} onChange=${(e) => change({ type: e.target.value })}>${Object.entries(TYPE).map(([k, [, word]]) => html`<option value=${k}>${word}</option>`)}</select></label>
           <label class="lab"><span>Priority</span><select class="field" value=${t.priority} onChange=${(e) => change({ priority: Number(e.target.value) })}>${Object.entries(PRIORITY).map(([n, word]) => html`<option value=${n}>${word}</option>`)}</select></label>
           ${fact('Area', 'area', known('area'))}${fact('Milestone', 'milestone', known('milestone'))}
-          <label class="lab"><span>Waits for</span><input class="field ${t.blocked_by.length ? 'mono' : ""}" value=${t.blocked_by.join(', ')} placeholder="Nothing" onChange=${(e) => change({ blocked_by: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>
+          <label class="lab"><span>Waits for</span><input class="field ${t.waits_for.length ? 'mono' : ""}" value=${t.waits_for.join(', ')} placeholder="Nothing" onChange=${(e) => change({ blocked_by: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>
         </fieldset>
         <div class="rest">${before.length > 0 && html`<section class="part"><h2>${now ? 'Sessions before this one' : 'Sessions'}</h2>${before.map((s) => html`<${Past} key=${s.id} s=${s} ...${each} />`)}</section>`}
         <section class="part"><h2>What happened</h2>
@@ -203,8 +206,9 @@ function Past({ s, project, machines, ticket, free, again }) {
   const [busy, setBusy] = useState(false);
   const does = async (path, body) => { setBusy(true); await act('POST', path, body); setBusy(false); again(); };
   const words = s.state === 'failed' ? s.waiting : s.said;
+  const off = dotOf(s, machines) === 'off';
   return html`<div class="item run"><a class="over" href=${`/p/${project.id}/sessions/${s.id}`} aria-label=${`${s.who.name}, ${STATE_WORDS[s.state]}`}></a>
-    <${Status} state=${s.state} /><span class="name">${s.who.name}</span><small class="grow">${s.ours ? '' : 'by hand, '}${STATE_WORDS[s.state].toLowerCase()}, ${over ? ago(s.updated) : `since ${moment(s.started)}`}, ${s.machine ? `on ${machines.find((m) => m.id === s.machine)?.name || s.machine}` : 'on their own computer'}</small>
+    <${Status} state=${dotOf(s, machines)} /><span class="name">${s.who.name}</span><small class="grow">${s.ours ? '' : 'by hand, '}${off ? stateWord(s, machines) : stateWord(s, machines).toLowerCase()}, ${off ? '' : `${over ? ago(s.updated) : `since ${moment(s.started)}`}, `}${s.machine ? `on ${machines.find((m) => m.id === s.machine)?.name || s.machine}` : 'on their own computer'}</small>
     ${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}
     ${s.ours === 1 && !over && mayChange(project) && html`<button class="btn quiet stop" disabled=${busy} onClick=${() => does(`sessions/${s.id}/stop`)}><${Icon} name="circle-stop" size=${13} />Stop</button>`}
     ${s.retry && free && mayRule(project) && html`<button class="btn quiet" disabled=${busy} title=${`Starts ${s.who.name} on ${ticket} once more, under the same limits as any start`} onClick=${() => does(`sessions/${s.id}/retry`)}><${Icon} name="refresh-cw" size=${13} />Try again</button>`}
@@ -213,7 +217,13 @@ function Past({ s, project, machines, ticket, free, again }) {
 }
 
 const KIND = { page: 'app-window', assign: 'user', comment: 'message-square', move: 'circle-dot', start: 'play', stop: 'circle-stop', trouble: 'triangle-alert', run: 'clock', ran: 'check', run_trouble: 'triangle-alert', unproven: 'triangle-alert', fails: 'triangle-alert', fails_more: 'triangle-alert', fails_again: 'triangle-alert', passes: 'check', ask: 'hand', decision: 'check', decided: 'scale', overturned: 'history', new: 'plus', edit: 'pencil', doc: 'book-text', project: 'boxes' };
-export const Happened = ({ list, keys, base }) => html`<div style="display:grid;gap:9px">${list.map((a) => html`<div class="row" style="align-items:flex-start"><${Icon} name=${KIND[a.kind] || 'circle-dot'} size=${14} cls=${['trouble', 'run_trouble'].includes(a.kind) ? 'c-trouble' : a.kind === 'ask' ? 'c-bronze' : 'faint'} /><div class="grow" style="margin-top:-2px;overflow-wrap:anywhere">${keys && a.ticket && html`<a class="mono c-bronze" href=${`${base}/board/${a.ticket}`}>${a.ticket}</a> `}<span style="white-space:pre-wrap">${a.text}</span> <small title=${moment(a.at)}>${a.by}, ${ago(a.at)}</small></div></div>`)}</div>`;
+// What happened, as Markdown. A long text stops at the end of a sentence, and a press reads the rest.
+function Said({ text }) {
+  const [open, setOpen] = useState(false);
+  const cut = cutAtSentence(text);
+  return html`<div>${cut && !open ? html`<${Markdown} text=${cut} />` : html`<${Markdown} text=${text} />`}${cut && html`<button class="btn quiet" style="height:28px;margin-top:4px" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}>${open ? 'Show less' : 'Read on'}</button>`}</div>`;
+}
+export const Happened = ({ list, keys, base }) => html`<div style="display:grid;gap:9px">${list.map((a) => html`<div class="row" style="align-items:flex-start"><${Icon} name=${KIND[a.kind] || 'circle-dot'} size=${14} cls=${['trouble', 'run_trouble'].includes(a.kind) ? 'c-trouble' : a.kind === 'ask' ? 'c-bronze' : 'faint'} /><div class="grow" style="margin-top:-2px;overflow-wrap:anywhere">${keys && a.ticket && html`<a class="mono c-bronze" href=${`${base}/board/${a.ticket}`}>${a.ticket}</a> `}<${Said} text=${a.text} /> <small title=${moment(a.at)}>${a.by}, ${ago(a.at)}</small></div></div>`)}</div>`;
 
 function Start({ ticket, project, machines, close }) {
   const agents = project.team.filter((one) => one.kind === 'agent' && !one.lead);

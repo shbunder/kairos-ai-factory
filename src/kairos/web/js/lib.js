@@ -5,6 +5,9 @@ import DOMPurify from '../vendor/purify.js';
 import { ICONS } from '../vendor/icons.js';
 import { keepChat } from './orchestrator.js';
 import { typed, type, send, onTyped } from './typed.js';
+import { offMachine, dotOf } from './states.js';
+
+export { atWork, offMachine, dotOf } from './states.js';
 
 export * from '../vendor/preact-htm.js';
 
@@ -195,8 +198,8 @@ export function remembered(name, start) {
 export const Problem = ({ error }) => error && html`<div class="page"><div class="empty broken"><h2>This cannot be shown</h2><p>${error.message}</p></div></div>`;
 export const Status = ({ state }) => html`<span class="dot ${state}" title=${state}></span>`;
 export const STATE_WORDS = { queued: 'Waiting for the machine', starting: 'Starting', working: 'Working', waiting: 'Waits for you', held: 'Goes on when there is a place', idle: 'Quiet', ended: 'Finished', failed: 'Failed' };
-// With a place on its machine. One that waits for an answer, or for a place, is not at work.
-export const atWork = (s) => ['queued', 'starting', 'working'].includes(s.state);
+// What a session says of its state. One that is still live on a machine that is off says that the machine is off, and since when.
+export const stateWord = (s, machines = []) => { const off = dotOf(s, machines) === 'off' && offMachine(s, machines); return off ? `Machine off since ${moment(off.seen)}` : STATE_WORDS[s.state]; };
 export const Switch = ({ on, set, label }) => html`<button class="switch" type="button" role="switch" aria-checked=${String(!!on)} aria-label=${label} onClick=${() => set(!on)}></button>`;
 
 // `where`: which conversation this box is of. What is typed stays with it.

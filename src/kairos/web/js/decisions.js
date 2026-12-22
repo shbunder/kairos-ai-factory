@@ -2,7 +2,10 @@
 import { html, useState, useEffect, Icon, whoIcon, useData, call, act, ago, moment, toast, Dialog, Problem, mayRule } from './lib.js';
 
 const PAGE = 200; // as many as the hub gives at once
-const SHOW = (owner) => [['all', 'All', () => true], ['alone', owner ? 'Decided without you' : 'Decided without the owner', (d) => !d.ask && d.by.kind !== 'person'], ['sent', owner ? 'Asked of you' : 'Asked of the owner', (d) => d.ask]];
+// The owner's kinds come first: what was asked of the owner, and what the owner decided. What agents or a rule of
+// Kairos decided, such as how something is built, is the other list, one press away.
+const OWNERS = (d) => d.ask || d.by.kind === 'person';
+const SHOW = (owner) => [['owners', owner ? 'Yours' : 'The owner’s', OWNERS], ['others', owner ? 'Decided without you' : 'Decided without the owner', (d) => !OWNERS(d)]];
 const makerIcon = (who) => (who.kind === 'rule' ? 'shield' : whoIcon(who));
 
 function Overturn({ d, close, again }) {
@@ -36,7 +39,7 @@ export function Decisions({ project }) {
   const { data, error, again } = useData(path, project.id, ['decisions', 'asks']);
   const [older, setOlder] = useState([]);
   const [more, setMore] = useState(true);
-  const [show, setShow] = useState('all');
+  const [show, setShow] = useState('owners');
   const [open, setOpen] = useState(null);
   // What is older was fetched once: fetch it again when something changed.
   useEffect(() => { setOlder([]); setMore(true); }, [data]);
