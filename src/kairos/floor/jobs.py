@@ -174,9 +174,8 @@ def finished(
         store.tell(one['project'] or '', 'sessions')
 
 
-KEPT = (
-    30 * 86400.0
-)  # what finished this long ago goes: the finished jobs, and the logs of sessions that ended
+# what finished this long ago goes: the finished jobs, and the logs of sessions that ended
+KEPT = 30 * 86400.0
 TIDIED = 86400.0  # the clean-up runs once a day
 
 
@@ -191,7 +190,8 @@ def tidy(store: Store) -> None:
     old = at - KEPT
     with store.change():
         store.run(
-            "DELETE FROM jobs WHERE created < ? AND state IN ('done', 'failed', 'heard', 'passed')"
+            'DELETE FROM jobs WHERE COALESCE(finished, created) < ?'
+            " AND state IN ('done', 'failed', 'heard', 'passed')"
             " AND (session IS NULL OR session = '' OR session IN"
             " (SELECT id FROM sessions WHERE state IN ('ended', 'failed')))"
             " AND id NOT IN (SELECT job FROM asks WHERE job != '')"

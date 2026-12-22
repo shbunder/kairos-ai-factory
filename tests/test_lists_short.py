@@ -149,11 +149,21 @@ def test_finished_jobs_and_logs_of_thirty_days_ago_go_and_the_rest_stays(store: 
             'jobs', id=job, machine='box', kind='say', session=session, payload={}, state='done',
             created=created,
         )  # fmt: skip
+    # waited 35 days for a machine that was off, and finished yesterday: thirty days count from the finish
+    store.add(
+        'jobs', id='waited', machine='box', kind='say', session='ended-new', payload={}, state='done',
+        created=at - 35 * DAY, finished=at - DAY,
+    )  # fmt: skip
+    store.add(
+        'jobs', id='finished-old', machine='box', kind='say', session='ended-new', payload={}, state='done',
+        created=at - 35 * DAY, finished=at - 40 * DAY,
+    )  # fmt: skip
     store.add('messages', project=project, who='owner', text='hi', at=at, job='linked')
 
     floor_jobs.tidy(store)
 
-    assert {r['id'] for r in store.all('SELECT id FROM jobs')} == {'new-done', 'open-done', 'linked'}
+    kept = {r['id'] for r in store.all('SELECT id FROM jobs')}
+    assert kept == {'new-done', 'open-done', 'linked', 'waited'}
     assert {r['session'] for r in store.all('SELECT session FROM session_log')} == {'ended-new', 'open'}
     assert store.one('SELECT id FROM sessions WHERE id = ?', 'ended-long') is not None  # the session stays
 

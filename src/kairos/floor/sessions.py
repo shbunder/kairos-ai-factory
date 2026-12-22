@@ -238,6 +238,25 @@ def _listed(one: Row) -> Row:
     }
 
 
+def _last_ended(store: Store, who: Who, base: str, project: str, since: float, ended: int) -> list[Row]:
+    """The last `ended` sessions that finished after `since` on the projects `who` sees, read in the database:
+    only those rows come into memory, not every session's words."""
+    names = store.all("SELECT DISTINCT project FROM sessions WHERE state IN ('ended', 'failed')")
+    visible = [
+        r['project'] for r in names if (not project or r['project'] == project) and who.sees(r['project'])
+    ]
+    if not visible:
+        return []
+    marks = ', '.join('?' * len(visible))
+    return store.all(
+        base + f" WHERE s.state IN ('ended', 'failed') AND s.updated > ? AND s.project IN ({marks})"
+        ' ORDER BY s.updated DESC LIMIT ?',
+        since,
+        *visible,
+        ended,
+    )
+
+
 def sessions(store: Store, who: Who, project: str = '', ended: int = 0, since: float = 0.0) -> list[Row]:
     """What is open on the project (or on every one `who` sees), and the last `ended` that finished after
     `since`. Each is listed short (see `_listed`)."""
@@ -248,19 +267,12 @@ def sessions(store: Store, who: Who, project: str = '', ended: int = 0, since: f
         ' LEFT JOIN tickets t ON t.project = s.project AND t.key = s.ticket'
     )
     rows = store.all(base + " WHERE s.state NOT IN ('ended', 'failed') ORDER BY s.updated DESC")
-    done = (
-        store.all(
-            base + " WHERE s.state IN ('ended', 'failed') AND s.updated > ? ORDER BY s.updated DESC", since
-        )
-        if ended
-        else []
-    )
-    seen = [r for r in done if (not project or r['project'] == project) and who.sees(r['project'])]
+    done = _last_ended(store, who, base, project, since, ended) if ended else []
     every = machines(store)
     found = [r for r in rows if (not project or r['project'] == project) and who.sees(r['project'])]
     shown = [
         _placed(store, crew.shown(store, crew.as_seen(who, r)), every)
-        for r in sorted([*found, *seen[:ended]], key=lambda r: -r['updated'])
+        for r in sorted([*found, *done], key=lambda r: -r['updated'])
     ]
     if who.reads_only:  # a challenger sees its own session, and no words of any session, its own included
         return [{**_listed(one), 'said': ''} for one in shown if one['id'] == who.session]
