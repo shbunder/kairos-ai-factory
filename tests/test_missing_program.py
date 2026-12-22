@@ -11,6 +11,7 @@ from kairos.errors import Refused
 from kairos.floor import board as floor_board
 from kairos.floor import handout, machines, sessions, shared
 from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor.scene import _day_full
 from kairos.store import Store, new_id, now
 from kairos.who import OWNER, Who
 
@@ -72,6 +73,17 @@ def test_the_program_does_not_count_as_a_builder_start(store: Store, project: st
     assert tickets.begun(store, project, tickets.builder_roles(settings)).get('T-1') == 1
     sessions.lacks(store, as_session(store, project, id), 'xcodebuild')
     assert tickets.begun(store, project, tickets.builder_roles(settings)).get('T-1', 0) == 0
+
+
+def test_a_missing_program_does_not_use_up_the_days_sessions(store: Store, project: str) -> None:
+    projects.update(store, OWNER, project, settings={'sessions_per_day': 1})
+    id = started_on_plain(store, project)
+    sessions.lacks(store, as_session(store, project, id), 'xcodebuild')
+
+    # the one session of the day was the missing one, so it is not counted, and the next start is not refused
+    assert _day_full(store, project) == ''
+    again = sessions.start(store, OWNER, project, 'T-1')
+    assert shared.session(store, again['id'])['machine'] == 'box'
 
 
 def test_when_no_machine_has_the_program_the_ticket_waits_and_is_not_started_again(

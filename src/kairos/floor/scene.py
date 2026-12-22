@@ -143,7 +143,8 @@ def _day_full(store: Store, project: str) -> str:
     """Why nothing more starts in this project today; nothing when there is room."""
     most = projects.get(store, project)['settings']['sessions_per_day']
     row = store.one(
-        'SELECT COUNT(*) AS n FROM sessions WHERE project = ? AND ours = 1 AND started > ?',
+        "SELECT COUNT(*) AS n FROM sessions WHERE project = ? AND ours = 1 AND failed_for != 'missing'"
+        ' AND started > ?',
         project,
         now() - DAY,
     )
