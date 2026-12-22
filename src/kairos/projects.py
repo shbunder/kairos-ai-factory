@@ -251,6 +251,25 @@ def create(
     return get(store, id)
 
 
+def set_area(store: Store, who: Who, id: str, area: str, words: list[str]) -> Row:
+    """What the tickets of one area need, such as ['xcodebuild']; each ticket takes it over unless it has
+    needs of its own. The owner sets it, and the orchestrator too, since it keeps the needs up to date.
+    Nothing else of the settings changes here."""
+    who.may_use(id)
+    lead = store.one('SELECT role FROM sessions WHERE id = ?', who.session) if who.session else None
+    if who.bound or not (who.owner or (lead and lead['role'] == ORCHESTRATOR)):
+        raise Refused('Only the owner and the orchestrator set what an area needs.', 403)
+    if type(area) is not str or not area.strip():
+        raise Refused('An area is a name, such as ios.')
+    needs.check_areas({area: words})
+    settings = get(store, id)['settings']
+    areas = {**(settings.get('areas') or {}), area: list(words)}
+    with store.change():
+        store.set('projects', {'id': id}, settings={**settings, 'areas': areas})
+    store.tell('', 'projects')
+    return get(store, id)
+
+
 def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
     who.may_use(id)
     if who.bound:  # limits, commands, where work runs: all of it is the owner's

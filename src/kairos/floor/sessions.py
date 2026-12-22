@@ -4,7 +4,7 @@ import re
 import uuid
 from typing import Any
 
-from kairos import asks, crew, hearing, projects, spoken, tickets, tickets_claim
+from kairos import asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
 from kairos.errors import Refused
 from kairos.floor.ceilings import _check_day, _check_room
 from kairos.floor.machines import BEFORE, _kept, _see_branches, machines, one_machine
@@ -20,6 +20,7 @@ from kairos.floor.shared import (
     FOLDER,
     LAGS,
     LOG,
+    MISSING,
     NAME,
     OVER,
     RESTARTED,
@@ -485,6 +486,75 @@ def retry(store: Store, who: Who, id: str) -> Row:
     return start(store, who, one['project'], one['ticket'], role=one['role'])
 
 
+def lacks(store: Store, who: Who, program: str, why: str = '') -> None:
+    """A session says that its machine has no program its ticket needs, such as `docker`. The ticket gets the
+    program as a need, and the session ends, not as a failure: nothing is tried again on this machine. The
+    ticket is free, so Kairos starts it again on a machine that has every need, with the work so far on its
+    branch. The same need on several open tickets of one area is told to the orchestrator, once."""
+    one = session(store, who.session) if who.session else None
+    if one is None or not one['ours'] or not one['ticket'] or one['schedule'] is not None or who.reads_only:
+        raise Refused('Only a session that works on a ticket says that its machine lacks a program.', 403)
+    id, project, key = one['id'], one['project'], one['ticket']
+    if one['state'] in OVER:
+        raise Refused('That session is over.', 409)
+    if leaving(store, id):
+        raise Refused('This session is being stopped, so it says nothing more.', 409)
+    if one['away']:
+        raise Refused(
+            'Its work goes on outside its machine, so that machine is not the one that lacks it.', 409
+        )
+    needs.check([program])
+    settings = projects.get(store, project)['settings']
+    ticket = tickets.get(store, project, key)
+    own = list(dict.fromkeys([*needs.of(settings, ticket), program]))
+    needs.check(own)
+    machine = one_machine(store, one['machine'])
+    if program in needs.of(settings, ticket):  # the machine was given the ticket for it: its report was wrong
+        text = f'The {one["role"]} on {machine["name"]} has no {program}, which the ticket already needs.'
+        text += ' Failed.'
+        end(store, id, 'failed', text, reason='other')
+        return
+    text = (
+        f'The {one["role"]} on {machine["name"]} has no {program}. The ticket needs it now, and goes on a'
+        ' machine that has it.'
+    )
+    has = [word for word in machine['report'].get('has') or [] if word != program]
+    with store.change():
+        store.set('tickets', {'project': project, 'key': key}, needs=own)
+        store.set('machines', {'id': machine['id']}, report={**machine['report'], 'has': has})
+        tickets.note(store, project, key, 'missing', text, _itself(one), why)
+        _tell_area(
+            store,
+            project,
+            key,
+            ticket['area'] or '',
+            program,
+            settings,
+            closed=tickets.closed_keys(store, project),
+        )
+    end(store, id, 'ended', text, reason=MISSING)
+
+
+def _tell_area(
+    store: Store, project: str, key: str, area: str, program: str, settings: Row, closed: set[str]
+) -> None:
+    """Once per area and program: when two or more open tickets of an area need the same program, and the area
+    does not, the orchestrator is told, so that it can set the need on the area."""
+    if not area or program in (settings.get('areas') or {}).get(area, []):
+        return
+    same = [
+        row['key']
+        for row in store.all('SELECT key, needs FROM tickets WHERE project = ? AND area = ?', project, area)
+        if row['key'] not in closed and program in (row['needs'] or [])
+    ]
+    mark = f'area {area} needs {program}'
+    if len(same) < 2 or store.one('SELECT 1 FROM marks WHERE project = ? AND name = ?', project, mark):
+        return
+    store.put('marks', ('project', 'name'), project=project, name=mark, value=now())
+    text = f'{len(same)} tickets of the area {area} need {program}, and the area does not: {", ".join(same)}.'
+    tickets.note(store, project, key, 'area_needs', text, KAIROS)
+
+
 def _offer(row: Row) -> Row:
     """For a failed session: whether Try again is offered, and else what to do. What the page shows is only
     this; the hub refuses a retry that is not offered."""
@@ -579,6 +649,8 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
     one = session(store, id)
     why = _short(why)  # also for the history of its ticket, where the same words go
     failed_for = (reason if reason in FAILED_FOR else 'other') if state == 'failed' else ''
+    if state == 'ended' and reason == MISSING:  # its machine lacks a need: not a failure, and `lacks` says it
+        failed_for = MISSING
     with store.change():
         store.set(
             'sessions', {'id': id}, state=state, waiting=why, away=0, updated=now(),
@@ -607,7 +679,7 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
                         itself,
                         why,
                     )
-            elif one['ours'] and one['state'] not in OVER:
+            elif one['ours'] and one['state'] not in OVER and reason != MISSING:
                 last = f': {one["said"][:600]}' if one['said'] else ''
                 left = _left_its_ticket(store, one)
                 tickets.note(

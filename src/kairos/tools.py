@@ -282,6 +282,25 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return 'Noted.'
 
     @mcp.tool(annotations=change)
+    def missing_program(program: str, why: str = '') -> str:
+        """Says that this session's machine has no program that its ticket needs, such as `docker`, where a
+        command is not found. Commit and push your work on the ticket's branch first: the next session starts
+        from it. The ticket gets the program as a need and goes on a machine that has it. This is no failure,
+        so do not try again on this machine; stop after it. `why`: in a few words, what was missing."""
+        me = who()
+        if not me.session or me.reads_only:
+            raise Refused('Only a session that works on a ticket says that its machine lacks a program.')
+        floor_sessions.lacks(store, me, program, why)
+        return 'Noted: the ticket needs it now, and goes on a machine that has it.'
+
+    @mcp.tool(annotations=change)
+    def set_area_needs(area: str, needs: list[str], project: str = '') -> Row:
+        """Sets what the tickets of an area need, such as ['xcodebuild'] or ['linux', 'docker']: each ticket
+        of the area takes them over, unless it has needs of its own. [] for none. Only the owner and the
+        orchestrator set it; nothing else of the project's settings changes."""
+        return projects.set_area(store, who(), here(project), area, needs)
+
+    @mcp.tool(annotations=change)
     def move_ticket(key: str, state: str, why: str = '', project: str = '') -> Row:
         """Moves a ticket to another state, with one plain sentence on why or how it was proven. To
         close one, that sentence is needed and its branch must be on the main branch, as a machine sees it. If

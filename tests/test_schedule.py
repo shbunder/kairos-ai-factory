@@ -387,7 +387,7 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
         'content': {'columns': []}, 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
         'new': [{'title': 'x'}],
         'question': 'May I?', 'what': 'x', 'why': 'x', 'answer': 'x', 'document': 'design/x',
-        'phase': 'checks',
+        'phase': 'checks', 'program': 'docker', 'area': 'ios', 'needs': ['docker'],
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     went = set()
@@ -402,7 +402,8 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
         went |= {tool.name} if ok else set()
         no = (
             'A session on a schedule adds', 'cannot add projects', 'does not change the rules',
-            'Only a session the owner opened by hand',
+            'Only a session the owner opened by hand', 'Only a session that works on a ticket',
+            'Only the owner and the orchestrator',
         )  # fmt: skip
         assert ok or any(one in said for one in no), (tool.name, said)
     assert len(changing) > 15 and went == {'add_ticket', 'comment'}

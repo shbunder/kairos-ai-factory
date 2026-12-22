@@ -88,6 +88,8 @@ FAILED_FOR = ('sign_in', 'plan', 'setting', 'machine', 'restart', 'other')
 
 RETRY_PASSES = ('machine', 'restart')  # the machine went away, or its runner restarted
 
+MISSING = 'missing'  # why a session ends that says its machine lacks a program: it ended, it did not fail
+
 
 def _fits(value: Any, limit: int) -> bool:
     return type(value) is str and len(value) <= limit

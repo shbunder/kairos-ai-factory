@@ -40,6 +40,11 @@ SAYS = {
     'nobody': 'found a state in progress that no agent works in, with a ticket in it that nobody has. Nothing'
     ' starts on those tickets until the owner chooses an agent for that state, in the project settings under'
     ' Flow. Say so to the owner; do not change the settings yourself',
+    'missing': 'had a machine that lacks a program its ticket needs. The ticket needs it now, and it goes on'
+    ' a machine that has it. Nothing to do, unless the same need comes up on more tickets of one area',
+    'area_needs': 'saw that several open tickets of one area need the same program, and the area does not.'
+    ' Set it on the area with the tool `set_area_needs`, or leave it on those tickets. Say so to the owner'
+    ' if unsure',
     'trouble': 'had trouble, and its session failed',
     'comment': 'commented',
     'unproven': 'wanted to close a ticket, and Kairos said no: its work is not on the main branch as the'

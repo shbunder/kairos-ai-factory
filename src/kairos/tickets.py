@@ -162,11 +162,12 @@ def builder_roles(settings: Row) -> set[str]:
 
 
 def begun(store: Store, project: str, roles: set[str]) -> dict[str, int]:
-    """Per ticket, how many builder starts it had: each session of a builder, and each wake-up of one."""
+    """Per ticket, how many builder starts it had: each session of a builder, and each wake-up of one. A
+    session that ended because its machine lacked a program (failed_for 'missing') is no start that counts."""
     marks = ', '.join('?' * len(roles))
     rows = store.all(
         'SELECT ticket, SUM(1 + wakes) AS n FROM sessions WHERE project = ? AND ours = 1'  # noqa: S608 - marks
-        f' AND ticket IS NOT NULL AND role IN ({marks}) GROUP BY ticket',
+        f" AND ticket IS NOT NULL AND failed_for != 'missing' AND role IN ({marks}) GROUP BY ticket",
         project,
         *sorted(roles),
     )

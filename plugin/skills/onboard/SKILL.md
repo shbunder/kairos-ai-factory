@@ -28,11 +28,13 @@ Map the project's own states to Kairos' states. Keep the default states unless t
 
 ## 3. Say what you will do
 
-Tell the person in a few lines: name and id, what you bring (how many tickets and documents, from where), the states, the check, how work lands, and which machine or area. Ask only what you could not find out, in one go. If they already said to go ahead, go on without waiting.
+Tell the person in a few lines: name and id, what you bring (how many tickets and documents, from where), the states, the check, how work lands, which machine or area, and the needs of each area (below).
+
+**Needs per area.** A need is a system (`linux`, `macos`) or a program a machine must have (`docker`, `xcodebuild`). For each area of the project, read what its work calls: the check and CI files, the Makefile or package scripts, a Dockerfile, the platform the code targets. Propose only what the repository shows, each with its reason in a few words, such as `ios: xcodebuild, because the check runs xcodebuild`. An area that needs nothing gets none. Machines find out what they have by themselves; nobody fills in a list. A session that misses a program gives the need itself later, so a missing one costs one start, not a day. Ask only what you could not find out, in one go. If they already said to go ahead, go on without waiting.
 
 ## 4. Bring it
 
-1. `create_project`: id, name, one sentence about it, the repository's address (of `https` again without what stands before an @; of ssh the name stays, as in `git@host:path`, but never a password), and settings: `prefix`, `states`, `at_most`, `branch`, `setup`, `check`, `land`. Get them right now: after this only the owner changes a project's settings, on the page.
+1. `create_project`: id, name, one sentence about it, the repository's address (of `https` again without what stands before an @; of ssh the name stays, as in `git@host:path`, but never a password), and settings: `prefix`, `states`, `at_most`, `branch`, `setup`, `check`, `land`, and `areas` (each area's name with its list of needs, as proposed). Get them right now: after this only the owner changes a project's settings, on the page.
 2. Send the documents straight from the disk. Do not write them out in tool calls.
    - See the names first: `python3 "${CLAUDE_PLUGIN_ROOT}/bin/send.py" docs FOLDER --to design --dry`.
    - Make a folder only you can read: `mktemp -d`. Ask for an `upload_address`, and put the address in a file in that folder with the tool Write. The address holds a key, and every user of the machine can read a command line: so never put it in a command, also not with `echo` or a here-document.

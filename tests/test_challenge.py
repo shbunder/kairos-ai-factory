@@ -254,7 +254,7 @@ def test_the_hub_refuses_a_challenger_every_tool_that_changes_something(hub: Hub
         'about': 'x', 'repo': 'https://github.com/a/b', 'project': 'thing', 'path': DOCUMENT, 'body': 'x',
         'content': {'columns': []}, 'screen': 'links', 'data': {'title': 'x', 'link': 'https://x.org'},
         'new': [{'title': 'x'}], 'question': 'May I?', 'what': 'x', 'why': 'x', 'answer': 'x',
-        'document': DOCUMENT, 'phase': 'checks',
+        'document': DOCUMENT, 'phase': 'checks', 'program': 'docker', 'area': 'ios', 'needs': ['docker'],
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     before = (
