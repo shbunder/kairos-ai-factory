@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import Floor, listening, until
+from conftest import Floor, Hub, listening, until
 
 from kairos import __version__, asks, floor, projects, tickets
 from kairos.errors import Refused
@@ -226,6 +226,54 @@ def test_a_hub_that_stops_lets_go_of_whoever_waits(
     for thread in threads:
         thread.join()
     assert came == {'take': (200, '[]'), 'permission': (200, '{"answer":null}'), 'page': True}
+
+
+def test_a_runner_over_gives_up_its_open_call_for_work(
+    store: Store, address: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A runner that is over takes no more work: its open call for work gives up at once (KAI-307). Else the
+    call would wait the whole twenty seconds, and could be handed a job that nothing would start."""
+    floor.hello(store, 'box', BOX)
+    key = {'Authorization': f'Bearer {make_key(store, "machine", "box")}'}
+    waiting = threading.Event()
+    real_wait = store.wait
+
+    def wait(*told: object) -> object:
+        waiting.set()  # the call for work is open and waits
+        return real_wait(*told)
+
+    monkeypatch.setattr(store, 'wait', wait)
+    came: dict[str, object] = {}
+
+    def take() -> None:
+        started = time.monotonic()
+        answer = httpx.post(f'{address}/api/runner/take', json={}, headers=key, timeout=30)
+        came['take'] = (answer.status_code, answer.text, time.monotonic() - started < 15)
+
+    thread = threading.Thread(target=take)
+    thread.start()
+    until(waiting.is_set)
+    answer = httpx.post(f'{address}/api/runner/over', json={}, headers=key, timeout=30)
+    assert answer.status_code == 200
+    thread.join(timeout=15)
+    assert not thread.is_alive(), 'the open call for work did not give up'
+    assert came == {'take': (200, '[]', True)}
+
+
+@pytest.mark.parametrize('left', ['x', True, False, [1.0], {'at': 1}])
+def test_a_stamp_that_is_no_time_is_refused_and_the_job_stays(hub: Hub, project: str, left: object) -> None:
+    """A runner over leaves a job with the time of its take. Any other value is refused, and must never read
+    as a job that was done: the job stays as it was (KAI-307)."""
+    id = work(hub.store)
+    (job,) = floor.take(hub.store, 'box')
+    before = hub.store.one('SELECT state, taken FROM jobs WHERE id = ?', job['id'])
+    one = floor.session(hub.store, id)['state']
+    told = hub.web.post(
+        f'/api/runner/jobs/{job["id"]}', json={'left': left}, headers=hub.key('machine', 'box')
+    )
+    assert told.status_code == 400, told.text
+    assert hub.store.one('SELECT state, taken FROM jobs WHERE id = ?', job['id']) == before
+    assert floor.session(hub.store, id)['state'] == one
 
 
 # The front

@@ -254,6 +254,25 @@ def test_joining_writes_a_file_only_its_owner_reads(tmp_path: Path) -> None:
     assert not told.allows('ext::sh -c evil github.com/me/x')
 
 
+def test_a_job_a_runner_over_does_not_start_is_reported_as_left(
+    store: Store, address: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job that needs a program, on a runner that is over: nothing starts, and the hub is told (KAI-307)."""
+    key = make_key(store, 'machine', 'box')
+    told = config.Config(address, key, (), name='Box', kind='server', root=tmp_path, room='3')  # type: ignore[arg-type]
+    runner = Runner(told, {})
+    sent: list[tuple[str, Row]] = []
+    monkeypatch.setattr(runner, 'post', lambda path, body, shaped=None: sent.append((path, body)))
+
+    def wants_a_program(job: Row) -> None:
+        runner._program(job['session'], lambda: pytest.fail('a program starts on a runner that is over'))
+
+    runner._kinds['say'] = wants_a_program
+    runner.over.set()
+    runner.do({'id': 'job-1', 'kind': 'say', 'session': 'sess-1', 'text': 'Hello', 'taken': 5.5})
+    assert sent == [('jobs/job-1', {'left': 5.5})]  # the stamp of the take it leaves
+
+
 def test_the_log_says_why_the_factory_refuses_what_a_machine_says(
     store: Store, address: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

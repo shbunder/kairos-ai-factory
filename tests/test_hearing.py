@@ -195,6 +195,12 @@ def machine_leaves(case: Case) -> None:
     floor.leave(case.store, 'box')
 
 
+def not_started(case: Case) -> None:
+    """The runner is over before a program of the job would start, and says so: nobody was given the words."""
+    for job in hearing.of_session(case.store, case.id, hearing.IN_HAND):
+        floor.finished(case.store, 'box', job['id'], left=job['taken'])
+
+
 # What the same session is told after it, and what the next one is told once that session is over.
 SAME = ('new', 'maybe')  # it gets them now; without a sign of it, the next one hears that this may be so
 MARKED = ('maybe', 'maybe')
@@ -202,45 +208,50 @@ NEW, MAYBE, NOTHING = ('', 'new'), ('', 'maybe'), ('', '')
 TABLE: dict[Callable[[Case], None], dict[Callable[[Case], None], tuple[str, str]]] = {
     waits: {
         nothing: SAME, stop: NEW, restart: SAME, stop_restart: NEW, restart_stop: NEW, dies: NEW,
-        job_fails: SAME, stop_then_job_fails: NEW, job_lost: SAME, machine_leaves: NEW,
+        job_fails: SAME, stop_then_job_fails: NEW, job_lost: SAME, machine_leaves: NEW, not_started: SAME,
     },
     taken: {
         nothing: MAYBE, stop: MAYBE, restart: MARKED, stop_restart: MAYBE, restart_stop: MAYBE, dies: MAYBE,
-        job_fails: NEW, stop_then_job_fails: NEW, job_lost: SAME, machine_leaves: MAYBE,
+        job_fails: NEW, stop_then_job_fails: NEW, job_lost: SAME, machine_leaves: MAYBE, not_started: SAME,
     },
     passed_on: {
         nothing: MAYBE, stop: MAYBE, restart: MARKED, stop_restart: MAYBE, restart_stop: MAYBE, dies: MAYBE,
         job_fails: MAYBE, stop_then_job_fails: MAYBE, job_lost: MAYBE, machine_leaves: MAYBE,
+        not_started: MAYBE,
     },
     again: {
         nothing: MARKED, stop: MAYBE, restart: MARKED, stop_restart: MAYBE, restart_stop: MAYBE, dies: MAYBE,
         job_fails: MARKED, stop_then_job_fails: MAYBE, job_lost: MARKED, machine_leaves: MAYBE,
+        not_started: MARKED,
     },
     again_taken: {
         nothing: MAYBE, stop: MAYBE, restart: MARKED, stop_restart: MAYBE, restart_stop: MAYBE, dies: MAYBE,
         job_fails: MAYBE, stop_then_job_fails: MAYBE, job_lost: MARKED, machine_leaves: MAYBE,
+        not_started: MARKED,
     },
     again_passed_on: {
         nothing: MAYBE, stop: MAYBE, restart: MARKED, stop_restart: MAYBE, restart_stop: MAYBE, dies: MAYBE,
         job_fails: MAYBE, stop_then_job_fails: MAYBE, job_lost: MAYBE, machine_leaves: MAYBE,
+        not_started: MAYBE,
     },
     heard: {
         nothing: NOTHING, stop: NOTHING, restart: NOTHING, stop_restart: NOTHING, restart_stop: NOTHING,
         dies: NOTHING, job_fails: NOTHING, stop_then_job_fails: NOTHING, job_lost: NOTHING,
-        machine_leaves: NOTHING,
+        machine_leaves: NOTHING, not_started: NOTHING,
     },
     heard_not_reported: {
         nothing: NOTHING, stop: NOTHING, restart: NOTHING, stop_restart: NOTHING, restart_stop: NOTHING,
         dies: NOTHING, job_fails: NOTHING, stop_then_job_fails: NOTHING, job_lost: NOTHING,
-        machine_leaves: NOTHING,
+        machine_leaves: NOTHING, not_started: NOTHING,
     },
     missed: {
         nothing: NEW, stop: NEW, restart: NEW, stop_restart: NEW, restart_stop: NEW, dies: NEW,
-        job_fails: NEW, stop_then_job_fails: NEW, job_lost: NEW, machine_leaves: NEW,
+        job_fails: NEW, stop_then_job_fails: NEW, job_lost: NEW, machine_leaves: NEW, not_started: NEW,
     },
     maybe: {
         nothing: MAYBE, stop: MAYBE, restart: MAYBE, stop_restart: MAYBE, restart_stop: MAYBE, dies: MAYBE,
         job_fails: MAYBE, stop_then_job_fails: MAYBE, job_lost: MAYBE, machine_leaves: MAYBE,
+        not_started: MAYBE,
     },
 }  # fmt: skip
 
@@ -284,6 +295,29 @@ def test_the_table_knows_every_state_and_event() -> None:
     assert len({frozenset(row) for row in TABLE.values()}) == 1
     named = {state for row in hearing.WORDS.values() for pair in row.items() for state in pair}
     assert named == set(hearing.STATES)
+
+
+def test_a_stop_the_runner_leaves_is_offered_again(store: Store, project: str) -> None:
+    """A job that is no words: a runner over before it starts it says so, and it waits for the next runner."""
+    case = Case(store, 'ticket', 'start')
+    case.takes()
+    floor.stop(store, OWNER, case.id)
+    (stop,) = [job for job in case.takes() if job['kind'] == 'stop']
+    floor.finished(store, 'box', stop['id'], left=stop['taken'])
+    assert [job['id'] for job in case.takes() if job['kind'] == 'stop'] == [stop['id']]
+
+
+def test_a_leave_of_an_earlier_take_changes_nothing(store: Store, project: str) -> None:
+    """The runner that took a job before a restart leaves it late: the job is taken again since, and that take
+    stands. Else the words would be offered to a second runner while the first has them."""
+    case = Case(store, 'ticket', 'start')
+    (first,) = case.takes()
+    floor.hello(store, 'box', BOX)  # the restart: the job is offered again, with the note
+    (second,) = case.takes()
+    floor.finished(store, 'box', first['id'], left=first['taken'])
+    assert hearing.of_session(store, case.id, [hearing.RETAKEN])[0]['id'] == second['id']
+    floor.finished(store, 'box', second['id'])
+    assert hearing.of_session(store, case.id, [hearing.GIVEN])[0]['id'] == second['id']
 
 
 def test_only_the_table_changes_the_state_of_a_job() -> None:
@@ -363,7 +397,7 @@ def test_a_job_offered_twice_is_the_same_job(store: Store, project: str) -> None
     (first,) = case.takes()
     floor._job(store, 'box', 'kept', old.id, {}, hearing.said([WORDS]), hearing.MISSED)
     job_lost(case)
-    assert case.takes() == [first]
+    assert [job['id'] for job in case.takes()] == [first['id']]  # the same job, taken again
     floor.end(store, case.id, 'ended')
     fresh = case.begin('The last')
     assert case.told(case.takes(), fresh) == 'new'

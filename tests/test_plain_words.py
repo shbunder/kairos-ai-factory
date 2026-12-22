@@ -169,10 +169,13 @@ def test_a_factory_not_reached_at_start_is_said_once_not_at_every_try(
 ) -> None:
     tries: list[int] = []
 
-    def page_each_time(_: httpx.Request) -> httpx.Response:
-        tries.append(1)
-        if len(tries) == 3:
-            runner.over.set()  # the runner stops after three tries
+    def page_each_time(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(
+            '/hello'
+        ):  # the tries of the start; the call that says it is over is not one
+            tries.append(1)
+            if len(tries) == 3:
+                runner.over.set()  # the runner stops after three tries
         return page(502)
 
     runner = runner_with(address, tmp_path, page_each_time)
