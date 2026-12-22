@@ -6,6 +6,7 @@ from typing import Any
 
 from kairos import asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
 from kairos.errors import Refused
+from kairos.floor import results
 from kairos.floor.ceilings import _check_day, _check_room
 from kairos.floor.machines import BEFORE, _kept, _see_branches, machines, one_machine
 from kairos.floor.place import _add_session, _check_agent, _place, _placed, let_on
@@ -668,6 +669,7 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
         if state == 'failed' and failed_for == 'setting' and one['project']:
             _refused(store, one, why)
         if one['project'] and one['ticket']:
+            results.could_not_run(store, one, state, why, refused=bool(refused))  # a result, unless handed in
             tickets_claim.release(store, one['project'], one['ticket'], id)
             itself = Who('agent', one['name'], one['project'], id)
             if state == 'failed':

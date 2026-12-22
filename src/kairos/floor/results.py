@@ -1,0 +1,80 @@
+"""Results: what a session on a ticket hands in with `finish`, and what Kairos writes for a session that ends
+without one. A session has one result, for its own ticket only, and every result of a ticket is kept.
+"""
+
+from kairos.errors import Refused
+from kairos.floor.shared import OVER, _cut_to, _short, session
+from kairos.store import Row, Store, now
+from kairos.who import Who
+
+SUCCESS, FAILED, COULD_NOT_RUN = 'success', 'failed', 'could_not_run'
+HANDED = (SUCCESS, FAILED)  # what a session hands in; `could_not_run` is written by Kairos alone
+SUMMARY = 300  # signs of the one sentence a result says
+REPORT = 20000  # signs of the report a result keeps
+NO_REASON = 'No reason was given.'
+
+
+def commit_of(store: Store, project: str, machine: str, branch: str) -> str:
+    """The commit of the session's branch on its machine, as the machine last reported it. Empty when none."""
+    if not branch:
+        return ''
+    row = store.one(
+        'SELECT data FROM branches WHERE project = ? AND machine = ? AND name = ?', project, machine, branch
+    )
+    return str(row['data'].get('commit', '')) if row else ''
+
+
+def _write(store: Store, one: Row, outcome: str, summary: str, report: str) -> None:
+    at = now()
+    store.add(
+        'results',
+        session=one['id'],
+        project=one['project'],
+        ticket=one['ticket'],
+        role=one['role'],
+        machine=one['machine'],
+        outcome=outcome,
+        summary=summary,
+        report=report,
+        commit_sha=commit_of(store, one['project'], one['machine'], one['branch']),
+        at=at,
+        seconds=max(0.0, at - one['started']),
+    )
+
+
+def finish(store: Store, who: Who, outcome: str, summary: str, report: str = '') -> Row:
+    """What a session hands in for its ticket, once. The ticket is the session's own: none is named."""
+    if not who.session or who.reads_only or who.scheduled:
+        raise Refused('Only a session that works on a ticket hands in a result.')
+    one = session(store, who.session)
+    if not one['project'] or not one['ticket']:
+        raise Refused('This session works on no ticket: it has no result to hand in.')
+    if one['state'] in OVER:
+        raise Refused('That session is over: its result was written by Kairos.')
+    if store.one('SELECT 1 FROM results WHERE session = ?', one['id']) is not None:
+        raise Refused('This session has handed in its result already.')
+    if outcome not in HANDED:
+        raise Refused('The outcome is success or failed.')
+    summary = ' '.join(summary.split())
+    if not summary:
+        raise Refused('Say the result in one sentence.')
+    with store.change():
+        _write(store, one, outcome, _cut_to(summary, SUMMARY), _cut_to(report, REPORT))
+    store.tell(one['project'], 'tickets')
+    return {'ticket': one['ticket'], 'outcome': outcome}
+
+
+def could_not_run(store: Store, one: Row, state: str, why: str, refused: bool) -> None:
+    """Kairos's own result for a session on a ticket that ends without one: its start was refused, it failed
+    (a crash), or it ended some other way. The reason is written in, so the ticket says why. Written once."""
+    if store.one('SELECT 1 FROM results WHERE session = ?', one['id']) is not None:
+        return
+    if refused:
+        lead = 'its start was refused'
+    elif state == 'failed':
+        lead = 'the session failed'
+    else:
+        lead = 'the session ended without a result'
+    reason = _short(' '.join(why.split())) or NO_REASON
+    summary = f'Could not run: {lead}. Reason: {reason}'
+    _write(store, one, COULD_NOT_RUN, _cut_to(summary, SUMMARY), '')
