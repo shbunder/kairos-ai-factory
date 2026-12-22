@@ -139,7 +139,7 @@ def test_the_chat_stays_open_from_page_to_page(files: Path) -> None:
 
 @pytest.mark.parametrize(
     ('places', 'shown', 'rest'),
-    [(6, 'abcdef', ''), (9, 'abcdef', ''), (5, 'abce', 'df'), (2, 'e', 'abcdf'), (1, '', 'abcdef')],
+    [(6, 'abcdef', ''), (9, 'abcdef', ''), (5, 'abcde', 'f'), (2, 'ae', 'bcdf'), (1, 'e', 'abcdf')],
 )
 def test_pages_fold_only_when_they_do_not_fit_and_the_open_one_stays(
     files: Path, places: int, shown: str, rest: str

@@ -156,3 +156,70 @@ def _states(settings: Row, visits: list[Row]) -> list[Row]:
             'not_timed': sum(1 for v in here if v['end'] is not None and not _timed(v)),
         })  # fmt: skip
     return out
+
+
+WEEK = 7 * 86400.0  # the window of the first page's row: the last seven days
+
+
+def glance(store: Store, project: str) -> Row:
+    """What the first page's row of a project shows: the tickets done and dropped (counted from the states,
+    not by name), how many tickets people or agents moved to done this week, every state with its count, and
+    how the backlog changed over the last seven days.
+
+    The backlog's change counts each move that enters or leaves the backlog: a new ticket in it, a ticket
+    taken out of it, dropped out of it, or sent back to it. A move from a state the activity does not name is
+    not counted, as its earlier state is not known. A move Kairos made counts too: it did change the backlog.
+    A project younger than the window says from when (`since`); nothing before its creation is compared."""
+    now = clock.now()
+    row = projects.get(store, project)
+    states = row['settings']['states']
+    column = {s['id']: s['column'] for s in states}
+    column_of_title = {s['title']: s['column'] for s in states}
+    done = tickets.passed_state(row['settings'])
+    done_title = next(s['title'] for s in states if s['id'] == done)
+    counts = {
+        line['state']: line['n']
+        for line in store.all(
+            'SELECT state, COUNT(*) AS n FROM tickets WHERE project = ? GROUP BY state', project
+        )
+    }
+    closed = sum(n for state, n in counts.items() if column.get(state) == 'closed')
+    lo = now - WEEK
+    # The lines of the window, each with the state its ticket had before it: only these are looked at.
+    lines = store.all(
+        "SELECT a.ticket, a.kind, a.speaker, a.at, json_extract(a.names, '$.state') AS state,"
+        " (SELECT json_extract(b.names, '$.state') FROM activity b WHERE b.project = a.project"
+        "  AND b.ticket = a.ticket AND b.id < a.id AND b.kind IN ('new', 'move')"
+        "  AND json_extract(b.names, '$.state') IS NOT NULL ORDER BY b.id DESC LIMIT 1) AS before"
+        " FROM activity a WHERE a.project = ? AND a.kind IN ('new', 'move') AND a.ticket IS NOT NULL"
+        " AND a.at >= ? AND json_extract(a.names, '$.state') IS NOT NULL ORDER BY a.id",
+        project,
+        lo,
+    )  # fmt: skip
+    finished = 0
+    entered = left = 0
+    for line in lines:
+        if line['kind'] == 'move' and line['before'] is None:
+            continue  # its earlier state is not in the activity
+        if line['kind'] == 'move' and line['state'] == done_title and line['speaker'] != HUB:
+            finished += 1
+        before = column_of_title.get(line['before']) if line['before'] is not None else ''
+        after = column_of_title.get(line['state'])
+        if before is None or after is None:
+            continue  # a state taken out since: its column is not known
+        if after == 'backlog' and before != 'backlog':
+            entered += 1
+        if before == 'backlog' and after != 'backlog':
+            left += 1
+    created = row['created']
+    return {
+        'done': counts.get(done, 0),
+        'dropped': closed - counts.get(done, 0),
+        'finished_week': finished,
+        'backlog_change': entered - left,
+        'since': created if created > lo else None,
+        'states': [
+            {'id': s['id'], 'title': s['title'], 'column': s['column'], 'n': counts.get(s['id'], 0)}
+            for s in states
+        ],
+    }
