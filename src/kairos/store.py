@@ -15,8 +15,20 @@ from pathlib import Path
 from typing import Any
 
 from kairos import address, clock
+from kairos.errors import Refused
 
 type Row = dict[str, Any]
+
+# The version of a database, kept in its `user_version`: 0 when no version that keeps it has opened it,
+# 1 and 2 when an earlier version did (see address.clean), and NOW once this one has taken out what that
+# version left. A database at 0 that holds tables is one this version does not read: refused at the start.
+NOW = 3
+FROM = '0.2.583'  # the last version before this one: an update to this one starts from it
+OLDER = (
+    f'This database was last opened by a Kairos older than {FROM}, which this version does not read, so it is'
+    f' refused unchanged: update Kairos to {FROM} first, start its hub once, then start this one'
+    ' (docs/install.md, A newer version).'
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -100,11 +112,9 @@ CREATE TABLE IF NOT EXISTS schedule (
   day INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL, machine TEXT NOT NULL, minutes INTEGER NOT NULL,
   cost REAL NOT NULL, due REAL NOT NULL, made REAL NOT NULL, PRIMARY KEY (project, id));
 CREATE TABLE IF NOT EXISTS lead_questions (
-  id TEXT PRIMARY KEY, project TEXT NOT NULL, lead TEXT NOT NULL, person TEXT NOT NULL,
-  asker TEXT NOT NULL, asker_lead TEXT NOT NULL, question TEXT NOT NULL,
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, asker TEXT NOT NULL, question TEXT NOT NULL,
   read_hash TEXT NOT NULL, woke INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL,
   told REAL, answer TEXT, answered REAL);  -- told: when it was put to the orchestrator; NULL while it waits
-CREATE INDEX IF NOT EXISTS lead_questions_by_person ON lead_questions (project, person, at);
 CREATE TABLE IF NOT EXISTS findings (
   id TEXT PRIMARY KEY, project TEXT NOT NULL, challenger TEXT NOT NULL, kind TEXT NOT NULL,
   words TEXT NOT NULL, at REAL NOT NULL, woke INTEGER NOT NULL DEFAULT 0,
@@ -116,8 +126,6 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search
 
 # What a newer version added to tables that an older one already made.
 GROWN = (
-    # What a gate covered, in an earlier version. Only `tickets_gate.end_gates` reads it, and empties it.
-    ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
     # Builder starts the owner allowed on this ticket on top of the project's most: each Go on adds the most.
     ('tickets', 'room', 'INTEGER NOT NULL DEFAULT 0'),
@@ -209,15 +217,10 @@ GROWN = (
     ('schedule', 'days', 'INTEGER NOT NULL DEFAULT 7'),
     ('schedule', 'by', "TEXT NOT NULL DEFAULT ''"),
     ('schedule', 'again', 'REAL NOT NULL DEFAULT 0'),
-    # Always the orchestrator today. An earlier version had more agents to talk to.
-    ('messages', 'lead', "TEXT NOT NULL DEFAULT 'orchestrator'"),
-    # And of whom: somebody the owner invited. Empty, as all from before this: the owner.
-    ('messages', 'person', "TEXT NOT NULL DEFAULT ''"),
 )
 
 JSON_FIELDS = {
     'blocked_by',
-    'covers',
     'data',
     'earlier',
     'entries',
@@ -251,6 +254,47 @@ def _write(name: str, value: Any) -> Any:
     return json.dumps(value, ensure_ascii=False) if name in JSON_FIELDS else value
 
 
+def _grow(db: sqlite3.Connection) -> None:
+    for table, column, kind in GROWN:
+        if column not in _columns(db, table):
+            db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {kind}')
+
+
+def _columns(db: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in db.execute(f'PRAGMA table_info("{table}")')}
+
+
+def _leave_out(db: sqlite3.Connection) -> None:
+    """Takes out what an earlier version of the database had and this one does not: indexes and columns that
+    the schema does not name, with their rows kept. The schema is read from a copy of it, so no name is
+    written here. Tables that are left over stay as they are."""
+    copy = sqlite3.connect(':memory:')
+    try:
+        copy.executescript(SCHEMA + clock.SCHEMA)
+        _grow(copy)
+        wanted = {
+            name: _columns(copy, name)
+            for (name,) in copy.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        named = {name for (name,) in copy.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    finally:
+        copy.close()
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        for name, table in db.execute(
+            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"
+        ).fetchall():
+            if table in wanted and name not in named:
+                db.execute(f'DROP INDEX "{name}"')
+        for table, columns in wanted.items():
+            for column in sorted(_columns(db, table) - columns):
+                db.execute(f'ALTER TABLE "{table}" DROP COLUMN "{column}"')
+        db.execute('COMMIT')
+    except BaseException:
+        db.execute('ROLLBACK')
+        raise
+
+
 class Store:
     """The database, and who to tell when something in it changes."""
 
@@ -263,13 +307,23 @@ class Store:
         self._depth = 0
         self._db = sqlite3.connect(folder / 'kairos.sqlite', check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
+        kept = self._db.execute('PRAGMA user_version').fetchone()[0]
+        if (
+            kept == 0
+            and self._db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]
+        ):
+            self._db.close()  # refused before anything is written to it
+            raise Refused(OLDER)
         self._db.execute('PRAGMA journal_mode=WAL')
         self._db.execute('PRAGMA synchronous=NORMAL')
         self._db.executescript(SCHEMA + clock.SCHEMA)
-        for table, column, kind in GROWN:
-            if column not in {row['name'] for row in self._db.execute(f'PRAGMA table_info({table})')}:
-                self._db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {kind}')
+        _grow(self._db)
+        if kept < NOW:
+            _leave_out(self._db)
         address.clean(self._db)
+        # Not while the file is still to be written anew: the next start does that first, see address.clean.
+        if kept < NOW and self._db.execute('PRAGMA user_version').fetchone()[0] == address.DONE:
+            self._db.execute(f'PRAGMA user_version = {NOW}')
         self._changed = threading.Condition()
         self._news: list[tuple[int, str, str]] = []
         self._count = 0

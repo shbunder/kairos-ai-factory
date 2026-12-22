@@ -15,18 +15,15 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 import test_session_environment as session_tests
-from conftest import Floor, until
 from test_git_folders import made_project
 
 import kairos.runner as runner_package
-from kairos import tickets_write
 from kairos.errors import Refused
-from kairos.floor import sessions as floor_sessions
 from kairos.runner import reading, workspace
 from kairos.runner.agents import Order
 from kairos.runner.agents.claude_cloud import ClaudeCloud, Screen, Shown
@@ -34,9 +31,7 @@ from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
 from kairos.runner.session import Running
-from kairos.runner.slots import Stand
 from kairos.runner.workspace import Workspaces
-from kairos.who import OWNER
 
 # Made up: none of these is a value of a real machine. The runner's environment holds all of them.
 MADE_UP = {
@@ -378,44 +373,6 @@ def test_connect_runs_claude_in_the_persons_own_environment(stands: Stands) -> N
 # Every place under src/kairos/runner that starts a program, by file and function: how it is chosen, the road
 # test that starts it, and the reason for the runner's own. The road tests above are the proof of each.
 PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
-    ('slots.py', 'Ctl.start'): (
-        OWN,
-        'test_a_place_is_started_by_systemd_with_the_runners_own_environment_only',
-        "The runner's own systemctl for a place's unit. The unit's program gets the environment its unit "
-        'file gives, not the one of the runner.',
-    ),
-    ('slots.py', 'Ctl.stop'): (
-        OWN,
-        'test_a_place_is_started_by_systemd_with_the_runners_own_environment_only',
-        "The runner's own systemctl, to stop a place's unit. It starts no session.",
-    ),
-    ('slots.py', 'Ctl.status'): (
-        OWN,
-        'test_a_place_is_started_by_systemd_with_the_runners_own_environment_only',
-        "The runner's own systemctl, to read how a place's unit ended. It starts no session.",
-    ),
-    ('slot.py', 'serve'): (
-        GIVEN,
-        'test_a_slot_starts_with_none_of_the_leaks',
-        'Starts claude with the environment the runner sent in its start, and no other.',
-    ),
-    ('slots.py', 'Stand.start'): (
-        OWN,
-        'test_a_slot_starts_with_none_of_the_leaks',
-        "The runner's own start of systemd-run: it needs the runner's environment to reach the user's "
-        'systemd. What it starts, the slot, gets only the way to find programs (env -i).',
-    ),
-    ('slots.py', 'Stand.there'): (
-        OWN,
-        'test_a_slot_starts_with_none_of_the_leaks',
-        "The runner's own probe of systemd-run, which runs `true` in a scope to see that there is one.",
-    ),
-    ('slots.py', '_systemctl'): (
-        OWN,
-        'test_a_slot_starts_with_none_of_the_leaks',
-        "The runner's own systemctl of this user, to see or to stop a scope the runner made. "
-        'It starts no session.',
-    ),
     ('session.py', 'Running.__init__'): (
         GIVEN,
         'test_a_session_woken_up_starts_with_none_of_the_leaks',
@@ -574,68 +531,3 @@ def test_every_place_that_starts_a_program_is_named_with_its_road() -> None:
         assert choice in (GIVEN, OWN), (file, where)
         assert choice == GIVEN or reason, f"{file} {where}: the runner's own needs its reason"
         assert hasattr(session_tests, road) or road in globals(), f'{file} {where}: no test {road}'
-
-
-def test_a_slot_starts_with_none_of_the_leaks(
-    go: Callable[..., Floor], stand: Stand, fake: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A session started in a slot: the runner's environment has the leaks, and neither what claude is given
-    nor the slot that runs it (in its scope) has any of them. The slot starts with `env -i`."""
-
-    for name in LEAKS:  # systemd-run needs the real user bus to reach the user's systemd: those keep theirs
-        monkeypatch.setenv(name, os.environ.get(name) or MADE_UP[name])
-    dump = fake.parent / 'env.txt'
-    (fake.parent / 'bin' / 'claude').write_text(
-        f'#!/bin/sh\ncase "$*" in *--input-format*) env > "{dump}";; esac\n'
-        f'exec "{sys.executable}" "{Path(__file__).parent / "fake_claude.py"}" "$@"\n'
-    )
-    it = go(seats=stand)
-    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1', words='please take long')['id']
-    it.reaches(id, 'working')
-    given = dict(
-        line.split('=', 1)
-        for line in until(lambda: dump.exists() and dump.read_text()).splitlines()
-        if '=' in line
-    )
-    assert not set(LEAKS) & set(given)  # what claude is given
-    assert 'KAIROS_KEY' in given  # what a session is given does arrive
-    # The slot itself, the main process of its scope, has none of them either.
-    unit = (it.root / 'sessions' / id / 'program').read_text().removeprefix('unit ')
-    group = subprocess.run(
-        ['systemctl', '--user', 'show', '--property=ControlGroup', '--value', unit],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    members = Path('/sys/fs/cgroup', group.lstrip('/'), 'cgroup.procs').read_text().split()
-    slots = [pid for pid in members if b'kairos.runner.slot' in Path(f'/proc/{pid}/cmdline').read_bytes()]
-    assert len(slots) == 1
-    slot_env = Path(f'/proc/{slots[0]}/environ').read_bytes().decode().split('\0')
-    assert not {line.split('=', 1)[0] for line in slot_env if '=' in line} & set(LEAKS)
-    floor_sessions.stop(it.store, OWNER, id)
-    it.reaches(id, 'ended')
-
-
-def test_a_place_is_started_by_systemd_with_the_runners_own_environment_only(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The runner's systemctl for a place's unit gets the runner's own environment, as any systemctl does. The
-    unit's program is started by systemd with the environment its unit file gives: none of the runner's."""
-    from kairos.runner import slots as places
-
-    asked: list[tuple[list[str], dict[str, object]]] = []
-
-    def record(words: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
-        asked.append((words, kw))
-        return subprocess.CompletedProcess(words, 0, '', '')
-
-    monkeypatch.setattr(places.subprocess, 'run', record)
-    ctl = places.Ctl()
-    ctl.start('kairos-session-1.service')
-    ctl.status('kairos-session-1.service')
-    assert [words for words, _ in asked] == [
-        ['systemctl', 'start', 'kairos-session-1.service'],
-        ['systemctl', 'show', '--property=ExecMainStatus', '--value', 'kairos-session-1.service'],
-    ]
-    assert all('env' not in kw for _, kw in asked)  # no environment is given to systemd's own calls

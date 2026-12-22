@@ -1,7 +1,6 @@
 """Tickets: what must be done, where it stands, and who has it.
 
-The moves, the writes, the claims and the gates are in tickets_move, tickets_write, tickets_claim and
-tickets_gate.
+The moves, the writes and the claims are in tickets_move, tickets_write and tickets_claim.
 """
 
 import re

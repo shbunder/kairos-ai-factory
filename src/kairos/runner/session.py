@@ -12,7 +12,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kairos.runner import slots
 from kairos.runner.agents import CodingAgent, Heard, Order
 from kairos.runner.machine import ask
 from kairos.store import Row
@@ -56,9 +55,7 @@ class Given:
 class Running:
     """`tell` reports to the hub and answers the state the session is in now."""
 
-    def __init__(
-        self, agent: CodingAgent, order: Order, tell: Tell, seats: slots.Places | None = None
-    ) -> None:
+    def __init__(self, agent: CodingAgent, order: Order, tell: Tell) -> None:
         self.id = order.session
         self.agent = agent
         self.order = order
@@ -83,28 +80,20 @@ class Running:
         self._telling = threading.Lock()  # so what is told last is also the newest
         self._beside = agent.beside(order)
         self._errors = order.notes / 'errors.txt'
-        self._process: subprocess.Popen[str] | slots.Seat | slots.UnitSeat
         with self._errors.open('w') as errors:
-            if seats is None:
-                self._process = subprocess.Popen(
-                    agent.command(order),
-                    cwd=order.folder,
-                    env=agent.environment(order),
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=errors,
-                    text=True,
-                    bufsize=1,
-                    start_new_session=True,
-                )
-            else:  # the slot starts the command as the session user, in the folder the runner lists for it
-                self._process = seats.start(
-                    order.folder, order.notes, agent.command(order), agent.environment(order), errors
-                )
+            self._process = subprocess.Popen(
+                agent.command(order),
+                cwd=order.folder,
+                env=agent.environment(order),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=errors,
+                text=True,
+                bufsize=1,
+                start_new_session=True,
+            )
         self._program = order.notes / PROGRAM
-        self._mark = (
-            str(self._process.pid) if isinstance(self._process, subprocess.Popen) else self._process.marker
-        )
+        self._mark = str(self._process.pid)
         self._program.write_text(self._mark)
         self._reader = threading.Thread(target=self._listen, daemon=True)
         self._reader.start()
@@ -370,12 +359,9 @@ def unmark(program: Path, mine: str) -> None:
             program.unlink(missing_ok=True)
 
 
-def _signal_all(process: subprocess.Popen[str] | slots.Seat | slots.UnitSeat, how: signal.Signals) -> None:
-    """To every program of the session: its control group in a slot, its process group otherwise."""
-    if isinstance(process, subprocess.Popen):
-        os.killpg(process.pid, how)
-    else:
-        process.kill(how)
+def _signal_all(process: subprocess.Popen[str], how: signal.Signals) -> None:
+    """To every program of the session: its process group."""
+    os.killpg(process.pid, how)
 
 
 def end_left_behind(notes: Path) -> bool:
@@ -385,10 +371,6 @@ def end_left_behind(notes: Path) -> bool:
         text = file.read_text().strip()
     except FileNotFoundError:
         return False
-    if text.startswith('unit '):  # a slot: its whole control group ends with its unit
-        slots.end(text.removeprefix('unit '))
-        file.unlink(missing_ok=True)
-        return True
     pid = int(text or 0)
 
     def there() -> bool:  # the number may be of another program by now

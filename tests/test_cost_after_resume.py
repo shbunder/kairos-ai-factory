@@ -31,7 +31,7 @@ def test_a_session_resumed_twice_across_a_runner_restart_counts_each_turn_once(
     again = go(key=key)
     orchestrator.say(again.store, OWNER, id, 'Three')  # resumed after a restart: turn three, 1.5 in all
     # The answer ends with the words; after a restart it may begin with the note that they may have been told
-    # before (KAI-306, see test_slot.py), so it need not equal them.
+    # before (KAI-306), so it need not equal them.
     until(lambda: again.session(id)['said'].endswith('Three'))
     assert again.reaches(id, 'ended')['cost'] == 1.5
     args = again.started()[-1]['args']

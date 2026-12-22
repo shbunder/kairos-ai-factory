@@ -164,24 +164,6 @@ def test_the_runner_reports_where_each_program_works_and_its_place(
     assert about['where'] == WHERE
 
 
-def test_a_machine_with_a_session_user_offers_no_place_outside_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ClaudeCode, 'there', lambda self: True)
-    monkeypatch.setattr(ClaudeCloud, 'there', lambda self: True)
-    known = {'claude-code': ClaudeCode(), 'claude-cloud': ClaudeCloud()}
-    told = config.Config(
-        'https://factory.example',
-        'key',
-        name='Box',
-        kind='server',
-        agents=tuple(known),
-        repos=(),
-        session_user='kairos',
-    )
-    about = Runner(told, known=known).about()
-    assert about['agents'] == ['claude-code']
-    assert about['where'] == {'claude-code': WHERE['claude-code']}
-
-
 @pytest.fixture
 def runner_with_cloud(go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch) -> Floor:
     """A real runner, with its cloud offered, as its agents' stand-ins make it: no real cloud is reached."""

@@ -1,13 +1,13 @@
-"""A Kairos from before the time of a ticket was kept still reads and writes a database this one wrote.
+"""A Kairos from before the time of a ticket was kept does not read a database that this one wrote: this one
+has taken out what that Kairos still names (KAI-292), so that Kairos stops at its start and reads nothing
+wrongly.
 
-0.2.288 is commit 8acae4b of this repository. Its source is taken from the history into a folder of the test's
-own, and run as a program of its own, with its own `kairos` on the path. It adds, changes and ends sessions in
-a database that this one wrote, and this one then reads what it wrote. Skipped, with the reason, where git or
-that commit is not there.
+0.2.288 is commit 8acae4b of this repository. Its source is taken from the history into a folder of the
+test's own, and run as a program of its own, with its own `kairos` on the path. Skipped, with the reason,
+where git or that commit is not there.
 """
 
 import io
-import json
 import os
 import shutil
 import subprocess
@@ -18,7 +18,6 @@ from pathlib import Path
 import pytest
 
 import kairos
-from kairos import clock
 from kairos.store import Store
 
 OLDER = '8acae4b'  # 0.2.288: the build before the time of a ticket was kept
@@ -68,7 +67,7 @@ def older_source(folder: Path) -> Path:
     return folder / 'src'
 
 
-def test_an_older_kairos_reads_and_writes_what_this_one_wrote(tmp_path: Path) -> None:
+def test_an_older_kairos_stops_at_a_database_this_one_wrote(tmp_path: Path) -> None:
     src = older_source(tmp_path / 'older')
     data = tmp_path / 'data'
     store = Store(data)
@@ -83,18 +82,11 @@ def test_an_older_kairos_reads_and_writes_what_this_one_wrote(tmp_path: Path) ->
         [sys.executable, '-c', PROGRAM, str(data), str(src)],
         capture_output=True, text=True, timeout=120, env=env, check=False,
     )  # fmt: skip
-    assert run.returncode == 0, run.stderr
-    assert json.loads(run.stdout.strip().splitlines()[-1]) == [
-        {'id': 's1', 'state': 'working'},
-        {'id': 's2', 'state': 'queued'},
-    ]
+    assert run.returncode != 0  # it stops at its start: nothing is read or written by it
 
     store = Store(data)
     try:
         states = {row['id']: row['state'] for row in store.all('SELECT id, state FROM sessions')}
-        assert states == {'s1': 'waiting', 's2': 'ended', 's3': 'ended'}
-        assert (
-            clock.of_ticket(store, 'thing', 'T-1')['running'] is True
-        )  # s1 waits, and its time still counts
+        assert states == {'s1': 'working', 's2': 'queued'}
     finally:
         store.close()

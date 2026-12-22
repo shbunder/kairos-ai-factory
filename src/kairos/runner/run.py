@@ -18,7 +18,7 @@ import httpx
 from kairos import PROTOCOL, __version__
 from kairos.errors import Refused
 from kairos.projects import repo_key
-from kairos.runner import machine, reading, slots
+from kairos.runner import machine, reading
 from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
@@ -203,24 +203,13 @@ def _status(problem: httpx.HTTPStatusError) -> str:
     )
 
 
-# What a runner says when its settings name a session user: the places and the folders are not all there yet.
-NOT_READY = (
-    'This runner names a session user in its settings, but that is not ready yet, so it starts no session: '
-    'remove session_user from runner.toml, and start again.'
-)
-
-
 class Runner:
-    def __init__(
-        self, config: Config, known: dict[str, CodingAgent] | None = None, seats: slots.Places | None = None
-    ) -> None:
+    def __init__(self, config: Config, known: dict[str, CodingAgent] | None = None) -> None:
         self.config = config
-        self.seats = seats  # None: sessions run as this runner's user, as they always did
         known = agents() if known is None else known
         self._known = known
         self.agents = {k: a for k, a in known.items() if k in config.agents and a.there()}
-        # Sessions in places share the work folders with their user: what git reads there is protected.
-        self.spaces = Workspaces(config.root, config.rewrite, shared=self.seats is not None)
+        self.spaces = Workspaces(config.root, config.rewrite)
         self.running: dict[str, Running] = {}
         # Under it no program starts once `over` is set, and none is missed when it is: see `_program`.
         self._ending = threading.Lock()
@@ -483,22 +472,20 @@ class Runner:
             if not (again := self._still_away(id)):
                 self.tell(id, {'state': 'ended', 'away': False})
                 return False
-            # Only to say the farewell. The places run `claude` only, so this agent's program runs as this
-            # runner, as before the places. A stop never opens a session: it only tells the work to end.
-            running = self._program(id, lambda: Running(*again, self.tell, None))
+            # Only to say the farewell. A stop never opens a session: it only tells the work to end.
+            running = self._program(id, lambda: Running(*again, self.tell))
         running.bid_farewell(bool(job.get('owner')))
         return True
 
     def _look(self, job: Row) -> None:
         """This runner was away, and the work of this session went on elsewhere: it is followed again."""
         id = job['session']
-        self._not_ready()
         if (running := self.running.get(id)) and running.alive:
             return
         if not self._kept(id):
             raise Refused('This machine no longer has the notes of that session.', why='machine')
         if again := self._still_away(id):
-            self._program(id, lambda: Running(*again, self.tell, self.seats))
+            self._program(id, lambda: Running(*again, self.tell))
         else:
             self.tell(id, {'state': 'idle', 'away': False})
 
@@ -530,7 +517,6 @@ class Runner:
         self.report()
 
     def _open(self, job: Row, first: str = '') -> Running:
-        self._not_ready()
         kept = self._kept(job['session'])
         # It goes on with the agent it began with: that one has its conversation.
         name = kept.get('agent') or job['agent']
@@ -586,7 +572,7 @@ class Runner:
         # orchestrator is never two. Only then the new one, and what it is told of itself is written.
         self._ended_before(job['session'])
         self.tell(job['session'], {'state': 'starting', 'folder': str(folder)})
-        running = self._program(job['session'], lambda: Running(agent, order, self.tell, self.seats))
+        running = self._program(job['session'], lambda: Running(agent, order, self.tell))
         fresh = begun.with_suffix('.new')
         fresh.write_text(json.dumps({'agent': agent.id, 'folder': str(folder), 'first': order.first}))
         fresh.replace(begun)
@@ -647,13 +633,8 @@ class Runner:
                 failing = True
             self.over.wait(REPORT)
 
-    def offered(self) -> dict[str, CodingAgent]:
-        """The coding agents this machine offers. A place outside it is not offered while a session user is
-        named, since no session starts here then (see NOT_READY)."""
-        return {k: a for k, a in self.agents.items() if not (a.far and self.config.session_user)}
-
     def about(self) -> Row:
-        offered = self.offered()
+        offered = self.agents
         return {
             'name': self.config.name or machine.name(),
             'kind': self.config.kind or machine.kind(),
@@ -811,15 +792,8 @@ class Runner:
         with contextlib.suppress(httpx.HTTPError, Refused):
             self.post('over', {})
 
-    def _not_ready(self) -> None:
-        """A session user named in the settings is not ready yet: no session starts while it is named."""
-        if self.config.session_user:
-            raise Refused(NOT_READY)
-
     def _run(self) -> None:
         self._sweep()
-        if self.config.session_user:
-            say(NOT_READY)
         pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:

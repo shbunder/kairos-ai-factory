@@ -376,9 +376,6 @@ def test_every_way_that_starts_or_wakes_a_session_for_the_factory_is_held_under_
         'the orchestrator starts a ticket': lambda: floor_sessions.start(store, boss, 'thing', 'T-1'),
         'a schedule starts its session': lambda: runs.start_run(store, line),
         'Kairos wakes the orchestrator with news': lambda: floor_orchestrator.wake(store),
-        'Kairos tells the orchestrator what the checks found': lambda: floor_orchestrator.tell_lead(
-            store, 'thing', [spoken.by(KAIROS, 'news')]
-        ),
         'Kairos starts the orchestrator with a message': lambda: floor_orchestrator._to_lead(
             store, KAIROS, 'thing', 'Kairos', 'Hello', [spoken.by(KAIROS, 'news')]
         ),

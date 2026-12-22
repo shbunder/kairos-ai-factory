@@ -15,9 +15,8 @@ else of that file is read.
 Not closed here: the files the runner's git reads that a session can write, as the same user. They are the git
 configuration of a clone (which its worktrees share) and of a copy in `once-git`; a worktree's `commondir`,
 `gitdir` and `config.worktree`; and the user's `~/.gitconfig`. A program named in a setting of those can run
-through the runner's git. Hooks do not: `git_env` sets `core.hooksPath` to nothing. Closing the files is
-KAI-227, which decides who may write them, until sessions have a user of their own. docs/how-it-works.md says
-the same.
+through the runner's git. Hooks do not: `git_env` sets `core.hooksPath` to nothing. Sessions run as the
+user of the runner, so nothing stops them writing these. docs/how-it-works.md says the same.
 """
 
 import os
@@ -93,26 +92,6 @@ _HELPERS: dict[
     str, tuple[tuple[int, int, int], list[tuple[str, str]]]
 ] = {}  # the file's stamp, and its words, per path
 SIGN_IN_WORDS = ('terminal prompts disabled', 'could not read Username', 'Authentication failed')
-
-
-# What git reads for the runner's own calls, and that a session user must not be able to write (KAI-227). With
-# a session user, the work folders are shared with it, so these files and folders are not writable by anyone
-# but the runner: a file a session wrote there would be read by the runner's git, and run.
-SHARED_CLONE = ('config', 'hooks', 'packed-refs', 'refs/remotes')  # a clone's git folder
-SHARED_ONCE = ('config', 'hooks')  # a copy on a schedule keeps these in its own git folder
-SHARED_WORKTREE = ('config.worktree', 'commondir', 'gitdir')  # a worktree's administration folder
-
-
-def protect(git_dir: Path, names: tuple[str, ...]) -> None:
-    """Takes away the write right of the group and of others from each of these, and from what is in a folder
-    of them. The owner (the runner) keeps its own right to write them."""
-    for name in names:
-        top = git_dir / name
-        if not top.exists() and not top.is_symlink():
-            continue
-        for path in [top, *top.rglob('*')] if top.is_dir() else [top]:
-            if not path.is_symlink():
-                path.chmod(path.stat().st_mode & ~0o022)
 
 
 def git_dir_of(folder: Path) -> Path:
@@ -321,10 +300,9 @@ def _git_run(
 
 
 class Workspaces:
-    def __init__(self, root: Path, rewrite: dict[str, str] | None = None, shared: bool = False) -> None:
+    def __init__(self, root: Path, rewrite: dict[str, str] | None = None) -> None:
         self.root = root
         self.rewrite = rewrite or {}
-        self.shared = shared  # the work folders are shared with a session user: what git reads is protected
         self._lock = threading.Lock()
         self._counts: dict[tuple[str, str], tuple[int, int]] = {}
         self._changed: dict[tuple[str, str], list[str]] = {}
@@ -339,10 +317,6 @@ class Workspaces:
     ) -> str:
         """git in a folder the runner keeps, through the git folder the runner owns for it."""
         return _git_run(git_words(folder), folder, words, wait, environ, self.rewrite)
-
-    def _guard(self, git_dir: Path, names: tuple[str, ...]) -> None:
-        if self.shared:
-            protect(git_dir, names)
 
     def _in_root(self, parent: Path, *words: str) -> str:
         """git in a folder that holds clones and has no git folder of its own: only to make a clone there."""
@@ -367,7 +341,6 @@ class Workspaces:
             for given, used in self.rewrite.items():  # the sessions that work here use git themselves
                 self._git(folder, 'config', f'url.{used}.insteadOf', given)
             self._tips[project] = _from_server(repo, lambda: self._fetch(folder, repo))
-            self._guard(folder / '.git', SHARED_CLONE)
         return folder
 
     def _fetch(self, folder: Path, repo: str) -> dict[str, str]:
@@ -442,14 +415,13 @@ class Workspaces:
                     self._git(
                         main, 'worktree', 'add', '--quiet', '--no-track', '-b', branch, str(folder), start
                     )
-            self._guard(git_dir_of(folder), SHARED_WORKTREE)
         return folder
 
     def for_once(self, project: str, repo: str, base: str, session: str) -> Path:
         """A copy of its own for a session on a schedule, on the newest main branch and on no branch. Its
         commits and branches reach no other folder here. Its git folder is the runner's, in `once-git`, not in
         the copy, so a `.git` the session writes points nowhere the runner reads. Its configuration is in that
-        git folder and the session can write it, as the same user (KAI-227); a hook there runs on none of the
+        git folder and the session can write it, as the same user; a hook there runs on none of the
         runner's own calls. A push is refused twice: by a hook, and, for when
         hooks are skipped, because git rewrites every address it pushes to into none. That stops a mistake.
         It does not stop a session that means to: it works as the user of this machine, with that user's
@@ -459,7 +431,6 @@ class Workspaces:
         gitdir = self.root / project / ONCE_GIT / session
         with self._lock:
             if folder.is_dir() and (gitdir / 'HEAD').is_file():
-                self._guard(gitdir, SHARED_ONCE)
                 return folder
             self.throw_away(folder)  # half of one
             tip = self._tip(project, base)
@@ -491,7 +462,6 @@ class Workspaces:
             # The machine's own git may look for hooks elsewhere.
             self._git(folder, 'config', 'core.hooksPath', str(hook.parent.resolve()))
             self._git(folder, 'checkout', '--quiet', '--detach', tip)
-            self._guard(gitdir, SHARED_ONCE)
         return folder
 
     def throw_away(self, folder: Path) -> None:

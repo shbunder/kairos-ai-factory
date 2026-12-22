@@ -8,7 +8,6 @@ import json
 import re
 import sqlite3
 import time
-from collections import Counter
 from typing import Any
 
 # From here to the end of `nameless` is the same as in plugin/bin/origin.py, which stands alone on a machine.
@@ -82,7 +81,7 @@ def had_sign_in(given: str) -> bool:
 # What a database already holds
 
 TOLD = 'You work in the repository '  # as floor/words.py tells a session: with a name and the address after
-TOOK = 'sign-in taken out of '  # a mark, with the name of the repository: asks.py tells the owner, once
+TOOK = 'sign-in taken out of '  # a mark: asks.py tells the owner of it once
 # How far a database is, in its `user_version`: not looked at, its file still to be written anew, or done.
 NEW, TO_WRITE, DONE = 0, 1, 2
 # Where what sessions said or were given is kept, and whether that is JSON. Cleaned wherever it stands.
@@ -106,25 +105,22 @@ SIGN_IN = re.compile(
 
 
 def clean(db: sqlite3.Connection) -> None:
-    """What an earlier version kept as it was given: in the addresses of each project, in what its sessions
-    were told and said, and in the checks of main kept under a key with a sign-in. All of it, or nothing. A
-    database that was cleaned is not searched again, unless an older version put such an address back."""
+    """What an earlier version kept as it was given: in the address of each project, and in what its sessions
+    were told and said. All of it, or nothing. A database that was cleaned is not searched again, unless an
+    older version put such an address back."""
     db.execute('BEGIN IMMEDIATE')
     try:
         stands = db.execute('PRAGMA user_version').fetchone()[0]
-        projects = _projects(db)
-        taken = [one for project in projects for one in _given(project)]
+        taken = [(id, repo) for id, repo in _projects(db) if had_sign_in(repo)]
         changed = False
         if taken or stands == NEW:
             before = db.total_changes
             _clean_told(db)
             _clean_said(db)
-            _clean_checks(db)
-            for project, name, _ in taken:
-                mark = (project, TOOK + name, time.time())
+            for id, repo in taken:
+                mark = (id, TOOK, time.time())
                 db.execute('INSERT OR REPLACE INTO marks (project, name, value) VALUES (?, ?, ?)', mark)
-            for project in {one[0] for one in taken}:
-                _clean_project(db, project)
+                db.execute('UPDATE projects SET repo = ? WHERE id = ?', (bare(repo), id))
             changed = db.total_changes > before
         if changed or stands == NEW:
             stands = TO_WRITE if changed else DONE
@@ -137,31 +133,9 @@ def clean(db: sqlite3.Connection) -> None:
         db.execute(f'PRAGMA user_version = {DONE}')
 
 
-def _projects(db: sqlite3.Connection) -> list[tuple[str, str, list[dict[str, str]]]]:
-    """Each project with its address and its further ones. A database of today's version has no further ones:
-    the column is an older version's, and it is kept only where it stands."""
-    if not _has_columns(db, 'projects', 'repo', 'repos'):
-        return [(id, repo, []) for id, repo in db.execute('SELECT id, repo FROM projects').fetchall()]
-    rows = db.execute('SELECT id, repo, repos FROM projects').fetchall()
-    return [(id, repo, json.loads(repos)) for id, repo, repos in rows]
-
-
-def _given(project: tuple[str, str, list[dict[str, str]]]) -> list[tuple[str, str, str]]:
-    """The project, the name of the repository and the address, for each address that held a sign-in."""
-    id, repo, further = project
-    each = [('', repo)] + [(one['name'], one['address']) for one in further]
-    return [(id, name, address.strip()) for name, address in each if had_sign_in(address)]
-
-
-def _clean_project(db: sqlite3.Connection, id: str) -> None:
-    if not _has_columns(db, 'projects', 'repos'):
-        repo = db.execute('SELECT repo FROM projects WHERE id = ?', (id,)).fetchone()[0]
-        db.execute('UPDATE projects SET repo = ? WHERE id = ?', (bare(repo), id))
-        return
-    repo, kept = db.execute('SELECT repo, repos FROM projects WHERE id = ?', (id,)).fetchone()
-    repos = [{**one, 'address': bare(one['address'])} for one in json.loads(kept)]
-    values = bare(repo), json.dumps(repos, ensure_ascii=False), id
-    db.execute('UPDATE projects SET repo = ?, repos = ? WHERE id = ?', values)
+def _projects(db: sqlite3.Connection) -> list[tuple[str, str]]:
+    """Each project with its address."""
+    return [(id, repo) for id, repo in db.execute('SELECT id, repo FROM projects').fetchall()]
 
 
 def _clean_told(db: sqlite3.Connection) -> None:
@@ -220,52 +194,6 @@ def _without_sign_in(text: str) -> str:
         return new if new != one[0] and is_plain(new) else one[0]
 
     return SIGN_IN.sub(out, text)
-
-
-def _clean_checks(db: sqlite3.Connection) -> None:
-    """The checks and looks of main kept under a key with a sign-in in it. No address a project has now has
-    that key, so the next look cannot find them: they go. The finding a check made stays known under the clean
-    key, when that key is the one listing of the repository and no row is there yet. Where another listing has
-    that key, the checks of both would join, so nothing is kept there."""
-    tables = [t for t in ('main_checks', 'main_looks') if _has_columns(db, t, 'project', 'repo')]
-    if not tables:  # a database of a newer version, or one that never had them: nothing to clean
-        return
-    for id, repo, further in _projects(db):
-        addresses = [repo, *(one['address'] for one in further)]
-        listed = Counter(repo_key(bare(address)) for address in addresses)
-        for table in tables:
-            query = f'SELECT DISTINCT repo FROM {table} WHERE project = ? AND instr(repo, ?)'  # noqa: S608
-            for (key,) in db.execute(query, (id, '@')).fetchall():
-                if key in listed:
-                    continue
-                if table == 'main_checks':
-                    _ticket_under_clean_key(db, id, key, listed)
-                db.execute(f'DELETE FROM {table} WHERE project = ? AND repo = ?', (id, key))  # noqa: S608
-
-
-def _has_columns(db: sqlite3.Connection, table: str, *columns: str) -> bool:
-    """Whether the table has each of the columns: an older or newer version may lack either."""
-    have = {row[1] for row in db.execute(f'PRAGMA table_info({table})').fetchall()}
-    return bool(have) and all(column in have for column in columns)
-
-
-def _ticket_under_clean_key(db: sqlite3.Connection, id: str, key: str, listed: Counter[str]) -> None:
-    clean = key.rpartition('@')[2]
-    if listed[clean] != 1 or not _has_columns(db, 'main_checks', 'name', 'data'):
-        return
-    rows = db.execute('SELECT name, data FROM main_checks WHERE project = ? AND repo = ?', (id, key))
-    for name, data in rows.fetchall():
-        ticket = json.loads(data)['ticket']
-        there = db.execute(
-            'SELECT 1 FROM main_checks WHERE project = ? AND repo = ? AND name = ?', (id, clean, name)
-        ).fetchone()
-        if ticket and there is None:
-            kept = {'jobs': {}, 'ticket': ticket, 'fails': False, 'told': [], 'unnamed': [], 'seen': []}
-            kept['from'] = 0
-            db.execute(
-                'INSERT INTO main_checks (project, repo, name, data) VALUES (?, ?, ?, ?)',
-                (id, clean, name, json.dumps(kept)),
-            )
 
 
 def _written_anew(db: sqlite3.Connection) -> bool:

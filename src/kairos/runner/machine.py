@@ -47,8 +47,7 @@ def kind() -> str:
 
 
 def run_as() -> str:
-    """As whom its sessions run: `owner`, or `session_user` once a session user of their own is made
-    (KAI-227). Until then they run as the user this runner runs as, and that is the owner's."""
+    """As whom its sessions run: the user this runner runs as, which is the owner's."""
     return 'owner'
 
 
