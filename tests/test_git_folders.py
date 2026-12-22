@@ -362,6 +362,9 @@ def test_a_cloud_session_is_started_with_no_settings_of_its_folder(
     claude.chmod(0o755)
     monkeypatch.setenv('PATH', f'{claude.parent}:{os.environ["PATH"]}')
 
+    # A branch that tracks a Claude settings file does not start in the cloud (test_cloud): this one has none.
+    git(folder, 'rm', '-q', '-r', '.claude')
+    git(folder, 'commit', '-q', '-m', 'No settings of Claude Code')
     command = Cloud(folder, notes, {'PATH': os.environ['PATH']}).prepare('Build it')
     assert [command[i : i + 2] for i, word in enumerate(command) if word == '--setting-sources'] == [
         ['--setting-sources', '']
