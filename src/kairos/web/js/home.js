@@ -1,7 +1,7 @@
 // The whole floor: what waits for you, every project, every machine.
 import { Talos } from './talos.js';
 import { Run } from './sessions.js';
-import { html, useState, useRef, useEffect, Icon, MACHINE, ago, day, moment, Ask, atWork, remembered } from './lib.js';
+import { html, useState, useRef, useEffect, Icon, MACHINE, ago, day, moment, Ask, atWork, offMachine, remembered } from './lib.js';
 import { stays } from './stays.js';
 import { AddProject } from './add.js';
 import { FirstSteps, firstSteps } from './first.js';
@@ -87,8 +87,10 @@ export function Home({ overview }) {
   const names = Object.fromEntries(projects.map((p) => [p.id, p.name]));
   // The open tickets of the project with the most fill the width of its bar: every project's bar is on this scale.
   const most = Math.max(1, ...projects.map((q) => q.counts.backlog + q.counts.active));
-  const busy = sessions.filter(atWork);
-  const resting = sessions.filter((s) => ['waiting', 'held'].includes(s.state));
+  // A session on a machine that is off is not at work, nor waits for a place: it stands under its machine's name.
+  const busy = sessions.filter((s) => atWork(s, machines));
+  const resting = sessions.filter((s) => ['waiting', 'held'].includes(s.state) && !offMachine(s, machines));
+  const away = sessions.filter((s) => !['ended', 'failed'].includes(s.state) && offMachine(s, machines));
   const runs = (title, list) => list.length > 0 && html`<section class="sec"><h2>${title}</h2>${[...new Set(list.map((s) => s.project))].map((id) => html`<div key=${id}><small style="padding-left:10px">${names[id] || 'Not in a project'}</small>${list.filter((s) => s.project === id).map((s) => html`<${Run} key=${s.id} s=${s} machines=${machines} named />`)}</div>`)}</section>`;
   const off = machines.filter((m) => !m.on);
   const decided = projects.filter((p) => p.week.sent || p.week.alone);
@@ -98,18 +100,15 @@ export function Home({ overview }) {
     ${showSteps && html`<${FirstSteps} steps=${steps} project=${projects[0]} />`}
     ${cards.length > 0 && html`<div class="asks">${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} where=${names[a.project]} />`)}</div>`}
     ${(!showSteps || projects.length > 0) && html`<section class="sec"><h2>Projects<span class="grow"></span>${me.owner && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a project</button>`}</h2>
-      ${projects.length ? projects.map((p) => html`<${Project} key=${p.id} p=${p} most=${most} />`) : html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}</section>`}
-    ${me.owner && decided.length > 0 && html`<section class="sec"><h2>Decisions in the last seven days</h2>${decided.map((p) => html`<a key=${p.id} class="item row" style="display:flex;gap:16px" href=${`/p/${p.id}/decisions`}><span class="name grow cut">${p.name}</span><span class=${p.week.sent ? 'c-bronze' : 'dim'}>${p.week.sent} asked of you</span><span class="dim">${p.week.alone} decided without you</span><${Icon} name="chevron-right" size=${14} cls="faint" /></a>`)}</section>`}
-    ${runs('At work now', busy)}${runs('Waiting for an answer or a place', resting)}
+      ${projects.length ? projects.map((p) => html`<${Project} key=${p.id} p=${p} most=${most} busy=${busy.filter((s) => s.project === p.id).length} />`) : html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}</section>`}
+    ${me.owner && decided.length > 0 && html`<section class="sec"><h2>Decisions in the last seven days</h2>${decided.map((p) => html`<a key=${p.id} class="item" style="display:flex;flex-wrap:wrap;align-items:center;column-gap:16px" href=${`/p/${p.id}/decisions`}><span class="name" style="flex:1 1 100%">${p.name}</span><span>${p.week.sent} asked of you</span><span class="dim">${p.week.alone} decided without you</span><span class="grow"></span><${Icon} name="chevron-right" size=${14} cls="faint" /></a>`)}</section>`}
+    ${runs('At work now', busy)}${runs('Waiting for an answer or a place', resting)}${runs('On a machine that is off', away)}
     ${(!showSteps || machines.length > 0) && html`<section class="sec"><h2>Machines</h2><${Machines} machines=${machines} plans=${overview.plans} />
       ${!machines.length && me.owner && html`<div class="empty"><p>Work happens on your own machines. Let the first one join in <a class="c-bronze" href="/settings">Settings</a>.</p></div>`}</section>`}
   </div></div>${adding && html`<${AddProject} close=${() => setAdding(false)} />`}`;
 }
 
-// A project's row: what is finished and how fast, its open work on one scale with the others, and where the
-// backlog goes. Finished is a count, not a share: dropped tickets are not in it, and their number is said too.
-// `most`: the open tickets of the project that has the most, which fills the width; the others are in proportion.
-function Project({ p, most }) {
+function Project({ p, most, busy }) {
   const { backlog, active, closed } = p.counts;
   const none = backlog + active + closed === 0;
   const g = p.glance;
@@ -130,5 +129,5 @@ function Project({ p, most }) {
       <div class="split-bar" aria-hidden="true" style=${`width:max(${((backlog + active) / most) * 100}%, ${states.length * 6}px)`}>${[...work, ...waiting].map((s) => html`<i key=${s.id} style=${`flex:${s.n} 1 0;min-width:6px;${shade(s)}`}></i>`)}</div>
       <div class="dim" style="font-size:12px;margin-top:6px">${[...work, ...waiting].map((s) => `${s.title} ${s.n}`).join(' · ')}</div>
       <div class="row dim" style="gap:14px;font-size:13px;margin-top:4px;flex-wrap:wrap"><span>${backlog} in the backlog</span><span class=${change > 0 ? 'c-bronze' : 'dim'}>${moved}</span></div>`}</div>
-    <div class="row">${p.asks > 0 && html`<span class="chip bronze">${p.asks} for you</span>`}${p.busy > 0 && html`<span class="chip alive">${p.busy} at work</span>`}<${Icon} name="chevron-right" cls="faint" /></div></a>`;
+    <div class="row">${p.asks > 0 && html`<span class="chip bronze">${p.asks} for you</span>`}${busy > 0 && html`<span class="chip alive">${busy} at work</span>`}<${Icon} name="chevron-right" cls="faint" /></div></a>`;
 }

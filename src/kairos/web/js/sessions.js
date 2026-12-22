@@ -1,11 +1,13 @@
 // Who works on what, and what they say while they do.
-import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, moment, useData, act, go, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule } from './lib.js';
+import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, moment, useData, act, go, ago, lasted, Markdown, Status, STATE_WORDS, Say, Ask, Problem, mayChange, mayRule, offMachine, stateWord, dotOf } from './lib.js';
 import { withChat } from './orchestrator.js';
 import { Weeks } from './time.js';
 import { Pace } from './pace.js';
 import { labelOf } from './places.js';
 
+// A session that is still live on a machine that is off stands in a group of its own: it is not at work.
 const GROUPS = [['Waits for you', ['waiting']], ['At work', ['working', 'starting', 'queued']], [STATE_WORDS.held, ['held']], ['Quiet', ['idle']], ['Finished', ['ended', 'failed']]];
+const AWAY = 'On a machine that is off';
 
 // Where a session works: the place outside its machine when it works there, in the words the page uses everywhere;
 // else the machine, or that it is on the owner's own computer.
@@ -17,12 +19,13 @@ const Doing = ({ s }) => html`<span class=${s.ticket ? 'mono' : 'dim'}>${DOING(s
 // One session of one agent or person: what it is on, since when, and where.
 export function Run({ s, project, machines, named }) {
   const over = OVER.includes(s.state);
+  const off = dotOf(s, machines) === 'off'; // still live, on a machine that is off: the state says since when
   const where = s.project || project?.id; // one opened by hand outside every project has no page
   return html`<div class="item run">${where && html`<a class="over" href=${`/p/${where}/sessions/${s.id}`} aria-label=${`${s.who.name}, ${DOING(s)}`}></a>`}
-    <${Status} state=${s.state} />${named && html`<span class="row" style="gap:6px;flex:none"><${Icon} name=${whoIcon(s.who)} size=${14} cls="dim" /><b class="name">${s.who.name}</b></span>`}
+    <${Status} state=${dotOf(s, machines)} />${named && html`<span class="row" style="gap:6px;flex:none"><${Icon} name=${whoIcon(s.who)} size=${14} cls="dim" /><b class="name">${s.who.name}</b></span>`}
     <${Doing} s=${s} /><span class="cut grow dim">${s.about || (s.ours ? '' : s.name)}</span>
-    <span class=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'}>${STATE_WORDS[s.state]}</span>
-    <small>${over ? ago(s.updated) : `since ${moment(s.started)}, ${lasted(s.started).toLowerCase()}`}</small><small><${Where} machines=${machines} id=${s.machine} place=${s.place} size=${12} /></small>${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}${s.state === 'failed' && s.waiting && html`<div class="dim" style="flex:1 0 100%">${s.waiting}</div>`}</div>`;
+    <span class=${dotOf(s, machines) === 'off' ? 'faint' : s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'}>${stateWord(s, machines)}</span>
+    <small>${over ? ago(s.updated) : off ? `started ${moment(s.started)}` : `since ${moment(s.started)}, ${lasted(s.started).toLowerCase()}`}</small><small><${Where} machines=${machines} id=${s.machine} place=${s.place} size=${12} /></small>${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}${s.state === 'failed' && s.waiting && html`<div class="dim" style="flex:1 0 100%">${s.waiting}</div>`}</div>`;
 }
 
 const About = ({ one, machines }) => html`<span class="dim" style="font-size:12px">${[
@@ -54,12 +57,15 @@ export function Sessions({ project, part, sessions, overview, asks }) {
   const open = part[0];
   const base = `/p/${project.id}/sessions`;
   if (!open) return html`<${Team} project=${project} sessions=${sessions} machines=${overview.machines} />`;
+  const machines = overview.machines;
+  const away = (s) => !OVER.includes(s.state) && offMachine(s, machines);
+  const groups = [...GROUPS.map(([title, states]) => [title, (s) => states.includes(s.state) && !away(s)]), [AWAY, away]];
   return html`<div class="split open">
     <nav aria-label="Sessions"><a class="item" style="display:flex;align-items:center" href=${base}><${Icon} name="chevron-left" size=${14} cls="dim" /><span class="name">Who is at work</span></a>
-      ${GROUPS.map(([title, states]) => { const here = sessions.filter((s) => states.includes(s.state)); return here.length > 0 && html`<h2 class="cap">${title}</h2>${here.map((s) => html`<a key=${s.id} class="item ${open === s.id ? 'on' : ''}" href=${`${base}/${s.id}`}>
-        <div class="row"><${Icon} name=${whoIcon(s.who)} size=${14} cls=${s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'} /><span class="name cut">${s.who.name}</span><span class="grow"></span><${Doing} s=${s} /></div>
-        ${(s.about || !s.ours) && html`<div class="dim cut">${s.about || s.name}</div>`}<div class="row faint" style="font-size:12px"><${Where} machines=${overview.machines} id=${s.machine} place=${s.place} /><span class="grow"></span><span>${states[0] === 'ended' ? ago(s.updated) : lasted(s.started)}</span></div>
-        ${s.state === 'working' && html`<div class="meander" style="opacity:.5;margin-top:2px"></div>`}</a>`)}`; })}
+      ${groups.map(([title, pick]) => { const here = sessions.filter(pick); return here.length > 0 && html`<h2 class="cap">${title}</h2>${here.map((s) => html`<a key=${s.id} class="item ${open === s.id ? 'on' : ''}" href=${`${base}/${s.id}`}>
+        <div class="row"><${Icon} name=${whoIcon(s.who)} size=${14} cls=${dotOf(s, machines) === 'off' ? 'faint' : s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'} /><span class="name cut">${s.who.name}</span><span class="grow"></span><${Doing} s=${s} /></div>
+        ${(s.about || !s.ours) && html`<div class="dim cut">${s.about || s.name}</div>`}<div class="row faint" style="font-size:12px"><${Where} machines=${machines} id=${s.machine} place=${s.place} /><span class="grow"></span><span>${OVER.includes(s.state) ? ago(s.updated) : lasted(s.started)}</span></div>
+        ${s.state === 'working' && !away(s) && html`<div class="meander" style="opacity:.5;margin-top:2px"></div>`}</a>`)}`; })}
     </nav>
     <section><${Session} key=${open} id=${open} project=${project} overview=${overview} ask=${asks.filter((a) => a.session === open)} /></section>
   </div>`;
@@ -88,13 +94,13 @@ function Session({ id, project, overview, ask }) {
   const lead = s.lead_of !== null && project.team.find((one) => one.lead);
   return html`<div class="head">
       <a class="tool phone-only" aria-label="Who is at work" href=${`/p/${project.id}/sessions`}><${Icon} name="chevron-left" size=${18} /></a>
-      <h1><${Status} state=${s.state} /><span class="cut">${s.called}</span></h1><span class="grow"></span>
+      <h1><${Status} state=${dotOf(s, overview.machines)} /><span class="cut">${s.called}</span></h1><span class="grow"></span>
       ${!s.ticket && html`<span class="dim">${DOING(s)}</span>`}${s.ticket && html`<a class="chip mono" href=${`/p/${project.id}/board/${s.ticket}`}>${s.ticket}</a>`}
       <${Open} s=${s} />
       ${speaks && !over && html`<button class="btn quiet stop" disabled=${stopping} onClick=${async () => { setStopping(true); if (!(await act('POST', `sessions/${id}/stop`))) setStopping(false); }}><${Icon} name="circle-stop" size=${14} />${stopping ? 'Stopping' : 'Stop'}</button>`}
     </div>
     <div class="row dim" style="padding:8px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;gap:4px 18px;font-size:12px">
-      <span class=${s.state === 'waiting' ? 'c-bronze' : ''}>${STATE_WORDS[s.state]}${s.state === 'waiting' && s.waiting ? `: ${s.waiting}` : ''}</span><${Where} machines=${overview.machines} id=${s.machine} place=${s.place} />
+      <span class=${s.state === 'waiting' ? 'c-bronze' : ''}>${stateWord(s, overview.machines)}${s.state === 'waiting' && s.waiting ? `: ${s.waiting}` : ''}</span><${Where} machines=${overview.machines} id=${s.machine} place=${s.place} />
       ${s.branch && html`<span class="row mono" style="gap:5px"><${Icon} name="git-branch" size=${13} />${s.branch}</span>`}
       <span title="How long it ran">${lasted(s.started, over ? s.updated : undefined)}</span>${s.cost > 0 && html`<span title="What Claude Code reckons this would cost at API prices. A Claude plan is not billed this way.">$${s.cost.toFixed(2)} at API prices</span>`}
       ${s.folder && html`<span class="row mono" style="gap:5px;overflow-wrap:anywhere"><${Icon} name="folder" size=${13} />${s.folder}</span>`}
