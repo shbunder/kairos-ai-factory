@@ -21,6 +21,11 @@ from kairos.tickets import (
 from kairos.who import Who
 
 
+class NotSeen(Refused):
+    """A ticket a review sent back is not built again yet: no machine has seen a new commit of its branch.
+    `proven.move` asks the machines to look, and says when to try again."""
+
+
 def move(
     store: Store, who: Who, project: str, key: str, state: str, why: str = '', asked: Who | None = None
 ) -> Row:
@@ -128,12 +133,12 @@ def _check_seen_since(store: Store, project: str, ticket: Row, target: Row) -> N
     if any(one['commits'] - set(record['commits']) for one in lately):
         return
     if not lately or len(lately) < len(reports):
-        raise Refused(
+        raise NotSeen(
             f'{key} was sent back, and no machine has reported {branch} lately, so it cannot be seen yet'
             ' whether there is a commit since the review. Please wait and try again.',
             409,
         )
-    raise Refused(
+    raise NotSeen(
         f'{key} was sent back, and {branch} has no commit since the review, as the machines see it. The'
         f' review asked: {record["review"]} Repair that, commit it on {branch}, and then move the ticket to'
         f' {target["title"]}.',

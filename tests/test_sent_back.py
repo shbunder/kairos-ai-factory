@@ -2,9 +2,12 @@
 was sent back, as a machine sees it. The owner and the orchestrator may move it without one. A machine that
 has not reported lately means: wait and try again, not a yes."""
 
+from pathlib import Path
+
 import pytest
 
-from kairos import crew, projects, tickets, tickets_move, tickets_write
+import kairos
+from kairos import crew, projects, proven, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import sessions as floor_sessions
 from kairos.floor import words
@@ -78,6 +81,30 @@ def test_a_new_commit_lets_the_builder_move_it_built(store: Store, project: str)
     sees(store, SECOND)
     builder_moves_it_built(store)
     assert state(store) == 'built'
+
+
+def test_a_refused_move_asks_the_machines_to_look_and_says_to_try_again(store: Store, project: str) -> None:
+    sent_back_at(store, FIRST)
+    session(store, 'builder', 'builder')
+    builder = agent(store, 'builder')
+    built = 'Checked: make check passes.'
+    with pytest.raises(
+        Refused, match='try again in half a minute'
+    ) as told:  # at once: nothing newer seen yet
+        proven.move(store, builder, 'thing', 'T-1', 'built', built)
+    assert 'has no commit since the review' in str(told.value)
+    looks = store.all("SELECT machine FROM jobs WHERE kind = 'see' AND state = 'waiting'")
+    assert [row['machine'] for row in looks] == ['box']
+    assert state(store) == 'building'
+    sees(store, SECOND)  # the machine looked, and reports the new commit
+    assert proven.move(store, builder, 'thing', 'T-1', 'built', built)['state'] == 'built'
+
+
+def test_the_builder_is_told_to_wait_and_try_again_when_it_is_refused(store: Store, project: str) -> None:
+    lines = (Path(kairos.__file__).parent / 'roles' / 'builder.md').read_text().splitlines()
+    assert any(
+        'no machine has seen' in line and 'half a minute' in line and 'try again' in line for line in lines
+    )
 
 
 def test_the_owner_moves_a_sent_back_ticket_built_without_a_new_commit(store: Store, project: str) -> None:
