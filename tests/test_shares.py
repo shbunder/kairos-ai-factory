@@ -118,3 +118,22 @@ def test_a_share_is_a_number_from_0_to_100(store: Store, project: str, bad: obje
     with pytest.raises(Refused, match='from 0 to 100'):
         shares.set_by(store, OWNER, 'alpha', bad)
     assert shares.of(store)['alpha'] == pytest.approx(50.0)
+
+
+def test_with_one_project_only_the_whole_pie_is_a_share(store: Store, project: str) -> None:
+    with pytest.raises(Refused, match='whole pie: 100%'):
+        give(store, 'thing', 50)
+    assert shares.of(store) == {'thing': pytest.approx(100.0)}
+    assert give(store, 'thing', 100) == {'thing': pytest.approx(100.0)}
+
+
+def test_the_pie_stays_at_100_when_archiving_leaves_one_project(store: Store, project: str) -> None:
+    add(store, 'alpha')
+    add(store, 'beta')
+    give(store, 'alpha', 0)  # thing and beta share the pie; alpha has none
+    projects.update(store, OWNER, 'thing', archived=True)
+    projects.update(store, OWNER, 'beta', archived=True)
+    assert shares.of(store) == {'alpha': pytest.approx(100.0)}
+    assert sum(shares.of(store).values()) == pytest.approx(100.0)
+    with pytest.raises(Refused, match='whole pie: 100%'):
+        give(store, 'alpha', 50)

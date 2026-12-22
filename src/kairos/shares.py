@@ -47,6 +47,9 @@ def set_by(store: Store, who: Who, project: str, share: Any) -> dict[str, float]
         raise Refused('A share is a number from 0 to 100, in percent.')
     if project not in of(store):
         raise Refused(f'The project {project} is archived, or is not there: it has no share.', 409)
+    # with one project, any other share would not add up to 100
+    if len(of(store)) == 1 and float(share) != TOTAL:
+        raise Refused('With one project it has the whole pie: 100%.')
     with store.change():
         give(store, project, float(share))
     store.tell('', 'projects')
