@@ -28,7 +28,7 @@
 
 ## Agents, people and tickets
 
-A project has a few named agents. One is the **orchestrator**: it works for the whole project, hands the tickets to the others, and is the one agent the owner talks to on the page. All others are **workers**: they work on tickets. A new project starts with the Orchestrator and the workers Builder and Reviewer. The owner adds, changes and takes out workers in the project's settings, under *Agents*; the orchestrator is always there. Each has a role text (the document `roles/<id>`, or the one Kairos brings), a machine if it has its own, and, for a worker, how many sessions it has at once.
+A project has a few named agents. One is the **orchestrator**: it works for the whole project, hands the tickets to the others, and is the one agent the owner talks to on the page. All others are **workers**: they work on tickets. A new project starts with the Orchestrator and the workers Builder and Reviewer. The owner adds, changes and takes out workers in the project's settings, under *Agents*; the orchestrator is always there. Each has a role text (the document `roles/<id>`, or the one Kairos brings), the coding agent it runs with if not the project's, and, for a worker, how many sessions it has at once. Kairos picks the machine by itself (see *Where work runs*).
 
 - **A session is one run of one agent on one ticket.** It shows under the agent and under the ticket. The orchestrator has no ticket: it is orchestrating.
 - **A session somebody opened by hand**, in an editor or a terminal, is that person at work, on the ticket it took last if it took one; taking a next ticket frees the one before. That person is whoever has the key it took the ticket with; as long as that is not known, the owner. One that no machine of the factory sees and that does not tell its own state, such as with an older plugin, shows as at work as long as it has a ticket.
@@ -99,7 +99,7 @@ If it is lost altogether, nothing that matters is: tickets and documents are in 
 
 You press *Start a session* on a ticket, or the orchestrator uses its tool `start_session`. Both go the same way:
 
-1. The hub checks: is the ticket free, does nothing block it, is there room in its state, for its agent and on the machine, is the machine on, and does it take this project? The machine is the one asked for, else its agent's, else the project's, else the first that is on (see *Where work runs*). In one step the ticket is taken and a job is left for that machine.
+1. The hub checks: is the ticket free, does nothing block it, is there room in its state, for its agent and on the machine, is the machine on, and does it take this project? The machine is the one the owner asked for by hand, else the one the steps of *Where work runs* choose. In one step the ticket is taken and a job is left for that machine.
 2. The runner makes a folder of its own for the ticket's branch (a git worktree) and starts `claude` there with the ticket, the role and a key for this session only.
 3. The session works with the factory's tools: it reads the ticket, asks you a question, moves the ticket on.
 4. When its turn is over and it asked nothing, the session is finished, its key is dead, and the ticket is free for the next role. If it did ask something, it waits; your answer goes to it.

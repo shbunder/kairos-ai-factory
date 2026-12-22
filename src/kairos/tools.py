@@ -131,9 +131,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         active | closed}), at_most ({state: number}), builder_starts_per_ticket and sessions_per_day (the most
         Kairos starts: builder starts on one ticket, and sessions in a day; only the owner changes them),
         branch, setup (makes a fresh copy ready to work in),
-        check (the command), land (how finished work reaches the main branch, in words), machine, agent
+        check (the command), land (how finished work reaches the main branch, in words), agent
         (the coding agent; only the owner changes it), permission_mode, workers ({state: agent}),
-        agents (a list of {id, name, machine, at_once}; the id is the role, with its text in the document
+        agents (a list of {id, name, at_once, model, runs}; the id is the role, with its text in the document
         roles/<id>; the orchestrator is always one of them, and gets no tickets; only the owner changes
         them; left out, a new project has the standard ones).
 
