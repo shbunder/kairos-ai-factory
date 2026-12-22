@@ -15,9 +15,25 @@ def alive(pid: int) -> bool:
     """A program that has ended is gone, or a zombie that waits to be taken away."""
     try:
         state = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # it ended before the open, or during the read
         return False
     return state != 'Z'
+
+
+def test_a_program_that_ends_during_the_read_of_its_stat_file_is_not_alive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The program is there when its stat file is opened and gone when it is read: the read raises, and the
+    program counts as gone, as it would had it ended a moment earlier."""
+    real_read_text = Path.read_text
+
+    def ends_during_the_read(self: Path, *args: object, **kwargs: object) -> str:
+        if self == Path('/proc/4242/stat'):
+            raise ProcessLookupError(3, 'No such process')
+        return real_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, 'read_text', ends_during_the_read)
+    assert alive(4242) is False
 
 
 def test_a_hook_that_runs_past_its_wait_leaves_no_program_behind(tmp_path: Path) -> None:
