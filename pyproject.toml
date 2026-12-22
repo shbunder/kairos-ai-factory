@@ -62,9 +62,12 @@ pylint.max-statements = 50
 "src/kairos/docs.py" = [ "D103", "PLR0913"]
 "src/kairos/door.py" = [ "D101", "D102", "D107"]
 "src/kairos/errors.py" = [ "D103", "D107"]
-"src/kairos/floor.py" = [ "D102", "D103", "D107", "PLR0913"]
+"src/kairos/floor/*.py" = [ "D102", "D103", "D107", "PLR0913"]
 "src/kairos/front.py" = [ "D102", "D107"]
 "src/kairos/hub.py" = [ "D102", "D103", "D107"]
+"src/kairos/hub_api.py" = [ "D102", "D103", "D107"]
+"src/kairos/hub_common.py" = [ "D102", "D103", "D107"]
+"src/kairos/hub_runner.py" = [ "D101", "D102", "D103", "D107"]
 "src/kairos/pace.py" = [ "D103"]
 "src/kairos/projects.py" = [ "D103", "PLR0913"]
 "src/kairos/proven.py" = [ "PLR0913"]
@@ -87,6 +90,10 @@ pylint.max-statements = 50
 "src/kairos/spoken.py" = [ "D103", "D105"]
 "src/kairos/store.py" = [ "D102", "D103", "D107"]
 "src/kairos/tickets.py" = [ "D102", "D103", "D107", "PLR0913"]
+"src/kairos/tickets_claim.py" = [ "D102", "D103", "D107", "PLR0913"]
+"src/kairos/tickets_gate.py" = [ "D102", "D103", "D107", "PLR0913"]
+"src/kairos/tickets_move.py" = [ "D102", "D103", "D107", "PLR0913"]
+"src/kairos/tickets_write.py" = [ "D102", "D103", "D107", "PLR0913"]
 "src/kairos/tools.py" = [ "D103", "PLR0913", "PLR0915"]
 "src/kairos/who.py" = [ "D101", "D102", "D103", "PLR0913"]
 
@@ -119,10 +126,15 @@ source_modules = ["kairos.runner"]
 allow_indirect_imports = true
 forbidden_modules = [
     "kairos.asks", "kairos.backup", "kairos.bring", "kairos.byhand", "kairos.clock",
-    "kairos.crew", "kairos.decisions", "kairos.docs", "kairos.door", "kairos.floor",
-    "kairos.front", "kairos.hearing", "kairos.hub", "kairos.landed", "kairos.pace",
+    "kairos.crew", "kairos.decisions", "kairos.docs", "kairos.door", "kairos.floor", "kairos.floor.machines",
+    "kairos.floor.scene", "kairos.floor.place", "kairos.floor.rules", "kairos.floor.ceilings", "kairos.floor.runs",
+    "kairos.floor.sessions", "kairos.floor.words", "kairos.floor.jobs", "kairos.floor.orchestrator", "kairos.floor.handout",
+    "kairos.floor.board", "kairos.floor.shared",
+    "kairos.front", "kairos.hearing", "kairos.hub", "kairos.hub_api", "kairos.hub_common", "kairos.hub_runner",
+    "kairos.landed", "kairos.pace",
     "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
-    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tools", "kairos.who",
+    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim", "kairos.tickets_gate",
+    "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who",
     "kairos.projects", "kairos.sdk", "kairos.cli",
 ]
 # Not listed: kairos.given and kairos.errors. They are the words both sides share (what a request may say, and
@@ -144,12 +156,44 @@ name = "The hub does not import the runner"
 type = "forbidden"
 source_modules = [
     "kairos.asks", "kairos.backup", "kairos.bring", "kairos.byhand", "kairos.clock",
-    "kairos.crew", "kairos.decisions", "kairos.docs", "kairos.door", "kairos.floor",
-    "kairos.front", "kairos.hearing", "kairos.hub", "kairos.landed", "kairos.pace",
+    "kairos.crew", "kairos.decisions", "kairos.docs", "kairos.door", "kairos.floor", "kairos.floor.machines",
+    "kairos.floor.scene", "kairos.floor.place", "kairos.floor.rules", "kairos.floor.ceilings", "kairos.floor.runs",
+    "kairos.floor.sessions", "kairos.floor.words", "kairos.floor.jobs", "kairos.floor.orchestrator", "kairos.floor.handout",
+    "kairos.floor.board", "kairos.floor.shared",
+    "kairos.front", "kairos.hearing", "kairos.hub", "kairos.hub_api", "kairos.hub_common", "kairos.hub_runner",
+    "kairos.landed", "kairos.pace",
     "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
-    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tools", "kairos.who",
+    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim", "kairos.tickets_gate",
+    "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who",
 ]
 forbidden_modules = ["kairos.runner"]
+
+[[tool.importlinter.contracts]]
+name = "The parts of the floor stand in one order, and no part imports one above it"
+type = "layers"
+layers = [
+    "kairos.floor.handout",
+    "kairos.floor.board | kairos.floor.orchestrator",
+    "kairos.floor.jobs",
+    "kairos.floor.sessions",
+    "kairos.floor.runs",
+    "kairos.floor.ceilings",
+    "kairos.floor.rules",
+    "kairos.floor.place",
+    "kairos.floor.scene",
+    "kairos.floor.machines | kairos.floor.words",
+    "kairos.floor.shared",
+]
+
+[[tool.importlinter.contracts]]
+name = "The parts of the tickets stand in one order, and no part imports one above it"
+type = "layers"
+layers = [
+    "kairos.tickets_claim | kairos.tickets_gate",
+    "kairos.tickets_write",
+    "kairos.tickets_move",
+    "kairos.tickets",
+]
 
 [tool.coverage.run]
 source = ["kairos"]

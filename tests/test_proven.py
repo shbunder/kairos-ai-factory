@@ -8,8 +8,11 @@ import pytest
 from conftest import AGENT, Floor, git, until
 from test_agents_door import use as use_at
 
-from kairos import asks, floor, projects, proven, spoken, tickets
+from kairos import asks, projects, proven, spoken, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
+from kairos.floor import jobs as floor_jobs
+from kairos.floor import machines as floor_machines
+from kairos.floor import orchestrator, sessions
 from kairos.hub import _tick
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
@@ -20,8 +23,8 @@ BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
 
 
 def session_on(store: Store, key: str, role: str = '') -> Who:
-    floor.hello(store, 'box', BOX)
-    id = floor.start(store, OWNER, 'thing', key, role)['id']
+    sessions.hello(store, 'box', BOX)
+    id = sessions.start(store, OWNER, 'thing', key, role)['id']
     return who_has(store, make_key(store, 'agent', 'a session', 'thing', id)) or AGENT
 
 
@@ -29,7 +32,7 @@ def sees(store: Store, machine: str = 'box', project: str = 'thing', **more: obj
     """What a machine tells about the branch of T-1."""
     one = {'name': 'story/T-1', 'at': 1, 'ahead': 2, 'behind': 0, 'files': [], 'remote': True, 'dirty': False}
     told = {**BOX, 'name': machine.title(), 'setup': {project: {}}, 'branches': {project: [{**one, **more}]}}
-    floor.report(store, machine, told)
+    sessions.report(store, machine, told)
 
 
 def state(store: Store, key: str = 'T-1') -> str:
@@ -38,7 +41,7 @@ def state(store: Store, key: str = 'T-1') -> str:
 
 @pytest.fixture
 def builder(store: Store, project: str) -> Who:
-    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1', state='ready')
     return session_on(store, 'T-1')
 
 
@@ -66,47 +69,47 @@ def test_a_session_closes_no_ticket_whose_branch_is_not_on_main(
     sees(store)
     for who in (builder, AGENT):
         with pytest.raises(Refused, match='2 commits of story/T-1 not on main, as Box sees it'):
-            tickets.move(store, who, 'thing', 'T-1', closed, HOW)
+            tickets_move.move(store, who, 'thing', 'T-1', closed, HOW)
     assert state(store) == 'building'
     assert (
-        tickets.move(store, builder, 'thing', 'T-1', 'built')['state'] == 'built'
+        tickets_move.move(store, builder, 'thing', 'T-1', 'built')['state'] == 'built'
     )  # any other state is fine
     sees(store, ahead=0)
-    assert tickets.move(store, builder, 'thing', 'T-1', closed, HOW)['state'] == closed
+    assert tickets_move.move(store, builder, 'thing', 'T-1', closed, HOW)['state'] == closed
 
 
 def test_the_owner_closes_what_they_want(store: Store, builder: Who) -> None:
     sees(store)
-    assert tickets.move(store, OWNER, 'thing', 'T-1', 'done')['state'] == 'done'
+    assert tickets_move.move(store, OWNER, 'thing', 'T-1', 'done')['state'] == 'done'
 
 
 def test_a_session_says_how_it_was_proven(store: Store, builder: Who) -> None:
     sees(store, ahead=0)
     with pytest.raises(Refused, match='how T-1 was proven'):
-        tickets.move(store, builder, 'thing', 'T-1', 'done', '  ')
+        tickets_move.move(store, builder, 'thing', 'T-1', 'done', '  ')
 
 
 def test_given_up_is_not_finished_afterwards(store: Store, builder: Who) -> None:
-    tickets.move(store, OWNER, 'thing', 'T-1', 'dropped')
+    tickets_move.move(store, OWNER, 'thing', 'T-1', 'dropped')
     sees(store)
     with pytest.raises(Refused, match='not on main'):
-        tickets.move(store, AGENT, 'thing', 'T-1', 'done', HOW)
+        tickets_move.move(store, AGENT, 'thing', 'T-1', 'done', HOW)
 
 
 def test_what_no_machine_sees_is_not_on_main(store: Store, builder: Who) -> None:
     with pytest.raises(Refused, match=r'No machine sees its branch story/T-1\.'):
-        tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
+        tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)
 
 
 def test_work_that_is_not_committed_is_not_on_main(store: Store, builder: Who) -> None:
     sees(store, ahead=0, dirty=True)
     with pytest.raises(Refused, match='on Box has changes that are not committed'):
-        tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
+        tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)
 
 
 def test_work_that_landed_as_other_commits_counts(store: Store, builder: Who) -> None:
     sees(store, ahead=2, landed=True)
-    assert tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
+    assert tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
 
 
 @pytest.mark.parametrize(
@@ -124,25 +127,25 @@ def test_two_machines_that_see_different_things(
     sees(store, 'laptop', **old)
     sees(store, 'box', ahead=0, **new)
     if closes:
-        tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
+        tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)
     else:
         with pytest.raises(Refused, match='as Laptop sees it'):
-            tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
+            tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)
 
 
 def test_there_is_no_way_around_by_adding_or_editing(store: Store, builder: Who) -> None:
     sees(store)
     with pytest.raises(Refused, match='Nobody adds a ticket in Done'):  # nobody adds in a closed state
-        tickets.add(store, AGENT, 'thing', 'Two', state='done', branch='story/T-1')
+        tickets_write.add(store, AGENT, 'thing', 'Two', state='done', branch='story/T-1')
     with pytest.raises(Refused, match='Only people take the branch'):
-        tickets.edit(store, AGENT, 'thing', 'T-1', branch='')
+        tickets_write.edit(store, AGENT, 'thing', 'T-1', branch='')
 
 
 def test_a_ticket_is_not_proven_by_calling_its_branch_the_main_branch(store: Store, builder: Who) -> None:
     sees(store)
-    tickets.edit(store, AGENT, 'thing', 'T-1', branch='main')
+    tickets_write.edit(store, AGENT, 'thing', 'T-1', branch='main')
     with pytest.raises(Refused, match='Its branch is main, the main branch itself'):
-        tickets.move(store, AGENT, 'thing', 'T-1', 'done', HOW)
+        tickets_move.move(store, AGENT, 'thing', 'T-1', 'done', HOW)
     said = tickets.full(store, OWNER, 'thing', 'T-1')['activity'][0]
     assert said['text'] == 'Changed branch. The branch was story/T-1 and is main' and said['by'] == AGENT.name
 
@@ -153,7 +156,7 @@ def test_a_ticket_is_not_proven_by_calling_the_main_branch_its_branch(store: Sto
         projects.update(store, AGENT, 'thing', settings={'branch': 'story/T-1'})
     projects.update(store, OWNER, 'thing', settings={'branch': 'story/T-1'})  # also when the owner did it
     with pytest.raises(Refused, match='Its branch is story/T-1, the main branch itself'):
-        tickets.move(store, AGENT, 'thing', 'T-1', 'done', HOW)
+        tickets_move.move(store, AGENT, 'thing', 'T-1', 'done', HOW)
     (said,) = store.all("SELECT text, by FROM activity WHERE kind = 'project' AND text LIKE 'The main%'")
     assert said == {'text': 'The main branch is now story/T-1. It was main', 'by': OWNER.name}
 
@@ -176,23 +179,23 @@ def test_the_commit_on_the_server_counts_too(
     ids = {'commit': 'a', 'there': {'commit': 'b', **server}}
     sees(store, pushed=False, **own, **ids)
     if closes:
-        tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
+        tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)
     else:
         with pytest.raises(Refused, match='1 commit of story/T-1 on the server not on main, as Box'):
-            tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
+            tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)
 
 
 def test_two_commits_of_the_same_second_are_two(store: Store, builder: Who) -> None:
     sees(store, 'laptop', commit='a', **IN)
     sees(store, 'box', commit='b', landed=False)
     with pytest.raises(Refused, match='as Box sees it'):
-        tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
+        tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)
 
 
 def test_a_machine_that_is_off_with_an_older_copy_holds_nothing_up(store: Store, builder: Who) -> None:
     sees(store, 'laptop', commit='a', at=1, pushed=True, landed=False)
     sees(store, 'box', commit='c', at=3, ahead=0, landed=True, there={'commit': 'b', 'at': 2, **IN})
-    assert tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
+    assert tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
 
 
 def test_what_is_only_on_one_machine_counts_however_old(store: Store, builder: Who) -> None:
@@ -200,15 +203,15 @@ def test_what_is_only_on_one_machine_counts_however_old(store: Store, builder: W
     sees(store, 'laptop', commit='a', at=1, pushed=False, landed=False, there=there)
     sees(store, 'box', commit='b', at=2, pushed=True, **IN)
     with pytest.raises(Refused, match='as Laptop sees it'):
-        tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
+        tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)
 
 
 def test_a_branch_deleted_after_it_landed_still_counts(store: Store, builder: Who) -> None:
     sees(store, ahead=0, landed=True)
     for _ in range(2):
-        floor.report(store, 'box', {**BOX, 'branches': {'thing': []}})
-    assert floor.branches(store, OWNER, 'thing') == []
-    assert tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
+        sessions.report(store, 'box', {**BOX, 'branches': {'thing': []}})
+    assert floor_machines.branches(store, OWNER, 'thing') == []
+    assert tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
 
 
 @pytest.mark.parametrize(
@@ -216,9 +219,9 @@ def test_a_branch_deleted_after_it_landed_still_counts(store: Store, builder: Wh
 )
 def test_a_branch_deleted_before_it_landed_does_not(store: Store, builder: Who, last: Row) -> None:
     sees(store, **last)
-    floor.report(store, 'box', {**BOX, 'branches': {'thing': []}})
+    sessions.report(store, 'box', {**BOX, 'branches': {'thing': []}})
     with pytest.raises(Refused, match='No machine sees its branch'):
-        tickets.move(store, builder, 'thing', 'T-1', 'done', HOW)
+        tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)
 
 
 def test_a_refusal_is_on_the_ticket_and_the_owner_is_asked_nothing(store: Store, builder: Who) -> None:
@@ -229,14 +232,14 @@ def test_a_refusal_is_on_the_ticket_and_the_owner_is_asked_nothing(store: Store,
     assert state(store) == 'building' and asks.waiting(store, OWNER) == []
     told = [a for a in tickets.full(store, OWNER, 'thing', 'T-1')['activity'] if a['kind'] == 'unproven']
     assert [a['by'] for a in told] == [builder.name]  # once, however often it tries
-    floor.end(store, builder.session or '', 'ended')
-    assert floor.start(store, OWNER, 'thing', 'T-1')['state'] == 'queued'  # nothing is held up
+    sessions.end(store, builder.session or '', 'ended')
+    assert sessions.start(store, OWNER, 'thing', 'T-1')['state'] == 'queued'  # nothing is held up
 
 
 def test_the_reason_follows_what_the_machines_see_and_goes(store: Store, builder: Who) -> None:
     sees(store)
     refused(store, builder, '2 commits')
-    tickets.move(store, builder, 'thing', 'T-1', 'built')
+    tickets_move.move(store, builder, 'thing', 'T-1', 'built')
     sees(store, ahead=0, dirty=True)  # another difference is still one
     proven.settle(store)
     assert shown(store) == 'The folder of story/T-1 on Box has changes that are not committed.'
@@ -262,16 +265,16 @@ def test_the_clock_of_the_hub_takes_the_reason_away(store: Store, builder: Who) 
 def test_the_reason_goes_when_the_owner_closes_it(store: Store, builder: Who) -> None:
     sees(store)
     refused(store, builder, '2 commits')
-    tickets.move(store, OWNER, 'thing', 'T-1', 'done')
+    tickets_move.move(store, OWNER, 'thing', 'T-1', 'done')
     assert shown(store) == ''
 
 
 def test_the_orchestrator_hears_it_as_news(store: Store, builder: Who) -> None:
     projects.update(store, OWNER, 'thing', settings={'coordinator': True})
     sees(store)
-    floor.wake(store)  # from here on it is news
+    orchestrator.wake(store)  # from here on it is news
     refused(store, builder, '2 commits')
-    assert floor.wake(store) == ['thing']
+    assert orchestrator.wake(store) == ['thing']
     (said,) = store.all("SELECT text FROM messages WHERE who = 'Kairos'")
     reason = '2 commits of story/T-1 not on main, as Box sees it.'
     says = f'{spoken.SAYS["unproven"]} | ticket: "T-1" | reason: "{reason}"'
@@ -286,7 +289,7 @@ def test_the_machines_that_are_on_are_asked_to_look_again(store: Store, builder:
     for _ in range(2):  # one that still waits there is enough
         refused(store, builder, 'asked to look again: .*try again in half a minute')
     assert looks(store) == [{'machine': 'box', 'payload': {'project': 'thing'}}]
-    floor.take(store, 'box')  # it may have looked before this try
+    floor_jobs.take(store, 'box')  # it may have looked before this try
     refused(store, builder, 'asked to look again')
     assert len(looks(store)) == 2
 
@@ -308,9 +311,9 @@ def test_the_tool_keeps_the_rule(store: Store, address: str, builder: Who) -> No
 
 def test_what_landed_from_another_computer_is_seen_at_once(go: Callable[..., Floor], repo: Path) -> None:
     it = go()
-    until(lambda: any('thing' in (m['report'].get('setup') or {}) for m in floor.machines(it.store)))
-    tickets.add(it.store, OWNER, 'thing', 'One', key='T-1')
-    tickets.edit(it.store, OWNER, 'thing', 'T-1', branch='story/T-1')
+    until(lambda: any('thing' in (m['report'].get('setup') or {}) for m in floor_machines.machines(it.store)))
+    tickets_write.add(it.store, OWNER, 'thing', 'One', key='T-1')
+    tickets_write.edit(it.store, OWNER, 'thing', 'T-1', branch='story/T-1')
     first = repo.parent / 'first'
     git(first, 'checkout', '-q', '-b', 'story/T-1')
     (first / 'README.md').write_text('# Blue thing\n')

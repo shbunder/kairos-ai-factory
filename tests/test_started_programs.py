@@ -24,7 +24,9 @@ from conftest import Floor, until
 from test_git_folders import made_project
 
 import kairos.runner as runner_package
+from kairos import tickets_write
 from kairos.errors import Refused
+from kairos.floor import sessions as floor_sessions
 from kairos.runner import reading, workspace
 from kairos.runner.agents import Order
 from kairos.runner.agents.claude_cloud import ClaudeCloud, Screen, Shown
@@ -579,7 +581,6 @@ def test_a_slot_starts_with_none_of_the_leaks(
 ) -> None:
     """A session started in a slot: the runner's environment has the leaks, and neither what claude is given
     nor the slot that runs it (in its scope) has any of them. The slot starts with `env -i`."""
-    from kairos import floor, tickets
 
     for name in LEAKS:  # systemd-run needs the real user bus to reach the user's systemd: those keep theirs
         monkeypatch.setenv(name, os.environ.get(name) or MADE_UP[name])
@@ -589,8 +590,8 @@ def test_a_slot_starts_with_none_of_the_leaks(
         f'exec "{sys.executable}" "{Path(__file__).parent / "fake_claude.py"}" "$@"\n'
     )
     it = go(seats=stand)
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1', words='please take long')['id']
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1', words='please take long')['id']
     it.reaches(id, 'working')
     given = dict(
         line.split('=', 1)
@@ -612,7 +613,7 @@ def test_a_slot_starts_with_none_of_the_leaks(
     assert len(slots) == 1
     slot_env = Path(f'/proc/{slots[0]}/environ').read_bytes().decode().split('\0')
     assert not {line.split('=', 1)[0] for line in slot_env if '=' in line} & set(LEAKS)
-    floor.stop(it.store, OWNER, id)
+    floor_sessions.stop(it.store, OWNER, id)
     it.reaches(id, 'ended')
 
 

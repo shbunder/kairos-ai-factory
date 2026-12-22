@@ -8,7 +8,8 @@ class Refused(Exception):
         super().__init__(said)
         self.said = said
         self.status = status
-        self.why = why  # of a session that failed on this: the reason the hub acts on (see floor.FAILED_FOR)
+        self.why = why  # of a session that failed on this: the reason the hub acts on
+        # (see FAILED_FOR in floor/sessions.py)
 
 
 def missing(what: str) -> Refused:

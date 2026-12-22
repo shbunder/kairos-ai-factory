@@ -14,8 +14,9 @@ from conftest import Floor, listening, until
 from fastapi.testclient import TestClient
 from websockets.sync.client import ClientConnection, connect
 
-from kairos import floor, projects, tickets
+from kairos import projects, tickets_write
 from kairos.errors import Refused
+from kairos.floor import sessions as floor_sessions
 from kairos.hub import make_hub
 from kairos.settings import Settings
 from kairos.store import Store
@@ -97,10 +98,10 @@ def on_ticket(store: Store) -> list[str]:
 def failed_on_machine(it: Floor) -> str:
     """A session on T-1 that failed for a reason that passes: the one Try again is offered for. The ticket
     says 'please take long', so a session started on it from the page stays at work for a minute."""
-    tickets.add(it.store, OWNER, 'thing', 'Paint please take long', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint please take long', key='T-1')
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     it.reaches(id, 'working')
-    floor.end(it.store, id, 'failed', 'Its machine lost its notes.', 'machine')
+    floor_sessions.end(it.store, id, 'failed', 'Its machine lost its notes.', 'machine')
     return id
 
 
@@ -139,7 +140,7 @@ def test_a_refusal_is_read_on_the_page(
         settings = projects.get(store, 'thing')['settings']
         projects.update(store, OWNER, 'thing', settings={**settings, 'builder_starts_per_ticket': 1})
         with pytest.raises(Refused) as refused:  # what the hub says to a press that it refuses
-            floor.retry(store, OWNER, first)
+            floor_sessions.retry(store, OWNER, first)
         page.press('Try again')
         until(lambda: page.shows(refused.value.said), 30)  # read on the page, in words
     assert len(on_ticket(store)) == 1  # and nothing started

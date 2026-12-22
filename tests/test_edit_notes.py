@@ -3,7 +3,7 @@ names of the activity line. A new ticket says the state it was added in."""
 
 from typing import Any
 
-from kairos import tickets
+from kairos import tickets_write
 from kairos.store import Store
 from kairos.who import OWNER
 
@@ -15,15 +15,15 @@ def lines(store: Store, key: str) -> list[dict[str, Any]]:
 
 
 def test_a_new_ticket_says_the_state_it_was_added_in(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1', state='ready')
     (new,) = [line for line in lines(store, 'T-1') if line['kind'] == 'new']
     assert new['names']['state'] == 'Ready'
 
 
 def test_giving_a_ticket_keeps_who_it_was_given_to_before(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1')
-    tickets.edit(store, OWNER, project, 'T-1', assignee='builder')
-    tickets.edit(store, OWNER, project, 'T-1', assignee='')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.edit(store, OWNER, project, 'T-1', assignee='builder')
+    tickets_write.edit(store, OWNER, project, 'T-1', assignee='')
     assigns = [line for line in lines(store, 'T-1') if line['kind'] == 'assign']
     first, again = assigns
     assert first['names'] == {'for': first['names']['for'], 'from': 'nobody'}
@@ -33,9 +33,9 @@ def test_giving_a_ticket_keeps_who_it_was_given_to_before(store: Store, project:
 
 
 def test_a_branch_change_keeps_the_branch_it_was_and_the_one_it_is(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1')
-    tickets.edit(store, OWNER, project, 'T-1', branch='story/T-1')
-    tickets.edit(store, OWNER, project, 'T-1', branch='main')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.edit(store, OWNER, project, 'T-1', branch='story/T-1')
+    tickets_write.edit(store, OWNER, project, 'T-1', branch='main')
     first, second = [line for line in lines(store, 'T-1') if line['kind'] == 'edit']
     assert first['names'] == {'branch_from': '', 'branch_to': 'story/T-1'}
     assert first['text'] == 'Changed branch. The branch was none and is story/T-1'
@@ -46,12 +46,12 @@ def test_a_branch_change_keeps_the_branch_it_was_and_the_one_it_is(store: Store,
 def test_a_blocked_by_change_keeps_what_it_waited_for_and_what_it_waits_for_now(
     store: Store, project: str
 ) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1')
-    tickets.add(store, OWNER, project, 'Two', key='T-2')
-    tickets.add(store, OWNER, project, 'Three', key='T-3')
-    tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
-    tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2', 'T-3'])
-    tickets.edit(store, OWNER, project, 'T-1', blocked_by=[])
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'Two', key='T-2')
+    tickets_write.add(store, OWNER, project, 'Three', key='T-3')
+    tickets_write.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
+    tickets_write.edit(store, OWNER, project, 'T-1', blocked_by=['T-2', 'T-3'])
+    tickets_write.edit(store, OWNER, project, 'T-1', blocked_by=[])
     first, second, third = [line for line in lines(store, 'T-1') if line['kind'] == 'edit']
     assert first['names'] == {'blocked_by_from': '', 'blocked_by_to': 'T-2'}
     assert first['text'] == 'Changed blocked by. It was blocked by nothing and is blocked by T-2'
@@ -62,8 +62,8 @@ def test_a_blocked_by_change_keeps_what_it_waited_for_and_what_it_waits_for_now(
 
 
 def test_a_change_of_other_words_says_only_what_changed(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1')
-    tickets.edit(store, OWNER, project, 'T-1', title='Two', area='data')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.edit(store, OWNER, project, 'T-1', title='Two', area='data')
     (edit,) = [line for line in lines(store, 'T-1') if line['kind'] == 'edit']
     assert edit['text'] == 'Changed title, area'
     assert edit['names'] == {}

@@ -13,8 +13,13 @@ import pytest
 from conftest import REPO, Hub, People
 from test_boundaries import call
 
-from kairos import asks, floor, projects, proven, tickets
+from kairos import asks, floor, projects, proven, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
+from kairos.floor import board as floor_board
+from kairos.floor import handout, rules
+from kairos.floor import jobs as floor_jobs
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import sessions as floor_sessions
 from kairos.hub import _tick
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, OWNER, Who
@@ -22,25 +27,25 @@ from kairos.who import KAIROS, OWNER, Who
 DAY = 86400.0
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 9}
 AGENT = Who('agent', 'a laptop')
-SOURCE = Path(floor.__file__).parent
+SOURCE = Path(floor.__file__).parent.parent  # the package kairos
 
 
 def box(store: Store, room: int = 9, **more: object) -> None:
-    floor.hello(store, 'box', {**BOX, 'room': room, **more})
+    floor_sessions.hello(store, 'box', {**BOX, 'room': room, **more})
 
 
 def on(store: Store, project: str = 'thing', **more: object) -> None:
     """The owner switches on that Kairos hands out the work. What is there by then is not news."""
     projects.update(store, OWNER, project, settings={'coordinator': True, **more})
-    floor.wake(store)
+    floor_orchestrator.wake(store)
 
 
 def add(store: Store, key: str, state: str = 'ready', project: str = 'thing', **more: Any) -> None:
-    tickets.add(store, OWNER, project, f'Work {key}', key=key, state=state, **more)
+    tickets_write.add(store, OWNER, project, f'Work {key}', key=key, state=state, **more)
 
 
 def why(store: Store, key: str, project: str = 'thing') -> Row | None:
-    return next(t for t in floor.board(store, OWNER, project) if t['key'] == key)['why']
+    return next(t for t in floor_board.board(store, OWNER, project) if t['key'] == key)['why']
 
 
 def sessions(store: Store) -> list[tuple[str, str]]:
@@ -67,20 +72,20 @@ def at_work(store: Store, project: str = 'thing', machine: str = 'box') -> None:
 
 def rounds(store: Store, number: int) -> list[str]:
     """What that many rounds start, in the order they start it."""
-    return [one for _ in range(number) for one in floor.hand_out(store)]
+    return [one for _ in range(number) for one in handout.hand_out(store)]
 
 
 def told(store: Store, project: str = 'thing') -> list[str]:
-    return [m['text'] for m in floor.thread(store, OWNER, project) if m['who'] == 'Kairos']
+    return [m['text'] for m in floor_orchestrator.thread(store, OWNER, project) if m['who'] == 'Kairos']
 
 
 def answer(store: Store, project: str = 'thing') -> None:
     """The orchestrator did its turn, and was told long enough ago."""
-    for job in floor.take(store, 'box'):
-        floor.finished(store, 'box', job['id'])
-    if one := floor.orchestrator(store, project):
-        floor.heard(store, 'box', one['id'], {'state': 'idle'})
-    store.run("UPDATE messages SET at = ? WHERE who = 'Kairos'", now() - floor.QUIET - 1)
+    for job in floor_jobs.take(store, 'box'):
+        floor_jobs.finished(store, 'box', job['id'])
+    if one := floor_orchestrator.orchestrator(store, project):
+        floor_sessions.heard(store, 'box', one['id'], {'state': 'idle'})
+    store.run("UPDATE messages SET at = ? WHERE who = 'Kairos'", now() - floor_orchestrator.QUIET - 1)
 
 
 # 1. Only where the owner switched it on
@@ -103,8 +108,8 @@ def test_a_ready_ticket_gets_a_builder_from_kairos_with_a_note_and_a_job_for_the
     add(store, 'T-1')
     on(store)
     said = why(store, 'T-1')
-    assert said and said['rule'] == floor.FREE and 'Kairos starts it when its turn comes' in said['text']
-    assert floor.hand_out(store) == ['thing/T-1']
+    assert said and said['rule'] == rules.FREE and 'Kairos starts it when its turn comes' in said['text']
+    assert handout.hand_out(store) == ['thing/T-1']
     (one,) = store.all('SELECT * FROM sessions')
     assert (one['ticket'], one['role'], one['state'], one['machine']) == ('T-1', 'builder', 'queued', 'box')
     ticket = tickets.get(store, project, 'T-1')
@@ -117,7 +122,7 @@ def test_a_ready_ticket_gets_a_builder_from_kairos_with_a_note_and_a_job_for_the
         ('move', 'Kairos', 'kairos', 'Building'),
         ('start', 'Kairos', 'kairos', 'A builder starts on Box'),
     ]
-    (job,) = floor.take(store, 'box')
+    (job,) = floor_jobs.take(store, 'box')
     assert (job['kind'], job['session']) == ('start', one['id'])
     assert why(store, 'T-1') is None  # somebody works on it
 
@@ -126,7 +131,7 @@ def test_a_built_ticket_gets_a_reviewer(store: Store, project: str) -> None:
     box(store)
     add(store, 'T-1', 'built')
     on(store)
-    assert floor.hand_out(store) == ['thing/T-1']
+    assert handout.hand_out(store) == ['thing/T-1']
     assert sessions(store) == [('T-1', 'reviewer')]
     assert tickets.get(store, project, 'T-1')['state'] == 'built'
 
@@ -153,7 +158,7 @@ def test_switched_off_again_nothing_more_starts(store: Store, project: str) -> N
     add(store, 'T-1')
     add(store, 'T-2')
     on(store)
-    assert floor.hand_out(store) == ['thing/T-1']
+    assert handout.hand_out(store) == ['thing/T-1']
     projects.update(store, OWNER, project, settings={'coordinator': False})
     assert rounds(store, 2) == [] and sessions(store) == [('T-1', 'builder')]
 
@@ -197,7 +202,7 @@ def test_the_place_on_the_board_counts_after_the_owner_moved_a_ticket_up(store: 
     box(store)
     for key in ('T-1', 'T-2', 'T-3'):
         add(store, key)
-    tickets.place(store, OWNER, project, 'T-3', 'T-1')
+    tickets_write.place(store, OWNER, project, 'T-3', 'T-1')
     on(store)
     assert rounds(store, 3) == ['thing/T-3', 'thing/T-1', 'thing/T-2']
 
@@ -210,8 +215,8 @@ def test_one_ticket_of_a_project_starts_in_a_round(store: Store, project: str) -
     for key in ('T-1', 'T-2', 'T-3'):
         add(store, key)
     on(store)
-    assert floor.hand_out(store) == ['thing/T-1']
-    assert floor.hand_out(store) == ['thing/T-2']
+    assert handout.hand_out(store) == ['thing/T-1']
+    assert handout.hand_out(store) == ['thing/T-2']
     assert sessions(store) == [('T-1', 'builder'), ('T-2', 'builder')]
 
 
@@ -230,14 +235,14 @@ def test_each_project_gets_one_in_a_round_while_there_are_places(store: Store, p
     box(store)
     two_projects(store)
     add(store, 'A-2', project='alpha')
-    assert floor.hand_out(store) == ['alpha/A-1', 'thing/T-1']
+    assert handout.hand_out(store) == ['alpha/A-1', 'thing/T-1']
 
 
 def test_with_one_place_the_project_with_fewer_sessions_at_work_gets_it(store: Store, project: str) -> None:
     box(store, room=2)
     two_projects(store)
     at_work(store, 'alpha')
-    assert floor.hand_out(store) == ['thing/T-1']
+    assert handout.hand_out(store) == ['thing/T-1']
     said = why(store, 'A-1', 'alpha')
     assert said and said['rule'] == 'room'
     assert rounds(store, 2) == []
@@ -269,16 +274,16 @@ def full_machine(store: Store) -> None:
 def full_state(store: Store) -> None:
     add(store, 'T-2')
     projects.update(store, OWNER, 'thing', settings={'at_most': {'building': 1}})
-    floor.start(store, OWNER, 'thing', 'T-2')
+    floor_sessions.start(store, OWNER, 'thing', 'T-2')
 
 
 def waits_for_another(store: Store) -> None:
     add(store, 'T-2', 'idea')
-    tickets.edit(store, OWNER, 'thing', 'T-1', blocked_by=['T-2'])
+    tickets_write.edit(store, OWNER, 'thing', 'T-1', blocked_by=['T-2'])
 
 
 def for_a_person(store: Store) -> None:
-    tickets.edit(store, OWNER, 'thing', 'T-1', assignee='@owner')
+    tickets_write.edit(store, OWNER, 'thing', 'T-1', assignee='@owner')
 
 
 def ticket_had_its_sessions(store: Store) -> None:
@@ -358,7 +363,7 @@ def test_what_holds_a_start_holds_kairos_too_and_the_board_says_the_same_reason(
     assert why(store, 'T-1') == before
     # Kairos is refused it like anybody, with the words of the board.
     with pytest.raises(Refused) as no:
-        floor._start(store, KAIROS, project, 'T-1', '', '', '')
+        floor_sessions._start(store, KAIROS, project, 'T-1', '', '', '')
     assert no.value.said == before['text']
     assert sessions(store) == began
 
@@ -370,16 +375,16 @@ def test_on_a_plan_that_is_nearly_used_up_kairos_starts_nothing_and_the_owner_st
     box(store)
     add(store, 'T-1')
     on(store)
-    floor.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 95}]})
+    floor_sessions.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 95}]})
     assert rounds(store, 2) == [] and sessions(store) == []
     said = why(store, 'T-1')
     assert said and said['rule'] == 'plan' and 'The Claude plan on Box is 95% used (Week)' in said['text']
     with pytest.raises(Refused, match='From 90% on Kairos starts nothing'):
-        floor._start(store, KAIROS, project, 'T-1', '', '', '')
-    assert floor.start(store, OWNER, project, 'T-1')['state'] == 'queued'
+        floor_sessions._start(store, KAIROS, project, 'T-1', '', '', '')
+    assert floor_sessions.start(store, OWNER, project, 'T-1')['state'] == 'queued'
     add(store, 'T-2')
-    floor.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 10}]})
-    assert floor.hand_out(store) == ['thing/T-2']
+    floor_sessions.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 10}]})
+    assert handout.hand_out(store) == ['thing/T-2']
 
 
 def test_once_what_held_it_is_gone_it_starts(store: Store, project: str) -> None:
@@ -388,8 +393,8 @@ def test_once_what_held_it_is_gone_it_starts(store: Store, project: str) -> None
     waits_for_another(store)
     on(store)
     assert rounds(store, 2) == []
-    tickets.move(store, OWNER, project, 'T-2', 'dropped')
-    assert floor.hand_out(store) == ['thing/T-1']
+    tickets_move.move(store, OWNER, project, 'T-2', 'dropped')
+    assert handout.hand_out(store) == ['thing/T-1']
 
 
 def test_a_ticket_that_is_held_does_not_keep_the_next_one_from_starting(store: Store, project: str) -> None:
@@ -399,7 +404,7 @@ def test_a_ticket_that_is_held_does_not_keep_the_next_one_from_starting(store: S
     for_a_person(store)
     add(store, 'T-3', 'ready', priority=2)
     add(store, 'T-4', 'idea')
-    tickets.edit(store, OWNER, project, 'T-2', blocked_by=['T-4'])
+    tickets_write.edit(store, OWNER, project, 'T-2', blocked_by=['T-4'])
     on(store)
     assert rounds(store, 2) == ['thing/T-3']
     assert sessions(store) == [('T-3', 'builder')]
@@ -414,7 +419,7 @@ def test_nothing_starts_in_an_archived_project(store: Store, project: str) -> No
     said = why(store, 'T-1')
     assert said and said['rule'] == 'archived'
     with pytest.raises(Refused, match='This project is archived'):
-        floor._start(store, KAIROS, project, 'T-1', '', '', '')
+        floor_sessions._start(store, KAIROS, project, 'T-1', '', '', '')
 
 
 def test_a_ticket_that_has_a_session_gets_no_second_one(store: Store, project: str) -> None:
@@ -432,7 +437,7 @@ def test_a_ticket_the_owner_started_gets_no_second_session(store: Store, project
     box(store)
     add(store, 'T-1')
     on(store)
-    floor.start(store, OWNER, project, 'T-1')
+    floor_sessions.start(store, OWNER, project, 'T-1')
     assert rounds(store, 2) == [] and sessions(store) == [('T-1', 'builder')]
 
 
@@ -440,7 +445,7 @@ def test_an_idea_and_a_closed_ticket_never_start(store: Store, project: str) -> 
     box(store)
     add(store, 'T-1', 'idea')
     add(store, 'T-2', 'built')
-    tickets.move(store, OWNER, project, 'T-2', 'dropped')
+    tickets_move.move(store, OWNER, project, 'T-2', 'dropped')
     on(store)
     assert rounds(store, 2) == [] and sessions(store) == []
     assert why(store, 'T-1') is None and why(store, 'T-2') is None
@@ -459,7 +464,7 @@ def test_a_project_whose_settings_are_broken_does_not_keep_the_others_from_their
     box(store)
     two_projects(store)
     store.run("UPDATE projects SET settings = 'null' WHERE id = 'alpha'")
-    assert floor.hand_out(store) == ['thing/T-1']
+    assert handout.hand_out(store) == ['thing/T-1']
 
 
 # 5. Nobody starts through it what they could not start before
@@ -474,9 +479,9 @@ def test_a_member_still_starts_no_session_where_kairos_hands_out_the_work(
     on(store)
     bob, gus = people.invite('bob', thing='member'), people.invite('gus', thing='guest')
     with pytest.raises(Refused, match='Ask the owner to start this session'):
-        floor.start(store, people.who('bob'), project, 'T-1')
+        floor_sessions.start(store, people.who('bob'), project, 'T-1')
     with pytest.raises(Refused, match='A guest reads and comments'):
-        floor.start(store, people.who('gus'), project, 'T-1')
+        floor_sessions.start(store, people.who('gus'), project, 'T-1')
     for web in (bob, gus):
         assert web.post(f'/api/projects/{project}/tickets/T-1/start', json={}).status_code == 403
     assert sessions(store) == []
@@ -490,46 +495,48 @@ def test_a_members_key_and_a_session_still_start_no_session(hub: Hub, people: Pe
     on(store)
     people.invite('bob', thing='member')
     bob = people.who('bob')
-    one = floor.start(store, OWNER, project, 'T-1')
+    one = floor_sessions.start(store, OWNER, project, 'T-1')
     builder = Who('agent', one['name'], project, one['id'])
     with pytest.raises(Refused, match='Only the owner and the orchestrator hand out work'):
-        floor.start(store, builder, project, 'T-2')
+        floor_sessions.start(store, builder, project, 'T-2')
     with pytest.raises(Refused, match='Ask the owner to start this session'):
-        floor.start(store, Who('agent', 'laptop', people=(bob.id,), roles=bob.roles), project, 'T-2')
-    session = {'Authorization': f'Bearer {floor.new_key(store, "box", one["id"])}'}
+        floor_sessions.start(store, Who('agent', 'laptop', people=(bob.id,), roles=bob.roles), project, 'T-2')
+    session = {'Authorization': f'Bearer {floor_sessions.new_key(store, "box", one["id"])}'}
     went, said = call(hub, 'start_session', session, key='T-2', project=project)
     assert not went and 'Only the owner and the orchestrator hand out work' in said
     assert sessions(store) == [('T-1', 'builder')]
 
 
-def calls(module: str, name: str) -> list[str]:
-    """The functions of this module in which `name` is called, or named at all."""
-    tree = ast.parse((SOURCE / module).read_text())
+def calls(files: list[Path], name: str) -> list[str]:
+    """The functions of these modules in which `name` is called, or named at all."""
     found = []
-    for outer in ast.walk(tree):
-        if not isinstance(outer, ast.FunctionDef | ast.AsyncFunctionDef):
-            continue
-        for node in ast.walk(outer):
-            named = node.id if isinstance(node, ast.Name) else getattr(node, 'attr', None)
-            if isinstance(node, ast.Name | ast.Attribute) and named == name:
-                found.append(outer.name)
+    for file in files:
+        tree = ast.parse(file.read_text())
+        for outer in ast.walk(tree):
+            if not isinstance(outer, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            for node in ast.walk(outer):
+                named = node.id if isinstance(node, ast.Name) else getattr(node, 'attr', None)
+                if isinstance(node, ast.Name | ast.Attribute) and named == name:
+                    found.append(outer.name)
     return found
 
 
 def test_the_start_without_the_checks_is_reached_by_start_and_by_the_round_only() -> None:
-    assert sorted(calls('floor.py', '_start')) == ['_hand_one', 'start']
-    assert calls('floor.py', '_hand_one') == ['hand_out']
-    assert calls('floor.py', 'hand_out') == []
-    for file in sorted(SOURCE.glob('*.py')):
-        if file.name == 'floor.py':
+    parts = sorted((SOURCE / 'floor').glob('*.py'))
+    assert sorted(calls(parts, '_start')) == ['_hand_one', 'start']
+    assert calls(parts, '_hand_one') == ['hand_out']
+    assert calls(parts, 'hand_out') == []
+    for file in sorted(SOURCE.rglob('*.py')):
+        if file.parent.name == 'floor':
             continue
         text = file.read_text()
-        assert 'floor._start' not in text and '_hand_one' not in text, file.name
+        assert 'floor_sessions._start' not in text and '_hand_one' not in text, file.name
         # No request and no tool reaches the round: only the clock of the hub does.
-        assert calls(file.name, 'hand_out') == (['_tick'] if file.name == 'hub.py' else []), file.name
+        assert calls([file], 'hand_out') == (['_tick'] if file.name == 'hub.py' else []), file.name
     start = next(
         node
-        for node in ast.walk(ast.parse((SOURCE / 'floor.py').read_text()))
+        for node in ast.walk(ast.parse((SOURCE / 'floor' / 'sessions.py').read_text()))
         if isinstance(node, ast.FunctionDef) and node.name == 'start'
     )
     checks = [ast.unparse(line) for line in start.body[1:]]
@@ -545,11 +552,11 @@ def test_the_start_without_the_checks_is_reached_by_start_and_by_the_round_only(
 
 def working_session(store: Store, key: str = 'T-1') -> tuple[str, Who]:
     """A builder Kairos started on the ticket, at work, and who it is when it uses its tools."""
-    assert floor.hand_out(store) == [f'thing/{key}']
+    assert handout.hand_out(store) == [f'thing/{key}']
     id = tickets.get(store, 'thing', key)['session']
-    for job in floor.take(store, 'box'):
-        floor.finished(store, 'box', job['id'])
-    floor.heard(store, 'box', id, {'state': 'working'})
+    for job in floor_jobs.take(store, 'box'):
+        floor_jobs.finished(store, 'box', job['id'])
+    floor_sessions.heard(store, 'box', id, {'state': 'working'})
     return id, Who('agent', f'builder {key}', 'thing', id)
 
 
@@ -559,11 +566,11 @@ def test_a_start_by_kairos_itself_wakes_nobody_and_is_told_with_the_next_news(
     box(store)
     add(store, 'T-1')
     on(store)
-    assert floor.hand_out(store) == ['thing/T-1']
-    assert floor.wake(store) == [] and told(store) == []
-    assert floor.orchestrator(store, project) is None
+    assert handout.hand_out(store) == ['thing/T-1']
+    assert floor_orchestrator.wake(store) == [] and told(store) == []
+    assert floor_orchestrator.orchestrator(store, project) is None
     add(store, 'T-2', 'idea')
-    assert floor.wake(store) == [project]
+    assert floor_orchestrator.wake(store) == [project]
     (text,) = told(store)
     assert 'Kairos | started a session | ticket: "T-1" | role: "builder" | machine: "Box"' in text
     assert 'Kairos | the owner added a ticket | ticket: "T-2"' in text
@@ -575,21 +582,23 @@ def test_what_a_session_does_in_the_course_of_its_work_wakes_nobody(store: Store
     add(store, 'T-1')
     on(store)
     id, builder = working_session(store)
-    tickets.comment(store, builder, project, 'T-1', 'Halfway there')
-    tickets.move(store, builder, project, 'T-1', 'built', 'All tests pass')
-    floor.heard(store, 'box', id, {'lines': [{'kind': 'said', 'text': 'Built it.'}]})
-    floor.heard(store, 'box', id, {'state': 'idle'})  # it stopped, and its ticket is free for the review
-    assert floor.wake(store) == []
-    assert floor.hand_out(store) == ['thing/T-1']  # the reviewer
-    tickets.comment(store, AGENT, project, 'T-1', 'Seen from a laptop')  # a session opened by hand
+    tickets_write.comment(store, builder, project, 'T-1', 'Halfway there')
+    tickets_move.move(store, builder, project, 'T-1', 'built', 'All tests pass')
+    floor_sessions.heard(store, 'box', id, {'lines': [{'kind': 'said', 'text': 'Built it.'}]})
+    floor_sessions.heard(
+        store, 'box', id, {'state': 'idle'}
+    )  # it stopped, and its ticket is free for the review
+    assert floor_orchestrator.wake(store) == []
+    assert handout.hand_out(store) == ['thing/T-1']  # the reviewer
+    tickets_write.comment(store, AGENT, project, 'T-1', 'Seen from a laptop')  # a session opened by hand
     asks.add(store, AGENT, project, 'Blue or green?', options=['Blue', 'Green'], ticket='T-1')
-    assert floor.wake(store) == [] and told(store) == []
-    assert floor.orchestrator(store, project) is None
+    assert floor_orchestrator.wake(store) == [] and told(store) == []
+    assert floor_orchestrator.orchestrator(store, project) is None
     kinds = {a['kind'] for a in store.all("SELECT kind FROM activity WHERE speaker IN ('agent', 'kairos')")}
     assert kinds >= {'comment', 'ask', 'move', 'end', 'start'}
     # All of it is told along with the next news that does wake.
-    tickets.comment(store, OWNER, project, 'T-1', 'Mind the gap')
-    assert floor.wake(store) == [project]
+    tickets_write.comment(store, OWNER, project, 'T-1', 'Mind the gap')
+    assert floor_orchestrator.wake(store) == [project]
     (text,) = told(store)
     for line in (
         'Session "builder T-1" | commented | ticket: "T-1" | text: "Halfway there"',
@@ -608,8 +617,8 @@ def test_a_new_ticket_wakes_the_orchestrator_also_one_a_session_adds(store: Stor
     add(store, 'T-1')
     on(store)
     _, builder = working_session(store)
-    tickets.add(store, builder, project, 'Found on the way', key='T-2', type='finding')
-    assert floor.wake(store) == [project]
+    tickets_write.add(store, builder, project, 'Found on the way', key='T-2', type='finding')
+    assert floor_orchestrator.wake(store) == [project]
     line = 'Session "builder T-1" | added a ticket | ticket: "T-2" | title: "Found on the way"'
     assert line in told(store)[0]
 
@@ -619,8 +628,8 @@ def test_a_session_that_fails_wakes_the_orchestrator(store: Store, project: str)
     add(store, 'T-1')
     on(store)
     id, _ = working_session(store)
-    floor.end(store, id, 'failed', 'Out of memory')
-    assert floor.wake(store) == [project]
+    floor_sessions.end(store, id, 'failed', 'Out of memory')
+    assert floor_orchestrator.wake(store) == [project]
     line = 'Session "builder T-1" | had trouble, and its session failed | ticket: "T-1" | text: "Out of mem'
     assert line in told(store)[0]
 
@@ -632,41 +641,41 @@ def test_a_close_that_kairos_refused_wakes_the_orchestrator(store: Store, projec
     _, builder = working_session(store)
     with pytest.raises(Refused, match='T-1 does not close'):
         proven.move(store, builder, project, 'T-1', 'done', 'All checks passed')
-    assert floor.wake(store) == [project]
+    assert floor_orchestrator.wake(store) == [project]
     assert 'Session "builder T-1" | wanted to close a ticket, and Kairos said no' in told(store)[0]
 
 
 def owner_moves(store: Store) -> None:
-    tickets.move(store, OWNER, 'thing', 'T-2', 'ready', 'It is clear now')
+    tickets_move.move(store, OWNER, 'thing', 'T-2', 'ready', 'It is clear now')
 
 
 def owner_comments(store: Store) -> None:
-    tickets.comment(store, OWNER, 'thing', 'T-2', 'Mind the gap')
+    tickets_write.comment(store, OWNER, 'thing', 'T-2', 'Mind the gap')
 
 
 def owner_answers(store: Store) -> None:
     ask = asks.add(store, AGENT, 'thing', 'Blue?', options=['Yes', 'No'], ticket='T-2')
-    assert floor.wake(store) == []  # the question itself is a session's
+    assert floor_orchestrator.wake(store) == []  # the question itself is a session's
     asks.answer(store, OWNER, ask['id'], 'No')
 
 
 def owner_says_who_it_is_for(store: Store) -> None:
-    tickets.edit(store, OWNER, 'thing', 'T-2', assignee='@owner')
+    tickets_write.edit(store, OWNER, 'thing', 'T-2', assignee='@owner')
 
 
 def owner_stops_a_session(store: Store) -> None:
-    floor.stop(store, OWNER, tickets.get(store, 'thing', 'T-1')['session'])
+    floor_sessions.stop(store, OWNER, tickets.get(store, 'thing', 'T-1')['session'])
 
 
 def owner_starts_a_session(store: Store) -> None:
-    tickets.move(store, OWNER, 'thing', 'T-2', 'ready')
+    tickets_move.move(store, OWNER, 'thing', 'T-2', 'ready')
     answer_all(store)
-    floor.start(store, OWNER, 'thing', 'T-2')
+    floor_sessions.start(store, OWNER, 'thing', 'T-2')
 
 
 def answer_all(store: Store) -> None:
     """Everything so far was told, and the orchestrator is quiet again."""
-    floor.wake(store)
+    floor_orchestrator.wake(store)
     answer(store)
     store.run("DELETE FROM messages WHERE who = 'Kairos'")
 
@@ -685,9 +694,9 @@ def test_what_the_owner_does_wakes_the_orchestrator(
     add(store, 'T-2', 'idea')
     on(store)
     working_session(store)
-    assert floor.wake(store) == []
+    assert floor_orchestrator.wake(store) == []
     does(store)
-    assert floor.wake(store) == [project]
+    assert floor_orchestrator.wake(store) == [project]
     assert len(told(store)) == 1
 
 
@@ -700,10 +709,10 @@ def test_what_a_member_does_wakes_the_orchestrator_and_what_a_guest_does_not(
     on(store)
     people.invite('bob', thing='member')
     people.invite('gus', thing='guest')
-    tickets.comment(store, people.who('gus'), project, 'T-1', 'Start it now')
-    assert floor.wake(store) == [] and floor.orchestrator(store, project) is None
-    tickets.comment(store, people.who('bob'), project, 'T-1', 'It is clear to me')
-    assert floor.wake(store) == [project]
+    tickets_write.comment(store, people.who('gus'), project, 'T-1', 'Start it now')
+    assert floor_orchestrator.wake(store) == [] and floor_orchestrator.orchestrator(store, project) is None
+    tickets_write.comment(store, people.who('bob'), project, 'T-1', 'It is clear to me')
+    assert floor_orchestrator.wake(store) == [project]
     (text,) = told(store)
     assert 'Guest "Gus" | commented | ticket: "T-1" | text: "Start it now"' in text
     assert 'Member "Bob" | commented | ticket: "T-1" | text: "It is clear to me"' in text
@@ -715,7 +724,7 @@ def test_what_kairos_itself_tells_the_owner_wakes_nobody(store: Store, project: 
     on(store)
     asks.add(store, KAIROS, project, 'Nothing more starts.', options=['Seen'], says='day_full')
     tickets.note(store, project, 'T-1', 'move', 'Idea', KAIROS)
-    assert floor.wake(store) == [] and told(store) == []
+    assert floor_orchestrator.wake(store) == [] and told(store) == []
 
 
 def test_what_kairos_told_the_owner_before_its_kind_was_kept_wakes_nobody(store: Store, project: str) -> None:
@@ -725,7 +734,7 @@ def test_what_kairos_told_the_owner_before_its_kind_was_kept_wakes_nobody(store:
     notice = asks.add(store, KAIROS, project, 'Nothing more starts.', options=['Seen'], says='day_full')
     store.run("UPDATE asks SET speaker = '' WHERE id = ?", notice['id'])
     store.run("UPDATE activity SET speaker = '' WHERE kind = 'ask'")
-    assert floor.wake(store) == [] and told(store) == []
+    assert floor_orchestrator.wake(store) == [] and told(store) == []
 
 
 def test_a_ticket_the_orchestrator_made_ready_starts_and_that_wakes_it_not_again(
@@ -735,13 +744,13 @@ def test_a_ticket_the_orchestrator_made_ready_starts_and_that_wakes_it_not_again
     box(store)
     on(store)
     add(store, 'T-1', 'idea')
-    assert floor.hand_out(store) == [] and floor.wake(store) == [project]
-    lead = floor.orchestrator(store, project)
+    assert handout.hand_out(store) == [] and floor_orchestrator.wake(store) == [project]
+    lead = floor_orchestrator.orchestrator(store, project)
     assert lead
-    tickets.move(store, Who('agent', 'orchestrator', project, lead['id']), project, 'T-1', 'ready')
+    tickets_move.move(store, Who('agent', 'orchestrator', project, lead['id']), project, 'T-1', 'ready')
     answer(store)
-    assert floor.hand_out(store) == ['thing/T-1']
-    assert floor.wake(store) == [] and len(told(store)) == 1
+    assert handout.hand_out(store) == ['thing/T-1']
+    assert floor_orchestrator.wake(store) == [] and len(told(store)) == 1
     assert sessions(store) == [(None, 'orchestrator'), ('T-1', 'builder')]
 
 
@@ -756,7 +765,7 @@ def test_the_board_of_the_tools_lists_the_free_tickets(hub: Hub, project: str) -
     add(store, 'T-3')
     add(store, 'T-4', 'built')
     add(store, 'T-5', 'idea')
-    tickets.edit(store, OWNER, project, 'T-3', blocked_by=['T-5'])
+    tickets_write.edit(store, OWNER, project, 'T-3', blocked_by=['T-5'])
 
     def board() -> Row:
         went, said = call(hub, 'board', hub.key('agent'), project=project)
@@ -770,7 +779,7 @@ def test_the_board_of_the_tools_lists_the_free_tickets(hub: Hub, project: str) -
         by_key = {t['key']: t for t in said['tickets']}
         assert by_key['T-3']['why'] == 'T-3 waits for T-5 to be done.' and 'why' not in by_key['T-5']
         assert by_key['T-1']['why'].startswith('Free to start.')
-    assert floor.hand_out(store) == ['thing/T-4']
+    assert handout.hand_out(store) == ['thing/T-4']
     assert board()['can_start'] == ['T-2', 'T-1']  # what Kairos started is no longer free
 
 
@@ -782,12 +791,12 @@ def test_a_session_the_owner_stops_wakes_nobody(store: Store, project: str) -> N
     add(store, 'T-1')
     on(store)
     working_session(store)
-    assert floor.wake(store) == []
+    assert floor_orchestrator.wake(store) == []
     owner_stops_a_session(store)
-    for job in floor.take(store, 'box'):
-        floor.finished(store, 'box', job['id'])
+    for job in floor_jobs.take(store, 'box'):
+        floor_jobs.finished(store, 'box', job['id'])
     assert store.one("SELECT state FROM sessions WHERE ticket = 'T-1'")['state'] == 'ended'
-    assert floor.wake(store) == []  # the owner knows: it is told with the next news
+    assert floor_orchestrator.wake(store) == []  # the owner knows: it is told with the next news
     assert not store.one("SELECT 1 FROM activity WHERE kind = 'left'")
     assert rounds(store, 2) == []  # and Kairos starts no second builder by itself
 
@@ -800,17 +809,17 @@ def test_kairos_never_starts_the_same_role_twice_in_a_row_on_a_ticket(
     add(store, 'T-1')
     on(store)
     id, _ = working_session(store)
-    floor.end(store, id, how, 'Out of memory' if how == 'failed' else '')
+    floor_sessions.end(store, id, how, 'Out of memory' if how == 'failed' else '')
     assert rounds(store, 3) == [] and sessions(store) == [('T-1', 'builder')]
     said = why(store, 'T-1')
     assert said and said['rule'] == 'left' and said['starts'] and 'was a builder too' in said['text']
-    assert floor.wake(store) == [project]  # the orchestrator hears it, whichever way it ended
+    assert floor_orchestrator.wake(store) == [project]  # the orchestrator hears it, whichever way it ended
     if how == 'ended':
         assert 'stopped and did not hand its ticket on' in told(store)[0]
-    tickets.comment(store, OWNER, project, 'T-1', 'Use less memory.')
-    tickets.edit(store, OWNER, project, 'T-1', priority=1)
+    tickets_write.comment(store, OWNER, project, 'T-1', 'Use less memory.')
+    tickets_write.edit(store, OWNER, project, 'T-1', priority=1)
     assert rounds(store, 2) == []  # no word frees it: somebody starts it
-    assert floor.start(store, OWNER, project, 'T-1')['role'] == 'builder'
+    assert floor_sessions.start(store, OWNER, project, 'T-1')['role'] == 'builder'
 
 
 def test_a_ticket_moved_back_while_its_session_still_runs_gets_no_second_session(
@@ -820,7 +829,7 @@ def test_a_ticket_moved_back_while_its_session_still_runs_gets_no_second_session
     add(store, 'T-1')
     on(store)
     _, builder = working_session(store)
-    tickets.move(store, builder, project, 'T-1', 'ready', 'I cannot do this')
+    tickets_move.move(store, builder, project, 'T-1', 'ready', 'I cannot do this')
     assert tickets.get(store, project, 'T-1')['session'] is None
     assert rounds(store, 3) == [] and sessions(store) == [('T-1', 'builder')]
 
@@ -830,13 +839,15 @@ def test_a_ticket_its_session_handed_on_goes_to_the_next_agent(store: Store, pro
     add(store, 'T-1')
     on(store)
     id, builder = working_session(store)
-    tickets.move(store, builder, project, 'T-1', 'built', 'It works')
-    floor.end(store, id, 'ended')
-    assert floor.wake(store) == []  # the ordinary course of the work
+    tickets_move.move(store, builder, project, 'T-1', 'built', 'It works')
+    floor_sessions.end(store, id, 'ended')
+    assert floor_orchestrator.wake(store) == []  # the ordinary course of the work
     assert rounds(store, 2) == ['thing/T-1'] and sessions(store)[-1] == ('T-1', 'reviewer')
     reviewer = tickets.get(store, project, 'T-1')['session']
-    tickets.move(store, Who('agent', 'reviewer T-1', project, reviewer), project, 'T-1', 'building', 'No')
-    floor.end(store, reviewer, 'ended')
+    tickets_move.move(
+        store, Who('agent', 'reviewer T-1', project, reviewer), project, 'T-1', 'building', 'No'
+    )
+    floor_sessions.end(store, reviewer, 'ended')
     assert rounds(store, 2) == ['thing/T-1'] and sessions(store)[-1] == ('T-1', 'builder')
 
 
@@ -846,7 +857,7 @@ def test_a_session_ends_also_where_the_settings_of_its_project_are_broken(store:
     on(store)
     id, _ = working_session(store)
     store.run("UPDATE projects SET settings = 'null' WHERE id = 'thing'")
-    floor.end(store, id, 'ended')
+    floor_sessions.end(store, id, 'ended')
     assert store.one('SELECT state FROM sessions WHERE id = ?', id)['state'] == 'ended'
 
 
@@ -857,22 +868,22 @@ def test_what_a_member_put_there_or_changed_does_not_start_by_itself(people: Peo
     people.invite('bob', thing='member')
     people.invite('gus', thing='guest')
     bob, gus = people.who('bob'), people.who('gus')
-    tickets.add(store, bob, project, 'Theirs', key='T-1', state='ready')
-    tickets.add(store, OWNER, project, 'Idea', key='T-2', state='idea')
-    tickets.move(store, bob, project, 'T-2', 'ready')
-    tickets.add(store, OWNER, project, 'The owner made it ready', key='T-3', state='ready')
-    tickets.edit(store, bob, project, 'T-3', body='Do something else.', priority=1)
+    tickets_write.add(store, bob, project, 'Theirs', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, project, 'Idea', key='T-2', state='idea')
+    tickets_move.move(store, bob, project, 'T-2', 'ready')
+    tickets_write.add(store, OWNER, project, 'The owner made it ready', key='T-3', state='ready')
+    tickets_write.edit(store, bob, project, 'T-3', body='Do something else.', priority=1)
     assert rounds(store, 3) == []
     for key in ('T-1', 'T-2', 'T-3'):
         said = why(store, key)
         assert said and said['rule'] == 'member' and said['starts'], key
-    assert floor.wake(store) == [project]  # the orchestrator hears of it, and may start it
+    assert floor_orchestrator.wake(store) == [project]  # the orchestrator hears of it, and may start it
     for who in (bob, gus):  # no word of theirs starts it either
-        tickets.comment(store, who, project, 'T-1', 'Please start.')
+        tickets_write.comment(store, who, project, 'T-1', 'Please start.')
     assert rounds(store, 2) == []
-    tickets.edit(store, OWNER, project, 'T-3', body='Do this.')  # the owner changed it last: it starts
+    tickets_write.edit(store, OWNER, project, 'T-3', body='Do this.')  # the owner changed it last: it starts
     assert rounds(store, 2) == ['thing/T-3']
-    assert floor.start(store, OWNER, project, 'T-1')['role'] == 'builder'
+    assert floor_sessions.start(store, OWNER, project, 'T-1')['role'] == 'builder'
 
 
 def test_what_a_member_does_through_their_own_claude_session_wakes_the_orchestrator(
@@ -884,9 +895,9 @@ def test_what_a_member_does_through_their_own_claude_session_wakes_the_orchestra
     on(store)
     people.invite('bob', thing='member')
     theirs = Who('agent', 'laptop', roles={'thing': 'member'}, people=(people.ids['bob'],))
-    tickets.move(store, theirs, project, 'T-1', 'ready')
+    tickets_move.move(store, theirs, project, 'T-1', 'ready')
     assert rounds(store, 2) == [] and (why(store, 'T-1') or {})['rule'] == 'member'
-    assert floor.wake(store) == [project]
+    assert floor_orchestrator.wake(store) == [project]
 
 
 def test_a_session_whose_ticket_is_closed_did_not_leave_it(store: Store, project: str) -> None:
@@ -894,8 +905,8 @@ def test_a_session_whose_ticket_is_closed_did_not_leave_it(store: Store, project
     add(store, 'T-1')
     on(store)
     id, _ = working_session(store)
-    tickets.move(store, OWNER, project, 'T-1', 'dropped', 'It is not needed any more')
+    tickets_move.move(store, OWNER, project, 'T-1', 'dropped', 'It is not needed any more')
     answer_all(store)  # the owner's move is told
-    floor.end(store, id, 'ended')
+    floor_sessions.end(store, id, 'ended')
     assert not store.one("SELECT 1 FROM activity WHERE kind = 'left'")
-    assert floor.wake(store) == []
+    assert floor_orchestrator.wake(store) == []

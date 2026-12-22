@@ -16,7 +16,9 @@ import pytest
 from conftest import Floor, orchestrator, until
 
 import kairos
-from kairos import floor, tickets
+from kairos import tickets_write
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import sessions as floor_sessions
 from kairos.runner import approve
 from kairos.runner.run import Runner
 from kairos.runner.session import unmark
@@ -42,8 +44,8 @@ def test_a_job_held_while_it_opens_starts_no_program_once_the_runner_ends(
 
     monkeypatch.setattr(Runner, '_key', held)
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     assert arrived.wait(30)
 
     it.runner.over.set()  # the runner is told to end while the job is still opening
@@ -63,8 +65,8 @@ def test_a_job_that_comes_once_the_runner_is_told_to_end_starts_nothing(go: Call
     it = go()
     it.runner.over.set()  # the runner is told to end; its work loop may still be waiting for work
     it.thread.join(30)
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     time.sleep(0.5)
     assert starts(it, id) == []
 
@@ -80,13 +82,15 @@ def test_a_message_while_a_session_closes_never_runs_two_programs(go: Callable[.
     )  # the stand-in stays after its input is closed, as a program still ending
     lingers.touch()
     try:
-        floor.talk(it.store, OWNER, 'thing', 'Hello')
-        id = until(lambda: floor.orchestrator(it.store, 'thing'))['id']
+        floor_orchestrator.talk(it.store, OWNER, 'thing', 'Hello')
+        id = until(lambda: floor_orchestrator.orchestrator(it.store, 'thing'))['id']
         it.reaches(id, 'idle')
         old = it.runner.running[id]
         old_process = old._process
         old.close()  # the runner closes a quiet session's input, as it does after a while
-        floor.say(it.store, OWNER, id, 'One more coat')  # the message comes while that session closes
+        floor_orchestrator.say(
+            it.store, OWNER, id, 'One more coat'
+        )  # the message comes while that session closes
 
         until(lambda: len(starts(it, id)) == 2)
         assert old_process.poll() is not None  # the program that was closing ended before the new one started
@@ -103,14 +107,14 @@ def test_stop_ends_a_program_whose_input_is_closed_and_that_still_runs(go: Calla
     lingers = it.log.with_name('lingers')
     lingers.touch()
     try:
-        floor.talk(it.store, OWNER, 'thing', 'Hello')
-        id = until(lambda: floor.orchestrator(it.store, 'thing'))['id']
+        floor_orchestrator.talk(it.store, OWNER, 'thing', 'Hello')
+        id = until(lambda: floor_orchestrator.orchestrator(it.store, 'thing'))['id']
         it.reaches(id, 'idle')
         process = it.runner.running[id]._process
         it.runner.running[id].close()  # its input is closed; the program is still there
         time.sleep(0.5)
         assert process.poll() is None
-        floor.stop(it.store, OWNER, id)
+        floor_sessions.stop(it.store, OWNER, id)
         it.reaches(id, 'ended')
         assert process.poll() is not None
     finally:

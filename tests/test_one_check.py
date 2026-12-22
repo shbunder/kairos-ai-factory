@@ -7,7 +7,7 @@ state counts for an add as for a move.
 
 import pytest
 
-from kairos import projects, tickets
+from kairos import projects, tickets, tickets_claim, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.store import Store, now
 from kairos.who import OWNER, Who
@@ -32,57 +32,57 @@ def owners_state(store: Store, project: str, state: str) -> None:
 
 def test_a_session_passes_over_no_state_of_the_owners(store: Store, project: str) -> None:
     owners_state(store, project, 'ready')
-    tickets.add(store, OWNER, project, 'One', key='T-1')
-    tickets.add(store, OWNER, project, 'Two', key='T-2')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'Two', key='T-2')
     with pytest.raises(Refused, match='may not pass Ready'):
-        tickets.move(store, AGENT, project, 'T-1', 'building')
+        tickets_move.move(store, AGENT, project, 'T-1', 'building')
     with pytest.raises(Refused, match='may not pass Ready'):
-        tickets.claim(store, AGENT, project, 'T-2', 'mine')  # a claim moves it on to Building as well
+        tickets_claim.claim(store, AGENT, project, 'T-2', 'mine')  # a claim moves it on to Building as well
     assert tickets.get(store, project, 'T-1')['state'] == 'idea'
     assert tickets.get(store, project, 'T-2')['session'] is None
-    assert tickets.move(store, OWNER, project, 'T-1', 'building')['state'] == 'building'
+    assert tickets_move.move(store, OWNER, project, 'T-1', 'building')['state'] == 'building'
 
 
 def test_a_session_does_not_enter_a_state_of_the_owners(store: Store, project: str) -> None:
     owners_state(store, project, 'ready')
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     with pytest.raises(Refused, match='Only the owner'):
-        tickets.move(store, AGENT, project, 'T-1', 'ready')
+        tickets_move.move(store, AGENT, project, 'T-1', 'ready')
 
 
 def test_a_session_adds_in_the_first_state_only(store: Store, project: str) -> None:
     builder = seat(store, 'b')
-    tickets.add(store, builder, project, 'Found', key='T-1', type='finding')
+    tickets_write.add(store, builder, project, 'Found', key='T-1', type='finding')
     with pytest.raises(Refused, match='adds a ticket in Idea only'):
-        tickets.add(store, builder, project, 'Found too', key='T-2', state='ready')
+        tickets_write.add(store, builder, project, 'Found too', key='T-2', state='ready')
     assert tickets.get(store, project, 'T-1')['state'] == 'idea'
     lead = seat(store, 'o', 'orchestrator')
-    assert tickets.add(store, lead, project, 'Planned', key='T-3', state='ready')['state'] == 'ready'
+    assert tickets_write.add(store, lead, project, 'Planned', key='T-3', state='ready')['state'] == 'ready'
 
 
 def test_nobody_adds_in_a_closed_state(store: Store, project: str) -> None:
     for who in (seat(store, 'b'), seat(store, 'o', 'orchestrator'), OWNER, AGENT):
         with pytest.raises(Refused, match='Nobody adds a ticket in Done'):
-            tickets.add(store, who, project, 'Finished', key='T-1', state='done')
+            tickets_write.add(store, who, project, 'Finished', key='T-1', state='done')
     assert tickets.board(store, OWNER, project) == []
 
 
 def test_a_limit_counts_for_an_add_as_for_a_move(store: Store, project: str) -> None:
     for n in range(1, 5):  # Building takes four
-        tickets.add(store, OWNER, project, f'Work {n}', key=f'T-{n}', state='building')
+        tickets_write.add(store, OWNER, project, f'Work {n}', key=f'T-{n}', state='building')
     lead = seat(store, 'o', 'orchestrator')
     with pytest.raises(Refused, match='Building is full'):
-        tickets.add(store, lead, project, 'Five', key='T-5', state='building')
+        tickets_write.add(store, lead, project, 'Five', key='T-5', state='building')
     with pytest.raises(Refused, match='Building is full'):
-        tickets.add(store, OWNER, project, 'Five', key='T-5', state='building')  # people, too
-    tickets.add(store, OWNER, project, 'Five', key='T-5')  # in Idea, where it may wait
+        tickets_write.add(store, OWNER, project, 'Five', key='T-5', state='building')  # people, too
+    tickets_write.add(store, OWNER, project, 'Five', key='T-5')  # in Idea, where it may wait
     with pytest.raises(Refused, match='Building is full'):
-        tickets.move(store, OWNER, project, 'T-5', 'building')
+        tickets_move.move(store, OWNER, project, 'T-5', 'building')
     assert len(tickets.board(store, OWNER, project)) == 5
 
 
 def test_a_person_brings_an_earlier_board_in_as_it_stood(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, project, 'Old', key='T-1', state='done', history=True)
+    tickets_write.add(store, OWNER, project, 'Old', key='T-1', state='done', history=True)
     assert tickets.get(store, project, 'T-1')['state'] == 'done'
     with pytest.raises(Refused, match='Nobody adds a ticket in Done'):
-        tickets.add(store, OWNER, project, 'New', key='T-2', state='done')
+        tickets_write.add(store, OWNER, project, 'New', key='T-2', state='done')

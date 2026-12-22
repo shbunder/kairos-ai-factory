@@ -8,7 +8,9 @@ from conftest import until
 from test_hearing import says
 from test_orchestrator import BOX
 
-from kairos import floor
+from kairos.floor import jobs as floor_jobs
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import sessions as floor_sessions
 from kairos.runner.agents import Heard, Order
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.session import Running
@@ -93,24 +95,24 @@ def test_an_orchestrator_that_dies_says_what_it_gave_no_sign_of(tmp_path: Path) 
 
 
 def test_words_a_dead_program_gave_no_sign_of_go_along_marked(store: Store, project: str) -> None:
-    floor.hello(store, 'box', BOX)
-    floor.talk(store, OWNER, project, 'Paint it')
-    jobs = [job for job in floor.take(store, 'box') if 'Paint it' in job.get('prompt', '')]
-    floor.finished(store, 'box', jobs[0]['id'])
+    floor_sessions.hello(store, 'box', BOX)
+    floor_orchestrator.talk(store, OWNER, project, 'Paint it')
+    jobs = [job for job in floor_jobs.take(store, 'box') if 'Paint it' in job.get('prompt', '')]
+    floor_jobs.finished(store, 'box', jobs[0]['id'])
     id = jobs[0]['session']
-    floor.heard(store, 'box', id, {'state': 'idle'})
-    floor.heard(store, 'box', id, {'lost': [jobs[0]['id']]})
-    floor.talk(store, OWNER, project, 'And then?')
-    (job,) = (job for job in floor.take(store, 'box') if job['session'] == id)
+    floor_sessions.heard(store, 'box', id, {'state': 'idle'})
+    floor_sessions.heard(store, 'box', id, {'lost': [jobs[0]['id']]})
+    floor_orchestrator.talk(store, OWNER, project, 'And then?')
+    (job,) = (job for job in floor_jobs.take(store, 'box') if job['session'] == id)
     assert job['session'] == id and 'Maybe told before. The owner wrote to you:\nPaint it' in job['text']
 
 
 def test_a_session_opened_by_hand_without_a_name_has_a_title(store: Store, project: str) -> None:
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     seen = {'id': 'h1', 'state': 'idle', 'repo': 'https://github.com/someone/thing.git'}
-    floor.report(store, 'box', {**BOX, 'sessions': [seen, {**seen, 'id': 'h2', 'name': 'Mine'}]})
-    assert floor.one_session(store, OWNER, 'h1')['called'] == 'The owner'
-    assert floor.one_session(store, OWNER, 'h2')['called'] == 'Mine'
+    floor_sessions.report(store, 'box', {**BOX, 'sessions': [seen, {**seen, 'id': 'h2', 'name': 'Mine'}]})
+    assert floor_sessions.one_session(store, OWNER, 'h1')['called'] == 'The owner'
+    assert floor_sessions.one_session(store, OWNER, 'h2')['called'] == 'Mine'
 
 
 def test_one_that_dies_with_a_message_open_is_over_and_the_next_one_hears_it(tmp_path: Path) -> None:

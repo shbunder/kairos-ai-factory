@@ -6,8 +6,12 @@ never in a place outside it. Only a worker on a ticket goes to a place outside i
 
 import pytest
 
-from kairos import docs, floor, projects, schedule, tickets
+from kairos import docs, projects, schedule, tickets_write
 from kairos.errors import Refused
+from kairos.floor import machines, scene, shared
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import place as floor_place
+from kairos.floor import sessions as floor_sessions
 from kairos.store import Store, now
 from kairos.who import OWNER
 
@@ -40,11 +44,11 @@ def _builder_on(store: Store, project: str, machine: str) -> None:
 
 
 def _agent(store: Store, id: str, project: str) -> str:
-    return floor._running_agent(store, floor.session(store, id), _settings(store, project))
+    return floor_place._running_agent(store, shared.session(store, id), _settings(store, project))
 
 
 def _place(store: Store, id: str, project: str) -> str:
-    return next(s for s in floor.sessions(store, OWNER, project) if s['id'] == id)['place']
+    return next(s for s in floor_sessions.sessions(store, OWNER, project) if s['id'] == id)['place']
 
 
 def _line(store: Store, project: str) -> str:
@@ -59,14 +63,14 @@ def _line(store: Store, project: str) -> str:
 def test_on_the_horae_the_machine_runs_its_own_program_when_the_project_works_in_the_cloud(
     store: Store, project: str
 ) -> None:
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     _set(store, project, agent='claude-cloud')
     id = _line(store, project)
     assert _agent(store, id, project) == 'claude-code'
     assert _place(store, id, project) == ''
     # A worker on a ticket is the one that goes to the place outside the machine, as it always did.
-    tickets.add(store, OWNER, project, 'Paint', key='T-1', state='ready')
-    worker = floor.start(store, OWNER, project, 'T-1')['id']
+    tickets_write.add(store, OWNER, project, 'Paint', key='T-1', state='ready')
+    worker = floor_sessions.start(store, OWNER, project, 'T-1')['id']
     assert _agent(store, worker, project) == 'claude-cloud'
     assert _place(store, worker, project) == f'{PLACE}, through Box'
 
@@ -74,10 +78,10 @@ def test_on_the_horae_the_machine_runs_its_own_program_when_the_project_works_in
 def test_a_challenge_runs_on_the_machine_when_the_project_works_in_the_cloud(
     store: Store, project: str
 ) -> None:
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     _set(store, project, agent='claude-cloud')
     docs.save(store, OWNER, project, DOCUMENT, 'We store the sessions in one table.')
-    one = floor.challenge(store, OWNER, project, DOCUMENT, 'Is one table right here?')
+    one = floor_orchestrator.challenge(store, OWNER, project, DOCUMENT, 'Is one table right here?')
     assert _agent(store, one['id'], project) == 'claude-code'
     assert _place(store, one['id'], project) == ''
 
@@ -85,16 +89,18 @@ def test_a_challenge_runs_on_the_machine_when_the_project_works_in_the_cloud(
 def test_a_machine_with_only_the_cloud_takes_no_challenge_and_no_session_on_the_horae(
     store: Store, project: str
 ) -> None:
-    floor.hello(store, 'cloud', CLOUD_ONLY)
+    floor_sessions.hello(store, 'cloud', CLOUD_ONLY)
     _set(store, project, agent='claude-cloud')
     docs.save(store, OWNER, project, DOCUMENT, 'We store the sessions in one table.')
     with pytest.raises(Refused, match="A challenge needs the factory's tools, and Claude's cloud has none"):
-        floor.challenge(store, OWNER, project, DOCUMENT, 'Is one table right here?')
-    able, why = floor._able_machines(floor.machines(store), _settings(store, project), '', 'docs-check', True)
+        floor_orchestrator.challenge(store, OWNER, project, DOCUMENT, 'Is one table right here?')
+    able, why = floor_place._able_machines(
+        machines.machines(store), _settings(store, project), '', 'docs-check', True
+    )
     assert able == [] and why.startswith(
         "A session on a schedule needs the factory's tools, and Claude's cloud"
     )
-    able, why = floor._able_machines(floor.machines(store), _settings(store, project), '', 'builder')
+    able, why = floor_place._able_machines(machines.machines(store), _settings(store, project), '', 'builder')
     assert why == '' and [m['id'] for m in able] == ['cloud']  # a worker may go there
 
 
@@ -102,12 +108,12 @@ def test_the_machine_asked_for_else_the_agents_else_the_projects_else_the_first_
     store: Store, project: str
 ) -> None:
     for id in ('aaa', 'bbb', 'ccc'):
-        floor.hello(store, id, {'name': id.upper(), 'agents': ['claude-code'], 'room': 5})
-    first = floor.machines(store)[0]['id']
+        floor_sessions.hello(store, id, {'name': id.upper(), 'agents': ['claude-code'], 'room': 5})
+    first = machines.machines(store)[0]['id']
 
     def chosen(wish: str) -> str:
-        here = floor.Scene(store, project)
-        return floor._place(here, floor.Wish(floor.NO_TICKET, OWNER, 'builder', wish))[0]
+        here = scene.Scene(store, project)
+        return floor_place._place(here, scene.Wish(scene.NO_TICKET, OWNER, 'builder', wish))[0]
 
     _set(store, project, machine='ccc')
     assert chosen('bbb') == 'bbb'  # asked for
@@ -120,18 +126,18 @@ def test_the_machine_asked_for_else_the_agents_else_the_projects_else_the_first_
 
 
 def test_a_machine_that_does_not_take_the_repository_is_passed_over(store: Store, project: str) -> None:
-    floor.hello(
+    floor_sessions.hello(
         store, 'aaa', {'name': 'Aaa', 'agents': ['claude-code'], 'room': 5, 'repos': ['github.com/other/*']}
     )
-    floor.hello(
+    floor_sessions.hello(
         store, 'bbb', {'name': 'Bbb', 'agents': ['claude-code'], 'room': 5, 'repos': ['github.com/someone/*']}
     )
-    here = floor.Scene(store, project)
-    assert floor._place(here, floor.Wish(floor.NO_TICKET, OWNER, 'builder', ''))[0] == 'bbb'
+    here = scene.Scene(store, project)
+    assert floor_place._place(here, scene.Wish(scene.NO_TICKET, OWNER, 'builder', ''))[0] == 'bbb'
 
 
 def test_a_line_of_the_horae_names_a_machine_and_no_place_outside_it(store: Store, project: str) -> None:
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     _set(store, project, agent='claude-cloud')
     docs.save(store, OWNER, project, f'roles/{ROLE}', 'See whether the documents hold.')
     one = schedule.add(store, OWNER, project, {'name': 'Docs check', 'role': ROLE, 'machine': 'box'})

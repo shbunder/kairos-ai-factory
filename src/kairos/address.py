@@ -64,6 +64,16 @@ def bare(address: str) -> str:
     return f'{way}{name[1]}@{rest}' if over_ssh else short
 
 
+def repo_key(url: str) -> str:
+    """One spelling for a repository's address: git@github.com:a/b.git and https://github.com/a/b are one."""
+    # With an @ in its path the plugin sends it like this: its `git@` is off already.
+    sent = re.match(rf'(ssh://{HOST}(:\d+)?/|{HOST}:[^@/:]+/).*@', url.strip(), re.IGNORECASE)
+    short = url.strip() if sent else nameless(url)
+    short = re.sub(r'^(https?|ssh|git|git\+ssh|ssh\+git)://', '', short, flags=re.IGNORECASE)
+    short = short.replace(':', '/', 1)
+    return re.sub(r'(\.git)?/*$', '', short).lower()
+
+
 def had_sign_in(given: str) -> bool:
     """True when the address as given holds a sign-in that `bare` takes out."""
     return bare(given) != given.strip()
@@ -71,7 +81,7 @@ def had_sign_in(given: str) -> bool:
 
 # What a database already holds
 
-TOLD = 'You work in the repository '  # as floor.py tells a session, with a name and the address after it
+TOLD = 'You work in the repository '  # as floor/words.py tells a session: with a name and the address after
 TOOK = 'sign-in taken out of '  # a mark, with the name of the repository: asks.py tells the owner, once
 # How far a database is, in its `user_version`: not looked at, its file still to be written anew, or done.
 NEW, TO_WRITE, DONE = 0, 1, 2
@@ -217,8 +227,6 @@ def _clean_checks(db: sqlite3.Connection) -> None:
     that key, so the next look cannot find them: they go. The finding a check made stays known under the clean
     key, when that key is the one listing of the repository and no row is there yet. Where another listing has
     that key, the checks of both would join, so nothing is kept there."""
-    from kairos.projects import repo_key  # projects is made on this module
-
     tables = [t for t in ('main_checks', 'main_looks') if _has_columns(db, t, 'project', 'repo')]
     if not tables:  # a database of a newer version, or one that never had them: nothing to clean
         return

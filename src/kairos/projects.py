@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from fnmatch import fnmatchcase
 from typing import Any
 
-from kairos.address import HOST, TOOK, bare, had_sign_in, is_plain, nameless
+from kairos.address import TOOK, bare, had_sign_in, is_plain, repo_key
 from kairos.errors import Refused, missing
 from kairos.given import Shape
 from kairos.store import Row, Store, now
@@ -68,16 +68,6 @@ CEILINGS = {
     'builder_starts_per_ticket': 'Most builder starts on one ticket',
     'sessions_per_day': 'Most sessions in 24 hours',
 }
-
-
-def repo_key(url: str) -> str:
-    """One spelling for a repository's address: git@github.com:a/b.git and https://github.com/a/b are one."""
-    # With an @ in its path the plugin sends it like this: its `git@` is off already.
-    sent = re.match(rf'(ssh://{HOST}(:\d+)?/|{HOST}:[^@/:]+/).*@', url.strip(), re.IGNORECASE)
-    short = url.strip() if sent else nameless(url)
-    short = re.sub(r'^(https?|ssh|git|git\+ssh|ssh\+git)://', '', short, flags=re.IGNORECASE)
-    short = short.replace(':', '/', 1)
-    return re.sub(r'(\.git)?/*$', '', short).lower()
 
 
 def check_states(states: Any) -> None:

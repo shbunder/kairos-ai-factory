@@ -16,8 +16,10 @@ from pathlib import Path
 import pytest
 from conftest import Floor, until
 
-from kairos import docs, floor, tickets
+from kairos import docs, tickets_write
 from kairos.errors import Refused
+from kairos.floor import orchestrator
+from kairos.floor import sessions as floor_sessions
 from kairos.runner import config as runner_config
 from kairos.runner import reading
 from kairos.runner.agents import Order, claude_window
@@ -268,7 +270,7 @@ def test_the_challenger_file_server_is_started_with_the_list(
     monkeypatch.delenv('SSL_CERT_FILE')  # the made-up file of the fixture is not there: a Runner reads it
     it = go()
     docs.save(it.store, OWNER, 'thing', 'decisions/one', 'We store the sessions in one table.')
-    floor.talk(it.store, OWNER, 'thing', 'please challenge it')
+    orchestrator.talk(it.store, OWNER, 'thing', 'please challenge it')
     until(lambda: given_to)
 
     assert len(given_to) == 1
@@ -283,10 +285,10 @@ def test_a_session_started_for_a_ticket_gets_none_of_them(
     the list, and no agent, bus or secret of the runner's environment."""
     monkeypatch.delenv('SSL_CERT_FILE')  # the made-up file of the fixture is not there: a Runner reads it
     it = go()
-    tickets.add(
+    tickets_write.add(
         it.store, OWNER, 'thing', 'Make it blue', key='T-1', body='All of it.', done_when='It is blue.'
     )
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     it.reaches(id, 'ended')
 
     (seen,) = it.started()

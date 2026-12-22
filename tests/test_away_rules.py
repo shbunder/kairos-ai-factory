@@ -7,16 +7,19 @@ from typing import Any
 import pytest
 from conftest import Floor, until
 
-from kairos import floor, tickets
+from kairos import tickets, tickets_write
 from kairos.errors import Refused
+from kairos.floor import machines as floor_machines
+from kairos.floor import orchestrator, shared
+from kairos.floor import sessions as floor_sessions
 from kairos.runner import run as run_module
 from kairos.store import Row, now
 from kairos.who import OWNER
 
 
 def working(it: Floor) -> str:
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     until(lambda: id in it.runner.running)  # its program is up; the state may already have moved on
     return id
 
@@ -27,7 +30,7 @@ def test_a_machine_that_starts_again_does_not_cut_off_a_session_gone_elsewhere(
     it = go()
     id = working(it)
     it.store.run('UPDATE sessions SET away = 1 WHERE id = ?', id)  # its work goes on outside this machine
-    floor.hello(it.store, 'box', {})
+    floor_sessions.hello(it.store, 'box', {})
     # What the hub decides: nothing failed, and no words were sent to start it again. Its state and whether it
     # is still away are what its runner makes of the look, a moment later, so they are not asked.
     assert it.session(id)['state'] != 'failed'
@@ -81,19 +84,19 @@ def test_a_key_ended_during_a_far_start_keeps_the_ticket_while_its_work_goes_on(
     """A stand-in for the cloud: this agent is marked as working outside its machine, and its program is the
     stand-in Claude. The machine's key ends while the start is under way, after its work began."""
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     monkeypatch.setattr(it.runner.agents['claude-code'], 'far', True)
     seen: list[Row] = []
     real_give = it.runner._give
 
     def give_after_the_key_ends(running: Any, text: str, job: str) -> None:
         it.store.run("UPDATE keys SET revoked = 1 WHERE kind = 'machine' AND name = 'box'")  # its key ends
-        floor.leave(it.store, 'box')
-        seen.append(floor.session(it.store, running.id))  # what the hub holds at that moment
+        floor_sessions.leave(it.store, 'box')
+        seen.append(shared.session(it.store, running.id))  # what the hub holds at that moment
         real_give(running, text, job)
 
     monkeypatch.setattr(it.runner, '_give', give_after_the_key_ends)
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     until(lambda: seen)
     assert seen[0]['state'] == 'waiting' and 'Look at' in seen[0]['waiting']
     assert tickets.get(it.store, 'thing', 'T-1')['session'] == id  # not freed while the work may go on
@@ -103,14 +106,14 @@ def test_a_far_start_that_began_nothing_frees_its_ticket(
     go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     monkeypatch.setattr(it.runner.agents['claude-code'], 'far', True)
 
     def no_folder(*args: object, **more: object) -> None:  # the start is refused while it is prepared
         raise Refused('The folder of the branch cannot be made here.', why='setting')
 
     monkeypatch.setattr(it.runner.spaces, 'for_branch', no_folder)
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     one = it.reaches(id, 'failed')
     assert one['away'] == 0 and one['failed_for'] == 'setting'
     assert tickets.get(it.store, 'thing', 'T-1')['session'] is None
@@ -125,8 +128,8 @@ def test_a_machine_away_for_ten_minutes_comes_back_and_its_session_goes_on(go: C
     assert it.session(id)['state'] != 'failed'
     assert tickets.get(it.store, 'thing', 'T-1')['session'] == id
     it.runner.report()  # the machine is back and reports
-    assert floor.machines(it.store)[0]['on'] is True
-    floor.say(it.store, OWNER, id, 'Still there after the break?')
+    assert floor_machines.machines(it.store)[0]['on'] is True
+    orchestrator.say(it.store, OWNER, id, 'Still there after the break?')
     # The proof: a program of the session heard the words, and answered them. Whether that program is still
     # there afterwards is not asked: a session that took the words is the one that went on.
     until(lambda: 'heard: Still there after the break?' in it.lines(id))

@@ -16,10 +16,11 @@ from test_agents_door import PLUGIN, use
 
 import kairos
 from kairos import address as address_
-from kairos import asks, floor, projects, spoken, tickets, tools
+from kairos import asks, hub_runner, projects, spoken, tickets, tickets_write, tools
 from kairos import hub as hub_
 from kairos.address import bare, is_plain, nameless
 from kairos.errors import Refused
+from kairos.floor import sessions as floor_sessions
 from kairos.runner.config import Config
 from kairos.runner.workspace import Workspaces
 from kairos.store import Store
@@ -157,7 +158,7 @@ def test_what_the_owner_gives_is_kept_and_shown_without_it(hub: Hub) -> None:
     everything = [made, changed, again, hub.web.get('/api/overview')]
     assert [one.status_code for one in everything] == [200, 200, 409, 200]
     assert not [one for one in everything if 'TOKEN' in one.text]
-    assert 'TOKEN' not in str([hub_._repos(hub.store), hub.store.all('SELECT * FROM projects')])
+    assert 'TOKEN' not in str([hub_runner._repos(hub.store), hub.store.all('SELECT * FROM projects')])
 
 
 def test_an_address_that_hides_another_is_still_refused(store: Store) -> None:
@@ -201,7 +202,7 @@ def test_what_a_database_already_holds_is_cleaned_when_it_opens(tmp_path: Path) 
     projects.create(old, OWNER, 'other', 'Other', '', '/srv/git/other.git')
     kit = {'name': 'kit', 'address': KIT, 'branch': 'trunk'}
     legacy_repos(old, 'mine', [kit])  # as a version before one repository per project did
-    tickets.add(old, OWNER, 'mine', 'Über', 'T-1', 'ready', body='Ask me@example.com')
+    tickets_write.add(old, OWNER, 'mine', 'Über', 'T-1', 'ready', body='Ask me@example.com')
     old.run('PRAGMA user_version = 0')
     old.close()
     new = Store(tmp_path / 'data')
@@ -600,12 +601,12 @@ def test_a_runner_still_gets_an_address_it_can_clone_over_ssh(
     monkeypatch.setenv('GIT_SSH', str(ssh))
     monkeypatch.setenv('GIT_SSH_VARIANT', 'simple')
     projects.create(hub.store, OWNER, 'mine', 'Mine', '', given, {'prefix': 'M'})
-    tickets.add(hub.store, OWNER, 'mine', 'One', 'M-1', 'ready')
+    tickets_write.add(hub.store, OWNER, 'mine', 'One', 'M-1', 'ready')
     runner = hub.key('machine', 'box')
     hello = {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': kairos.__version__}
     hub.web.post('/api/runner/hello', json=hello, headers=runner).raise_for_status()
     told = hub.web.post('/api/runner/report', json=hello, headers=runner).json()
-    floor.start(hub.store, OWNER, 'mine', 'M-1', '')
+    floor_sessions.start(hub.store, OWNER, 'mine', 'M-1', '')
     job = hub.web.post('/api/runner/take', json={}, headers=runner).json()
     said = [one['repo'] for one in told['repos']] + re.findall(r'"repo": "([^"]+)"', json.dumps(job))
     assert said == [kept, kept]

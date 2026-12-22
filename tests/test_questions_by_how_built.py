@@ -8,8 +8,8 @@ how it works; these tests hold each of them, so that they agree and that a chang
 import asyncio
 from pathlib import Path
 
-from kairos import floor
 from kairos.door import Door
+from kairos.floor import words as floor_words
 from kairos.settings import Settings
 from kairos.store import Store
 from kairos.tools import make_tools
@@ -23,7 +23,7 @@ def test_the_builder_and_the_reviewer_write_a_question_on_how_it_is_built_on_the
     store: Store, project: str
 ) -> None:
     for role in ('builder', 'reviewer'):
-        text = floor.role_text(store, project, role)
+        text = floor_words.role_text(store, project, role)
         # The owner's: what "done" means. Not the owner's: whether one ticket's done_when can be met.
         assert 'What "done" means for the project is the owner\'s' in text, role
         assert "done_when can be met by this way of building is not the owner's" in text, role
@@ -38,8 +38,8 @@ def test_the_builder_and_the_reviewer_write_a_question_on_how_it_is_built_on_the
 def test_the_builder_and_the_reviewer_stop_without_handing_on_for_an_unmet_done_when(
     store: Store, project: str
 ) -> None:
-    builder = floor.role_text(store, project, 'builder')
-    reviewer = floor.role_text(store, project, 'reviewer')
+    builder = floor_words.role_text(store, project, 'builder')
+    reviewer = floor_words.role_text(store, project, 'reviewer')
     # Not a problem of the code, so not sent back: the ticket stays where the session left it.
     assert 'cannot be met by the way you build' in builder
     assert 'then stop, leaving the ticket in building without handing it on' in builder
@@ -52,7 +52,7 @@ def test_the_builder_and_the_reviewer_stop_without_handing_on_for_an_unmet_done_
 def test_the_builder_without_a_way_to_show_done_comments_and_stops_and_does_not_ask(
     store: Store, project: str
 ) -> None:
-    text = floor.role_text(store, project, 'builder')
+    text = floor_words.role_text(store, project, 'builder')
     step = next(line for line in text.splitlines() if line.startswith('2. '))
     assert '`comment`' in step and 'stop' in step and 'ask_owner' not in step
 
@@ -60,8 +60,8 @@ def test_the_builder_without_a_way_to_show_done_comments_and_stops_and_does_not_
 def test_where_the_coordinator_is_off_the_roles_say_who_is_woken_and_who_is_not(
     store: Store, project: str
 ) -> None:
-    builder = floor.role_text(store, project, 'builder')
-    reviewer = floor.role_text(store, project, 'reviewer')
+    builder = floor_words.role_text(store, project, 'builder')
+    reviewer = floor_words.role_text(store, project, 'reviewer')
     for text in (builder, reviewer):
         assert 'turned `coordinator` off' in text
         assert 'wait on the board' in text

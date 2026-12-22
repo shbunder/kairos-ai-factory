@@ -94,7 +94,8 @@ class CodingAgent(Protocol):
 
     def reason_of(self, text: str) -> str:
         """Why a session that failed with these last words of its program failed: `sign_in`, `plan`, or ''
-        when the agent does not know. The hub acts on the word only; see `floor.FAILED_FOR`."""
+        when the agent does not know. The hub acts on the word only; see FAILED_FOR in the hub's
+        floor/sessions.py."""
         ...
 
     def farewell(self, owner: bool) -> str:

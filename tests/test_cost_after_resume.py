@@ -6,7 +6,8 @@ from collections.abc import Callable
 
 from conftest import Floor, until
 
-from kairos import floor, tickets
+from kairos import tickets_write
+from kairos.floor import orchestrator, sessions
 from kairos.runner.session import turn_amount
 from kairos.store import Store
 from kairos.who import OWNER, make_key
@@ -17,18 +18,18 @@ def test_a_session_resumed_twice_across_a_runner_restart_counts_each_turn_once(
 ) -> None:
     key = make_key(store, 'machine', 'box')  # a runner begun again keeps its key, as a machine does
     it = go(key=key)
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     it.reaches(id, 'ended')  # turn one: 0.5
 
-    floor.say(it.store, OWNER, id, 'Two')  # resumed by the same runner: turn two, 1.0 in all
+    orchestrator.say(it.store, OWNER, id, 'Two')  # resumed by the same runner: turn two, 1.0 in all
     until(lambda: it.session(id)['said'] == 'heard: Two')
     assert it.reaches(id, 'ended')['cost'] == 1.0
 
     it.runner.over.set()  # the runner stops, and begins again with the same key
     it.thread.join(30)
     again = go(key=key)
-    floor.say(again.store, OWNER, id, 'Three')  # resumed after a restart: turn three, 1.5 in all
+    orchestrator.say(again.store, OWNER, id, 'Three')  # resumed after a restart: turn three, 1.5 in all
     # The answer ends with the words; after a restart it may begin with the note that they may have been told
     # before (KAI-306, see test_slot.py), so it need not equal them.
     until(lambda: again.session(id)['said'].endswith('Three'))

@@ -1,0 +1,56 @@
+"""What the hub's routes share: the body of a request, the text, and who is asking."""
+
+from typing import Annotated, Any
+
+from fastapi import Body, Depends, Request
+
+from kairos.door import Door
+from kairos.errors import Refused
+from kairos.who import Who
+
+LONGEST_ASK = 20_000
+
+
+TEXT = {'text': str}
+
+
+type Json = Annotated[dict[str, Any], Body()]
+
+
+def _owner(door: Door) -> Any:
+    def check(request: Request) -> Who:
+        who = door.who(request)
+        who.only_owner('do this')
+        return who
+
+    return Depends(check)
+
+
+def _person(door: Door) -> Any:
+    """The owner, or somebody invited. What they may do in which project is said where it is done: whatever
+    is opened this way goes through `may_use` or `may_change`."""
+
+    def check(request: Request) -> Who:
+        who = door.who(request)
+        if not who.invited:
+            who.only_owner('do this')
+        return who
+
+    return Depends(check)
+
+
+def _runner(door: Door) -> Any:
+    def check(request: Request) -> str:
+        who = door.who(request)
+        if who.kind != 'machine':
+            raise Refused("This needs a machine's key.", 403)
+        if who.bound:  # a runner hears of every project, and which work goes there is not said yet
+            raise Refused('Only machines of the owner work for the factory yet.', 403)
+        return who.name
+
+    return Depends(check)
+
+
+def _may_hear(who: Who, project: str) -> bool:
+    """'' is the whole factory and '*' is everything: neither names a project."""
+    return project in ('', '*') or who.sees(project)

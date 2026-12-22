@@ -18,8 +18,9 @@ from pathlib import Path
 import pytest
 from conftest import Floor, git, until
 
-from kairos import floor, tickets
+from kairos import tickets_write
 from kairos.errors import Refused
+from kairos.floor import sessions
 from kairos.runner.workspace import Workspaces
 from kairos.who import OWNER
 
@@ -59,10 +60,10 @@ def _commit(seed: Path, files: dict[str, str]) -> None:
 
 
 def _start(it: Floor) -> str:
-    tickets.add(
+    tickets_write.add(
         it.store, OWNER, 'thing', 'Make it blue', key='T-1', body='All of it.', done_when='It is blue.'
     )
-    return floor.start(it.store, OWNER, 'thing', 'T-1', words='Softly.')['id']
+    return sessions.start(it.store, OWNER, 'thing', 'T-1', words='Softly.')['id']
 
 
 def test_a_hook_committed_on_a_branch_does_not_run(

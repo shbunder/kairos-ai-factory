@@ -11,7 +11,7 @@ import test_asks_stay
 from test_asks_stay import Browser, browser, needs_chromium  # noqa: F401 (browser is a fixture)
 from test_run_as_card import PAGE
 
-from kairos import floor
+from kairos.floor import machines as floor_machines
 
 NOW = 1797774000
 SIZES = [(1440, 900), (1000, 900), (390, 844), (320, 640)]
@@ -44,7 +44,7 @@ DAY = 86400
 
 
 def _overview(machines: list[dict[str, Any]], *, owner: bool = True) -> dict[str, Any]:
-    """What the hub sends: each machine with the others on its account, and the plans of `floor.plans_of`."""
+    """What the hub sends: each machine with the others on its account, and the plans of `plans_of`."""
     marks: dict[str, list[str]] = {}
     for one in machines:
         if mark := one['report'].get('account'):
@@ -54,7 +54,7 @@ def _overview(machines: list[dict[str, Any]], *, owner: bool = True) -> dict[str
         one['together'] = sorted(marks[mark]) if mark else []
         if not owner:
             one['report'].pop('account', None)
-    plans = floor.plans_of(machines)
+    plans = floor_machines.plans_of(machines)
     return {
         'me': {'owner': owner},
         'machines': machines,

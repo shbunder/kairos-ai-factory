@@ -4,8 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from kairos import hub, projects, tickets
+from kairos import projects, tickets_move, tickets_write
 from kairos.errors import Refused
+from kairos.hub_runner import _repos
 from kairos.runner.workspace import Workspaces
 from kairos.store import Store
 from kairos.who import OWNER
@@ -24,10 +25,10 @@ def test_a_project_is_found_by_its_repository_however_it_is_written(store: Store
 
 
 def test_a_machine_is_told_the_repository_and_which_branches_are_done(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, 'thing', 'Work', key='T-2')
-    tickets.edit(store, OWNER, 'thing', 'T-2', branch='story/T-2')
-    tickets.move(store, OWNER, 'thing', 'T-2', 'done')
-    (told,) = hub._repos(store)
+    tickets_write.add(store, OWNER, 'thing', 'Work', key='T-2')
+    tickets_write.edit(store, OWNER, 'thing', 'T-2', branch='story/T-2')
+    tickets_move.move(store, OWNER, 'thing', 'T-2', 'done')
+    (told,) = _repos(store)
     assert told == {'id': 'thing', 'repo': projects.get(store, 'thing')['repo'], 'branch': 'main'} | {
         'closed': ['story/T-2']
     }

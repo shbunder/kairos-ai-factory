@@ -14,8 +14,10 @@ from pathlib import Path
 import pytest
 from conftest import Floor, until
 
-from kairos import asks, floor, tickets
+from kairos import asks, tickets_write
 from kairos.errors import Refused
+from kairos.floor import orchestrator
+from kairos.floor import sessions as floor_sessions
 from kairos.runner import slot, slots
 from kairos.runner.session import end_left_behind
 from kairos.runner.slots import Stand
@@ -121,8 +123,8 @@ def test_a_session_in_a_slot_is_stopped_with_all_it_started(
     go: Callable[..., Floor], stand: Stand, slotted_claude: Path
 ) -> None:
     it = go(seats=stand)
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1', words='please take long')['id']
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1', words='please take long')['id']
     it.reaches(id, 'working')
     child = int(until(lambda: slotted_claude.exists() and slotted_claude.read_text()))
     unit = (it.root / 'sessions' / id / 'program').read_text().removeprefix('unit ')
@@ -132,7 +134,7 @@ def test_a_session_in_a_slot_is_stopped_with_all_it_started(
         unit in Path(f'/proc/{child}/cgroup').read_text()
     )  # it is in the slot's control group, not left out
 
-    floor.stop(it.store, OWNER, id)
+    floor_sessions.stop(it.store, OWNER, id)
     it.reaches(id, 'ended')
     assert not slots.active(unit)
     until(lambda: not running(child))
@@ -140,8 +142,8 @@ def test_a_session_in_a_slot_is_stopped_with_all_it_started(
 
 def test_the_owner_answers_a_question_of_a_session_in_a_slot(go: Callable[..., Floor], stand: Stand) -> None:
     it = go(seats=stand)
-    tickets.add(it.store, OWNER, 'thing', 'please ask', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    tickets_write.add(it.store, OWNER, 'thing', 'please ask', key='T-1')
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     ask = until(lambda: asks.waiting(it.store, OWNER))[0]
     assert it.session(id)['state'] == 'waiting'
     asks.answer(it.store, OWNER, ask['id'], 'Deny')
@@ -150,15 +152,15 @@ def test_the_owner_answers_a_question_of_a_session_in_a_slot(go: Callable[..., F
 
 def test_a_session_in_a_slot_goes_on_after_a_runner_restart(go: Callable[..., Floor], stand: Stand) -> None:
     it = go(seats=stand)
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(it.store, OWNER, 'thing', 'T-1')['id']
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     it.reaches(id, 'ended')
     assert not (it.root / 'sessions' / id / 'program').exists()  # it ended by itself: nothing is left at work
 
     it.runner.over.set()  # the runner stops: its sessions stop with it
     it.thread.join(30)
     again = go(key=it.runner.config.key, seats=stand)
-    floor.say(again.store, OWNER, id, 'One more coat')
+    orchestrator.say(again.store, OWNER, id, 'One more coat')
     assert again.reaches(id, 'ended')
     # The session reads as ended before the agent's answer is in the transcript: the answer comes a moment
     # later (KAI-270). It is waited for, and the test fails when it never comes.

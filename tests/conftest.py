@@ -26,7 +26,11 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fake_claude import end_recorded
 from fastapi.testclient import TestClient
 
-from kairos import crew, floor, projects
+from kairos import crew, projects
+from kairos.floor import machines as floor_machines
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import sessions
+from kairos.floor import shared as floor_shared
 from kairos.hub import Server, make_hub
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
@@ -363,7 +367,7 @@ class Floor:
     thread: threading.Thread | None = None  # the runner's loop, which ends with `runner.over`
 
     def session(self, id: str) -> Row:
-        return floor.session(self.store, id)
+        return floor_shared.session(self.store, id)
 
     def reaches(self, id: str, state: str) -> Row:
         return until(lambda: (one := self.session(id))['state'] == state and one)
@@ -372,7 +376,7 @@ class Floor:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
     def lines(self, id: str) -> list[str]:
-        return [line['text'] for line in floor.log(self.store, OWNER, id)]
+        return [line['text'] for line in sessions.log(self.store, OWNER, id)]
 
 
 @pytest.fixture
@@ -448,9 +452,9 @@ def go(store: Store, address: str, repo: Path, tmp_path: Path, fake: Path) -> Ge
 
 
 def _reported(store: Store, runner: Runner) -> list[Row]:
-    if runner._state and not any(m['report'].get('plan') for m in floor.machines(store)):
+    if runner._state and not any(m['report'].get('plan') for m in floor_machines.machines(store)):
         runner.report()
-    return floor.machines(store)
+    return floor_machines.machines(store)
 
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}  # what a machine that is on says of itself
@@ -460,17 +464,17 @@ def orchestrator(store: Store, project: str = 'thing') -> Who:
     """The session of the project's orchestrator. The owner says hello to it, on
     a machine that is on: one named box says it is there when no machine did yet."""
     if not store.one('SELECT 1 FROM machines'):
-        floor.hello(store, 'box', BOX)
-    if floor.orchestrator(store, project) is None:
-        floor.talk(store, OWNER, project, 'Hello')
-    one = floor.orchestrator(store, project) or pytest.fail('the orchestrator is not there')
+        sessions.hello(store, 'box', BOX)
+    if floor_orchestrator.orchestrator(store, project) is None:
+        floor_orchestrator.talk(store, OWNER, project, 'Hello')
+    one = floor_orchestrator.orchestrator(store, project) or pytest.fail('the orchestrator is not there')
     return Who('agent', 'orchestrator', project, one['id'])
 
 
 def orchestrator_key(store: Store, project: str = 'thing') -> dict[str, str]:
     """What the orchestrator's session signs in with at a tool: the key its machine gets for it."""
-    one = floor.session(store, orchestrator(store, project).session or '')
-    return {'Authorization': f'Bearer {floor.new_key(store, one["machine"], one["id"])}'}
+    one = floor_shared.session(store, orchestrator(store, project).session or '')
+    return {'Authorization': f'Bearer {sessions.new_key(store, one["machine"], one["id"])}'}
 
 
 def opts(*labels: str) -> list[dict[str, str]]:

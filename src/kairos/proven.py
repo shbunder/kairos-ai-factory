@@ -1,25 +1,26 @@
 """A session closes a ticket: what it says, what the board says and what the machines see must agree.
 
-The rule itself is in `tickets.move`. Here is what happens when it says no: the session hears why at once, the
-ticket shows it until the difference is gone, and the machines are asked to look again.
+The rule itself is in `tickets_move.move`. Here is what happens when it says no: the session hears why at
+once, the ticket shows it until the difference is gone, and the machines are asked to look again.
 """
 
-from kairos import floor, landed, tickets
+from kairos import landed, tickets, tickets_move
 from kairos.errors import Refused
+from kairos.floor import machines as floor_machines
 from kairos.store import Row, Store
 from kairos.who import Who
 
 
 def move(store: Store, who: Who, project: str, key: str, state: str, why: str = '') -> Row:
-    """As `tickets.move`, for a session."""
+    """As `tickets_move.move`, for a session."""
     with store.change():
         try:
-            return tickets.move(store, who, project, key, state, why)
+            return tickets_move.move(store, who, project, key, state, why)
         except tickets.Unproven as no:  # it says so before anything is written
             if tickets.get(store, project, key)['unproven'].get('why') != no.why:
                 _show(store, project, key, {'state': state, 'why': no.why})
                 tickets.note(store, project, key, 'unproven', f'Not closed. {no.why}', who, reason=no.why)
-            looks = floor.ask_to_look(store, project)
+            looks = floor_machines.ask_to_look(store, project)
             said = no.said
     again = (
         'The machines that are on were asked to look again: if it just landed, try again in half a minute.'

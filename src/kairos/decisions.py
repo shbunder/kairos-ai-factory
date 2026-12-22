@@ -126,7 +126,8 @@ def _shown(row: Row) -> Row:
 
 
 def overturn(store: Store, who: Who, id: str, instead: str) -> Row:
-    """The owner decides otherwise. The orchestrator hears it from `floor.tell_overturned`."""
+    """The owner decides otherwise. The orchestrator hears it from `tell_overturned` in
+    floor/orchestrator.py."""
     who.only_owner('overturn a decision')
     with store.change():
         one = get(store, id)

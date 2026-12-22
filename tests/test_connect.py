@@ -18,9 +18,11 @@ from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from packaging.version import Version
 
-from kairos import PROTOCOL, __version__, floor
+from kairos import PROTOCOL, __version__
 from kairos.cli import main
 from kairos.errors import Refused
+from kairos.floor import machines as floor_machines
+from kairos.floor import sessions
 from kairos.runner import config
 from kairos.store import Row, Store
 from kairos.who import make_key
@@ -495,7 +497,7 @@ def test_nothing_kairos_offers_puts_a_key_on_a_command_line() -> None:
         f: [x for x in lines if re.search(option, x.replace('key=${', ''))] for f, lines in found.items()
     }
     assert {f: lines for f, lines in found.items() if lines} == {}
-    page = (top / 'src/kairos/web/js/settings.js').read_text()
+    page = (top / 'src/kairos/web/js/connect.js').read_text()
     # The page shows each key by itself, and nowhere as part of a command.
     assert 'made.key' not in page
     assert page.count('<${Copy} text=${made.machine} />') == page.count('<${Copy} text=${made.agent} />') == 1
@@ -509,9 +511,9 @@ def test_a_session_of_the_factory_has_no_key_to_hand_on(hub: Hub, store: Store) 
 
 
 def test_the_page_hears_which_runner_is_old(hub: Hub, store: Store) -> None:
-    floor.hello(store, 'mac', {'runner': '0.1.0'})
-    floor.hello(store, 'server', {'runner': __version__, 'protocol': PROTOCOL})
-    floor.hello(
+    sessions.hello(store, 'mac', {'runner': '0.1.0'})
+    sessions.hello(store, 'server', {'runner': __version__, 'protocol': PROTOCOL})
+    sessions.hello(
         store, 'other', {'runner': '0.2.1+gdeadbee', 'protocol': PROTOCOL}
     )  # another commit, same number
     told: dict[str, Any] = hub.web.get('/api/overview').json()
@@ -550,8 +552,8 @@ def test_a_commit_led_by_zero_has_a_version_that_uv_keeps_and_a_hub_takes(
     # what uv writes into the wheel's name, and what the installed program reports
     uv_said = str(Version(said))
     assert uv_said == said
-    monkeypatch.setattr(floor, '__version__', said)  # the hub is of this commit
-    floor.check_version(store, 'box', {'runner': uv_said})  # and a runner of this commit: no refusal
+    monkeypatch.setattr(floor_machines, '__version__', said)  # the hub is of this commit
+    floor_machines.check_version(store, 'box', {'runner': uv_said})  # and a runner of this commit: no refusal
 
 
 def test_the_version_counts_the_commits_and_names_the_commit(tmp_path: Path) -> None:

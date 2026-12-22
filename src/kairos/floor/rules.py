@@ -1,0 +1,440 @@
+"""The rules that say why a ticket or a line does not start now (`why_not`), and the tables that hold them."""
+
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime
+
+from kairos import crew, projects, tickets, tickets_write
+from kairos.errors import Refused
+from kairos.floor.machines import machines, one_machine
+from kairos.floor.place import _place
+from kairos.floor.scene import Reason, Scene, Wish, _ticket_full
+from kairos.floor.shared import AT_WORK, OVER, RAISE
+from kairos.floor.words import _role_for, role_text
+from kairos.store import Row, Store, now
+from kairos.who import KAIROS, MEMBER, Who
+
+PLAN_FULL = 90  # percent of the Claude plan; above it no orchestrator is woken and no schedule starts
+
+
+def why_not(here: Scene, wish: Wish) -> Reason | None:
+    """The one place that decides whether a session starts on a ticket, and says why not: the first that
+    holds. The board shows it, and `start` goes by it, so the two never differ. Nothing: it can start.
+
+    First what stops everybody: the ticket itself, then the machines, then the limits of the project. Then
+    what the board says of a ticket that is free, which stops nobody who may hand out work.
+    A new rule is one more function in one of the two lists.
+
+    Something strange about one ticket is the reason of that ticket, and of no other."""
+    if wish.line:
+        return _why_no_run(here, wish)
+    try:
+        if why := next((why for rule in STOPS if (why := rule(here, wish))), None):
+            return why
+        if why := _plan_holds(here, wish):  # the reserve, and the plan nearly used up: one place
+            return why
+        if wish.who.kind != KAIROS.kind:
+            return None
+        return next((replace(why, starts=True) for rule in HOLDS if (why := rule(here, wish))), None)
+    except Exception as problem:
+        key = wish.ticket['key']
+        print(f'kairos: {here.id}: cannot tell whether {key} can start: {problem!r}', flush=True)
+        return Reason(
+            'strange',
+            f'Kairos cannot tell whether {key} can start: something in the ticket or in the project settings'
+            ' is not as it should be.',
+        )
+
+
+def _why_no_run(here: Scene, wish: Wish) -> Reason | None:
+    """The same for a session on a schedule. It always starts by itself, so all that holds it stops it."""
+    why = next((why for rule in RUN_STOPS if (why := rule(here, wish))), None)
+    return why and replace(why, text=why.text.replace('the ticket can start', 'it can start'))
+
+
+def _run_before(here: Scene, wish: Wish) -> Reason | None:
+    """Never two of the same line at once."""
+    line = wish.line or {}
+    if not here.store.one(
+        "SELECT 1 FROM sessions WHERE project = ? AND schedule = ? AND state NOT IN ('ended', 'failed')",
+        here.id,
+        line['id'],
+    ):
+        return None
+    return Reason('before', 'The one before it is still at work: it can start when that one is over.')
+
+
+UNTAKEN = 10  # findings of one line that nobody took up: with so many it does not start
+
+
+FAILS = 3  # sessions of one line that failed in a row: then it waits for somebody
+
+
+def _findings_wait(here: Scene, wish: Wish) -> Reason | None:
+    """More findings help nobody while those before them still stand where they were put."""
+    line, first = wish.line or {}, here.settings['states'][0]
+    n = here.store.one(
+        'SELECT COUNT(*) AS n FROM tickets t JOIN sessions s ON s.id = t.found_by'
+        ' WHERE t.project = ? AND s.schedule = ? AND t.state = ?',
+        here.id,
+        line['id'],
+        first['id'],
+    )['n']
+    if n < UNTAKEN:
+        return None
+    return Reason(
+        'untaken',
+        f'{n} of its findings still stand in {first["title"]}: it can start when fewer than {UNTAKEN} do.',
+    )
+
+
+def _one_at_a_time(here: Scene, wish: Wish) -> Reason | None:
+    """A machine runs only so many sessions on a schedule at once, of every project together: one, unless
+    its runner.toml says another number. So two heavy ones never run side by side."""
+    place = _place(here, wish)[0]
+    if not place:
+        return None
+    machine = one_machine(here.store, place)
+    most = max(1, int(machine['report'].get('horae') or 1))
+    marks = ', '.join('?' * len(AT_WORK))
+    n = here.store.one(
+        "SELECT COUNT(*) AS n FROM sessions WHERE machine = ? AND ours = 1 AND schedule != ''"  # noqa: S608
+        f' AND state IN ({marks})',
+        place,
+        *AT_WORK,
+    )['n']
+    if n < most:
+        return None
+    text = (
+        f'{machine["name"]} runs {most} of the Horae at a time, and {n} {"is" if n == 1 else "are"} at work'
+    )
+    return Reason('horae', f'{text}: it can start when one ends.')
+
+
+def _keeps_failing(here: Scene, wish: Wish) -> Reason | None:
+    line = wish.line or {}
+    last = here.store.all(
+        'SELECT state FROM sessions WHERE project = ? AND schedule = ? AND started > ?'
+        ' ORDER BY started DESC LIMIT ?',
+        here.id,
+        line['id'],
+        line.get('again', 0),
+        FAILS,
+    )
+    if len(last) < FAILS or any(one['state'] != 'failed' for one in last):
+        return None
+    return Reason(
+        'failing',
+        f'It failed {FAILS} times in a row: it can start when somebody says on the schedule to try it again.',
+    )
+
+
+def _stands_nowhere(here: Scene, wish: Wish) -> Reason | None:
+    state = wish.ticket['state']
+    if state in here.column:
+        return None
+    return Reason('strange', f'This project has no state {state}. Move the ticket to one that it has.')
+
+
+def _waits(here: Scene, wish: Wish) -> Reason | None:
+    ticket = wish.ticket
+    waits = tickets.open_blockers(here.store, here.id, ticket, here.stands)
+    if not waits:
+        return None
+    if gone := [key for key in waits if key not in here.stands.state]:
+        return Reason('waits', f'{ticket["key"]} waits for {", ".join(gone)}, which does not exist.')
+    return Reason('waits', f'{ticket["key"]} waits for {", ".join(waits)} to be done.')
+
+
+def _for_a_person(here: Scene, wish: Wish) -> Reason | None:
+    try:
+        tickets_write.check_for_a_person(here.store, wish.who, here.id, wish.ticket)
+    except Refused as no:
+        return Reason('person', no.said)
+    return None
+
+
+def _owner_moves_it(here: Scene, wish: Wish) -> Reason | None:
+    if here.column[wish.ticket['state']] != 'backlog':
+        return None  # it stays where it is
+    try:  # the limit of the state is `_no_place_in_state`'s to say
+        tickets.enters(
+            here.store, wish.who, here.id, wish.ticket['key'], wish.ticket['state'], here.first, room=False
+        )
+    except Refused as no:
+        return Reason('owner', f'{no.said} So the owner starts it, or moves it there.')
+    return None
+
+
+def _no_role(here: Scene, wish: Wish) -> Reason | None:
+    try:
+        crew.check_ticket_worker(here.settings, wish.role)
+        here.once(role_text, here.store, here.id, wish.role)
+    except Refused as no:
+        return Reason('nobody', no.said)
+    return None
+
+
+def _had_its_sessions(here: Scene, wish: Wish) -> Reason | None:
+    """Only a builder start counts. At the most, a builder waits for the owner's Go on, and after Stop for the
+    owner or the orchestrator to take the ticket up. A review or a landing always goes on."""
+    key = wish.ticket['key']
+    if wish.role not in tickets.builder_roles(here.settings) or key not in here.at_ceiling:
+        return None
+    if wish.ticket['stopped']:
+        if _takes_up(here.store, wish.who):
+            return None
+        return Reason('ticket_full', f'{_ticket_full(here.store, here.id, key)} {TAKE_UP}')
+    return Reason('ticket_full', f'{_ticket_full(here.store, here.id, key)} {RAISE_TICKET}')
+
+
+def _no_place_in_state(here: Scene, wish: Wish) -> Reason | None:
+    if here.column[wish.ticket['state']] != 'backlog':
+        return None  # it stays where it is
+    full = here.once(here.state_full, here.first)
+    return Reason('state_full', full) if full else None
+
+
+def _agent_is_busy(here: Scene, wish: Wish) -> Reason | None:
+    full = here.once(here.agent_full, wish.role)
+    return Reason('agent_full', full) if full else None
+
+
+def _day_is_full(here: Scene, wish: Wish) -> Reason | None:
+    return Reason('day_full', f'{here.day_full} {RAISE}') if here.day_full else None
+
+
+def _no_machine(here: Scene, wish: Wish) -> Reason | None:
+    return _place(here, wish)[1]
+
+
+def _is_archived(here: Scene, wish: Wish) -> Reason | None:
+    if not here.project['archived']:
+        return None
+    return Reason('archived', 'This project is archived, so no session on a schedule starts in it.')
+
+
+FRESH = 1200.0  # seconds: a runner reads the plan every ten minutes, so older numbers are old
+
+
+def reading_counts(reset: float | None, at: float) -> bool:
+    """Whether a reading of a window of the plan still counts at `at`, for the reserve and for the plan nearly
+    used up: until the reset of that window has come. After it, what was read says nothing of the window any
+    more, and nothing holds on it, until the next reading arrives. That reading may show the plan still full:
+    then the rules hold again from that reading on, and work that started before it is not stopped. A reset
+    that is not known (None) counts as before."""
+    return reset is None or reset > at
+
+
+def _by_the_factory(store: Store, who: Who) -> bool:
+    """Kairos itself, or the orchestrator that hands work out. Not the owner, who starts what they choose."""
+    if who.kind == KAIROS.kind:
+        return True
+    row = store.one('SELECT role FROM sessions WHERE id = ?', who.session) if who.session else None
+    return bool(row and row['role'] == crew.ORCHESTRATOR)
+
+
+def _takes_up(store: Store, who: Who) -> bool:
+    """Who may take a stopped ticket up: the owner, or the orchestrator. Not Kairos by itself, and not
+    somebody the owner invited: a Stop holds against them."""
+    if who.owner:
+        return True
+    row = store.one('SELECT role FROM sessions WHERE id = ?', who.session) if who.session else None
+    return bool(row and row['role'] == crew.ORCHESTRATOR)
+
+
+def _plan_holds(here: Scene, wish: Wish | None) -> Reason | None:
+    """The one place that says whether the Claude plan holds back a start, words, or the wake-up of the
+    orchestrator. `wish` is what would start; None is the wake-up of the orchestrator by Kairos. The first of
+    these that holds is the reason. The owner's reserve on each window holds every such thing of Kairos and
+    of the orchestrator, and it is nothing at the reset. A plan nearly used up (from PLAN_FULL on) holds what
+    Kairos starts by itself, and the wake-ups of the orchestrator. Nothing here holds the owner's own
+    starts."""
+    if why := _reserve(here, wish):
+        return why
+    if wish is not None and not (
+        wish.who.kind == KAIROS.kind and (wish.line or here.settings['coordinator'])
+    ):
+        return None
+    for place in here.machines:
+        if place['on'] and (line := _full_line(place, now())):
+            which = f' ({line["title"]})' if line.get('title') else ''
+            until = f'that is set back, {line["resets"]}' if line.get('resets') else 'there is room again'
+            return Reason(
+                'plan',
+                f'The Claude plan on {place["name"]} is {line["percent"]}% used{which}. From {PLAN_FULL}% on'
+                f' Kairos starts nothing, until {until}.',
+                starts=wish is not None and not wish.line,
+            )
+    return None
+
+
+def reserve_gap(store: Store, settings: Row) -> str:
+    """Said on the board and the settings page, while a reserve is set: a machine that is on and gives no
+    readable window holds nothing, so the reserve does not hold there; and a reset of its plan that the runner
+    could not read is named, with the machine. '' when there is nothing to say."""
+    percent = settings['reserve']
+    if not percent:
+        return ''
+    on = [m for m in machines(store) if m['on']]
+    names = [
+        m['name'] for m in on if not any(line.get('length') for line in m['report'].get('windows') or [])
+    ]
+    said = []
+    if names:
+        who = names[0] if len(names) == 1 else f'{", ".join(names[:-1])} and {names[-1]}'
+        plan = 'The Claude plan' if len(names) == 1 else 'The Claude plans'
+        holds = 'has no readable window' if len(names) == 1 else 'have no readable window'
+        said.append(f'{plan} on {who} {holds}, so the reserve of {percent}% holds nothing there.')
+    for m in on:
+        for line in m['report'].get('plan') or []:
+            if line.get('resets') and 'reset_at' in line and line['reset_at'] is None:
+                said.append(
+                    f'Kairos cannot read the reset of {line["title"]} on {m["name"]}: "{line["resets"]}".'
+                )
+    return ' '.join(said)
+
+
+def _reserve(here: Scene, wish: Wish | None) -> Reason | None:
+    """The owner's reserve on each window of the Claude plan (the setting `reserve`, in percent; 0 is off).
+    Less left than the reserve: nothing starts by itself or by the orchestrator, until the window resets.
+    The reserve shrinks with the time left in the window, so it is nothing at the reset.
+
+    What is left only goes down until a reset. So a reading that was under the reserve when it was read holds
+    until that reset, also when it is old. An old reading that was above it holds nothing; a missing one holds
+    nothing either. Once a window has reset, what was read of it counts for nothing."""
+    percent = here.settings['reserve']
+    if not percent or (wish is not None and not _by_the_factory(here.store, wish.who)):
+        return None
+    at = now()
+    for place in here.machines:
+        for line in (place['report'].get('windows') or []) if place['on'] else []:
+            if why := _window_holds(percent, place['name'], line, at):
+                return why
+    return None
+
+
+def _window_holds(percent: int, machine: str, line: Row, at: float) -> Reason | None:
+    """`length` is how long the window lasts, as the runner names it. Without it, nothing holds."""
+    if not reading_counts(line['resets'], at) or not line.get('length'):
+        return None
+    fresh = at - line['seen'] <= FRESH
+    # An old reading is held to what it was when it was read: then it was under the reserve or it was not.
+    read = at if fresh else line['seen']
+    reserve = percent * min(1.0, (line['resets'] - read) / line['length'])
+    left = 100 - line['used']
+    if left >= reserve:
+        return None
+    until = datetime.fromtimestamp(line['resets']).strftime('%b %d, %H:%M')
+    old = '' if fresh else f' The reading is {int((at - line["seen"]) // 60)} minutes old.'
+    # The percent is the owner's setting; what it is now is smaller towards the reset, and never shown as 0%.
+    now_is = 'less than 1%' if reserve < 1 else f'{reserve:.0f}%'
+    return Reason(
+        'reserve',
+        f'The Claude plan on {machine} has {left:.0f}% left of {line.get("label", "the window")}. The reserve'
+        f' the owner keeps is {percent}%, and it shrinks towards the reset: now it is {now_is}.'
+        f' Until it resets, on {until}, nothing starts by itself or by the orchestrator.{old}',
+    )
+
+
+FREE = 'by_hand'  # the rule of a ticket that nothing holds: all that is left is who starts it
+
+
+GIVEN = ('new', 'move', 'edit', 'assign')  # what puts a ticket where it stands and says what it asks
+
+
+def _same_role_again(store: Store, settings: Row, ticket: Row) -> bool:
+    """Whether the role that is next on the ticket is the role of the last session on it. A session somebody
+    opened by hand has no role."""
+    last = store.one(
+        'SELECT role FROM sessions WHERE project = ? AND ticket = ?'
+        ' ORDER BY started DESC, rowid DESC LIMIT 1',
+        ticket['project'], ticket['key'],
+    )  # fmt: skip
+    return last is not None and last['role'] == _role_for(settings, ticket)
+
+
+def _left_undone(here: Scene, wish: Wish) -> Reason | None:
+    """Kairos never starts the same role twice in a row on a ticket by itself. A session that failed, that
+    stopped without handing its ticket on, or whose ticket was moved back, would only be started again and
+    again: somebody looks first. The owner or the orchestrator starts the next one."""
+    if not here.settings['coordinator'] or not _same_role_again(here.store, here.settings, wish.ticket):
+        return None
+    return Reason(
+        'left',
+        f'Its last session was a {wish.role} too, and did not hand it on. Kairos starts no second one by'
+        ' itself: the owner or the orchestrator starts it.',
+    )
+
+
+def _a_member_asked(here: Scene, wish: Wish) -> Reason | None:
+    """A session works on the owner's machine and plan. A ticket that a member put where it stands, or
+    changed last, Kairos does not start by itself: the owner or the orchestrator does, as before Kairos
+    handed out the work."""
+    if not here.settings['coordinator']:
+        return None
+    marks = ', '.join('?' * len(GIVEN))
+    last = here.store.one(
+        f'SELECT invited FROM activity WHERE project = ? AND ticket = ? AND kind IN ({marks})'  # noqa: S608 - only marks
+        ' ORDER BY id DESC LIMIT 1',
+        here.id, wish.ticket['key'], *GIVEN,
+    )  # fmt: skip
+    if last is None or last['invited'] != MEMBER:
+        return None
+    return Reason('member', 'A member put it here or changed it. The owner or the orchestrator starts it.')
+
+
+def _not_by_itself(here: Scene, wish: Wish) -> Reason | None:
+    if here.settings['coordinator']:
+        return Reason(FREE, 'Free to start. Kairos starts it when its turn comes: the nearest to done first.')
+    return Reason(FREE, 'Free to start. This project does not start work by itself: the owner starts it.')
+
+
+RAISE_TICKET = 'The owner says Go on for it, or raises the number in the project settings.'
+
+
+TAKE_UP = 'Nothing starts on it until the owner or the orchestrator takes it up.'
+
+
+# What stops everybody, in the order it is told.
+STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
+    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, _no_role, _had_its_sessions,
+    _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
+)  # fmt: skip
+
+
+# What the board says of a free ticket. It stops nobody who may hand out work.
+HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
+    _is_archived, _left_undone, _a_member_asked, _not_by_itself,
+)  # fmt: skip
+
+
+# The same for a session on a schedule, which has no ticket.
+RUN_STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
+    _is_archived, _no_role, _run_before, _keeps_failing, _findings_wait, _no_machine, _one_at_a_time,
+    _day_is_full, _agent_is_busy, _plan_holds,
+)  # fmt: skip
+
+
+def _count_wake(store: Store, who: Who, one: Row) -> None:
+    """A builder woken up after its end is one more builder start on its ticket. Whoever wakes it, the owner
+    or the orchestrator takes a stopped ticket up with it."""
+    if one['state'] not in OVER or not one['ticket']:
+        return
+    if one['role'] not in tickets.builder_roles(projects.get(store, one['project'])['settings']):
+        return
+    store.set('sessions', {'id': one['id']}, wakes=one['wakes'] + 1)
+    if _takes_up(store, who):
+        store.set('tickets', {'project': one['project'], 'key': one['ticket']}, stopped=0)
+
+
+def _full_line(place: Row, at: float) -> Row | None:
+    """The first limit of the plan on this machine that is nearly used up, and whose reading still counts."""
+    lines = place['report'].get('plan') or []
+    return next(
+        (
+            line for line in lines
+            if line.get('percent', 0) >= PLAN_FULL and reading_counts(line.get('reset_at'), at)
+        ),
+        None,
+    )  # fmt: skip

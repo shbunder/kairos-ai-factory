@@ -230,7 +230,8 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
             told = _told(who, ask, text)
             tickets.note(store, ask['project'], ask['ticket'], 'decision', told, who, text, id)
         else:
-            # It goes on when its machine has a place: see `let_on` in floor.py. With another such question
+            # It goes on when its machine has a place: see `let_on` in floor/place.py. With another such
+            # question
             # open it still waits.
             clock.around(
                 store,
@@ -251,7 +252,8 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
 
 def on_its_way(store: Store, who: Who, project: str = '') -> list[Row]:
     """Answered questions that nobody has heard yet. They are no question for the owner any more: they only
-    say where the answer is. It stays until a session heard it, or it is taken back. `floor.on_its_way` says
+    say where the answer is. It stays until a session heard it, or it is taken back. `on_its_way` in
+    floor/orchestrator.py says
     for what each one waits."""
     rows = store.all(
         "SELECT * FROM asks WHERE kind = 'question' AND answered IS NOT NULL AND (told = 0 OR job != '')"
