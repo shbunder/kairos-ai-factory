@@ -325,7 +325,10 @@ def _answer_entry(ask: Row) -> spoken.Entry:
 
 
 def leave(store: Store, name: str) -> None:
-    """Its key ended. The sessions on it lose theirs, and their tickets are free for another machine."""
+    """One of its keys ended. Only when no key of the machine is left: then its sessions lose theirs, and
+    their tickets are free for another machine. While another key is left, the machine and its work go on."""
+    if not _left(store, name):
+        return
     with store.change():
         for one in store.all('SELECT id FROM sessions WHERE machine = ? AND ours = 1', name):
             revoke(store, session=one['id'])

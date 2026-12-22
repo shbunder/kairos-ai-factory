@@ -7,7 +7,7 @@ check: ## everything that must pass
 	uv run lint-imports
 	for file in src/kairos/web/js/*.js; do node --check --input-type=module < $$file || exit 1; done
 	! grep -rnE '^(<{7}|\|{7}|={7}|>{7})( |$$)' --include='*.js' --include='*.css' --include='*.html' src/kairos/web
-	KAIROS_CHROME_REQUIRED=1 uv run pytest
+	KAIROS_CHROME_REQUIRED=1 KAIROS_SYSTEMD_REQUIRED=1 uv run pytest
 	uv run coverage report
 
 fmt:

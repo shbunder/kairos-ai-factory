@@ -396,11 +396,21 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Path]:
     end_recorded(hooks)
 
 
+# make check sets KAIROS_SYSTEMD_REQUIRED=1: there a stand-in test that finds no systemd user scope fails,
+# never skips. (KAI-306: skipped, so a check with the systemd tests left out passed on a machine to land.)
+SYSTEMD_REQUIRED = os.environ.get('KAIROS_SYSTEMD_REQUIRED') == '1'
+
+
 @pytest.fixture
 def stand() -> Stand:
-    """The stand-in for a session user's slots, in this user. Skipped where systemd has no user scope."""
+    """The stand-in for a session user's slots, in this user. Skipped where systemd has no user scope, unless
+    make check requires it: then the test fails, and says what is missing."""
     seats = Stand()
     if not seats.there():
+        if SYSTEMD_REQUIRED:
+            pytest.fail(
+                'no systemd user scope here: set XDG_RUNTIME_DIR; make check needs it and skips nothing'
+            )
         pytest.skip('no systemd user scope here: the stand-in for a session user needs one')
     return seats
 
