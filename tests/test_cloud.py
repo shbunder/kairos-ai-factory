@@ -266,13 +266,15 @@ def test_a_runner_that_comes_back_looks_again_and_says_nothing(
     until(lambda: cloud.session(id)['address'] and cloud.session(id)['away'])
     cloud.runner.over.set()
     until(lambda: not any(one.alive for one in cloud.runner.running.values()))
-    floor._job(cloud.store, 'box', 'nothing', '', {})  # the old one still asked for work: it gets this
+    floor._job(cloud.store, 'box', 'nothing', '', {})  # the old one is over: it is given nothing, so it waits
+    again = (
+        go()
+    )  # this one starts nothing in the cloud any more, but follows what is there, and takes that job
     until(
         lambda: (
             not cloud.store.all("SELECT 1 FROM jobs WHERE state IN ('waiting', 'taken', 'again', 'retaken')")
         )
     )
-    again = go()  # this one starts nothing in the cloud any more, but follows what is there
     until(lambda: id in again.runner.running)
     assert holds(cloud, id)
     busy.unlink()
