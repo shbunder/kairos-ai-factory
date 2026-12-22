@@ -525,10 +525,12 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return asks.waiting(store, who(), here(project))
 
     @mcp.tool(annotations=look)
-    def sessions(project: str = '') -> Row:
-        """The sessions on this project, the machines with whether they are on, and the branches. `who` has
-        the session: an agent, or a person who opened it by hand. `doing`: its ticket, or
-        orchestrating."""
+    def sessions(project: str = '', ended: bool = False, branches: bool = False) -> Row:
+        """The sessions on this project that are open, and the machines with whether they are on. `ended`:
+        also the last twenty that finished. `branches`: also the branches that have commits main does not
+        have, each with the ticket it is for. A session says the last line of what it said, cut short; its
+        page has the rest. `who` has the session: an agent, or a person who opened it by hand. `doing`: its
+        ticket, or orchestrating."""
         me, id = who(), here(project)
         keep = (
             'id',
@@ -548,11 +550,14 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             {'name': m['id'], 'on': m['on'], 'plan': m['report'].get('plan')}
             for m in floor_machines.machines(store)
         ]
-        return {
-            'sessions': [{k: s[k] for k in keep if s[k]} for s in floor_sessions.sessions(store, me, id)],
+        found = floor_sessions.sessions(store, me, id, ended=floor_sessions.LISTED_ENDED if ended else 0)
+        out: Row = {
+            'sessions': [{k: s[k] for k in keep if s[k]} for s in found],
             'machines': places,
-            'branches': floor_machines.branches(store, me, id),
         }
+        if branches:
+            out['branches'] = [line for line in floor_machines.branches(store, me, id) if line['ahead']]
+        return out
 
     @mcp.tool(annotations=change)
     def start_session(key: str, role: str = '', machine: str = '', words: str = '', project: str = '') -> Row:

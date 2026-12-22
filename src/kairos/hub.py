@@ -24,6 +24,7 @@ from kairos.door import Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
 from kairos.floor import ceilings, handout, orchestrator
+from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
 from kairos.floor import place as floor_place
 from kairos.front import Front
@@ -265,6 +266,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             orchestrator.tell_overturned,
             orchestrator.tell_answers,
             byhand.tidy,
+            floor_jobs.tidy,  # once a day: what finished thirty days ago
         )
         for step in steps:
             try:

@@ -217,24 +217,54 @@ def _see_sessions(store: Store, name: str, seen: list[Row], looked: float) -> No
         store.tell(project, 'sessions')
 
 
-def sessions(store: Store, who: Who, project: str = '') -> list[Row]:
+SAID_LINE = 300  # signs of the last line of what a session said, in a list: its own page has the rest
+WAITING_SHOWN = 600  # signs of why a session waits or failed, in a list
+LISTED_ENDED = 20  # the last sessions that ended, a list shows as many as this ...
+LISTED_SINCE = 3 * 86400.0  # ... and that ended this long ago, when the page's overview asks for them
+
+
+def _cut_short(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + '…'
+
+
+def _listed(one: Row) -> Row:
+    """What a list shows of a session: the last line of what it said, and the start of why it waits or failed.
+    The page of the session, and the log, have all of it."""
+    last = [line.strip() for line in one['said'].splitlines() if line.strip()]
+    return {
+        **one,
+        'said': _cut_short(last[-1] if last else '', SAID_LINE),
+        'waiting': _cut_short(one['waiting'], WAITING_SHOWN),
+    }
+
+
+def sessions(store: Store, who: Who, project: str = '', ended: int = 0, since: float = 0.0) -> list[Row]:
+    """What is open on the project (or on every one `who` sees), and the last `ended` that finished after
+    `since`. Each is listed short (see `_listed`)."""
     if project:
         who.may_use(project)
-    rows = store.all(
+    base = (
         'SELECT s.*, t.title AS about FROM sessions s'
         ' LEFT JOIN tickets t ON t.project = s.project AND t.key = s.ticket'
-        " WHERE s.state NOT IN ('ended', 'failed') OR s.updated > ? ORDER BY s.updated DESC",
-        now() - 3 * 86400,
     )
+    rows = store.all(base + " WHERE s.state NOT IN ('ended', 'failed') ORDER BY s.updated DESC")
+    done = (
+        store.all(
+            base + " WHERE s.state IN ('ended', 'failed') AND s.updated > ? ORDER BY s.updated DESC", since
+        )
+        if ended
+        else []
+    )
+    seen = [r for r in done if (not project or r['project'] == project) and who.sees(r['project'])]
     every = machines(store)
+    found = [r for r in rows if (not project or r['project'] == project) and who.sees(r['project'])]
     shown = [
         _placed(store, crew.shown(store, crew.as_seen(who, r)), every)
-        for r in rows
-        if (not project or r['project'] == project) and who.sees(r['project'])
+        for r in sorted([*found, *seen[:ended]], key=lambda r: -r['updated'])
     ]
     if who.reads_only:  # a challenger sees its own session, and no words of any session, its own included
-        return [{**one, 'said': ''} for one in shown if one['id'] == who.session]
-    return [_offer(one) for one in shown]
+        return [{**_listed(one), 'said': ''} for one in shown if one['id'] == who.session]
+    return [_offer(_listed(one)) for one in shown]
 
 
 def log(store: Store, who: Who, id: str) -> list[Row]:

@@ -253,6 +253,7 @@ def test_no_address_of_a_project_opens_for_somebody_outside_it(
             for name in (other, 'no-such-project'):  # nor does he hear which projects there are
                 tried += 1
                 at = path.replace('{project}', name).replace('{key}', 'O-1').replace(':path', '')
+                at = at.replace('{version}', '1')
                 files = {'file': ('a.png', b'x', 'image/png')} if path.endswith('/files') else None
                 answer = bob.request(method, at, files=files, **({} if files else {'json': {}}))  # type: ignore[arg-type]
                 assert answer.status_code == 403, f'{method} {path}: {answer.status_code}'

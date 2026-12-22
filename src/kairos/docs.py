@@ -46,13 +46,28 @@ def get(store: Store, who: Who, project: str, path: str) -> Row:
 
 
 def history(store: Store, who: Who, project: str, path: str) -> list[Row]:
+    """The versions, newest first, without their text: `version` gives one with it."""
     get(store, who, project, path)
     return store.all(
-        'SELECT version, title, body, by, at FROM doc_versions WHERE project = ? AND path = ?'
+        'SELECT version, title, by, at FROM doc_versions WHERE project = ? AND path = ?'
         ' ORDER BY version DESC',
         project,
         path,
     )
+
+
+def version(store: Store, who: Who, project: str, path: str, number: int) -> Row:
+    get(store, who, project, path)
+    row = store.one(
+        'SELECT version, title, body, by, at FROM doc_versions'
+        ' WHERE project = ? AND path = ? AND version = ?',
+        project,
+        path,
+        number,
+    )
+    if row is None:
+        raise missing(f'Version {number} of {path}')
+    return row
 
 
 def _title(body: str, path: str) -> str:

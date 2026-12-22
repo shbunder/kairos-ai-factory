@@ -148,10 +148,11 @@ function App() {
 }
 
 function Root() {
-  const [inside, set] = useState(null);
+  // The page is opened inside. Its first request, for the overview, is the one that says whether it may: a 401
+  // sends it to the door, so the page asks once when it opens.
+  const [inside, set] = useState(true);
   const [why, setWhy] = useState('');
   onSignedOut((said) => { setWhy(said); set(false); });
-  useEffect(() => { call('GET', 'overview').then(() => set(true), (problem) => problem.status !== 401 && set(true)); }, []);
-  return inside === null ? null : inside ? html`<${App} />` : html`<${Door} why=${why} enter=${() => set(true)} />`;
+  return inside ? html`<${App} />` : html`<${Door} why=${why} enter=${() => set(true)} />`;
 }
 render(html`<${Root} />`, document.getElementById('app'));

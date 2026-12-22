@@ -14,7 +14,9 @@ def test_every_version_of_a_document_stays(store: Store, project: str) -> None:
     docs.save(store, AGENT, project, 'design/look', '# How it looks\nBlue.', version=0)
     docs.save(store, AGENT, project, 'design/look', '# How it looks\nGreen.', version=1)
     assert docs.get(store, AGENT, project, 'design/look')['title'] == 'How it looks'
-    bodies = [v['body'] for v in docs.history(store, AGENT, project, 'design/look')]
+    versions = docs.history(store, AGENT, project, 'design/look')
+    assert [v['version'] for v in versions] == [2, 1]  # the list, without the texts
+    bodies = [docs.version(store, AGENT, project, 'design/look', v['version'])['body'] for v in versions]
     assert bodies == ['# How it looks\nGreen.', '# How it looks\nBlue.']
 
 
@@ -37,7 +39,12 @@ def test_a_document_that_was_removed_can_be_written_again_with_its_history(
     assert again.status_code == 200
     assert (again.json()['body'], again.json()['version']) == ('three', 3)
     history = docs.history(hub.store, OWNER, project, path)
-    assert [(v['version'], v['body']) for v in history] == [(3, 'three'), (2, 'two'), (1, 'one')]
+    texts = [docs.version(hub.store, OWNER, project, path, v['version'])['body'] for v in history]
+    assert [(v['version'], body) for v, body in zip(history, texts, strict=True)] == [
+        (3, 'three'),
+        (2, 'two'),
+        (1, 'one'),
+    ]
     hub.web.delete(api).raise_for_status()
     way_in = bring.open_for(hub.store, OWNER, project)
     sent = hub.web.post(f'/api/agent/bring/{way_in}', json={'docs': [{'path': path, 'body': 'four'}]})

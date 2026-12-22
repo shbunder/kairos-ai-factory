@@ -172,3 +172,35 @@ def finished(
         _went_through(store, one, row, error)
     if error:
         store.tell(one['project'] or '', 'sessions')
+
+
+KEPT = (
+    30 * 86400.0
+)  # what finished this long ago goes: the finished jobs, and the logs of sessions that ended
+TIDIED = 86400.0  # the clean-up runs once a day
+
+
+def tidy(store: Store) -> None:
+    """Once a day. A job that finished more than thirty days ago goes, and so does the log of each session
+    that ended then. What a ticket shows stays: its activity, its sessions and their costs. A job that an
+    answer or a message still points at stays, and so does any job of a session that is open."""
+    at = now()
+    last = store.one("SELECT value FROM marks WHERE project = '' AND name = 'tidied'")
+    if last and last['value'] > at - TIDIED:
+        return
+    old = at - KEPT
+    with store.change():
+        store.run(
+            "DELETE FROM jobs WHERE created < ? AND state IN ('done', 'failed', 'heard', 'passed')"
+            " AND (session IS NULL OR session = '' OR session IN"
+            " (SELECT id FROM sessions WHERE state IN ('ended', 'failed')))"
+            " AND id NOT IN (SELECT job FROM asks WHERE job != '')"
+            " AND id NOT IN (SELECT job FROM messages WHERE job != '')",
+            old,
+        )
+        store.run(
+            'DELETE FROM session_log WHERE session IN'
+            " (SELECT id FROM sessions WHERE state IN ('ended', 'failed') AND updated < ?)",
+            old,
+        )
+        store.put('marks', ('project', 'name'), project='', name='tidied', value=at)

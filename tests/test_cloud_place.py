@@ -183,5 +183,7 @@ def test_a_runner_reports_its_cloud_and_a_session_there_shows_that_place(runner_
     tickets_write.add(store, OWNER, 'thing', 'Paint', key='T-1', state='ready')
     id = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
     runner_with_cloud.reaches(id, 'ended')
-    shown = next(s for s in floor_sessions.sessions(store, OWNER) if s['id'] == id)
+    shown = next(
+        s for s in floor_sessions.sessions(store, OWNER, ended=floor_sessions.LISTED_ENDED) if s['id'] == id
+    )
     assert shown['machine'] == 'box' and shown['place'] == f'{PLACE}, through Big Box'

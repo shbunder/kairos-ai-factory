@@ -48,19 +48,20 @@ function Doc({ project, path, base }) {
   const fresh = new URLSearchParams(location.search).has('new');
   const [text, setText] = useState(null);
   const [from, setFrom] = useState(0);
-  const [old, setOld] = useState(null);
+  const [old, setOld] = useState(null); // the version picked in the history: its text comes when it is opened
+  const { data: picked } = useData(old ? `projects/${project.id}/doc-versions/${old.version}/${path}` : null, project.id, []);
   const [past, setPast] = useState(false);
   const missing = error?.status === 404;
   useEffect(() => { if (missing && fresh && text === null) { setText(`# ${words(path.split('/').at(-1))}\n\n`); setFrom(0); } }, [missing]);
   if (error && !(missing && text !== null) && !doc) return html`<${Problem} error=${error} />`;
   if (!doc && text === null) return null;
   const save = async () => { try { await call('PUT', api, { body: text, version: from }); setText(null); go(`${base}/${path}`, true); again(); } catch (problem) { toast.say(problem.message, 'trouble'); } };
-  const shown = old || doc;
+  const shown = old ? { ...old, updated: old.at, body: picked?.body ?? '' } : doc;
   const writes = mayRule(project) || (mayChange(project) && !path.startsWith('roles/'));
   return html`<div class="head"><a class="tool phone-only" aria-label="All documents" href=${base}><${Icon} name="chevron-left" size=${18} /></a><h1 class="cut">${words(path.split('/').at(-1))}</h1><span class="mono faint cut grow">${path}</span>
       ${text !== null ? html`<button class="btn main-act" onClick=${save}>Save</button><button class="btn quiet" onClick=${() => { setText(null); if (!doc) go(base); }}>Cancel</button>` : html`
         <button class="btn quiet" aria-pressed=${String(past)} onClick=${() => { setPast(!past); setOld(null); }}><${Icon} name="history" size=${14} /><span class="wide-only">Version ${shown.version}</span></button>
-        ${!writes ? '' : old ? html`<button class="btn" onClick=${() => { setText(old.body); setFrom(doc.version); setOld(null); setPast(false); }}>Bring this one back</button>` : html`<button class="btn" onClick=${() => { setText(doc.body); setFrom(doc.version); }}><${Icon} name="pencil" size=${14} />Edit</button>`}`}</div>
+        ${!writes ? '' : old ? html`<button class="btn" disabled=${!picked} onClick=${() => { setText(picked.body); setFrom(doc.version); setOld(null); setPast(false); }}>Bring this one back</button>` : html`<button class="btn" onClick=${() => { setText(doc.body); setFrom(doc.version); }}><${Icon} name="pencil" size=${14} />Edit</button>`}`}</div>
     <div class="scroll" style="display:flex">
       ${text !== null ? html`<textarea class="field code" aria-label="The document, in Markdown" style="flex:1;border:0;border-radius:0;padding:28px 36px;resize:none;background:var(--surface);line-height:21px" value=${text} onInput=${(e) => setText(e.target.value)} onKeyDown=${(e) => { if (e.key === 's' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } }}></textarea>`
       : html`<article class="doc grow">${!/^\s*#\s/.test(shown.body) && html`<h1 style="font-size:26px;line-height:34px;margin-bottom:16px">${shown.title}</h1>`}<${Markdown} text=${shown.body} /><p class="faint" style="margin-top:40px;font-size:12px">${shown.by}, ${moment(shown.updated || shown.at)}</p></article>`}

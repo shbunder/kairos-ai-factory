@@ -122,12 +122,21 @@ export async function act(method, path, body) {
 // What changed, from the hub. The page then fetches what it shows.
 export function listen(onLive, onVersion) {
   const tell = (topics) => listeners.forEach((one) => one(topics));
-  let source = null, again = null, pause = 2000, over = false;
+  let source = null, again = null, pause = 2000, over = false, opened = false;
   const open = () => {
     clearTimeout(again);
     source?.close();
     source = new EventSource('/api/news');
-    source.addEventListener('open', (event) => { if (event.data) onVersion(JSON.parse(event.data).version); pause = 2000; onLive(true); tell([['*', '*']]); });
+    // The browser's own `open` comes first, with no data; then the hub's `open`, with its version. Only the hub's
+    // counts. The first one asks for nothing: the page has just fetched what it shows. A later one may have
+    // missed news, so everything is fetched again.
+    source.addEventListener('open', (event) => {
+      pause = 2000; onLive(true);
+      if (!event.data) return;
+      onVersion(JSON.parse(event.data).version);
+      if (opened) tell([['*', '*']]);
+      opened = true;
+    });
     source.onmessage = (event) => tell(JSON.parse(event.data));
     // A browser gives up for good when the hub answers with an error, as while it restarts. Then ask again.
     // It does not say which error. One ordinary request does: on 401 they may not come in, and the page closes. On

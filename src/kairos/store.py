@@ -88,6 +88,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   state TEXT NOT NULL DEFAULT 'waiting', error TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
   taken REAL, finished REAL);
 CREATE INDEX IF NOT EXISTS jobs_by_session ON jobs (session);
+-- What a machine takes: its jobs that wait, or were taken and not said of (hearing.offered).
+CREATE INDEX IF NOT EXISTS jobs_by_machine ON jobs (machine, state);
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY, project TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS keys (

@@ -158,7 +158,10 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 machines
             ),  # the Claude plans, each once, with the machines that use it
             'version': __version__,
-            'sessions': floor_sessions.sessions(store, who),
+            # Open ones, and the last that finished: each listed short, its page has the rest (sessions.py).
+            'sessions': floor_sessions.sessions(
+                store, who, ended=floor_sessions.LISTED_ENDED, since=now() - floor_sessions.LISTED_SINCE
+            ),
             'at': now(),
         }
 
@@ -294,6 +297,11 @@ def _document_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.get(base + '/{path:path}')
     def one(project: str, path: str, who: Who = person) -> Row:
         return {**docs.get(store, who, project, path), 'history': docs.history(store, who, project, path)}
+
+    @hub.get('/api/projects/{project}/doc-versions/{version}/{path:path}')
+    def old(project: str, version: int, path: str, who: Who = person) -> Row:
+        """One version of a document, with its text: the list of `history` has none."""
+        return docs.version(store, who, project, path, version)
 
     @hub.put(base + '/{path:path}')
     def save(project: str, path: str, told: Json, who: Who = person) -> Row:
