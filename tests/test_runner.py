@@ -215,7 +215,11 @@ def test_a_runner_with_another_version_gets_no_work(
     for path in ('report', 'take', 'jobs/x', 'sessions/x', 'sessions/x/key'):
         assert httpx.post(f'{address}/api/runner/{path}', json=about, headers=key).status_code == 409, path
     (box,) = floor.machines(store)
-    assert (box['on'], box['old'], box['report'].get('runner', '')) == (False, bool(has), has)
+    assert (box['on'], bool(box['refused']), box['report'].get('runner', '')) == (
+        False,
+        True,
+        has,
+    )  # refused, not on
     tickets.add(store, OWNER, project, 'One', key='T-1')
     with pytest.raises(Refused, match='No machine'):
         floor.start(store, OWNER, project, 'T-1')

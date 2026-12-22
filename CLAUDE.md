@@ -11,6 +11,7 @@ An AI factory for software projects: a hub with tickets and documents, runners t
 - **This repository is public.** No addresses, names, keys or project material in it.
 - Text people read is in plain words and says what holds today.
 - A change to the page follows `docs/page-design.md`.
+- **Raise `PROTOCOL` in `src/kairos/__init__.py` only when hub and runner would misunderstand each other**, such as a report or a job that changes shape in a way the other side does not read.
 
 ## Where things are
 

@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from kairos import __version__
+from kairos import PROTOCOL, __version__
 from kairos.errors import Refused
 from kairos.projects import repo_key
 from kairos.runner import machine, reading, slots
@@ -657,6 +657,7 @@ class Runner:
             'system': machine.system(),
             'run_as': machine.run_as(),
             'runner': __version__,
+            'protocol': PROTOCOL,  # what hub and runner say to each other: see CLAUDE.md
             'room': self.config.room,
             'horae': self.config.horae,
             'agents': sorted(offered),

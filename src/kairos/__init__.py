@@ -3,3 +3,6 @@
 from importlib.metadata import version
 
 __version__ = version('kairos')  # build_version.py makes it
+# The protocol: what hub and runner say to each other. It goes up only when they would misunderstand each
+# other (the rule is in CLAUDE.md). A runner with the same number works, whatever its commit.
+PROTOCOL = 1
