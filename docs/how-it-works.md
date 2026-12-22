@@ -273,7 +273,7 @@ It is told at most once every 45 seconds and 20 times an hour, never while it is
 
 ## Where work runs
 
-One rule decides the machine of every session. It goes to the machine asked for; else to its agent's machine; else to the project's; else to the first machine that is on, takes the project's repository and has a place. For the orchestrator the rule stops at the machine: it takes no place of its own, and the hub does not ask whether the machine takes the repository. The hub keeps this in `src/kairos/floor/place.py` (`_able_machines` and `_place`; the orchestrator's start, `_pick_machine`, stops at the machine), and `tests/test_where_runs.py` checks each step.
+One rule decides the machine of every session. It goes to the machine asked for; else to its agent's machine; else to the project's; else to the first machine that is on, takes the project's repository, has a place and has every need of the ticket (see *Needs*). For the orchestrator the rule stops at the machine: it takes no place of its own, and the hub does not ask whether the machine takes the repository. The hub keeps this in `src/kairos/floor/place.py` (`_able_machines` and `_place`; the orchestrator's start, `_pick_machine`, stops at the machine), and `tests/test_where_runs.py` checks each step.
 
 On that machine the session runs one program, and only a worker on a ticket may run it in a place outside the machine:
 
@@ -283,6 +283,8 @@ On that machine the session runs one program, and only a worker on a ticket may 
 Only the owner chooses where work runs, on the settings page, in the Agents tab. *Where the project runs* holds the project's place, and *Runs on* of each agent its own; an agent with none of its own runs where the project does. An empty choice says what it comes to: *As the project: …* for an agent, and *Any that is on* for the project. A line of the Horae offers machines only, and its empty choice says *As its agent's: …*, *As the project's: …*, or *The first that is on, and takes the project*.
 
 What a machine says of its places is in its `runner.toml` and shown on its card: `room`, the sessions it takes at once; `horae`, how many of them may be on the Horae at once; and the programs it offers, with each place outside itself, such as Claude's cloud when `claude-cloud` is in `agents`. A runner from before the places says none of this, and its machine shows as it did.
+
+**Needs.** A need is one plain word: a system (`linux`, `macos`) or the name of a program (`xcodebuild`, `docker`). An area of the project, in the project's settings as `areas`, can have needs, and its tickets take them over; a ticket can have its own, which take the place of its area's. Work starts only on a machine that has every need of its ticket: by Kairos, by the orchestrator and by hand alike. A machine says which of the words in use it has: its system, and each program of that name on the path its sessions get. It only looks for the program and never runs it, and a word that is not a plain name is left out. A runner from before needs says none, so it gets only tickets without needs. When no machine has a ticket's needs, the owner is asked once about it, and the ticket waits until one does. The orchestrator and the owner set needs; the code is `src/kairos/needs.py`, with `_able_machines` in `src/kairos/floor/place.py`, and `tests/test_needs.py` checks them.
 
 ## Sessions in Claude's cloud
 

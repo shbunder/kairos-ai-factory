@@ -213,10 +213,13 @@ GROWN = (
     ('messages', 'lead', "TEXT NOT NULL DEFAULT 'orchestrator'"),
     # And of whom: somebody the owner invited. Empty, as all from before this: the owner.
     ('messages', 'person', "TEXT NOT NULL DEFAULT ''"),
+    # What a ticket needs of a machine, as plain words: its own, in place of its area's. Empty: none.
+    ('tickets', 'needs', "TEXT NOT NULL DEFAULT '[]'"),
 )
 
 JSON_FIELDS = {
     'blocked_by',
+    'needs',
     'covers',
     'data',
     'earlier',

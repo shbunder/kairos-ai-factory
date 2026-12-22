@@ -86,7 +86,7 @@ def test_the_report_shape_reminds_of_the_protocol(store: Store) -> None:
     PROTOCOL in src/kairos/__init__.py when they would misunderstand each other, then update the list here."""
     fields = {
         'name', 'kind', 'version', 'system', 'runner', 'protocol', 'trouble', 'agents', 'where', 'room',
-        'horae', 'plan', 'windows', 'signed_in_until', 'setup', 'repos', 'run_as', 'account',
+        'horae', 'plan', 'windows', 'signed_in_until', 'setup', 'repos', 'run_as', 'account', 'has',
     }  # fmt: skip
     assert set(machines._REPORT) == fields, (
         'The fields of a runner report changed. If hub and runner would now misunderstand each other, raise '

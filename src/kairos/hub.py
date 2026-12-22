@@ -25,6 +25,7 @@ from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
 from kairos.floor import ceilings, handout, orchestrator
 from kairos.floor import machines as floor_machines
+from kairos.floor import place as floor_place
 from kairos.floor import sessions as floor_sessions
 from kairos.front import Front
 from kairos.hub_api import (
@@ -262,6 +263,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             handout.hand_out,  # after the schedule, whose sessions go first; before the news of it
             orchestrator.wake,
             ceilings.tell_ceilings,
+            floor_place.tell_needs,
             orchestrator.tell_overturned,
             orchestrator.tell_answers,
             byhand.tidy,

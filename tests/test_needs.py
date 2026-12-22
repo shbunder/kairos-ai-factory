@@ -1,0 +1,160 @@
+"""Needs: a machine says what words it has, a ticket says what it needs, and work starts where all are."""
+
+import stat
+from pathlib import Path
+
+import pytest
+
+from kairos import needs, projects, tickets_write
+from kairos.errors import Refused
+from kairos.floor import machines, place, sessions, shared
+from kairos.store import Store
+from kairos.who import OWNER
+
+BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 1, 'has': ['linux', 'xcodebuild']}
+PLAIN = {'name': 'Plain', 'agents': ['claude-code'], 'room': 1, 'has': ['linux']}
+OLD = {'name': 'Old', 'agents': ['claude-code'], 'room': 1}  # a runner from before needs: it says no `has`
+
+
+def ticket(store: Store, project: str, key: str, **fields: object) -> None:
+    tickets_write.add(store, OWNER, project, 'Work', key=key, state='ready', **fields)
+
+
+def where(store: Store, id: str) -> str:
+    return shared.session(store, id)['machine']
+
+
+def test_a_ticket_starts_only_on_the_machine_that_has_its_program(store: Store, project: str) -> None:
+    sessions.hello(store, 'box', BOX)
+    sessions.hello(store, 'plain', PLAIN)
+    ticket(store, project, 'T-1', needs=['xcodebuild'])
+    one = sessions.start(store, OWNER, project, 'T-1')
+    assert where(store, one['id']) == 'box'
+
+
+def test_a_ticket_waits_with_a_sentence_while_the_machine_that_has_it_is_full(
+    store: Store, project: str
+) -> None:
+    sessions.hello(store, 'box', BOX)
+    sessions.hello(store, 'plain', PLAIN)
+    ticket(store, project, 'T-1', needs=['xcodebuild'])
+    ticket(store, project, 'T-2', needs=['xcodebuild'])
+    sessions.start(store, OWNER, project, 'T-1')
+    with pytest.raises(Refused, match='Box is full') as full:
+        sessions.start(store, OWNER, project, 'T-2')
+    assert 'the ticket can start when' in str(full.value)
+
+
+def test_a_ticket_waits_with_a_sentence_while_the_machine_that_has_it_is_off(
+    store: Store, project: str
+) -> None:
+    sessions.hello(store, 'box', BOX)
+    sessions.hello(store, 'plain', PLAIN)
+    store.set('machines', {'id': 'box'}, seen=0)  # it has not reported for a long time
+    ticket(store, project, 'T-1', needs=['xcodebuild'])
+    with pytest.raises(Refused, match='No machine that is on has xcodebuild'):
+        sessions.start(store, OWNER, project, 'T-1')
+
+
+def test_a_named_machine_without_the_program_is_refused(store: Store, project: str) -> None:
+    sessions.hello(store, 'box', BOX)
+    sessions.hello(store, 'plain', PLAIN)
+    ticket(store, project, 'T-1', needs=['xcodebuild'])
+    with pytest.raises(Refused, match='Plain does not have xcodebuild'):
+        sessions.start(store, OWNER, project, 'T-1', machine='plain')
+
+
+def test_when_no_machine_has_it_the_ticket_says_so(store: Store, project: str) -> None:
+    sessions.hello(store, 'plain', PLAIN)
+    ticket(store, project, 'T-1', needs=['docker'])
+    with pytest.raises(Refused, match='No machine has docker'):
+        sessions.start(store, OWNER, project, 'T-1')
+
+
+def test_the_owner_is_told_once_when_no_machine_has_it(store: Store, project: str) -> None:
+    sessions.hello(store, 'plain', PLAIN)
+    ticket(store, project, 'T-1', needs=['docker'])
+    place.tell_needs(store)
+    place.tell_needs(store)
+    asked = store.all("SELECT * FROM asks WHERE project = ? AND says = 'needs'", project)
+    assert [row['ticket'] for row in asked] == ['T-1']
+    sessions.hello(
+        store, 'plain', {**PLAIN, 'has': ['linux', 'docker']}
+    )  # a machine gets it: the question goes
+    place.tell_needs(store)
+    assert store.all("SELECT * FROM asks WHERE project = ? AND says = 'needs'", project) == []
+
+
+def test_a_ticket_without_needs_starts_on_a_runner_from_before_needs(store: Store, project: str) -> None:
+    sessions.hello(store, 'old', OLD)
+    ticket(store, project, 'T-1')
+    one = sessions.start(store, OWNER, project, 'T-1')
+    assert where(store, one['id']) == 'old'
+
+
+def test_a_runner_from_before_needs_gets_no_ticket_that_needs_a_word(store: Store, project: str) -> None:
+    sessions.hello(store, 'old', OLD)
+    ticket(store, project, 'T-1', needs=['linux'])
+    with pytest.raises(Refused, match='No machine has linux'):
+        sessions.start(store, OWNER, project, 'T-1')
+
+
+def test_an_area_gives_its_needs_to_its_tickets(store: Store, project: str) -> None:
+    sessions.hello(store, 'box', BOX)
+    sessions.hello(store, 'plain', PLAIN)
+    projects.update(store, OWNER, project, settings={'areas': {'ios': ['xcodebuild']}})
+    ticket(store, project, 'T-1', area='ios')
+    ticket(store, project, 'T-2', area='ios', needs=['linux'])  # its own needs take the area's place
+    one = sessions.start(store, OWNER, project, 'T-1')  # from the area: only box has xcodebuild
+    assert where(store, one['id']) == 'box'
+    two = sessions.start(store, OWNER, project, 'T-2')  # box is full, but this one needs only linux
+    assert where(store, two['id']) == 'plain'
+
+
+def test_the_hub_says_which_words_are_in_use(store: Store, project: str) -> None:
+    projects.update(store, OWNER, project, settings={'areas': {'ios': ['xcodebuild']}})
+    ticket(store, project, 'T-1', needs=['docker'])
+    assert needs.in_use(store) == ['docker', 'xcodebuild']
+
+
+@pytest.mark.parametrize('word', ['../evil', 'a/b', ' sh', '', 'x' * 80, 'two words'])
+def test_a_word_that_is_not_a_plain_name_is_refused(store: Store, project: str, word: str) -> None:
+    with pytest.raises(Refused):
+        ticket(store, project, 'T-1', needs=[word])
+    with pytest.raises(Refused):
+        projects.update(store, OWNER, project, settings={'areas': {'ios': [word]}})
+
+
+def test_the_runner_says_what_it_has_and_never_runs_a_program(tmp_path: Path) -> None:
+    marker = tmp_path / 'ran'
+    program = tmp_path / 'fakeprog'
+    program.write_text(f'#!/bin/sh\ntouch {marker}\n')
+    program.chmod(program.stat().st_mode | stat.S_IXUSR)
+    path = str(tmp_path)
+    words = ['fakeprog', 'missingprog', '../fakeprog', 'Bad Word', 'linux']
+    has = needs.has(words, {'PATH': path})
+    system = needs.system_word()
+    assert 'fakeprog' in has and 'missingprog' not in has and '../fakeprog' not in has
+    assert ('linux' in has) == (system == 'linux')
+    assert not marker.exists()
+
+
+def test_the_runner_looks_on_the_path_its_sessions_get(tmp_path: Path) -> None:
+    program = tmp_path / 'onlyhere'
+    program.write_text('#!/bin/sh\n')
+    program.chmod(program.stat().st_mode | stat.S_IXUSR)
+    assert 'onlyhere' not in needs.has(['onlyhere'], {'PATH': '/nonexistent'})
+    assert 'onlyhere' in needs.has(['onlyhere'], {'PATH': str(tmp_path)})
+
+
+def test_a_machine_may_answer_every_word_the_factory_asks(store: Store, project: str) -> None:
+    many = [f'tool{n}' for n in range(needs.TOTAL)]
+    sessions.hello(store, 'box', {**BOX, 'has': many})  # refused for its size, it would go dark
+    assert machines.machines(store)[0]['report']['has'] == many
+
+
+def test_the_runner_takes_only_plain_words_from_the_factory() -> None:
+    from kairos.runner.run import _words_of
+
+    assert _words_of({'words': ['linux', '../x', 3, 'docker']}) == ['linux', 'docker']
+    assert _words_of({}) == []  # a factory from before needs says none

@@ -1,12 +1,12 @@
 """Places: which machine or place a session goes to, and how full each machine is."""
 
-from kairos import crew, hearing, projects
+from kairos import asks, crew, hearing, needs, projects
 from kairos.errors import Refused
 from kairos.floor.machines import machines
 from kairos.floor.scene import Reason, Scene, Wish, _agent_full, _room, _takes
-from kairos.floor.shared import is_lead
+from kairos.floor.shared import apart, is_lead
 from kairos.store import Row, Store, now
-from kairos.who import Who
+from kairos.who import KAIROS, Who
 
 
 def _placed(store: Store, one: Row, every: list[Row]) -> Row:
@@ -29,23 +29,60 @@ def _needs_tools(settings: Row, role: str, scheduled: bool = False) -> bool:
     return scheduled or role == crew.CHALLENGER or crew.agent(settings, role)['lead']
 
 
+def _has(machine: Row, words: tuple[str, ...]) -> bool:
+    """Whether this machine has every need. A runner from before needs says none, so it has none."""
+    return set(words) <= set(machine['report'].get('has') or [])
+
+
+def _said_needs(words: tuple[str, ...]) -> str:
+    """The needs in words: `docker`, `docker and linux`, `a, b and c`."""
+    return ' and '.join(words) if len(words) <= 2 else f'{", ".join(words[:-1])} and {words[-1]}'
+
+
 def _able_machines(
-    every: list[Row], settings: Row, wish: str, role: str, scheduled: bool = False
+    every: list[Row],
+    settings: Row,
+    wish: str,
+    role: str,
+    scheduled: bool = False,
+    words: tuple[str, ...] = (),
 ) -> tuple[list[Row], str]:
-    """The one asked for, else the agent's own, the project's, or any that is on. Else why there is none."""
+    """The one asked for, else the agent's own, the project's, or any that is on. Else why there is none.
+    Only a machine that has every need of `words` counts: work never starts where a need is missing."""
+    if words and not any(_has(m, words) for m in every):
+        return [], f'No machine has {_said_needs(words)}: the ticket can start when one does.'
     name = wish or crew.agent(settings, role)['machine'] or settings['machine']
     if not name:
-        able = [m for m in every if m['on'] and not _agent_on(m, settings, role, scheduled)[1]]
-        if able:
-            return able, ''
-        agent = crew.program(settings, role)
-        outside = next((m for m in every if m['on'] and _far(m, agent)), None)
-        if outside and _needs_tools(settings, role, scheduled):  # the only program is outside the machine
-            return [], _no_tools(role, outside['report']['where'][agent]['place'])
-        return [], f'No machine with {agent} is on: the ticket can start when one is.'
+        return _any_machine(every, settings, role, scheduled, words)
+    return _named_machine(every, settings, name, role, scheduled, words)
+
+
+def _any_machine(
+    every: list[Row], settings: Row, role: str, scheduled: bool, words: tuple[str, ...]
+) -> tuple[list[Row], str]:
+    """Any machine that is on, has the agent and every need. Else why there is none."""
+    fit = [m for m in every if _has(m, words)]
+    able = [m for m in fit if m['on'] and not _agent_on(m, settings, role, scheduled)[1]]
+    if able:
+        return able, ''
+    agent = crew.program(settings, role)
+    outside = next((m for m in fit if m['on'] and _far(m, agent)), None)
+    if outside and _needs_tools(settings, role, scheduled):  # the only program is outside the machine
+        return [], _no_tools(role, outside['report']['where'][agent]['place'])
+    if words:
+        return [], f'No machine that is on has {_said_needs(words)}: the ticket can start when one is.'
+    return [], f'No machine with {agent} is on: the ticket can start when one is.'
+
+
+def _named_machine(
+    every: list[Row], settings: Row, name: str, role: str, scheduled: bool, words: tuple[str, ...]
+) -> tuple[list[Row], str]:
+    """The one machine asked for: it must exist, have every need, be on, and have the agent."""
     chosen = next((m for m in every if m['id'] == name), None)
     if chosen is None:
         return [], f'The machine {name} does not exist. Choose another one in the project settings.'
+    if not _has(chosen, words):
+        return [], f'{chosen["name"]} does not have {_said_needs(words)}: it can start on a machine that has.'
     if not chosen['on']:
         return [], f'{chosen["name"]} is off: the ticket can start when it is on.'
     why = _agent_on(chosen, settings, role, scheduled)[1]
@@ -143,11 +180,20 @@ def _check_agent(store: Store, project: str, role: str) -> None:
 
 def _place(here: Scene, wish: Wish) -> tuple[str, Reason | None]:
     """The machine this session goes to: of those it may go to, the first with a place. Else why none."""
-    return here.once(_place_for, here, wish.machine, wish.role, wish.line is not None)
+    return here.once(_place_for, here, wish.machine, wish.role, wish.line is not None, _needs_of(here, wish))
 
 
-def _place_for(here: Scene, wish: str, role: str, scheduled: bool) -> tuple[str, Reason | None]:
-    able, why = _able_machines(here.machines, here.settings, wish, role, scheduled)
+def _needs_of(here: Scene, wish: Wish) -> tuple[str, ...]:
+    """What the machine of a session must have: the needs of its ticket. A session on a schedule has none."""
+    if wish.line is not None or not wish.ticket.get('key'):
+        return ()
+    return tuple(needs.of(here.settings, wish.ticket))
+
+
+def _place_for(
+    here: Scene, wish: str, role: str, scheduled: bool, words: tuple[str, ...]
+) -> tuple[str, Reason | None]:
+    able, why = _able_machines(here.machines, here.settings, wish, role, scheduled, words)
     if why:
         return '', Reason('machine', why)
     takes = [m for m in able if _takes(m, here.project['repo'])]
@@ -186,3 +232,51 @@ def _add_session(
         'sessions', id=id, project=project, machine=place, role=role, name=name, state='queued', ours=1,
         branch=branch, people=list(who.people), lead_of='' if lead else None, started=now(), updated=now(),
     )  # fmt: skip
+
+
+def tell_needs(store: Store) -> None:
+    """One round, for each project that is not archived: the owner is asked once about each open ticket whose
+    needs no machine has all of. The question is taken away when it no longer holds, such as when a machine
+    gets the need, or the ticket's needs change. Told once is kept, so the same need is not asked again."""
+    every = machines(store)
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        project = row['id']
+        with apart(project):
+            settings = projects.get(store, project)['settings']
+            closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
+            wanted = {}
+            for ticket in store.all('SELECT * FROM tickets WHERE project = ?', project):
+                words = tuple(needs.of(settings, ticket))
+                if ticket['state'] not in closed and words and not any(_has(m, words) for m in every):
+                    wanted[ticket['key']] = words
+            for ask in store.all(
+                "SELECT * FROM asks WHERE project = ? AND says = 'needs' AND answered IS NULL", project
+            ):
+                if wanted.get(ask['ticket']) is None or ask['question'] != _needs_question(
+                    ask['ticket'], wanted[ask['ticket']]
+                ):
+                    store.run('DELETE FROM asks WHERE id = ?', ask['id'])
+                    store.tell(project, 'asks')
+            for key, words in wanted.items():
+                _ask_needs(store, project, key, words)
+
+
+def _needs_question(key: str, words: tuple[str, ...]) -> str:
+    said = _said_needs(words)
+    return f'{key} needs {said}, and no machine has all of them. Nothing starts on it until one does.'
+
+
+def _ask_needs(store: Store, project: str, key: str, words: tuple[str, ...]) -> None:
+    """Once for each ticket and what it needs: told is kept, so an answer or a removed question is not asked
+    again."""
+    mark = f'needs {key} {" ".join(words)}'
+    if store.one('SELECT 1 FROM marks WHERE project = ? AND name = ?', project, mark):
+        return
+    with store.change():
+        store.put('marks', ('project', 'name'), project=project, name=mark, value=now())
+        asks.add(
+            store, KAIROS, project, _needs_question(key, words),
+            'Give a machine the program, or change what the ticket needs. Until a machine has all of them,'
+            ' the ticket waits and nothing is started on it.',
+            ['Seen'], key, says='needs',
+        )  # fmt: skip
