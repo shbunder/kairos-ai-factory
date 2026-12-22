@@ -27,6 +27,10 @@ from pathlib import Path
 from typing import Any
 
 LIFE = 300.0  # seconds: no test needs a made-up agent longer. Then it writes its stacks and ends itself.
+# Claude Code counts a session from its first start, so a resumed session goes on from its count. Below,
+# each process counts from zero, and `tell` adds what the session had counted before this process.
+BEFORE = 0.0  # in dollars: what the session had counted when this process was started with --resume
+COUNTED: Path | None = None  # beside the log, per session: the count after the last result told
 
 
 def option(name: str) -> str:
@@ -34,6 +38,11 @@ def option(name: str) -> str:
 
 
 def tell(**what: object) -> None:
+    if 'total_cost_usd' in what:  # a result: what this process spent, on top of the session's count
+        total = BEFORE + float(what['total_cost_usd'])  # type: ignore[arg-type]
+        what['total_cost_usd'] = total
+        if COUNTED is not None:
+            COUNTED.write_text(str(total))
     print(json.dumps(what), flush=True)
 
 
@@ -389,7 +398,11 @@ def main() -> None:
     elif '--cloud' in sys.argv:
         cloud()
     else:
+        global BEFORE, COUNTED
         log = Path(os.environ['FAKE_LOG'])
+        session = option('--resume') or option('--session-id')
+        COUNTED = log.with_name(f'counted-{session}')
+        BEFORE = float(COUNTED.read_text()) if option('--resume') and COUNTED.exists() else 0.0
         # The prompt the runner gives, in a file: the role text, then the folder's memory. Claude Code reads
         # no CLAUDE.md of its own when no settings are named.
         read = Path(option('--append-system-prompt-file')).read_text()

@@ -20,8 +20,24 @@ NOTHING_FOLLOWS = 30.0
 BESIDE = 0.4  # seconds between looks at what the agent's helpers noted
 PATIENCE = 10.0  # for a program to end by itself, before it is killed
 PROGRAM = 'program'  # in its notes while its program runs: the number of that
+COUNTED = 'counted'  # in its notes: the total the agent counted for the session at its last turn's end
 
 type Tell = Callable[[str, Row], str]
+
+
+def turn_amount(counted: float, total: float) -> float:
+    """What a turn cost, from the total the agent counts for its session (from the first start, also after a
+    resume) and what that total was before the turn. An agent that counts from zero again has a smaller total:
+    then the whole of it is this turn."""
+    return total - counted if total >= counted else total
+
+
+def _counted_before(file: Path) -> float:
+    """What the agent had counted for the session, as the runner kept it; 0 when nothing is kept."""
+    try:
+        return float(file.read_text())
+    except (OSError, ValueError):
+        return 0.0
 
 
 @dataclass
@@ -48,7 +64,9 @@ class Running:
         self.trouble: str | None = None  # '' after a good turn; None before any
         self._quiet: float | None = None
         self.away = False  # its work goes on outside this machine
-        self._cost = 0.0
+        self._counted_file = order.notes / COUNTED
+        # A resumed session goes on from what the agent had counted: it does not count from zero again.
+        self._cost = _counted_before(self._counted_file) if order.resume else 0.0
         self._closing = False
         self._over = False  # the hub has nothing more for it: when the program ends, so does the session
         self._stopped = False
@@ -272,11 +290,15 @@ class Running:
             news |= {'address': heard.address, 'seen_as': heard.seen_as}
         news |= self._elsewhere(heard)
         if heard.turn_over:
-            # The agent counts from the start of its process: this turn's part is what it grew by. It has a
-            # mark of its own, so the hub counts it once however often it is told; the runner adds nothing.
-            part = {'mark': uuid.uuid4().hex, 'amount': max(0.0, heard.cost - self._cost)}
+            # The agent counts a session from its first start, resumed or not: this turn is what its total
+            # rose by. The turn has a mark of its own, so the hub counts it once however often it is told. The
+            # total is kept in the notes, so a runner that begins again goes on from it.
+            part = {'mark': uuid.uuid4().hex, 'amount': turn_amount(self._cost, heard.cost)}
             news |= {**self._turn_over(), 'costs': [part]}
-            self._cost = max(self._cost, heard.cost)
+            self._cost = heard.cost
+            kept = self._counted_file.with_suffix('.new')
+            kept.write_text(str(heard.cost))
+            kept.replace(self._counted_file)
             self.trouble = heard.trouble
             self._quiet = time.monotonic()
         return news

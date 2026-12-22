@@ -96,7 +96,7 @@ function Session({ id, project, overview, ask }) {
     <div class="row dim" style="padding:8px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;gap:4px 18px;font-size:12px">
       <span class=${s.state === 'waiting' ? 'c-bronze' : ''}>${STATE_WORDS[s.state]}${s.state === 'waiting' && s.waiting ? `: ${s.waiting}` : ''}</span><${Where} machines=${overview.machines} id=${s.machine} place=${s.place} />
       ${s.branch && html`<span class="row mono" style="gap:5px"><${Icon} name="git-branch" size=${13} />${s.branch}</span>`}
-      <span title="How long it ran">${lasted(s.started, over ? s.updated : undefined)}</span>${s.cost > 0 && html`<span title="What this would cost at API prices. A Claude plan is not billed this way.">$${s.cost.toFixed(2)} at API prices</span>`}
+      <span title="How long it ran">${lasted(s.started, over ? s.updated : undefined)}</span>${s.cost > 0 && html`<span title="What Claude Code reckons this would cost at API prices. A Claude plan is not billed this way.">$${s.cost.toFixed(2)} at API prices</span>`}
       ${s.folder && html`<span class="row mono" style="gap:5px;overflow-wrap:anywhere"><${Icon} name="folder" size=${13} />${s.folder}</span>`}
       ${s.address && html`<span class="row" style="gap:5px"><${Icon} name="cloud" size=${13} /><span>Its name in the app: <b>${s.seen_as || 'without a name'}</b></span></span>`}</div>
     <div class="log" ref=${log} onScroll=${(e) => { atEnd.current = e.target.scrollHeight - e.target.scrollTop - e.target.clientHeight < 60; }}>

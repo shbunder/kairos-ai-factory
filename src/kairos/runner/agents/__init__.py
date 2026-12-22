@@ -50,7 +50,7 @@ class Heard:
     read: list[str] = field(default_factory=list)  # the agent read these messages just now, by their ids
     took: bool = False  # the agent itself did or said this, with all that it had read before
     own: bool = False  # with `turn_over`: the agent began that turn by itself, so it answers no message
-    cost: float = 0  # what this process has cost so far, in dollars
+    cost: float = 0  # in dollars: what the agent counts for the session, from its first start
     address: str = ''  # where the agent's own app shows this session, and the name it has there
     seen_as: str = ''
     trouble: str = ''  # something wrong with the machine's sign-in, for its owner
