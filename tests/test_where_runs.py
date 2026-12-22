@@ -120,11 +120,10 @@ def test_a_machine_that_does_not_take_the_repository_is_passed_over(store: Store
     assert floor_place._place(here, scene.Wish(scene.NO_TICKET, OWNER, 'builder', ''))[0] == 'bbb'
 
 
-def test_a_line_of_the_horae_names_a_machine_and_no_place_outside_it(store: Store, project: str) -> None:
+def test_a_line_of_the_horae_takes_a_machine_with_its_own_program_and_no_place_outside_it(
+    store: Store, project: str
+) -> None:
     floor_sessions.hello(store, 'box', BOX)
     _set(store, project, agent='claude-cloud')
-    docs.save(store, OWNER, project, f'roles/{ROLE}', 'See whether the documents hold.')
-    one = schedule.add(store, OWNER, project, {'name': 'Docs check', 'role': ROLE, 'machine': 'box'})
-    assert one['machine'] == 'box'
-    with pytest.raises(Refused):
-        schedule.add(store, OWNER, project, {'name': 'Docs', 'role': ROLE, 'machine': 'nowhere'})
+    id = _line(store, project)  # a line names no machine: Box is the one that runs its own program
+    assert shared.session(store, id)['machine'] == 'box' and _place(store, id, project) == ''

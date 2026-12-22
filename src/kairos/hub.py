@@ -258,8 +258,9 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             floor_board.tell_nobody,  # before the news of the round, which may wake the orchestrator with it
             schedule.hold,
             schedule.give_up,
-            schedule.start,  # before the tickets, which would take each place that comes free
-            handout.hand_out,  # after the schedule, whose sessions go first; before the news of it
+            schedule.start,  # before the tickets: a line late by half its rhythm goes before new builds
+            handout.hand_out,  # the tickets: a due line that is not late yet waits for them, as it should
+            schedule.start,  # again: a line that waited for a review or a build that has just started
             orchestrator.wake,
             ceilings.tell_ceilings,
             floor_place.tell_needs,

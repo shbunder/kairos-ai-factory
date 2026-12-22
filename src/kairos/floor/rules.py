@@ -4,15 +4,15 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 
-from kairos import crew, projects, tickets, tickets_write
+from kairos import crew, projects, shares, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor.machines import machines, one_machine
 from kairos.floor.place import _place
 from kairos.floor.scene import Reason, Scene, Wish, _ticket_full
-from kairos.floor.shared import AT_WORK, OVER, RAISE
+from kairos.floor.shared import AT_WORK, DAY, OVER, RAISE
 from kairos.floor.words import _role_for, role_text
 from kairos.store import Row, Store, now
-from kairos.who import KAIROS, MEMBER, Who
+from kairos.who import KAIROS, MEMBER, OWNER, Who
 
 PLAN_FULL = 90  # percent of the Claude plan; above it no orchestrator is woken and no schedule starts
 PLAN_LOW = 75  # percent of the Claude plan from which it is running low: reviews go before new builds
@@ -63,6 +63,75 @@ def _run_before(here: Scene, wish: Wish) -> Reason | None:
     ):
         return None
     return Reason('before', 'The one before it is still at work: it can start when that one is over.')
+
+
+HALF_RHYTHM = {
+    'day': DAY / 2,
+    'week': 3.5 * DAY,
+    'month': DAY * 365.25 / 24,
+}  # a line late by this goes first
+
+
+def is_late(line: Row, at: float) -> bool:
+    """A line of the Horae late by half its own rhythm: it goes before new builds, but not before a review
+    or a landing. Measured from the moment it was due, so one with a fixed hour is never before that hour."""
+    return at - line['due'] > HALF_RHYTHM[line['every']]
+
+
+def _ticket_wants_place(here: Scene, wish: Wish) -> Reason | None:
+    """A line of the Horae waits while a ticket that could start takes the same place: the ticket goes first.
+    A line that is late goes before new builds, so only a review or a landing holds it then. The place is the
+    one the rule for a ticket picks, as it is for a ticket: so a ticket of any project that gets a place from
+    Kairos counts."""
+    place = _place(here, wish)[0]
+    if not place:
+        return None
+    late = is_late(wish.line or {}, now())
+    found = _ticket_that_wants(here.store, place, reviews_only=late)
+    if not found:
+        return None
+    key, project, name = found
+    who = key if project == here.id else f'{project}/{key}'
+    if late:
+        return Reason(
+            'wants',
+            f'It is late, so it goes before new builds, but it waits for {who}, a review or a landing that'
+            f' can start on {name} now.',
+        )
+    return Reason('wants', f'It waits for {who}, which can start on {name} now: it goes after that ticket.')
+
+
+def _ticket_that_wants(store: Store, place: str, reviews_only: bool) -> tuple[str, str, str] | None:
+    """The first ticket that Kairos hands out work to, that could start now and whose place is `place`: its
+    key, its project, and the name of the machine. With `reviews_only`, only a review or a landing counts."""
+    given = shares.of(store)
+    for row in store.all('SELECT id FROM projects WHERE archived = 0 ORDER BY id'):
+        project = row['id']
+        if given.get(project, 0) <= 0:  # a project at 0% starts nothing by itself
+            continue
+        try:
+            settings = projects.get(store, project)['settings']
+        except Exception as problem:  # broken settings keep no place of the others: their own rules say so
+            print(f'kairos: {project}: its settings do not read: {problem!r}', flush=True)
+            continue
+        if not settings['coordinator']:
+            continue
+        here, builders = Scene(store, project), tickets.builder_roles(settings)
+        for ticket in tickets.board(store, OWNER, project):
+            role = _role_for(settings, ticket)
+            if (reviews_only and role in builders) or not _could_start(here, ticket):
+                continue
+            if _place(here, Wish(ticket, KAIROS, role))[0] == place:
+                return ticket['key'], project, one_machine(store, place)['name']
+    return None
+
+
+def _could_start(here: Scene, ticket: Row) -> bool:
+    """Whether Kairos would start a session on this ticket now: nothing holds it, nobody works on it yet."""
+    if ticket['session'] or here.column.get(ticket['state']) == 'closed':
+        return False
+    why = why_not(here, Wish(ticket, KAIROS, _role_for(here.settings, ticket)))
+    return why is not None and why.rule == FREE
 
 
 UNTAKEN = 10  # findings of one line that nobody took up: with so many it does not start
@@ -433,7 +502,7 @@ HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
 # The same for a session on a schedule, which has no ticket.
 RUN_STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
     _is_archived, _no_role, _run_before, _keeps_failing, _findings_wait, _no_machine, _one_at_a_time,
-    _day_is_full, _agent_is_busy, _plan_holds,
+    _ticket_wants_place, _day_is_full, _agent_is_busy, _plan_holds,
 )  # fmt: skip
 
 

@@ -223,6 +223,11 @@ GROWN = (
     ('schedule', 'days', 'INTEGER NOT NULL DEFAULT 7'),
     ('schedule', 'by', "TEXT NOT NULL DEFAULT ''"),
     ('schedule', 'again', 'REAL NOT NULL DEFAULT 0'),
+    # Of a line of the schedule: why it last waited for a place, as the page says it. Empty: nothing did.
+    ('schedule', 'waited', "TEXT NOT NULL DEFAULT ''"),
+    # Of one on a schedule: when its line was due, and why it waited, when it started. NULL: not due.
+    ('sessions', 'was_due', 'REAL'),
+    ('sessions', 'waited', "TEXT NOT NULL DEFAULT ''"),
     # What a ticket needs of a machine, as plain words: its own, in place of its area's. Empty: none.
     ('tickets', 'needs', "TEXT NOT NULL DEFAULT '[]'"),
 )

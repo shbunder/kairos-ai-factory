@@ -30,7 +30,7 @@ from kairos import (
 )
 from kairos.door import Door
 from kairos.errors import Refused
-from kairos.floor import jobs, scene, shared
+from kairos.floor import handout, jobs, rules, scene, shared
 from kairos.floor import orchestrator as floor_orchestrator
 from kairos.floor import place as floor_place
 from kairos.floor import runs as floor_runs
@@ -42,7 +42,7 @@ from kairos.runner.workspace import Workspaces
 from kairos.settings import Settings
 from kairos.store import Row, Store, now
 from kairos.tools import make_tools
-from kairos.who import OWNER, Who, make_key, who_has
+from kairos.who import OWNER, Who, who_has
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
 HOUR = 3600.0
@@ -123,7 +123,7 @@ def test_the_list_is_empty_and_only_the_owner_changes_it(hub: Hub, people: Peopl
         {'name': ' '}, {'name': 'a\nb'}, {'role': 'nobody-wrote-it'}, {'role': 'orchestrator'},
         {'every': 'hour'}, {'day': 7}, {'every': 'month', 'day': 31},
         {'every': 'month', 'day': 0}, {'at': '6:00'}, {'at': '24:00'}, {'zone': 'Nowhere/Here'},
-        {'zone': '../passwd'}, {'machine': 'none'}, {'minutes': 0}, {'minutes': 2000}, {'cost': -1.0},
+        {'zone': '../passwd'}, {'minutes': 0}, {'minutes': 2000}, {'cost': -1.0},
         {'cost': float('nan')},
     ],
 )  # fmt: skip
@@ -251,10 +251,13 @@ def test_an_open_list_is_told_once_for_each_change(box: Store) -> None:
 # The limits that hold for every session
 
 
-def test_it_goes_to_the_machine_of_its_line(box: Store) -> None:
+def test_a_line_has_no_machine_of_its_own_so_its_place_is_chosen_as_for_a_ticket(box: Store) -> None:
     floor_sessions.hello(box, 'aaa', {**BOX, 'name': 'First'})
     floor_sessions.hello(box, 'other', {**BOX, 'name': 'Other'})
-    assert run(box, machine='other')['machine'] == 'other'
+    for machine in ('box', 'aaa'):  # so that the most free places are on 'other'
+        box.add('sessions', id=f'busy-{machine}', ours=1, role='builder', project='thing', machine=machine,
+                state='working', started=now(), updated=now())  # fmt: skip
+    assert run(box, machine='aaa')['machine'] == 'other'  # a machine named on a line is not read
     assert [job['kind'] for job in jobs.take(box, 'other')] == ['start']
     assert jobs.take(box, 'aaa') == jobs.take(box, 'box') == []
 
@@ -648,11 +651,9 @@ def test_with_the_stand_in_it_adds_a_finding_and_can_not_move_or_push(
     go: Callable[..., Floor], repo: Any
 ) -> None:
     it = go()
-    other = make_key(it.store, 'machine', 'aaa')  # on, and it would be the first
-    assert other and floor_sessions.hello(it.store, 'aaa', {**BOX, 'repos': ['*']}) is None
     tickets_write.add(it.store, OWNER, 'thing', 'Work', key='T-1')
     before = git(repo, 'rev-parse', 'main')
-    one = run(it.store, name='please look round', machine='box')
+    one = run(it.store, name='please look round')
     did = json.loads(it.reaches(one['id'], 'ended')['said'])
     assert json.loads(did['finding'])['key'] == 'T-2'
     assert 'adds findings and comments' in did['move']
@@ -1032,18 +1033,105 @@ class Once(threading.Event):
         return self.asked > 1
 
 
-def test_a_place_that_comes_free_goes_to_the_run_that_waits_and_not_to_a_ticket(box: Store) -> None:
-    """Kairos hands out tickets in the same round as it starts the schedule, and the schedule goes first."""
+def _contest(box: Store) -> None:
+    """One place on Box, free, and a ticket ready for it: the place is the ticket's, when a round comes."""
     floor_sessions.hello(box, 'box', {**BOX, 'room': 1})
     projects.update(box, OWNER, 'thing', settings={'coordinator': True})
-    box.add('sessions', id='busy', ours=1, role='builder', project='thing', machine='box', state='working',
-            started=now(), updated=now())  # fmt: skip
-    line(box)
     tickets_write.add(box, OWNER, 'thing', 'Work', key='T-1', state='ready')
+
+
+def _runs(box: Store) -> list[Row]:
+    return box.all(
+        "SELECT * FROM sessions WHERE schedule IS NOT NULL AND state IN ('queued', 'starting', 'working')"
+    )
+
+
+def test_a_due_line_waits_while_a_ticket_wants_the_place_and_starts_when_none_does(box: Store) -> None:
+    _contest(box)
+    line(box)  # due, and not late: a minute since its time
+    _tick(box, Once(), 0)  # the ticket comes first
+    assert tickets.get(box, 'thing', 'T-1')['session'] is not None
+    assert _runs(box) == [] and 'is full' in why(box)
+    ticket = tickets.get(box, 'thing', 'T-1')['session']
+    box.set('sessions', {'id': ticket}, state='ended')  # the ticket is over: no ticket wants the place now
     _tick(box, Once(), 0)
-    assert 'is full' in why(box) and tickets.get(box, 'thing', 'T-1')['session'] is None
+    assert len(_runs(box)) == 1
+
+
+def test_a_due_line_says_which_ticket_it_waits_for(box: Store) -> None:
+    _contest(box)
+    line(box)
+    assert why(box) == 'It waits for T-1, which can start on Box now: it goes after that ticket.'
+    assert schedule.start(box) == []  # and it does not take the place itself
+    assert tickets.get(box, 'thing', 'T-1')['session'] is None
+
+
+def test_a_due_line_waits_for_a_ticket_of_another_project_that_could_start_on_its_place(box: Store) -> None:
+    projects.create(box, OWNER, 'alpha', 'Alpha', '', REPO.replace('thing', 'alpha'), {'prefix': 'A'})
+    projects.update(box, OWNER, 'alpha', settings={'coordinator': True})
+    floor_sessions.hello(box, 'box', {**BOX, 'room': 1})
+    tickets_write.add(box, OWNER, 'alpha', 'Other work', key='A-1', state='ready')
+    line(box)
+    assert schedule.start(box) == []
+    assert why(box) == 'It waits for alpha/A-1, which can start on Box now: it goes after that ticket.'
+
+
+def test_a_line_late_by_half_its_rhythm_goes_before_a_new_build(box: Store) -> None:
+    _contest(box)
+    line(box, every='day', due=-0.6 * shared.DAY)  # late by more than half a day
+    _tick(box, Once(), 0)
+    assert len(_runs(box)) == 1 and tickets.get(box, 'thing', 'T-1')['session'] is None
+
+
+def test_a_late_line_does_not_go_before_a_review_that_can_start(box: Store) -> None:
+    _contest(box)
+    tickets_write.add(box, OWNER, 'thing', 'Built', key='T-2', state='built')
+    line(box, every='day', due=-0.6 * shared.DAY)
+    assert schedule.start(box) == [] and 'a review or a landing' in why(box)
+    _tick(box, Once(), 0)  # the review takes the one place, and the line still waits
+    assert tickets.get(box, 'thing', 'T-2')['session'] is not None
+    assert _runs(box) == [] and 'is full' in why(box)
+
+
+def test_a_line_is_late_by_half_its_rhythm_and_no_more(box: Store) -> None:
+    assert not rules.is_late({'every': 'day', 'due': 0.0}, 0.4 * shared.DAY)
+    assert rules.is_late({'every': 'day', 'due': 0.0}, 0.6 * shared.DAY)
+    assert not rules.is_late({'every': 'week', 'due': 0.0}, 3 * shared.DAY)
+    assert rules.is_late({'every': 'week', 'due': 0.0}, 4 * shared.DAY)
+
+
+def test_a_line_with_a_fixed_hour_never_starts_before_that_hour(box: Store) -> None:
+    docs.save(box, OWNER, 'thing', 'roles/docs-check', 'Look.')
+    one = schedule.add(
+        box, OWNER, 'thing', {'name': 'Morning', 'role': 'docs-check', 'every': 'day', 'at': '06:00'}
+    )
+    assert datetime.fromtimestamp(one['due'], ZoneInfo('UTC')).strftime('%H:%M') == '06:00'
+    assert one['due'] > now()
+    floor_sessions.hello(box, 'box', BOX)
+    assert schedule.start(box) == []
+
+
+def test_what_a_line_uses_counts_for_its_project(box: Store) -> None:
+    before = handout.use(box).get('thing', 0.0)
+    run(box)
+    assert handout.use(box)['thing'] > before
+
+
+def test_a_session_that_starts_late_says_when_its_time_was_and_why_it_waited(box: Store) -> None:
+    floor_sessions.hello(box, 'box', {**BOX, 'room': 1})
+    box.add('sessions', id='busy', ours=1, role='builder', project='thing', machine='box',
+            state='working', started=now(), updated=now())  # fmt: skip
+    one = line(box, due=-2 * HOUR)
+    assert schedule.start(box) == []
     box.set('sessions', {'id': 'busy'}, state='ended')
-    _tick(box, Once(), 0)
-    (run,) = box.all("SELECT * FROM sessions WHERE schedule != '' AND schedule IS NOT NULL")
-    assert run['state'] in shared.AT_WORK
-    assert tickets.get(box, 'thing', 'T-1')['session'] is None  # it waits: the one place is the run's
+    assert len(schedule.start(box)) == 1
+    (row,) = schedule.every(box, OWNER, 'thing')['lines']
+    assert row['last']['late']['due'] == one['due']
+    assert row['last']['late']['by'] >= 2 * HOUR - 5
+    assert 'Box is full' in row['last']['late']['why']
+
+
+def test_a_session_on_time_says_nothing_of_lateness(box: Store) -> None:
+    run(box, due=-5)
+    (row,) = schedule.every(box, OWNER, 'thing')['lines']
+    assert row['last']['late'] is None

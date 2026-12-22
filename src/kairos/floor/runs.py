@@ -22,7 +22,8 @@ def why_no_run(store: Store, line: Row) -> Reason | None:
 
 
 def _wish_of(line: Row) -> Wish:
-    return Wish(NO_TICKET, KAIROS, line['role'], line['machine'], line)
+    """The place is chosen as for a ticket: a line has no machine of its own."""
+    return Wish(NO_TICKET, KAIROS, line['role'], '', line)
 
 
 def start_run(store: Store, line: Row) -> Row:
@@ -35,7 +36,9 @@ def start_run(store: Store, line: Row) -> Row:
         place = _place(here, wish)[0]
         _add_session(store, KAIROS, id, project, place, role, line['name'], '')
         most = {'minutes': line['minutes'], 'cost': line['cost'], 'findings': line['findings']}
-        store.set('sessions', {'id': id}, schedule=line['id'], most=most)
+        store.set(
+            'sessions', {'id': id}, schedule=line['id'], most=most, was_due=line['due'], waited=line['waited']
+        )
         _tell(store, session(store, id), 'start', _run_prompt(here, line), [], branch='', folder='')
         called = one_machine(store, place)['name']
         tickets.note(store, project, None, 'run', f'{line["name"]} starts on {called}, as scheduled', KAIROS)

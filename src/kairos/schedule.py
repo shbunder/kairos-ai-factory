@@ -1,18 +1,19 @@
 """The Horae, sessions on a schedule: the regular upkeep of a project, with no ticket written that day.
 
-Each line of the list says which role, what to look for, how often, on which machine and the most it may
-use. The owner changes it, and within what the owner allows in the project's settings the orchestrator and a
-session the owner opened. `due` is the next time. It moves on only when a session started: so one that was
-missed, or had to wait for a place, is done once, however often its time came by meanwhile.
+Each line of the list says which role, what to look for, how often, at what time and the most it may use. The
+machine is chosen for each session as for a ticket (see *Where work runs*). The owner changes the list, and
+within what the owner allows in the project's settings the orchestrator and a session the owner opened.
+`due` is the next time. It moves on only when a session started: so one that was missed, or had to wait for
+a place, is done once, however often its time came by meanwhile.
 
-What keeps one from starting is said in floor/rules.py, with the same limits as for a ticket. What one may
-do is
-said in who.py and tickets.py: it adds findings and comments, and no more findings than its line says. A
-finding of it that nobody took up is given up here, after the days of its line.
+What keeps one from starting is said in floor/rules.py, with the same limits as for a ticket: a due line waits
+while a ticket that could start wants its place, and one late by half its rhythm goes before new builds, but
+not before a review or a landing. What one may do is said in who.py and tickets.py: it adds findings and
+comments, and no more findings than its line says. A finding of it that nobody took up is given up here, after
+the days of its line.
 """
 
 import re
-from contextlib import suppress
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock
 from zoneinfo import ZoneInfo
@@ -26,12 +27,13 @@ from kairos.given import Shape
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, OWNER, Who
 
-# `day`: of the week, 0 is Monday, or of the month. `at`: such as 06:30, in the time zone `zone`. `machine`:
-# empty is where the role or the project runs. `cost`: in dollars, as Claude counts it; 0 is no such limit.
-# `look`: what this one looks for, beside what its role says. `findings`: the most one session of it adds.
-# `days`: after so many a finding of it that nobody took up is given up; 0 is never.
+# `day`: of the week, 0 is Monday, or of the month. `at`: such as 06:30, in the time zone `zone`. There is no
+# machine of a line: the place is chosen for each session as for a ticket. `cost`: in dollars, as Claude
+# counts
+# it; 0 is no such limit. `look`: what this one looks for, beside what its role says. `findings`: the most one
+# session of it adds. `days`: after so many a finding of it that nobody took up is given up; 0 is never.
 SHAPE: Shape = {
-    'name': str, 'role': str, 'look': str, 'every': str, 'day': int, 'at': str, 'zone': str, 'machine': str,
+    'name': str, 'role': str, 'look': str, 'every': str, 'day': int, 'at': str, 'zone': str,
     'minutes': int, 'cost': float, 'findings': int, 'days': int,
 }  # fmt: skip
 A_WEEK = {'day': 7.0, 'week': 1.0, 'month': 12 * 7 / 365.25}
@@ -41,7 +43,6 @@ START: Row = {
     'day': 0,
     'at': '06:00',
     'zone': 'UTC',
-    'machine': '',
     'minutes': 60,
     'cost': 0.0,
     'look': '',
@@ -49,6 +50,7 @@ START: Row = {
     'days': 7,
 }
 LONGEST = 24 * 60
+LATE_SAID = 60.0  # seconds after its time from which the page says that a session started late
 LOOK = 4000  # signs of what to look for
 FINDINGS = 5  # the most one session adds, whatever its line says
 DAYS_KEPT = 90
@@ -94,15 +96,19 @@ def _stuck(store: Store, line: Row) -> bool:
 
 
 def _last(store: Store, line: Row) -> Row | None:
-    """`reached`: the limit it used all of, in words; empty when it did not."""
+    """`reached`: the limit it used all of, in words; empty when it did not. `late`: how far after its time it
+    started, and why it waited; None when it was on time."""
     row = store.one(
-        'SELECT id, state, started, updated, most FROM sessions WHERE project = ? AND schedule = ?'
-        ' ORDER BY started DESC LIMIT 1',
+        'SELECT id, state, started, updated, most, was_due, waited FROM sessions WHERE project = ?'
+        ' AND schedule = ? ORDER BY started DESC LIMIT 1',
         line['project'],
         line['id'],
     )
     if row:
         row['reached'] = row.pop('most').get('reached', '')
+        due, waited = row.pop('was_due'), row.pop('waited')
+        late = due is not None and row['started'] - due >= LATE_SAID
+        row['late'] = {'due': due, 'by': row['started'] - due, 'why': waited} if late else None
     return row
 
 
@@ -121,7 +127,17 @@ def add(store: Store, who: Who, project: str, given: Row) -> Row:
     with store.change():
         _check_allowed(store, who, project, [*_lines(store, project), line], line)
         by = _by(who)
-        store.add('schedule', project=project, id=id, **line, by=by, due=next_time(line, now()), made=now())
+        # `machine`: the column of older lists; a line has none of its own now, so it stays empty.
+        store.add(
+            'schedule',
+            project=project,
+            id=id,
+            **line,
+            machine='',
+            by=by,
+            due=next_time(line, now()),
+            made=now(),
+        )
         tickets.note(store, project, None, 'project', f'On the schedule now: {_said(line)}', who)
     store.tell(project, 'schedule')
     return get(store, project, id)
@@ -261,8 +277,6 @@ def _check(store: Store, project: str, line: Row) -> None:
     if line['role'] == crew.CHALLENGER:
         raise Refused('A challenger is asked for on a document, not on a schedule. Choose another role.')
     floor_words.role_text(store, project, line['role'])  # it says so when there is none
-    if line['machine']:
-        machines.one_machine(store, line['machine'])
     if line['every'] not in DAYS:
         raise Refused(f'How often is one of: {", ".join(DAYS)}.')
     if line['every'] != 'day' and line['day'] not in DAYS[line['every']]:
@@ -333,16 +347,29 @@ def start(store: Store) -> list[str]:
         if given.get(row['project'], 0) == 0:  # a project at 0% starts nothing by itself: its lines wait
             continue
         # In one step, so that it starts once, also when two look at the same moment.
-        with shared.apart(row['project']), suppress(Refused), store.change():
-            line = get(store, row['project'], row['id'])
-            if line['due'] <= now():
-                due = next_time(line, now())
-                id = runs.start_run(store, line)['id']
-                store.set('schedule', {'project': line['project'], 'id': line['id']}, due=due)
-                started.append(id)
+        with shared.apart(row['project']):
+            try:
+                with store.change():
+                    line = get(store, row['project'], row['id'])
+                    if line['due'] <= now():
+                        due = next_time(line, now())
+                        id = runs.start_run(store, line)['id']
+                        store.set(
+                            'schedule', {'project': line['project'], 'id': line['id']}, due=due, waited=''
+                        )
+                        started.append(id)
+            except Refused as no:  # what holds it is said on the list, and kept for when it starts late
+                _waited(store, row['project'], row['id'], no.said)
     for project in {row['project'] for row in store.all('SELECT project FROM schedule') if started}:
         store.tell(project, 'schedule')
     return started
+
+
+def _waited(store: Store, project: str, id: str, said: str) -> None:
+    """Keeps why a due line waits, so a session that starts late can say why. Written when that changes."""
+    if get(store, project, id)['waited'] != said:
+        with store.change():
+            store.set('schedule', {'project': project, 'id': id}, waited=said)
 
 
 def tell_reasons(store: Store, told: dict[str, list[tuple[str, str]]]) -> None:
