@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from kairos import PROTOCOL, __version__
+from kairos import PROTOCOL, __version__, needs
 from kairos.errors import Refused
 from kairos.projects import repo_key
 from kairos.runner import machine, reading, slots
@@ -129,6 +129,12 @@ def is_report(body: Any) -> bool:
     return isinstance(body, dict) and isinstance(body.get('repos'), list)
 
 
+def _words_of(told: Row) -> list[str]:
+    """The needs the factory names in its answer. A factory from before needs names none."""
+    words = told.get('words')
+    return [word for word in words if needs.plain(word)] if type(words) is list else []
+
+
 def is_jobs(body: Any) -> bool:
     return isinstance(body, list) and all(
         isinstance(job, dict) and 'id' in job and 'kind' in job for job in body
@@ -240,6 +246,7 @@ class Runner:
         self._fetched: dict[str, float] = {}
         self._setup: dict[str, Row] = {}  # per repository: can this machine fetch it, and push to it
         self._projects: list[Row] = []
+        self._words: list[str] = []  # the needs the factory names, as its last answer gave them
         self._lean_since: float | None = None  # when the factory last refused the full report, if it did
         self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
         self._keys: set[str] = {config.key}  # every key this runner was given: none may reach its log
@@ -667,6 +674,9 @@ class Runner:
             # Each coding agent: whether it works outside this machine, and what that place is called.
             'where': {k: {'far': a.far, 'place': a.place} for k, a in offered.items()},
             'repos': list(self.config.repos),  # so that the hub gives it nothing it would refuse
+            # Which of the needs the factory names this machine has: its system, or a program on the path of
+            # its sessions. Only looked for, never run.
+            'has': needs.has(self._words, self.config.session_environment()),
             'setup': self._setup,
             **self._state,
         }
@@ -679,6 +689,7 @@ class Runner:
                 told |= {'sessions': others, 'looked': looked}
             told = self._post_report(told)
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
+            self._words = _words_of(told)
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
             threading.Thread(target=self._look_at_plan, daemon=True).start()

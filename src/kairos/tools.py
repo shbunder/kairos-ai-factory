@@ -206,10 +206,13 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         priority: int = 3,
         blocked_by: list[str] | None = None,
         assignee: str = '',
+        needs: list[str] | None = None,
         project: str = '',
     ) -> Row:
         """Adds a ticket: type story, bug, finding or task; priority 1 (first) to 5. `key` only when
         the ticket already had one. Without a state it starts in the backlog. `search` first: no doubles.
+        `needs`: the systems and programs it needs, such as `linux` or `docker`: it starts only where all are
+        (left out, its area's needs count).
 
         A session Kairos started adds in the first state only. Nobody adds in a closed state, or past a
         state's limit.
@@ -219,6 +222,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         fields = {
             'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone, 'area': area,
             'priority': priority, 'blocked_by': blocked_by or [], 'assignee': assignee,
+            'needs': needs or [],
         }  # fmt: skip
         made = tickets_write.add(store, me, id, title, key, state, **fields)
         return _brief(made)
@@ -250,14 +254,16 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         blocked_by: list[str] | None = None,
         branch: str | None = None,
         assignee: str | None = None,
+        needs: list[str] | None = None,
         project: str = '',
     ) -> Row:
         """Changes what a ticket says. Only what you give changes. `assignee`: who it is for: an agent's
-        id, a person's such as `@owner`, or '' for whoever is next where it stands."""
+        id, a person's such as `@owner`, or '' for whoever is next where it stands. `needs`: the systems and
+        programs it needs, instead of its area's; [] for none of its own."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
             'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch,
-            'assignee': assignee,
+            'assignee': assignee, 'needs': needs,
         }  # fmt: skip
         return _brief(tickets_write.edit(store, who(), here(project), key, **fields))
 
