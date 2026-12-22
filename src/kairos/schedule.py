@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock
 from zoneinfo import ZoneInfo
 
-from kairos import crew, projects, tickets, tickets_move
+from kairos import crew, projects, shares, tickets, tickets_move
 from kairos.errors import Refused, missing
 from kairos.floor import ceilings, machines, runs, shared
 from kairos.floor import sessions as floor_sessions
@@ -324,11 +324,14 @@ def _is_day(line: Row, here: date) -> bool:
 def start(store: Store) -> list[str]:
     """One round: starts what is due, the longest due first. What cannot start now is looked at again."""
     started = []
+    given = shares.of(store)
     for row in store.all(
         'SELECT s.project, s.id FROM schedule s JOIN projects p ON p.id = s.project'
         ' WHERE s.due <= ? AND p.archived = 0 ORDER BY s.due, s.rowid',
         now(),
     ):
+        if given.get(row['project'], 0) == 0:  # a project at 0% starts nothing by itself: its lines wait
+            continue
         # In one step, so that it starts once, also when two look at the same moment.
         with shared.apart(row['project']), suppress(Refused), store.change():
             line = get(store, row['project'], row['id'])

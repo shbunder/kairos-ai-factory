@@ -13,10 +13,21 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from conftest import AGENT, Floor, Hub, People, git, listening, until
+from conftest import AGENT, REPO, Floor, Hub, People, git, listening, until
 from test_boundaries import call
 
-from kairos import asks, docs, projects, schedule, spoken, tickets, tickets_claim, tickets_move, tickets_write
+from kairos import (
+    asks,
+    docs,
+    projects,
+    schedule,
+    shares,
+    spoken,
+    tickets,
+    tickets_claim,
+    tickets_move,
+    tickets_write,
+)
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.floor import jobs, scene, shared
@@ -169,6 +180,17 @@ def test_one_starts_at_its_time_and_not_before(box: Store) -> None:
     box.set('schedule', {'id': one['id']}, due=now())
     assert len(schedule.start(box)) == 1
     assert schedule.start(box) == []
+
+
+def test_a_project_at_no_share_starts_no_line_by_itself_and_a_line_waits(box: Store) -> None:
+    # a second project, so that thing can have 0%
+    projects.create(box, OWNER, 'alpha', 'Alpha', '', REPO.replace('thing', 'alpha'), {'prefix': 'A'})
+    one = line(box)
+    shares.set_by(box, OWNER, 'thing', 0)
+    assert schedule.start(box) == []
+    assert schedule.get(box, 'thing', one['id'])['due'] <= now()  # still due: the line waits, unmoved
+    shares.set_by(box, OWNER, 'thing', 25)
+    assert len(schedule.start(box)) == 1
 
 
 def test_one_that_was_missed_many_times_is_done_once(box: Store) -> None:
