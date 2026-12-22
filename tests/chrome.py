@@ -111,6 +111,8 @@ class Chromium:
                     '--no-sandbox',
                     '--disable-gpu',
                     '--no-first-run',
+                    '--use-mock-keychain',  # on a Mac: else macOS asks for a Keychain
+                    '--password-store=basic',  # on Linux: the same, from the desktop's key store
                     '--remote-debugging-port=0',
                     f'--user-data-dir={profile}',
                     'about:blank',
