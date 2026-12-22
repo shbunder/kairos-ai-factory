@@ -17,8 +17,8 @@ fmt:
 test:
 	uv run pytest
 
-install: ## puts this version on this machine and starts it again: only what is on origin/main, checked
-	python3 scripts/install.py install
+install: ## puts this version on this machine and starts it again: only what is on origin/main, checked; waits for sessions in a turn (ARGS="--wait 30 --go-on")
+	python3 scripts/install.py install $(ARGS)
 
 land: ## puts reviewed branches on main: merged onto the newest main, checked, pushed. make land BRANCHES="story/a"
 	python3 scripts/land.py $(BRANCHES)
