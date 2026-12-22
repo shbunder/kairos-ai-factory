@@ -1,4 +1,11 @@
-"""Sessions: start, say, stop and end; what a machine reports of them; what they hear back."""
+"""Sessions: start, say, stop and end; what a machine reports of them; what they hear back.
+
+A failed session has one reason (`FAILED_FOR`): `sign_in` (Claude Code signed out), `plan` (the Claude plan
+used up), `setting` (a setting refuses the work), `machine` (the notes of the session were lost), `restart`,
+or `other`. Only `machine` and `restart` can be tried again, and only by the owner's *Try again*
+(`RETRY_PASSES`). The wording for each is in WHAT_TO_DO. A session whose machine lacks a program ends with
+`MISSING`: it did not fail, and its ticket gets the program as a need (see `src/kairos/needs.py`).
+"""
 
 import re
 import uuid
@@ -49,6 +56,18 @@ WHAT_TO_DO = {  # said under the reason, so they do not say it again
     'setting': 'Not tried again. Change the setting named above, then start the ticket again.',
     'other': 'Not tried again. Read the log of the session, then start the ticket again if that is right.',
 }
+
+
+def busy(store: Store, name: str) -> list[str]:
+    """The names of the sessions this machine runs that are in a turn now: what an install waits for. One that
+    waits for a person holds nothing up, so it is not in this list."""
+    rows = store.all(
+        "SELECT name FROM sessions WHERE machine = ? AND ours = 1 AND state IN ('starting', 'working')"
+        ' ORDER BY started LIMIT ?',
+        name,
+        SEEN,
+    )
+    return [row['name'] or 'a session' for row in rows]
 
 
 def hello(store: Store, name: str, told: Row) -> None:

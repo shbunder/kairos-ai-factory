@@ -20,4 +20,6 @@ An AI factory for software projects: a hub with tickets and documents, runners t
 `make check` must pass. Tests use `tests/fake_claude.py` in place of Claude: no model, no cost.
 `make install` puts this version on this machine.
 
+`make land BRANCHES="story/a"` puts a reviewed branch on main: merged onto the newest main, checked, pushed. It never installs.
+
 Work on Kairos is itself on the board of Kairos, project `kairos`.

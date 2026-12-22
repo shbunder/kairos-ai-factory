@@ -1,4 +1,14 @@
-"""Places: which machine or place a session goes to, and how full each machine is."""
+"""Places: which machine or place a session goes to, and how full each machine is.
+
+The order, the first step that decides it stands: asked for by hand on a named machine; else a machine that
+fits (on, takes the project's repository, has the agent and every need of the ticket); a machine kept for open
+work that only it can do is left to that work; a machine that runs the agent itself before one that runs it
+outside (a cloud through the machine); then the most free places, a tie in name order. The
+orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
+runs its own program, never a place outside one. Each choice and each wait is one sentence on the ticket. The
+guide says the same in docs/how-it-works.md, *Where work runs*. Tests: tests/test_place_choice.py,
+tests/test_where_runs.py.
+"""
 
 from kairos import asks, crew, hearing, needs, projects
 from kairos.errors import Refused
@@ -78,8 +88,11 @@ def _any_machine(
     """Any machine that is on, has the agent and every need. Else why there is none."""
     fit = [m for m in every if _has(m, words)]
     able = [m for m in fit if m['on'] and not _agent_on(m, settings, role, scheduled)[1]]
-    if able:
-        return able, ''
+    free = [m for m in able if not m['installing']]
+    if free:
+        return free, ''
+    if able:  # every one of them is under an install: the work waits for it
+        return [], _installing_text(able[0]['name'])
     agent = crew.program(settings, role)
     outside = next((m for m in fit if m['on'] and _far(m, agent)), None)
     if outside and _needs_tools(settings, role, scheduled):  # the only program is outside the machine
@@ -100,8 +113,17 @@ def _named_machine(
         return [], f'{chosen["name"]} does not have {_said_needs(words)}: it can start on a machine that has.'
     if not chosen['on']:
         return [], f'{chosen["name"]} is off: the ticket can start when it is on.'
+    if chosen['installing']:
+        return [], _installing_text(chosen['name'])
     why = _agent_on(chosen, settings, role, scheduled)[1]
     return ([], why) if why else ([chosen], '')
+
+
+def _installing_text(name: str) -> str:
+    return (
+        f'{name} is being installed, so nothing new starts there: the install waits for the sessions at work'
+        ' there to finish, then switches. The ticket can start when it is done.'
+    )
 
 
 def _far(machine: Row, agent: str) -> bool:
