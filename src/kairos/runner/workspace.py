@@ -24,9 +24,11 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from kairos.errors import Refused
@@ -58,7 +60,23 @@ CLAUDE = '.claude'  # the folder of Claude's settings
 # output-styles/ either: `--setting-sources` is empty, and the prompt carries only the memory files (see
 # `_memory` in claude_code.py). So a change there changes nothing a session does; the folder is still kept as
 # main has it.
-INERT = ('output-styles', 'rules')
+# `worktrees` is where Claude Code keeps the git worktrees it makes (`claude --worktree`), and where a
+# landing of the owner's keeps its folder. The docs name nothing run from it ("The .claude directory" does not
+# mention it), and no session reads settings from `.claude`, so it is kept as it is and not compared.
+INERT = ('output-styles', 'rules', 'worktrees')
+# The names Claude Code reads from `.claude`, by "The .claude directory": an untracked entry of these stops a
+# start even when main's `.gitignore` ignores it. Matched without case, as a file system would.
+READS = (
+    'settings*.json',
+    'hooks',
+    'skills',
+    'commands',
+    'agents',
+    'workflows',
+    'CLAUDE.md',
+    'AGENTS.md',
+    'agent-memory',
+)
 # Where git is told to push from such a copy: no address, and it says why.
 NO_PUSH = '/a-session-on-a-schedule-does-not-push'
 NO_PUSH_HOOK = '#!/bin/sh\necho "A session on a schedule does not push." >&2\nexit 1\n'
@@ -498,15 +516,71 @@ class Workspaces:
         Git's own filters run on the folder's copy (line ends, and what the folder's attributes say), so a
         difference in line ends alone counts only where git stores it. No name is folded to match another.
         Main is the commit the last fetch of the runner recorded, read from git's store by that commit: a ref
-        that a session moved (`origin/<base>`) is not read at all."""
+        that a session moved (`origin/<base>`) is not read at all.
+
+        What the branch did not change is no change of the branch: an entry the same as in the commit the
+        branch left main at, or the same as main, stops nothing. So a branch that is only behind main starts.
+        An untracked entry that main's `.gitignore` ignores stops nothing either, unless Claude Code reads its
+        name (`READS`). Main's `.gitignore` alone counts: the branch's own does not."""
+        main = self.clone(project)
         try:
-            theirs = self._main_claude(self.clone(project), self._tip(project, base))
-            here = _folder_claude(folder, theirs, lambda rel: self._stored(folder, rel))
+            tip = self._tip(project, base)
+            fork = self._fork_claude(main, tip, folder)
+            theirs = self._main_claude(main, tip)
+            here = _folder_claude(folder, _gate(theirs, fork), lambda rel: self._stored(folder, rel))
+            exempt = self._exempt(main, tip, folder, here, theirs, fork)
         except (Refused, OSError, ValueError, subprocess.SubprocessError):
             raise Refused(_cannot_compare(base)) from None
-        differ = _differ(here, theirs, base)
+        differ = _differ(here, theirs, fork, base, exempt)
         if differ:
-            raise Refused(_refuse(differ, base, _step(folder, base)))
+            held = [
+                p for p, _ in differ if here.get(p, ('', ''))[0] == 'folder' and _holds_worktree(folder / p)
+            ]
+            raise Refused(_refuse([text for _, text in differ], base, _step(folder, base), held))
+
+    def _fork_claude(self, main: Path, tip: str, folder: Path) -> dict[str, tuple[str, str]]:
+        """What `.claude` has in the commit the folder's branch left main at. Empty when that commit cannot be
+        found: then nothing is the same as then, and every change counts as the branch's."""
+        try:
+            head = self._git(folder, 'rev-parse', 'HEAD')
+        except Refused:
+            return {}
+        fork = self._start(main, tip, head)
+        return self._main_claude(main, fork) if fork else {}
+
+    def _exempt(
+        self,
+        main: Path,
+        tip: str,
+        folder: Path,
+        here: dict[str, tuple[str, str]],
+        theirs: dict[str, tuple[str, str]],
+        fork: dict[str, tuple[str, str]],
+    ) -> set[str]:
+        """The entries of `.claude` that stop nothing: untracked, ignored by main's `.gitignore`,
+        and not a name Claude Code reads. Main and the fork have neither of them."""
+        names = [p for p in here if p not in theirs and p not in fork and not _read_by_claude(p)]
+        rules = self._gitignore(main, tip)
+        if not names or rules is None:
+            return set()
+        tracked = set()  # the folder's index, and every folder above what is in it
+        for path in self._git(folder, 'ls-files', '-z', '--', CLAUDE).split('\0'):
+            parts = path.split('/')
+            tracked.update('/'.join(parts[:n]) for n in range(1, len(parts) + 1))
+        untracked = [p for p in names if p not in tracked]
+        ignored = _ignored(rules, [p + '/' if here[p][0] == 'folder' else p for p in untracked])
+        return {p for p in untracked if p in ignored or p + '/' in ignored}
+
+    def _gitignore(self, main: Path, tip: str) -> bytes | None:
+        """The `.gitignore` at the top of main's commit, as committed; None when there is none, or no file."""
+        line = self._git(main, 'ls-tree', '-z', tip, '--', '.gitignore')
+        if not line:
+            return None
+        meta, _ = line.split('\t', 1)
+        mode, kind, sha = meta.split()
+        if kind != 'blob' or mode == '120000':
+            return None
+        return self._object(main, sha)
 
     def _stored(self, folder: Path, rel: str) -> str:
         """The object id git stores for this file of the folder, with git's filters run as on a commit."""
@@ -796,28 +870,92 @@ def _word(entry: tuple[str, str]) -> str:
     return {'file': 'a file', 'link': 'a link', 'folder': 'a folder'}.get(entry[0], 'something else')
 
 
-def _differ(here: dict[str, tuple[str, str]], theirs: dict[str, tuple[str, str]], base: str) -> list[str]:
-    """Each path that is not the same on both sides, in words. A folder of the list, and `.claude` itself
+def _gate(theirs: dict[str, tuple[str, str]], fork: dict[str, tuple[str, str]]) -> dict[str, tuple[str, str]]:
+    """The kind of each path main or the fork has, for `_folder_claude`: a folder if either has it as one, so
+    that what is in it is looked into; a file if either has it as one, so that its object id is stored."""
+    out: dict[str, tuple[str, str]] = {}
+    for path in {**theirs, **fork}:
+        kinds = {side[path][0] for side in (theirs, fork) if path in side}
+        out[path] = (
+            ('folder', '') if 'folder' in kinds else ('file', '') if 'file' in kinds else ('other', '')
+        )
+    return out
+
+
+def _read_by_claude(path: str) -> bool:
+    """Whether Claude Code reads the entry of `.claude` that `path` is in (`READS`)."""
+    parts = path.split('/')
+    if len(parts) < 2:
+        return True
+    return any(fnmatchcase(_fold(parts[1]), _fold(name)) for name in READS)
+
+
+def _ignored(rules: bytes, paths: list[str]) -> set[str]:
+    """The paths that `rules`, a `.gitignore` of its own, ignores, by git's own matching. Run in an empty
+    repository, with no ignore file of the user's or of the folder's, so only `rules` counts. The paths need
+    not exist; a folder is given with its slash. Nothing ignored when git cannot run."""
+    if not paths:
+        return set()
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, '.gitignore').write_bytes(rules)
+        env = git_env()
+        machine.ask('git', 'init', '-q', tmp, env=env)
+        out = machine.ask(
+            'git',
+            '--git-dir',
+            str(Path(tmp, '.git')),
+            '--work-tree',
+            tmp,
+            '-c',
+            f'core.excludesFile={os.devnull}',
+            'check-ignore',
+            '--no-index',
+            '--',
+            *paths,
+            folder=Path(tmp),
+            env=env,
+        )
+    return {p.rstrip('/') for p in out.splitlines() if p}
+
+
+def _holds_worktree(path: Path) -> bool:
+    """Whether a folder is a git worktree, or holds one at any depth: a `.git` in it. No links followed."""
+    if path.is_symlink() or not path.is_dir():
+        return False
+    return any('.git' in dirs or '.git' in files for _, dirs, files in os.walk(path))
+
+
+def _differ(
+    here: dict[str, tuple[str, str]],
+    theirs: dict[str, tuple[str, str]],
+    fork: dict[str, tuple[str, str]],
+    base: str,
+    exempt: set[str],
+) -> list[tuple[str, str]]:
+    """Each path the branch changed, or that differs from main, as (path, words). A path the same as the fork
+    or as main is no difference; neither is one in `exempt`. A folder of the list, and `.claude` itself
     when it is a real folder that main does not have as something else, are judged by their own entries. A
     folder here that main does not have is named once, without what is in it."""
-    differ: list[str] = []
+    differ: list[tuple[str, str]] = []
     extra: list[str] = []  # folders here that main does not have: named once, not with all that is in them
-    for path in sorted(set(here) | set(theirs)):
-        have, want = here.get(path), theirs.get(path)
-        if have == want or any(path.startswith(folder + '/') for folder in extra):
+    for path in sorted(set(here) | set(theirs) | set(fork)):
+        have, want, was = here.get(path), theirs.get(path), fork.get(path)
+        if have in (was, want) or path in exempt:
+            continue
+        if any(path.startswith(folder + '/') for folder in extra):
             continue
         if have == ('folder', '') and (_is_inert_folder(path) or (path == CLAUDE and want in (None, have))):
             continue
         if have is None:
-            differ.append(f'{path} is missing here, and {base} has it')
+            differ.append((path, f'{path} is missing here, and {base} has it'))
         elif want is None:
-            differ.append(f'{path} is {_word(have)} here, and {base} does not have it')
+            differ.append((path, f'{path} is {_word(have)} here, and {base} does not have it'))
             if have[0] == 'folder':
                 extra.append(path)
         elif have[0] != want[0]:
-            differ.append(f'{path} is {_word(have)} here, and {base} has {_word(want)}')
+            differ.append((path, f'{path} is {_word(have)} here, and {base} has {_word(want)}'))
         else:
-            differ.append(f'{path} differs from {base}')
+            differ.append((path, f'{path} differs from {base}'))
     return differ
 
 
@@ -834,32 +972,46 @@ def _step(folder: Path, base: str) -> str:
     in the tests."""
     if folder.parent.name == ONCE:
         return (
-            'This folder is kept for a session on a schedule. If it holds nothing you need, remove '
-            f'{folder}: the next run of that session makes it again from the newest {base}. Work in it that '
-            'was never pushed goes with it.'
+            'This folder is kept for a session on a schedule. If it holds nothing you need, check first that '
+            f'nothing works in it, then remove {folder}: the next run of that session makes it again '
+            f'from the '
+            f'newest {base}. Work in it that was never pushed goes with it.'
         )
     if folder.parent.name == WORK:
         return (
-            f'In {folder}, for each entry named above: where {base} has it, run `rm -rf <entry>` and then '
-            f'`git checkout origin/{base} -- <entry>`; where {base} does not, run '
-            '`git rm -rf --ignore-unmatch <entry>` and then `rm -rf <entry>`. Then commit what changed, if '
-            'anything, and start again. Or have '
-            f'the owner bring the change to {base} by hand.'
+            f'In {folder}, for each entry named above (but not one that is, or holds, a git worktree: see '
+            'above): where '
+            f'{base} has it, run `rm -rf <entry>` and then `git checkout origin/{base} -- <entry>`; '
+            f'where {base} '
+            'does not, run `git rm -rf --ignore-unmatch <entry>` and then `rm -rf <entry>`. Then commit what '
+            'changed, if anything, and start again. Or have the owner bring the change to '
+            f'{base} by hand.'
         )
     return (
-        f'In {folder}, for each entry named above: run `rm -rf <entry>`, and where {base} has it, run '
-        f'`git checkout origin/{base} -- <entry>`. Then start again.'
+        f'In {folder}, for each entry named above (but not one that is, or holds, a git worktree: '
+        'see above): '
+        f'run `rm -rf <entry>`, and where {base} has it, run `git checkout origin/{base} -- <entry>`. '
+        'Then start '
+        'again.'
     )
 
 
 NAMED = 20  # entries a refusal names: people read it, and the hub keeps it
 
 
-def _refuse(differ: list[str], base: str, step: str) -> str:
+def _refuse(differ: list[str], base: str, step: str, held: list[str]) -> str:
     more = len(differ) - NAMED
     rest = f'; and {more} more, named once these are as {base} has them' if more > 0 else ''
+    worktree = (
+        f'Git worktrees, or folders that hold one, are never removed with rm -rf: '
+        f'for {", ".join(held[:NAMED])}, '
+        'first check that nothing works there, then run `git worktree remove <entry>` in the clone of the '
+        'project. '
+        if held
+        else ''
+    )
     return (
         f'This folder has Claude settings that differ from {base}, the main branch of the project: '
         f'{"; ".join(differ[:NAMED])}{rest}. A session reads nothing from .claude, but the runner keeps that'
-        f' folder as main has it, so no session starts here. {step}'
+        f' folder as main has it, so no session starts here. {worktree}{step}'
     )

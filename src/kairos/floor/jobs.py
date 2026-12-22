@@ -7,7 +7,7 @@ from kairos.errors import missing
 from kairos.floor.machines import machines
 from kairos.floor.place import _running_agent, let_on
 from kairos.floor.runs import RUN_RULE
-from kairos.floor.sessions import _over, _said_after, end
+from kairos.floor.sessions import _over, _said_after, cleared, end
 from kairos.floor.shared import OVER, _cut_to, _job, _log, is_lead, leaving, session
 from kairos.floor.words import _given, role_text
 from kairos.store import Row, Store, now
@@ -124,6 +124,12 @@ def _job_left(store: Store, row: Row, stamp: float) -> None:
             hearing.happens(store, 'leave', [row])
 
 
+def _went_through(store: Store, one: Row, row: Row, error: str) -> None:
+    """A start that went through: a refusal for a setting that stands on the page is cleared."""
+    if not error and row['kind'] == 'start':
+        cleared(store, one)
+
+
 def finished(
     store: Store,
     name: str,
@@ -163,5 +169,6 @@ def finished(
             and not (away or one['away'] or one['state'] in OVER or _said_after(store, row))
         ):
             end(store, one['id'], 'ended')  # its program is gone, and that news got lost
+        _went_through(store, one, row, error)
     if error:
         store.tell(one['project'] or '', 'sessions')
