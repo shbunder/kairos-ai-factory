@@ -28,14 +28,15 @@ def differences(store: Store, project: str, ticket: Row) -> list[str]:
     seen = [{**one, 'on': row['called']} for row in rows for one in _commits(row['data'])]
     # The same commit may be on a machine that looked at the main branch longer ago.
     landed = {_id(one) for one in seen if _is_in(one)}
-    # And what a machine saw on the server before somebody pushed more is of then.
-    newest = max((row['data'].get('there') or row['data']).get('at', 0) for row in rows)
+    # And what a machine saw on the server before somebody pushed more is of then. Only commits on the
+    # server count here: one only on a machine's disk, however new its clock, says nothing of what was pushed.
+    newest = max((one.get('at', 0) for one in seen if _on_server(one)), default=0)
     out = []
     for one in seen:
-        if one.get('pushed', one.get('remote')) and one.get('at', 0) < newest:
-            continue
-        if one.get('dirty'):
+        if one.get('dirty'):  # a folder's changes are not in any commit, so no later push makes them old
             out.append(f'The folder of {branch} on {one["on"]} has changes that are not committed.')
+        if _on_server(one) and one.get('at', 0) < newest:
+            continue
         if _id(one) not in landed:
             n = one.get('ahead', 0)
             where = ' on the server' if one.get('server') else ''
@@ -76,6 +77,11 @@ def _commits(data: Row) -> list[Row]:
 
 def _id(one: Row) -> object:
     return one.get('commit') or one.get('at')
+
+
+def _on_server(one: Row) -> bool:
+    """Whether the commit was on the server at the machine's last fetch. An older runner says `remote`."""
+    return bool(one.get('pushed', one.get('remote')))
 
 
 def _is_in(one: Row) -> bool:

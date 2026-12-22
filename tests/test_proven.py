@@ -198,6 +198,21 @@ def test_a_machine_that_is_off_with_an_older_copy_holds_nothing_up(store: Store,
     assert tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)['state'] == 'done'
 
 
+def test_a_commit_only_one_machine_has_does_not_make_a_pushed_one_old(store: Store, builder: Who) -> None:
+    # The laptop's commit is newer, on main, and was never pushed; box's pushed one is what the server has.
+    sees(store, 'laptop', commit='a', at=5, pushed=False, remote=False, landed=True, ahead=0)
+    sees(store, 'box', commit='b', at=3, ahead=1, landed=False)
+    with pytest.raises(Refused, match='not on main, as Box sees it'):
+        tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)
+
+
+def test_an_older_pushed_copy_with_changes_not_committed_is_said(store: Store, builder: Who) -> None:
+    sees(store, 'laptop', commit='a', at=1, pushed=True, landed=False, dirty=True)
+    sees(store, 'box', commit='c', at=3, ahead=0, landed=True, there={'commit': 'b', 'at': 2, **IN})
+    with pytest.raises(Refused, match='on Laptop has changes that are not committed'):
+        tickets_move.move(store, builder, 'thing', 'T-1', 'done', HOW)
+
+
 def test_what_is_only_on_one_machine_counts_however_old(store: Store, builder: Who) -> None:
     there = {'commit': 'b', 'at': 2, **IN}
     sees(store, 'laptop', commit='a', at=1, pushed=False, landed=False, there=there)
