@@ -133,7 +133,7 @@ forbidden_modules = [
     "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
     "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim",
     "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who",
-    "kairos.projects", "kairos.sdk", "kairos.cli",
+    "kairos.projects", "kairos.sdk", "kairos.cli", "kairos.push",
 ]
 # Not listed: kairos.given and kairos.errors. They are the words both sides share (what a request may say, and
 # Refused), and the runner imports them on purpose.
@@ -162,7 +162,7 @@ source_modules = [
     "kairos.landed", "kairos.pace",
     "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
     "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim",
-    "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who",
+    "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who", "kairos.push",
 ]
 forbidden_modules = ["kairos.runner"]
 

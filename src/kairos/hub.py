@@ -14,12 +14,12 @@ from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kairos import asks, bring, byhand, clock, page, proven, schedule
+from kairos import asks, bring, byhand, clock, page, proven, push, schedule
 from kairos.door import Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
@@ -38,6 +38,7 @@ from kairos.hub_api import (
     _pace_routes,
     _people_routes,
     _project_routes,
+    _push_routes,
     _removed_screen_routes,
     _retry_routes,
     _schedule_routes,
@@ -51,6 +52,8 @@ from kairos.store import Store
 from kairos.tools import make_tools
 
 WEB = Path(__file__).parent / 'web'
+# The page's worker is found at the root, not under web/: the page's own files are loaded by version.
+WORKER = Path(__file__).parent / 'sw.js'
 
 
 WAITING = 256
@@ -88,6 +91,7 @@ class Server(uvicorn.Server):
 def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0) -> FastAPI:
     store = store or Store(settings.data)
     asks.tell_sign_ins(store)
+    push.keys(store)  # made now, so that no two threads make a key of their own
     clock.beat(store, first=True)  # the time since the last moment the hub was seen at work is not measured
     door = Door(store, settings)
     tools = make_tools(store, door).http_app(path='/', stateless_http=True, host_origin_protection=False)
@@ -97,6 +101,9 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
         over = threading.Event()
         worker = threading.Thread(target=_tick, args=(store, over, ticks), daemon=True)
         worker.start()
+        # Its own thread: a push service that is slow must not hold up the steps of the clock.
+        pusher = threading.Thread(target=_push, args=(store, over, ticks), daemon=True)
+        pusher.start()
         # Each open page, runner and waiting question holds a thread for a while. Python's own few run out.
         asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(WAITING, 'waits'))
         async with tools.lifespan(app):
@@ -121,6 +128,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _share_routes(hub, store, door)
     _ticket_routes(hub, store, door)
     _ask_routes(hub, store, door)
+    _push_routes(hub, store, door)
     _decision_routes(hub, store, door)
     _document_routes(hub, store, door)
     _screen_routes(hub, store, door)
@@ -136,6 +144,11 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     # Any version gets the files there are: a page that is still loading while Kairos restarts stays whole.
     hub.mount('/web/at/{version}', StaticFiles(directory=WEB))
     hub.mount('/web', StaticFiles(directory=WEB))
+
+    @hub.get('/sw.js', include_in_schema=False)
+    def worker() -> FileResponse:
+        """The page's worker: it shows the notices that push sends, and caches nothing."""
+        return FileResponse(WORKER, media_type='text/javascript', headers={'Cache-Control': 'no-cache'})
 
     @hub.get('/{path:path}', include_in_schema=False)
     def first_page(path: str) -> HTMLResponse:
@@ -243,6 +256,15 @@ class _Headers:
             await send(message)
 
         await self.app(scope, receive, with_headers)
+
+
+def _push(store: Store, over: threading.Event, every: float) -> None:
+    """Every few seconds: sends the questions that block work to the devices that want them (push.py)."""
+    while not over.wait(every):
+        try:
+            push.send_due(store)
+        except Exception as problem:  # one bad round is tried again at the next, and the thread goes on
+            print(f'kairos: push failed: {problem!r}', flush=True)
 
 
 def _tick(store: Store, over: threading.Event, every: float) -> None:

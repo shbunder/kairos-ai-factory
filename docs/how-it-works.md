@@ -219,6 +219,8 @@ These guards stop a mistake, not a session that means to get around them, since 
 
 A ticket shows its time as working, checks, waiting for you, and held for a place or a machine that is away (`src/kairos/clock.py`). Time while the hub was off is shown as not measured, never guessed. Pages a project brings are made with the kairos-sdk (`docs/kairos-sdk.md`); the look is in `docs/page-design.md`.
 
+**Notices on the owner's devices.** A question that holds a worker's session up is sent, once, by web push to each device whose owner switch is on, while it is still open (`src/kairos/push.py`). Nothing else is sent: not a permission, not a question of the orchestrator, not one Kairos asks itself. A question answered before its push went out is not sent. The hub calls the browser's push service, never a machine. On an iPhone the page must first be added to the Home Screen.
+
 A project with open tickets, and nothing at work or asked of the owner, says on its page why nothing moves, with the reason of its first open ticket. The line is written again only when that reason changes, and it wakes nobody (`tell_idle` in `src/kairos/floor/board.py`).
 
 ## Where to read next

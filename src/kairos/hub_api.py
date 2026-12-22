@@ -19,6 +19,7 @@ from kairos import (
     docs,
     pace,
     projects,
+    push,
     schedule,
     screens,
     shares,
@@ -268,6 +269,30 @@ def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
         if ask['kind'] == 'permission':
             floor_place.let_on(store, shared.session(store, ask['session'])['machine'])
         return ask
+
+
+def _push_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    """The owner's devices that turned the switch on: see push.py. Only the owner's browser has a switch."""
+    owner = _owner(door)
+
+    @hub.get('/api/push/key')
+    def key(who: Who = owner) -> Row:
+        return {'key': push.public_key(store)}
+
+    @hub.post('/api/push/devices')
+    def turn_on(told: Json, who: Who = owner) -> Row:
+        given = only(told, {'endpoint': str})
+        keys = told.get('keys')
+        if type(keys) is not dict:
+            raise Refused('A device gives its keys with its address.')
+        return push.subscribe(
+            store, given.get('endpoint', ''), str(keys.get('p256dh', '')), str(keys.get('auth', ''))
+        )
+
+    @hub.post('/api/push/devices/off')
+    def turn_off(told: Json, who: Who = owner) -> Row:
+        push.unsubscribe(store, only(told, {'endpoint': str}).get('endpoint', ''))
+        return {'ok': True}
 
 
 def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:

@@ -12,7 +12,6 @@ import { Chat } from './chat.js';
 import { orchestratorNow, withChat } from './orchestrator.js';
 import { Settings, ProjectSettings } from './settings.js';
 import { isNewer } from './version.js';
-import { useNew } from './told.js';
 import { Bar, PAGES } from './bar.js';
 import { stays } from './stays.js';
 
@@ -109,11 +108,6 @@ function App() {
   useEffect(() => { if (rules && talking) setChat(true); }, [rules, talking]);
   const waiting = (overview?.asks || []).filter((a) => a.yours);
   useEffect(() => { document.title = `${waiting.length ? `(${waiting.length}) ` : ''}${project?.name ? `${project.name} · ` : ''}Kairos`; }, [waiting.length, project?.name]);
-  useNew(overview ? waiting : null, (a) => {
-    if (!look.notify || !document.hidden) return;
-    const n = new Notification(a.question, { body: a.advice.slice(0, 160), tag: a.id, icon: new URL('../mark.svg', import.meta.url).href });
-    n.onclick = () => { focus(); go('/'); };
-  });
 
   if (error && !overview) return html`<div class="door"><div class="empty broken"><h2>Kairos cannot be reached</h2><p>${error.message}</p><button class="btn" onClick=${again}>Try again</button></div></div>`;
   if (!overview) return null;

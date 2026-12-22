@@ -122,6 +122,15 @@ CREATE TABLE IF NOT EXISTS findings (
   words TEXT NOT NULL, at REAL NOT NULL, woke INTEGER NOT NULL DEFAULT 0,
   told REAL);  -- what a challenger said, for the orchestrator; told: when put to it, NULL while it waits
 CREATE INDEX IF NOT EXISTS findings_by_project ON findings (project, told);
+-- Web push (push.py): the devices the owner turned notices on at, the questions sent to each, and the key
+-- that signs what is sent. One row of push_key, made once.
+CREATE TABLE IF NOT EXISTS push_devices (
+  id TEXT PRIMARY KEY, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+  made REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS push_sent (
+  ask TEXT NOT NULL, device TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (ask, device));
+CREATE TABLE IF NOT EXISTS push_key (
+  id INTEGER PRIMARY KEY CHECK (id = 1), private TEXT NOT NULL, public TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS search
   USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
 """
