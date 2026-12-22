@@ -188,7 +188,7 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .proj:last-child { border-bottom: 1px solid var(--line); }
 .proj:hover { background: var(--state); }
 .proj h3 { font-size: 15px; font-weight: 600; }
-.split-bar { display: flex; gap: 2px; height: 8px; } .split-bar i { border-radius: 2px; min-width: 3px; }
+.split-bar { display: flex; gap: 2px; height: 8px; } .split-bar i { border-radius: 2px; min-width: 3px; } .only-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* The first steps of an empty factory (first.js): one panel of three, the open one has its bronze tick and its words. */
 .first { display: grid; margin: 0; padding: 4px 18px; list-style: none; background: var(--container); border-radius: 10px; }
 .first > li { display: grid; gap: 12px; padding: 16px 0; }

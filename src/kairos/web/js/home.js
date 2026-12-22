@@ -85,6 +85,8 @@ export function Home({ overview }) {
     else if (showSteps && kept !== 'open') keep('open');
   }, [me.owner, allDone, showSteps, kept]);
   const names = Object.fromEntries(projects.map((p) => [p.id, p.name]));
+  // The open tickets of the project with the most fill the width of its bar: every project's bar is on this scale.
+  const most = Math.max(1, ...projects.map((q) => q.counts.backlog + q.counts.active));
   const busy = sessions.filter(atWork);
   const resting = sessions.filter((s) => ['waiting', 'held'].includes(s.state));
   const runs = (title, list) => list.length > 0 && html`<section class="sec"><h2>${title}</h2>${[...new Set(list.map((s) => s.project))].map((id) => html`<div key=${id}><small style="padding-left:10px">${names[id] || 'Not in a project'}</small>${list.filter((s) => s.project === id).map((s) => html`<${Run} key=${s.id} s=${s} machines=${machines} named />`)}</div>`)}</section>`;
@@ -96,7 +98,7 @@ export function Home({ overview }) {
     ${showSteps && html`<${FirstSteps} steps=${steps} project=${projects[0]} />`}
     ${cards.length > 0 && html`<div class="asks">${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} where=${names[a.project]} />`)}</div>`}
     ${(!showSteps || projects.length > 0) && html`<section class="sec"><h2>Projects<span class="grow"></span>${me.owner && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a project</button>`}</h2>
-      ${projects.length ? projects.map((p) => html`<${Project} key=${p.id} p=${p} />`) : html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}</section>`}
+      ${projects.length ? projects.map((p) => html`<${Project} key=${p.id} p=${p} most=${most} />`) : html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}</section>`}
     ${me.owner && decided.length > 0 && html`<section class="sec"><h2>Decisions in the last seven days</h2>${decided.map((p) => html`<a key=${p.id} class="item row" style="display:flex;gap:16px" href=${`/p/${p.id}/decisions`}><span class="name grow cut">${p.name}</span><span class=${p.week.sent ? 'c-bronze' : 'dim'}>${p.week.sent} asked of you</span><span class="dim">${p.week.alone} decided without you</span><${Icon} name="chevron-right" size=${14} cls="faint" /></a>`)}</section>`}
     ${runs('At work now', busy)}${runs('Waiting for an answer or a place', resting)}
     ${(!showSteps || machines.length > 0) && html`<section class="sec"><h2>Machines</h2><${Machines} machines=${machines} plans=${overview.plans} />
@@ -104,14 +106,29 @@ export function Home({ overview }) {
   </div></div>${adding && html`<${AddProject} close=${() => setAdding(false)} />`}`;
 }
 
-function Project({ p }) {
+// A project's row: what is finished and how fast, its open work on one scale with the others, and where the
+// backlog goes. Finished is a count, not a share: dropped tickets are not in it, and their number is said too.
+// `most`: the open tickets of the project that has the most, which fills the width; the others are in proportion.
+function Project({ p, most }) {
   const { backlog, active, closed } = p.counts;
   const none = backlog + active + closed === 0;
-  // The bar reads the working states and their order; a project with no tickets shows neither, so it needs neither.
-  const stands = none ? '' : p.active.map((s) => `${s.n} ${s.title}, `).join('');
-  const first = none ? null : p.settings.states.find((s) => s.column === 'active')?.id; // where work starts: the others wait for a next step
+  const g = p.glance;
+  // The open work in the order it gets done: the states in progress, then the backlog from the nearest to work.
+  const states = g ? g.states.filter((s) => s.n > 0 && s.column !== 'closed') : [];
+  const work = states.filter((s) => s.column === 'active');
+  const waiting = states.filter((s) => s.column === 'backlog').reverse();
+  const shade = (s) => {
+    if (s.column === 'active') return `background:var(--alive);opacity:${s.id === work[0].id ? 1 : 0.7}`;
+    return `background:color-mix(in srgb, var(--text) ${s === waiting[0] ? 40 : 20}%, transparent)`;
+  };
+  const change = g?.backlog_change ?? 0;
+  const when = g?.since ? `since ${day(g.since)}` : 'in the last 7 days';
+  const moved = change > 0 ? `+${change} ${when}` : change < 0 ? `−${-change} ${when}` : `no change ${when}`;
   return html`<a class="proj" href=${`/p/${p.id}/board`}><div><h3>${p.name}</h3><div class="dim cut">${p.about}</div></div>
-    <div>${none ? html`<div class="faint" style="font-size:12px">No tickets yet</div>` : html`<div class="split-bar" role="img" aria-label=${`${closed} closed, ${stands}${backlog} in the backlog`}>${closed > 0 && html`<i style=${`flex:${closed};background:var(--line-strong)`}></i>`}${p.active.map((s) => html`<i key=${s.id} style=${`flex:${s.n};background:var(--alive);opacity:${s.id === first ? 1 : 0.7}`}></i>`)}${backlog > 0 && html`<i style=${`flex:${backlog};background:var(--container)`}></i>`}</div>
-      <div class="dim" style="font-size:12px;margin-top:6px">${closed} closed, ${stands}${backlog} in the backlog</div>`}</div>
+    <div>${none || !g ? html`<div class="faint" style="font-size:12px">No tickets yet</div>` : html`
+      <div class="row" style="gap:14px;font-size:13px;flex-wrap:wrap"><span class="row" style="gap:6px" title=${`${g.dropped} dropped`}><${Icon} name="check" size=${14} />${g.done} finished<span class="only-sr">, ${g.dropped} dropped</span></span><span class="dim">${g.finished_week} of them in the last 7 days</span></div>
+      <div class="split-bar" aria-hidden="true" style=${`width:max(${((backlog + active) / most) * 100}%, ${states.length * 6}px)`}>${[...work, ...waiting].map((s) => html`<i key=${s.id} style=${`flex:${s.n} 1 0;min-width:6px;${shade(s)}`}></i>`)}</div>
+      <div class="dim" style="font-size:12px;margin-top:6px">${[...work, ...waiting].map((s) => `${s.title} ${s.n}`).join(' · ')}</div>
+      <div class="row dim" style="gap:14px;font-size:13px;margin-top:4px;flex-wrap:wrap"><span>${backlog} in the backlog</span><span class=${change > 0 ? 'c-bronze' : 'dim'}>${moved}</span></div>`}</div>
     <div class="row">${p.asks > 0 && html`<span class="chip bronze">${p.asks} for you</span>`}${p.busy > 0 && html`<span class="chip alive">${p.busy} at work</span>`}<${Icon} name="chevron-right" cls="faint" /></div></a>`;
 }
