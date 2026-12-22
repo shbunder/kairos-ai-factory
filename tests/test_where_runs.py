@@ -1,7 +1,9 @@
-"""Where work runs, one rule: a session goes to the machine asked for, else its agent's, else the project's,
-else the first that is on, that takes the repository and has a place. Work that needs the factory's tools
+"""Where work runs, by the rule in docs/how-it-works.md, section "Where work runs": a session goes to the
+place asked for by hand; else to the first place that fits (on, takes the repository, has the agent and the
+needs of its ticket) in this order: a machine not kept for work that only it can do, a machine's own program
+before a place outside it, then the machine with the most free places. Work that needs the factory's tools
 (the orchestrator, a challenge, a session on the Horae) runs on its machine with that machine's own program,
-never in a place outside it. Only a worker on a ticket goes to a place outside its machine. No cloud starts.
+never in a place outside it. Only a worker on a ticket may go to a place outside its machine.
 """
 
 import pytest

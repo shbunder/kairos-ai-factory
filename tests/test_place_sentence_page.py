@@ -24,9 +24,14 @@ STARTED = [
 WAITING = {'rule': 'room', 'text': WAITS, 'starts': False}
 
 
-def page(path: str, why: dict | None, activity: list) -> str:
-    """The whole app with the hub's answers faked: the ticket T-1, with its activity and why it waits."""
+def page(path: str, why: dict | None, activity: list, theme: str = 'light') -> str:
+    """The whole app with the hub's answers faked: the ticket T-1, with its activity and why it waits.
+    The look is saved before the app starts, so that the theme it draws is the one asked for."""
     text = APP.replace('activity: []', f'activity: {json.dumps(activity)}')
+    look = json.dumps({'theme': theme, 'right': False, 'notify': False})
+    text = text.replace(
+        '<head>', f'<head><script>localStorage.setItem("kairos.look", {json.dumps(look)});</script>', 1
+    )
     return (
         text.replace('why: null', f'why: {json.dumps(why)}')
         .replace('__PATH__', json.dumps(path))
@@ -51,7 +56,7 @@ def _save(one: Browser, name: str) -> None:
 def test_a_started_ticket_says_where_it_runs_in_one_sentence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
 ) -> None:
-    monkeypatch.setattr(test_asks_stay, 'HARNESS', page('/p/thing/board/T-1', None, STARTED))
+    monkeypatch.setattr(test_asks_stay, 'HARNESS', page('/p/thing/board/T-1', None, STARTED, theme))
     one = Browser(tmp_path / 'started', width, height, theme, chromium)
     try:
         one.wait("document.body.innerText.includes('Runs on the Mac')")
