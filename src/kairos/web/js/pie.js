@@ -1,102 +1,144 @@
-// The pie: one bar, divided over the projects by the owner's shares. A part is dragged at its right edge, or its edge
-// is focused and moved with the arrow keys. Beside the bar, each project says what it was given and what it got.
-// The hub keeps the rule (the others move in proportion, and all stay at 100); the same rule here only previews a drag.
-import { html, useState, useRef, act } from './lib.js';
+// The division of the work over the projects. The bar shows it whole: a line between two parts is dragged, or moved
+// with the arrow keys, and only those two change. The row of a project holds its number (Share): with that one the
+// others move in proportion. A project at 0 is paused. Nothing but Pause brings a project to 0, and Resume brings it
+// back, so there is always a way out. The hub gets every share at once, in whole percents that make 100.
+import { html, useState, useRef, useEffect, act, Icon } from './lib.js';
 
-// The same rule as `shares.give` on the hub: the others move in proportion, so that all stay at 100.
-export function movedTo(parts, id, value) {
-  const others = parts.filter((p) => p.id !== id);
-  const total = others.reduce((sum, p) => sum + p.share, 0);
-  const rest = 100 - value;
-  return parts.map((p) => {
-    if (p.id === id) return { ...p, share: value };
-    if (total > 0) return { ...p, share: (p.share * rest) / total };
-    return { ...p, share: others.length ? rest / others.length : 0 };
-  });
+const STEP = 5;
+const HUES = 5; // the colours in app.css; a project past them is grey, with its name beside it as always
+export const hue = (p) => (p.number < HUES ? `hue-${p.number}` : 'hue-none');
+const sum = (list) => list.reduce((all, n) => all + n, 0);
+const at = (value, low, high) => Math.max(low, Math.min(high, value));
+
+// Whole numbers that make 100, each at most one from the real one. A project that works keeps at least 1.
+export function whole(shares) {
+  const ids = Object.keys(shares);
+  const out = Object.fromEntries(ids.map((id) => [id, shares[id] > 0 ? Math.max(1, Math.floor(shares[id])) : 0]));
+  const byRest = ids.filter((id) => shares[id] > 0).sort((a, b) => (shares[b] - out[b]) - (shares[a] - out[a]));
+  let left = 100 - sum(Object.values(out));
+  for (let i = 0; left > 0 && byRest.length; i = (i + 1) % byRest.length, left--) out[byRest[i]]++;
+  while (left < 0) { out[ids.reduce((a, b) => (out[b] > out[a] ? b : a))]--; left++; }
+  return out;
 }
 
-const before = (parts, id) => {
-  let sum = 0;
-  for (const p of parts) {
-    if (p.id === id) return sum;
-    sum += p.share;
+const working = (shares) => Object.keys(shares).filter((id) => shares[id] > 0);
+// The least a project that works can have: 5, or less when there are very many.
+const least = (n) => Math.max(1, Math.min(STEP, Math.floor(100 / (2 * n))));
+
+// One project gets `value`; the others that work move in proportion. 0 pauses it.
+export function give(shares, id, value) {
+  const others = working(shares).filter((x) => x !== id);
+  if (!others.length) return shares; // the only one that works has it all
+  const low = least(others.length + 1);
+  const mine = value <= 0 ? 0 : at(Math.round(value), low, 100 - low * others.length);
+  const out = { ...shares, [id]: mine };
+  // Whoever would fall under the least stays on it, and the rest is divided over those above it.
+  let free = others, rest = 100 - mine;
+  for (;;) {
+    const all = sum(free.map((x) => shares[x]));
+    const under = free.filter((x) => (shares[x] * rest) / all < low);
+    if (!under.length || under.length === free.length) { free.forEach((x) => { out[x] = (shares[x] * rest) / all; }); break; }
+    under.forEach((x) => { out[x] = low; });
+    rest -= low * under.length;
+    free = free.filter((x) => !under.includes(x));
   }
-  return sum;
-};
+  return whole(out);
+}
 
-const clamp = (value) => Math.max(0, Math.min(100, value));
-const round = (value) => Math.round(value);
-const KEYS = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 };
+// The line between two neighbours moves to `edge`, counted from the left end of the bar.
+export function slide(shares, order, left, right, edge) {
+  const before = sum(order.slice(0, order.indexOf(left)).map((id) => shares[id]));
+  const both = shares[left] + shares[right];
+  const low = Math.min(least(order.length), shares[left], shares[right]);
+  const mine = at(edge - before, low, both - low);
+  return { ...shares, [left]: mine, [right]: both - mine };
+}
 
-export function Pie({ projects }) {
-  const [drag, setDrag] = useState(null); // { id, parts } while a part is dragged or moved from the keyboard
+export const resume = (shares, id) => give(shares, id, 100 / (working(shares).length + 1));
+
+// What the page shows of the shares: what the hub said, or what the owner is changing right now.
+export function useShares(told) {
+  const [draft, setDraft] = useState(null);
+  const timer = useRef(0);
+  const sending = useRef(0);
+  const from = useRef(null);
+  const said = JSON.stringify(told.map((p) => [p.id, p.given]));
+  useEffect(() => { if (!timer.current && !sending.current) setDraft(null); }, [said]);
+  const shares = draft || whole(Object.fromEntries(told.map((p) => [p.id, p.given])));
+  const send = async (next) => {
+    timer.current = 0;
+    sending.current++;
+    const ok = await act('PUT', 'shares', { shares: next });
+    sending.current--;
+    if (!ok && !timer.current) setDraft(null); // the hub said no, and why: show what holds
+  };
+  // `wait`: more presses may follow, so they go to the hub as one change.
+  const save = (next, wait = 0) => {
+    clearTimeout(timer.current);
+    setDraft(next);
+    timer.current = setTimeout(() => send(next), wait);
+  };
+  // A row of presses for one project counts from where it began, so that rounding each of them moves nobody.
+  const change = (id, value) => {
+    if (!timer.current || from.current?.id !== id) from.current = { id, shares };
+    save(give(from.current.shares, id, value), 400);
+  };
+  return { shares, show: setDraft, save, change };
+}
+
+export function Pie({ projects, division }) {
+  const { shares, show, save } = division;
   const bar = useRef(null);
-  const given = projects.map((p) => ({ id: p.id, share: p.given }));
-  const parts = drag ? drag.parts : given;
-  const many = projects.length > 1;
-
-  const save = async (id, value) => {
-    const next = movedTo(given, id, value);
-    setDrag({ id, parts: next });
-    const told = await act('PUT', `projects/${id}/share`, { share: value });
-    setDrag(null);
-    return told;
+  const [held, setHeld] = useState(null); // the line that is dragged: the shares it began with, and where it was taken
+  const parts = projects.filter((p) => shares[p.id] > 0);
+  const order = parts.map((p) => p.id);
+  const edge = (i) => sum(order.slice(0, i + 1).map((id) => shares[id]));
+  const move = (event, i) => {
+    if (held?.i !== i) return;
+    const spot = (100 * (event.clientX - bar.current.getBoundingClientRect().left)) / bar.current.offsetWidth;
+    show(slide(held.shares, order, order[i], order[i + 1], Math.round((spot - held.off) / STEP) * STEP));
   };
-
-  const onPointerDown = (event, id) => {
-    event.preventDefault();
+  const take = (event, i) => {
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDrag({ id, parts: given });
+    const spot = (100 * (event.clientX - bar.current.getBoundingClientRect().left)) / bar.current.offsetWidth;
+    setHeld({ i, shares, off: spot - edge(i) });
   };
-
-  const onPointerMove = (event, id) => {
-    if (!drag || drag.id !== id || !bar.current) return;
-    const box = bar.current.getBoundingClientRect();
-    const at = ((event.clientX - box.left) / box.width) * 100;
-    const value = clamp(round(at - before(drag.parts, id)));
-    setDrag({ id, parts: movedTo(drag.parts, id, value) });
-  };
-
-  const onPointerUp = (id) => {
-    if (!drag || drag.id !== id) return;
-    const value = drag.parts.find((p) => p.id === id).share;
-    save(id, clamp(round(value)));
-  };
-
-  const onKey = (event, id, current) => {
-    const step = event.shiftKey ? 5 : 1;
-    let value = null;
-    if (event.key === 'Home') value = 0;
-    else if (event.key === 'End') value = 100;
-    else if (event.key in KEYS) value = clamp(round(current + KEYS[event.key] * (event.key.startsWith('Page') ? 10 : step)));
-    if (value === null) return;
+  const drop = (i) => { if (held?.i === i) { setHeld(null); if (JSON.stringify(shares) !== JSON.stringify(held.shares)) save(shares); } };
+  const key = (event, i) => {
+    const way = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
+    if (!way) return;
     event.preventDefault();
-    save(id, value);
+    save(slide(shares, order, order[i], order[i + 1], edge(i) + way * (event.shiftKey ? 1 : STEP)), 400);
   };
-
-  return html`<div class="pie">
-    <div class="pie-bar" ref=${bar} role="group" aria-label="Share of the work of each project">
-      ${parts.map((p) => {
-        const name = projects.find((x) => x.id === p.id)?.name || p.id;
-        return html`<i key=${p.id} style=${`width:${p.share}%`} title=${`${name}: ${round(p.share)}%`}></i>`;
-      })}
-      ${many && parts.map((p, i) => {
-        const name = projects.find((x) => x.id === p.id)?.name || p.id;
-        const at = parts.slice(0, i + 1).reduce((sum, x) => sum + x.share, 0);
-        return html`<button key=${`h-${p.id}`} type="button" class="pie-handle" style=${`left:${at}%`} role="slider"
-          aria-label=${`Share of ${name}`} aria-valuemin="0" aria-valuemax="100" aria-valuenow=${round(p.share)}
-          aria-valuetext=${`${round(p.share)}% of the work`}
-          onPointerDown=${(e) => onPointerDown(e, p.id)} onPointerMove=${(e) => onPointerMove(e, p.id)}
-          onPointerUp=${() => onPointerUp(p.id)} onKeyDown=${(e) => onKey(e, p.id, p.share)}></button>`;
-      })}
-    </div>
-    <ul class="pie-legend">
-      ${projects.map((p) => html`<li key=${p.id}>
-        <span class="pie-name cut">${p.name}</span>
-        <span class="dim">given ${round(p.given)}%</span>
-        <span>got ${p.got === null ? 'nothing yet' : `${round(p.got)}%`}</span>
-        ${p.why && html`<span class="pie-why">${p.why}</span>`}
-      </li>`)}
-    </ul>
+  return html`<div class="pie-bar" ref=${bar} role="group" aria-label="How the work is divided over the projects">
+    ${parts.map((p) => html`<span key=${p.id} class=${`pie-part ${hue(p)}`} style=${`width:${shares[p.id]}%`} title=${`${p.name}: ${shares[p.id]}%`}><span class="cut">${p.name}</span></span>`)}
+    ${parts.slice(0, -1).map((p, i) => html`<button key=${`${p.id}-line`} type="button" class="pie-line" style=${`left:${edge(i)}%`} role="slider"
+      aria-label=${`Between ${p.name} and ${parts[i + 1].name}`} aria-valuemin="0" aria-valuemax=${shares[p.id] + shares[order[i + 1]]} aria-valuenow=${shares[p.id]}
+      aria-valuetext=${`${p.name} ${shares[p.id]}%, ${parts[i + 1].name} ${shares[order[i + 1]]}%`}
+      onPointerDown=${(e) => take(e, i)} onPointerMove=${(e) => move(e, i)} onPointerUp=${() => drop(i)} onPointerCancel=${() => { if (held) show(held.shares); setHeld(null); }}
+      onKeyDown=${(e) => key(e, i)}></button>`)}
   </div>`;
+}
+
+// The share of one project, in its row: less, the number, more. At 0 it is paused, and one button brings it back.
+export function Share({ p, told, division }) {
+  const { shares, save, change } = division;
+  const mine = shares[p.id];
+  const alone = working(shares).length === 1 && mine > 0;
+  if (mine === 0) return html`<div class="share"><span class="row"><span>Paused</span><button type="button" class="btn" aria-label=${`Resume ${p.name}`} onClick=${() => save(resume(shares, p.id))}>Resume</button></span>
+    <small>Starts nothing by itself</small></div>`;
+  const low = least(working(shares).length);
+  const less = mine - STEP < low ? (mine > low ? low : 0) : mine - STEP;
+  const set = (value) => change(p.id, value);
+  const typed = (event) => {
+    const value = event.target.value.trim() === '' ? NaN : Number(event.target.value);
+    if (Number.isFinite(value) && value !== mine) set(value);
+    event.target.value = mine; // what holds is drawn again: typing past the ends is put right
+  };
+  return html`<div class="share"><span class="row" role="group" aria-label=${`Share of ${p.name}`}>
+      <button type="button" class="tool" disabled=${alone} title=${alone ? 'The other projects are paused' : less ? `${less}%` : 'Pause'} aria-label=${less ? `Less for ${p.name}` : `Pause ${p.name}`} onClick=${() => set(less)}><${Icon} name=${less || alone ? 'minus' : 'pause'} size=${14} /></button>
+      <span class="share-n"><input class="field" inputmode="numeric" aria-label=${`Percent of the work for ${p.name}`} disabled=${alone} value=${mine} onFocus=${(e) => e.target.select()} onChange=${typed} onKeyDown=${(e) => { if (e.key === 'Enter') e.target.blur(); }} />%</span>
+      <button type="button" class="tool" disabled=${alone} title=${alone ? 'The other projects are paused' : `${mine + STEP}%`} aria-label=${`More for ${p.name}`} onClick=${() => set(mine + STEP)}><${Icon} name="plus" size=${14} /></button>
+    </span>
+    <small>${told.got === null ? 'No work done lately' : `Got ${Math.round(told.got)}% of the work lately`}</small></div>`;
 }

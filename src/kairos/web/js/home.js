@@ -5,7 +5,7 @@ import { html, useState, useRef, useEffect, Icon, MACHINE, ago, day, moment, Ask
 import { stays } from './stays.js';
 import { AddProject } from './add.js';
 import { FirstSteps, firstSteps } from './first.js';
-import { Pie } from './pie.js';
+import { Pie, Share, useShares, hue } from './pie.js';
 
 // As whom a machine's sessions run, in plain words. The hub says which words each viewer may see: `owner` for
 // the owner, `person` for anybody else. Any other word is not known.
@@ -84,6 +84,13 @@ export function Home({ overview }) {
     else if (showSteps && kept !== 'open') keep('open');
   }, [me.owner, allDone, showSteps, kept]);
   const names = Object.fromEntries(projects.map((p) => [p.id, p.name]));
+  // The owner divides the work, once there are two projects to divide it over.
+  const told = Object.fromEntries((overview.shares || []).map((s) => [s.id, s]));
+  // In the order they were made, on the bar and under it: neighbours then have colours that are easy to tell apart.
+  const listed = [...projects].sort((a, b) => a.number - b.number);
+  const shared = listed.filter((p) => told[p.id]);
+  const division = useShares(overview.shares || []);
+  const divides = me.owner && shared.length > 1;
   // The open tickets of the project with the most fill the width of its bar: every project's bar is on this scale.
   const most = Math.max(1, ...projects.map((q) => q.counts.backlog + q.counts.active));
   // A session on a machine that is off is not at work, nor waits for a place: it stands under its machine's name.
@@ -99,8 +106,8 @@ export function Home({ overview }) {
     ${showSteps && html`<${FirstSteps} steps=${steps} project=${projects[0]} />`}
     ${cards.length > 0 && html`<div class="asks">${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} where=${names[a.project]} />`)}</div>`}
     ${(!showSteps || projects.length > 0) && html`<section class="sec"><h2>Projects<span class="grow"></span>${me.owner && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a project</button>`}</h2>
-      ${me.owner && overview.shares?.length > 0 && html`<div class="pie-share"><p class="dim">Each project's part of the work. Drag a part, or focus it and use the arrow keys.</p><${Pie} projects=${overview.shares} /></div>`}
-      ${projects.length ? projects.map((p) => html`<${Project} key=${p.id} p=${p} most=${most} busy=${busy.filter((s) => s.project === p.id).length} />`) : html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}</section>`}
+      ${divides && html`<${Pie} projects=${shared} division=${division} />`}
+      ${projects.length ? listed.map((p) => html`<${Project} key=${p.id} p=${p} most=${most} busy=${busy.filter((s) => s.project === p.id).length} told=${divides && told[p.id]} division=${division} />`) : html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}</section>`}
     ${me.owner && decided.length > 0 && html`<section class="sec"><h2>Decisions in the last seven days</h2>${decided.map((p) => html`<a key=${p.id} class="item" style="display:flex;flex-wrap:wrap;align-items:center;column-gap:16px" href=${`/p/${p.id}/decisions`}><span class="name" style="flex:1 1 100%">${p.name}</span><span>${p.week.sent} asked of you</span><span class="dim">${p.week.alone} decided without you</span><span class="grow"></span><${Icon} name="chevron-right" size=${14} cls="faint" /></a>`)}</section>`}
     ${runs('At work now', busy)}${runs('Waiting for an answer or a place', resting)}${runs('On a machine that is off', away)}
     ${(!showSteps || machines.length > 0) && html`<section class="sec"><h2>Machines</h2><${Machines} machines=${machines} plans=${overview.plans} />
@@ -108,7 +115,7 @@ export function Home({ overview }) {
   </div></div>${adding && html`<${AddProject} close=${() => setAdding(false)} />`}`;
 }
 
-function Project({ p, most, busy }) {
+function Project({ p, most, busy, told, division }) {
   const { backlog, active, closed } = p.counts;
   const none = backlog + active + closed === 0;
   const g = p.glance;
@@ -123,11 +130,13 @@ function Project({ p, most, busy }) {
   const change = g?.backlog_change ?? 0;
   const when = g?.since ? `since ${day(g.since)}` : 'in the last 7 days';
   const moved = change > 0 ? `+${change} ${when}` : change < 0 ? `−${-change} ${when}` : `no change ${when}`;
-  return html`<a class="proj" href=${`/p/${p.id}/board`}><div><h3>${p.name}</h3><div class="dim cut">${p.about}</div></div>
+  // The whole row opens the project, by the link that lies over it; what can be pressed in the row lies above that.
+  return html`<div class=${`proj ${told ? 'shared' : ''}`}><a class="row-link" href=${`/p/${p.id}/board`} aria-label=${p.name}></a><div><h3><i class=${`hue ${hue(p)}`}></i>${p.name}</h3><div class="dim cut">${p.about}</div>${told?.why && division.shares[p.id] > 0 && html`<div class="dim why-less">${told.why}</div>`}</div>
     <div>${none || !g ? html`<div class="faint" style="font-size:12px">No tickets yet</div>` : html`
       <div class="row" style="gap:14px;font-size:13px;flex-wrap:wrap"><span class="row" style="gap:6px" title=${`${g.dropped} dropped`}><${Icon} name="check" size=${14} />${g.done} finished<span class="only-sr">, ${g.dropped} dropped</span></span><span class="dim">${g.finished_week} of them in the last 7 days</span></div>
       <div class="split-bar" aria-hidden="true" style=${`width:max(${((backlog + active) / most) * 100}%, ${states.length * 6}px)`}>${[...work, ...waiting].map((s) => html`<i key=${s.id} style=${`flex:${s.n} 1 0;min-width:6px;${shade(s)}`}></i>`)}</div>
       <div class="dim" style="font-size:12px;margin-top:6px">${[...work, ...waiting].map((s) => `${s.title} ${s.n}`).join(' · ')}</div>
       <div class="row dim" style="gap:14px;font-size:13px;margin-top:4px;flex-wrap:wrap"><span>${backlog} in the backlog</span><span class=${change > 0 ? 'c-bronze' : 'dim'}>${moved}</span></div>`}</div>
-    <div class="row">${p.asks > 0 && html`<span class="chip bronze">${p.asks} for you</span>`}${busy > 0 && html`<span class="chip alive">${busy} at work</span>`}<${Icon} name="chevron-right" cls="faint" /></div></a>`;
+    ${told && html`<${Share} p=${p} told=${told} division=${division} />`}
+    <div class="row">${p.asks > 0 && html`<span class="chip bronze">${p.asks} for you</span>`}${busy > 0 && html`<span class="chip alive">${busy} at work</span>`}<${Icon} name="chevron-right" cls="faint" /></div></div>`;
 }

@@ -184,10 +184,12 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .hero { display: flex; align-items: center; gap: 22px; padding: 10px 0 26px; }
 .hero h1 { font-size: 30px; line-height: 36px; font-weight: 300; letter-spacing: -.015em; text-wrap: balance; }
 .sec { margin-top: 30px; } .sec > h2 { font-size: 14px; font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; gap: 10px; }
-.proj { display: grid; grid-template-columns: minmax(160px, 1.2fr) minmax(180px, 2fr) 190px; gap: 24px; align-items: center; padding: 14px 4px; border-top: 1px solid var(--line); }
+.proj { position: relative; display: grid; grid-template-columns: minmax(160px, 1.2fr) minmax(180px, 2fr) 190px; gap: 24px; align-items: center; padding: 14px 4px; border-top: 1px solid var(--line); }
 .proj:last-child { border-bottom: 1px solid var(--line); }
 .proj:hover { background: var(--state); }
-.proj h3 { font-size: 15px; font-weight: 600; }
+.proj.shared { grid-template-columns: minmax(160px, 1.2fr) minmax(180px, 2fr) 180px 150px; }
+.proj h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; } .proj .why-less { font-size: 12px; margin-top: 4px; }
+.proj > .row-link { position: absolute; inset: 0; } .proj .share { position: relative; }
 .split-bar { display: flex; gap: 2px; height: 8px; } .split-bar i { border-radius: 2px; min-width: 3px; } .only-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* The first steps of an empty factory (first.js): one panel of three, the open one has its bronze tick and its words. */
 .first { display: grid; margin: 0; padding: 4px 18px; list-style: none; background: var(--container); border-radius: 10px; }
@@ -230,7 +232,7 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
   .board { display: flex; scroll-snap-type: x mandatory; } .col { flex: 0 0 88vw; scroll-snap-align: start; }
   .split { grid-template-columns: minmax(0, 1fr); } .split.open > nav, .split:not(.open) > section { display: none; }
   .page { padding: 18px 16px 48px; } .doc { padding: 20px 16px 60px; } .log { padding: 14px 16px; }
-  .proj { grid-template-columns: minmax(0, 1fr) max-content; gap: 8px 14px; } .proj > div:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .proj, .proj.shared { grid-template-columns: minmax(0, 1fr) max-content; gap: 8px 14px; } .proj > div:nth-of-type(2) { grid-column: 1 / -1; grid-row: 2; }
   .hero { gap: 14px; } .hero h1 { font-size: 23px; line-height: 29px; }
   .head .main-act { order: -1; } .head h1 { flex: none; } .head h1, .head .tool.phone-only { order: -2; }
   /* A toolbar too wide for the phone takes a second line, so nothing is cut off (page-design rule 11). */
@@ -265,20 +267,21 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .pace > h3 { font-size: 13px; font-weight: 600; color: var(--dim); margin: 18px 0 6px; }
 .pace > p { margin: 6px 0; font-size: 14px; }
 
-/* The pie: one bar over the projects' shares (pie.js). A part is dragged at its right edge; the handle is a button
-   of 28 pixels, so it is as large as a mouse wants. The line is the edge, and a focus ring shows the keyboard. */
-.pie-share { display: grid; gap: 12px; margin-bottom: 16px; }
-.pie { display: grid; gap: 12px; }
-.pie-bar { position: relative; display: flex; height: 28px; border-radius: 6px; background: var(--container); }
-.pie-bar > i { display: block; height: 100%; min-width: 0; background: var(--highest); }
-.pie-bar > i:nth-child(even) { background: var(--high); }
-.pie-bar > i + i { border-left: 2px solid var(--container); }
-.pie-handle { position: absolute; top: -6px; bottom: -6px; width: 28px; margin-left: -14px; padding: 0; border: 0; background: transparent; cursor: ew-resize; touch-action: none; }
-.pie-handle::after { content: ''; position: absolute; left: 13px; top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--text); }
-.pie-handle:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
-.pie-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
-.pie-legend li { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; }
-.pie-name { min-width: 10ch; max-width: 100%; }
-.pie-why { flex-basis: 100%; color: var(--dim); }
+/* How the work is divided (pie.js): the bar, with a line between two parts to drag, and the number in a project's row.
+   The colours say which project, and nothing else: none is near bronze, green or red. They are checked to be told apart
+   side by side in this order, also by who sees fewer colours, and carry white words. A name always stands with them. */
+.hue-0 { --hue: oklch(55% .15 258); } .hue-1 { --hue: oklch(57% .17 350); } .hue-2 { --hue: oklch(55% .11 112); }
+.hue-3 { --hue: oklch(52% .19 292); } .hue-4 { --hue: oklch(56% .105 222); } .hue-none { --hue: oklch(52% .01 215); }
+i.hue { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--hue); }
+.pie-bar { position: relative; display: flex; height: 32px; margin-bottom: 16px; }
+.pie-part { display: flex; align-items: center; min-width: 0; padding: 0 10px; overflow: hidden; background: var(--hue); color: #fff; font-size: 12.5px; font-weight: 500; box-shadow: inset -1px 0 var(--surface), inset 1px 0 var(--surface); }
+.pie-part:first-child { border-top-left-radius: 6px; border-bottom-left-radius: 6px; } .pie-part:nth-last-child(1 of .pie-part) { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+.pie-line { position: absolute; top: -4px; bottom: -4px; width: 28px; margin-left: -14px; padding: 0; cursor: ew-resize; touch-action: none; }
+.pie-line::after { content: ''; position: absolute; left: 11px; top: 0; bottom: 0; width: 6px; border-radius: 3px; background: var(--text); box-shadow: 0 0 0 2px var(--surface); }
+.pie-line:hover::after, .pie-line:active::after { left: 10px; width: 8px; }
+@media (max-width: 760px) { .pie-bar { height: 44px; } .pie-line { width: 44px; margin-left: -22px; } .pie-line::after { left: 19px; } .pie-line:hover::after, .pie-line:active::after { left: 18px; } }
+.share { display: grid; gap: 2px; justify-items: center; } .share .row { gap: 2px; min-height: 30px; } .share > .row:has(.btn) { gap: 8px; }
+.share-n { display: flex; align-items: center; } .share-n .field { width: 36px; padding: 4px 2px; text-align: right; font-variant-numeric: tabular-nums; background: none; border-color: transparent; } .share-n .field:hover { border-color: var(--line-strong); } .share-n .field:focus { border-color: var(--bronze); } .share .tool:disabled { opacity: .35; cursor: default; }
+@media (max-width: 760px) { .proj > .share { grid-column: 1 / -1; grid-row: 3; display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: center; margin-left: -8px; } }
 .branch { display: grid; gap: 6px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .landed { margin-top: 18px; } .landed summary { cursor: pointer; color: var(--dim); min-height: 28px; display: flex; align-items: center; }

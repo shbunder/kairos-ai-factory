@@ -1,4 +1,5 @@
 // The frame: the bar with pages, the conversation, the palette, and which page shows.
+import { hue } from './pie.js';
 import { html, render, useState, useEffect, useMemo, useRef, Icon, Helmet, MACHINE, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Ask, Problem, mayRule, atWork } from './lib.js';
 import { Home } from './home.js';
 import { Talos } from './talos.js';
@@ -29,8 +30,8 @@ function Door({ enter, why }) {
 function Picker({ projects, project, asks }) {
   const [open, set] = useState(false);
   useEffect(() => { if (!open) return; const shut = (e) => (e.type === 'keydown' ? e.key === 'Escape' : !e.target.closest('.picker')) && set(false); addEventListener('mousedown', shut); addEventListener('keydown', shut); return () => { removeEventListener('mousedown', shut); removeEventListener('keydown', shut); }; }, [open]);
-  return html`<div class="picker" style="position:relative"><button class="pick" aria-haspopup="menu" aria-expanded=${String(open)} onClick=${() => set(!open)}><span class="cut">${project?.name || 'All projects'}</span><${Icon} name="chevron-down" size=${14} cls="faint" /></button>
-    ${open && html`<div class="menu" role="menu" style="top:32px;left:0"><button role="menuitem" onClick=${() => { set(false); go('/'); }}><${Icon} name="boxes" cls="dim" />All projects</button>${projects.map((p) => html`<button role="menuitem" onClick=${() => { set(false); go(`/p/${p.id}/board`); }}><${Icon} name=${p.id === project?.id ? 'check' : 'square-kanban'} cls=${p.id === project?.id ? 'c-bronze' : 'dim'} /><span class="grow cut">${p.name}</span>${p.asks > 0 && html`<span class="chip bronze">${p.asks}</span>`}</button>`)}</div>`}</div>`;
+  return html`<div class="picker" style="position:relative"><button class="pick" aria-haspopup="menu" aria-expanded=${String(open)} onClick=${() => set(!open)}>${project && html`<i class=${`hue ${hue(project)}`}></i>`}<span class="cut">${project?.name || 'All projects'}</span><${Icon} name="chevron-down" size=${14} cls="faint" /></button>
+    ${open && html`<div class="menu" role="menu" style="top:32px;left:0"><button role="menuitem" onClick=${() => { set(false); go('/'); }}><${Icon} name="boxes" cls="dim" />All projects</button>${projects.map((p) => html`<button role="menuitem" onClick=${() => { set(false); go(`/p/${p.id}/board`); }}><i class=${`hue ${hue(p)}`}></i><span class="grow cut">${p.name}</span>${p.id === project?.id && html`<${Icon} name="check" cls="c-bronze" />`}${p.asks > 0 && html`<span class="chip bronze">${p.asks}</span>`}</button>`)}</div>`}</div>`;
 }
 
 function Palette({ project, projects, screens, close }) {
