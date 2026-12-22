@@ -42,6 +42,8 @@ PROBLEMS = (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessEr
 SILENT = 7200.0  # nothing new for this long: nobody knows whether it still works
 SILENT_STOPPED = 600.0  # the same, once it was told to stop
 UNSEEN = 3  # looks that failed, one after the other, before the owner hears of it
+ARGUMENT = 120_000  # bytes: the start is one command, and Linux takes one argument of up to 128 KiB (KAI-94)
+SETTINGS = re.compile(r'\.claude/settings[^/]*\.json')  # what Claude Code reads from a repository (KAI-213)
 TRIES = 5  # for words to a session that is not at work
 KEYS = ('KAIROS_KEY', 'KAIROS_ADDRESS', 'KAIROS_HEADERS')
 STOP = (
@@ -286,13 +288,28 @@ class Cloud:
             raise RuntimeError(
                 f'{self.folder} has changes that are in no commit. The cloud would not see them.'
             )
+        prompt = '\n\n'.join([order['role'], TOLD.format(branch=branch), order['first'], *self.more])
+        command = ['claude', '--cloud', prompt, '--permission-mode', order['mode'], *NO_SETTINGS]
+        command += ['--model', order['model']] if order['model'] else []
+        # Before anything goes to the server: a start that cannot happen leaves the branch as it was.
+        if len(shlex.join(command).encode()) > ARGUMENT:
+            raise RuntimeError(
+                f'This ticket is too long for the cloud: its words are {len(prompt)} characters, and the'
+                ' cloud takes a shorter start. Shorten the ticket, or give the role another coding agent.'
+            )
+        # The cloud loads the settings a branch has (`.claude/settings.json`, with its hooks), and the start
+        # cannot stop that. So a branch that has one does not go there.
+        if any(SETTINGS.fullmatch(path) for path in self.git('ls-files', '.claude').splitlines()):
+            raise RuntimeError(
+                'This branch has a Claude settings file under .claude. The cloud would load it, hooks and'
+                ' all, so the ticket cannot go there. Take the file out of the branch, or give the role'
+                ' another coding agent.'
+            )
         self.fetch(branch)
         self.git('push', '--quiet', '--set-upstream', 'origin', f'HEAD:refs/heads/{branch}')
-        prompt = '\n\n'.join([order['role'], TOLD.format(branch=branch), order['first'], *self.more])
         self.sent = [prompt]
         self.ids = {plain(prompt): [[id for times in self.ids.values() for ids in times for id in ids]]}
-        command = ['claude', '--cloud', prompt, '--permission-mode', order['mode'], *NO_SETTINGS]
-        return command + (['--model', order['model']] if order['model'] else [])
+        return command
 
     def start(self, command: list[str]) -> None:
         """Its window is not closed here: what was begun goes on in it, also when this program ends."""
@@ -481,8 +498,8 @@ class Post:
         )
         stays = 'It may still be at work there, so it keeps its ticket.'
         self.cloud.doubt = f'{why} {stays} Look at {self.cloud.address} {what}'
+        tell(note('trouble', self.cloud.doubt))  # when the runner is gone this raises: then nothing is kept
         self.cloud.keep()
-        tell(note('trouble', self.cloud.doubt))
         self.stand()
 
     def sure(self) -> None:
@@ -501,6 +518,10 @@ class Post:
         while not self._leave and not (self._closed and not self.cloud.away):
             try:
                 self._step()
+            except (
+                BrokenPipeError
+            ):  # the runner that heard this is gone (killed): the session is still at work,
+                return  # and the next runner follows it from cloud.json, with nothing said about it
             except PROBLEMS as problem:
                 if self.cloud.away:
                     self.doubt(f'Following the session in the cloud went wrong: {problem}.')

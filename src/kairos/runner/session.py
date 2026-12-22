@@ -1,6 +1,7 @@
 """One coding agent at work: its process, what it says, and what is said to it."""
 
 import contextlib
+import json
 import os
 import signal
 import subprocess
@@ -21,6 +22,7 @@ BESIDE = 0.4  # seconds between looks at what the agent's helpers noted
 PATIENCE = 10.0  # for a program to end by itself, before it is killed
 PROGRAM = 'program'  # in its notes while its program runs: the number of that
 COUNTED = 'counted'  # in its notes: the total the agent counted for the session at its last turn's end
+PENDING = 'given.json'  # in its notes: the messages given that are not over yet, and what was read of them
 
 type Tell = Callable[[str, Row], str]
 
@@ -70,7 +72,10 @@ class Running:
         self._closing = False
         self._over = False  # the hub has nothing more for it: when the program ends, so does the session
         self._stopped = False
-        self._given: list[Given] = []
+        self._pending = order.notes / PENDING
+        # What an earlier program was given and had not finished: this one goes on from it (KAI-122).
+        self._given: list[Given] = [Given(**one) for one in _pending_of(self._pending)]
+        self._written = ''  # what the file holds, so it is written only when that changes
         self._well = False  # its last turn was no failure
         self._heard = 0
         self._in_turn = False  # the agent did something since its last turn ended
@@ -127,6 +132,7 @@ class Running:
         given = Given(job)
         with self._count:
             self._given.append(given)
+            self._keep_pending()
         # Before it hears: what it says of itself comes later.
         if self.tell(self.id, {'state': 'working'}) in ('ended', 'failed'):
             self._not_given(given)  # over for the hub: these words are for the next one
@@ -144,6 +150,7 @@ class Running:
         """This message did not reach its program after all."""
         with self._count:
             self._given.remove(given)
+            self._keep_pending()
 
     def why(self) -> str:
         """The last words of its program, for when it ended by itself."""
@@ -192,6 +199,7 @@ class Running:
             if heard.turn_over:
                 self._well = heard.took
                 self._answered(heard)
+            self._keep_pending()
 
     def _answered(self, heard: Heard) -> None:
         """A turn is over: that of the messages it read. When it read none, that of the first one, if it went
@@ -200,6 +208,22 @@ class Running:
         answered = [one for one in open if one.read] or (open[:1] if not heard.own else [])
         for one in answered:
             one.over = True
+
+    def _keep_pending(self) -> None:
+        """Keeps the messages the agent read and that are not over yet, in the notes. Called with the lock
+        held. A program that begins again after this runner is gone goes on from them: what it read is not
+        read again, and the hub hears of it then. What it was not seen to read is not kept: nothing waits."""
+        kept = [
+            {'job': one.job, 'id': one.id, 'read': one.read, 'took': one.took}
+            for one in self._given
+            if one.read and not one.over
+        ]
+        text = json.dumps(kept)
+        if text != self._written:
+            fresh = self._pending.with_suffix('.new')
+            fresh.write_text(text)
+            fresh.replace(self._pending)
+            self._written = text
 
     def _jobs(self, which: str = '') -> list[str]:
         return [one.job for one in self._given if not which or getattr(one, which)]
@@ -223,6 +247,7 @@ class Running:
                 return
             for one in waits:
                 one.over = True
+            self._keep_pending()
             self._quiet = time.monotonic()
             over = all(one.over for one in self._given)
             news: Row = {'state': 'turn', 'given': self._jobs(), 'took': self._jobs('took')}
@@ -326,6 +351,14 @@ class Running:
             )
         elif lost.get('lost') or (took and not self._stopped):
             self.tell(self.id, {'took': took, **lost})
+
+
+def _pending_of(file: Path) -> list[Row]:
+    """What an earlier program was given and had not finished; nothing when none was kept."""
+    try:
+        return json.loads(file.read_text())
+    except (OSError, ValueError):
+        return []
 
 
 def unmark(program: Path, mine: str) -> None:

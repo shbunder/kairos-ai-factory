@@ -522,3 +522,80 @@ def test_a_session_does_not_wake_up_in_a_cloud_the_project_left(cloud: Floor) ->
     (notes / 'begun').write_text(json.dumps({'agent': 'claude-cloud', 'folder': str(notes), 'first': 'Go'}))
     with pytest.raises(Refused, match='the project no longer does'):
         cloud.runner._open({'session': 'old', 'agent': 'claude-code'})
+
+
+# What the cloud cannot take, and what a runner that is gone leaves behind (KAI-94, KAI-213, KAI-95, KAI-122)
+
+
+@tmux
+def test_a_ticket_too_long_for_the_cloud_fails_and_frees_its_ticket(cloud: Floor) -> None:
+    tickets.add(cloud.store, OWNER, 'thing', 'Paint', key='T-1', body='x' * 200_000)
+    id = floor.start(cloud.store, OWNER, 'thing', 'T-1')['id']
+    assert 'too long for the cloud' in cloud.reaches(id, 'failed')['waiting']
+    assert tickets.get(cloud.store, 'thing', 'T-1')['session'] is None  # it said itself that nothing began
+    assert begins(cloud) == []
+
+
+@tmux
+def test_a_branch_with_a_claude_settings_file_does_not_go_to_the_cloud(cloud: Floor, repo: Path) -> None:
+    work = repo.parent / 'first'
+    (work / '.claude').mkdir()
+    (work / '.claude' / 'settings.json').write_text('{"hooks": {}}\n')
+    git(work, 'add', '.claude')
+    git(work, 'commit', '-q', '-m', 'Settings')
+    git(work, 'push', '-q', str(repo), 'main')
+    id = begin(cloud, 'Make it blue')
+    assert 'settings file' in cloud.reaches(id, 'failed')['waiting']
+    assert tickets.get(cloud.store, 'thing', 'T-1')['session'] is None
+    assert begins(cloud) == []
+
+
+def test_a_runner_killed_hard_leaves_the_session_at_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Working(claude_cloud.Cloud):
+        def news(self) -> tuple[list[str], bool]:
+            return [claude_cloud.note('tool', 'It did something.')], False
+
+    working = Working(tmp_path, tmp_path, {})
+    working.id, working.working = 'session_1', True
+    working.keep()
+    told: list[str] = []
+
+    def tell_then_gone(line: str) -> None:
+        if len(told) == 2:  # the place and the state of the start: then the runner that heard is killed
+            raise BrokenPipeError(32, 'Broken pipe')
+        told.append(line)
+
+    monkeypatch.setattr(claude_cloud, 'tell', tell_then_gone)
+    claude_cloud.Post(working, 0.01).run()  # it ends quietly: nothing is said of the runner that is gone
+    kept = json.loads((tmp_path / 'cloud.json').read_text())
+    assert kept['working'] and kept['doubt'] == ''
+    after = claude_cloud.Cloud(tmp_path, tmp_path, {})  # what the next program of the session finds
+    assert after.away and after.doubt == ''
+
+
+def pending(cloud: Floor, id: str) -> list[Row]:
+    file = cloud.runner.config.root / 'sessions' / id / 'given.json'
+    return json.loads(file.read_text()) if file.exists() else []
+
+
+@tmux
+def test_words_the_session_read_before_a_restart_are_heard_after_it(cloud: Floor) -> None:
+    busy = cloud.log.with_name('busy')
+    busy.touch()
+    id = begin(cloud, 'Paint')
+    until(lambda: cloud.session(id)['address'] and cloud.session(id)['away'])
+    floor.say(cloud.store, OWNER, id, 'Paint it red')
+    until(lambda: any(one['read'] for one in pending(cloud, id)))  # the session has read it
+    cloud.runner.running[id]._process.kill()  # its program and runner are gone; the session is not
+    cloud.reaches(id, 'waiting')
+    busy.unlink()
+    floor.say(cloud.store, OWNER, id, 'Go on')  # the next runner goes on from what was read
+    cloud.reaches(id, 'ended')
+    assert [job['state'] for job in hearing.of_session(cloud.store, id)] == [hearing.HEARD] * 3
+    shutil.rmtree(cloud.log.with_name('far'))  # the stand-in clones the branch afresh for each session
+    second = floor.start(cloud.store, OWNER, 'thing', 'T-1')['id']  # the next session on the ticket
+    until(lambda: len(begins(cloud)) == 2)
+    assert 'Paint it red' not in begins(cloud)[1]
+    until(lambda: cloud.session(second)['state'] in floor.OVER)  # the stand-in has nothing new to commit
