@@ -1,4 +1,11 @@
-"""Sessions: start, say, stop and end; what a machine reports of them; what they hear back."""
+"""Sessions: start, say, stop and end; what a machine reports of them; what they hear back.
+
+A failed session has one reason (`FAILED_FOR`): `sign_in` (Claude Code signed out), `plan` (the Claude plan
+used up), `setting` (a setting refuses the work), `machine` (the notes of the session were lost), `restart`,
+or `other`. Only `machine` and `restart` can be tried again, and only by the owner's *Try again*
+(`RETRY_PASSES`). The wording for each is in WHAT_TO_DO. A session whose machine lacks a program ends with
+`MISSING`: it did not fail, and its ticket gets the program as a need (see `src/kairos/needs.py`).
+"""
 
 import re
 import uuid

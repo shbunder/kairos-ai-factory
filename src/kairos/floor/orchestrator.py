@@ -1,4 +1,17 @@
-"""The orchestrator: the talk with it, news, challenges, questions from sessions, and its wakes."""
+"""The orchestrator: the talk with it, news, challenges, questions from sessions, and its wakes.
+
+What it never does, each held by the code named: it takes no ticket (tickets_claim); it starts or wakes no
+session on a ticket that is for a person (floor/sessions.py); it changes no setting, role or `how-we-work`
+(who.py, docs.py); it is not on the Horae list (schedule.py).
+
+It is woken only when the owner turned `coordinator` on (floor/rules.py). Then a new ticket, a session that
+failed or stopped without handing its ticket on, a close the hub refused, and what a person did or said. Its
+news comes at most once in QUIET seconds and TOLD_AN_HOUR times an hour. Sessions opened by hand put at most
+ASKS_AN_HOUR questions to it in an hour.
+
+A challenge is asked only by the owner or by the orchestrator, for a document, and at most CHALLENGE_TO
+characters of it. Its findings come to the orchestrator as words, whole and once.
+"""
 
 import hashlib
 import hmac

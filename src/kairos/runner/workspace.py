@@ -17,6 +17,14 @@ configuration of a clone (which its worktrees share) and of a copy in `once-git`
 `gitdir` and `config.worktree`; and the user's `~/.gitconfig`. A program named in a setting of those can run
 through the runner's git. Hooks do not: `git_env` sets `core.hooksPath` to nothing. Sessions run as the
 user of the runner, so nothing stops them writing these. docs/how-it-works.md says the same.
+
+The start check (`Workspaces` and `_differ`): a session starts with no settings source, so no hook,
+permission, skill or rule of `.claude` runs in it, and the project's memory comes from main. Before each start
+and wake-up the folder's `.claude` is compared with main as the runner last fetched it, by name, kind and git
+object id. A difference that could run something refuses the start and names the one step that brings it back
+(`_refuse`). Only `rules/`, `output-styles/` and `worktrees/` may differ, and entries that main's `.gitignore`
+ignores do not count unless Claude Code reads their name. The runner fetches from the address the hub gave,
+and takes main and what is pushed from the tips its last fetch recorded, never from a ref a session can move.
 """
 
 import os

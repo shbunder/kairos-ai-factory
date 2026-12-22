@@ -1,5 +1,10 @@
 """Who is asking, and what they may touch.
 
+The rights in short (the guide's table is in docs/how-it-works.md, *Who may do what*): a member does not start
+or wake a session yet, and does not talk to the orchestrator; a guest reads and comments; a machine's key
+takes jobs and reports; a session's key opens its own ticket and its project's documents and tickets. A
+challenger reads and changes nothing (`READ_ONLY`). `may_change`, `may_add` and `only_owner` are the checks.
+
 People first. There is one owner. Everybody else is somebody the owner invited by address: a member or a
 guest of the projects the owner added them to, and nothing anywhere else.
 
