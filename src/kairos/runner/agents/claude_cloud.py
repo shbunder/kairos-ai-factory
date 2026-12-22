@@ -521,7 +521,8 @@ class Post:
             except (
                 BrokenPipeError
             ):  # the runner that heard this is gone (killed): the session is still at work,
-                return  # and the next runner follows it from cloud.json, with nothing said about it
+                _nobody_reads()  # and the next runner follows it from cloud.json, with nothing said about it
+                return
             except PROBLEMS as problem:
                 if self.cloud.away:
                     self.doubt(f'Following the session in the cloud went wrong: {problem}.')
@@ -683,6 +684,13 @@ class Post:
 
 def tell(line: str) -> None:
     print(line, flush=True)
+
+
+def _nobody_reads() -> None:
+    """Nothing reads what this program says any more. Its output goes to nothing, so that it ends without a
+    word (else the output still held at the end is written at once, and fails again)."""
+    with contextlib.suppress(OSError, ValueError), open(os.devnull, 'w') as nothing:
+        os.dup2(nothing.fileno(), sys.stdout.fileno())
 
 
 def main(arguments: list[str]) -> int:

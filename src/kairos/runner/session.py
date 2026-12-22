@@ -74,7 +74,7 @@ class Running:
         self._stopped = False
         self._pending = order.notes / PENDING
         # What an earlier program was given and had not finished: this one goes on from it (KAI-122).
-        self._given: list[Given] = [Given(**one) for one in _pending_of(self._pending)]
+        self._given: list[Given] = _pending_of(self._pending)
         self._written = ''  # what the file holds, so it is written only when that changes
         self._well = False  # its last turn was no failure
         self._heard = 0
@@ -353,11 +353,12 @@ class Running:
             self.tell(self.id, {'took': took, **lost})
 
 
-def _pending_of(file: Path) -> list[Row]:
-    """What an earlier program was given and had not finished; nothing when none was kept."""
+def _pending_of(file: Path) -> list[Given]:
+    """What an earlier program was given and had not finished; nothing when none was kept, or when the file is
+    not of the kind this runner writes."""
     try:
-        return json.loads(file.read_text())
-    except (OSError, ValueError):
+        return [Given(**one) for one in json.loads(file.read_text())]
+    except (OSError, ValueError, TypeError):
         return []
 
 

@@ -550,29 +550,48 @@ def test_a_branch_with_a_claude_settings_file_does_not_go_to_the_cloud(cloud: Fl
     assert begins(cloud) == []
 
 
-def test_a_runner_killed_hard_leaves_the_session_at_work(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    class Working(claude_cloud.Cloud):
-        def news(self) -> tuple[list[str], bool]:
-            return [claude_cloud.note('tool', 'It did something.')], False
+@tmux
+def test_a_runner_killed_hard_leaves_the_session_at_work(cloud: Floor, go: Callable[..., Floor]) -> None:
+    busy = cloud.log.with_name('busy')
+    busy.touch()
+    id = begin(cloud)
+    until(lambda: cloud.session(id)['address'] and cloud.session(id)['away'])
+    old = cloud.runner.running[id]
 
-    working = Working(tmp_path, tmp_path, {})
-    working.id, working.working = 'session_1', True
-    working.keep()
-    told: list[str] = []
+    def killed_hard(line: str) -> None:
+        """What a hard kill of the runner does to its pipe: the end that it reads is closed, and it reads
+        no more. The program lives on and writes to a pipe that nobody reads. Closed here, by the reader."""
+        old._process.stdout.close()
+        raise SystemExit
 
-    def tell_then_gone(line: str) -> None:
-        if len(told) == 2:  # the place and the state of the start: then the runner that heard is killed
-            raise BrokenPipeError(32, 'Broken pipe')
-        told.append(line)
+    old.agent.read = killed_hard  # the reader asks the agent about each line: the next line finds it gone
+    floor.say(cloud.store, OWNER, id, 'And blue')  # what the program says next, the runner never reads
+    until(lambda: not old._reader.is_alive())
+    floor.say(cloud.store, OWNER, id, 'And green')  # the program writes now to a pipe that nobody reads
+    assert old._process.wait(timeout=60) == 0  # it ends quietly: nothing is said of the runner that is gone
+    cloud.runner.over.set()
+    until(lambda: not any(one.alive for one in cloud.runner.running.values()))
+    again = go()  # the next runner finds the session at work, and says nothing of the one that is gone
+    until(lambda: id in again.runner.running)
+    assert holds(cloud, id)
+    session = cloud.session(id)
+    assert session['away'] and session['waiting'] == ''
+    assert not any('Broken pipe' in line or 'went wrong' in line for line in cloud.lines(id))
+    busy.unlink()
+    cloud.reaches(id, 'ended')
 
-    monkeypatch.setattr(claude_cloud, 'tell', tell_then_gone)
-    claude_cloud.Post(working, 0.01).run()  # it ends quietly: nothing is said of the runner that is gone
-    kept = json.loads((tmp_path / 'cloud.json').read_text())
-    assert kept['working'] and kept['doubt'] == ''
-    after = claude_cloud.Cloud(tmp_path, tmp_path, {})  # what the next program of the session finds
-    assert after.away and after.doubt == ''
+
+@pytest.mark.parametrize('kept', ['3', '{"job": "a"}', '[1]', '[{"job": "a", "other": 1}]', 'not json', ''])
+def test_a_pending_file_of_another_shape_holds_no_words(tmp_path: Path, kept: str) -> None:
+    file = tmp_path / 'given.json'
+    file.write_text(kept)
+    assert session_module._pending_of(file) == []
+
+
+def test_words_read_and_unfinished_are_read_back_as_they_were(tmp_path: Path) -> None:
+    file = tmp_path / 'given.json'
+    file.write_text(json.dumps([{'job': 'j1', 'id': 'i1', 'read': True, 'took': False}]))
+    assert session_module._pending_of(file) == [session_module.Given('j1', 'i1', True, False)]
 
 
 def pending(cloud: Floor, id: str) -> list[Row]:
