@@ -3,7 +3,7 @@ there is news that wakes it. What wakes it and what does not is in test_hands_ou
 
 import pytest
 
-from kairos import projects, spoken, tickets
+from kairos import projects, spoken, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import jobs, sessions
 from kairos.floor import orchestrator as floor_orchestrator
@@ -16,7 +16,7 @@ AGENT = Who('agent', 'a laptop')
 
 def coordinated(store: Store) -> None:
     sessions.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, 'thing', 'Before it was switched on', key='T-1')
+    tickets_write.add(store, OWNER, 'thing', 'Before it was switched on', key='T-1')
     projects.update(store, OWNER, 'thing', settings={'coordinator': True})
     assert floor_orchestrator.wake(store) == []  # what was there before is not news
 
@@ -36,7 +36,7 @@ def answer(store: Store) -> None:
 
 def news(store: Store, key: str = 'T-2') -> None:
     """News that wakes the orchestrator and holds nobody's words: a session adds a ticket."""
-    tickets.add(store, AGENT, 'thing', 'Found on the way', key=key, type='finding')
+    tickets_write.add(store, AGENT, 'thing', 'Found on the way', key=key, type='finding')
 
 
 def test_only_the_owner_lets_the_orchestrator_coordinate(store: Store, project: str) -> None:
@@ -46,7 +46,7 @@ def test_only_the_owner_lets_the_orchestrator_coordinate(store: Store, project: 
 
 def test_the_orchestrator_hears_what_happened_once(store: Store, project: str) -> None:
     coordinated(store)
-    tickets.move(store, AGENT, 'thing', 'T-1', 'ready', 'It is clear now')
+    tickets_move.move(store, AGENT, 'thing', 'T-1', 'ready', 'It is clear now')
     assert floor_orchestrator.wake(store) == []  # a session that moves a ticket wakes nobody
     news(store)
     assert floor_orchestrator.wake(store) == ['thing']
@@ -63,13 +63,13 @@ def test_the_orchestrator_hears_what_happened_once(store: Store, project: str) -
 
 def test_it_is_not_told_while_it_works_and_hears_it_all_afterwards(store: Store, project: str) -> None:
     coordinated(store)
-    tickets.move(store, OWNER, 'thing', 'T-1', 'ready')
+    tickets_move.move(store, OWNER, 'thing', 'T-1', 'ready')
     assert floor_orchestrator.wake(store) == ['thing']
     store.run("UPDATE messages SET at = ? WHERE who = 'Kairos'", now() - floor_orchestrator.QUIET - 1)
     news(store)
     assert floor_orchestrator.wake(store) == []  # it is at work
     answer(store)
-    tickets.comment(store, AGENT, 'thing', 'T-2', 'Seen twice')
+    tickets_write.comment(store, AGENT, 'thing', 'T-2', 'Seen twice')
     store.run("UPDATE messages SET at = ? WHERE who = 'Kairos'", now())
     assert floor_orchestrator.wake(store) == []  # told a moment ago
     store.run("UPDATE messages SET at = ? WHERE who = 'Kairos'", now() - floor_orchestrator.QUIET - 1)
@@ -79,9 +79,9 @@ def test_it_is_not_told_while_it_works_and_hears_it_all_afterwards(store: Store,
 
 def test_what_the_orchestrator_did_itself_is_not_news_to_it(store: Store, project: str) -> None:
     coordinated(store)
-    tickets.move(store, Who('agent', 'orchestrator', 'thing'), 'thing', 'T-1', 'ready')
-    tickets.add(store, Who('agent', 'orchestrator', 'thing'), 'thing', 'Split off', key='T-2')
-    tickets.edit(store, AGENT, 'thing', 'T-1', body='A longer text')
+    tickets_move.move(store, Who('agent', 'orchestrator', 'thing'), 'thing', 'T-1', 'ready')
+    tickets_write.add(store, Who('agent', 'orchestrator', 'thing'), 'thing', 'Split off', key='T-2')
+    tickets_write.edit(store, AGENT, 'thing', 'T-1', body='A longer text')
     assert floor_orchestrator.wake(store) == []
 
 
@@ -89,7 +89,7 @@ def test_it_is_told_no_more_than_so_often_and_not_on_a_full_plan(store: Store, p
     coordinated(store)
     for _ in range(floor_orchestrator.TOLD_AN_HOUR):
         store.add('messages', project='thing', who='Kairos', text='Earlier', at=now() - 600)
-    tickets.move(store, OWNER, 'thing', 'T-1', 'ready')
+    tickets_move.move(store, OWNER, 'thing', 'T-1', 'ready')
     assert floor_orchestrator.wake(store) == []
     store.run("DELETE FROM messages WHERE who = 'Kairos'")
     sessions.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 95}]})
@@ -100,7 +100,7 @@ def test_it_is_told_no_more_than_so_often_and_not_on_a_full_plan(store: Store, p
 
 def test_it_hears_that_a_session_stopped_and_what_it_said_last(store: Store, project: str) -> None:
     coordinated(store)
-    tickets.move(store, OWNER, 'thing', 'T-1', 'ready')
+    tickets_move.move(store, OWNER, 'thing', 'T-1', 'ready')
     id = sessions.start(store, OWNER, 'thing', 'T-1')['id']
     floor_orchestrator.wake(store)
     answer(store)
@@ -118,7 +118,7 @@ def test_it_hears_that_a_session_stopped_and_what_it_said_last(store: Store, pro
 def test_without_a_machine_the_news_waits(store: Store, project: str) -> None:
     coordinated(store)
     store.run('UPDATE machines SET seen = 0')
-    tickets.move(store, OWNER, 'thing', 'T-1', 'ready')
+    tickets_move.move(store, OWNER, 'thing', 'T-1', 'ready')
     assert floor_orchestrator.wake(store) == []
     sessions.hello(store, 'box', BOX)
     assert floor_orchestrator.wake(store) == ['thing']

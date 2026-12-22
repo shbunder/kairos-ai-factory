@@ -3,7 +3,7 @@ commit. A machine that speaks another number is refused, and the sentence names 
 
 import pytest
 
-from kairos import PROTOCOL, __version__, tickets
+from kairos import PROTOCOL, __version__, tickets_write
 from kairos.errors import Refused
 from kairos.floor import machines, sessions
 from kairos.store import Store
@@ -18,7 +18,7 @@ def told(**fields: object) -> dict[str, object]:
 
 def test_a_runner_of_another_commit_with_the_same_protocol_gets_work(store: Store, project: str) -> None:
     """Only the number of the protocol is compared: the commit may differ."""
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     about = told(runner=OTHER_COMMIT, protocol=PROTOCOL)
     machines.check_version(store, 'box', about)  # no refusal
     sessions.hello(store, 'box', about)

@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock
 from zoneinfo import ZoneInfo
 
-from kairos import crew, projects, tickets
+from kairos import crew, projects, tickets, tickets_move
 from kairos.errors import Refused, missing
 from kairos.floor import ceilings, machines, runs, shared
 from kairos.floor import sessions as floor_sessions
@@ -379,7 +379,7 @@ def give_up(store: Store) -> list[str]:
             if len(closed) < 2 or written:
                 continue
             why = f'Nobody took it up in {projects.counted(row["days"], "day")}, so Kairos gave it up.'
-            tickets.move(store, KAIROS, project, key, closed[-1], why)
+            tickets_move.move(store, KAIROS, project, key, closed[-1], why)
             gone.append(key)
     return gone
 

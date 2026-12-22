@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from conftest import Floor, People, until
 
-from kairos import projects, tickets
+from kairos import projects, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import board, handout, rules, scene, shared
 from kairos.floor import handout as floor_handout
@@ -21,7 +21,7 @@ from kairos.who import OWNER
 
 
 def begun(it: Floor, key: str = 'T-1') -> str:
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key=key)
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key=key)
     return floor_sessions.start(it.store, OWNER, 'thing', key)['id']
 
 
@@ -145,7 +145,7 @@ def test_a_session_that_did_not_fail_is_not_tried_again(go: Callable[..., Floor]
 
 def test_a_wrong_setting_is_named_as_one(go: Callable[..., Floor]) -> None:
     it = go(repos=('github.com/me/*',))  # this machine does not take the project
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     with it.store.change():  # the runner refuses it too, when the hub does not know what the machine takes
         told = {**floor_machines.machines(it.store)[0]['report'], 'repos': None}
         it.store.set('machines', {'id': 'box'}, report=told)
@@ -191,8 +191,8 @@ def test_a_press_and_a_round_at_the_same_moment_start_one_session(
     id = begun(it)
     it.reaches(id, 'working')
     floor_sessions.end(it.store, id, 'failed', 'Its machine lost its notes.', 'machine')
-    tickets.add(it.store, OWNER, 'thing', 'Other', key='T-2')  # free, and the round goes on to it
-    tickets.move(it.store, OWNER, 'thing', 'T-2', tickets.get(it.store, 'thing', 'T-1')['state'])
+    tickets_write.add(it.store, OWNER, 'thing', 'Other', key='T-2')  # free, and the round goes on to it
+    tickets_move.move(it.store, OWNER, 'thing', 'T-2', tickets.get(it.store, 'thing', 'T-1')['state'])
     real = board._why_nobody
     pressed: list[Row] = []
 

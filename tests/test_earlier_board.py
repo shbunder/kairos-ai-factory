@@ -7,7 +7,7 @@ limits as any add; so does a session Kairos started.
 import pytest
 from conftest import People
 
-from kairos import bring, projects, tickets
+from kairos import bring, projects, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import sessions
 from kairos.store import Store
@@ -34,7 +34,7 @@ def members(people: People, project: str, name: str = 'bob') -> Who:
 
 def session_of_kairos(store: Store, project: str) -> Who:
     sessions.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, project, 'Work', key='T-9')
+    tickets_write.add(store, OWNER, project, 'Work', key='T-9')
     id = sessions.start(store, OWNER, project, 'T-9', '')['id']
     return who_has(store, make_key(store, 'agent', 'a session', project, id)) or pytest.fail('no key')
 
@@ -55,7 +55,7 @@ def test_a_members_key_gets_the_limits_on_an_earlier_board(people: People, proje
     with pytest.raises(Refused, match='Nobody adds a ticket in Done'):
         brought(store, bob, project, OLD)
     with pytest.raises(Refused, match='Nobody adds a ticket in Done'):
-        tickets.add(store, bob, project, 'Old', key='T-1', state='done', history=True)
+        tickets_write.add(store, bob, project, 'Old', key='T-1', state='done', history=True)
     assert tickets.board(store, OWNER, project) == []
 
 

@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from conftest import Floor, Hub
 
-from kairos import asks, decisions, projects, spoken, tickets
+from kairos import asks, decisions, projects, spoken, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import orchestrator as floor_orchestrator
@@ -27,7 +27,7 @@ def work(store: Store, key: str = 'T-1', **more: str) -> str:
     """A session at work on a ticket; a new ticket when there is none."""
     floor_sessions.hello(store, 'box', BOX)
     if not store.one('SELECT 1 FROM tickets WHERE key = ?', key):
-        tickets.add(store, OWNER, 'thing', 'Something', key=key)
+        tickets_write.add(store, OWNER, 'thing', 'Something', key=key)
     id = floor_sessions.start(store, OWNER, 'thing', key, **more)['id']
     does_all(store)
     floor_sessions.heard(store, 'box', id, {'state': 'working'})
@@ -274,7 +274,7 @@ def test_the_next_session_is_told_an_answer_nobody_heard(store: Store, project: 
         with pytest.raises(Refused, match='being stopped'):
             floor_orchestrator.say(store, OWNER, id, 'Paint it red')
     floor_sessions.end(store, id, 'failed', 'It died')
-    tickets.move(store, OWNER, project, 'T-1', 'built')
+    tickets_move.move(store, OWNER, project, 'T-1', 'built')
     floor_sessions.start(store, OWNER, project, 'T-1', 'reviewer')
     starts = [job for job in does_all(store) if job['kind'] == 'start']
     assert 'builder T-1 asked: Which colour?\nThe owner answers: Red' in starts[0]['prompt']
@@ -289,7 +289,7 @@ def test_an_answer_goes_to_the_session_that_has_the_ticket_now(store: Store, pro
     old = work(store)
     question = ask(store, old)
     floor_sessions.heard(store, 'box', old, {'state': 'idle'})
-    tickets.move(store, OWNER, project, 'T-1', 'ready')  # taken from it while it waits
+    tickets_move.move(store, OWNER, project, 'T-1', 'ready')  # taken from it while it waits
     now = work(store)
     floor_orchestrator.hear_answer(store, OWNER, asks.answer(store, OWNER, question, 'Red'))
     jobs = {job['session']: job for job in does_all(store)}
@@ -299,7 +299,7 @@ def test_an_answer_goes_to_the_session_that_has_the_ticket_now(store: Store, pro
 
 def test_words_at_a_start_that_failed_are_told_to_the_next(store: Store, project: str) -> None:
     floor_sessions.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, project, 'Something', key='T-1')
+    tickets_write.add(store, OWNER, project, 'Something', key='T-1')
     floor_sessions.start(store, OWNER, project, 'T-1', words='Paint it red')
     floor_jobs.finished(store, 'box', floor_jobs.take(store, 'box')[0]['id'], 'no network')
     floor_sessions.start(store, OWNER, project, 'T-1')

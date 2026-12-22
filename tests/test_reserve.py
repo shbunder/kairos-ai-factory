@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from conftest import Hub
 
-from kairos import asks, docs, floor, projects, schedule, spoken, tickets
+from kairos import asks, docs, floor, projects, schedule, spoken, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import board as floor_board
 from kairos.floor import orchestrator as floor_orchestrator
@@ -129,7 +129,7 @@ def test_a_plan_line_with_text_for_its_reset_time_is_refused(store: Store, proje
 @pytest.fixture
 def reserved(store: Store, project: str) -> str:
     projects.update(store, OWNER, project, settings={'reserve': 20})
-    tickets.add(store, OWNER, project, 'Work', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, project, 'Work', key='T-1', state='ready')
     return project
 
 
@@ -217,7 +217,7 @@ def test_missing_numbers_hold_nothing(store: Store, reserved: str) -> None:
 
 def test_zero_is_off(store: Store, project: str) -> None:
     projects.update(store, OWNER, project, settings={'reserve': 0})
-    tickets.add(store, OWNER, project, 'Work', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, project, 'Work', key='T-1', state='ready')
     machine(store, window(used=99, left=3 * DAY))
     assert kairos_rule(store) != 'reserve'
 
@@ -352,7 +352,9 @@ def test_every_way_that_starts_or_wakes_a_session_for_the_factory_is_held_under_
     goes on."""
     projects.update(store, OWNER, 'thing', settings={'coordinator': True})
     floor_orchestrator.wake(store)  # what was there before is not news
-    tickets.comment(store, OWNER, 'thing', 'T-1', 'Something new')  # the owner's: it wakes the orchestrator
+    tickets_write.comment(
+        store, OWNER, 'thing', 'T-1', 'Something new'
+    )  # the owner's: it wakes the orchestrator
     boss = Who('agent', 'Orchestrator', session='boss')
     store.add(
         'sessions', id='boss', project='thing', machine='box', role='orchestrator', state='ended',
@@ -399,7 +401,7 @@ def test_every_way_that_starts_or_wakes_a_session_for_the_factory_is_held_under_
 
     floor_orchestrator.say(store, OWNER, 'asker', 'Go on with it')  # the owner's words are not held
     assert shared.session(store, 'asker')['state'] != 'ended'
-    tickets.add(store, OWNER, 'thing', 'Other work', key='T-2', state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Other work', key='T-2', state='ready')
     assert (
         floor_sessions.start(store, OWNER, 'thing', 'T-2')['state'] == 'queued'
     )  # the owner's start is not held
@@ -409,9 +411,11 @@ def test_news_under_the_reserve_is_kept_and_told_once_and_whole(store: Store, re
     projects.update(store, OWNER, 'thing', settings={'coordinator': True})
     floor_orchestrator.wake(store)  # what was there before is not news
     machine(store, window(used=95, left=3 * DAY))
-    tickets.comment(store, OWNER, 'thing', 'T-1', 'First news')  # the owner's: it wakes the orchestrator
+    tickets_write.comment(
+        store, OWNER, 'thing', 'T-1', 'First news'
+    )  # the owner's: it wakes the orchestrator
     assert floor_orchestrator.wake(store) == []
-    tickets.comment(store, AGENT, 'thing', 'T-1', 'Second news')
+    tickets_write.comment(store, AGENT, 'thing', 'T-1', 'Second news')
     assert floor_orchestrator.wake(store) == []
     assert floor_orchestrator.orchestrator(store, 'thing') is None  # nothing started, nothing told
     machine(store, window(used=10, left=3 * DAY))  # the reserve holds nothing now
@@ -452,9 +456,11 @@ def test_news_under_the_reserve_is_told_whole_before_the_questions_once_it_ends(
     floor_orchestrator.wake(store)  # what was there before is not news
     machine(store, window(used=95, left=3 * DAY))
     floor_orchestrator.ask_orchestrator(store, HAND, 'thing', 'Wake up?')
-    tickets.comment(store, OWNER, 'thing', 'T-1', 'First news')  # the owner's: it wakes the orchestrator
+    tickets_write.comment(
+        store, OWNER, 'thing', 'T-1', 'First news'
+    )  # the owner's: it wakes the orchestrator
     assert floor_orchestrator.wake(store) == []
-    tickets.comment(store, AGENT, 'thing', 'T-1', 'Second news')
+    tickets_write.comment(store, AGENT, 'thing', 'T-1', 'Second news')
     assert floor_orchestrator.wake(store) == []
     machine(store, window(used=10, left=3 * DAY))
     assert floor_orchestrator.wake(store) == ['thing']

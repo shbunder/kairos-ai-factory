@@ -116,7 +116,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search
 
 # What a newer version added to tables that an older one already made.
 GROWN = (
-    # What a gate covered, in an earlier version. Only `tickets.end_gates` reads it, and empties it.
+    # What a gate covered, in an earlier version. Only `tickets_gate.end_gates` reads it, and empties it.
     ('tickets', 'covers', "TEXT NOT NULL DEFAULT '[]'"),
     ('tickets', 'assignee', "TEXT NOT NULL DEFAULT ''"),
     # Builder starts the owner allowed on this ticket on top of the project's most: each Go on adds the most.

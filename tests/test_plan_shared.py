@@ -5,7 +5,7 @@ The mark is the owner's: nobody else is told it. The reserve holds each machine 
 import pytest
 from conftest import Hub
 
-from kairos import projects, tickets
+from kairos import projects, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import machines as floor_machines
 from kairos.floor import rules, scene, sessions
@@ -158,7 +158,7 @@ def test_the_mark_is_kept_when_it_fits_and_refuses_a_report_that_does_not(store:
 @pytest.fixture
 def reserved(store: Store, project: str) -> str:
     projects.update(store, OWNER, project, settings={'reserve': 20})
-    tickets.add(store, OWNER, project, 'Work', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, project, 'Work', key='T-1', state='ready')
     return project
 
 

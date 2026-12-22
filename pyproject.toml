@@ -90,6 +90,10 @@ pylint.max-statements = 50
 "src/kairos/spoken.py" = [ "D103", "D105"]
 "src/kairos/store.py" = [ "D102", "D103", "D107"]
 "src/kairos/tickets.py" = [ "D102", "D103", "D107", "PLR0913"]
+"src/kairos/tickets_claim.py" = [ "D102", "D103", "D107", "PLR0913"]
+"src/kairos/tickets_gate.py" = [ "D102", "D103", "D107", "PLR0913"]
+"src/kairos/tickets_move.py" = [ "D102", "D103", "D107", "PLR0913"]
+"src/kairos/tickets_write.py" = [ "D102", "D103", "D107", "PLR0913"]
 "src/kairos/tools.py" = [ "D103", "PLR0913", "PLR0915"]
 "src/kairos/who.py" = [ "D101", "D102", "D103", "PLR0913"]
 
@@ -129,7 +133,8 @@ forbidden_modules = [
     "kairos.front", "kairos.hearing", "kairos.hub", "kairos.hub_api", "kairos.hub_common", "kairos.hub_runner",
     "kairos.landed", "kairos.pace",
     "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
-    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tools", "kairos.who",
+    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim", "kairos.tickets_gate",
+    "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who",
     "kairos.projects", "kairos.sdk", "kairos.cli",
 ]
 # Not listed: kairos.given and kairos.errors. They are the words both sides share (what a request may say, and
@@ -158,7 +163,8 @@ source_modules = [
     "kairos.front", "kairos.hearing", "kairos.hub", "kairos.hub_api", "kairos.hub_common", "kairos.hub_runner",
     "kairos.landed", "kairos.pace",
     "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
-    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tools", "kairos.who",
+    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim", "kairos.tickets_gate",
+    "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who",
 ]
 forbidden_modules = ["kairos.runner"]
 
@@ -177,6 +183,16 @@ layers = [
     "kairos.floor.scene",
     "kairos.floor.machines | kairos.floor.words",
     "kairos.floor.shared",
+]
+
+[[tool.importlinter.contracts]]
+name = "The parts of the tickets stand in one order, and no part imports one above it"
+type = "layers"
+layers = [
+    "kairos.tickets_claim | kairos.tickets_gate",
+    "kairos.tickets_write",
+    "kairos.tickets_move",
+    "kairos.tickets",
 ]
 
 [tool.coverage.run]

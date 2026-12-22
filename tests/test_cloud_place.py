@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import Floor
 
-from kairos import floor, projects, tickets
+from kairos import floor, projects, tickets_write
 from kairos.errors import Refused
 from kairos.floor import board, machines, shared
 from kairos.floor import place as floor_place
@@ -115,7 +115,7 @@ def test_the_orchestrator_is_refused_where_the_only_program_is_outside_the_machi
 def test_a_session_in_the_cloud_says_its_place_on_its_machine(store: Store, project: str) -> None:
     floor_sessions.hello(store, 'box', BOX)
     _builder_runs(store, project, 'claude-cloud')
-    tickets.add(store, OWNER, project, 'Paint', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, project, 'Paint', key='T-1', state='ready')
     cloud = floor_sessions.start(store, OWNER, project, 'T-1')
     shown = shared.session(store, cloud['id'])
     assert shown['machine'] == 'box'
@@ -127,7 +127,7 @@ def test_a_session_in_the_cloud_says_its_place_on_its_machine(store: Store, proj
 
 def test_a_session_on_the_machine_itself_says_no_place(store: Store, project: str) -> None:
     floor_sessions.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, project, 'Paint', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, project, 'Paint', key='T-1', state='ready')
     local = floor_sessions.start(store, OWNER, project, 'T-1')
     assert next(s for s in floor_sessions.sessions(store, OWNER) if s['id'] == local['id'])['place'] == ''
 
@@ -198,7 +198,7 @@ def runner_with_cloud(go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch)
 def test_a_runner_reports_its_cloud_and_a_session_there_shows_that_place(runner_with_cloud: Floor) -> None:
     store = runner_with_cloud.store
     assert _box(store)['report']['where']['claude-cloud'] == {'far': True, 'place': PLACE}
-    tickets.add(store, OWNER, 'thing', 'Paint', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Paint', key='T-1', state='ready')
     id = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
     runner_with_cloud.reaches(id, 'ended')
     shown = next(s for s in floor_sessions.sessions(store, OWNER) if s['id'] == id)

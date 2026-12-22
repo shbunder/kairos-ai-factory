@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 
-from kairos import crew, projects, tickets
+from kairos import crew, projects, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor.machines import machines, one_machine
 from kairos.floor.place import _place
@@ -148,7 +148,7 @@ def _waits(here: Scene, wish: Wish) -> Reason | None:
 
 def _for_a_person(here: Scene, wish: Wish) -> Reason | None:
     try:
-        tickets.check_for_a_person(here.store, wish.who, here.id, wish.ticket)
+        tickets_write.check_for_a_person(here.store, wish.who, here.id, wish.ticket)
     except Refused as no:
         return Reason('person', no.said)
     return None

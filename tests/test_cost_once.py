@@ -7,7 +7,7 @@ from collections.abc import Callable
 import pytest
 from conftest import Floor
 
-from kairos import tickets
+from kairos import tickets_write
 from kairos.floor import ceilings, shared
 from kairos.floor import sessions as floor_sessions
 from kairos.store import Store
@@ -15,7 +15,7 @@ from kairos.who import OWNER
 
 
 def started(it: Floor) -> tuple[str, str]:
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     return id, it.session(id)['machine']
 

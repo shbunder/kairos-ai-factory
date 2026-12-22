@@ -22,6 +22,8 @@ from kairos import (
     screens,
     sdk,
     tickets,
+    tickets_claim,
+    tickets_write,
 )  # fmt: skip
 from kairos.door import Door
 from kairos.errors import Refused
@@ -218,7 +220,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone, 'area': area,
             'priority': priority, 'blocked_by': blocked_by or [], 'assignee': assignee,
         }  # fmt: skip
-        made = tickets.add(store, me, id, title, key, state, **fields)
+        made = tickets_write.add(store, me, id, title, key, state, **fields)
         return _brief(made)
 
     @mcp.tool(annotations=change)
@@ -232,7 +234,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
                     raise Refused('Each ticket needs a title.')
                 if unknown := set(one) - set(tickets.NEW):
                     raise Refused(f'A ticket has no {", ".join(sorted(unknown))}.')
-                tickets.add(store, me, id, **only(one, tickets.NEW))
+                tickets_write.add(store, me, id, **only(one, tickets.NEW))
         return {'added': len(new)}
 
     @mcp.tool(annotations=change)
@@ -257,7 +259,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch,
             'assignee': assignee,
         }  # fmt: skip
-        return _brief(tickets.edit(store, who(), here(project), key, **fields))
+        return _brief(tickets_write.edit(store, who(), here(project), key, **fields))
 
     @mcp.tool(annotations=change)
     def mark_phase(phase: str) -> str:
@@ -288,12 +290,12 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         mine = me.session or session
         if not mine:
             raise Refused('Give your session id, so the board can show who has the ticket.')
-        return _brief(tickets.claim(store, me, here(project), key, mine))
+        return _brief(tickets_claim.claim(store, me, here(project), key, mine))
 
     @mcp.tool(annotations=change)
     def comment(key: str, text: str, project: str = '') -> str:
         """Writes a comment on a ticket."""
-        tickets.comment(store, who(), here(project), key, text)
+        tickets_write.comment(store, who(), here(project), key, text)
         return 'Written.'
 
     @mcp.tool(annotations=look)

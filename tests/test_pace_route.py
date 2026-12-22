@@ -2,12 +2,12 @@
 
 from conftest import People
 
-from kairos import projects, tickets
+from kairos import projects, tickets_write
 from kairos.who import OWNER
 
 
 def test_the_owner_reads_the_pace_of_the_project(people: People, project: str) -> None:
-    tickets.add(people.store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(people.store, OWNER, project, 'One', key='T-1')
     ada = people.web('ada')
     got = ada.get('/api/projects/thing/pace').raise_for_status().json()
     assert set(got) == {'since', 'ready', 'done', 'weeks', 'finished', 'states', 'holes'}

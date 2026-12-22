@@ -4,7 +4,7 @@ import re
 import uuid
 from typing import Any
 
-from kairos import asks, crew, hearing, projects, spoken, tickets
+from kairos import asks, crew, hearing, projects, spoken, tickets, tickets_claim
 from kairos.errors import Refused
 from kairos.floor.ceilings import _check_day, _check_room
 from kairos.floor.machines import BEFORE, _kept, _see_branches, machines, one_machine
@@ -305,7 +305,7 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
         settings, role, place = here.settings, wish.role, _place(here, wish)[0]
         branch = ticket['branch'] or f'story/{key}'
         _add_session(store, who, id, project, place, role, f'{role} {key}', branch)
-        tickets.claim(store, OWNER, project, key, id, asked=who)
+        tickets_claim.claim(store, OWNER, project, key, id, asked=who)
         taken_up = {'stopped': 0} if role in tickets.builder_roles(settings) else {}
         store.set('tickets', {'project': project, 'key': key}, branch=branch, **taken_up)
         prompt = _ticket_prompt(store, tickets.get(store, project, key), settings, words, role)
@@ -367,7 +367,7 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str, said: list[Any], 
         )):  # fmt: skip
             raise Refused(why.text, 409)  # words that would start a turn wait for the plan, as a start does
         if one['state'] in OVER and one['ticket']:
-            tickets.claim(store, OWNER, one['project'], one['ticket'], id, asked=who)
+            tickets_claim.claim(store, OWNER, one['project'], one['ticket'], id, asked=who)
         job = _tell(store, one, 'say', told or text, said)
         _count_wake(store, who, one)
         if one['state'] != 'held':  # else it keeps its turn in the line
@@ -524,7 +524,7 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
         if one['schedule'] is not None and one['state'] not in OVER:
             _note_run(store, one, state, why)
         if one['project'] and one['ticket']:
-            tickets.release(store, one['project'], one['ticket'], id)
+            tickets_claim.release(store, one['project'], one['ticket'], id)
             itself = Who('agent', one['name'], one['project'], id)
             if state == 'failed':
                 tickets.note(

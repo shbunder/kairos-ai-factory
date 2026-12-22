@@ -6,7 +6,18 @@ import secrets
 import uuid
 from contextlib import suppress
 
-from kairos import asks, crew, decisions, docs, hearing, projects, spoken, tickets
+from kairos import (
+    asks,
+    crew,
+    decisions,
+    docs,
+    hearing,
+    projects,
+    spoken,
+    tickets,
+    tickets_gate,
+    tickets_write,
+)
 from kairos.errors import Refused, missing
 from kairos.floor.ceilings import _check_day
 from kairos.floor.machines import machines
@@ -81,7 +92,7 @@ def say(store: Store, who: Who, id: str, text: str) -> None:
         raise Refused('Say something.')
     if one['ticket'] and one['state'] == 'waiting':  # its ticket may have been taken from it meanwhile
         ticket = tickets.get(store, one['project'], one['ticket'])
-        tickets.check_for_a_person(store, who, one['project'], ticket, id)
+        tickets_write.check_for_a_person(store, who, one['project'], ticket, id)
     told = ''
     theirs = who.bound and who.person  # also when it comes with a key of theirs
     if theirs:  # each line is marked, so none can look like somebody else's
@@ -262,7 +273,7 @@ def end_former_leads(store: Store) -> int:
 
 def end_gates(store: Store) -> int:
     """An earlier version had gates, with a lander and a tester at work on them. A session Kairos started on
-    a gate is over, and then the gates themselves end: see `tickets.end_gates`. Done when the hub starts;
+    a gate is over, and then the gates themselves end: see `tickets_gate.end_gates`. Done when the hub starts;
     says how many gates it ended."""
     on_gates = store.all(
         'SELECT s.id, s.project FROM sessions s JOIN tickets t ON t.project = s.project AND t.key = s.ticket'
@@ -270,8 +281,8 @@ def end_gates(store: Store) -> int:
     )
     for one in on_gates:
         with apart(one['project']):
-            end(store, one['id'], 'ended', tickets.NO_GATES)
-    return tickets.end_gates(store)
+            end(store, one['id'], 'ended', tickets_gate.NO_GATES)
+    return tickets_gate.end_gates(store)
 
 
 def conversation(store: Store, who: Who, project: str) -> Row:

@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kairos import asks, bring, byhand, clock, page, proven, schedule, tickets
+from kairos import asks, bring, byhand, clock, page, proven, schedule, tickets_gate
 from kairos.door import Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
@@ -105,7 +105,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     hub.state.store = store
     orchestrator.end_former_leads(store)
     orchestrator.end_gates(store)
-    tickets.end_left_behind(store)
+    tickets_gate.end_left_behind(store)
     floor_sessions.shorten_reasons(store)
     hub.state.door = door
     hub.state.version = page.version(WEB)

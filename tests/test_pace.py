@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from kairos import clock, pace, projects, tickets
+from kairos import clock, pace, projects, tickets, tickets_claim, tickets_move, tickets_write
 from kairos.store import Store
 from kairos.who import KAIROS, OWNER
 
@@ -20,13 +20,19 @@ def at(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """The hub's clock for the board and for the weeks: `at[0]` is now."""
     moment = [MONDAY]
     monkeypatch.setattr(clock, 'now', lambda: moment[0])
-    monkeypatch.setattr(tickets, 'now', lambda: moment[0])
+    for module in (
+        tickets,
+        tickets_claim,
+        tickets_move,
+        tickets_write,
+    ):  # each part of the tickets that reads the clock
+        monkeypatch.setattr(module, 'now', lambda: moment[0])
     return moment
 
 
 def go(store: Store, at: list[float], day: float, key: str, state: str, who: Any = OWNER) -> None:
     at[0] = MONDAY + day * DAY
-    tickets.move(store, who, 'thing', key, state, why='checked by hand')
+    tickets_move.move(store, who, 'thing', key, state, why='checked by hand')
 
 
 def flow(store: Store) -> dict[str, Any]:
@@ -37,7 +43,7 @@ def test_a_story_finished_by_a_person_counts_its_week_and_its_time_from_ready(
     store: Store, project: str, at: list[float]
 ) -> None:
     at[0] = MONDAY
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     go(store, at, 1, 'T-1', 'ready')
     go(store, at, 2, 'T-1', 'building')
     go(store, at, 3, 'T-1', 'built')
@@ -51,10 +57,10 @@ def test_a_story_finished_by_a_person_counts_its_week_and_its_time_from_ready(
 def test_a_move_of_kairos_closes_apart_and_is_not_timed(store: Store, project: str, at: list[float]) -> None:
     """Many tickets closed at one moment when a version starts: that is not the week their work was done."""
     at[0] = MONDAY
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     go(store, at, 1, 'T-1', 'built')
     at[0] = MONDAY + 5 * DAY
-    tickets.move(store, KAIROS, project, 'T-1', 'done', why='reviewed and on the main branch')
+    tickets_move.move(store, KAIROS, project, 'T-1', 'done', why='reviewed and on the main branch')
     at[0] = MONDAY + 6 * DAY
     result = flow(store)
     assert result['weeks'][0]['stories'] == 0
@@ -69,7 +75,7 @@ def test_the_time_in_each_state_counts_every_visit_of_a_ticket_that_went_back_an
     store: Store, project: str, at: list[float]
 ) -> None:
     at[0] = MONDAY
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     go(store, at, 0, 'T-1', 'building')
     go(store, at, 1, 'T-1', 'ready')
     go(store, at, 2, 'T-1', 'building')
@@ -85,7 +91,7 @@ def test_the_time_in_each_state_counts_every_visit_of_a_ticket_that_went_back_an
 
 def test_a_state_taken_out_since_keeps_its_time(store: Store, project: str, at: list[float]) -> None:
     at[0] = MONDAY
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     go(store, at, 1, 'T-1', 'built')
     go(store, at, 2, 'T-1', 'building')
     settings = projects.get(store, project)['settings']
@@ -99,8 +105,8 @@ def test_a_ticket_without_its_starting_state_says_so_and_times_nothing_before_it
     store: Store, project: str, at: list[float]
 ) -> None:
     at[0] = MONDAY
-    tickets.add(store, OWNER, project, 'Old', key='T-1', quiet=True)  # as an earlier board brings it in
-    tickets.add(store, OWNER, project, 'Never moved', key='T-2', quiet=True)
+    tickets_write.add(store, OWNER, project, 'Old', key='T-1', quiet=True)  # as an earlier board brings it in
+    tickets_write.add(store, OWNER, project, 'Never moved', key='T-2', quiet=True)
     go(store, at, 1, 'T-1', 'ready')
     result = flow(store)
     assert result['holes']['start'] == 1  # T-1: the state it began in is not kept
@@ -112,7 +118,7 @@ def test_a_finished_story_with_no_record_of_ready_is_not_timed(
     store: Store, project: str, at: list[float]
 ) -> None:
     at[0] = MONDAY
-    tickets.add(store, OWNER, project, 'Old', key='T-1', quiet=True)
+    tickets_write.add(store, OWNER, project, 'Old', key='T-1', quiet=True)
     go(store, at, 3, 'T-1', 'done')
     result = flow(store)
     assert result['finished'] == {'stories': 1, 'timed': 0, 'median': None}
@@ -121,7 +127,7 @@ def test_a_finished_story_with_no_record_of_ready_is_not_timed(
 
 def test_only_stories_count_as_finished(store: Store, project: str, at: list[float]) -> None:
     at[0] = MONDAY
-    tickets.add(store, OWNER, project, 'A bug', key='T-1', type='bug')
+    tickets_write.add(store, OWNER, project, 'A bug', key='T-1', type='bug')
     go(store, at, 1, 'T-1', 'done')
     assert flow(store)['finished'] == {'stories': 0, 'timed': 0, 'median': None}
 
@@ -131,7 +137,7 @@ def test_the_median_of_the_time_from_ready_is_over_each_story(
 ) -> None:
     at[0] = MONDAY
     for key, days in (('T-1', 1), ('T-2', 2), ('T-3', 9)):
-        tickets.add(store, OWNER, project, key, key=key)
+        tickets_write.add(store, OWNER, project, key, key=key)
         go(store, at, 0, key, 'ready')
         go(store, at, days, key, 'done')
     assert flow(store)['finished'] == {'stories': 3, 'timed': 3, 'median': round(2 * DAY)}
@@ -142,7 +148,7 @@ def test_the_time_from_ready_starts_at_the_last_time_it_came_to_ready(
 ) -> None:
     """A story that went back to ready before it was finished is timed from that last time."""
     at[0] = MONDAY
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     go(store, at, 1, 'T-1', 'ready')
     go(store, at, 5, 'T-1', 'building')
     go(store, at, 6, 'T-1', 'ready')
@@ -153,7 +159,7 @@ def test_the_time_from_ready_starts_at_the_last_time_it_came_to_ready(
 def test_a_week_is_counted_by_the_clock_of_the_hub(store: Store, project: str, at: list[float]) -> None:
     """A finish on the Sunday before the Monday after counts in the week it falls in."""
     at[0] = MONDAY
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     go(store, at, 6.9, 'T-1', 'done')  # Sunday, late
     at[0] = MONDAY + 7 * DAY  # the next Monday
     weeks = flow(store)['weeks']
@@ -170,6 +176,6 @@ def test_the_weeks_are_the_eight_of_time_per_week(store: Store, project: str, at
 
 def test_the_board_says_when_its_record_begins(store: Store, project: str, at: list[float]) -> None:
     at[0] = MONDAY + 2 * DAY
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     assert flow(store)['since'] == MONDAY + 2 * DAY
     assert flow(store)['ready'] == 'Ready' and flow(store)['done'] == 'Done'

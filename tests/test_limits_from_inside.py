@@ -6,7 +6,7 @@ Every limit has a test here that a session key is refused: a builder, the orches
 
 import pytest
 
-from kairos import asks, projects, schedule, tickets
+from kairos import asks, projects, schedule, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import ceilings
 from kairos.floor import orchestrator as floor_orchestrator
@@ -56,7 +56,7 @@ def every_session_key(store: Store, project: str) -> list[Who]:
 
 
 def ticket(store: Store, project: str, key: str = 'T-1', state: str = 'building') -> None:
-    tickets.add(store, OWNER, project, 'Work', key=key, state=state)
+    tickets_write.add(store, OWNER, project, 'Work', key=key, state=state)
 
 
 def test_a_session_key_changes_no_limit_of_the_project(store: Store, project: str) -> None:
@@ -108,9 +108,9 @@ def test_a_session_key_moves_no_ticket_into_or_past_a_state_of_the_owners(store:
     ticket(store, project, 'T-2', 'built')
     builder = session(store, project, 'builder', 'T-1')
     with pytest.raises(Refused):
-        tickets.move(store, builder, project, 'T-1', 'built')  # into the owner's state
+        tickets_move.move(store, builder, project, 'T-1', 'built')  # into the owner's state
     with pytest.raises(Refused):
-        tickets.move(store, builder, project, 'T-1', 'done')  # past it
+        tickets_move.move(store, builder, project, 'T-1', 'done')  # past it
     assert tickets.get(store, project, 'T-1')['state'] == 'building'
 
 

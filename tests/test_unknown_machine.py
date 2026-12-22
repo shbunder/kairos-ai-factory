@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from kairos import __version__, tickets
+from kairos import __version__, tickets_write
 from kairos.cli import main
 from kairos.errors import Refused
 from kairos.floor import jobs
@@ -41,7 +41,7 @@ def test_a_session_stopped_before_it_had_its_key_says_one_plain_sentence(
     store: Store, address: str, project: str, tmp_path: Path
 ) -> None:
     floor_sessions.hello(store, 'box', {'agents': ['claude-code'], 'runner': __version__})
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
     assert jobs.take(store, 'box')  # the machine has the start, and has not asked for its key yet
     floor_sessions.stop(store, OWNER, id)  # the owner stops it at once

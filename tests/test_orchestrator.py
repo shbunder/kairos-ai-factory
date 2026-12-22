@@ -12,7 +12,7 @@ from test_boundaries import call
 from test_by_hand import upload
 from test_spoken import FORGED, LIE, parts
 
-from kairos import asks, crew, docs, projects, spoken, tickets
+from kairos import asks, crew, docs, projects, spoken, tickets, tickets_claim, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import orchestrator as floor_orchestrator
@@ -168,26 +168,26 @@ def test_an_agent_called_product_is_a_worker_as_any_other(store: Store, box: str
         store, OWNER, box, settings={'agents': agents(store, product), 'workers': {'ready': 'product'}}
     )
     docs.save(store, OWNER, box, 'roles/product', 'You are product.')
-    tickets.add(store, OWNER, box, 'One', key='T-1', state='ready', assignee='product')
+    tickets_write.add(store, OWNER, box, 'One', key='T-1', state='ready', assignee='product')
     one = floor_sessions.start(store, OWNER, box, 'T-1')
     assert one['role'] == 'product' and one['lead_of'] is None
     worker = Who('agent', 'product', box, one['id'])
-    assert tickets.move(store, worker, box, 'T-1', 'building')['state'] == 'building'
+    assert tickets_move.move(store, worker, box, 'T-1', 'building')['state'] == 'building'
     with pytest.raises(Refused, match='hand out work'):
         floor_sessions.start(store, worker, box, 'T-1')
 
 
 def test_the_orchestrator_gets_no_tickets(store: Store, box: str) -> None:
-    tickets.add(store, OWNER, box, 'One', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, box, 'One', key='T-1', state='ready')
     with pytest.raises(Refused, match='orchestrator cannot have a ticket'):
-        tickets.edit(store, OWNER, box, 'T-1', assignee=ME)
+        tickets_write.edit(store, OWNER, box, 'T-1', assignee=ME)
     with pytest.raises(Refused, match='works for the whole project, not on a ticket'):
         floor_sessions.start(store, OWNER, box, 'T-1', ME)
     floor_orchestrator.talk(store, OWNER, box, 'Hello')
     one = now_there(store)
     for who in (Who('agent', ME, box, one['id']), AGENT):
         with pytest.raises(Refused, match='takes no ticket'):
-            tickets.claim(store, who, box, 'T-1', one['id'])
+            tickets_claim.claim(store, who, box, 'T-1', one['id'])
     assert tickets.get(store, box, 'T-1')['session'] is None
     assert store.all('SELECT id FROM sessions') == [{'id': one['id']}]
 
@@ -202,7 +202,7 @@ def test_the_orchestrator_is_not_the_worker_of_a_state(store: Store, project: st
 
 def test_an_agent_with_tickets_does_not_go(store: Store, box: str) -> None:
     projects.update(store, OWNER, box, settings={'agents': agents(store, WRITER)})
-    tickets.add(store, OWNER, box, 'One', key='T-1', assignee='writer')
+    tickets_write.add(store, OWNER, box, 'One', key='T-1', assignee='writer')
     without = [one for one in agents(store) if one['id'] != 'writer']
     with pytest.raises(Refused, match='T-1 is still for writer'):
         projects.update(store, OWNER, box, settings={'agents': without})
@@ -280,7 +280,7 @@ def test_a_message_to_its_session_reaches_the_one_that_is_there_now(store: Store
 
 def test_the_orchestrator_takes_no_place_and_counts_for_the_day(store: Store, box: str) -> None:
     floor_orchestrator.talk(store, OWNER, box, 'Hello')
-    tickets.add(store, OWNER, box, 'One', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, box, 'One', key='T-1', state='ready')
     worker = floor_sessions.start(store, OWNER, box, 'T-1')['id']  # the machine has one place
     does(store)
     says(store, 'Yes?')
@@ -359,7 +359,7 @@ def test_only_the_orchestrator_hands_out_work(hub: Hub, box: str) -> None:
     store = hub.store
     floor_sessions.hello(store, 'box', {**BOX, 'room': 9})
     for key in ('T-1', 'T-2', 'T-3'):
-        tickets.add(store, OWNER, box, 'One', key=key, state='ready')
+        tickets_write.add(store, OWNER, box, 'One', key=key, state='ready')
     worker = floor_sessions.start(store, OWNER, box, 'T-1')['id']
     other = floor_sessions.start(store, OWNER, box, 'T-3')['id']
     tools: list[tuple[str, dict[str, Any]]] = [
@@ -389,14 +389,14 @@ def test_only_the_orchestrator_hands_out_work(hub: Hub, box: str) -> None:
 
 def test_the_orchestrator_and_people_keep_their_own_rules(store: Store, project: str) -> None:
     for who in (OWNER, AGENT, session_of(store, ME)):
-        key = tickets.add(store, who, project, 'One', state='ready')['key']
-        tickets.edit(store, who, project, key, title='Else')
-        assert tickets.move(store, who, project, key, 'idea')['state'] == 'idea'
+        key = tickets_write.add(store, who, project, 'One', state='ready')['key']
+        tickets_write.edit(store, who, project, key, title='Else')
+        assert tickets_move.move(store, who, project, key, 'idea')['state'] == 'idea'
 
 
 def test_the_orchestrator_brings_in_tickets_that_wait_for_each_other(hub: Hub, project: str) -> None:
     store = hub.store
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     session_of(store, ME)
     to = upload(hub, project, key_of(store, ME))
     new = [
@@ -422,12 +422,12 @@ def test_a_state_of_the_owner_stays_the_owners(store: Store, project: str) -> No
     ]
     projects.update(store, OWNER, project, settings={'states': states})
     me = session_of(store, ME)
-    tickets.add(store, me, project, 'One', key='T-1')
+    tickets_write.add(store, me, project, 'One', key='T-1')
     for closed_to_it in ('ready', 'dropped'):
         with pytest.raises(Refused, match='Only the owner'):
-            tickets.add(store, me, project, 'Two', state=closed_to_it)
+            tickets_write.add(store, me, project, 'Two', state=closed_to_it)
         with pytest.raises(Refused, match='Only the owner'):
-            tickets.move(store, me, project, 'T-1', closed_to_it)
+            tickets_move.move(store, me, project, 'T-1', closed_to_it)
     assert tickets.get(store, project, 'T-1')['state'] == 'idea'
     assert len(tickets.board(store, OWNER, project)) == 1
 
@@ -437,7 +437,7 @@ def test_the_orchestrator_hears_the_board(store: Store, box: str) -> None:
     does(store)
     projects.update(store, OWNER, box, settings={'coordinator': True})
     floor_orchestrator.wake(store)  # from here on it is news
-    tickets.add(store, AGENT, box, 'Found something', type='finding')
+    tickets_write.add(store, AGENT, box, 'Found something', type='finding')
     assert floor_orchestrator.wake(store) == []  # not while it is at work
     says(store, 'Ready')
     assert floor_orchestrator.wake(store) == [box]
@@ -445,7 +445,7 @@ def test_the_orchestrator_hears_the_board(store: Store, box: str) -> None:
     assert set(told) == {ME} and 'Found something' in told[ME]
     assert [who for who, _ in said(store)] == ['you', ME, 'Kairos']
     says(store, 'Seen')
-    tickets.add(store, AGENT, box, 'Found more', type='finding')
+    tickets_write.add(store, AGENT, box, 'Found more', type='finding')
     assert floor_orchestrator.wake(store) == []  # not so soon after the last time
     store.run("UPDATE messages SET at = ? WHERE who = 'Kairos'", now() - floor_orchestrator.QUIET - 1)
     assert floor_orchestrator.wake(store) == [box]

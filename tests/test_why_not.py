@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from conftest import Hub, People, listening, until
 
-from kairos import projects, tickets
+from kairos import projects, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import board as floor_board
 from kairos.floor import machines as floor_machines
@@ -34,7 +34,7 @@ def ready(store: Store, *keys: str, box: Row | None = None, **changes: object) -
     """Tickets that can start."""
     floor_sessions.hello(store, 'box', box or BOX)
     for key in keys or ('T-1',):
-        tickets.add(store, OWNER, 'thing', 'Work', key=key, state='ready')
+        tickets_write.add(store, OWNER, 'thing', 'Work', key=key, state='ready')
     if changes:
         settings(store, **changes)
 
@@ -100,13 +100,13 @@ def boss(store: Store) -> Who:
 
 def test_it_waits_for_another_ticket(store: Store, project: str) -> None:
     ready(store, 'T-1', 'T-2')
-    tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
+    tickets_write.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
     holds(store, 'waits', 'T-1 waits for T-2 to be done')
 
 
 def test_it_is_for_a_person(store: Store, project: str) -> None:
     ready(store)
-    tickets.edit(store, OWNER, project, 'T-1', assignee='@owner')
+    tickets_write.edit(store, OWNER, project, 'T-1', assignee='@owner')
     holds(store, 'person', 'T-1 is for The owner')
     assert floor_sessions.start(store, OWNER, project, 'T-1')['role'] == 'builder'  # a person may hand it on
 
@@ -128,7 +128,7 @@ def test_only_the_owner_moves_tickets_to_the_state_it_goes_to(store: Store, proj
 def test_what_the_owner_moved_there_can_start(store: Store, project: str) -> None:
     ready(store)
     only_the_owner_in_building(store)
-    tickets.move(store, OWNER, project, 'T-1', 'building')
+    tickets_move.move(store, OWNER, project, 'T-1', 'building')
     assert why(store)['rule'] == 'by_hand' and hand_out(store) == ['T-1']
 
 
@@ -136,7 +136,7 @@ def test_waking_one_up_does_not_move_its_ticket_past_the_owner_either(store: Sto
     ready(store)
     id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
     floor_sessions.end(store, id, 'ended')
-    tickets.move(store, OWNER, project, 'T-1', 'ready')
+    tickets_move.move(store, OWNER, project, 'T-1', 'ready')
     only_the_owner_in_building(store)
     with pytest.raises(Refused, match='Only the owner can move a ticket to Building'):
         floor_orchestrator.say(store, boss(store), id, 'Go on')
@@ -154,7 +154,7 @@ def test_it_had_as_many_sessions_as_a_ticket_gets(store: Store, project: str) ->
 
 def test_the_state_it_goes_to_is_full(store: Store, project: str) -> None:
     ready(store, at_most={'building': 1})
-    tickets.add(store, OWNER, project, 'Other', key='T-2', state='building')
+    tickets_write.add(store, OWNER, project, 'Other', key='T-2', state='building')
     holds(store, 'state_full', 'Building is full: at most 1, now T-2')
 
 
@@ -196,7 +196,7 @@ def test_the_machine_is_full(store: Store, project: str) -> None:
     floor_sessions.hello(store, 'two', {**BOX, 'name': 'Two', 'room': 1})
     assert why(store)['rule'] == 'by_hand'  # there is room on another one
     assert hand_out(store) == ['T-1']
-    tickets.add(store, OWNER, project, 'More', key='T-3', state='ready')
+    tickets_write.add(store, OWNER, project, 'More', key='T-3', state='ready')
     holds(store, 'room', 'Every machine', 'is full', key='T-3')
 
 
@@ -223,10 +223,10 @@ def test_what_nobody_can_lift_by_hand_goes_first(store: Store, project: str) -> 
     ready(store, box={**BOX, 'room': 1, 'plan': [{'title': 'Week', 'percent': 99}]})
     had(store, 1, None, state='working')
     assert why(store)['rule'] == 'room'
-    tickets.edit(store, OWNER, project, 'T-1', assignee='@owner')
+    tickets_write.edit(store, OWNER, project, 'T-1', assignee='@owner')
     assert why(store)['rule'] == 'person'
-    tickets.add(store, OWNER, project, 'First', key='T-2')
-    tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
+    tickets_write.add(store, OWNER, project, 'First', key='T-2')
+    tickets_write.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
     assert why(store)['rule'] == 'waits'
 
 
@@ -235,9 +235,9 @@ def test_only_what_waits_for_an_agent_says_why(store: Store, project: str) -> No
     checked = {'id': 'checked', 'title': 'Checked', 'column': 'active'}  # a state no agent works in
     ready(store, states=[*states[:4], checked, *states[4:]])
     for state in ('idea', 'building', 'built', 'checked', 'done'):
-        tickets.add(store, OWNER, project, 'Work', key=f'T-{state}')
+        tickets_write.add(store, OWNER, project, 'Work', key=f'T-{state}')
         if state != 'idea':
-            tickets.move(store, OWNER, project, f'T-{state}', state)
+            tickets_move.move(store, OWNER, project, f'T-{state}', state)
     says = {key for key, row in board(store).items() if row['why']}
     assert says == {'T-1', 'T-building', 'T-built'}  # an idea is not to start, and nobody is next on checked
 
@@ -245,8 +245,8 @@ def test_only_what_waits_for_an_agent_says_why(store: Store, project: str) -> No
 def test_every_ready_ticket_has_somebody_or_a_reason_and_it_is_true(store: Store, project: str) -> None:
     """A mixed board. What the board calls free is what can be started, until something is full."""
     ready(store, *(f'T-{n}' for n in range(1, 9)), at_most={'building': 3})
-    tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
-    tickets.edit(store, OWNER, project, 'T-3', assignee='@owner')
+    tickets_write.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
+    tickets_write.edit(store, OWNER, project, 'T-3', assignee='@owner')
     had(store, 6, 'T-4', role='builder')
     free = [key for key, row in board(store).items() if row['why']['starts']]
     assert free == ['T-2', 'T-5', 'T-6', 'T-7', 'T-8']
@@ -274,7 +274,7 @@ def test_a_new_project_starts_at_once(store: Store, project: str) -> None:
     says that the machine does not take it."""
     for allowed in ({'repos': ['github.com/someone/*']}, {}):
         floor_sessions.hello(store, 'box', {**BOX, 'setup': {'other': {'fetch': '', 'push': ''}}, **allowed})
-        key = tickets.add(store, OWNER, project, 'Work', state='ready')['key']
+        key = tickets_write.add(store, OWNER, project, 'Work', state='ready')['key']
         assert why(store, key)['rule'] == 'by_hand'
         assert floor_sessions.start(store, OWNER, project, key)['machine'] == 'box'
 
@@ -285,10 +285,10 @@ def test_a_real_runner_says_what_it_takes_with_its_first_words(
     go(repos=('github.com/someone/*',))
     said = floor_machines.machines(store)[0]['report']['repos']
     assert said == ['github.com/someone/*']
-    tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
     assert why(store)['rule'] == 'machine'  # the project of this test is a folder
     projects.create(store, OWNER, 'new', 'New', '', 'https://github.com/someone/new')
-    tickets.add(store, OWNER, 'new', 'Work', key='N-1', state='ready')
+    tickets_write.add(store, OWNER, 'new', 'Work', key='N-1', state='ready')
     assert floor_board.ticket(store, OWNER, 'new', 'N-1')['why']['rule'] == 'by_hand'
 
 
@@ -483,8 +483,8 @@ def test_the_clock_of_the_hub_tells_it(store: Store, project: str, tmp_path: Pat
 def test_the_tool_board_says_why_and_what_can_start(hub: Hub, project: str) -> None:
     store = hub.store
     ready(store, 'T-1', 'T-2', 'T-3')
-    tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
-    tickets.add(store, OWNER, project, 'An idea', key='T-4')
+    tickets_write.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
+    tickets_write.add(store, OWNER, project, 'An idea', key='T-4')
     told = tool(hub, 'board')
     assert told['can_start'] == ['T-2', 'T-3']
     said = {t['key']: t.get('why') for t in told['tickets']}
@@ -504,7 +504,7 @@ def grow(store: Store, project: str, first: int, last: int) -> None:
     with store.change():
         for n in range(first, last):
             after = [f'A-{n - 1}'] if n > first else []
-            tickets.add(store, OWNER, project, 'Work', key=f'A-{n}', state='ready', blocked_by=after)
+            tickets_write.add(store, OWNER, project, 'Work', key=f'A-{n}', state='ready', blocked_by=after)
 
 
 def reads(store: Store, project: str, monkeypatch: pytest.MonkeyPatch, tickets_now: int) -> tuple[int, int]:

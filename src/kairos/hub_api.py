@@ -22,6 +22,8 @@ from kairos import (
     schedule,
     screens,
     tickets,
+    tickets_move,
+    tickets_write,
 )
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
@@ -206,7 +208,7 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.post(base)
     def add(project: str, told: Json, who: Who = person) -> Row:
-        return tickets.add(store, who, project, **{'title': '', **only(told, tickets.NEW)})
+        return tickets_write.add(store, who, project, **{'title': '', **only(told, tickets.NEW)})
 
     @hub.get(base + '/{key}')
     def one(project: str, key: str, who: Who = person) -> Row:
@@ -214,21 +216,21 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.patch(base + '/{key}')
     def edit(project: str, key: str, told: Json, who: Who = person) -> Row:
-        return tickets.edit(store, who, project, key, **only(told, tickets.CHANGE))
+        return tickets_write.edit(store, who, project, key, **only(told, tickets.CHANGE))
 
     @hub.post(base + '/{key}/move')
     def move(project: str, key: str, told: Json, who: Who = person) -> Row:
         given = only(told, {'state': str, 'why': str, 'before': str})
         with store.change():
             if given.get('state'):
-                tickets.move(store, who, project, key, given['state'], given.get('why', ''))
+                tickets_move.move(store, who, project, key, given['state'], given.get('why', ''))
             if 'before' in told:  # null puts it last
-                tickets.place(store, who, project, key, given.get('before'))
+                tickets_write.place(store, who, project, key, given.get('before'))
         return floor_board.ticket(store, who, project, key)
 
     @hub.post(base + '/{key}/comment')
     def comment(project: str, key: str, told: Json, who: Who = person) -> Row:
-        tickets.comment(store, who, project, key, only(told, TEXT).get('text', ''))
+        tickets_write.comment(store, who, project, key, only(told, TEXT).get('text', ''))
         return floor_board.ticket(store, who, project, key)
 
     @hub.post(base + '/{key}/start')

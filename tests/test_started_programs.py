@@ -24,6 +24,7 @@ from conftest import Floor, until
 from test_git_folders import made_project
 
 import kairos.runner as runner_package
+from kairos import tickets_write
 from kairos.errors import Refused
 from kairos.floor import sessions as floor_sessions
 from kairos.runner import reading, workspace
@@ -580,7 +581,6 @@ def test_a_slot_starts_with_none_of_the_leaks(
 ) -> None:
     """A session started in a slot: the runner's environment has the leaks, and neither what claude is given
     nor the slot that runs it (in its scope) has any of them. The slot starts with `env -i`."""
-    from kairos import tickets
 
     for name in LEAKS:  # systemd-run needs the real user bus to reach the user's systemd: those keep theirs
         monkeypatch.setenv(name, os.environ.get(name) or MADE_UP[name])
@@ -590,7 +590,7 @@ def test_a_slot_starts_with_none_of_the_leaks(
         f'exec "{sys.executable}" "{Path(__file__).parent / "fake_claude.py"}" "$@"\n'
     )
     it = go(seats=stand)
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1', words='please take long')['id']
     it.reaches(id, 'working')
     given = dict(

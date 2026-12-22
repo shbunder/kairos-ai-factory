@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from conftest import AGENT, Floor, Hub, People, git, until
 
-from kairos import __version__, hearing, projects, spoken, tickets
+from kairos import __version__, hearing, projects, spoken, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import orchestrator, shared
@@ -43,7 +43,7 @@ def cloud(go: Callable[..., Floor], tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
 @tmux
 def test_a_ticket_is_built_in_the_cloud(cloud: Floor, repo: Path, tmp_path: Path) -> None:
-    tickets.add(cloud.store, OWNER, 'thing', 'Make it blue', key='T-1')
+    tickets_write.add(cloud.store, OWNER, 'thing', 'Make it blue', key='T-1')
     id = floor_sessions.start(cloud.store, OWNER, 'thing', 'T-1')['id']
     one = cloud.reaches(id, 'ended')
     assert one['said'].startswith('cloud heard:') and 'Make it blue' in one['said']
@@ -74,7 +74,7 @@ def test_a_ticket_is_built_in_the_cloud(cloud: Floor, repo: Path, tmp_path: Path
 
 
 def begin(cloud: Floor, title: str = 'Paint') -> str:
-    tickets.add(cloud.store, OWNER, 'thing', title, key='T-1')
+    tickets_write.add(cloud.store, OWNER, 'thing', title, key='T-1')
     return floor_sessions.start(cloud.store, OWNER, 'thing', 'T-1')['id']
 
 
@@ -305,7 +305,7 @@ def test_silence_is_not_the_end(tmp_path: Path, capsys: pytest.CaptureFixture[st
 def elsewhere(store: Store) -> str:
     box = {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': __version__}
     floor_sessions.hello(store, 'box', box)
-    tickets.add(store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
     floor_sessions.heard(store, 'box', id, {'state': 'working', 'away': True})
     return id
@@ -323,7 +323,7 @@ def test_nothing_frees_a_ticket_while_its_work_may_go_on_elsewhere(
     elif how == 'machine':
         floor_sessions.leave(store, 'box')
     else:
-        tickets.move(store, OWNER, project, 'T-1', 'ready' if how == 'moved' else 'done')
+        tickets_move.move(store, OWNER, project, 'T-1', 'ready' if how == 'moved' else 'done')
     one = shared.session(store, id)
     assert tickets.get(store, project, 'T-1')['session'] == id and one['state'] not in shared.OVER
     if how in ('failed', 'ended', 'job', 'machine'):
@@ -415,7 +415,7 @@ def test_what_is_said_elsewhere_reaches_the_orchestrator_as_the_words_of_a_sessi
 def test_a_machine_offers_the_cloud_only_when_its_owner_says_so(go: Callable[..., Floor]) -> None:
     it = go()
     builder_in_the_cloud(it.store)
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     with pytest.raises(Refused, match='No machine with claude-cloud is on'):
         floor_sessions.start(it.store, OWNER, 'thing', 'T-1')
 

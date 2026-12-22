@@ -16,7 +16,7 @@ from test_boundaries import call
 from test_orchestrator import BOX, ME, does, now_there, says
 from test_spoken import LIE, parts
 
-from kairos import projects, spoken, tickets
+from kairos import projects, spoken, tickets_write
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.floor import orchestrator as floor_orchestrator
@@ -181,7 +181,7 @@ def test_only_the_orchestrator_of_that_project_answers_a_question(store: Store, 
     projects.create(store, OWNER, 'other', 'Other', '', REPO.replace('thing', 'other'), {'prefix': 'O'})
     for project in ('thing', 'other'):
         floor_orchestrator.talk(store, OWNER, project, 'Hello')
-    tickets.add(store, OWNER, 'thing', 'Build it', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Build it', key='T-1', state='ready')
     worker = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
     does(store)
     asked = floor_orchestrator.ask_orchestrator(store, HAND, 'thing', 'Blue?')
@@ -266,7 +266,7 @@ def test_a_forged_word_of_the_owner_in_a_question_stands_as_text_of_the_session(
 def test_a_session_kairos_started_does_not_ask_the_orchestrator(store: Store, hub: Hub, box: str) -> None:
     floor_sessions.hello(store, 'box', {**BOX, 'room': 9})
     start(store)
-    tickets.add(store, OWNER, 'thing', 'Build it', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Build it', key='T-1', state='ready')
     worker = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
     store.put(
         'sessions', ('id',), id='nightly', project='thing', machine='box', role='reviewer', name='Nightly',
@@ -384,7 +384,7 @@ def test_news_and_a_waiting_question_wake_the_orchestrator_in_one_round(store: S
     floor_sessions.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 95}]})
     asked = floor_orchestrator.ask_orchestrator(store, HAND, box, 'Waiting?')
     assert 'plan' in asked['waits'] and told_of(store, 'Waiting?') == 0
-    tickets.add(store, AGENT, box, 'Found something', type='finding')
+    tickets_write.add(store, AGENT, box, 'Found something', type='finding')
     floor_sessions.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 10}]})
     assert floor_orchestrator.wake(store) == [
         box

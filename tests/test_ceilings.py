@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from kairos import asks, projects, tickets
+from kairos import asks, projects, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import ceilings, rules, shared
 from kairos.floor import orchestrator as floor_orchestrator
@@ -41,7 +41,7 @@ def had(
 def ready(store: Store, **settings: object) -> None:
     floor_sessions.hello(store, 'box', BOX)
     for key in ('T-1', 'T-2'):
-        tickets.add(store, OWNER, 'thing', 'Work', key=key, state='ready')
+        tickets_write.add(store, OWNER, 'thing', 'Work', key=key, state='ready')
     if settings:
         projects.update(store, OWNER, 'thing', settings=settings)
 
@@ -100,7 +100,7 @@ def test_a_builder_at_the_most_waits_whoever_starts_it(store: Store, project: st
 def test_a_review_at_the_most_goes_on(store: Store, project: str) -> None:
     ready(store)
     had(store, 6)
-    tickets.move(store, OWNER, project, 'T-1', 'built')
+    tickets_move.move(store, OWNER, project, 'T-1', 'built')
     assert card(store)['at_ceiling'] == 0  # no builder is needed on a built ticket: nothing is held back
     assert floor_sessions.start(store, OWNER, project, 'T-1', role='reviewer')['role'] == 'reviewer'
 
@@ -144,7 +144,7 @@ def test_a_ticket_with_a_builder_at_work_is_not_held_back_by_its_most(store: Sto
 def test_a_review_woken_at_the_most_goes_on(store: Store, project: str) -> None:
     ready(store)
     had(store, 6)
-    tickets.move(store, OWNER, project, 'T-1', 'built')
+    tickets_move.move(store, OWNER, project, 'T-1', 'built')
     id = floor_sessions.start(store, OWNER, project, 'T-1', role='reviewer')['id']
     floor_sessions.end(store, id, 'ended')
     floor_orchestrator.say(
@@ -238,7 +238,7 @@ def test_a_project_gets_twenty_sessions_in_a_day_whoever_starts_them(store: Stor
         with pytest.raises(Refused, match='20 sessions in the last 24 hours'):
             floor_sessions.start(store, who, project, 'T-1')
     floor_sessions.end(store, 'o', 'ended')
-    tickets.move(store, OWNER, project, 'T-1', 'idea')
+    tickets_move.move(store, OWNER, project, 'T-1', 'idea')
     assert floor_orchestrator.wake(store) == []  # a new orchestrator would be one more
     with pytest.raises(Refused, match='20 sessions in the last 24 hours'):
         floor_orchestrator.talk(store, OWNER, project, 'Hello')
@@ -251,7 +251,7 @@ def test_a_project_gets_twenty_sessions_in_a_day_whoever_starts_them(store: Stor
 def test_an_old_question_that_only_says_seen_is_replaced_by_the_new_one(store: Store, project: str) -> None:
     ready(store)
     had(store, 6)
-    tickets.move(store, OWNER, project, 'T-1', 'ready')
+    tickets_move.move(store, OWNER, project, 'T-1', 'ready')
     old = 'T-1 had 6 sessions. Nothing more starts?'
     asks.add(store, KAIROS, project, old, '', ['Seen'], 'T-1', says='ticket_full')
     (ask,) = ticket_asks(store)
@@ -275,19 +275,19 @@ def test_the_owner_is_asked_once_when_a_builder_is_needed_again(store: Store, pr
 def test_nothing_is_asked_about_a_ticket_nobody_needs_a_builder_for(store: Store, project: str) -> None:
     ready(store)
     had(store, 6)
-    tickets.move(store, OWNER, project, 'T-1', 'done')
+    tickets_move.move(store, OWNER, project, 'T-1', 'done')
     assert told(store) == [] and card(store)['at_ceiling'] == 0
-    tickets.move(store, OWNER, project, 'T-1', 'built')  # it waits for a review
+    tickets_move.move(store, OWNER, project, 'T-1', 'built')  # it waits for a review
     assert told(store) == []
 
 
 def test_nothing_is_asked_about_a_ticket_that_waits_for_another(store: Store, project: str) -> None:
     ready(store)
     had(store, 6)
-    tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])  # T-2 is not closed: T-1 waits
+    tickets_write.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])  # T-2 is not closed: T-1 waits
     assert told(store) == []
     assert card(store)['at_ceiling'] == 6  # still at its most, and said so on the card, with the other reason
-    tickets.move(store, OWNER, project, 'T-2', 'done')
+    tickets_move.move(store, OWNER, project, 'T-2', 'done')
     (ask,) = ticket_asks(store)
     assert ask['ticket'] == 'T-1'
 

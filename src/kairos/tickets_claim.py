@@ -1,0 +1,120 @@
+"""Who has a ticket: a session claims it, and gives it up when it ends."""
+
+from kairos import clock, projects
+from kairos.errors import Refused
+from kairos.store import Row, Store, now
+from kairos.tickets import _own_ticket_only, get
+from kairos.tickets_move import _put_down, move
+from kairos.tickets_write import check_for_a_person
+from kairos.who import Who
+
+
+def claim(store: Store, who: Who, project: str, key: str, session: str, asked: Who | None = None) -> Row:
+    """One step, so two sessions never get the same ticket. `asked`: who wants this session to have it, when
+    Kairos takes the ticket for it."""
+    who.may_change(project)
+    _own_ticket_only(store, who, project, key)
+    with store.change():
+        ticket = get(store, project, key)
+        if ticket['session'] not in (None, session):
+            raise Refused(f'{key} is taken by the session {ticket["session"][:8]}.', 409)
+        check_for_a_person(store, asked or who, project, ticket, session)
+        settings = projects.get(store, project)['settings']
+        theirs = store.one('SELECT * FROM sessions WHERE id = ?', session)
+        _check_can_have_one(who, project, theirs)
+        if theirs and theirs['ours'] and theirs['ticket'] not in (None, key):
+            raise Refused(
+                f'{theirs["ticket"]} is the ticket this session was started on, and it keeps it.', 409
+            )
+        if who.session is None and who.bound:
+            _check_theirs(store, who, session, theirs)
+        left = [] if theirs and theirs['ours'] else _held(store, session, project, key)
+        if any(not who.sees(one['project']) for one in left):
+            raise Refused('That session works on another project.', 403)
+        column = {s['id']: s['column'] for s in settings['states']}
+        if column[ticket['state']] == 'closed':
+            raise Refused(f'{key} is closed.', 409)
+        if column[ticket['state']] == 'backlog':
+            first = next(s['id'] for s in settings['states'] if s['column'] == 'active')
+            move(store, who, project, key, first, asked=asked)
+        store.set('tickets', {'project': project, 'key': key}, session=session, updated=now())
+        for one in left:  # it went on to this one, so somebody else can take what it had
+            release(store, one['project'], one['key'], session)
+        _put_down(store, project, key, but=session)
+        before = store.one('SELECT project, ticket FROM sessions WHERE id = ? AND ours = 0', session)
+        if before and before['ticket'] and (before['project'], before['ticket']) != (project, key):
+            _put_down(store, before['project'], before['ticket'])
+        if not (theirs and theirs['ours']):
+            _by_hand(store, who, project, session, theirs)
+        clock.around(
+            store,
+            'id = ?',
+            (session,),
+            lambda: store.run(
+                'UPDATE sessions SET ticket = ?, project = ? WHERE id = ?', key, project, session
+            ),
+        )
+    store.tell(project, 'tickets')
+    store.tell(project, 'sessions')
+    return get(store, project, key)
+
+
+def _check_can_have_one(who: Who, project: str, theirs: Row | None) -> None:
+    if theirs is None:
+        return
+    if theirs['schedule'] is not None:
+        raise Refused('A session on a schedule takes no ticket.', 409)
+    if theirs['lead_of'] is not None:
+        raise Refused('The orchestrator works for the whole project, and takes no ticket.', 409)
+    # One opened by hand may work on another project than its folder's, with a key that reaches both.
+    if theirs['project'] not in (None, project) and (theirs['ours'] or not who.sees(theirs['project'])):
+        raise Refused('That session works on another project.', 403)
+
+
+def _check_theirs(store: Store, who: Who, session: str, known: Row | None) -> None:
+    """A key of somebody invited takes tickets for their own sessions. One that has or had a ticket, and of
+    which is not kept whose it is, is the owner's."""
+    person = known['person'] if known else None
+    if person is None and (
+        (known and (known['ours'] or known['ticket'] or known['earlier']))
+        or store.one('SELECT 1 FROM tickets WHERE session = ?', session)
+    ):
+        person = ''
+    if person is not None and person not in who.people:
+        raise Refused('That session is of somebody else.', 403)
+
+
+def _by_hand(store: Store, who: Who, project: str, session: str, known: Row | None) -> None:
+    """Keeps whose session this is: the key says so. On a computer of a member no machine of the factory may
+    see it, so it is known from here, and is at work as long as it has a ticket."""
+    person = who.people[0] if who.people else ''
+    if known:
+        store.set('sessions', {'id': session}, person=person)
+        if not known['machine']:
+            store.set('sessions', {'id': session}, state='working', updated=now())
+    elif person:
+        store.add(
+            'sessions', id=session, project=project, machine='', name=who.name, state='working',
+            person=person, started=now(), updated=now(),
+        )  # fmt: skip
+
+
+def _held(store: Store, session: str, project: str, but: str) -> list[Row]:
+    """The other tickets this session has, also when no machine told about the session yet."""
+    return store.all(
+        'SELECT project, key FROM tickets WHERE session = ? AND NOT (project = ? AND key = ?)',
+        session,
+        project,
+        but,
+    )
+
+
+def release(store: Store, project: str, key: str, session: str) -> None:
+    """The session is over or went on. The ticket keeps its state; somebody else can take it."""
+    if store.run(
+        'UPDATE tickets SET session = NULL WHERE project = ? AND key = ? AND session = ?',
+        project,
+        key,
+        session,
+    ):
+        store.tell(project, 'tickets')

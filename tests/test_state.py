@@ -22,7 +22,7 @@ from conftest import AGENT, Floor, Hub, People, git, until
 from test_behind import bearer, theirs
 from test_places import BOX, answer, begin, jobs, may_it, state
 
-from kairos import asks, byhand, crew, tickets
+from kairos import asks, byhand, crew, tickets, tickets_claim, tickets_move, tickets_write
 from kairos.floor import orchestrator, scene, shared
 from kairos.floor import sessions as floor_sessions
 from kairos.runner.agents import claude_window
@@ -113,8 +113,8 @@ def test_it_says_nothing_of_sessions_the_board_does_not_show(hub: Hub, project: 
 
 def test_without_a_runner_one_that_fell_silent_gives_its_ticket_back(hub: Hub, project: str) -> None:
     store = hub.store
-    tickets.add(store, OWNER, project, 'Work', key='T-1')
-    tickets.claim(store, AGENT, project, 'T-1', 'mine')
+    tickets_write.add(store, OWNER, project, 'Work', key='T-1')
+    tickets_claim.claim(store, AGENT, project, 'T-1', 'mine')
     tell(hub, 'working')
     assert shared.session(store, 'mine')['ticket'] == 'T-1'
     byhand.tidy(store)
@@ -133,14 +133,14 @@ def test_one_that_never_told_its_state_is_kept_by_its_ticket(people: People, pro
     store = people.store
     people.invite('bob', thing='member')
     for key in ('T-1', 'T-2'):
-        tickets.add(store, OWNER, project, 'Work', key=key)
+        tickets_write.add(store, OWNER, project, 'Work', key=key)
     who = who_has(store, theirs(people, 'bob')) or OWNER
-    tickets.claim(store, who, project, 'T-1', 'mine')
+    tickets_claim.claim(store, who, project, 'T-1', 'mine')
     byhand.tidy(store)
     assert state(store, 'mine') == 'working'
     told = {'id': 'mine', 'state': 'working', 'repo': REPO}
     assert byhand.heard(store, who, told)
-    tickets.move(store, OWNER, project, 'T-1', 'done')
+    tickets_move.move(store, OWNER, project, 'T-1', 'done')
     assert state(store, 'mine') == 'working'  # it says itself when it is over
 
 
@@ -159,8 +159,8 @@ def test_a_key_of_a_member_tells_only_of_their_own_sessions(people: People, proj
     one = shared.session(store, 'his')
     assert (one['state'], one['person']) == ('waiting', people.ids['bob'])
     sees(store, 'working')  # a machine of the owner's tells of this one
-    tickets.add(store, OWNER, project, 'Work', key='T-1')
-    tickets.claim(store, AGENT, project, 'T-1', 'early')  # no machine told about that one
+    tickets_write.add(store, OWNER, project, 'Work', key='T-1')
+    tickets_claim.claim(store, AGENT, project, 'T-1', 'early')  # no machine told about that one
     assert says('', 'owners', 'working')
     for name, id in (
         ('carol', 'his'), ('bob', 'mine'), ('bob', 'early'), ('bob', 'owners'), ('gus', 'hers'),
@@ -524,7 +524,7 @@ def test_one_that_was_allowed_just_before_it_was_taken_back(hub: Hub, project: s
 def test_hidden_a_question_of_a_part_that_was_stopped_is_closed(go: Callable[..., Floor], when: str) -> None:
     here = go()
     store = here.store
-    tickets.add(store, OWNER, 'thing', f'please stop a part {when}', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, 'thing', f'please stop a part {when}', key='T-1', state='ready')
     id = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
     if when != 'at once':
         here.reaches(id, 'waiting')
@@ -539,7 +539,7 @@ def test_hidden_the_other_question_stays_open(go: Callable[..., Floor]) -> None:
     here = go()
     store = here.store
     text = 'please stop a part, one of two'
-    tickets.add(store, OWNER, 'thing', text, key='T-1', state='ready')
+    tickets_write.add(store, OWNER, 'thing', text, key='T-1', state='ready')
     id = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
     until(lambda: len(store.all('SELECT 1 FROM asks WHERE answered IS NOT NULL')) == 1)
     until(lambda: 'stopped a part' in here.lines(id))

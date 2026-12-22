@@ -3,7 +3,7 @@
 import pytest
 from conftest import AGENT, REPO, Hub
 
-from kairos import projects, tickets
+from kairos import projects, tickets, tickets_claim, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import jobs, shared
 from kairos.floor import orchestrator as floor_orchestrator
@@ -18,7 +18,7 @@ BOSS = Who('agent', 'orchestrator', 'thing', 'boss')
 def ready(store: Store, *keys: str, **settings: object) -> None:
     floor_sessions.hello(store, 'box', BOX)
     for key in keys or ('T-1',):
-        tickets.add(store, OWNER, 'thing', f'Work {key}', key=key, state='ready')
+        tickets_write.add(store, OWNER, 'thing', f'Work {key}', key=key, state='ready')
     store.add(
         'sessions', id='boss', project='thing', machine='box', role='orchestrator', name='orchestrator',
         lead_of='', state='idle', ours=1, started=now(), updated=now(),
@@ -47,7 +47,7 @@ def by_hand(*ids: str) -> Row:
 def test_every_session_is_somebodys(store: Store, project: str) -> None:
     ready(store, 'T-1', 'T-2')
     floor_sessions.start(store, OWNER, project, 'T-1')
-    tickets.claim(store, AGENT, project, 'T-2', 'mine')
+    tickets_claim.claim(store, AGENT, project, 'T-2', 'mine')
     floor_sessions.report(store, 'box', by_hand('mine', 'loose'))
     rows = {
         r['id']: (r['who']['kind'], r['who']['name'], r['doing'])
@@ -66,43 +66,43 @@ def test_the_board_says_who_has_a_ticket(store: Store, project: str) -> None:
     ready(store, 'T-1', 'T-2')
     id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
     assert has(store) == ('Builder', 'at work')
-    tickets.move(store, AGENT, project, 'T-1', 'built')
+    tickets_move.move(store, AGENT, project, 'T-1', 'built')
     floor_sessions.end(store, id, 'ended')
     assert has(store) == ('Reviewer', 'next')
-    tickets.edit(store, OWNER, project, 'T-1', assignee='@owner')
+    tickets_write.edit(store, OWNER, project, 'T-1', assignee='@owner')
     assert has(store) == ('The owner', 'assigned')
-    tickets.move(store, OWNER, project, 'T-1', 'checked')
+    tickets_move.move(store, OWNER, project, 'T-1', 'checked')
     assert has(store) == ('The owner', 'assigned')  # a person keeps it until somebody says otherwise
-    tickets.edit(store, OWNER, project, 'T-1', assignee='')
+    tickets_write.edit(store, OWNER, project, 'T-1', assignee='')
     assert card(store)['has'] is None
-    tickets.claim(store, AGENT, project, 'T-2', 'mine')  # before its machine told about the session
+    tickets_claim.claim(store, AGENT, project, 'T-2', 'mine')  # before its machine told about the session
     assert has(store, 'T-2') == ('The owner', 'at work')
     assert tickets.full(store, OWNER, project, 'T-2')['has']['name'] == 'The owner'
 
 
 def test_an_agent_that_was_given_a_ticket_gets_it_and_hands_it_on(store: Store, project: str) -> None:
     ready(store)
-    tickets.edit(store, BOSS, project, 'T-1', assignee='reviewer')
+    tickets_write.edit(store, BOSS, project, 'T-1', assignee='reviewer')
     assert has(store) == ('Reviewer', 'assigned')
     floor_sessions.start(store, BOSS, project, 'T-1')
     one = shared.session(store, tickets.get(store, project, 'T-1')['session'])
     assert one['role'] == 'reviewer'
-    tickets.move(store, OWNER, project, 'T-1', 'built')
+    tickets_move.move(store, OWNER, project, 'T-1', 'built')
     assert tickets.get(store, project, 'T-1')['assignee'] == ''
 
 
 def test_a_ticket_of_a_person_is_not_handed_to_an_agent(store: Store, project: str) -> None:
     ready(store)
-    tickets.edit(store, OWNER, project, 'T-1', assignee='@owner')
+    tickets_write.edit(store, OWNER, project, 'T-1', assignee='@owner')
     with pytest.raises(Refused, match='T-1 is for The owner'):
         floor_sessions.start(store, BOSS, project, 'T-1', 'builder')
     with pytest.raises(Refused, match='T-1 is for The owner'):
-        tickets.edit(store, BOSS, project, 'T-1', assignee='builder')
+        tickets_write.edit(store, BOSS, project, 'T-1', assignee='builder')
     assert floor_sessions.start(store, OWNER, project, 'T-1')['role'] == 'builder'
 
 
 def for_the_owner(store: Store) -> None:
-    tickets.edit(store, OWNER, 'thing', 'T-1', assignee='@owner')
+    tickets_write.edit(store, OWNER, 'thing', 'T-1', assignee='@owner')
 
 
 def test_a_message_does_not_wake_an_agent_for_a_persons_ticket(store: Store, project: str) -> None:
@@ -126,7 +126,7 @@ def test_a_message_does_not_set_a_waiting_agent_to_work_on_it(store: Store, proj
     for_the_owner(store)
     floor_orchestrator.say(store, BOSS, id, 'Blue')  # the ticket is still with it
     floor_sessions.heard(store, 'box', id, {'state': 'waiting', 'waiting': 'Which colour?'})
-    tickets.move(store, OWNER, project, 'T-1', 'ready')  # the owner takes it back
+    tickets_move.move(store, OWNER, project, 'T-1', 'ready')  # the owner takes it back
     with pytest.raises(Refused, match='T-1 is for The owner'):
         floor_orchestrator.say(store, BOSS, id, 'Blue')
     floor_orchestrator.say(store, OWNER, id, 'Blue')
@@ -137,12 +137,12 @@ def test_no_agents_session_claims_a_persons_ticket(store: Store, project: str) -
     id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
     for_the_owner(store)
     builder = Who('agent', 'builder T-1', project, id)
-    tickets.claim(store, builder, project, 'T-1', id)  # it has it already
-    tickets.move(store, OWNER, project, 'T-1', 'ready')
+    tickets_claim.claim(store, builder, project, 'T-1', id)  # it has it already
+    tickets_move.move(store, OWNER, project, 'T-1', 'ready')
     for who in (BOSS, builder):
         with pytest.raises(Refused, match='T-1 is for The owner'):
-            tickets.claim(store, who, project, 'T-1', who.session or '')
-    tickets.claim(store, AGENT, project, 'T-1', 'mine')  # opened by hand: a person at work
+            tickets_claim.claim(store, who, project, 'T-1', who.session or '')
+    tickets_claim.claim(store, AGENT, project, 'T-1', 'mine')  # opened by hand: a person at work
     assert has(store) == ('The owner', 'at work')
 
 
@@ -151,12 +151,12 @@ def test_only_people_and_the_orchestrator_hand_out_tickets(store: Store, project
     id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
     builder = Who('agent', 'builder T-1', project, id)
     with pytest.raises(Refused, match='Only people and the orchestrator'):
-        tickets.edit(store, builder, project, 'T-1', assignee='reviewer')
+        tickets_write.edit(store, builder, project, 'T-1', assignee='reviewer')
     with pytest.raises(Refused, match='Only people and the orchestrator'):
-        tickets.add(store, builder, project, 'Found', assignee='reviewer')
+        tickets_write.add(store, builder, project, 'Found', assignee='reviewer')
     for nobody in ('painter', '@somebody', 'orchestrator'):
         with pytest.raises(Refused, match='cannot have a ticket'):
-            tickets.edit(store, OWNER, project, 'T-1', assignee=nobody)
+            tickets_write.edit(store, OWNER, project, 'T-1', assignee=nobody)
 
 
 def test_an_agent_works_on_so_many_at_once_whoever_starts_it(store: Store, project: str) -> None:
@@ -186,7 +186,7 @@ def test_the_owner_says_which_agents_there_are(store: Store, project: str) -> No
         projects.update(store, AGENT, project, settings={'agents': crew(builder={'at_once': 50})})
     painter = {'id': 'painter', 'name': 'Painter'}
     projects.update(store, OWNER, project, settings={'agents': [*crew(), painter]})
-    tickets.edit(store, OWNER, project, 'T-1', assignee='painter')
+    tickets_write.edit(store, OWNER, project, 'T-1', assignee='painter')
     with pytest.raises(Refused, match='T-1 is still for painter'):
         projects.update(store, OWNER, project, settings={'agents': crew()})
     for wrong in (
@@ -207,7 +207,7 @@ def test_a_role_from_before_there_were_agents_still_has_a_name(store: Store, pro
     ready(store, workers={'ready': 'painter'})
     store.run("UPDATE projects SET settings = json_remove(settings, '$.agents')")
     assert has(store) == ('Painter', 'next')
-    tickets.edit(store, OWNER, project, 'T-1', assignee='painter')
+    tickets_write.edit(store, OWNER, project, 'T-1', assignee='painter')
 
 
 def test_the_page_gets_the_team(hub: Hub, project: str) -> None:
@@ -239,14 +239,14 @@ def test_a_session_keeps_where_its_app_shows_it(store: Store, project: str) -> N
 
 def test_a_ticket_keeps_the_sessions_that_were_opened_by_hand(store: Store, project: str) -> None:
     ready(store, 'T-1', 'T-2')
-    tickets.claim(store, AGENT, project, 'T-1', 'mine')
+    tickets_claim.claim(store, AGENT, project, 'T-1', 'mine')
     floor_sessions.report(store, 'box', by_hand('mine'))
-    tickets.claim(store, AGENT, project, 'T-2', 'mine')  # it goes on to another ticket
-    tickets.move(store, OWNER, project, 'T-2', 'done')
+    tickets_claim.claim(store, AGENT, project, 'T-2', 'mine')  # it goes on to another ticket
+    tickets_move.move(store, OWNER, project, 'T-2', 'done')
     assert shared.session(store, 'mine')['ticket'] is None
     for key in ('T-1', 'T-2'):
         assert [s['id'] for s in tickets.full(store, OWNER, project, key)['sessions']] == ['mine']
-    other = tickets.add(store, OWNER, project, 'Never touched', key='T-3')
+    other = tickets_write.add(store, OWNER, project, 'Never touched', key='T-3')
     assert tickets.full(store, OWNER, project, other['key'])['sessions'] == []
 
 
@@ -257,9 +257,9 @@ def test_a_session_opened_by_hand_that_goes_on_frees_the_ticket_it_had(
     ready(store, 'T-1', 'T-2')
     if told_first:
         floor_sessions.report(store, 'box', by_hand('mine'))
-    tickets.claim(store, AGENT, project, 'T-1', 'mine')
-    tickets.move(store, AGENT, project, 'T-1', 'built')
-    tickets.claim(store, AGENT, project, 'T-2', 'mine')
+    tickets_claim.claim(store, AGENT, project, 'T-1', 'mine')
+    tickets_move.move(store, AGENT, project, 'T-1', 'built')
+    tickets_claim.claim(store, AGENT, project, 'T-2', 'mine')
     assert has(store) == ('Reviewer', 'next')
     assert has(store, 'T-2') == ('The owner', 'at work')
     floor_sessions.report(store, 'box', by_hand('mine'))
@@ -275,7 +275,7 @@ def test_a_session_kairos_started_holds_its_ticket_until_it_stops(store: Store, 
     ready(store, 'T-1', 'T-2')
     id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
     with pytest.raises(Refused, match='keeps it'):  # a session Kairos started never changes its ticket
-        tickets.claim(store, AGENT, project, 'T-2', id)
+        tickets_claim.claim(store, AGENT, project, 'T-2', id)
     assert tickets.get(store, project, 'T-1')['session'] == id
     assert shared.session(store, id)['ticket'] == 'T-1'
 
@@ -283,23 +283,23 @@ def test_a_session_kairos_started_holds_its_ticket_until_it_stops(store: Store, 
 def test_a_key_for_one_project_does_not_free_a_ticket_of_another(store: Store, project: str) -> None:
     ready(store)
     projects.create(store, OWNER, 'other', 'Other', '', 'https://github.com/someone/other.git')
-    tickets.add(store, OWNER, 'other', 'Theirs', key='O-1')
-    tickets.claim(store, AGENT, 'other', 'O-1', 'mine')  # no machine told about it yet
+    tickets_write.add(store, OWNER, 'other', 'Theirs', key='O-1')
+    tickets_claim.claim(store, AGENT, 'other', 'O-1', 'mine')  # no machine told about it yet
     with pytest.raises(Refused, match='another project'):
-        tickets.claim(store, Who('agent', 'a', project), project, 'T-1', 'mine')
+        tickets_claim.claim(store, Who('agent', 'a', project), project, 'T-1', 'mine')
     assert tickets.get(store, 'other', 'O-1')['session'] == 'mine'
     assert tickets.get(store, project, 'T-1')['session'] is None
-    tickets.claim(store, Who('agent', 'a'), project, 'T-1', 'mine')  # a key that reaches both
+    tickets_claim.claim(store, Who('agent', 'a'), project, 'T-1', 'mine')  # a key that reaches both
     assert tickets.get(store, 'other', 'O-1')['session'] is None
 
 
 def test_a_key_for_one_project_does_not_read_where_a_session_went_next(store: Store, project: str) -> None:
     ready(store)
     projects.create(store, OWNER, 'other', 'Other', '', 'https://github.com/someone/other.git')
-    tickets.add(store, OWNER, 'other', 'Secret', key='O-1')
-    tickets.claim(store, AGENT, project, 'T-1', 'mine')
+    tickets_write.add(store, OWNER, 'other', 'Secret', key='O-1')
+    tickets_claim.claim(store, AGENT, project, 'T-1', 'mine')
     floor_sessions.report(store, 'box', by_hand('mine'))
-    tickets.claim(store, AGENT, 'other', 'O-1', 'mine')
+    tickets_claim.claim(store, AGENT, 'other', 'O-1', 'mine')
     store.run("UPDATE sessions SET folder = '/other', branch = 'story/O-1' WHERE id = 'mine'")
     (row,) = tickets.full(store, Who('agent', 'a', project), project, 'T-1')['sessions']
     assert row['id'] == 'mine' and not any(row[k] for k in ('project', 'ticket', 'doing', 'folder', 'branch'))
@@ -309,7 +309,7 @@ def test_a_key_for_one_project_does_not_read_where_a_session_went_next(store: St
 
 def test_a_session_runs_on_the_model_its_agent_is_set_to(store: Store, project: str) -> None:
     floor_sessions.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
-    tickets.add(store, OWNER, 'thing', 'Something', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Something', key='T-1', state='ready')
     floor_orchestrator.talk(store, OWNER, 'thing', 'Go on.')
     floor_sessions.start(store, OWNER, 'thing', 'T-1', 'builder')
     assert {job['role']: job['model'] for job in jobs.take(store, 'box')} == {
@@ -319,7 +319,7 @@ def test_a_session_runs_on_the_model_its_agent_is_set_to(store: Store, project: 
     agents = projects.get(store, 'thing')['settings']['agents']
     agents = [{**one, 'model': 'sonnet'} if one['id'] == 'builder' else one for one in agents]
     projects.update(store, OWNER, 'thing', settings={'agents': agents})
-    tickets.add(store, OWNER, 'thing', 'Another', key='T-2', state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Another', key='T-2', state='ready')
     floor_sessions.start(store, OWNER, 'thing', 'T-2', 'builder')
     assert [job['model'] for job in jobs.take(store, 'box') if job['ticket'] == 'T-2'] == ['sonnet']
     with pytest.raises(Refused):

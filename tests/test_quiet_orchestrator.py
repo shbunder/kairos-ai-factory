@@ -6,7 +6,7 @@ from pathlib import Path
 from conftest import clone_of_main
 from test_orchestrator import BOX, does, now_there
 
-from kairos import projects, tickets
+from kairos import projects, tickets_write
 from kairos.floor import jobs, sessions
 from kairos.floor import orchestrator as floor_orchestrator
 from kairos.runner.agents import Order
@@ -37,7 +37,7 @@ def test_a_session_is_called_by_the_names_in_the_settings(store: Store, project:
     sessions.hello(store, 'box', BOX)
     projects.update(store, OWNER, project, name='The Thing')
     change(store, 'orchestrator', name='Chief')
-    tickets.add(store, OWNER, project, 'Paint', key='T-1')
+    tickets_write.add(store, OWNER, project, 'Paint', key='T-1')
     id = sessions.start(store, OWNER, project, 'T-1')['id']
     floor_orchestrator.talk(store, OWNER, project, 'Hello')
     names = {job['role']: job['called'] for job in jobs.take(store, 'box')}
@@ -86,5 +86,5 @@ def test_what_is_said_to_an_orchestrator_whose_machine_is_off_is_kept(store: Sto
 def test_a_quiet_orchestrator_takes_no_place(store: Store, project: str) -> None:
     sessions.hello(store, 'box', {**BOX, 'room': 1})
     quiet(store)
-    tickets.add(store, OWNER, project, 'Paint', key='T-1')
+    tickets_write.add(store, OWNER, project, 'Paint', key='T-1')
     assert sessions.start(store, OWNER, project, 'T-1')['machine'] == 'box'

@@ -9,7 +9,7 @@ import httpx
 import pytest
 from conftest import Floor, git, until
 
-from kairos import __version__, asks, projects, tickets
+from kairos import __version__, asks, projects, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
@@ -37,7 +37,7 @@ def test_a_machine_shows_its_own_name_and_plan(go: Callable[..., Floor]) -> None
 
 def test_a_ticket_is_built_in_a_folder_and_branch_of_its_own(go: Callable[..., Floor]) -> None:
     it = go()
-    tickets.add(
+    tickets_write.add(
         it.store, OWNER, 'thing', 'Make it blue', key='T-1', body='All of it.', done_when='It is blue.'
     )
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1', words='Softly.')['id']
@@ -67,7 +67,7 @@ def test_a_ticket_is_built_in_a_folder_and_branch_of_its_own(go: Callable[..., F
 
 def test_the_owner_answers_a_permission_question(go: Callable[..., Floor]) -> None:
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'please ask', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'please ask', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     ask = until(lambda: asks.waiting(it.store, OWNER))[0]
     assert (ask['question'], ask['advice']) == ('May builder T-1 use Bash?', 'rm -r old')
@@ -78,7 +78,7 @@ def test_the_owner_answers_a_permission_question(go: Callable[..., Floor]) -> No
 
 def test_a_question_keeps_the_session_until_the_answer(go: Callable[..., Floor]) -> None:
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     ask = asks.add(it.store, OWNER, 'thing', 'Which blue?', session=id, ticket='T-1')
     assert it.reaches(id, 'waiting')['waiting'] == 'Which blue?'
@@ -91,7 +91,7 @@ def test_a_question_keeps_the_session_until_the_answer(go: Callable[..., Floor])
 
 def test_a_session_that_stopped_goes_on_where_it_was(go: Callable[..., Floor]) -> None:
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     it.reaches(id, 'ended')
     floor_orchestrator.say(it.store, OWNER, id, 'One more coat')
@@ -122,14 +122,14 @@ def test_the_orchestrator_reads_only_and_stays_for_the_next_message(go: Callable
 
 def test_where_the_app_shows_a_session_reaches_the_hub(go: Callable[..., Floor]) -> None:
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'please show', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'please show', key='T-1')
     one = it.reaches(floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
     assert (one['address'], one['seen_as']) == ('https://app.example/s1', 'Thing - Builder - T-1')
 
 
 def test_a_crash_is_told_on_the_ticket(go: Callable[..., Floor]) -> None:
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'please crash', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'please crash', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     assert 'out of memory' in it.reaches(id, 'failed')['waiting']
     ticket = tickets.full(it.store, OWNER, 'thing', 'T-1')
@@ -139,7 +139,7 @@ def test_a_crash_is_told_on_the_ticket(go: Callable[..., Floor]) -> None:
 
 def test_a_machine_works_only_on_what_its_owner_allows(go: Callable[..., Floor]) -> None:
     it = go(repos=('github.com/me/*',))
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     with pytest.raises(Refused, match='Big Box does not take this project'):
         floor_sessions.start(it.store, OWNER, 'thing', 'T-1')
     with it.store.change():  # the runner keeps to it too, also when the hub does not know what it allows
@@ -163,8 +163,8 @@ def test_stop_ends_the_program(go: Callable[..., Floor]) -> None:
 
 
 def test_a_full_machine_and_a_machine_that_is_off_take_nothing(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1')
-    tickets.add(store, OWNER, project, 'Two', key='T-2')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'Two', key='T-2')
     with pytest.raises(Refused, match='No machine with claude-code is on'):
         floor_sessions.start(store, OWNER, project, 'T-1')
     floor_sessions.hello(store, 'box', {'name': 'Big Box', 'room': 1, 'agents': ['claude-code']})
@@ -179,7 +179,7 @@ def test_a_full_machine_and_a_machine_that_is_off_take_nothing(store: Store, pro
 
 
 def test_after_a_restart_the_work_goes_on(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     about = {'agents': ['claude-code']}
     floor_sessions.hello(store, 'box', about)
     id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
@@ -196,7 +196,7 @@ def test_after_a_restart_the_work_goes_on(store: Store, project: str) -> None:
 
 def test_one_machine_cannot_speak_for_another(store: Store, address: str, project: str) -> None:
     floor_sessions.hello(store, 'box', {'agents': ['claude-code']})
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
     other = {'Authorization': f'Bearer {make_key(store, "machine", "other")}'}
     floor_machines.check_version(store, 'other', {'runner': __version__})
@@ -225,7 +225,7 @@ def test_a_runner_with_another_version_gets_no_work(
         True,
         has,
     )  # refused, not on
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     with pytest.raises(Refused, match='No machine'):
         floor_sessions.start(store, OWNER, project, 'T-1')
 
@@ -289,7 +289,7 @@ def test_the_log_says_why_the_factory_refuses_what_a_machine_says(
 
 def test_a_key_belongs_to_one_session(store: Store, project: str) -> None:
     floor_sessions.hello(store, 'box', {'agents': ['claude-code']})
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
     old = floor_sessions.new_key(store, 'box', id)
     new = floor_sessions.new_key(store, 'box', id)
@@ -301,7 +301,7 @@ def test_a_key_belongs_to_one_session(store: Store, project: str) -> None:
 
 def test_the_owner_sees_what_is_on_a_branch(go: Callable[..., Floor]) -> None:
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     it.reaches(floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
     folder = it.root / 'thing' / 'work' / 'story--T-1'
     (folder / 'README.md').write_text('# Blue thing\n')
@@ -377,7 +377,7 @@ def _setup(it: Floor) -> Row:
 
 def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floor], repo: Path) -> None:
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     it.reaches(floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
     folder = it.root / 'thing' / 'work' / 'story--T-1'
     spaces = it.runner.spaces

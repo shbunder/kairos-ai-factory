@@ -1,0 +1,178 @@
+"""Moving a ticket from one state to the next: what must hold, and what is sent back."""
+
+from kairos import crew, landed, projects
+from kairos.errors import Refused
+from kairos.store import Row, Store, now
+from kairos.tickets import (
+    LATELY,
+    REVIEW,
+    Unproven,
+    _is_away,
+    _is_lead,
+    _is_somebody,
+    _own_ticket_only,
+    builder_roles,
+    enters,
+    get,
+    note,
+    open_blockers,
+    passed_state,
+)
+from kairos.who import Who
+
+
+def move(
+    store: Store, who: Who, project: str, key: str, state: str, why: str = '', asked: Who | None = None
+) -> Row:
+    """`asked`: who wants this, when Kairos moves it for them."""
+    who.may_change(project)
+    _own_ticket_only(store, who, project, key)
+    with store.change():
+        ticket = get(store, project, key)
+        settings = projects.get(store, project)['settings']
+        target = next((s for s in settings['states'] if s['id'] == state), None)
+        if target is None:
+            raise Refused(
+                f'{state} is not a state here. Choose from: {", ".join(s["id"] for s in settings["states"])}.'
+            )
+        if ticket['state'] == state:
+            return ticket
+        enters(store, asked or who, project, key, ticket['state'], state)
+        if target['column'] == 'active' and (waits := open_blockers(store, project, ticket)):
+            raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
+        if target['column'] == 'closed':
+            _check_closes(store, who, project, ticket, state, why)
+        actor = asked or who
+        reviewed = _reviewed(settings, target)
+        if reviewed and not (_is_somebody(actor) or _is_lead(store, actor)):
+            _check_seen_since(store, project, ticket, target)
+        sent = _sent_back(store, actor, project, settings, ticket, target, why)
+        _stand(store, project, settings, ticket, target, sent_back=sent or ({} if reviewed else None))
+        text = f'{target["title"]}{": " + why if why else ""}'
+        note(store, project, key, 'move', text, asked or who, why, state=target['title'])
+    store.tell(project, 'tickets')
+    return get(store, project, key)
+
+
+def _stand(
+    store: Store, project: str, settings: Row, ticket: Row, target: Row, sent_back: Row | None = None
+) -> None:
+    """The ticket stands in the state `target` from here on. Closed, or moved back to the backlog, its
+    session no longer has it. `sent_back`: what a review sent it back with, when a move says so; None keeps
+    what it had, and a closed ticket has none."""
+    key = ticket['key']
+    stays = target['column'] == 'active' or _is_away(store, ticket['session'])
+    session = ticket['session'] if stays else None
+    if session is None:  # a session somebody opened by hand no longer shows it as its own
+        _put_down(store, project, key)
+    closed = target['column'] == 'closed'
+    store.set(
+        'tickets',
+        {'project': project, 'key': key},
+        state=target['id'],
+        session=session,
+        assignee=_still_for(settings, ticket),
+        unproven={} if closed else ticket['unproven'],
+        sent_back=({} if closed else ticket['sent_back']) if sent_back is None else sent_back,
+        version=ticket['version'] + 1,
+        updated=now(),
+    )
+
+
+def _reviewed(settings: Row, target: Row) -> bool:
+    """A state a reviewer works on: an active one whose worker is not a builder. Built, here."""
+    role = settings['workers'].get(target['id'])
+    return target['column'] == 'active' and bool(role) and role not in builder_roles(settings)
+
+
+def _sent_back(
+    store: Store, actor: Who, project: str, settings: Row, ticket: Row, target: Row, why: str
+) -> Row | None:
+    """The review that sends the ticket back: the reviewer's session moves it from its state to an earlier
+    active one. Kept with it: the commits the machines see of its branch now, and what the review asked, which
+    is the last comment this reviewer's session wrote, or else the words of the move. Other people's comments
+    are not its review."""
+    if not actor.session or target['column'] != 'active':
+        return None
+    role = settings['workers'].get(ticket['state'])
+    seat = store.one('SELECT role, started FROM sessions WHERE id = ?', actor.session)
+    if not role or role in builder_roles(settings) or seat is None or seat['role'] != role:
+        return None
+    ids = [s['id'] for s in settings['states']]
+    if ids.index(target['id']) >= ids.index(ticket['state']):
+        return None
+    said = store.one(
+        "SELECT text FROM activity WHERE project = ? AND ticket = ? AND kind = 'comment'"
+        ' AND by = ? AND speaker = ? AND at >= ? ORDER BY id DESC LIMIT 1',
+        project,
+        ticket['key'],
+        actor.name,
+        actor.kind,
+        seat['started'] or 0,
+    )
+    review = (said['text'] if said else '') or why.strip() or 'Sent back, with no words.'
+    commits = set().union(*(one['commits'] for one in landed.reports(store, project, ticket['branch'])))
+    return {'commits': sorted(commits), 'review': review[:REVIEW]}
+
+
+def _check_seen_since(store: Store, project: str, ticket: Row, target: Row) -> None:
+    """A ticket a review sent back goes on only once a machine sees a commit of its branch that was not there
+    at that review. A machine that has not reported lately may have one: then nothing is said yes, and the
+    answer is to wait. A ticket that no review sent back, or whose project has no repository, is not held."""
+    record = ticket['sent_back']
+    if not record or not ticket['branch'] or not projects.get(store, project)['repo']:
+        return
+    key, branch = ticket['key'], ticket['branch']
+    reports = landed.reports(store, project, branch)
+    lately = [one for one in reports if now() - one['seen'] < LATELY]
+    if any(one['commits'] - set(record['commits']) for one in lately):
+        return
+    if not lately or len(lately) < len(reports):
+        raise Refused(
+            f'{key} was sent back, and no machine has reported {branch} lately, so it cannot be seen yet'
+            ' whether there is a commit since the review. Please wait and try again.',
+            409,
+        )
+    raise Refused(
+        f'{key} was sent back, and {branch} has no commit since the review, as the machines see it. The'
+        f' review asked: {record["review"]} Repair that, commit it on {branch}, and then move the ticket to'
+        f' {target["title"]}.',
+        409,
+    )
+
+
+def _check_closes(store: Store, who: Who, project: str, ticket: Row, state: str, why: str) -> None:
+    """A session closes a ticket only when it says how that was proven, and the work is on the main branch.
+    What is given up needs no such sentence."""
+    passes = state == passed_state(projects.get(store, project)['settings'])
+    if passes and not why.strip() and not _is_somebody(who):
+        raise Refused(f'Say in one sentence how {ticket["key"]} was proven.')
+    _check_landed(store, who, project, ticket)
+
+
+def _check_landed(store: Store, who: Who, project: str, ticket: Row) -> None:
+    if not _is_somebody(who) and (differs := landed.differences(store, project, ticket)):
+        raise Unproven(ticket['key'], ' '.join(differs))
+
+
+def _put_down(store: Store, project: str, key: str, but: str = '') -> None:
+    """Sessions opened by hand no longer have this ticket. That they had it is kept."""
+    for one in store.all(
+        'SELECT id, earlier, machine, told_at FROM sessions'
+        ' WHERE project = ? AND ticket = ? AND ours = 0 AND id != ?',
+        project,
+        key,
+        but,
+    ):
+        earlier = list(dict.fromkeys([*one['earlier'], f'{project}/{key}']))
+        store.set('sessions', {'id': one['id']}, ticket=None, earlier=earlier)
+        # No machine sees it and it tells nothing itself, so without a ticket nothing is known of it.
+        if not one['machine'] and not one['told_at']:
+            store.set('sessions', {'id': one['id']}, state='ended', updated=now())
+
+
+def _still_for(settings: Row, ticket: Row) -> str:
+    """An agent's part is over when the work moves on: where it goes then says who is next. A person keeps
+    it, and so does an agent that was given what has not begun yet."""
+    begun = any(s['id'] == ticket['state'] and s['column'] != 'backlog' for s in settings['states'])
+    return '' if begun and not crew.is_person(ticket['assignee']) else ticket['assignee']

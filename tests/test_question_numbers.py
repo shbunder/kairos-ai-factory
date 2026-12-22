@@ -9,7 +9,7 @@ from conftest import BOX, Hub, People, opts, orchestrator, orchestrator_key
 from test_boundaries import call
 from test_spoken import parts
 
-from kairos import asks, projects, tickets
+from kairos import asks, projects, tickets_write
 from kairos.errors import Refused
 from kairos.floor import ceilings, sessions
 from kairos.floor import orchestrator as floor_orchestrator
@@ -26,7 +26,7 @@ def ask(store: Store, who: Who, project: str = 'thing', question: str = 'One lis
 def started(store: Store, key: str, role: str = '') -> Who:
     """A session Kairos started on a ticket, as it comes with the key its machine got for it."""
     sessions.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, 'thing', 'Work', key=key, state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Work', key=key, state='ready')
     one = sessions.start(store, OWNER, 'thing', key, role)
     return who_has(store, sessions.new_key(store, 'box', one['id'])) or pytest.fail('no key')
 

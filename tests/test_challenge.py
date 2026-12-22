@@ -20,7 +20,7 @@ from conftest import Floor, Hub, clone_of_main, until
 from fastapi.routing import APIRoute
 from test_boundaries import call
 
-from kairos import asks, docs, schedule, tickets
+from kairos import asks, docs, schedule, tickets_write
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.floor import jobs as floor_jobs
@@ -131,7 +131,7 @@ def test_a_session_opened_by_hand_is_refused_a_challenge(store: Store, box: str)
 
 
 def test_a_challenger_is_never_started_on_a_ticket(store: Store, box: str) -> None:
-    tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
     with pytest.raises(Refused):
         floor_sessions.start(store, OWNER, 'thing', 'T-1', role='challenger')
     assert store.one("SELECT 1 FROM sessions WHERE role = 'challenger'") is None
@@ -171,14 +171,14 @@ def test_the_plan_gate_holds_a_challenge_the_orchestrator_asks_for(
 
 def test_a_challenger_key_reads_the_project_and_changes_nothing(store: Store, box: str) -> None:
     lead = orchestrator(store)
-    tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
     id = floor_orchestrator.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
     who = challenger_key(store, id)
     assert docs.get(store, who, 'thing', DOCUMENT)['body'] == BODY
     with pytest.raises(Refused, match='reads and changes nothing'):
-        tickets.comment(store, who, 'thing', 'T-1', 'A note from the challenger')
+        tickets_write.comment(store, who, 'thing', 'T-1', 'A note from the challenger')
     with pytest.raises(Refused, match='reads and changes nothing'):
-        tickets.add(store, who, 'thing', 'Work')
+        tickets_write.add(store, who, 'thing', 'Work')
     assert not store.all("SELECT 1 FROM activity WHERE kind = 'comment'")
 
 
@@ -244,7 +244,7 @@ def test_the_hub_refuses_a_challenger_every_tool_that_changes_something(hub: Hub
     floor_sessions.heard(
         store, 'box', lead.session, {'lines': [{'kind': 'said', 'text': SAID}], 'state': 'idle', 'took': []}
     )
-    tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
     ask = asks.add(store, lead, 'thing', ASKED, session=lead.session)
     id = floor_orchestrator.challenge(store, lead, 'thing', DOCUMENT, QUESTION)['id']
     headers = {'Authorization': f'Bearer {make_key(store, "agent", "challenger", "thing", session=id)}'}

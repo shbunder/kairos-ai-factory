@@ -2,7 +2,7 @@ import pytest
 from conftest import AGENT, Hub
 from test_orchestrator import BOX
 
-from kairos import bring, docs, screens, tickets
+from kairos import bring, docs, screens, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import jobs
 from kairos.floor import sessions as floor_sessions
@@ -73,8 +73,8 @@ def test_search_finds_the_current_text_only(store: Store, project: str) -> None:
 
 def test_search_says_where_each_ticket_stands(store: Store, project: str) -> None:
     for key, state in (('T-1', 'done'), ('T-2', 'idea')):
-        tickets.add(store, OWNER, project, 'A slow boat', key=key, state='idea')
-        tickets.move(store, OWNER, project, key, state)
+        tickets_write.add(store, OWNER, project, 'A slow boat', key=key, state='idea')
+        tickets_move.move(store, OWNER, project, key, state)
     docs.save(store, OWNER, project, 'plan', 'A slow boat')
     found = {r['ref']: r['state'] for r in docs.search(store, OWNER, 'slow boat')}
     assert found == {'T-1': 'done', 'T-2': 'idea', 'plan': ''}
@@ -198,7 +198,7 @@ def test_an_agent_is_told_which_screens_it_keeps_and_not_what_others_wrote_there
     )
     screens.save(store, AGENT, project, 'other', 'Other', PAGE)
     floor_sessions.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, project, 'Paint', key='T-1')
+    tickets_write.add(store, OWNER, project, 'Paint', key='T-1')
     floor_sessions.start(store, OWNER, project, 'T-1')
     (job,) = jobs.take(store, 'box')
     assert 'You keep these screens of the project in Kairos: shots.' in job['role_text']

@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from conftest import Floor, until
 
-from kairos import asks, hearing, projects, spoken, tickets
+from kairos import asks, hearing, projects, spoken, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import orchestrator as floor_orchestrator
@@ -42,7 +42,7 @@ class Case:
         self.store, self.who, self.kind = store, who, kind
         floor_sessions.hello(store, 'box', BOX)
         if who == 'ticket':
-            tickets.add(store, OWNER, 'thing', 'Something', key='T-1')
+            tickets_write.add(store, OWNER, 'thing', 'Something', key='T-1')
         self.id = self.begin(WORDS if kind == 'start' else 'Hello')
         if kind == 'say':
             self.does()
@@ -322,7 +322,7 @@ def test_words_that_went_along_share_the_fate_of_that_job(store: Store, project:
 def test_words_for_one_ticket_are_not_told_on_another(store: Store, project: str) -> None:
     case = Case(store, 'ticket', 'start')
     floor_sessions.end(store, case.id, 'ended')  # missed: they are for the next one on T-1
-    tickets.add(store, OWNER, project, 'Something else', key='T-2')
+    tickets_write.add(store, OWNER, project, 'Something else', key='T-2')
     other = floor_sessions.start(store, OWNER, project, 'T-2', words='Next')['id']
     assert case.told(case.does(), other) == ''
     fresh = case.begin('Next')
@@ -713,7 +713,7 @@ class Stops:
         self.sent: list[tuple[str, str]] = []  # reports of jobs: each may arrive later, or once more
         self.good = False  # nothing gets lost any more
         floor_sessions.hello(store, 'box', BOX)
-        tickets.add(store, OWNER, 'thing', 'Something', key='T-1')
+        tickets_write.add(store, OWNER, 'thing', 'Something', key='T-1')
 
     def chance(self, of: float) -> bool:
         return not self.good and self.dice.random() < of

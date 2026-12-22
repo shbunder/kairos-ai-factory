@@ -6,7 +6,7 @@ never in a place outside it. Only a worker on a ticket goes to a place outside i
 
 import pytest
 
-from kairos import docs, projects, schedule, tickets
+from kairos import docs, projects, schedule, tickets_write
 from kairos.errors import Refused
 from kairos.floor import machines, scene, shared
 from kairos.floor import orchestrator as floor_orchestrator
@@ -69,7 +69,7 @@ def test_on_the_horae_the_machine_runs_its_own_program_when_the_project_works_in
     assert _agent(store, id, project) == 'claude-code'
     assert _place(store, id, project) == ''
     # A worker on a ticket is the one that goes to the place outside the machine, as it always did.
-    tickets.add(store, OWNER, project, 'Paint', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, project, 'Paint', key='T-1', state='ready')
     worker = floor_sessions.start(store, OWNER, project, 'T-1')['id']
     assert _agent(store, worker, project) == 'claude-cloud'
     assert _place(store, worker, project) == f'{PLACE}, through Box'

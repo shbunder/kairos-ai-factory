@@ -15,7 +15,7 @@ import pytest
 import uvicorn
 from conftest import REPO, Floor, _reported, until
 
-from kairos import asks, projects, tickets
+from kairos import asks, projects, tickets_write
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import orchestrator, shared
 from kairos.floor import place as floor_place
@@ -136,7 +136,7 @@ def fill(it: Floor, *keys: str) -> list[str]:
     """Sessions at work on each ticket: they hold the places while the answer waits."""
     ids = []
     for key in keys:
-        tickets.add(it.store, OWNER, 'thing', 'Slow', key=key)
+        tickets_write.add(it.store, OWNER, 'thing', 'Slow', key=key)
         ids.append(floor_sessions.start(it.store, OWNER, 'thing', key, words='please take long')['id'])
     for id in ids:
         it.reaches(id, 'working')
@@ -150,7 +150,7 @@ def heard(it: Floor, id: str, text: str) -> int:
 
 def test_a_held_permission_answer_reaches_its_session_once_after_a_restart(world: World) -> None:
     it = world.begin()
-    tickets.add(it.store, OWNER, 'thing', 'please ask', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'please ask', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     ask = until(lambda: asks.waiting(it.store, OWNER))[0]
     it.reaches(id, 'waiting')
@@ -167,7 +167,7 @@ def test_a_held_permission_answer_reaches_its_session_once_after_a_restart(world
 
 def test_a_held_answer_to_a_question_reaches_its_session_once_after_a_restart(world: World) -> None:
     it = world.begin()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     ask = asks.add(it.store, OWNER, 'thing', 'Which blue?', session=id, ticket='T-1')
     it.reaches(id, 'waiting')
@@ -183,7 +183,7 @@ def test_a_held_answer_to_a_question_reaches_its_session_once_after_a_restart(wo
 
 def test_held_words_reach_their_session_once_after_a_restart(world: World) -> None:
     it = world.begin()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     it.reaches(id, 'ended')
     others = fill(it, 'T-2', 'T-3')
@@ -204,7 +204,7 @@ BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 1}
 def working(store: Store, project: str, key: str = 'T-1') -> str:
     """A session at work on a ticket, as the runner reports it."""
     floor_sessions.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, project, 'One', key=key)
+    tickets_write.add(store, OWNER, project, 'One', key=key)
     id = floor_sessions.start(store, OWNER, project, key)['id']
     for job in floor_jobs.take(store, 'box'):
         floor_jobs.finished(store, 'box', job['id'])
@@ -251,7 +251,7 @@ def test_a_session_stopped_on_purpose_is_not_woken_by_its_held_answer(store: Sto
 
 def test_a_start_held_for_the_runner_goes_once_after_a_restart(store: Store, project: str) -> None:
     floor_sessions.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
     floor_sessions.hello(store, 'box', BOX)  # the runner restarts before it takes the start
     assert [(job['kind'], job['session']) for job in taken(store)] == [('start', id)]
@@ -262,7 +262,7 @@ def test_an_answer_its_program_took_is_not_told_again_after_a_restart(hub: Hub) 
     store = hub.store
     projects.create(store, OWNER, 'thing', 'Thing', '', REPO, {'prefix': 'T'})
     floor_sessions.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, 'thing', 'One', key='T-1')
+    tickets_write.add(store, OWNER, 'thing', 'One', key='T-1')
     id = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
     for job in floor_jobs.take(store, 'box'):
         floor_jobs.finished(store, 'box', job['id'])

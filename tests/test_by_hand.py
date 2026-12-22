@@ -9,7 +9,7 @@ import pytest
 from conftest import Hub, People, until
 from test_boundaries import call, work
 
-from kairos import __version__, bring, docs, projects, tickets
+from kairos import __version__, bring, docs, projects, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import orchestrator as floor_orchestrator
 from kairos.floor import sessions as floor_sessions
@@ -93,7 +93,7 @@ def test_a_key_that_ends_while_it_waits_gets_no_work(store: Store, address: str,
     floor_sessions.hello(
         store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': __version__}
     )
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     with ThreadPoolExecutor(1) as one:
         waits = one.submit(httpx.post, f'{address}/api/runner/take', headers=key, timeout=30)
         until(lambda: (store.one('SELECT used FROM keys') or {})['used'])

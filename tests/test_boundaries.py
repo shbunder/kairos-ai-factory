@@ -11,7 +11,7 @@ import pytest
 from conftest import AGENT, REPO, Hub, Sign, clone_of_main
 from fastapi.testclient import TestClient
 
-from kairos import asks, docs, projects, tickets
+from kairos import asks, docs, projects, tickets_claim, tickets_move, tickets_write
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.floor import jobs, shared
@@ -37,7 +37,7 @@ def other(store: Store) -> str:
 def work(store: Store, project: str, key: str, machine: str = 'box', role: str = '') -> Row:
     """A ticket with a session Kairos started on it."""
     floor_sessions.hello(store, machine, BOX)
-    tickets.add(store, OWNER, project, 'Something', key=key)
+    tickets_write.add(store, OWNER, project, 'Something', key=key)
     return floor_sessions.start(store, OWNER, project, key, role=role, machine=machine)
 
 
@@ -117,26 +117,26 @@ def test_the_browser_is_signed_out_when_the_owners_key_ends(hub: Hub) -> None:
 
 def test_a_session_changes_only_its_own_ticket(store: Store, project: str) -> None:
     one = as_session(work(store, project, 'T-1'))
-    tickets.add(store, OWNER, project, 'Another', key='T-2')
+    tickets_write.add(store, OWNER, project, 'Another', key='T-2')
     with pytest.raises(Refused, match='works on T-1'):
-        tickets.edit(store, one, project, 'T-2', title='Mine now')
+        tickets_write.edit(store, one, project, 'T-2', title='Mine now')
     with pytest.raises(Refused, match='branch'):
-        tickets.edit(store, one, project, 'T-1', branch='story/T-2')
-    assert tickets.edit(store, one, project, 'T-1', body='Found it')['body'] == 'Found it'
+        tickets_write.edit(store, one, project, 'T-1', branch='story/T-2')
+    assert tickets_write.edit(store, one, project, 'T-1', body='Found it')['body'] == 'Found it'
 
 
 def test_only_the_owner_puts_a_ticket_where_only_the_owner_may(store: Store, project: str) -> None:
     states = projects.get(store, project)['settings']['states']
     marked = [{**s, 'owner': True} if s['id'] == 'done' else s for s in states]
     projects.update(store, OWNER, project, settings={'states': marked})
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     with pytest.raises(Refused, match='Only the owner'):
-        tickets.move(store, AGENT, project, 'T-1', 'done')
+        tickets_move.move(store, AGENT, project, 'T-1', 'done')
     with pytest.raises(Refused, match='Only the owner'):
-        tickets.add(store, AGENT, project, 'Two', state='done')
+        tickets_write.add(store, AGENT, project, 'Two', state='done')
     with pytest.raises(Refused, match='Only the owner'):
         projects.update(store, AGENT, project, settings={'states': states})
-    assert tickets.move(store, OWNER, project, 'T-1', 'done')['state'] == 'done'
+    assert tickets_move.move(store, OWNER, project, 'T-1', 'done')['state'] == 'done'
 
 
 @pytest.mark.parametrize('rule', [{'coordinator': True}, {'permission_mode': 'dontAsk'}])
@@ -168,9 +168,9 @@ def test_nobody_turns_the_permission_checks_off(store: Store, project: str, tmp_
 
 def test_a_session_of_one_project_is_not_pulled_into_another(store: Store, project: str, other: str) -> None:
     theirs = work(store, other, 'O-1')
-    tickets.add(store, OWNER, project, 'Mine', key='T-1')
+    tickets_write.add(store, OWNER, project, 'Mine', key='T-1')
     with pytest.raises(Refused, match='another project'):
-        tickets.claim(store, Who('agent', 'a', project), project, 'T-1', theirs['id'])
+        tickets_claim.claim(store, Who('agent', 'a', project), project, 'T-1', theirs['id'])
 
 
 def test_a_key_for_one_project_lists_no_sessions_of_another(store: Store, project: str, other: str) -> None:
@@ -358,12 +358,12 @@ def test_a_project_a_session_makes_gets_no_freedom_the_owner_did_not_give(
 
 
 def test_the_overview_says_where_the_work_stands(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, project, 'An idea')
-    tickets.add(store, OWNER, project, 'At work', state='building')
+    tickets_write.add(store, OWNER, project, 'An idea')
+    tickets_write.add(store, OWNER, project, 'At work', state='building')
     for title in ('Waits for its review', 'Waits too'):
-        tickets.add(store, OWNER, project, title, state='built')
-    finished = tickets.add(store, OWNER, project, 'Finished', state='building')
-    tickets.move(store, OWNER, project, finished['key'], 'done')
+        tickets_write.add(store, OWNER, project, title, state='built')
+    finished = tickets_write.add(store, OWNER, project, 'Finished', state='building')
+    tickets_move.move(store, OWNER, project, finished['key'], 'done')
     (one,) = projects.overview(store, OWNER)
     assert one['counts'] == {'backlog': 1, 'active': 3, 'closed': 1}
     assert [(s['id'], s['n']) for s in one['active']] == [('building', 1), ('built', 2)]

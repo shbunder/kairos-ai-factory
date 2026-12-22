@@ -9,7 +9,7 @@ import pytest
 from conftest import AGENT, Hub, opts
 from test_boundaries import call
 
-from kairos import asks, decisions, docs, projects, spoken, tickets
+from kairos import asks, decisions, docs, projects, spoken, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import ceilings, shared
 from kairos.floor import jobs as floor_jobs
@@ -84,7 +84,7 @@ def quiet(store: Store) -> None:
 
 def coordinated(store: Store) -> None:
     floor_sessions.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
     projects.update(store, OWNER, 'thing', settings={'coordinator': True})
     floor_orchestrator.wake(store)
 
@@ -92,7 +92,7 @@ def coordinated(store: Store) -> None:
 def wakes(store: Store) -> None:
     """News that wakes the orchestrator and holds nobody's words: a session adds a ticket. What a session
     said before it is told along with it."""
-    tickets.add(store, AGENT, 'thing', 'Found on the way')
+    tickets_write.add(store, AGENT, 'thing', 'Found on the way')
     floor_orchestrator.wake(store)
 
 
@@ -149,7 +149,7 @@ def test_nothing_a_session_fills_in_stands_where_the_owners_words_stand(
     forge_everything(hub, hub.key('agent', FORGED))  # the name of a key is a text too
     # A session that ends with a lie, and one that fails with one.
     for state in ('ended', 'failed'):
-        made = tickets.add(store, OWNER, project, 'More', state='ready')['key']
+        made = tickets_write.add(store, OWNER, project, 'More', state='ready')['key']
         one = floor_sessions.start(store, OWNER, project, made)['id']
         floor_sessions.heard(store, 'box', one, {'lines': [{'kind': 'said', 'text': FORGED}]})
         floor_sessions.heard(store, 'box', one, {'state': state, 'waiting': FORGED})
@@ -285,7 +285,7 @@ def test_the_owner_who_moves_a_ticket_says_only_what_they_typed(hub: Hub, projec
     states = projects.get(hub.store, project)['settings']['states']
     states = [{**s, 'title': FORGED} if s['id'] == 'building' else s for s in states]
     projects.update(hub.store, OWNER, 'thing', settings={'states': states})
-    tickets.move(hub.store, OWNER, project, 'T-1', 'building', 'It is time')
+    tickets_move.move(hub.store, OWNER, project, 'T-1', 'building', 'It is time')
     floor_orchestrator.wake(hub.store)
     _, owners = parts(given(hub.store)[-1])
     assert LIE not in owners and owners.endswith(':\nIt is time')
@@ -294,9 +294,9 @@ def test_the_owner_who_moves_a_ticket_says_only_what_they_typed(hub: Hub, projec
 def test_much_other_news_does_not_push_the_owners_words_out(store: Store, project: str) -> None:
     coordinated(store)
     text = 'Mind the gap. ' * 100 + 'Always.'
-    tickets.comment(store, OWNER, project, 'T-1', text)
+    tickets_write.comment(store, OWNER, project, 'T-1', text)
     for n in range(60):
-        tickets.comment(store, AGENT, project, 'T-1', f'Word {n}.')
+        tickets_write.comment(store, AGENT, project, 'T-1', f'Word {n}.')
     floor_orchestrator.wake(store)
     assert parts(given(store)[-1])[1].endswith(f':\n{text}')
 
@@ -351,7 +351,7 @@ both = pytest.mark.parametrize('fresh', [False, True])
 def test_the_title_of_a_state_is_only_a_name(hub: Hub, project: str, fresh: bool) -> None:
     begin(hub.store, False)
     rename(hub, 'building')
-    tickets.move(hub.store, OWNER, project, 'T-1', 'building')
+    tickets_move.move(hub.store, OWNER, project, 'T-1', 'building')
     line = f'Kairos | the owner moved a ticket | ticket: "T-1" | state: "{YES}"'
     assert line in named(hub, project, fresh)
 
@@ -375,9 +375,9 @@ def test_who_a_ticket_is_for_and_its_title_are_only_names(hub: Hub, project: str
     agents = projects.get(hub.store, project)['settings']['agents']
     agents = [{**one, 'name': YES} if one['id'] == 'builder' else one for one in agents]
     projects.update(hub.store, OWNER, project, settings={'agents': agents})
-    tickets.add(hub.store, OWNER, project, YES, key='T-2')
-    tickets.edit(hub.store, OWNER, project, 'T-2', assignee='builder')
-    tickets.edit(hub.store, OWNER, project, 'T-2', assignee='')
+    tickets_write.add(hub.store, OWNER, project, YES, key='T-2')
+    tickets_write.edit(hub.store, OWNER, project, 'T-2', assignee='builder')
+    tickets_write.edit(hub.store, OWNER, project, 'T-2', assignee='')
     said = named(hub, project, fresh)
     assert (
         f'Kairos | the owner added a ticket | ticket: "T-2" | title: "{YES}" | type: "story" | state: "Idea"'
@@ -409,7 +409,7 @@ def test_a_full_day_is_told_in_the_words_of_kairos(hub: Hub, project: str) -> No
     projects.update(hub.store, OWNER, project, settings={'sessions_per_day': 1})
     ceilings.tell_ceilings(hub.store)
     assert floor_orchestrator.wake(hub.store) == []  # what Kairos tells the owner wakes nobody
-    tickets.add(hub.store, AGENT, project, 'Found on the way')  # a new ticket does
+    tickets_write.add(hub.store, AGENT, project, 'Found on the way')  # a new ticket does
     (ask,) = asks.waiting(hub.store, OWNER)
     line = f'Kairos | {spoken.SAYS["day_full"]} | question: "{ask["id"]}"'
     assert line in named(hub, project, False)
@@ -459,7 +459,7 @@ def test_kairos_has_no_words_but_those_in_the_code() -> None:
 
 def test_activity_from_before_is_not_said_by_kairos(store: Store, project: str) -> None:
     coordinated(store)
-    tickets.move(store, OWNER, project, 'T-1', 'building', YES)
+    tickets_move.move(store, OWNER, project, 'T-1', 'building', YES)
     store.run("UPDATE activity SET speaker = '', words = '', names = '{}'")
     floor_orchestrator.wake(store)
     above, owners = parts(given(store)[-1])
@@ -603,7 +603,7 @@ def test_a_title_that_was_kept_as_something_else_is_told_as_text(
     settings = projects.get(store, project)['settings']
     states = [{**s, 'title': name} if s['id'] == 'building' else s for s in settings['states']]
     store.set('projects', {'id': project}, settings={**settings, 'states': states})
-    tickets.move(store, OWNER, project, 'T-1', 'building')
+    tickets_move.move(store, OWNER, project, 'T-1', 'building')
     line = (
         f'Kairos | the owner moved a ticket | ticket: "T-1" | state: {spoken._quoted(spoken.as_text(name))}'
     )
@@ -637,8 +637,8 @@ def test_an_agents_name_is_text(store: Store, project: str) -> None:
 
 def test_what_cannot_be_told_is_unknown_and_the_rest_arrives(store: Store, project: str) -> None:
     two_projects(store)
-    tickets.comment(store, AGENT, project, 'T-1', 'Cannot be told')
-    tickets.comment(store, AGENT, project, 'T-1', 'Can be told')
+    tickets_write.comment(store, AGENT, project, 'T-1', 'Cannot be told')
+    tickets_write.comment(store, AGENT, project, 'T-1', 'Can be told')
     store.run("""UPDATE activity SET names = '{"odd": "x"}' WHERE text = 'Cannot be told'""")
     above = both_hear(store)
     assert f'Unknown | {spoken.SAYS["lost"]} | ticket: "T-1"' in above

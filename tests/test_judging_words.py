@@ -4,7 +4,7 @@ opening. The words come from the project's own states and agents, not from names
 
 import copy
 
-from kairos import projects, tickets
+from kairos import projects, tickets, tickets_move, tickets_write
 from kairos.floor import words as floor_words
 from kairos.who import OWNER
 
@@ -14,7 +14,7 @@ ASKED = 'What its builder was asked'
 
 
 def ticket(store, project: str, state: str) -> dict:
-    tickets.add(
+    tickets_write.add(
         store, OWNER, project, 'Export every row', key='T-1', state=state, branch='story/T-1',
         body=BODY, done_when=DONE_WHEN,
     )  # fmt: skip
@@ -41,8 +41,8 @@ def test_a_reviewer_opens_with_its_own_work_and_both_ways_to_end(store, project:
 
 def test_a_reviewer_is_told_what_stands_since_the_last_hand_over(store, project: str) -> None:
     ticket(store, project, 'building')
-    tickets.comment(store, OWNER, project, 'T-1', 'An old remark from before the hand-over')
-    tickets.move(store, OWNER, project, 'T-1', 'built', 'Checked: make check passes on the branch.')
+    tickets_write.comment(store, OWNER, project, 'T-1', 'An old remark from before the hand-over')
+    tickets_move.move(store, OWNER, project, 'T-1', 'built', 'Checked: make check passes on the branch.')
     text = prompt(store, projects.get(store, project)['settings'], 'reviewer')
     assert 'Checked: make check passes on the branch.' in text
     assert 'An old remark from before the hand-over' not in text

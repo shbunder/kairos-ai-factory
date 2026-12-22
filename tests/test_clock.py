@@ -16,7 +16,7 @@ from unittest import mock
 import pytest
 
 import kairos
-from kairos import clock, hub, tickets
+from kairos import clock, hub, tickets, tickets_write
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.settings import Settings
@@ -236,7 +236,7 @@ def test_the_week_sums_the_sessions_of_the_project_by_monday(
 
 
 def test_the_ticket_shows_its_time(store: Store, at: list[float], project: str) -> None:
-    tickets.add(store, OWNER, 'thing', 'One', key='T-1', state='building')
+    tickets_write.add(store, OWNER, 'thing', 'One', key='T-1', state='building')
     session(store, 's1', 'working')
     at[0] = T0 + 25
     put_state(store, 's1', 'ended')

@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 from conftest import Floor, until
 
-from kairos import tickets
+from kairos import tickets_write
 from kairos.floor import orchestrator, sessions
 from kairos.runner.session import turn_amount
 from kairos.store import Store
@@ -18,7 +18,7 @@ def test_a_session_resumed_twice_across_a_runner_restart_counts_each_turn_once(
 ) -> None:
     key = make_key(store, 'machine', 'box')  # a runner begun again keeps its key, as a machine does
     it = go(key=key)
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     id = sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     it.reaches(id, 'ended')  # turn one: 0.5
 

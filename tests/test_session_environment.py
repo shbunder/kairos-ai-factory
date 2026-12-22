@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from conftest import Floor, until
 
-from kairos import docs, tickets
+from kairos import docs, tickets_write
 from kairos.errors import Refused
 from kairos.floor import orchestrator
 from kairos.floor import sessions as floor_sessions
@@ -285,7 +285,7 @@ def test_a_session_started_for_a_ticket_gets_none_of_them(
     the list, and no agent, bus or secret of the runner's environment."""
     monkeypatch.delenv('SSL_CERT_FILE')  # the made-up file of the fixture is not there: a Runner reads it
     it = go()
-    tickets.add(
+    tickets_write.add(
         it.store, OWNER, 'thing', 'Make it blue', key='T-1', body='All of it.', done_when='It is blue.'
     )
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']

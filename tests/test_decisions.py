@@ -8,7 +8,7 @@ from conftest import AGENT, Hub, opts, until
 from fastapi.testclient import TestClient
 from test_boundaries import call
 
-from kairos import asks, decisions, projects, spoken, tickets
+from kairos import asks, decisions, projects, spoken, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import ceilings, sessions
 from kairos.floor import orchestrator as floor_orchestrator
@@ -23,7 +23,7 @@ from kairos.who import OWNER, Who
 def at_work(store: Store, role: str = 'builder') -> Who:
     """The session of an agent, on T-1."""
     sessions.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
-    tickets.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, 'thing', 'Work', key='T-1', state='ready')
     one = sessions.start(store, OWNER, 'thing', 'T-1', role)
     return Who('agent', one['name'], 'thing', one['id'])
 
@@ -204,7 +204,7 @@ def digest(store: Store) -> str:
 
 def coordinated(store: Store) -> None:
     sessions.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
-    tickets.add(store, OWNER, 'thing', 'Work', key='T-1')
+    tickets_write.add(store, OWNER, 'thing', 'Work', key='T-1')
     projects.update(store, OWNER, 'thing', settings={'coordinator': True})
     floor_orchestrator.wake(store)
 
@@ -228,7 +228,7 @@ def test_much_other_news_does_not_push_an_answer_out(store: Store, project: str)
     coordinated(store)
     asks.answer(store, OWNER, asks.add(store, AGENT, project, 'Live?', ticket='T-1')['id'], 'No')
     for n in range(60):
-        tickets.comment(store, AGENT, project, 'T-1', f'Word {n}.')
+        tickets_write.comment(store, AGENT, project, 'T-1', f'Word {n}.')
     floor_orchestrator.wake(store)
     assert digest(store).endswith(':\nNo')
     assert 'Word 59.' in digest(store) and 'Word 9.' not in digest(store)

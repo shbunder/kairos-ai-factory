@@ -3,7 +3,7 @@ ends them, as before."""
 
 from conftest import Hub
 
-from kairos import tickets
+from kairos import tickets, tickets_write
 from kairos.floor import sessions as floor_sessions
 from kairos.floor import shared
 from kairos.store import Store, now
@@ -14,7 +14,7 @@ BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
 
 def working_on_box(store: Store, project: str) -> str:
     floor_sessions.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, project, 'Build it', key='T-1', state='building')
+    tickets_write.add(store, OWNER, project, 'Build it', key='T-1', state='building')
     store.add(
         'sessions', id='builder', project=project, ticket='T-1', machine='box', role='builder',
         name='builder T-1', state='working', ours=1, started=now(), updated=now(),

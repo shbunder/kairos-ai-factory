@@ -13,7 +13,20 @@ from conftest import AGENT, People, listening
 from fastapi.testclient import TestClient
 from test_spoken import parts
 
-from kairos import asks, bring, crew, decisions, docs, projects, screens, spoken, tickets
+from kairos import (
+    asks,
+    bring,
+    crew,
+    decisions,
+    docs,
+    projects,
+    screens,
+    spoken,
+    tickets,
+    tickets_claim,
+    tickets_move,
+    tickets_write,
+)
 from kairos.errors import Refused
 from kairos.floor import ceilings, shared
 from kairos.floor import jobs as floor_jobs
@@ -168,7 +181,7 @@ def test_somebody_invited_has_no_key_for_the_tools_yet(people: People, project: 
 @pytest.fixture
 def other(store: Store) -> str:
     projects.create(store, OWNER, 'other', 'Other', repo='https://github.com/someone/other.git')
-    tickets.add(store, OWNER, 'other', 'Secret plan', key='O-1')
+    tickets_write.add(store, OWNER, 'other', 'Secret plan', key='O-1')
     return 'other'
 
 
@@ -185,7 +198,7 @@ def session(store: Store, project: str | None, id: str, state: str = 'working', 
 
 
 def test_two_people_see_only_their_projects(people: People, project: str, other: str) -> None:
-    tickets.add(people.store, OWNER, project, 'Plan', key='T-1')
+    tickets_write.add(people.store, OWNER, project, 'Plan', key='T-1')
     asks.add(people.store, AGENT, project, 'Blue?', members=True)
     asks.add(people.store, AGENT, other, 'Secret?', members=True)
     session(people.store, project, 's1', earlier=['other/O-1', 'thing/T-1'])
@@ -213,9 +226,9 @@ def test_search_gives_a_key_that_two_projects_have_the_state_it_has_in_ones_own(
     people: People, project: str, other: str
 ) -> None:
     for where, state in ((project, 'idea'), (other, 'done')):
-        tickets.add(people.store, OWNER, where, 'A slow boat', key='X-1')
+        tickets_write.add(people.store, OWNER, where, 'A slow boat', key='X-1')
         if state != 'idea':  # a ticket reaches a closed state by a move, not by an add
-            tickets.move(people.store, OWNER, where, 'X-1', state)
+            tickets_move.move(people.store, OWNER, where, 'X-1', state)
     for role in ('member', 'guest'):
         for where, state in ((project, 'idea'), (other, 'done')):
             web = people.invite(f'{role}-{where}', **{where: role})
@@ -327,11 +340,11 @@ def test_a_ticket_can_be_for_a_member(people: People, project: str) -> None:
     people.invite('bob', thing='member')
     people.invite('gus', thing='guest')
     people.invite('dan')
-    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
-    tickets.edit(store, OWNER, project, 'T-1', assignee=f'@{people.ids["bob"]}')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1', state='ready')
+    tickets_write.edit(store, OWNER, project, 'T-1', assignee=f'@{people.ids["bob"]}')
     for outside in ('gus', 'dan'):
         with pytest.raises(Refused, match='cannot have a ticket'):
-            tickets.edit(store, OWNER, project, 'T-1', assignee=f'@{people.ids[outside]}')
+            tickets_write.edit(store, OWNER, project, 'T-1', assignee=f'@{people.ids[outside]}')
     team = get(people.web('ada'), 'overview')['projects'][0]['team']
     assert [one['name'] for one in team if one['kind'] == 'person'] == ['The owner', 'Bob']
     crew.let_go(store, OWNER, people.ids['bob'])  # no agent gets it for that
@@ -398,10 +411,10 @@ def test_a_member_does_not_move_a_ticket_where_only_the_owner_may(people: People
     states = projects.get(people.store, project)['settings']['states']
     marked = [{**s, 'owner': True} if s['id'] == 'done' else s for s in states]
     projects.update(people.store, OWNER, project, settings={'states': marked})
-    tickets.add(people.store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(people.store, OWNER, project, 'One', key='T-1')
     people.invite('bob', thing='member')
     with pytest.raises(Refused, match='Only the owner'):
-        tickets.move(people.store, people.who('bob'), project, 'T-1', 'done')
+        tickets_move.move(people.store, people.who('bob'), project, 'T-1', 'done')
 
 
 def test_a_member_does_not_answer_what_is_for_the_owner(people: People, project: str) -> None:
@@ -442,7 +455,7 @@ def test_a_member_starts_no_session_while_whose_machine_it_is_is_not_known(
 ) -> None:
     store = people.store
     floor_sessions.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
-    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1', state='ready')
     session(store, project, 'over', 'ended')
     session(store, project, 'lead', 'idle', role='orchestrator', lead_of='')
     bob = people.invite('bob', thing='member')
@@ -536,7 +549,7 @@ def coordinated(people: People, project: str, **settings: Any) -> None:
     """A machine with room, and a board of which everything so far was told."""
     floor_sessions.hello(people.store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
     projects.update(people.store, OWNER, project, settings=settings)
-    tickets.add(people.store, OWNER, project, 'One', key='T-1', state='ready')
+    tickets_write.add(people.store, OWNER, project, 'One', key='T-1', state='ready')
     floor_orchestrator.wake(people.store)
 
 
@@ -544,7 +557,7 @@ def coordinated(people: People, project: str, **settings: Any) -> None:
 def test_what_a_guest_does_wakes_no_orchestrator(people: People, project: str, lead: str) -> None:
     store = people.store
     coordinated(people, project, coordinator=True)
-    tickets.move(store, OWNER, project, 'T-1', 'idea')
+    tickets_move.move(store, OWNER, project, 'T-1', 'idea')
     store.run('DELETE FROM activity')  # so that all news is the guest's
     store.run("UPDATE marks SET value = 0 WHERE name = 'told'")
     if lead:
@@ -555,9 +568,9 @@ def test_what_a_guest_does_wakes_no_orchestrator(people: People, project: str, l
     assert floor_orchestrator.wake(store) == []
     assert store.all('SELECT * FROM jobs') == []
     # With other news it is told, and says whose it is. A session's comment wakes nobody either: a new ticket.
-    tickets.comment(store, AGENT, project, 'T-1', 'Found it')
+    tickets_write.comment(store, AGENT, project, 'T-1', 'Found it')
     assert floor_orchestrator.wake(store) == []
-    tickets.add(store, AGENT, project, 'Found on the way', key='T-2')
+    tickets_write.add(store, AGENT, project, 'Found on the way', key='T-2')
     assert floor_orchestrator.wake(store) == [project]
     text = given(store)
     above, owners = parts(text)
@@ -603,7 +616,7 @@ def test_what_a_member_does_is_news_and_says_whose_it_is(people: People, project
         bob.post(path, json=told).raise_for_status()
         if path.endswith('/stop'):  # a session somebody stops is no news that wakes: it is told with the next
             assert floor_orchestrator.wake(store) == []
-            tickets.add(store, OWNER, project, 'Wakes')
+            tickets_write.add(store, OWNER, project, 'Wakes')
         assert floor_orchestrator.wake(store) == [project], path
         above, owners = parts(given(store))
         assert f'Member "Bob" | {line}' in above and 'New.' not in owners
@@ -614,12 +627,12 @@ def test_a_members_ticket_is_worked_on_like_the_owners(people: People, project: 
     coordinated(people, project)
     people.invite('bob', thing='member')
     bob = people.who('bob')
-    tickets.add(store, OWNER, project, 'Two', key='T-2', state='building', assignee='@owner')
-    tickets.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
-    tickets.add(store, bob, project, 'Three', key='T-3', state='ready')
-    tickets.add(store, bob, project, 'Four', key='T-4', state='ready', blocked_by=['T-2'])
+    tickets_write.add(store, OWNER, project, 'Two', key='T-2', state='building', assignee='@owner')
+    tickets_write.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
+    tickets_write.add(store, bob, project, 'Three', key='T-3', state='ready')
+    tickets_write.add(store, bob, project, 'Four', key='T-4', state='ready', blocked_by=['T-2'])
     assert started(store, project) == ['T-3']
-    tickets.move(store, bob, project, 'T-2', 'done')
+    tickets_move.move(store, bob, project, 'T-2', 'done')
     assert started(store, project) == ['T-1', 'T-4']
 
 
@@ -630,10 +643,12 @@ def test_nobodys_news_pushes_out_anothers_and_what_is_left_out_is_counted(
     coordinated(people, project, coordinator=True)
     people.invite('bob', thing='member')
     people.invite('gus', thing='guest')
-    tickets.add(store, people.who('bob'), project, 'MEMBER-TICKET', key='T-2')
-    tickets.comment(store, OWNER, project, 'T-1', 'OWNER-WORDS')
+    tickets_write.add(store, people.who('bob'), project, 'MEMBER-TICKET', key='T-2')
+    tickets_write.comment(store, OWNER, project, 'T-1', 'OWNER-WORDS')
     for number in range(45):
-        tickets.comment(store, people.who('gus'), project, 'T-1' if number < 3 else 'T-2', f'Gus {number}.')
+        tickets_write.comment(
+            store, people.who('gus'), project, 'T-1' if number < 3 else 'T-2', f'Gus {number}.'
+        )
     assert floor_orchestrator.wake(store) == [project]
     text = given(store)
     assert 'MEMBER-TICKET' in text
@@ -660,8 +675,8 @@ def test_the_news_keeps_every_name_beside_who_did_it(people: People, project: st
     store = people.store
     board(people, project)
     bob = people.who('bob')
-    tickets.edit(store, bob, project, 'T-1', assignee=f'@{bob.id}')
-    tickets.edit(store, bob, project, 'T-1', assignee='builder')
+    tickets_write.edit(store, bob, project, 'T-1', assignee=f'@{bob.id}')
+    tickets_write.edit(store, bob, project, 'T-1', assignee='builder')
     for state, last in (('ended', 'All done'), ('failed', 'Out of memory')):
         one = floor_sessions.start(store, OWNER, project, 'T-1')['id']
         store.run('UPDATE sessions SET said = ? WHERE id = ?', last, one)
@@ -765,7 +780,7 @@ def wrong_for(kind: Any) -> list[Any]:
 
 def test_no_field_takes_a_value_of_another_type(people: People, project: str) -> None:
     store = people.store
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     session(store, project, 's1')
     ask = asks.add(store, Who('agent', 'builder', project, 's1'), project, 'Blue?', members=True)
     bob, owner = people.invite('bob', thing='member'), people.web('ada')
@@ -803,12 +818,12 @@ def test_the_fault_of_one_project_does_not_stop_the_clock_for_others(people: Peo
     wants = {'coordinator': True, 'builder_starts_per_ticket': 1, 'prefix': 'T'}
     for id in ('bad-one', 'good', 'other-bad'):  # one before it and one after it
         projects.create(store, OWNER, id, id.title(), settings=wants)
-        tickets.add(store, OWNER, id, 'One', key='T-1', state='ready')
+        tickets_write.add(store, OWNER, id, 'One', key='T-1', state='ready')
         session(store, id, f'{id}-over', 'ended')
         store.run("UPDATE sessions SET ticket = 'T-1' WHERE id = ?", f'{id}-over')
     floor_orchestrator.wake(store)  # from here on it is news
     for id in ('bad-one', 'good', 'other-bad'):
-        tickets.add(store, OWNER, id, 'Two', key='T-2', state='ready')
+        tickets_write.add(store, OWNER, id, 'Two', key='T-2', state='ready')
         rule = decisions.by_rule(store, id, 'x', 'A rule', 'Nothing starts', 'Full', None)
         decisions.overturn(store, OWNER, rule['id'], 'Go on')
     store.run("UPDATE projects SET settings = 'null' WHERE id != 'good'")
@@ -870,7 +885,7 @@ def test_the_tool_says_whether_the_owner_answered(people: People, project: str) 
 def test_a_guest_reads_and_comments_and_nothing_else(people: People, project: str) -> None:
     store = people.store
     floor_sessions.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
-    tickets.add(store, OWNER, project, 'One', key='T-1', state='ready')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1', state='ready')
     session(store, project, 's1')
     ask = asks.add(store, Who('agent', 'builder', project, 's1'), project, 'Blue?', members=True)
     gus = people.invite('gus', thing='guest')
@@ -894,11 +909,11 @@ def test_a_guest_reads_and_comments_and_nothing_else(people: People, project: st
     assert tried > 25
     assert store.all('SELECT * FROM jobs') == []
     # One by one too: on the page's way several of these stand behind each other.
-    tickets.add(store, OWNER, project, 'Two', key='T-2', state='building')
+    tickets_write.add(store, OWNER, project, 'Two', key='T-2', state='building')
     for tool in (
-        lambda who: tickets.move(store, who, project, 'T-1', 'building'),
-        lambda who: tickets.place(store, who, project, 'T-1', None),
-        lambda who: tickets.claim(store, who, project, 'T-2', 's1'),
+        lambda who: tickets_move.move(store, who, project, 'T-1', 'building'),
+        lambda who: tickets_write.place(store, who, project, 'T-1', None),
+        lambda who: tickets_claim.claim(store, who, project, 'T-2', 's1'),
         lambda who: screens.save(store, who, project, 'x', 'X', {'columns': []}),
         lambda who: screens.put_entry(store, who, project, 'x', {}),
         lambda who: asks.add(store, who, project, 'Why?'),

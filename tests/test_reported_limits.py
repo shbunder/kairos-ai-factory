@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from conftest import REPO
 
-from kairos import docs, tickets
+from kairos import docs, tickets_write
 from kairos.errors import Refused
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
@@ -159,7 +159,7 @@ def test_a_session_without_an_id_or_a_state_is_left_out(store: Store, box: str) 
 
 
 def test_a_line_of_the_conversation_is_cut_and_what_it_said_too(store: Store, box: str) -> None:
-    tickets.add(store, OWNER, 'thing', 'Something', key='T-1')
+    tickets_write.add(store, OWNER, 'thing', 'Something', key='T-1')
     id = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
     floor_sessions.heard(store, 'box', id, {'state': 'working', 'lines': [
         {'kind': 'said', 'text': 'a' * (shared.LOG + 5000), 'mark': 'm1'},

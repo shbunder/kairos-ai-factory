@@ -16,7 +16,7 @@ import pytest
 from conftest import Floor, orchestrator, until
 
 import kairos
-from kairos import tickets
+from kairos import tickets_write
 from kairos.floor import orchestrator as floor_orchestrator
 from kairos.floor import sessions as floor_sessions
 from kairos.runner import approve
@@ -44,7 +44,7 @@ def test_a_job_held_while_it_opens_starts_no_program_once_the_runner_ends(
 
     monkeypatch.setattr(Runner, '_key', held)
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     assert arrived.wait(30)
 
@@ -65,7 +65,7 @@ def test_a_job_that_comes_once_the_runner_is_told_to_end_starts_nothing(go: Call
     it = go()
     it.runner.over.set()  # the runner is told to end; its work loop may still be waiting for work
     it.thread.join(30)
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     time.sleep(0.5)
     assert starts(it, id) == []

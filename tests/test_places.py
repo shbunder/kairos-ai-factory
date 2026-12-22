@@ -3,7 +3,7 @@
 import pytest
 from conftest import Hub
 
-from kairos import asks, tickets
+from kairos import asks, tickets_write
 from kairos.errors import Refused
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines, orchestrator, sessions, shared
@@ -19,7 +19,7 @@ def begin(store: Store, *keys: str) -> list[str]:
         sessions.hello(store, 'box', BOX)
     ids = []
     for key in keys:
-        tickets.add(store, OWNER, 'thing', 'Work', key=key, state='ready')
+        tickets_write.add(store, OWNER, 'thing', 'Work', key=key, state='ready')
         ids.append(sessions.start(store, OWNER, 'thing', key)['id'])
         jobs(store)
         sessions.heard(store, 'box', ids[-1], {'state': 'working'})
@@ -61,7 +61,7 @@ def test_a_ready_ticket_starts_when_every_place_is_taken_by_one_that_waits(
     store: Store, project: str
 ) -> None:
     ids = begin(store, 'T-1', 'T-2')
-    tickets.add(store, OWNER, project, 'Work', key='T-3', state='ready')
+    tickets_write.add(store, OWNER, project, 'Work', key='T-3', state='ready')
     with pytest.raises(Refused, match='Box is full'):
         sessions.start(store, OWNER, project, 'T-3')
     wait(store, *ids)
@@ -71,7 +71,7 @@ def test_a_ready_ticket_starts_when_every_place_is_taken_by_one_that_waits(
 def test_no_more_wait_for_free_than_the_machine_has_places(store: Store, project: str) -> None:
     wait(store, *begin(store, 'T-1', 'T-2'))
     wait(store, *begin(store, 'T-3', 'T-4'))  # two wait for free, two keep the places
-    tickets.add(store, OWNER, project, 'Work', key='T-5', state='ready')
+    tickets_write.add(store, OWNER, project, 'Work', key='T-5', state='ready')
     with pytest.raises(Refused, match='Box is full'):
         sessions.start(store, OWNER, project, 'T-5')
 
@@ -89,7 +89,7 @@ def test_an_answer_waits_for_a_place_and_goes_before_a_new_ticket(hub: Hub, proj
     sessions.hello(store, 'box', BOX)  # a restart loses nothing either; the two at work go on
     assert jobs(store) == [('say', third), ('say', fourth)]
     sessions.end(store, third, 'ended')
-    tickets.add(store, OWNER, project, 'Work', key='T-5', state='ready')
+    tickets_write.add(store, OWNER, project, 'Work', key='T-5', state='ready')
     with pytest.raises(Refused, match='Box is full'):
         sessions.start(store, OWNER, project, 'T-5')
     assert jobs(store) == [('say', second), ('say', second)]

@@ -13,7 +13,7 @@ import httpx
 import pytest
 from conftest import Floor, listening, until
 
-from kairos import __version__, asks, projects, tickets
+from kairos import __version__, asks, projects, tickets, tickets_claim, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import orchestrator, shared
@@ -31,7 +31,7 @@ BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': __version_
 
 def work(store: Store, key: str = 'T-1') -> str:
     floor_sessions.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, 'thing', 'Something', key=key)
+    tickets_write.add(store, OWNER, 'thing', 'Something', key=key)
     return floor_sessions.start(store, OWNER, 'thing', key)['id']
 
 
@@ -91,8 +91,8 @@ def test_after_a_restart_one_that_waited_for_permission_goes_on(store: Store, pr
 
 
 def test_a_ticket_taken_before_the_first_report_is_freed_at_the_end(store: Store, project: str) -> None:
-    tickets.add(store, OWNER, project, 'Something', key='T-1')
-    tickets.claim(store, OWNER, project, 'T-1', 'by-hand')
+    tickets_write.add(store, OWNER, project, 'Something', key='T-1')
+    tickets_claim.claim(store, OWNER, project, 'T-1', 'by-hand')
     floor_sessions.report(store, 'box', {**BOX, 'sessions': [{'id': 'by-hand', 'state': 'working'}]})
     assert shared.session(store, 'by-hand')['ticket'] == 'T-1'
     floor_sessions.report(store, 'box', BOX)  # it could not tell: nothing is over
@@ -103,16 +103,16 @@ def test_a_ticket_taken_before_the_first_report_is_freed_at_the_end(store: Store
 
 def test_a_session_opened_elsewhere_counts_where_its_ticket_is(store: Store, project: str) -> None:
     projects.create(store, OWNER, 'other', 'Other', repo='https://github.com/someone/other')
-    tickets.add(store, OWNER, 'other', 'Something', key='O-1')
+    tickets_write.add(store, OWNER, 'other', 'Something', key='O-1')
     seen = {**BOX, 'sessions': [{'id': 'by-hand', 'state': 'working', 'repo': 'github.com/someone/thing'}]}
     floor_sessions.report(store, 'box', seen)
     assert shared.session(store, 'by-hand')['project'] == project
     with pytest.raises(Refused, match='another project'):
-        tickets.claim(store, Who('agent', 'a', 'other'), 'other', 'O-1', 'by-hand')
-    tickets.claim(store, Who('agent', 'a'), 'other', 'O-1', 'by-hand')
+        tickets_claim.claim(store, Who('agent', 'a', 'other'), 'other', 'O-1', 'by-hand')
+    tickets_claim.claim(store, Who('agent', 'a'), 'other', 'O-1', 'by-hand')
     floor_sessions.report(store, 'box', seen)
     assert shared.session(store, 'by-hand')['project'] == 'other'
-    tickets.move(store, OWNER, 'other', 'O-1', 'done')
+    tickets_move.move(store, OWNER, 'other', 'O-1', 'done')
     floor_sessions.report(store, 'box', seen)
     assert shared.session(store, 'by-hand')['project'] == project
 
@@ -133,7 +133,7 @@ def test_stopping_the_runner_fails_no_session(go: Callable[..., Floor]) -> None:
     it = go(room=3)
     ids = []
     for number in range(3):
-        tickets.add(it.store, OWNER, 'thing', 'Slow', key=f'T-{number}')
+        tickets_write.add(it.store, OWNER, 'thing', 'Slow', key=f'T-{number}')
         ids.append(
             floor_sessions.start(it.store, OWNER, 'thing', f'T-{number}', words='please take long')['id']
         )
@@ -170,7 +170,7 @@ def test_two_messages_are_two_turns_or_one(
     """`please take along` answers two messages in one turn, as a real agent may."""
     monkeypatch.setattr(session_module, 'NOTHING_FOLLOWS', 0.3)
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1', words='please take along')['id']
     it.reaches(id, 'working')
     until(lambda: id in it.runner.running)

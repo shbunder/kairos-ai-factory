@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from conftest import Floor, until
 
-from kairos import tickets
+from kairos import tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import machines as floor_machines
 from kairos.floor import orchestrator, shared
@@ -18,7 +18,7 @@ from kairos.who import OWNER
 
 
 def working(it: Floor) -> str:
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     until(lambda: id in it.runner.running)  # its program is up; the state may already have moved on
     return id
@@ -84,7 +84,7 @@ def test_a_key_ended_during_a_far_start_keeps_the_ticket_while_its_work_goes_on(
     """A stand-in for the cloud: this agent is marked as working outside its machine, and its program is the
     stand-in Claude. The machine's key ends while the start is under way, after its work began."""
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     monkeypatch.setattr(it.runner.agents['claude-code'], 'far', True)
     seen: list[Row] = []
     real_give = it.runner._give
@@ -106,7 +106,7 @@ def test_a_far_start_that_began_nothing_frees_its_ticket(
     go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     it = go()
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     monkeypatch.setattr(it.runner.agents['claude-code'], 'far', True)
 
     def no_folder(*args: object, **more: object) -> None:  # the start is refused while it is prepared

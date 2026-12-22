@@ -14,7 +14,7 @@ from conftest import Floor, listening, until
 from fastapi.testclient import TestClient
 from websockets.sync.client import ClientConnection, connect
 
-from kairos import projects, tickets
+from kairos import projects, tickets_write
 from kairos.errors import Refused
 from kairos.floor import sessions as floor_sessions
 from kairos.hub import make_hub
@@ -98,7 +98,7 @@ def on_ticket(store: Store) -> list[str]:
 def failed_on_machine(it: Floor) -> str:
     """A session on T-1 that failed for a reason that passes: the one Try again is offered for. The ticket
     says 'please take long', so a session started on it from the page stays at work for a minute."""
-    tickets.add(it.store, OWNER, 'thing', 'Paint please take long', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint please take long', key='T-1')
     id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
     it.reaches(id, 'working')
     floor_sessions.end(it.store, id, 'failed', 'Its machine lost its notes.', 'machine')
