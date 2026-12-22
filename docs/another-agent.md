@@ -20,3 +20,15 @@ An agent is one class with the methods of `CodingAgent` in [`src/kairos/runner/a
 `claude_cloud.py` is a second one: Claude Code in Claude's cloud.
 
 Add the class in a module beside `claude_code.py` and name it in `agents()`. A machine offers it once its `runner.toml` names it under `agents`. It gets the factory's tools over MCP, at the address and with the key in the `Order`. `tests/fake_claude.py` shows how to test it without a model.
+
+## What Claude's cloud has
+
+Seen in one session, on 2026-12-22, a cloud session on the branch `story/KAI-325`. Not a promise for other sessions.
+
+- System: Ubuntu 24.04, 4 processors, about 16 GB of memory, Python 3.13.
+- Tools: `uv` 0.11, Node 22, Google Chrome for Testing 159. `tmux` is not there.
+- `uv sync`: passed, exit 0, 2 seconds (the packages were already cached).
+- `make check`: failed, exit 2, 278 seconds. 2878 passed, 16 skipped, 7 failed.
+- The 7 failures are all in tests about git addresses, rewrites and credential helpers. The cause is not checked. The container's own git settings may be the reason. Nothing was repaired.
+- The network proxy refused a Google host 4 times during the run.
+- Not measured here: how long the start took and what the trial cost of the plan. The session that started the trial writes those on the ticket.
