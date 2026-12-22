@@ -566,6 +566,10 @@ USER_FILE = (
 CLONE = (
     "makes a clone in the runner's own folder for the project, before the clone has a git folder of its own"
 )
+TEMP_REPO = (
+    "an empty repository of its own in a temporary folder, with only main's .gitignore in it: "
+    'no folder of the runner or of a session is named'
+)
 GIT_PLACES: dict[tuple[str, str], tuple[str, int, str]] = {
     ('workspace.py', 'git_words'): (GIT_DIR, 1, 'the folder of every runner git call comes from here'),
     ('workspace.py', '_helper_pairs'): (
@@ -574,6 +578,7 @@ GIT_PLACES: dict[tuple[str, str], tuple[str, int, str]] = {
         'the credential helpers of the user, which git is handed for each call; nothing else of that file',
     ),
     ('workspace.py', 'Workspaces._in_root'): (CLONE, 1, 'the clone of a project, and a copy on a schedule'),
+    ('workspace.py', '_ignored'): (TEMP_REPO, 2, "which of the untracked entries main's .gitignore ignores"),
     ('reading.py', 'Files.__init__'): (
         GIT_DIR,
         1,
@@ -637,6 +642,8 @@ def test_every_git_call_names_the_git_folder_it_owns() -> None:
         assert reason, key
         if kind == GIT_DIR:
             assert '--git-dir' in text and not dash_c, f'{key}: a git call with no git folder of its own'
+        elif kind == TEMP_REPO:
+            assert '--git-dir' in text and not dash_c, f'{key}: a git call outside the repository it is for'
         elif kind == USER_FILE:
             assert '--file' in text and '--no-includes' in text and not dash_c, (
                 f'{key}: reads more than a file'

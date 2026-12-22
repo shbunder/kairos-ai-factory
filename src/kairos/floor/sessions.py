@@ -505,6 +505,44 @@ def shorten_reasons(store: Store) -> int:
     return len(long)
 
 
+def _refused(store: Store, one: Row, why: str) -> None:
+    """A start refused for a setting: one line on the page, for the project. The same refusal again while its
+    line stands is not written again, so a machine that keeps trying does not fill the page. A start that goes
+    through writes `cleared` (see `cleared`)."""
+    last = _last_refusal(store, one['project'])
+    text = f'The start was refused for a setting. {why} {WHAT_TO_DO["setting"]}'
+    if last is not None and last['kind'] == 'refused' and last['text'] == text:
+        return
+    tickets.note(store, one['project'], one['ticket'], 'refused', text, _itself(one), why)
+
+
+def cleared(store: Store, one: Row) -> None:
+    """A start went through: a refusal for a setting that stands on the page is cleared, said once."""
+    last = _last_refusal(store, one['project'])
+    if last is not None and last['kind'] == 'refused':
+        tickets.note(
+            store,
+            one['project'],
+            one['ticket'],
+            'cleared',
+            'Cleared: a start went through, so the setting refusal above no longer holds.',
+            _itself(one),
+        )
+
+
+def _last_refusal(store: Store, project: str) -> Row | None:
+    """The newest line about a refusal for a setting, or the one that cleared it. None when there is none."""
+    return store.one(
+        "SELECT kind, text FROM activity WHERE project = ? AND kind IN ('refused', 'cleared')"
+        ' ORDER BY id DESC LIMIT 1',
+        project,
+    )
+
+
+def _itself(one: Row) -> Who:
+    return Who('agent', one['name'], one['project'], one['id'])
+
+
 def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> None:
     """The session is over: its ticket is free, its key is dead, and nobody waits for its questions. A failed
     one says why, as one of FAILED_FOR; a reason it does not know is `other`."""
@@ -523,19 +561,22 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
             _keep_finding(store, one, state, why)
         if one['schedule'] is not None and one['state'] not in OVER:
             _note_run(store, one, state, why)
+        if state == 'failed' and failed_for == 'setting' and one['project']:
+            _refused(store, one, why)
         if one['project'] and one['ticket']:
             tickets_claim.release(store, one['project'], one['ticket'], id)
             itself = Who('agent', one['name'], one['project'], id)
             if state == 'failed':
-                tickets.note(
-                    store,
-                    one['project'],
-                    one['ticket'],
-                    'trouble',
-                    f'The session failed: {why}',
-                    itself,
-                    why,
-                )
+                if failed_for != 'setting':  # a refusal for a setting is said once, by `_refused`
+                    tickets.note(
+                        store,
+                        one['project'],
+                        one['ticket'],
+                        'trouble',
+                        f'The session failed: {why}',
+                        itself,
+                        why,
+                    )
             elif one['ours'] and one['state'] not in OVER:
                 last = f': {one["said"][:600]}' if one['said'] else ''
                 left = _left_its_ticket(store, one)
