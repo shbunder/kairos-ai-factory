@@ -168,7 +168,7 @@ The plugin in Claude Code is apart from that, and does not renew itself. On each
 claude plugin marketplace update kairos && claude plugin update kairos@kairos
 ```
 
-Then open the Claude sessions there again, or type `/reload-plugins` in them. The first half fetches what is on the main branch; the second half alone finds nothing new. The plugin has no version number of its own: its version is the commit it came from, so nobody has to raise a number. After a change elsewhere in Kairos it is renewed too, and is then the same.
+Then open the Claude sessions there again, or type `/reload-plugins` in them. The first half fetches the marketplace from the main branch; the second half alone finds nothing new. The plugin is not what main holds: `.claude-plugin/marketplace.json` names the commit it is taken from (the `sha`), so what lands on main does not become hooks in a session by itself. A change to the plugin reaches the machines when that commit is moved to a reviewed one that has it. The plugin has no version number of its own: its version is that commit.
 
 Sessions at work stop with the runner and go on where they were when it is back.
 
