@@ -5,10 +5,11 @@ import stat
 from pathlib import Path
 
 import pytest
+from conftest import Hub
 
-from kairos import needs, projects, tickets_write
+from kairos import PROTOCOL, needs, projects, tickets_write
 from kairos.errors import Refused
-from kairos.floor import machines, place, sessions, shared
+from kairos.floor import board, machines, place, sessions, shared
 from kairos.store import Store
 from kairos.who import OWNER
 
@@ -67,9 +68,106 @@ def test_a_named_machine_without_the_program_is_refused(store: Store, project: s
         sessions.start(store, OWNER, project, 'T-1', machine='plain')
 
 
+def reports(store: Store, id: str, told: dict[str, object]) -> None:
+    """A machine reports, and the hub's answer names the words in use, as the runner's route does it."""
+    sessions.report(store, id, told)
+    machines.ask_words(store, id)
+
+
+def asked(store: Store, project: str) -> list[str]:
+    place.tell_needs(store)
+    return [
+        a['ticket'] for a in store.all("SELECT * FROM asks WHERE project = ? AND says = 'needs'", project)
+    ]
+
+
+def why(store: Store, project: str) -> str:
+    return board.board(store, OWNER, project)[0]['why']['text']
+
+
+def test_a_new_word_is_asked_of_the_machines_before_the_owner_is_asked(store: Store, project: str) -> None:
+    sessions.hello(store, 'box', BOX)
+    sessions.hello(store, 'plain', PLAIN)
+    for id, told in (('box', BOX), ('plain', PLAIN)):
+        reports(store, id, told)
+    ticket(store, project, 'T-1', needs=['docker'])
+    being_asked = 'The machines are being asked whether they have docker'
+    assert asked(store, project) == [] and being_asked in why(store, project)
+    for id, told in (('box', BOX), ('plain', PLAIN)):  # these answer the words of before; now they hear it
+        reports(store, id, told)
+    assert asked(store, project) == [] and being_asked in why(store, project)
+    reports(store, 'box', BOX)  # it answered; Plain did not yet
+    assert asked(store, project) == [] and being_asked in why(store, project)
+    reports(store, 'plain', PLAIN)
+    assert asked(store, project) == ['T-1'] and 'No machine has docker' in why(store, project)
+
+
+def test_a_machine_that_has_the_new_word_gives_no_question(store: Store, project: str) -> None:
+    sessions.hello(store, 'box', BOX)
+    ticket(store, project, 'T-1', needs=['docker'])
+    reports(store, 'box', BOX)
+    assert asked(store, project) == []
+    reports(store, 'box', {**BOX, 'has': ['linux', 'docker']})
+    assert asked(store, project) == []
+    assert 'being asked' not in why(store, project) and 'No machine' not in why(store, project)
+
+
+def test_a_runner_that_starts_again_is_asked_again(store: Store, project: str) -> None:
+    """It knows no words when it starts, so its first report says nothing of them."""
+    has = {**BOX, 'has': ['linux', 'docker']}
+    sessions.hello(store, 'box', BOX)
+    ticket(store, project, 'T-1', needs=['docker'])
+    reports(store, 'box', has)
+    sessions.hello(store, 'box', {**BOX, 'has': []})
+    assert asked(store, project) == []
+    reports(store, 'box', {**BOX, 'has': []})
+    assert asked(store, project) == []
+    reports(store, 'box', has)
+    assert asked(store, project) == []
+
+
+def test_a_question_that_stands_is_not_taken_away_because_a_machine_is_asked_again(
+    store: Store, project: str
+) -> None:
+    """It is asked once: taken away for a runner that starts again, it would never come back."""
+    sessions.hello(store, 'plain', PLAIN)
+    ticket(store, project, 'T-1', needs=['docker'])
+    reports(store, 'plain', PLAIN)
+    reports(store, 'plain', PLAIN)
+    assert asked(store, project) == ['T-1']
+    sessions.hello(store, 'plain', PLAIN)
+    assert asked(store, project) == ['T-1']
+
+
+def test_a_machine_that_is_off_is_not_waited_for(store: Store, project: str) -> None:
+    sessions.hello(store, 'box', BOX)
+    sessions.hello(store, 'plain', PLAIN)
+    ticket(store, project, 'T-1', needs=['docker'])
+    store.set('machines', {'id': 'box'}, seen=0)
+    reports(store, 'plain', PLAIN)
+    reports(store, 'plain', PLAIN)
+    assert asked(store, project) == ['T-1']
+
+
+def test_the_runners_route_asks_the_words_and_the_page_is_not_sent_them(
+    hub: Hub, store: Store, project: str
+) -> None:
+    ticket(store, project, 'T-1', needs=['docker'])
+    told = {**PLAIN, 'protocol': PROTOCOL}
+    key = hub.key('machine', 'plain')
+    hub.web.post('/api/runner/hello', json=told, headers=key).raise_for_status()
+    assert hub.web.post('/api/runner/report', json=told, headers=key).json()['words'] == ['docker']
+    assert asked(store, project) == []
+    hub.web.post('/api/runner/report', json=told, headers=key).raise_for_status()
+    assert asked(store, project) == ['T-1']
+    assert not {'words_asked', 'words_answered'} & set(machines.machines_for(store, OWNER)[0])
+
+
 def test_when_no_machine_has_it_the_ticket_says_so(store: Store, project: str) -> None:
     sessions.hello(store, 'plain', PLAIN)
     ticket(store, project, 'T-1', needs=['docker'])
+    reports(store, 'plain', PLAIN)
+    reports(store, 'plain', PLAIN)
     with pytest.raises(Refused, match='No machine has docker'):
         sessions.start(store, OWNER, project, 'T-1')
 
@@ -77,6 +175,8 @@ def test_when_no_machine_has_it_the_ticket_says_so(store: Store, project: str) -
 def test_the_owner_is_told_once_when_no_machine_has_it(store: Store, project: str) -> None:
     sessions.hello(store, 'plain', PLAIN)
     ticket(store, project, 'T-1', needs=['docker'])
+    reports(store, 'plain', PLAIN)
+    reports(store, 'plain', PLAIN)
     place.tell_needs(store)
     place.tell_needs(store)
     asked = store.all("SELECT * FROM asks WHERE project = ? AND says = 'needs'", project)

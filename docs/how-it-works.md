@@ -137,7 +137,9 @@ Each time a place is free, Kairos goes through these steps in order, and the fir
 
 1. **Asked for.** A session the owner starts by hand on a named machine goes there, or does not start.
 2. **Fits.** The machine is on, takes the project's repository, has the agent, and has every need of the ticket.
-3. **Not kept.** A machine that open work needs, and only it can do, is kept for that work while it waits.
+3. **Not kept.** A machine is kept for open work that only it can do, while Kairos would start that work there by
+   itself if a place were free (`_kept_for`, `src/kairos/floor/rules.py`). Work that waits for another ticket, for a
+   person, or for the owner or the orchestrator to start it keeps no machine.
 4. **Own before outside.** A machine that runs the agent itself comes before one that runs it outside, such as
    Claude's cloud through that machine.
 5. **Most free.** Then the machine with the most free places. A tie keeps the machines in name order.
@@ -148,8 +150,10 @@ A session in a place outside its machine says so on the ticket: *Runs in Claude'
 
 **Needs** are plain words: a system (`linux`, `macos`) or a program on the path (`xcodebuild`). An area of the
 project can have needs, and its tickets take them over. A machine only looks for a program and never runs it
-(`src/kairos/needs.py`). A session whose machine lacks a program ends without a failed start, and its ticket goes
-on to a machine that has it.
+(`src/kairos/needs.py`). A new word reaches the machines in the answer to their next report. The owner is asked about
+a need that no machine has only when every machine that is on has answered for it; until then the ticket says that
+the machines are being asked. A session whose machine lacks a program ends without a failed start, and its ticket goes
+on to a machine that has it: Kairos starts it there by itself, where it starts the project's work.
 
 **A place outside a machine**, such as Claude's cloud, is a place an agent runs through a machine that offers it.
 The owner allows it per worker: *May also work in Claude's cloud*, `cloud` in the agent's settings, off by default.
@@ -187,7 +191,9 @@ The first page says how many sessions work in a place outside a machine now, bes
 `src/kairos/floor/rules.py`). Where the role next on a ticket is the role of its last session (that session failed,
 stopped without handing the ticket on, or the ticket was moved back), the owner or the orchestrator starts the next
 one. A start that failed before the agent said anything, because its machine or its program refused it, does not
-count here: Kairos tries it again by its own rule (see Limits, below).
+count here: Kairos tries it again by its own rule (see Limits, below). Nor does a session whose machine lacked a
+program, or one that handed in its result before a phase sent its ticket back, such as after a failed `make check`:
+the same agent starts again, within the limits of the phase and of the ticket.
 
 **Limits**, set by the owner in the project's settings and enforced in code:
 

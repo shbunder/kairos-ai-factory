@@ -10,7 +10,7 @@ from typing import Annotated, Any
 
 from fastapi import Body, Depends, FastAPI, Request
 
-from kairos import asks, needs, projects, tickets
+from kairos import asks, projects, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.floor import commands, shared
@@ -93,7 +93,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
         floor_sessions.report(store, name, told)
         return {
             'repos': _repos(store),
-            'words': needs.in_use(store),
+            'words': floor_machines.ask_words(store, name),
             'busy': floor_sessions.busy(store, name),  # what an install on this machine waits for
         }
 
