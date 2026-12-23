@@ -176,6 +176,9 @@ def finished(
     _settled(store, row, error, away, reason)
 
 
+STARTING = ('queued', 'starting')  # a session whose start has not been heard as begun
+
+
 def _settled(store: Store, row: Row, error: str, away: bool, reason: str) -> None:
     """What a job that is not a command does to its session, once its machine says what came of it."""
     with store.change():
@@ -186,7 +189,10 @@ def _settled(store: Store, row: Row, error: str, away: bool, reason: str) -> Non
         leaves = leaving(store, one['id'])  # else it was woken up since
         if error:
             stops = row['kind'] != 'look' and leaves  # its end is up to that
-            if row['kind'] not in ('start', 'say', 'look') or stops:
+            late = (
+                row['kind'] == 'start' and one['state'] not in STARTING
+            )  # a start reported late: at work already
+            if row['kind'] not in ('start', 'say', 'look') or stops or late:
                 _log(store, one['id'], 'trouble', error)
             elif one['state'] not in OVER:  # else how it ended stays as it is
                 _over(store, one['id'], 'failed', error, reason)
