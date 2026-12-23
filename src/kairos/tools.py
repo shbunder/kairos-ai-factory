@@ -318,7 +318,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=change)
     def move_ticket(key: str, state: str, why: str = '', project: str = '') -> Row:
-        """Moves a ticket to another state, with one plain sentence on why or how it was proven. To
+        """Moves a ticket to another state, with one plain sentence on why. Only a person and the
+        orchestrator move tickets: an agent that works on a ticket reports its result, and Kairos moves it. To
         close one, that sentence is needed and its branch must be on the main branch, as a machine sees it. If
         not, this says why, and the ticket shows it until that is gone. A state the owner marks is the
         owner's: only the owner moves a ticket into it or past it."""

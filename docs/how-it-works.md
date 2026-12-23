@@ -63,15 +63,15 @@ The states of a project are its own setting. A new project has these:
 |---|---|---|
 | **Idea**, **Ready** | backlog | A ready ticket that waits for nothing can start. |
 | **Building** | active | A builder works on a branch of its own, runs the project's check, and pushes the branch. |
-| **Built** | active | A reviewer judges the work fresh. With a problem, the ticket goes back to Building with a comment. With none, the reviewer lands it: merges the branch onto the newest main, runs the project's check on the result, and pushes. Nothing lands without the check. |
+| **Built** | active | A reviewer judges the work fresh and reports its result. A problem sends the ticket back to Building with a comment; none lets it go on. Agents never move a ticket: Kairos moves it, by the steps of its phase (KAI-333). |
 | **Done** | closed | Reviewed, and on main. |
 | **Dropped** | closed | Given up. |
 
-A ticket that a review sent back moves to Built again only when a machine sees a new commit on its branch.
+A ticket that a review sent back is not judged again on the same commit: the phase waits for a new one (`src/kairos/floor/phases.py`).
 
 A done_when that the way of building cannot meet is not built around: the builder or the reviewer comments what cannot be met and what it advises, then stops, leaving the ticket where it stands.
 
-**Finished means proven.** A session cannot close a ticket on its word alone. It says how the work was proven, and
+**Finished means proven.** A person who closes a ticket by hand says how the work was proven, and
 the hub checks that the ticket's branch is on main as the machines see it. Each runner reports what it sees of each
 branch every 15 seconds; the hub only compares (`src/kairos/tickets_move.py`, `proven.py`, `landed.py`). When the
 check fails, the ticket stays open and says why. A project whose phases have a command, or whose owner turned
