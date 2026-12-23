@@ -618,7 +618,9 @@ def test_what_a_session_does_in_the_course_of_its_work_wakes_nobody(store: Store
     for line in (
         'Session "builder T-1" | commented | ticket: "T-1" | text: "Halfway there"',
         'Session "a laptop" | asked the owner a question',
-        'Kairos | moved a ticket | ticket: "T-1"',
+        # The phase's move to Built, with the sentence of its step as the proof. It was once told as an
+        # agent's move; the sentence could not be told as Kairos's own words, so the move came out as unknown.
+        'Kairos | moved a ticket | ticket: "T-1" | state: "Built" | proof: "All tests pass"',
         'Session "builder T-1" | stopped | ticket: "T-1" | role: "builder" | text: "Built it."',
         'Kairos | started a session | ticket: "T-1" | role: "reviewer" | machine: "Box"',
         'Session "a laptop" | commented | ticket: "T-1" | text: "Seen from a laptop"',
@@ -650,6 +652,8 @@ def test_a_session_that_fails_wakes_the_orchestrator(store: Store, project: str)
 
 
 def test_a_close_by_hand_that_kairos_refuses_is_said_on_the_ticket(store: Store, project: str) -> None:
+    """Replaces the test that an agent's refused close wakes the orchestrator: an agent no longer closes a
+    ticket (KAI-333). Only a person's refused close is checked here, and only its reason on the ticket."""
     box(store)
     add(store, 'T-1', 'building', branch='story/T-1')
     hand_session(store)

@@ -249,6 +249,8 @@ def test_a_refusal_is_on_the_ticket_and_the_owner_is_asked_nothing(store: Store,
     assert state(store) == 'building' and asks.waiting(store, OWNER) == []
     told = [a for a in tickets.full(store, OWNER, 'thing', 'T-1')['activity'] if a['kind'] == 'unproven']
     assert [a['by'] for a in told] == [builder.name]  # once, however often it tries
+    # Not checked here any more: that a refused session that ends holds up no next start. It was for an
+    # agent's refused close, and an agent no longer closes a ticket (KAI-333); a person's session has none.
 
 
 def test_the_reason_follows_what_the_machines_see_and_goes(store: Store, builder: Who) -> None:

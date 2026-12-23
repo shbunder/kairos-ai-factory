@@ -35,6 +35,16 @@ def test_an_agent_that_works_on_a_ticket_is_refused_a_move(store: Store, project
     assert tickets.get(store, project, 'T-1')['state'] == 'building'
 
 
+def test_an_agent_whose_session_is_unknown_is_refused_a_move(store: Store, project: str) -> None:
+    """Sessions are never removed, so an agent whose session has no row is refused: it is not taken for a
+    session opened by hand."""
+    tickets_write.add(store, OWNER, project, 'One', key='T-1', state='building')
+    unknown = Who('agent', 'builder T-1', project, 'no-such-session')
+    with pytest.raises(Refused, match='does not know the session'):
+        tickets_move.move(store, unknown, project, 'T-1', 'built', 'It works')
+    assert tickets.get(store, project, 'T-1')['state'] == 'building'
+
+
 def test_a_reviewer_is_refused_closing_its_ticket_even_with_its_branch_on_main(
     store: Store, project: str
 ) -> None:

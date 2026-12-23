@@ -69,7 +69,10 @@ def _agents_report(store: Store, who: Who, key: str) -> None:
     them back to an idea and drops them, as its role says."""
     if who.session is None or _is_lead(store, who):
         return
-    if not (store.one('SELECT ours FROM sessions WHERE id = ?', who.session) or {}).get('ours'):
+    row = store.one('SELECT ours FROM sessions WHERE id = ?', who.session)
+    if row is None:  # no session rows are ever removed, so an agent whose session is unknown is refused
+        raise Refused(f'{key} is not moved: Kairos does not know the session that asks.', 403)
+    if not row['ours']:
         return  # a session opened by hand: the person at work
     raise Refused(
         f'{key} moves when its steps succeed. An agent does not move it: it reports its result, and Kairos'
@@ -96,7 +99,7 @@ def by_phase(
         if target['column'] == 'closed':
             text += _not_on_main(store, project, ticket, settings)
         _stand(store, project, settings, ticket, target)
-        note(store, project, key, 'move', text, KAIROS, sentence, state=target['title'])
+        note(store, project, key, 'move', text, KAIROS, state=target['title'], proof=sentence)
         if output:
             note(store, project, key, 'comment', f'The output of the command:\n{output}', KAIROS)
     store.tell(project, 'tickets')

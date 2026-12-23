@@ -106,7 +106,7 @@ IDS = ('question', 'option', 'decision')
 LABELS = (
     *IDS, 'ticket', 'title', 'type', 'state', 'for', 'from', 'role', 'machine', 'called', 'by', 'project',
     'number', 'tickets', 'reason',
-    'check', 'branch', 'job', 'test', 'run',
+    'check', 'branch', 'job', 'test', 'run', 'proof',
 )  # fmt: skip
 
 # Stands below the role, also below one the project wrote itself.
