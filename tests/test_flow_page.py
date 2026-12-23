@@ -1,0 +1,435 @@
+"""The page Flow (KAI-317) in a browser, at 1440 and 390 pixels wide, in the light and the dark look: a phase
+with an agent and a command is added and saved; a ticket in its second round shows both rounds; a failed step
+opens its report; a waiting ticket names what it waits for; and the board shows the phases with the tickets in
+each. The hub's answers are fixed here (its own rules are in test_flow_strip.py). Each picture is kept in the
+test's folder."""
+
+import base64
+import json
+from pathlib import Path
+
+import pytest
+import test_asks_stay
+from chrome import Chromium
+from test_asks_stay import Browser, needs_chromium
+
+SIZES = [(1440, 900), (390, 844)]
+THEMES = ['light', 'dark']
+SAVE = "[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save')"
+BUILDER = {'id': 'builder', 'name': 'Builder', 'at_once': 0, 'model': ''}
+SETTINGS = {
+    'states': [
+        {'id': 'idea', 'title': 'Idea', 'column': 'backlog'},
+        {'id': 'ready', 'title': 'Ready', 'column': 'backlog'},
+        {'id': 'building', 'title': 'Building', 'column': 'active'},
+        {'id': 'checking', 'title': 'Checking', 'column': 'active'},
+        {'id': 'done', 'title': 'Done', 'column': 'closed'},
+    ],
+    'agents': [BUILDER],
+    'workers': {'building': 'builder'},
+    'phases': {
+        'building': {'steps': [{'kind': 'agent'}], 'back': 'building'},
+        'checking': {
+            'steps': [
+                {
+                    'kind': 'command',
+                    'command': 'make check',
+                    'minutes': 30,
+                    'where': 'ticket',
+                    'branch': '',
+                    'to': '',
+                    'one_at_a_time': False,
+                }
+            ],
+            'back': 'building',
+        },
+    },
+    'at_most': {},
+    'coordinator': False,
+    'branch': 'main',
+    'builder_starts_per_ticket': 3,
+    'sessions_per_day': 20,
+    'reserve': 0,
+    'schedule_lines': 0,
+    'schedule_dollars': 0,
+    'permission_mode': 'auto',
+    'setup': '',
+    'check': '',
+    'land': '',
+    'lands': False,
+    'cloud': False,
+    'workers_outside': False,
+}
+PROJECT = {
+    'id': 'thing',
+    'name': 'Thing',
+    'about': 'Does things.',
+    'role': 'owner',
+    'team': [BUILDER],
+    'repo': 'github.com/someone/thing',
+    'repo_line': '',
+    'reserve_gap': '',
+    'counts': {'backlog': 0, 'active': 2, 'closed': 0},
+    'week': {'sent': 0, 'alone': 0},
+    'asks': 0,
+    'busy': 0,
+    'settings': SETTINGS,
+}
+ROUNDS = [
+    {
+        'outcome': 'failed',
+        'summary': 'The tests broke.',
+        'report': 'boom: the tests broke',
+        'seconds': 240,
+        'at': 1798000000,
+        'machine': 'bunderserver',
+        'commit': 'c0ffee1',
+        'role': 'builder',
+    },
+    {
+        'outcome': 'success',
+        'summary': 'It is built.',
+        'report': 'All green now.',
+        'seconds': 540,
+        'at': 1798003000,
+        'machine': 'bunderserver',
+        'commit': 'c0ffee2',
+        'role': 'builder',
+    },
+]
+FLOW = {
+    'sentence': 'Now: Its command starts when its turn comes. Next: Done.',
+    'phases': [
+        {
+            'state': 'building',
+            'title': 'Building',
+            'at': 'passed',
+            'back': 'building',
+            'steps': [
+                {
+                    'index': 0,
+                    'kind': 'agent',
+                    'label': 'Builder',
+                    'minutes': None,
+                    'to': '',
+                    'status': 'done',
+                    'rounds': ROUNDS,
+                }
+            ],
+        },
+        {
+            'state': 'checking',
+            'title': 'Checking',
+            'at': 'now',
+            'back': 'building',
+            'steps': [
+                {
+                    'index': 0,
+                    'kind': 'command',
+                    'label': 'make check',
+                    'minutes': 30,
+                    'to': '',
+                    'status': 'now',
+                    'rounds': [],
+                }
+            ],
+        },
+    ],
+}
+WAITING_FLOW = {
+    'sentence': 'Now: Waits for KAI-316. Next: Checking.',
+    'phases': [
+        {
+            'state': 'building',
+            'title': 'Building',
+            'at': 'now',
+            'back': 'building',
+            'steps': [
+                {
+                    'index': 0,
+                    'kind': 'agent',
+                    'label': 'Builder',
+                    'minutes': None,
+                    'to': '',
+                    'status': 'now',
+                    'rounds': [],
+                }
+            ],
+        },
+        {
+            'state': 'checking',
+            'title': 'Checking',
+            'at': 'later',
+            'back': 'building',
+            'steps': [
+                {
+                    'index': 0,
+                    'kind': 'command',
+                    'label': 'make check',
+                    'minutes': 30,
+                    'to': '',
+                    'status': 'next',
+                    'rounds': [],
+                }
+            ],
+        },
+    ],
+}
+
+
+def _ticket(
+    key: str, state: str, flow: dict[str, object], why: object, waits: list[str]
+) -> dict[str, object]:
+    return {
+        'project': 'thing',
+        'key': key,
+        'type': 'story',
+        'title': f'Ticket {key}',
+        'state': state,
+        'priority': 3,
+        'version': 1,
+        'body': 'Some text.',
+        'done_when': '',
+        'branch': f'story/{key}',
+        'session': None,
+        'area': '',
+        'milestone': '',
+        'assignee': '',
+        'has': None,
+        'blocked_by': [],
+        'waits_for': waits,
+        'sessions': [],
+        'unproven': {},
+        'activity': [],
+        'results': [],
+        'at_ceiling': 0,
+        'why': why,
+        'created': 0,
+        'updated': 0,
+        'time': {},
+        'flow': flow,
+        'stopped': 0,
+    }
+
+
+T1 = _ticket('T-1', 'checking', FLOW, None, [])
+T2 = _ticket(
+    'T-2',
+    'building',
+    WAITING_FLOW,
+    {'rule': 'waits', 'text': 'Waits for KAI-316.', 'starts': False},
+    ['KAI-316'],
+)
+OVERVIEW = {
+    'me': {'owner': True},
+    'projects': [PROJECT],
+    'machines': [],
+    'sessions': [],
+    'asks': [],
+    'on_its_way': [],
+    'plans': [],
+    'version': 'test',
+}
+# The whole app, with the hub's answers fixed. A write is kept in `window.sent` and answered with the project.
+APP = """<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="/web/sdk.css"><link rel="stylesheet" href="/web/app.css"></head>
+<body><div id="app"></div>
+<script>
+history.replaceState({}, '', __PATH__);
+window.sent = [];
+const tickets = __TICKETS__;
+const reply = (body) => new Response(JSON.stringify(body), {
+  status: 200, headers: { 'Content-Type': 'application/json' } });
+window.fetch = async (url, opts = {}) => {
+  const u = String(url);
+  if (opts.method && opts.method !== 'GET') {
+    window.sent.push({ method: opts.method, url: u, body: opts.body ? JSON.parse(opts.body) : null });
+    return reply(__PROJECT__);
+  }
+  if (u.includes('/commands')) return reply([]);
+  if (u.includes('/thread')) return reply({ messages: [], asks: [], lead: null });
+  if (u.includes('/tickets/')) return reply(tickets.find((t) => u.endsWith(t.key)) || tickets[0]);
+  if (u.includes('/tickets')) return reply(tickets);
+  if (u.includes('overview')) return reply(__OVERVIEW__);
+  return reply([]);
+};
+window.load = () => {};
+</script>
+<script type="module" src="/web/js/app.js"></script></body></html>
+"""
+
+
+def page(path: str, tickets: list[dict[str, object]]) -> str:
+    """The page at `path`, with these tickets on the board."""
+    return (
+        APP.replace('__PATH__', json.dumps(path))
+        .replace('__TICKETS__', json.dumps(tickets))
+        .replace('__PROJECT__', json.dumps(PROJECT))
+        .replace('__OVERVIEW__', json.dumps(OVERVIEW))
+    )
+
+
+def _open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chromium: Chromium,
+    path: str,
+    tickets: list[dict[str, object]],
+    width: int,
+    height: int,
+    theme: str,
+) -> Browser:
+    monkeypatch.setattr(test_asks_stay, 'HARNESS', page(path, tickets))
+    return Browser(tmp_path / f'{width}-{theme}', width, height, theme, chromium)
+
+
+def _press(one: Browser, expression: str) -> None:
+    """Presses what `expression` finds, and lets the page draw what the press changes."""
+    one.js(expression)
+    one.js('new Promise((done) => setTimeout(done, 50))')
+
+
+def _type(one: Browser, label: str, text: str, within: str = '') -> None:
+    """Types `text` into the field named `label` (inside the element named `within`, when given)."""
+    scope = f'document.querySelector(\'[aria-label="{within}"]\')' if within else 'document'
+    one.js(f"""(() => {{ const el = {scope}.querySelector('[aria-label="{label}"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, {json.dumps(text)});
+      el.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()""")
+
+
+def _click(one: Browser, text: str, within: str = '') -> None:
+    """Presses the button that says `text` (inside the element named `within`, when given)."""
+    scope = f'document.querySelector(\'[aria-label="{within}"]\')' if within else 'document'
+    found = f"[...{scope}.querySelectorAll('button')].find((b) => b.textContent.includes({json.dumps(text)}))"
+    _press(one, f'{found}.click()')
+
+
+def _picture(one: Browser, path: Path) -> None:
+    """The page as it is drawn now, kept as a picture."""
+    path.write_bytes(base64.b64decode(one.send('Page.captureScreenshot', format='png')['data']))
+
+
+def _fits(one: Browser) -> None:
+    """Nothing is wider than the screen, whatever was drawn."""
+    got = one.js('[document.documentElement.scrollWidth, innerWidth]')
+    assert got[0] <= got[1], got
+
+
+@needs_chromium
+@pytest.mark.parametrize('width,height', SIZES)
+@pytest.mark.parametrize('theme', THEMES)
+def test_a_phase_with_an_agent_and_a_command_is_added_and_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
+) -> None:
+    one = _open(tmp_path, monkeypatch, chromium, '/p/thing/settings/flow', [T1], width, height, theme)
+    try:
+        one.wait("!!document.querySelector('.phase-edit')")
+        _type(one, 'Name of a new phase', 'Review')
+        _click(one, 'Add a phase')
+        one.wait('!!document.querySelector(\'[aria-label="Phase Review"]\')')
+        _click(one, 'Command step', within='Phase Review')
+        _type(one, 'Command of Review', 'make review', within='Phase Review')
+        _press(one, f'{SAVE}.click()')
+        one.wait('window.sent.length === 1')
+        sent = one.js('window.sent[0]')
+        _picture(one, tmp_path / f'flow-add-{width}-{theme}.png')
+        _fits(one)
+    finally:
+        one.close()
+    body = sent['body']['settings']
+    assert sent['method'] == 'PATCH' and sent['url'].endswith('/api/projects/thing')
+    assert body['phases']['review'] == {
+        'steps': [
+            {'kind': 'agent'},
+            {
+                'kind': 'command',
+                'command': 'make review',
+                'minutes': 30,
+                'where': 'ticket',
+                'branch': '',
+                'to': '',
+                'one_at_a_time': False,
+            },
+        ],
+        'back': 'checking',
+    }
+    assert body['workers']['review'] == 'builder'
+    assert [s['id'] for s in body['states']] == ['idea', 'ready', 'building', 'checking', 'review', 'done']
+
+
+@needs_chromium
+@pytest.mark.parametrize('width,height', SIZES)
+@pytest.mark.parametrize('theme', THEMES)
+def test_a_ticket_in_its_second_round_shows_both_rounds_and_what_comes_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
+) -> None:
+    one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board/T-1', [T1], width, height, theme)
+    try:
+        one.wait("!!document.querySelector('.phases')")
+        text = one.js("document.querySelector('.flow').innerText")
+        _picture(one, tmp_path / f'ticket-rounds-{width}-{theme}.png')
+        _fits(one)
+    finally:
+        one.close()
+    assert 'Round 1' in text and 'Round 2' in text, text
+    assert 'Failed' in text and 'Success' in text, text
+    assert 'Now: Its command starts when its turn comes. Next: Done.' in text, text
+
+
+@needs_chromium
+@pytest.mark.parametrize('width,height', SIZES)
+@pytest.mark.parametrize('theme', THEMES)
+def test_a_failed_step_opens_its_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
+) -> None:
+    one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board/T-1', [T1], width, height, theme)
+    try:
+        one.wait("!!document.querySelector('.round')")
+        _press(one, "document.querySelector('.round').click()")
+        one.wait("!!document.querySelector('[role=dialog]')")
+        report = one.js("document.querySelector('[role=dialog]').innerText")
+        _picture(one, tmp_path / f'report-{width}-{theme}.png')
+    finally:
+        one.close()
+    assert 'boom: the tests broke' in report, report
+    assert 'round 1' in report, report
+
+
+@needs_chromium
+@pytest.mark.parametrize('width,height', SIZES)
+@pytest.mark.parametrize('theme', THEMES)
+def test_a_waiting_ticket_names_what_it_waits_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
+) -> None:
+    one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board/T-2', [T2], width, height, theme)
+    try:
+        one.wait("!!document.querySelector('.flow-now')")
+        now = one.js("document.querySelector('.flow-now').innerText")
+        waits = one.js("document.querySelector('.ticket').innerText")
+        _picture(one, tmp_path / f'waiting-{width}-{theme}.png')
+        _fits(one)
+    finally:
+        one.close()
+    assert now == 'Now: Waits for KAI-316. Next: Checking.', now
+    assert 'Waits for KAI-316' in waits
+
+
+@needs_chromium
+@pytest.mark.parametrize('width,height', SIZES)
+@pytest.mark.parametrize('theme', THEMES)
+def test_the_board_shows_each_phase_with_its_tickets_and_why_they_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
+) -> None:
+    one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board', [T1, T2], width, height, theme)
+    try:
+        one.wait("!!document.querySelector('.flow-board')")
+        columns = one.js("[...document.querySelectorAll('.flow-col')].map((c) => c.innerText)")
+        _picture(one, tmp_path / f'board-{width}-{theme}.png')
+        _fits(one)
+    finally:
+        one.close()
+    assert len(columns) == 2, columns
+    assert 'Building' in columns[0] and 'T-2' in columns[0] and 'Waits for KAI-316.' in columns[0], columns
+    assert 'Checking' in columns[1] and 'T-1' in columns[1], columns
+    assert json.dumps(columns)  # the columns are text
