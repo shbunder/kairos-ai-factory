@@ -90,14 +90,15 @@ def _check_theirs(store: Store, who: Who, session: str, known: Row | None) -> No
 
 
 def _by_hand(store: Store, who: Who, project: str, session: str, known: Row | None) -> None:
-    """Keeps whose session this is: the key says so. On a computer of a member no machine of the factory may
-    see it, so it is known from here, and is at work as long as it has a ticket."""
+    """Keeps whose session this is: the key says so. On a computer no machine of the factory may see, so it is
+    known from here, and is at work as long as it has a ticket. The owner's own is known too, with no person
+    (`_check_theirs`): otherwise Who is at work would not show it."""
     person = who.people[0] if who.people else ''
     if known:
         store.set('sessions', {'id': session}, person=person)
         if not known['machine']:
             store.set('sessions', {'id': session}, state='working', updated=now())
-    elif person:
+    else:
         store.add(
             'sessions', id=session, project=project, machine='', name=who.name, state='working',
             person=person, started=now(), updated=now(),
