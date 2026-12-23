@@ -224,6 +224,51 @@ its limit in minutes and, when given, dollars. Findings it adds are tickets of t
 within the days of its line is given up. The rules are in `src/kairos/floor/runs.py` and
 `src/kairos/floor/rules.py`.
 
+## A line of the schedule that is a command
+
+A line of the Horae can be a list of commands instead of a role. Then no Claude session starts for it: a machine runs
+the commands, as it runs a command of a phase or of the owner, and the result is kept on the line. The owner sets it
+on the page, as the owner sets any line; the orchestrator may set one within the owner's numbers, but only the owner
+names a branch the line may move (`src/kairos/schedule.py`, `src/kairos/floor/commands.py`).
+
+- **What runs**: the commands, one a line, from top to bottom, on one commit. The script is the project's `setup`
+  first, then each command; it stops at the first that fails. Each command is run in a fresh copy of the branch the
+  line names, or the project's branch when it names none. Its time limit is the line's minutes, for all of them
+  together (at most five commands, 3,000 characters in all).
+- **When it starts**: at its time, as a session does (`starts` `time`); or when its branch has something new that
+  passed (`starts` `new`): the branch's commit, as the machines last saw it, is not the commit of the line's last run
+  that passed. Nothing is run for a commit that passed already. A line at its time is done once, however late.
+- **Its place**: from its start for its minutes, a command line keeps a place on its machine. No Claude session starts
+  there in that time that would take the place, and a ticket that would take it waits and says why. The home page
+  shows on each machine the hours that the command lines of every project keep there, and the schedule of a project
+  shows the hours its own lines keep; a line that waits for a place says so.
+- **The result**: each run shows when it started, how long it took, on which machine, and whether it passed; a run that
+  failed says what its last lines were. A run that fails, or reaches its minutes, becomes one finding of the line, with
+  the last lines of its output in it. While that finding is open, a later failure of the line is a comment on it, not
+  a new finding. A run that could not run is not a finding: it is written on the board.
+- **Limits, the same as a session on a schedule**: a missed time is done once. Three runs in a row that failed or could
+  not run wait for *Try again*; only the owner, and the orchestrator within the owner's numbers,
+  change the list.
+- **Pushing**: a line pushes nothing by itself. Its commands may push, but only to a branch the owner named as the
+  line's `moves` (shown as an arrow, such as `make promote → main`). After a command of such a line exits with 0,
+  Kairos looks whether that branch is at the commit of the run, as the machines see it, within 90 seconds. If it is
+  not, the run failed, whatever the exit code said, and the board says so.
+- **Where it runs**: only on a machine that takes the project's repository, has the factory's version, and is not
+  under an install. The hub never runs code; the machine does.
+
+A command may start a run on GitHub and follow it: the command is the same as any other, and GitHub's own tools do
+the work. Kairos needs no code for it. For example, a nightly check on GitHub that runs on the branch `next`:
+
+```
+gh workflow run nightly.yml --ref next
+sleep 15
+gh run watch "$(gh run list --workflow nightly.yml --branch next --limit 1 --json databaseId --jq '.[0].databaseId')" --exit-status
+```
+
+`--exit-status` makes the command fail when the GitHub run fails, so the line fails with the output of `gh` as its
+last lines. The sign-in for `gh` stays on that machine: Kairos neither reads it nor copies it, and it gets only the
+names a session gets (`src/kairos/runner/config.py`).
+
 ## Interfaces
 
 Four:

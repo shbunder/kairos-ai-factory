@@ -251,6 +251,18 @@ GROWN = (
     # Of one on a schedule: when its line was due, and why it waited, when it started. NULL: not due.
     ('sessions', 'was_due', 'REAL'),
     ('sessions', 'waited', "TEXT NOT NULL DEFAULT ''"),
+    # Of a line of the schedule that is a command (KAI-282), not a role. `commands`: one a line, run from top
+    # to
+    # bottom on one commit. `branch`: the branch they run in; '' is the project's. `starts`: 'time' (at its
+    # time) or 'new' (when `branch` has something new since the last run that passed). `moves`: the branch the
+    # owner lets it move, or ''. `ran`: the commit of its last run that passed. `finding`: the open finding of
+    # its failures, or ''.
+    ('schedule', 'commands', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'branch', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'starts', "TEXT NOT NULL DEFAULT 'time'"),
+    ('schedule', 'moves', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'ran', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'finding', "TEXT NOT NULL DEFAULT ''"),
     # What a ticket needs of a machine, as plain words: its own, in place of its area's. Empty: none.
     ('tickets', 'needs', "TEXT NOT NULL DEFAULT '[]'"),
 )

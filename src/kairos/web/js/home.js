@@ -15,6 +15,9 @@ const RUN_AS = {
   person: "The sessions on this machine run as the person whose machine it is, so what a session can read is that person's.",
 };
 const RUN_AS_NOT_KNOWN = 'This runner does not say as whom its sessions run, so Kairos does not know.';
+// The hours a machine keeps for the command lines of any project, in words: each from its start, for its minutes,
+// with the project and the line, newest first. `kept` is what the hub gives a machine as `kept`.
+const keptWords = (kept) => kept.map((k) => `${moment(k.started)} for ${k.minutes} min, ${k.project_name}: ${k.line}${k.open ? ' (at work)' : ''}`).join('; ');
 
 // A machine's card says what is about the machine: on or off, its version, as whom its sessions run, and when its
 // sign-in ends. The Claude plan is not on it: see Plan.
@@ -33,6 +36,7 @@ export function Machine({ m, kairos }) {
       : kairos && m.report.runner && html`<p class="faint" style="font-size:12px">Kairos ${m.report.runner}</p>`}
     ${m.seen && html`<p class="dim" style="font-size:12px">${runs}</p>`}
     ${m.seen && html`<${Places} report=${m.report} />`}
+    ${m.kept?.length > 0 && html`<p class="dim" style="font-size:12px">Hours kept here for command lines, which no Claude session takes: ${keptWords(m.kept)}.</p>`}
   </article>`;
 }
 

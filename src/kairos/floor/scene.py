@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
-from kairos import crew, projects, tickets
+from kairos import crew, hearing, projects, tickets
 from kairos.floor.machines import machines, one_machine
 from kairos.floor.shared import AT_WORK, DAY
 from kairos.store import Row, Store, now
@@ -44,7 +44,26 @@ def _room(store: Store, name: str) -> tuple[int, int, int, int]:
         if row['agent'] not in outside:
             count[row['state']] = count.get(row['state'], 0) + row['n']
     room = int(machine['report'].get('room') or 3)
-    return room, sum(count.get(s, 0) for s in AT_WORK), count.get('held', 0), count.get('waiting', 0)
+    # A command runs in a place of its machine from the moment it is handed to it, until its outcome is in
+    # (KAI-282): so a session that would take that place waits, as it waits for a session at work.
+    commands = _commands_open(store, name)
+    return (
+        room,
+        sum(count.get(s, 0) for s in AT_WORK) + commands,
+        count.get('held', 0),
+        count.get('waiting', 0),
+    )
+
+
+def _commands_open(store: Store, name: str) -> int:
+    marks = ', '.join('?' * len(hearing.OFFERED + hearing.IN_HAND))
+    row = store.one(
+        f"SELECT COUNT(*) AS n FROM jobs WHERE machine = ? AND kind = 'command' AND state IN ({marks})",  # noqa: S608
+        name,
+        *hearing.OFFERED,
+        *hearing.IN_HAND,
+    )
+    return (row or {})['n']
 
 
 def _outside_used(store: Store, name: str, agent: str) -> int:
