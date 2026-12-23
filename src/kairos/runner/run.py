@@ -391,7 +391,7 @@ class Runner:
         pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:
-                jobs = self.post('take', {}, shaped=is_jobs)
+                jobs = self.post('take', {'commands': self._commands_held()}, shaped=is_jobs)
                 pause = 1.0
                 if failing:
                     say('the factory answers again.')
@@ -513,6 +513,11 @@ class Runner:
             self.spaces.throw_away(checkout)
         command.keep(folder, result)  # so that the next runner hands it in, if this one's report is lost
         self._results[job['id']] = result
+
+    def _commands_held(self) -> list[str]:
+        """The commands this runner holds: a folder of one that is not yet handed in. The hub does not offer
+        them again; any other command it took and got no answer for is offered again."""
+        return [folder.name for folder in command.unreported(self.config.root)]
 
     def _hand_in_unreported(self) -> None:
         """Commands an earlier runner of this machine started and did not hand in: they are waited for, and

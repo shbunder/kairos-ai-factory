@@ -6,9 +6,9 @@ import time
 import unicodedata
 import uuid
 from collections.abc import Callable
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Body, Depends, FastAPI, Request
 
 from kairos import asks, needs, projects, tickets
 from kairos.door import Door
@@ -49,6 +49,17 @@ def _stamp(told: Json) -> float | None:
     return float(told['left'])
 
 
+def _commands_held(told: dict[str, Any]) -> list[str] | None:
+    """The ids of the commands a runner holds, sent with its take (`commands`), or None when it sends none: a
+    take of an older runner says nothing of them. Anything else is refused."""
+    if 'commands' not in told:
+        return None
+    held = told['commands']
+    if type(held) is not list or not all(type(one) is str for one in held):
+        raise Refused('The commands a runner holds are a list of job ids.', 400)
+    return held
+
+
 def _over_route(hub: FastAPI, takes: Takes, known: Any) -> None:
     """A runner that is over takes no more work: its open call for work gives up now."""
 
@@ -87,15 +98,19 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
         }
 
     @hub.post('/api/runner/take')
-    async def take(request: Request, name: str = machine) -> list[Row]:
+    async def take(
+        request: Request, told: Annotated[dict[str, Any] | None, Body()] = None, name: str = machine
+    ) -> list[Row]:
         """Waits up to twenty seconds for work, so a job starts at once without asking all the time. Only the
-        newest call of a machine gets work: an older one gives up (see `Takes`)."""
+        newest call of a machine gets work: an older one gives up (see `Takes`). `commands`: the commands the
+        runner holds; a take without it holds none known, so no command taken before is offered again."""
         until = time.monotonic() + 20
         mine = takes.begin(name)
+        held = _commands_held(told or {})
         while mine():  # looks again at least once a second: a newer call of the machine gives this one up
             after = store.count
             await asyncio.to_thread(door.who, request)  # its key may have ended while it waited
-            jobs = await asyncio.to_thread(floor_jobs.take, store, name, mine)
+            jobs = await asyncio.to_thread(floor_jobs.take, store, name, mine, held)
             if jobs or store.over or time.monotonic() > until or not mine():
                 return jobs
             await asyncio.to_thread(store.wait, after, min(1.0, max(0.1, until - time.monotonic())))

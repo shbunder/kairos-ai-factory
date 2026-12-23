@@ -86,6 +86,18 @@ def test_only_the_owner_runs_a_command(hub: Hub) -> None:
     assert hub.store.all("SELECT id FROM jobs WHERE kind = 'command'") == []
 
 
+def test_a_take_names_its_commands_as_a_list_of_job_ids(hub: Hub, store: Store, project: str) -> None:
+    """Over the route: a take that names what it holds as anything but a list of job ids is refused. A take
+    that names another job is offered the command at once. A held one waits out the long poll instead."""
+    _box(store)
+    _ask(store)
+    job = _taken_by_box(store)
+    store.set('jobs', {'id': job}, taken=0)
+    as_box = TestClient(hub.web.app, headers={'X-Kairos': '1', **hub.key('machine', 'box')})
+    assert as_box.post('/api/runner/take', json={'commands': [1]}).status_code == 400
+    assert as_box.post('/api/runner/take', json={'commands': ['other']}).json()[0]['id'] == job
+
+
 def test_a_result_is_kept_with_the_job_and_only_success_is_done(store: Store, project: str) -> None:
     _box(store)
     _ask(store)
@@ -162,6 +174,44 @@ def test_a_taken_command_is_never_offered_twice_even_when_late(store: Store, pro
     _ask(store)
     job = _taken_by_box(store)
     store.set('jobs', {'id': job}, taken=0)  # taken long ago, and never answered
+    assert hearing.offered(store, 'box', 1e12) == []
+
+
+def test_a_command_whose_take_was_answered_to_nobody_is_offered_again_once_its_runner_does_not_hold_it(
+    store: Store, project: str
+) -> None:
+    """The answer to the take is lost on the way: the runner never gets the command, and holds no folder of
+    it. After the time AGAIN the hub offers it again; until then it is not, and a held one never is."""
+    _box(store)
+    _ask(store)
+    jobs.take(store, 'box')  # the take is answered to nobody
+    (row,) = store.all("SELECT id, state FROM jobs WHERE kind = 'command'")
+    assert row['state'] == 'taken'
+    assert jobs.take(store, 'box', lambda: True, []) == []  # not yet: AGAIN has not passed
+    store.set('jobs', {'id': row['id']}, taken=0)  # taken long ago, and never answered
+    (again,) = jobs.take(store, 'box', lambda: True, [])
+    assert again['id'] == row['id'] and again['taken'] > 0  # taken again, with the stamp of this take
+    (kept,) = store.all('SELECT state FROM jobs WHERE id = ?', row['id'])
+    assert kept['state'] == 'taken'
+    assert sessions.busy(store, 'box') == ['a command of thing']  # it runs now, and is not taken twice
+
+
+def test_a_taken_command_the_runner_holds_is_not_offered_again(store: Store, project: str) -> None:
+    _box(store)
+    _ask(store)
+    job = _taken_by_box(store)
+    store.set('jobs', {'id': job}, taken=0)
+    assert jobs.take(store, 'box', lambda: True, [job]) == []
+    assert hearing.offered(store, 'box', 1e12, [job]) == []
+
+
+def test_a_take_that_says_nothing_of_its_commands_offers_none_again(store: Store, project: str) -> None:
+    """A runner that does not say what it holds: the command taken before is not offered, as before."""
+    _box(store)
+    _ask(store)
+    job = _taken_by_box(store)
+    store.set('jobs', {'id': job}, taken=0)
+    assert jobs.take(store, 'box') == []
     assert hearing.offered(store, 'box', 1e12) == []
 
 

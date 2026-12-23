@@ -98,12 +98,22 @@ def waits(store: Store, id: str, *kinds: str) -> bool:
     return bool(of_session(store, id, OFFERED, kinds or KINDS))
 
 
-def offered(store: Store, machine: str, since: float) -> list[Row]:
+def offered(store: Store, machine: str, since: float, held: Iterable[str] | None = None) -> list[Row]:
     """What this machine is to take. Once more what it took before `since` and said nothing about: the answer
-    to it may have got lost on the way."""
-    # A command is never taken twice: it may be running, and a second run would repeat it (floor/commands.py).
-    which = f"state IN {marks(OFFERED)} OR (state IN {marks(IN_HAND)} AND taken < ? AND kind != 'command')"
-    return store.all(f'SELECT * FROM jobs WHERE machine = ? AND ({which}) ORDER BY rowid', machine, since)  # noqa: S608 - our own words
+    to it may have got lost on the way. A command is taken again only when the machine says it does not hold
+    it: `held` is what the runner says it has (its folders of commands, runner/command.py). None, when the
+    runner says nothing of it, means no command is taken again. A held command may be running, and a second
+    run would repeat it (floor/commands.py)."""
+    which = f'state IN {marks(OFFERED)} OR (state IN {marks(IN_HAND)} AND taken < ?)'
+    rows = store.all(f'SELECT * FROM jobs WHERE machine = ? AND ({which}) ORDER BY rowid', machine, since)  # noqa: S608 - our own words
+    if held is None:
+        return [row for row in rows if not (row['kind'] == 'command' and row['state'] in IN_HAND)]
+    have = set(held)
+    return [
+        row
+        for row in rows
+        if not (row['kind'] == 'command' and row['state'] in IN_HAND and row['id'] in have)
+    ]
 
 
 def over(store: Store, id: str) -> None:

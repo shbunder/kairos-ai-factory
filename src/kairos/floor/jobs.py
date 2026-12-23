@@ -1,6 +1,6 @@
 """Jobs: the work a machine takes, and what it hands back when it finishes."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from kairos import crew, hearing, projects, screens, spoken
 from kairos.errors import missing
@@ -20,10 +20,17 @@ AGAIN = 30.0  # a job taken this many seconds ago, and not finished, is offered 
 JOB_ERROR = 4000  # signs of why a job failed: kept with the job, and told with its session
 
 
-def take(store: Store, name: str, mine: Callable[[], bool] = lambda: True) -> list[Row]:
+def take(
+    store: Store,
+    name: str,
+    mine: Callable[[], bool] = lambda: True,
+    commands_held: Iterable[str] | None = None,
+) -> list[Row]:
     """The jobs for this machine, in order, each with what its session needs. One it took and said nothing
     about is offered again: the answer may have got lost on the way. A runner does each job once. `mine` says
-    whether the call asking still counts; when it does not, it takes none."""
+    whether the call asking still counts; when it does not, it takes none. `commands_held`: the commands the
+    runner says it holds (None: it says nothing). A command it does not hold, that it took and said nothing
+    about, is offered again (hearing.offered)."""
     out = []
     with store.change():
         if not mine():
@@ -32,7 +39,7 @@ def take(store: Store, name: str, mine: Callable[[], bool] = lambda: True) -> li
         let_on(store, name)
         held = is_installing(store, name)  # an install holds it: nothing new starts there until it is done
         refused = bool(refused_by(store, name))  # its last report is of another protocol: no command for it
-        for job in hearing.offered(store, name, now() - AGAIN):
+        for job in hearing.offered(store, name, now() - AGAIN, commands_held):
             if job['kind'] == 'command' and (held or refused):
                 continue  # an install holds the machine, or it is refused: the command waits for it
             if job['kind'] in ('start', 'say') and (held or not _may_hear(store, job['session'])):

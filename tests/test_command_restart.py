@@ -84,3 +84,17 @@ def test_a_command_outcome_the_hub_did_not_hear_is_sent_again_without_a_restart(
     assert [path for path, _ in sent] == ['jobs/job-7', 'jobs/job-7']
     assert sent[1][1]['result']['outcome'] == 'could not run'
     assert command.unreported(tmp_path) == []  # heard: marked, not sent again
+
+
+def test_a_take_says_which_commands_the_runner_holds_until_they_are_handed_in(
+    store: Store, address: str, tmp_path: Path
+) -> None:
+    """The take names the commands the runner holds (their folders not yet handed in): the hub does not offer
+    those again, and offers again any other command it took and got no answer for."""
+    runner = _runner(store, address, tmp_path)
+    folder = command.folder_of(tmp_path, 'job-7')
+    assert runner._commands_held() == []
+    command.begin(folder)  # taken: held, from the take on
+    assert runner._commands_held() == ['job-7']
+    command.reported(folder)  # handed in: no longer held
+    assert runner._commands_held() == []

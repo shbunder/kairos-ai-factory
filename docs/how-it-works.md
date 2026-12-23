@@ -236,7 +236,9 @@ the time limit reached), or could not run (the command wrote `retry` into `KAIRO
 exit code). Three could-not-run results in a row stop that command until it changes. An outcome the factory did not
 hear is sent again by the runner, with a growing pause, until it hears it. A runner that restarts while a command
 runs finds it again by its folder and hands in its outcome; a command taken but not yet started when its runner
-stopped could not run, and that is what is handed in. Nothing runs a command twice. A machine on an older protocol
+stopped could not run, and that is what is handed in. A take that got no answer is offered again after the same
+pause as any job, unless the runner holds the command: its take names the commands it holds, by their folders not yet
+handed in. Nothing runs a command twice. A machine on an older protocol
 gets no command, and its page says that it must be upgraded.
 
 ## Time and the page
