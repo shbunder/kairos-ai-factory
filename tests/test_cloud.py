@@ -226,8 +226,8 @@ def test_words_that_cannot_be_sent_do_not_end_a_session_at_work(
 
 def test_words_to_one_that_is_not_at_work_fail_in_the_end(tmp_path: Path) -> None:
     class Deaf(claude_cloud.Cloud):
-        def news(self) -> tuple[list[str], bool]:
-            return [], True
+        def news(self) -> tuple[list[str], bool, str]:
+            return [], True, ''
 
         def send(self) -> None:
             raise RuntimeError('no connection')
@@ -289,8 +289,8 @@ def test_a_runner_that_comes_back_looks_again_and_says_nothing(
 
 def test_silence_is_not_the_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     class Silent(claude_cloud.Cloud):
-        def news(self) -> tuple[list[str], bool]:
-            return [], False
+        def news(self) -> tuple[list[str], bool, str]:
+            return [], False, ''
 
     silent = Silent(tmp_path, tmp_path, {})
     silent.id, silent.working = 'session_1', True
