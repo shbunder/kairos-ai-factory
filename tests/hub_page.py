@@ -48,8 +48,8 @@ class HubPage(Browser):
             deviceScaleFactor=1,
             mobile=False,
         )
-        # The window itself is as large too: Chrome does nothing with a turn of the wheel below its edge, however
-        # large the page is drawn. The room above the page is for the window's own bar.
+        # The window itself is as large too: Chrome does nothing with a turn of the wheel below its edge,
+        # however large the page is drawn. The room above the page is for the window's own bar.
         window = self.send('Browser.getWindowForTarget')['windowId']
         self.send('Browser.setWindowBounds', windowId=window, bounds={'width': width, 'height': height + 200})
         self.send('Page.addScriptToEvaluateOnNewDocument', source=HANDS)
