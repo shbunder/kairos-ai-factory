@@ -287,7 +287,7 @@ def _run_as_for(report: Row, who: Who) -> Row:
 
 # What a machine says about itself, and what each thing must be. Every project's round reads this.
 _REPORT: dict[str, Callable[[Any], bool]] = {
-    **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner'), lambda v: _fits(v, NAME)),
+    **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner', 'model'), lambda v: _fits(v, NAME)),
     'protocol': lambda v: type(v) is int,
     'trouble': lambda v: _fits(v, WHY),  # cut before it is checked: see _kept
     'agents': _is_names,
@@ -312,7 +312,9 @@ def _fitting(told: Row) -> Row:
 
 # What each field is, whatever its size: a value that is this and is too large is refused as too large.
 _SHAPE: dict[str, Callable[[Any], bool]] = {
-    **dict.fromkeys(('name', 'kind', 'version', 'system', 'runner', 'trouble'), lambda v: type(v) is str),
+    **dict.fromkeys(
+        ('name', 'kind', 'version', 'system', 'runner', 'model', 'trouble'), lambda v: type(v) is str
+    ),
     'protocol': lambda v: type(v) is int,
     'agents': _shape_names,
     'has': _shape_names,

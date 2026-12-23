@@ -37,7 +37,7 @@ from typing import Any, Self
 
 from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order
-from kairos.runner.agents.claude_code import ClaudeCode
+from kairos.runner.agents.claude_code import ClaudeCode, machine_model
 from kairos.runner.agents.claude_window import PLACE, plain, read, said, script, text_of, tmux, trust_step
 from kairos.runner.workspace import failure_said, git_env, git_words, submodules_in
 from kairos.store import Row
@@ -98,7 +98,11 @@ class ClaudeCloud(ClaudeCode):
                 f'In the cloud a session cannot ask you. Its permission mode is {" or ".join(MODES)}.'
             )
         if order.role_text:  # else it is only followed, and nothing starts
-            told = {'role': order.role_text, 'mode': order.permission_mode, 'model': order.model}
+            told = {
+                'role': order.role_text,
+                'mode': order.permission_mode,
+                'model': order.model or machine_model(),
+            }
             (order.notes / 'order.json').write_text(json.dumps({**told, 'first': order.first}))
         place = [str(order.folder), str(order.notes), str(self.look)]
         return [sys.executable, '-I', '-m', __name__, *place]
