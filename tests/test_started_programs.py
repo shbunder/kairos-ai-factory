@@ -327,6 +327,9 @@ def test_the_runners_own_git_in_a_session_folder_keeps_the_runners_environment(
     stands.wrap_git()
 
     class Lists(ClaudeCode):
+        def there(self) -> bool:
+            return True  # made up: the test needs no Claude Code on the machine
+
         def others(self, environment: dict[str, str]) -> list:
             return [{'id': 'other-1', 'name': '', 'state': 'working', 'waiting': '', 'folder': str(folder)}]
 
