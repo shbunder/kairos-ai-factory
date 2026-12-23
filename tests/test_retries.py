@@ -251,3 +251,14 @@ def test_the_board_says_the_failure_and_when_the_next_try_is(store: Store, proje
     pass_time(store, first, shared.PAUSES[0] - 1)
     row = why(store, 'T-1')
     assert row['rule'] == 'again' and 'lost its notes' in row['text'] and 'try 1 of 3' in row['text']
+
+
+def test_where_the_coordinator_is_off_the_board_does_not_say_kairos_tries_it_again(
+    store: Store, project: str
+) -> None:
+    first = start_builder(store)
+    projects.update(store, OWNER, 'thing', settings={'coordinator': False})  # the owner starts the work
+    fail(store, first, 'machine', 'Its machine lost its notes.')
+    row = why(store, 'T-1')
+    assert 'tries it again' not in row['text'] and row['rule'] != 'again'
+    assert rounds(store, 2) == []  # and Kairos starts nothing by itself

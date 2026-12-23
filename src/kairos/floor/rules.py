@@ -505,7 +505,10 @@ def _left_undone(here: Scene, wish: Wish) -> Reason | None:
 def _retry_pause(here: Scene, wish: Wish) -> Reason | None:
     """A session that could not run is tried again by Kairos, with the same role, after a pause that grows
     (PAUSES): RETRIES times at most in a phase of the ticket. Until the pause is over, the ticket is held back
-    from Kairos; the owner and the orchestrator are not held by it."""
+    from Kairos; the owner and the orchestrator are not held by it. Where the coordinator is off, Kairos
+    starts nothing, so there is no pause to tell of."""
+    if not here.settings['coordinator']:
+        return None
     rows = _recent(here.store, wish.ticket)
     n = _in_a_row(rows, wish.ticket['state'])
     if not n or n > RETRIES or rows[0]['role'] != wish.role:
