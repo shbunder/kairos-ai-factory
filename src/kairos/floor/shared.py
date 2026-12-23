@@ -81,12 +81,22 @@ SEEN = 200  # sessions a machine may list in one report: more and the report is 
 ROLES = Path(__file__).parent.parent / 'roles'
 
 
-# Why a session failed, as its runner says it. Only a reason that passes may be tried again, and only when
-# somebody presses Try again: nothing starts a failed session by itself. The others say what to do instead.
-FAILED_FOR = ('sign_in', 'plan', 'setting', 'machine', 'restart', 'other')
+# Why a session failed, as its runner says it. Only a reason that passes may be tried again. The owner's
+# Try again does that for any of them; Kairos does it by itself only for a session that could not run (see
+# `could_not_run` in floor/rules.py). The others say what to do instead.
+FAILED_FOR = ('sign_in', 'plan', 'setting', 'machine', 'restart', 'crash', 'other')
 
 
-RETRY_PASSES = ('machine', 'restart')  # the machine went away, or its runner restarted
+# The causes that can pass by themselves: the machine went away, its runner restarted, or the program crashed.
+# A used-up plan, a missing sign-in and a wrong setting do not pass by themselves.
+RETRY_PASSES = ('machine', 'restart', 'crash')
+
+
+# A session that could not run for one of RETRY_PASSES is started again by Kairos, on the same ticket and with
+# the same role, after a pause that grows: RETRIES times at most, in one phase of the ticket (see rules.py).
+RETRIES = 3
+PAUSES = (60.0, 300.0, 900.0)  # seconds to wait before the 1st, 2nd and 3rd try again
+HELD_FOR = 1800.0  # seconds the orchestrator may be held back from a ticket before the owner is asked
 
 MISSING = 'missing'  # why a session ends that says its machine lacks a program: it ended, it did not fail
 

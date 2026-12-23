@@ -174,8 +174,12 @@ count; after three such starts in a row, the ticket waits for a person.
 - A reserve on the Claude plan (`reserve`). At 75% of the plan, reviews and landings go before new builds; at 90%,
   nothing starts by itself and no orchestrator is woken (`src/kairos/floor/rules.py`).
 
-A failed session says why, as one reason (`src/kairos/floor/sessions.py`). *Try again* is offered only for a
-machine or restart failure, and only the owner presses it. Nothing starts a failed session by itself.
+A failed session says why, as one reason (`src/kairos/floor/sessions.py`). A reason that can pass by itself is a
+machine, restart or crash failure; *Try again* is offered for those, and only the owner presses it. A session that
+could not run for one of them is started again by Kairos, with the same role, after a pause of 1, 5 and 15 minutes,
+three times at most in one phase of the ticket; then the orchestrator is woken with the reasons and nothing starts by
+itself. A sign-in, a used-up plan, a wrong setting or a failure the session reported itself is never tried again by
+Kairos (`src/kairos/floor/rules.py`).
 
 ## The orchestrator
 

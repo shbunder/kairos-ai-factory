@@ -3,14 +3,14 @@
 import json
 from typing import Any
 
-from kairos import landed, projects, tickets
+from kairos import asks, landed, projects, tickets
 from kairos.errors import Refused
 from kairos.floor.machines import machines
 from kairos.floor.place import _placed
-from kairos.floor.rules import LEFT_UNDONE, NOBODY, nobody_text, why_not
-from kairos.floor.scene import Reason, Scene, Wish
+from kairos.floor.rules import LEFT_UNDONE, NOBODY, _plan_holds, nobody_text, why_not
+from kairos.floor.scene import Reason, Scene, Wish, _day_full
 from kairos.floor.sessions import _offer
-from kairos.floor.shared import AT_WORK, apart
+from kairos.floor.shared import AT_WORK, HELD_FOR, apart
 from kairos.floor.words import _role_for, _worker
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, OWNER, Who
@@ -128,6 +128,69 @@ def tell_stuck(store: Store) -> None:
                 with store.change():
                     store.put('marks', ('project', 'name'), project=project, name=name, value=now())
                     tickets.note(store, project, key, kind, text, KAIROS)
+
+
+HELD = 'held:'  # a mark per ticket: it was told that the orchestrator is held back from it, and since when
+ASKED = 'held'  # the kind of question the owner is asked when it stays held
+
+
+def tell_held(store: Store) -> None:
+    """One round: a ticket waits for the orchestrator (see `tell_stuck`), and the Claude plan or the day's
+    number holds the orchestrator back. The ticket says so, once for each time that reason comes. When it is
+    still held after HELD_FOR, the owner is asked once what to do about it."""
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        project = row['id']
+        with apart(project):
+            _tell_held_project(store, project)
+
+
+def _tell_held_project(store: Store, project: str) -> None:
+    names = [m['name'] for m in store.all('SELECT name FROM marks WHERE project = ?', project)]
+    waiting = [name[len(STUCK) :] for name in names if name.startswith(STUCK)]
+    held = _held_by(store, Scene(store, project)) if waiting else ''
+    marks = {
+        m['name'][len(HELD) :]: m['value']
+        for m in store.all('SELECT name, value FROM marks WHERE project = ?', project)
+        if m['name'].startswith(HELD)
+    }
+    for key in [key for key in marks if not held or key not in waiting]:
+        store.run('DELETE FROM marks WHERE project = ? AND name = ?', project, HELD + key)
+        del marks[key]
+    if not held:
+        return
+    for key in waiting:
+        if key not in marks:
+            text = (
+                f'The orchestrator is held back: {held}. {key} waits for it, and is told when that is over.'
+            )
+            with store.change():
+                store.put('marks', ('project', 'name'), project=project, name=HELD + key, value=now())
+                tickets.note(store, project, key, 'held', text, KAIROS)
+            marks[key] = now()
+    since = min(marks.values(), default=now())
+    if now() - since < HELD_FOR or store.one(
+        'SELECT 1 FROM asks WHERE project = ? AND says = ? AND answered IS NULL', project, ASKED
+    ):
+        return
+    asks.add(
+        store, KAIROS, project,
+        f'The orchestrator is held back for half an hour: {held}. Wait, or raise the number?',
+        'Nothing starts by itself while it is held. Raise the number in the project settings to let it go on'
+        ' now; otherwise it is woken when the plan or the day allows.',
+        ['Seen'], next(iter(marks)), says=ASKED,
+    )  # fmt: skip
+
+
+def _held_by(store: Store, here: Scene) -> str:
+    """Why the orchestrator is held back now, in words: the Claude plan, or the number of sessions for the
+    day. '' when nothing holds it."""
+    if why := _plan_holds(here, None):
+        if why.rule == 'reserve':
+            return 'the reserve on the Claude plan is reached'
+        return 'the Claude plan is nearly used up'
+    if _day_full(store, here.id):
+        return 'the number of sessions for the day is reached'
+    return ''
 
 
 def _waiting_marks(store: Store, here: Scene) -> dict[str, tuple[str, str, str]]:

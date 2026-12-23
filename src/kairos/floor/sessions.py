@@ -673,10 +673,18 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
         failed_for = MISSING
     # Failed while its program was not yet seen to work, and before it said anything: its start was refused.
     refused = int(state == 'failed' and one['state'] in ('queued', 'starting') and not one['said'])
+    phase = (
+        ''  # the state its ticket is in now: a session that could not run is tried again in the same phase
+    )
+    if one['project'] and one['ticket']:
+        ticket = store.one(
+            'SELECT state FROM tickets WHERE project = ? AND key = ?', one['project'], one['ticket']
+        )
+        phase = ticket['state'] if ticket else ''
     with store.change():
         store.set(
             'sessions', {'id': id}, state=state, waiting=why, away=0, updated=now(),
-            failed_for=failed_for, refused=refused,
+            failed_for=failed_for, refused=refused, phase=phase,
         )  # fmt: skip
         revoke(store, session=id)
         hearing.over(store, id)
