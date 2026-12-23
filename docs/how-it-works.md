@@ -311,7 +311,7 @@ nothing else of it. A machine that needs more names them in `runner.toml` as `pa
 program really gets (`tests/test_started_programs.py`).
 
 A session does not read the project's Claude settings or the user's, and no hook, permission or skill of `.claude`
-runs in it. It gets the project's memory from **main**: the `CLAUDE.md` files of main, read from the runner's own
+runs in it. Only the user's choice of model is handed on, for an agent that has none in the project's settings. It gets the project's memory from **main**: the `CLAUDE.md` files of main, read from the runner's own
 clone. A branch that changes `.claude` in a way that could run something does not start; the runner compares the
 folder with main before each start and names the step that brings it back (`src/kairos/runner/workspace.py`).
 
