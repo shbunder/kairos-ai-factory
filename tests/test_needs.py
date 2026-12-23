@@ -1,5 +1,6 @@
 """Needs: a machine says what words it has, a ticket says what it needs, and work starts where all are."""
 
+import platform
 import stat
 from pathlib import Path
 
@@ -160,3 +161,24 @@ def test_the_runner_takes_only_plain_words_from_the_factory() -> None:
 
     assert _words_of({'words': ['linux', '../x', 3, 'docker']}) == ['linux', 'docker']
     assert _words_of({}) == []  # a factory from before needs says none
+
+
+@pytest.mark.parametrize(('system', 'reported'), [('Linux', 'linux'), ('Darwin', 'macos')])
+def test_a_runner_reports_its_system_as_a_need(
+    monkeypatch: pytest.MonkeyPatch, system: str, reported: str
+) -> None:
+    monkeypatch.setattr(platform, 'system', lambda: system)
+    assert needs.has(['linux', 'macos', 'xcodebuild'], {'PATH': ''}) == [reported]
+
+
+def test_a_ticket_that_needs_linux_starts_only_on_the_linux_runner(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    words = ['linux', 'macos']  # the factory names both: each runner says which it is
+    monkeypatch.setattr(platform, 'system', lambda: 'Linux')
+    sessions.hello(store, 'lin', {**PLAIN, 'has': needs.has(words, {'PATH': ''})})
+    monkeypatch.setattr(platform, 'system', lambda: 'Darwin')
+    sessions.hello(store, 'mac', {**PLAIN, 'name': 'Mac', 'has': needs.has(words, {'PATH': ''})})
+    ticket(store, project, 'T-1', needs=['linux'])
+    one = sessions.start(store, OWNER, project, 'T-1')
+    assert where(store, one['id']) == 'lin'
