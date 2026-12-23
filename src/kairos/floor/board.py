@@ -147,7 +147,7 @@ def tell_held(store: Store) -> None:
 def _tell_held_project(store: Store, project: str) -> None:
     names = [m['name'] for m in store.all('SELECT name FROM marks WHERE project = ?', project)]
     waiting = [name[len(STUCK) :] for name in names if name.startswith(STUCK)]
-    held = _held_by(store, Scene(store, project)) if waiting else ''
+    held, ask, advice = _held_by(store, Scene(store, project)) if waiting else ('', '', '')
     marks = {
         m['name'][len(HELD) :]: m['value']
         for m in store.all('SELECT name, value FROM marks WHERE project = ?', project)
@@ -178,23 +178,36 @@ def _tell_held_project(store: Store, project: str) -> None:
         return
     asks.add(
         store, KAIROS, project,
-        f'The orchestrator is held back for half an hour: {held}. Wait, or raise the number?',
-        'Nothing starts by itself while it is held. Raise the number in the project settings to let it go on'
-        ' now; otherwise it is woken when the plan or the day allows.',
+        f'The orchestrator is held back for half an hour: {held}. {ask}',
+        advice,
         ['Seen'], next(iter(marks)), says=ASKED,
     )  # fmt: skip
 
 
-def _held_by(store: Store, here: Scene) -> str:
-    """Why the orchestrator is held back now, in words: the Claude plan, or the number of sessions for the
-    day. '' when nothing holds it."""
+def _held_by(store: Store, here: Scene) -> tuple[str, str, str]:
+    """Why the orchestrator is held back now, in words, with the question the owner is asked and the advice
+    that goes with it: the Claude plan, or the number of sessions for the day. The remedy follows the reason:
+    raising the day's number lets it go on only when the day holds it. Nothing here lets a plan hold go on;
+    it is woken when the plan has room. ('', '', '') when nothing holds it."""
     if why := _plan_holds(here, None):
-        if why.rule == 'reserve':
-            return 'the reserve on the Claude plan is reached'
-        return 'the Claude plan is nearly used up'
+        what = (
+            'the reserve on the Claude plan is reached'
+            if why.rule == 'reserve'
+            else 'the Claude plan is nearly used up'
+        )
+        return (
+            what,
+            'Wait for the plan to have room?',
+            'Nothing here lets it go on now: it is woken when the plan has room again.',
+        )
     if _day_full(store, here.id):
-        return 'the number of sessions for the day is reached'
-    return ''
+        return (
+            'the number of sessions for the day is reached',
+            'Wait, or raise the number?',
+            'Nothing starts by itself while it is held. Raise the number in the project settings to let it'
+            ' go on now; otherwise it is woken when the day allows.',
+        )
+    return '', '', ''
 
 
 def _waiting_marks(store: Store, here: Scene) -> dict[str, tuple[str, str, str]]:

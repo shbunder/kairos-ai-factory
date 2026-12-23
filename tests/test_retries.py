@@ -215,6 +215,42 @@ def test_an_answered_question_about_a_held_orchestrator_is_not_asked_again(
     assert len(kinds(store, 'held')) == 1
 
 
+def test_a_plan_hold_asks_the_owner_without_telling_them_to_raise_the_day_number(
+    store: Store, project: str
+) -> None:
+    box(store)
+    tickets_write.add(store, OWNER, 'thing', 'Paint', key='T-1', state='ready')
+    on(store)
+    holder(store)
+    floor_sessions.report(store, 'box', {**BOX, 'plan': [{'title': 'Week', 'percent': 95}]})
+    projects.update(
+        store, OWNER, 'thing', settings={'coordinator': True, 'sessions_per_day': 9}
+    )  # day has room
+    floor_board.tell_held(store)
+    (said,) = kinds(store, 'held')
+    assert 'Claude plan' in said['text'] and 'number of sessions' not in said['text']
+    store.run("UPDATE marks SET value = ? WHERE name LIKE 'held:%'", now() - shared.HELD_FOR - 1)
+    floor_board.tell_held(store)
+    (ask,) = store.all("SELECT question, advice FROM asks WHERE project = 'thing' AND says = 'held'")
+    assert 'Claude plan' in ask['question'] and 'raise' not in ask['question'].lower()
+    assert 'raise' not in ask['advice'].lower() and 'number' not in ask['advice'].lower()
+    assert 'woken when the plan has room' in ask['advice']
+
+
+def test_a_day_hold_asks_the_owner_and_names_the_day_number_to_raise(store: Store, project: str) -> None:
+    box(store)
+    tickets_write.add(store, OWNER, 'thing', 'Paint', key='T-1', state='ready')
+    on(store)
+    holder(store)
+    projects.update(store, OWNER, 'thing', settings={'coordinator': True, 'sessions_per_day': 1})
+    floor_board.tell_held(store)
+    store.run("UPDATE marks SET value = ? WHERE name LIKE 'held:%'", now() - shared.HELD_FOR - 1)
+    floor_board.tell_held(store)
+    (ask,) = store.all("SELECT question, advice FROM asks WHERE project = 'thing' AND says = 'held'")
+    assert 'Wait, or raise the number?' in ask['question']
+    assert 'raise the number' in ask['advice'].lower()
+
+
 def test_a_held_orchestrator_that_is_free_again_says_nothing_more(store: Store, project: str) -> None:
     box(store)
     tickets_write.add(store, OWNER, 'thing', 'Paint', key='T-1', state='ready')
