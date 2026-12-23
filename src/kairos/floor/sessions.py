@@ -16,7 +16,7 @@ from kairos.errors import Refused
 from kairos.floor import commands, results
 from kairos.floor.ceilings import _check_day, _check_room
 from kairos.floor.machines import BEFORE, _kept, _see_branches, machines, one_machine
-from kairos.floor.place import _add_session, _check_agent, _place, _placed, let_on
+from kairos.floor.place import _add_session, _check_agent, _place_at, _placed, let_on
 from kairos.floor.rules import FREE, _count_wake, _plan_holds, why_not
 from kairos.floor.runs import _note_run
 from kairos.floor.scene import NO_TICKET, Scene, Wish
@@ -365,9 +365,9 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
         if (why := why_not(here, wish)) and not (who.kind == KAIROS.kind and why.rule == FREE):
             raise Refused(why.told(who), 409)
         settings, role = here.settings, wish.role
-        place, _, choice = _place(here, wish)
+        place, agent, _, choice = _place_at(here, wish)
         branch = ticket['branch'] or f'story/{key}'
-        _add_session(store, who, id, project, place, role, f'{role} {key}', branch)
+        _add_session(store, who, id, project, place, role, f'{role} {key}', branch, agent=agent)
         tickets_claim.claim(store, OWNER, project, key, id, asked=who)
         taken_up = {'stopped': 0} if role in tickets.builder_roles(settings) else {}
         store.set('tickets', {'project': project, 'key': key}, branch=branch, **taken_up)

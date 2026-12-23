@@ -12,8 +12,8 @@ from conftest import AGENT, Floor, Hub, People, git, until
 
 from kairos import __version__, hearing, projects, spoken, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
+from kairos.floor import handout, orchestrator, shared
 from kairos.floor import jobs as floor_jobs
-from kairos.floor import orchestrator, shared
 from kairos.floor import sessions as floor_sessions
 from kairos.runner import session as session_module
 from kairos.runner.agents import Order, claude_cloud
@@ -653,6 +653,27 @@ def test_a_cloud_session_hands_in_its_result_with_the_commit_the_runner_fetched(
         'I changed the colour and pushed the branch.',
     )
     assert kept['commit_sha'] == git(repo, 'rev-parse', 'story/T-1')
+
+
+@tmux
+def test_no_second_builder_starts_on_a_ticket_whose_cloud_builder_handed_in_its_result(
+    cloud: Floor, tmp_path: Path
+) -> None:
+    projects.update(cloud.store, OWNER, 'thing', settings={'coordinator': True})  # Kairos hands out the work
+    says(tmp_path, FORM)
+    id = begin(cloud)
+    cloud.reaches(id, 'ended')
+    assert results_of(cloud.store, 'thing')[0]['outcome'] == 'success'
+    assert (
+        handout.hand_out(cloud.store) == []
+    )  # the ticket is still in building: nothing starts on it by itself
+    assert [one['id'] for one in sessions_on(cloud, 'T-1')] == [id]
+
+
+def sessions_on(cloud: Floor, key: str) -> list[Row]:
+    return cloud.store.all(
+        'SELECT id FROM sessions WHERE project = ? AND ticket = ? ORDER BY started', 'thing', key
+    )
 
 
 @tmux

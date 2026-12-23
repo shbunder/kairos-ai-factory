@@ -136,18 +136,30 @@ Each time a place is free, Kairos goes through these steps in order, and the fir
 
 Each choice or wait is one sentence on the ticket: *Runs on the Mac: it needs xcodebuild.*, or *Waits for
 the Mac: it needs xcodebuild, and both places there are taken.*
+A session in a place outside its machine says so on the ticket: *Runs in Claude's cloud, through bunderserver.*
 
 **Needs** are plain words: a system (`linux`, `macos`) or a program on the path (`xcodebuild`). An area of the
 project can have needs, and its tickets take them over. A machine only looks for a program and never runs it
 (`src/kairos/needs.py`). A session whose machine lacks a program ends without a failed start, and its ticket goes
 on to a machine that has it.
 
-**Claude's cloud** is a place an agent runs through a machine that offers it. The owner does not choose it. A
-session there has none of the factory's tools and cannot ask for permission. Its details are at the top of
+**A place outside a machine**, such as Claude's cloud, is a place an agent runs through a machine that offers it.
+The owner allows it per worker: *May also work in Claude's cloud*, `cloud` in the agent's settings, off by default.
+Only then, and only when no machine has a free place for the worker, does Kairos choose such a place: the one
+through the machine with the most free places there. The owner does not choose it otherwise. A session there
+takes no place of its machine. Each such place takes `OUTSIDE` sessions at once, in `src/kairos/floor/scene.py`.
+A ticket with needs never goes there, since such a place has none of the machine's programs, and the ticket says
+why. A session there has none of the factory's tools and cannot ask for permission, so the orchestrator, a challenge
+and a session on a schedule never go there. Its cost is not known: it shows as *cost not known*, and counts in the
+shares of the projects with the usual cost of its project. Its details are at the top of
 `src/kairos/runner/agents/claude_cloud.py`.
 
 The orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
 runs its own program, never a place outside it.
+A builder in a place outside its machine cannot move its ticket, so the ticket stays where it is after the builder hands
+in its result. Kairos then starts no second builder on it by itself: the owner or the orchestrator does (`_left_undone`,
+`src/kairos/floor/rules.py`).
+The first page says how many sessions work in a place outside a machine now, beside the count of those at work.
 
 ## Starting a session
 

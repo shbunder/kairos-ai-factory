@@ -20,17 +20,45 @@ def _takes(place: Row, address: str) -> bool:
     return allowed is None or projects.allowed(address, allowed)
 
 
+# How many sessions one place outside a machine takes at once. Such a session takes no place of its machine.
+OUTSIDE = 4
+
+
+def _outside_agents(machine: Row) -> set[str]:
+    """The coding agents of this machine that work outside it, by what its runner says."""
+    return {name for name, where in machine['report'].get('where', {}).items() if where.get('far')}
+
+
 def _room(store: Store, name: str) -> tuple[int, int, int, int]:
     """How many places a machine has, and how many sessions are at work there, held, and waiting. The
-    orchestrator needs no place."""
+    orchestrator needs no place. A session outside the machine takes no place of it (see `_outside_used`)."""
+    machine = one_machine(store, name)
+    outside = _outside_agents(machine)
     rows = store.all(
-        'SELECT state, COUNT(*) AS n FROM sessions WHERE machine = ? AND ours = 1 AND lead_of IS NULL'
-        ' GROUP BY state',
+        'SELECT state, agent, COUNT(*) AS n FROM sessions WHERE machine = ? AND ours = 1 AND lead_of IS NULL'
+        ' GROUP BY state, agent',
         name,
     )
-    count = {row['state']: row['n'] for row in rows}
-    room = int(one_machine(store, name)['report'].get('room') or 3)
+    count: dict[str, int] = {}
+    for row in rows:
+        if row['agent'] not in outside:
+            count[row['state']] = count.get(row['state'], 0) + row['n']
+    room = int(machine['report'].get('room') or 3)
     return room, sum(count.get(s, 0) for s in AT_WORK), count.get('held', 0), count.get('waiting', 0)
+
+
+def _outside_used(store: Store, name: str, agent: str) -> int:
+    """How many sessions of one place outside this machine are at work or held."""
+    marks = ', '.join('?' * (len(AT_WORK) + 1))
+    row = store.one(
+        'SELECT COUNT(*) AS n FROM sessions WHERE machine = ? AND agent = ? AND ours = 1'  # noqa: S608 - only marks
+        f' AND state IN ({marks})',
+        name,
+        agent,
+        *AT_WORK,
+        'held',
+    )
+    return (row or {})['n']
 
 
 def _places_taken(store: Store, name: str) -> str:
@@ -137,6 +165,9 @@ class Scene:
 
     def places_taken(self, machine: str) -> str:
         return _places_taken(self.store, machine)
+
+    def outside_taken(self, machine: str, agent: str) -> bool:
+        return _outside_used(self.store, machine, agent) >= OUTSIDE
 
 
 def _day_full(store: Store, project: str) -> str:
