@@ -239,8 +239,9 @@ names a branch the line may move (`src/kairos/schedule.py`, `src/kairos/floor/co
   passed (`starts` `new`): the branch's commit, as the machines last saw it, is not the commit of the line's last run
   that passed. Nothing is run for a commit that passed already. A line at its time is done once, however late.
 - **Its place**: from its start for its minutes, a command line keeps a place on its machine. No Claude session starts
-  there in that time that would take the place, and a ticket that would take it waits and says why. The schedule page
-  shows the hours its lines keep, by machine, and a line that waits for a place says so.
+  there in that time that would take the place, and a ticket that would take it waits and says why. The home page
+  shows on each machine the hours that the command lines of every project keep there, and the schedule of a project
+  shows the hours its own lines keep; a line that waits for a place says so.
 - **The result**: each run shows when it started, how long it took, on which machine, and whether it passed; a run that
   failed says what its last lines were. A run that fails, or reaches its minutes, becomes one finding of the line, with
   the last lines of its output in it. While that finding is open, a later failure of the line is a comment on it, not

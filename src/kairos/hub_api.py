@@ -148,7 +148,10 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/overview')
     def overview(who: Who = person) -> Row:
-        machines = floor_machines.machines_for(store, who)
+        kept = floor_commands.kept_by_machine(store, who)  # the hours command lines keep on each machine
+        machines = [
+            {**one, 'kept': kept.get(one['id'], [])} for one in floor_machines.machines_for(store, who)
+        ]
         return {
             'me': {'owner': who.owner, 'name': who.name, 'id': who.people[0] if who.people else ''},
             'projects': [

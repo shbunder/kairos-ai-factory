@@ -20,7 +20,7 @@ from kairos.floor.machines import machines
 from kairos.floor.scene import Reason, Scene
 from kairos.floor.shared import PAUSES, _job
 from kairos.store import Row, Store, now
-from kairos.who import KAIROS
+from kairos.who import KAIROS, Who
 
 OUTCOMES = ('success', 'failed', 'could not run')
 MINUTES = (1, 720)  # the owner's time limit, in whole minutes: at least one, at most twelve hours
@@ -569,23 +569,50 @@ def last_of(store: Store, line: Row) -> Row | None:
 
 def kept(store: Store, project: str) -> list[Row]:
     """The hours kept for the command lines of a project: from the start of each run for its minutes, the
-    newest first, and the runs still open."""
-    out = []
-    for row in store.all("SELECT * FROM jobs WHERE kind = 'command' ORDER BY rowid DESC LIMIT 200"):
-        given = row['payload']
-        if given.get('project') != project or 'line' not in given:
+    newest first, and the runs still open. At most 30."""
+    return _kept(store, project)[:30]
+
+
+def kept_by_machine(store: Store, who: Who) -> dict[str, list[Row]]:
+    """The hours kept on each machine by the command lines of every project this viewer sees, as `kept` says
+    them, 30 at most a machine. A machine that keeps none is not in it."""
+    out: dict[str, list[Row]] = {}
+    for one in _kept(store, None):
+        if not who.sees(one['project']):
             continue
-        open_ = row['state'] in (*hearing.OFFERED, *hearing.IN_HAND)
-        started = row['taken'] or row['created']
-        if not open_ and (row['finished'] or 0) < now() - 86400:
+        shown = out.setdefault(one['machine_id'], [])
+        if len(shown) < 30:
+            shown.append(one)
+    return out
+
+
+def _kept(store: Store, project: str | None) -> list[Row]:
+    """The kept hours of the command lines of one project, or of every project when none is named: the runs
+    still open, and those that finished within the day, the newest first."""
+    names = {p['id']: p['name'] for p in store.all('SELECT id, name FROM projects')}
+    open_states = (*hearing.OFFERED, *hearing.IN_HAND)
+    marks = ', '.join('?' * len(open_states))
+    rows = store.all(
+        f"SELECT * FROM jobs WHERE kind = 'command' AND (state IN ({marks}) OR finished >= ?)"  # noqa: S608
+        ' ORDER BY rowid DESC',
+        *open_states,
+        now() - 86400,
+    )
+    out = []
+    for row in rows:
+        given = row['payload']
+        if 'line' not in given or (project is not None and given.get('project') != project):
             continue
         out.append(
             {
+                'machine_id': row['machine'],
                 'machine': _machine_name(store, row['machine']),
+                'project': given.get('project', ''),
+                'project_name': names.get(given.get('project', ''), ''),
                 'line': given.get('name', ''),
-                'started': started,
+                'started': row['taken'] or row['created'],
                 'minutes': given.get('minutes', 0),
-                'open': open_,
+                'open': row['state'] in open_states,
             }
         )
-    return out[:30]
+    return out

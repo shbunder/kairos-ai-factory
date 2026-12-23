@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import AGENT, git
+from conftest import AGENT, REPO, Hub, git
 from test_git_folders import made_project
 
 from kairos import PROTOCOL, projects, schedule
@@ -314,6 +314,26 @@ def test_the_page_shows_the_hours_the_command_lines_keep_on_their_machine(store:
     _run(store, _line(store))
     (kept,) = schedule.every(store, OWNER, 'thing')['kept']
     assert kept['machine'] == 'Box' and kept['minutes'] == 60 and kept['open'] is True
+
+
+def test_the_overview_shows_on_each_machine_the_hours_kept_by_every_project_on_it(
+    hub: Hub, store: Store, project: str
+) -> None:
+    """The machines of the page say which hours they keep, for the lines of every project: a machine that runs
+    a line of one project and of another shows both, each with its project's name."""
+    projects.create(
+        store, OWNER, 'other', 'Other', 'Does other things.', REPO.replace('thing', 'other'), {'prefix': 'O'}
+    )
+    _box(store)
+    _line(store, name='Marcel')  # due now: a line of 'thing'
+    other = schedule.add(store, OWNER, 'other', {'name': 'Nightly', 'commands': 'make check', 'minutes': 30})
+    store.set('schedule', {'id': other['id']}, due=now() - 60)
+    assert len(schedule.start(store)) == 2  # both lines start, each on the box, each keeping its own hour
+    (box,) = [one for one in hub.web.get('/api/overview').json()['machines'] if one['id'] == 'box']
+    assert sorted((k['project_name'], k['line'], k['open']) for k in box['kept']) == [
+        ('Other', 'Nightly', True),
+        ('Thing', 'Marcel', True),
+    ]
 
 
 def test_the_fresh_copy_is_the_branch_the_line_names_on_real_git(tmp_path: Path) -> None:
