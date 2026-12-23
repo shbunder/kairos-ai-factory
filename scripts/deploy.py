@@ -207,7 +207,7 @@ def dev() -> None:
                 raise Stop(f'The new dev hub does not answer with {expected} within a minute.')
         except Stop as failed:
             back = _said_back(parked, _put_back(place, parked), 'dev hub')
-            raise Stop(f'{failed} {back} The command failed.') from None
+            raise Stop(f'{failed} {back} The command failed.', retry=failed.retry) from None
         if parked:
             _remove(_backup(place))
         _prune()
@@ -248,7 +248,7 @@ def prod(args: list[str]) -> None:
                 raise Stop(f'The live hub does not answer with {expected} within a minute.')
         except Stop as failed:
             answers = _back(live, before, parked)
-            raise Stop(f'{failed} {answers} The data is not changed back.') from None
+            raise Stop(f'{failed} {answers} The data is not changed back.', retry=failed.retry) from None
         if before[0] == 'container':
             _remove(_backup(live))  # the one it took the place of: it is not needed once the new one answers
         _prune()
@@ -356,7 +356,17 @@ def _park(place: Place) -> bool:
         return False
     _check_backup_free(place)
     _docker('stop', place.name)
-    _docker('rename', place.name, _backup(place))
+    try:
+        _docker('rename', place.name, _backup(place))
+    except Stop as failed:
+        # Stopped but not kept: it is started again here, so nothing is left down with no word of it.
+        started = _docker('start', place.name, check=False).returncode == 0
+        note = (
+            f'{place.name} runs again.'
+            if started
+            else f'{place.name} is stopped and did not start again: start it by hand.'
+        )
+        raise Stop(f'{failed} {note}', retry=failed.retry) from None
     return True
 
 

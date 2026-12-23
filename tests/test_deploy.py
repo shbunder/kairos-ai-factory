@@ -294,3 +294,67 @@ def test_a_new_hub_that_does_not_start_puts_the_parked_one_back(
     ]
     assert asked[3] == asked[4] == ('rm', '-f', 'kairos-live')
     assert asked[5] == ('rename', 'kairos-live-before', 'kairos-live')
+
+
+def test_a_docker_that_stops_answering_during_the_dev_start_is_a_retry_after_the_rollback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Docker stops answering while the new dev hub starts: the hub from before is put back, and the command
+    still says retry in KAIROS_RESULT, so the ticket is not sent back for a cause outside the change."""
+    result = tmp_path / 'KAIROS_RESULT'
+    monkeypatch.setenv('KAIROS_RESULT', str(result))
+    for name in ('KAIROS_DEV_NAME', 'KAIROS_DEV_PORT', 'KAIROS_DEV_DATA'):
+        monkeypatch.delenv(name, raising=False)
+
+    def fake_docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        if args[0] == 'run':
+            raise deploy.Stop('docker did not answer within 15 minutes.', retry=True)
+        return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+
+    monkeypatch.setattr(deploy, '_locked', lambda: contextlib.nullcontext())
+    monkeypatch.setattr(deploy, '_docker_answers', lambda: None)
+    monkeypatch.setattr(deploy, '_target', lambda: (COMMIT, EXPECTED, f'{deploy.IMAGE}:{COMMIT[:7]}'))
+    monkeypatch.setattr(deploy, '_seen', lambda place: None)  # not current: it is deployed
+    monkeypatch.setattr(deploy, '_build', lambda commit, tag, expected: None)
+    monkeypatch.setattr(deploy, '_inspect', lambda name: None)  # nothing to park
+    monkeypatch.setattr(deploy, '_docker', fake_docker)
+    with pytest.raises(SystemExit) as exited:
+        deploy.main(['dev'])
+    assert exited.value.code == 1
+    assert result.read_text() == 'retry'
+
+
+@pytest.mark.parametrize('start_code', [0, 1])
+def test_a_failed_rename_starts_the_container_again_before_the_failure_is_said(
+    monkeypatch: pytest.MonkeyPatch, start_code: int
+) -> None:
+    """The stop worked and the rename did not: the container is started again, so the live hub is not left
+    down. The failure keeps its retry flag. If the start fails too, the owner is told to start it by hand."""
+    for name in ('KAIROS_LIVE_NAME', 'KAIROS_LIVE_PORT', 'KAIROS_LIVE_DATA', 'KAIROS_LIVE_ENV'):
+        monkeypatch.delenv(name, raising=False)
+    place = deploy.live_place()
+    asked: list[tuple[str, ...]] = []
+
+    def fake_docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        asked.append(args)
+        if args[0] == 'rename':
+            raise deploy.Stop('docker rename failed: no such container.', retry=True)
+        return subprocess.CompletedProcess(args, start_code if args[0] == 'start' else 0, '', '')
+
+    running = {'running': True, 'image': 'x', 'commit': COMMIT}
+    monkeypatch.setattr(
+        deploy, '_inspect', lambda name: None if name == deploy._backup(place) else running
+    )  # the live one runs; nothing is left under the backup name
+    monkeypatch.setattr(deploy, '_docker', fake_docker)
+    with pytest.raises(deploy.Stop) as failed:
+        deploy._park(place)
+    assert [call[:2] for call in asked] == [
+        ('stop', place.name),
+        ('rename', place.name),
+        ('start', place.name),
+    ]
+    assert failed.value.retry is True
+    if start_code == 0:
+        assert 'runs again' in str(failed.value)
+    else:
+        assert 'start it by hand' in str(failed.value)
