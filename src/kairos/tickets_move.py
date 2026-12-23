@@ -78,15 +78,18 @@ def _agents_report(store: Store, who: Who, project: str, key: str) -> None:
     """An agent that works on a ticket reports its result, and Kairos moves the ticket when its steps have
     succeeded: the agent does not move it (the owner's decision of 22 December 2026). This holds for a project
     on phases of steps. A project on its old rules keeps its agents' moves until its change-over (KAI-337,
-    changeover.py). A person, a session opened by hand and Kairos keep the right. The orchestrator keeps its
-    own: it makes tickets ready, sends them back to an idea and drops them, as its role says."""
+    changeover.py), and a session open at the change-over keeps them until it ends. A person, a session
+    opened by hand and Kairos keep the right. The orchestrator keeps its own: it makes tickets ready, sends
+    them back to an idea and drops them, as its role says."""
     if who.session is None or _is_lead(store, who):
         return
-    row = store.one('SELECT ours FROM sessions WHERE id = ?', who.session)
+    row = store.one('SELECT ours, crossed FROM sessions WHERE id = ?', who.session)
     if row is None:  # no session rows are ever removed, so an agent whose session is unknown is refused
         raise Refused(f'{key} is not moved: Kairos does not know the session that asks.', 403)
     if not row['ours']:
         return  # a session opened by hand: the person at work
+    if row['crossed']:
+        return  # open at the change-over: it keeps the old rules until it ends, so it moves its ticket
     if projects.get(store, project)['flow'] != projects.STEPS_FLOW:
         return  # its old rules: the agent moves its ticket, as it did before phases of steps
     raise Refused(

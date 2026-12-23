@@ -84,17 +84,23 @@ def test_the_agent_move_follows_the_flow_across_a_change_over_and_its_undo(
     first = _worker(store, 'T-1')
     assert tickets_move.move(store, first, PROJECT, 'T-1', 'built', 'Checked.')['state'] == 'built'
 
-    second = _worker(store, 'T-2')  # open at the change-over: it keeps its session, not its agent's moves
+    second = _worker(store, 'T-2')  # open at the change-over: it keeps the old rules until it ends
     _switch(store)
     assert projects.get(store, PROJECT)['flow'] == projects.STEPS_FLOW
+    moved = tickets_move.move(store, second, PROJECT, 'T-2', 'built', 'Checked.')
+    assert moved['state'] == 'built'
+
+    _ticket(store, 'T-3', state='building')  # opened after the switch: on steps, so refused
+    fresh = _worker(store, 'T-3')
     with pytest.raises(Refused, match=REFUSED):
-        tickets_move.move(store, second, PROJECT, 'T-2', 'built', 'Checked.')
-    assert _state(store, 'T-2') == 'building'
+        tickets_move.move(store, fresh, PROJECT, 'T-3', 'built', 'Checked.')
+    assert _state(store, 'T-3') == 'building'
 
     changeover.undo(store, OWNER, PROJECT)
     assert projects.get(store, PROJECT)['flow'] == projects.OLD_FLOW
-    moved = tickets_move.move(store, second, PROJECT, 'T-2', 'built', 'Checked.')
-    assert moved['state'] == 'built'
+    _ticket(store, 'T-4', state='building')
+    again = _worker(store, 'T-4')
+    assert tickets_move.move(store, again, PROJECT, 'T-4', 'built', 'Checked.')['state'] == 'built'
 
 
 def test_must_land_holds_only_on_old_rules(store: Store, project: str) -> None:
