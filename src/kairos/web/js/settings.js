@@ -128,7 +128,9 @@ function Workers({ project, s, set, machines }) {
   const add = () => { if (free) { set({ ...s, agents: [...s.agents, { id, name: name.trim(), at_once: 0 }] }); setName(''); } };
   // The place outside a machine, as the runners say it is called: the factory names none.
   const outside = machines.flatMap((m) => Object.values(m.report?.where || {}).filter((w) => w.far).map((w) => w.place))[0] || 'a place outside the machine';
-  return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">The orchestrator hands the tickets to the others and takes none itself. Every other session is one run of one agent on one ticket. Model: a name Claude Code knows, such as sonnet or opus; empty is what that machine uses.</p>
+  // What an empty Model comes to, per machine that says so.
+  const models = machines.filter((m) => m.report?.agents).map((m) => `${m.report.model === '' ? 'none chosen, so Claude Code decides' : m.report.model || 'not reported'} on ${m.name}`).join(', ');
+  return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">The orchestrator hands the tickets to the others and takes none itself. Every other session is one run of one agent on one ticket. Model: a name Claude Code knows, such as sonnet or opus; empty is the model chosen in Claude Code on the machine it runs on${models ? `: ${models}` : ''}.</p>
     <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Works with</th><th>At once</th><th>Model</th><th>Outside the machine</th><th></th><th></th></tr></thead><tbody>${s.agents.map((one) => html`<tr key=${one.id}>
       <td><input class="field" style="width:150px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
       <td>${worksOffered(machines, one.runs) && html`<select class="field" style="width:130px" aria-label=${`Coding agent of ${one.name}`} value=${one.runs || ''} onChange=${(e) => change(one, { runs: e.target.value })}><option value="">As the project</option>${[...new Set([...programs(machines), one.runs].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select>`}</td>

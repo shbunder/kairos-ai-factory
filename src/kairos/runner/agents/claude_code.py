@@ -42,6 +42,7 @@ MARKETPLACE_NAME = 'kairos'
 PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
+MODEL = re.compile(r'[\w.:][\w.:/@\[\]-]{0,199}')  # a model's name; never one that starts as an option does
 PLAN_USED = re.compile(r'usage limit|limit reached', re.IGNORECASE)  # the Claude plan has no room for it now
 
 
@@ -89,8 +90,8 @@ class ClaudeCode:
             command += ['--tools', READ_ONLY]
         if order.reads_only:
             command += ['--tools', CHALLENGER_TOOLS]
-        if order.model:
-            command += ['--model', order.model]
+        if model := order.model or machine_model(order.environment):
+            command += ['--model', model]
         return command
 
     def _settings(self, notes: Path, reads: bool = False) -> Row:
@@ -185,6 +186,7 @@ class ClaudeCode:
             out['trouble'] = 'Claude Code is signed out on this machine. Run: claude auth login'
         if ends := login.get('loginExpiresAt'):
             out['signed_in_until'] = datetime.fromisoformat(ends).timestamp()
+        out['model'] = machine_model(env)  # '' too: the page then says that none is chosen
         if account := _account(login):
             out['account'] = account
         now = time.time()
@@ -239,6 +241,20 @@ IMPORT = re.compile(r'(?<![\w@])@([^\s@]+)')  # `@path`, not in the middle of a 
 TAKEN_BYTES = 64_000  # the most memory text a session is given, in bytes of the files of main
 TAKEN_FILES = 40  # the most files of main read for it: the memory files, their imports and nested ones
 SAY_BYTES = 2_000  # kept back from TAKEN_BYTES for the one closing sentence, which names what was left out
+
+
+def machine_model(environment: dict[str, str]) -> str:
+    """The model the person at this machine chose in their own Claude settings; '' when they chose none. A
+    session reads no settings (`--setting-sources ''`), and Claude Code then takes a small one without
+    saying so (KAI-339). So this one word is read here and given on the command line, and nothing else of that
+    file."""
+    folder = Path(environment.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
+    try:
+        told = json.loads((folder / 'settings.json').read_text())
+    except (OSError, ValueError):
+        return ''
+    model = told.get('model') if isinstance(told, dict) else None
+    return model if isinstance(model, str) and MODEL.fullmatch(model) else ''
 
 
 def _prompt_file(order: Order) -> Path:
