@@ -5,6 +5,7 @@ import { Schedule } from './schedule.js';
 import { Pages } from './screens.js';
 import { NewKey } from './connect.js';
 import { programs } from './places.js';
+import { FlowSetup } from './flow.js';
 
 export const idOf = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 30).replace(/-+$/, '');
 const hasTickets = (one) => one.id !== 'orchestrator';
@@ -164,6 +165,7 @@ export function ProjectSettings({ project, overview, refresh, part }) {
     <${Workers} project=${project} s=${s} set=${set} machines=${overview.machines} />
     <${Schedule} project=${project} agents=${s.agents} Brief=${RoleText} />`}
     ${at === 'flow' && html`    <div class="row" style="padding:10px 0"><span class="grow"><b>Kairos hands out the work</b><br /><span class="dim">A free place goes to the ticket nearest to done, a review before a new build, then by priority. The orchestrator hears of new tickets, failures and what people did. Every limit holds.</span></span><${Switch} label="Kairos hands out the work" on=${s.coordinator} set=${(coordinator) => set({ ...s, coordinator })} /></div>
+    <${FlowSetup} project=${project} s=${s} set=${set} agents=${s.agents.filter(hasTickets)} />
     <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td></tr>`)}</tbody></table></div></section>
     <div class="pair"><label class="lab"><span>Most builder starts on one ticket. A builder woken up by a message counts too; a review or a landing does not</span><input class="field" type="number" min="1" value=${s.builder_starts_per_ticket} onInput=${(e) => set({ ...s, builder_starts_per_ticket: e.target.value })} /></label>
       <label class="lab"><span>Most sessions in 24 hours, the orchestrator's too</span><input class="field" type="number" min="1" value=${s.sessions_per_day} onInput=${(e) => set({ ...s, sessions_per_day: e.target.value })} /></label></div>

@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS results (
   session TEXT PRIMARY KEY, project TEXT NOT NULL, ticket TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
   machine TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
   report TEXT NOT NULL DEFAULT '', commit_sha TEXT NOT NULL DEFAULT '', at REAL NOT NULL,
-  seconds REAL NOT NULL DEFAULT 0);
+  seconds REAL NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS results_by_ticket ON results (project, ticket, at);
 -- The change-over of a project from its old rules to phases of steps (see changeover.py). One a switch or an
 -- undo: `shown_table` is the table the owner was shown, as the switch was made on it; `phases_before`
@@ -159,6 +159,10 @@ GROWN = (
     # Where the ticket is in its phase of steps (KAI-316): the step, the commit it passed on, the failures of
     # each phase, the hold after a send-back, and the state it waits for the orchestrator in. Empty: none.
     ('tickets', 'phase_steps', "TEXT NOT NULL DEFAULT '{}'"),
+    # The state of the ticket the result was handed in on: the round of a phase that the page shows,
+    # see floor/flow.py.
+    # Empty: a result from before this column.
+    ('results', 'state', "TEXT NOT NULL DEFAULT ''"),
     # When it was removed; 0: it is there. It can be brought back.
     ('screens', 'removed', 'REAL NOT NULL DEFAULT 0'),
     # The share of the pie the owner gave this project, in percent: all of them together make 100. NULL: none
