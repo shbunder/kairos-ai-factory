@@ -65,6 +65,25 @@ def test_a_session_that_runs_through_the_switch_gets_no_second_one_beside_it(
     assert why is not None and why.rule == rules.LEFT_UNDONE  # no second builder starts by itself
 
 
+def test_a_crossed_session_that_could_not_run_is_not_tried_again_by_kairos(
+    store: Store, project: str
+) -> None:
+    _machine(store, 'box', BOX)
+    _old(store)
+    _ticket(store, 'T-1', state='building')
+    id = sessions.start(store, OWNER, PROJECT, 'T-1', machine='box')['id']
+    _switch(store)
+    assert shared.session(store, id)['crossed'] == 1
+    sessions.end(
+        store, id, 'failed', 'the machine went away', reason='machine'
+    )  # a cause that passes by itself
+    assert shared.session(store, id)['failed_for'] == 'machine'
+    assert store.one('SELECT 1 FROM results WHERE session = ?', id) is None  # no result: Kairos wrote none
+    wish = Wish(tickets.get(store, PROJECT, 'T-1'), KAIROS, 'builder')
+    why = rules.why_not(Scene(store, PROJECT), wish)
+    assert why is not None and why.rule == rules.LEFT_UNDONE  # not a retry: no 'could not run' is counted
+
+
 def test_a_project_with_a_ticket_in_every_state_is_carried_over_by_its_table_and_back(
     store: Store, project: str
 ) -> None:
