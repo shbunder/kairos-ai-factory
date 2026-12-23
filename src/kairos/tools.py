@@ -30,6 +30,7 @@ from kairos.errors import Refused
 from kairos.floor import board as floor_board
 from kairos.floor import machines as floor_machines
 from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import results
 from kairos.floor import sessions as floor_sessions
 from kairos.given import only
 from kairos.store import Row, Store
@@ -133,9 +134,13 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         branch, setup (makes a fresh copy ready to work in),
         check (the command), land (how finished work reaches the main branch, in words), agent
         (the coding agent; only the owner changes it), permission_mode, workers ({state: agent}),
-        agents (a list of {id, name, at_once, model, runs}; the id is the role, with its text in the document
-        roles/<id>; the orchestrator is always one of them, and gets no tickets; only the owner changes
-        them; left out, a new project has the standard ones).
+        phases ({state: {command, minutes, where: ticket|fresh, branch, to, back, one_at_a_time}}: a state in
+        progress with a command instead of an agent; only the owner changes it), lands (false: its tickets
+        need not be on main when done; only the owner changes it),
+        agents (a list of {id, name, at_once, model, runs, cloud}; cloud says whether a worker may also
+        work in a place outside its machine, when no machine has a free place; the id
+        is the role, with its text in the document roles/<id>; the orchestrator is always one of them, and
+        gets no tickets; only the owner changes them; left out, a new project has the standard ones).
 
         Get them right here: after this, only the owner changes a project's settings, on the page."""
         made = projects.create(store, who(), id, name, about, repo, settings)
@@ -282,6 +287,14 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return 'Noted.'
 
     @mcp.tool(annotations=change)
+    def finish(outcome: str, summary: str, report: str = '') -> Row:
+        """Hands in this session's result for its ticket, once, as the last thing it does. `outcome`: success
+        or failed. `summary`: the result in one sentence. `report`: what was done and how it was shown,
+        or what went wrong. Kairos keeps the commit, the machine and the time with it. Nothing else is
+        named: the ticket is the one this session works on."""
+        return results.finish(store, who(), outcome, summary, report)
+
+    @mcp.tool(annotations=change)
     def missing_program(program: str, why: str = '') -> str:
         """Says that this session's machine has no program that its ticket needs, such as `docker`, where a
         command is not found. Commit and push your work on the ticket's branch first: the next session starts
@@ -295,18 +308,31 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=change)
     def set_area_needs(area: str, needs: list[str], project: str = '') -> Row:
-        """Sets what the tickets of an area need, such as ['xcodebuild'] or ['linux', 'docker']: each ticket
-        of the area takes them over, unless it has needs of its own. [] for none. Only the owner and the
-        orchestrator set it; nothing else of the project's settings changes."""
+        """Sets what the tickets of an area need. A need is a system that a machine reports as its own,
+        `linux` or `macos`, or a program that it has on its path, such as ['xcodebuild'] or ['docker']; a
+        need that no machine reports leaves its tickets waiting. Examples: ['linux'], ['macos'],
+        ['linux', 'docker']. Each ticket of the area takes them over, unless it has needs of its own. []
+        for none. Only the owner and the orchestrator set it; nothing else of the project's settings
+        changes."""
         return projects.set_area(store, who(), here(project), area, needs)
 
     @mcp.tool(annotations=change)
     def move_ticket(key: str, state: str, why: str = '', project: str = '') -> Row:
-        """Moves a ticket to another state, with one plain sentence on why or how it was proven. To
+        """Moves a ticket to another state, with one plain sentence on why. Only a person and the
+        orchestrator move tickets: an agent that works on a ticket reports its result, and Kairos moves it. To
         close one, that sentence is needed and its branch must be on the main branch, as a machine sees it. If
         not, this says why, and the ticket shows it until that is gone. A state the owner marks is the
         owner's: only the owner moves a ticket into it or past it."""
         return _brief(proven.move(store, who(), here(project), key, state, why))
+
+    @mcp.tool(annotations=change)
+    def choose_after_failure(key: str, choice: str, note: str = '', project: str = '') -> Row:
+        """The orchestrator's choice for a ticket whose phase failed three times and waits for one. `choice`:
+        `again` runs its phase again; `send_back` moves it back to the state its phase names, with `note` for
+        its agent; `change` runs it again once `edit_ticket` changed what it says; `owner` asks the owner
+        `note`; `give_up` moves it to the state given up, with `note` as the reason. No choice passes a failed
+        step. Nobody chooses within half an hour: then the owner is asked."""
+        return _brief(floor_orchestrator.choose_after_failure(store, who(), here(project), key, choice, note))
 
     @mcp.tool(annotations=change)
     def claim_ticket(key: str, session: str = '', project: str = '') -> Row:
@@ -614,6 +640,10 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         cost: float | None = None,
         findings: int | None = None,
         days: int | None = None,
+        commands: str | None = None,
+        branch: str | None = None,
+        starts: str | None = None,
+        moves: str | None = None,
         remove: bool = False,
         project: str = '',
     ) -> Row:
@@ -626,10 +656,15 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         for, in plain words. `every`: day, week or month; `day`: 0 (Monday) to 6, or 1 to 28 of the month;
         `at`: like 06:30, in the time zone `zone`. `minutes` and `cost` (dollars): the most one session of
         it uses; you must give a cost. `findings`: the most one session adds, 1 to 5. `days`: after so many
-        a finding nobody took up is given up; 0 is never."""
+        a finding nobody took up is given up; 0 is never.
+
+        A line of commands instead of a role: `commands`, one a line, run from top to bottom on one commit, in
+        a fresh copy of `branch` (the project's when left out), with no session. `starts`: `time`, or `new`
+        when `branch` has something new that passed. `moves` (owner only): a branch the commands may move."""
         chosen = {
             'role': role, 'look': look, 'every': every, 'day': day, 'at': at, 'zone': zone,
             'minutes': minutes, 'cost': cost, 'findings': findings, 'days': days,
+            'commands': commands, 'branch': branch, 'starts': starts, 'moves': moves,
         }  # fmt: skip
         given = {k: float(v) if k == 'cost' else v for k, v in chosen.items() if v is not None}
         return schedule.put(store, who(), here(project), name, given, remove)

@@ -45,7 +45,7 @@ def test_the_builder_and_the_reviewer_stop_without_handing_on_for_an_unmet_done_
     assert 'then stop, leaving the ticket in building without handing it on' in builder
     assert 'do not ask the owner' in builder.lower()
     assert 'cannot be met by the way it was built' in reviewer
-    assert 'do not move it back and do not ask the owner about it' in reviewer
+    assert 'do not ask the owner about it' in reviewer
     assert 'then stop, leaving the ticket in built without handing it on' in reviewer
 
 
@@ -67,8 +67,8 @@ def test_where_the_coordinator_is_off_the_roles_say_who_is_woken_and_who_is_not(
         assert 'wait on the board' in text
     assert 'nobody is woken by a comment or by a stop' in builder
     assert 'the orchestrator is woken when you stop without handing the ticket on' in builder
-    assert 'nobody is woken by a comment or by a move' in reviewer
-    assert 'moving a ticket back to building wakes nobody on its own' in reviewer
+    assert 'nobody is woken by a comment or by a stop' in reviewer
+    assert 'a failed result wakes nobody on its own' in reviewer
     assert 'wakes the orchestrator, and it reads your comment then' in reviewer
 
 
@@ -87,6 +87,15 @@ def test_how_it_works_says_the_same_as_the_roles() -> None:
     assert 'what "done" means for the project, such as whether a review or a test on a real device' in text
     assert TEST in text
     assert 'A done_when that the way of building cannot meet' in text
-    assert 'Nobody is woken by a builder that stops or a reviewer that moves a ticket back' in text
+    assert (
+        'Nobody is woken by a builder that stops or by a reviewer '
+        'whose result sends a ticket back to Building' in text
+    )
     assert 'a session that moves a ticket, starts, ends, comments or asks you' in text
     assert 'a builder leaves it in Building, a reviewer in Built' in text
+    assert '**Every session on a ticket ends with a result.**' in text
+    assert '`finish`: `success` or' in text
+    assert 'Kairos keeps the commit, the machine, and when the session started' in text
+    assert 'whose start is refused gets the result' in text
+    assert '"could not run" with the reason, written by Kairos.' in text
+    assert 'ticket shows its results, newest first.' in text

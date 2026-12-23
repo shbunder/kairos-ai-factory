@@ -18,7 +18,7 @@ import httpx
 from kairos import PROTOCOL, __version__, needs
 from kairos.errors import Refused
 from kairos.projects import repo_key
-from kairos.runner import machine, reading
+from kairos.runner import command, installing, machine, reading
 from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
@@ -27,6 +27,9 @@ from kairos.runner.workspace import Workspaces, git_dir_of
 from kairos.store import Row
 
 REPORT = 15.0
+REPORT_PAUSE = 1.0  # a command's outcome the hub did not hear is sent again after this, doubling to a minute
+# The kinds of work that start a program or words to one: none starts while an install holds the machine.
+STARTS = ('start', 'say', 'command')  # a command runs a program of the project: an install holds it too
 # The pauses between the tries of one news for a session: about four minutes in all.
 TELLS = (1, 2, 5, 10, 30, 60, 60, 60)
 LOOK_AT_PLAN = 600.0
@@ -225,7 +228,10 @@ class Runner:
             'stop': self._stop,
             'look': self._look,
             'see': self._see,
+            'command': self._command,
         }
+        self._results: dict[str, Row] = {}  # a command's outcome, from its run to its report
+        self._resending: set[str] = set()  # the commands whose outcome is sent again until the hub hears it
         self.over = threading.Event()
         self._reports = threading.Lock()  # one at a time, so an older look never comes after a newer one
         self._turns: dict[str, threading.Lock] = {}
@@ -237,6 +243,8 @@ class Runner:
         self._projects: list[Row] = []
         self._words: list[str] = []  # the needs the factory names, as its last answer gave them
         self._lean_since: float | None = None  # when the factory last refused the full report, if it did
+        # What the factory counts at work here, from its last answer to a report; None when it gave none
+        self._hub_busy: list[str] | None = None
         self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
         self._keys: set[str] = {config.key}  # every key this runner was given: none may reach its log
         self._held = threading.Lock()  # one thread at a time reads or adds to the keys
@@ -383,7 +391,7 @@ class Runner:
         pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:
-                jobs = self.post('take', {}, shaped=is_jobs)
+                jobs = self.post('take', {'commands': self._commands_held()}, shaped=is_jobs)
                 pause = 1.0
                 if failing:
                     say('the factory answers again.')
@@ -407,11 +415,14 @@ class Runner:
         error, away, reason = '', False, ''
         with self._turns.setdefault(job.get('session', job['id']), threading.Lock()):
             try:
+                if job['kind'] in STARTS and installing.request() is not None:
+                    raise Leave()  # an install holds this machine: the factory offers the job on, after it
                 away = bool(self._kinds[job['kind']](job))
-            except Leave:  # this runner is over: nothing was said to the session, and the hub offers it on
-                if 'taken' in job:  # the stamp of this take: the hub may not know yet that it is over
+            except Leave:  # nothing was said to the session, and the hub offers the job on
+                if 'taken' in job:  # the stamp of this take: the hub may not know yet that it is left
                     self._jobs[job['id']] = {'left': job['taken']}
                     self._finished(job['id'])
+                self._jobs.pop(job['id'], None)  # not taken here any more: the next offer of it is run
                 return
             except (
                 Exception
@@ -429,7 +440,10 @@ class Runner:
                     self.tell(job['session'], {'away': False})  # nothing of it runs elsewhere: it failed here
             if error and self.over.is_set() and job['kind'] in ('start', 'say'):
                 return  # cut off by this runner's own end: the next one is offered this again
-            self._jobs[job['id']] = {'error': error, 'away': away, 'reason': reason}
+            came = {'error': error, 'away': away, 'reason': reason}
+            if (result := self._results.pop(job['id'], None)) is not None:
+                came['result'] = result  # a command: its outcome is the job's, not the error of the runner
+            self._jobs[job['id']] = came
             self._finished(job['id'])  # before the next job, such as a stop: else the hub hears that first
 
     def _reason_of(self, job: Row, text: str) -> str:
@@ -439,13 +453,87 @@ class Runner:
         return agent.reason_of(text) if agent else ''
 
     def _finished(self, id: str) -> None:
-        """Tells what came of a job. When this gets lost the hub offers the job again, and hears it then."""
+        """Tells what came of a job. When this gets lost the hub offers the job again, and hears it then. A
+        command is never offered again, so its outcome is sent again from here until the hub hears it."""
+        if not self._tell(id) and self._jobs[id].get('result') is not None:
+            self._report_again(id)
+
+    def _tell(self, id: str) -> bool:
+        """Sends what came of a job once. True when the hub heard it, or there is nothing to tell."""
         if (came := self._jobs[id]) is None:
-            return
+            return True
         try:
             self.post(f'jobs/{id}', came)
         except (httpx.HTTPError, Refused) as problem:
             say(f'could not report a job: {plain(problem)}')
+            return False
+        if came.get('result') is not None:  # handed in: a later runner does not hand it in again
+            command.reported(command.folder_of(self.config.root, id))
+        return True
+
+    def _report_again(self, id: str) -> None:
+        """A command's outcome the hub did not hear, sent again from a thread of its own, with a pause that
+        doubles up to a minute, until the hub hears it or this runner is over. A restart hands it in too."""
+        if id in self._resending:
+            return
+        self._resending.add(id)
+        threading.Thread(target=self._resend, args=(id,), daemon=True).start()
+
+    def _resend(self, id: str) -> None:
+        pause = REPORT_PAUSE
+        try:
+            while not self.over.wait(pause):
+                if self._tell(id):
+                    return
+                pause = min(pause * 2, 60)
+        finally:
+            self._resending.discard(id)
+
+    def _command(self, job: Row) -> None:
+        """A command of a project, run here with no session, in a fresh checkout of its branch. The job says
+        the command's outcome (runner/command.py)."""
+        folder, checkout = command.folder_of(self.config.root, job['id']), None
+        command.begin(folder)  # first: a runner stopped from here on leaves it (command.resume)
+        try:
+            its = next((one for one in self._projects if one['id'] == job['project']), None)
+            if its is None:
+                raise Refused(f'This machine does not work on {job["project"]}.')
+            ref = job.get('ref') or job['base']  # a phase's command may name the branch it runs in (KAI-321)
+            checkout = self.spaces.for_once(its['id'], its['repo'], ref, command.PREFIX + job['id'])
+            if job.get('commit'):  # a step after another runs on the exact commit that one passed (KAI-316)
+                self.spaces.check_out(checkout, job['commit'])
+            spec = {**job, 'job': job['id'], 'commit': self.spaces.commit_of(checkout)}
+            proc = command.start(folder, checkout, spec, self.config.session_environment())
+            result = command.wait(folder, proc)
+        except Exception as problem:  # it never started: could not run, and why
+            result = {
+                'outcome': 'could not run',
+                'sentence': plain(problem)[:500],
+                'output': '',
+                'commit': '',
+            }
+        if checkout is not None:
+            self.spaces.throw_away(checkout)
+        command.keep(folder, result)  # so that the next runner hands it in, if this one's report is lost
+        self._results[job['id']] = result
+
+    def _commands_held(self) -> list[str]:
+        """The commands this runner holds: a folder of one that is not yet handed in. The hub does not offer
+        them again; any other command it took and got no answer for is offered again."""
+        return [folder.name for folder in command.unreported(self.config.root)]
+
+    def _hand_in_unreported(self) -> None:
+        """Commands an earlier runner of this machine started and did not hand in: they are waited for, and
+        their outcome is handed in now. None is started again."""
+        for folder in command.unreported(self.config.root):
+            threading.Thread(target=self._hand_in, args=(folder,), daemon=True).start()
+
+    def _hand_in(self, folder: Path) -> None:
+        result = command.resume(folder)
+        if result is None:
+            return
+        self._jobs[folder.name] = {'error': '', 'away': False, 'reason': '', 'result': result}
+        self._finished(folder.name)
 
     def _start(self, job: Row) -> None:
         self._give(self._open(job, first=job['prompt']), job['prompt'], job['id'])
@@ -461,7 +549,8 @@ class Runner:
         if not running.say(text, job):
             self.running.pop(running.id, None)
             running.stop()
-            raise Refused(running.why() or 'The program was gone before it heard anything.')
+            why = running.why()
+            raise Refused(why or 'The program was gone before it heard anything.', why=running.reason(why))
 
     def _stop(self, job: Row) -> bool:
         """Whether it was only asked to stop: its work goes on outside this machine until it heard that."""
@@ -638,7 +727,24 @@ class Runner:
                     # its traceback too, once: a fault that keeps coming is not written again
                     self._fault(problem)
                 failing = True
+                self._hub_busy = None  # what the factory counted is not known now
+            self._say_status()
             self.over.wait(REPORT)
+
+    def _say_status(self) -> None:
+        """While an install holds this machine: what is in a turn here, for the install to wait for. The
+        factory's count when it answered, else the sessions this runner sees in a turn."""
+        if installing.request() is None:
+            return
+        if self._hub_busy is not None:
+            busy, answered = self._hub_busy, True
+        else:
+            busy, answered = (
+                [r.id for r in list(self.running.values()) if r.alive and r.quiet_since is None],
+                False,
+            )
+        with contextlib.suppress(OSError):
+            installing.say_status(busy, answered)
 
     def about(self) -> Row:
         offered = self.agents
@@ -668,7 +774,10 @@ class Runner:
             told, looked = {**self.about(), 'branches': self._branches()}, time.time()
             if (others := self._others()) is not None:
                 told |= {'sessions': others, 'looked': looked}
+            if (hold := installing.request()) is not None:
+                told['installing'] = hold  # the factory gives no new work here meanwhile, and says why
             told = self._post_report(told)
+            self._hub_busy = told.get('busy') if type(told.get('busy')) is list else None
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
             self._words = _words_of(told)
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
@@ -805,6 +914,7 @@ class Runner:
 
     def _run(self) -> None:
         self._sweep()
+        self._hand_in_unreported()
         pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:

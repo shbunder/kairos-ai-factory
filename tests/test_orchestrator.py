@@ -172,7 +172,8 @@ def test_an_agent_called_product_is_a_worker_as_any_other(store: Store, box: str
     one = floor_sessions.start(store, OWNER, box, 'T-1')
     assert one['role'] == 'product' and one['lead_of'] is None
     worker = Who('agent', 'product', box, one['id'])
-    assert tickets_move.move(store, worker, box, 'T-1', 'building')['state'] == 'building'
+    with pytest.raises(Refused, match='An agent does not move it'):
+        tickets_move.move(store, worker, box, 'T-1', 'building')
     with pytest.raises(Refused, match='hand out work'):
         floor_sessions.start(store, worker, box, 'T-1')
 

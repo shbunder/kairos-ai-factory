@@ -28,3 +28,12 @@ export const labelOf = (machines, machine, agent) => {
 // What an empty choice of a session on the Horae comes to. A session on the Horae offers machines only: it needs
 // the factory's tools, so it never runs in a place outside its machine.
 export const HORAE_DEFAULT = 'Kairos picks one that is on and takes the project';
+
+// The first page's words for the sessions at work in a place outside their machine, now: '' when none is. Each
+// place is named once, as the session shows it, without the machine it goes through.
+export const outsideWords = (sessions) => {
+  const outside = sessions.filter((s) => s.place);
+  if (!outside.length) return '';
+  const where = [...new Set(outside.map((s) => s.place.replace(/, through .*$/, '')))].join(', ');
+  return `${outside.length} ${outside.length === 1 ? 'session is' : 'sessions are'} in ${where}. `;
+};

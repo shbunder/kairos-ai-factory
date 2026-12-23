@@ -623,6 +623,22 @@ def git_sites(source: str) -> dict[str, tuple[int, bool, str]]:
     return {key: value for key, value in found.items() if value[0]}
 
 
+def test_a_command_step_is_checked_out_on_exactly_the_commit_it_is_given(
+    spaces: tuple[Workspaces, str, Path],
+) -> None:
+    """A step after another runs on the commit that step passed (KAI-316): the runner puts its copy on that
+    commit, and refuses one its clone does not have, so the step does not run on anything else."""
+    ws, remote, _ = spaces
+    folder = ws.for_once(PROJECT, remote, 'main', 'S-4')
+    first = ws.commit_of(folder)
+    git(folder, 'commit', '-q', '--allow-empty', '-m', 'later')
+    assert ws.commit_of(folder) != first
+    ws.check_out(folder, first)
+    assert ws.commit_of(folder) == first
+    with pytest.raises(Refused):
+        ws.check_out(folder, '0' * 40)
+
+
 def test_every_git_call_names_the_git_folder_it_owns() -> None:
     """A git call of the runner names the git folder the runner owns, with --git-dir: a `-C` is the
     folder of a session's own `.git`. Each place is named with its reason and how many git programs

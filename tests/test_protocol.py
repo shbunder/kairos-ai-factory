@@ -87,6 +87,7 @@ def test_the_report_shape_reminds_of_the_protocol(store: Store) -> None:
     fields = {
         'name', 'kind', 'version', 'system', 'runner', 'protocol', 'trouble', 'agents', 'where', 'room',
         'horae', 'plan', 'windows', 'signed_in_until', 'setup', 'repos', 'run_as', 'account', 'has',
+        'installing',  # an install's hold: an older hub ignores it, and the runner refuses starts itself
     }  # fmt: skip
     assert set(machines._REPORT) == fields, (
         'The fields of a runner report changed. If hub and runner would now misunderstand each other, raise '

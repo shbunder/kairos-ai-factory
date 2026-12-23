@@ -34,7 +34,9 @@ READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
 # A challenger has no tool of Claude Code's own: no file, shell or web tool. Its files come from one MCP
 # server, which serves one commit of the repository and nothing else (see reading.py). "" is none.
 CHALLENGER_TOOLS = ''
-# Where the plugin comes from, and the name it has once it is there.
+# Where the plugin comes from, and the name it has once it is there. The marketplace is listed from main, but
+# the plugin it installs is the commit that its entry names in .claude-plugin/marketplace.json, so what lands
+# on main does not become hooks by itself: a new plugin is a new commit named there.
 MARKETPLACE = 'shbunder/kairos-ai-factory'
 MARKETPLACE_NAME = 'kairos'
 PLUGIN = f'kairos@{MARKETPLACE_NAME}'

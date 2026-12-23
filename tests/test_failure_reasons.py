@@ -108,7 +108,13 @@ def test_a_failure_that_passes_is_tried_again_by_one_press_only(go: Callable[...
         floor_sessions.retry(it.store, OWNER, id)
     assert len(on_ticket(it)) == 2
     it.reaches(again['id'], 'working')
-    until(lambda: len(it.started()) == 1)  # one program, for one press
+
+    # The programs of the retry only: the failed session may have begun to start its own.
+    def launched() -> list[Row]:
+        return [one for one in it.started() if again['id'] in one['args']]
+
+    until(launched)  # the retry's program is started, as it is told to
+    assert len(launched()) == 1  # one program, for one press
 
 
 def test_a_retry_keeps_the_limits_of_a_start(go: Callable[..., Floor]) -> None:

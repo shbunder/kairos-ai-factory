@@ -13,6 +13,7 @@ from kairos import (
     asks,
     bring,
     byhand,
+    changeover,
     clock,
     crew,
     decisions,
@@ -30,6 +31,7 @@ from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
 from kairos.floor import ceilings, orchestrator, rules, shared
+from kairos.floor import commands as floor_commands
 from kairos.floor import handout as floor_handout
 from kairos.floor import machines as floor_machines
 from kairos.floor import place as floor_place
@@ -122,13 +124,57 @@ def _share_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return {'shares': floor_handout.report(store)}
 
 
+def _changeover_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    """The change-over of a project to phases of steps: the table the owner sees, the switch on it, and its
+    undo (changeover.py)."""
+    owner = _owner(door)
+
+    @hub.get('/api/projects/{project}/changeover')
+    def changeover_table(project: str, who: Who = owner) -> Row:
+        """What the change-over of the project would be now, state by state, with its digest."""
+        return changeover.table(store, project)
+
+    @hub.post('/api/projects/{project}/changeover')
+    def changeover_do(project: str, told: Json, who: Who = owner) -> Row:
+        """The owner switches the project on the table it was shown (`shown`: its digest), or takes it back
+        (`do`: switch or undo)."""
+        given = only(told, {'do': str, 'shown': str})
+        if given.get('do') == 'undo':
+            return changeover.undo(store, who, project)
+        if given.get('do') == 'switch':
+            return changeover.switch(store, who, project, given.get('shown', ''))
+        raise Refused('do is switch or undo.')
+
+
+def _command_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    """The owner's commands of a project: run once, and what they gave (floor/commands.py)."""
+    owner = _owner(door)
+
+    @hub.post('/api/projects/{project}/commands')
+    def run_command(project: str, told: Json, who: Who = owner) -> Row:
+        """The owner runs a command of the project once, on a machine that takes it (floor/commands.py)."""
+        given = only(told, {'command': str, 'minutes': int, 'tickets': str, 'branches': str})
+        return floor_commands.ask(
+            store, project, given.get('command', ''), given.get('minutes'), given.get('tickets', ''),
+            given.get('branches', ''),
+        )  # fmt: skip
+
+    @hub.get('/api/projects/{project}/commands')
+    def commands_run(project: str, who: Who = owner) -> list[Row]:
+        """What the commands of a project gave, newest first. Only the owner sees them."""
+        return floor_commands.listed(store, project)
+
+
 def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
     person = _person(door)
 
     @hub.get('/api/overview')
     def overview(who: Who = person) -> Row:
-        machines = floor_machines.machines_for(store, who)
+        kept = floor_commands.kept_by_machine(store, who)  # the hours command lines keep on each machine
+        machines = [
+            {**one, 'kept': kept.get(one['id'], [])} for one in floor_machines.machines_for(store, who)
+        ]
         return {
             'me': {'owner': who.owner, 'name': who.name, 'id': who.people[0] if who.people else ''},
             'projects': [

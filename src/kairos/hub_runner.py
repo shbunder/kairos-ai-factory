@@ -6,17 +6,17 @@ import time
 import unicodedata
 import uuid
 from collections.abc import Callable
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Body, Depends, FastAPI, Request
 
 from kairos import asks, needs, projects, tickets
 from kairos.door import Door
 from kairos.errors import Refused
+from kairos.floor import commands, shared
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
 from kairos.floor import sessions as floor_sessions
-from kairos.floor import shared
 from kairos.hub_common import LONGEST_ASK, Json, _runner
 from kairos.store import Row, Store, now
 from kairos.who import Who
@@ -47,6 +47,17 @@ def _stamp(told: Json) -> float | None:
     if isinstance(told['left'], bool) or not isinstance(told['left'], (int, float)):
         raise Refused('A job a runner leaves names the time it was taken.', 400)
     return float(told['left'])
+
+
+def _commands_held(told: dict[str, Any]) -> list[str] | None:
+    """The ids of the commands a runner holds, sent with its take (`commands`), or None when it sends none: a
+    take of an older runner says nothing of them. Anything else is refused."""
+    if 'commands' not in told:
+        return None
+    held = told['commands']
+    if type(held) is not list or not all(type(one) is str for one in held):
+        raise Refused('The commands a runner holds are a list of job ids.', 400)
+    return held
 
 
 def _over_route(hub: FastAPI, takes: Takes, known: Any) -> None:
@@ -80,18 +91,26 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def report(told: Json, name: str = known) -> Row:
         floor_machines.check_version(store, name, told)
         floor_sessions.report(store, name, told)
-        return {'repos': _repos(store), 'words': needs.in_use(store)}
+        return {
+            'repos': _repos(store),
+            'words': needs.in_use(store),
+            'busy': floor_sessions.busy(store, name),  # what an install on this machine waits for
+        }
 
     @hub.post('/api/runner/take')
-    async def take(request: Request, name: str = machine) -> list[Row]:
+    async def take(
+        request: Request, told: Annotated[dict[str, Any] | None, Body()] = None, name: str = machine
+    ) -> list[Row]:
         """Waits up to twenty seconds for work, so a job starts at once without asking all the time. Only the
-        newest call of a machine gets work: an older one gives up (see `Takes`)."""
+        newest call of a machine gets work: an older one gives up (see `Takes`). `commands`: the commands the
+        runner holds; a take without it holds none known, so no command taken before is offered again."""
         until = time.monotonic() + 20
         mine = takes.begin(name)
+        held = _commands_held(told or {})
         while mine():  # looks again at least once a second: a newer call of the machine gives this one up
             after = store.count
             await asyncio.to_thread(door.who, request)  # its key may have ended while it waited
-            jobs = await asyncio.to_thread(floor_jobs.take, store, name, mine)
+            jobs = await asyncio.to_thread(floor_jobs.take, store, name, mine, held)
             if jobs or store.over or time.monotonic() > until or not mine():
                 return jobs
             await asyncio.to_thread(store.wait, after, min(1.0, max(0.1, until - time.monotonic())))
@@ -101,8 +120,16 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def finished(id: str, told: Json, name: str = machine) -> Row:
         reason = str(told.get('reason') or '')
         left = _stamp(told)  # a runner over before the job would start: the stamp of the take it leaves
+        result = commands.checked(told.get('result'))  # a command's outcome, when it ran
         floor_jobs.finished(
-            store, name, id, str(told.get('error', '')), told.get('away') is True, reason, left
+            store,
+            name,
+            id,
+            str(told.get('error', '')),
+            told.get('away') is True,
+            reason,
+            left,
+            result=result,
         )
         return {'ok': True}
 

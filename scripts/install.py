@@ -5,10 +5,16 @@ Each version has a tool folder of its own, made at its final path under
 start `~/.local/bin/kairos`, a link into one of those folders. Changing that link is the only step that
 changes what runs: one atomic rename.
 
-`install`: the folder must be clean and exactly at origin/main, and `make check` must pass. Then the data is
-copied (nothing in it is changed), and the commit is built with the versions uv.lock names into a new folder.
-The new folder is checked (`kairos --version` gives the commit, and the hub can be imported). Only then is the
-link moved to it, and the hub and the runner are restarted. The folder the link pointed to is the version
+`install`: the folder must be clean and exactly at origin/main. From then on this machine is held: the install
+writes a hold file, which the runner on this machine reads, passes to the factory, and obeys: no new program
+starts here and no words go to a running one, and the ticket says why. The hold is renewed while the install
+runs, and it ends with the install, however that goes. Then `make check` must pass, and the data is copied
+(nothing in it is changed), and the commit is built with the versions uv.lock names into a new folder. The new
+folder is checked (`kairos --version` gives the commit, and the hub can be imported). Before the link is
+moved, the install waits until the runner says that no session here is in a turn (a session that waits for a
+person holds nothing up). It waits at most the time given with `--wait MINUTES` (30 when not given). Then it
+says what is still at work and stops, unless `--go-on` says to switch anyway. Only then is the link moved to
+the new folder, and the hub and the runner are restarted. The folder the link pointed to is the version
 before: `back` moves the link back to it.
 
 `back`: the link moves to the version before the one in use, and the hub and the runner are restarted. That
@@ -26,16 +32,21 @@ sign-in.
 
 import contextlib
 import fcntl
+import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import uuid
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 RESTART = 'systemctl --user try-restart kairos-hub kairos-runner'
@@ -48,6 +59,17 @@ LINK = (
 )  # what the hub and the runner start: moved to switch versions
 UNFINISHED = '.unfinished'  # a folder in VERSIONS beside its name while it is being made
 KEEP = 3  # the newest versions kept, besides the one in use and the one before it
+HOLD = (
+    STATE / 'hold.json'
+)  # the hold of an install: the runner on this machine reads it (runner/installing.py)
+STATUS = STATE / 'status.json'  # what the runner says is in a turn here, while the hold stands
+LEASE = 60.0  # a hold stands this long after its last renewal: a killed install holds nothing for longer
+RENEW = 5.0  # how often the hold is renewed while the install runs
+ANSWER = 60.0  # the runner has this long to say what is at work, after the hold begins
+POLL = 1.0
+WAIT = 30  # minutes the install waits for the sessions at work, when `--wait` does not say otherwise
+RUNNER_CONFIG = Path(os.environ.get('KAIROS_RUNNER', '~/.config/kairos/runner.toml')).expanduser()
+USAGE = 'Use: install [--wait MINUTES] [--go-on], or back.'
 COPY = (
     'import sys\n'
     'from pathlib import Path\n'
@@ -62,15 +84,40 @@ class Stop(Exception):
 
 def main(argv: list[str]) -> None:
     try:
-        if argv == ['install']:
-            install()
+        if argv[:1] == ['install']:
+            wait, go_on = _install_args(argv[1:])
+            install(wait, go_on)
         elif argv == ['back']:
             back()
         else:
-            raise Stop('Use: install, or back.')
+            raise Stop(USAGE)
     except Stop as stop:
         print(stop, file=sys.stderr)
         sys.exit(1)
+
+
+def _install_args(args: list[str]) -> tuple[float, bool]:
+    """The seconds the install waits for the work at work, and whether it switches anyway after that."""
+    wait, go_on = float(WAIT), False
+    while args:
+        word = args.pop(0)
+        if word == '--go-on':
+            go_on = True
+        elif word == '--wait' and args:
+            try:
+                wait = float(args.pop(0))
+            except ValueError:
+                raise Stop(USAGE) from None
+            if wait < 0:
+                raise Stop(USAGE)
+        else:
+            raise Stop(USAGE)
+    return wait * 60, go_on
+
+
+def _ended(*_: object) -> None:
+    """SIGTERM ends an install as an error does: the hold goes with it."""
+    raise Stop('The install was stopped: nothing more was changed, and the hold on this machine is gone.')
 
 
 NO_CHROMIUM = 'no Chromium that starts here'  # what make check says when the page tests cannot run (KAI-247)
@@ -100,43 +147,130 @@ def _run_check() -> None:
     )
 
 
-def install() -> None:
+def install(wait: float, go_on: bool) -> None:
     with _locked():
         _git('fetch', 'origin')
         head = _git('rev-parse', 'HEAD')
         _must_be_main(head)
-        _run_check()  # before anything is changed: a refusal here leaves the folders and the link as they are
-        _tidy()
-        # as build_version.py: the g keeps a commit of digits alone from losing its zeros (KAI-256)
-        version = f'0.2.{_git("rev-list", "--count", "HEAD")}+g{head[:7]}'
-        BEFORE.mkdir(parents=True, exist_ok=True)
-        BEFORE.chmod(0o700)
-        work = Path(tempfile.mkdtemp(prefix='build-', dir=STATE))
-        try:
-            constraints = work / 'constraints.txt'
-            _uv('export', '--locked', '--no-dev', '--no-hashes', '--no-emit-project', '--format',
-                'requirements-txt', '-o', str(constraints), cwd=ROOT)  # fmt: skip
-            wheel = _build(work, version)
-            _break_at('data')
-            if (_data() / 'kairos.sqlite').is_file():
-                _uv('run', '--locked', 'python', '-c', COPY, str(_data()), str(BEFORE), cwd=ROOT)
-            target = _make_version(wheel, constraints, version)
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-        before = _in_use()  # the version in use now: the one before the new one, whatever kind it is
-        _break_at('switch')
-        _switch(target)
-        _prune(target, before)
-        _break_at('restart')
-        restarted = _restart()
-        print(
-            f'Installed Kairos {version} ({_folder_of(target).name}). The version before it, '
-            f'{before or "none"}, is kept: `make back` puts it back.'
-        )
-        if not restarted:
-            raise Stop(
-                'Kairos is installed, but the restart did not work: start the hub and the runner by hand.'
+        signal.signal(signal.SIGTERM, _ended)
+        with _Hold() as hold:  # from here no new work starts on this machine, until the install is over
+            # before anything is changed: a refusal here leaves the folders and the link as they are
+            _run_check()
+            _tidy()
+            # as build_version.py: the g keeps a commit of digits alone from losing its zeros (KAI-256)
+            version = f'0.2.{_git("rev-list", "--count", "HEAD")}+g{head[:7]}'
+            BEFORE.mkdir(parents=True, exist_ok=True)
+            BEFORE.chmod(0o700)
+            work = Path(tempfile.mkdtemp(prefix='build-', dir=STATE))
+            try:
+                constraints = work / 'constraints.txt'
+                _uv('export', '--locked', '--no-dev', '--no-hashes', '--no-emit-project', '--format',
+                    'requirements-txt', '-o', str(constraints), cwd=ROOT)  # fmt: skip
+                wheel = _build(work, version)
+                _break_at('data')
+                if (_data() / 'kairos.sqlite').is_file():
+                    _uv('run', '--locked', 'python', '-c', COPY, str(_data()), str(BEFORE), cwd=ROOT)
+                target = _make_version(wheel, constraints, version)
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+            before = _in_use()  # the version in use now: the one before the new one, whatever kind it is
+            _wait_for_quiet(hold.since, wait, go_on)
+            _break_at('switch')
+            _switch(target)
+            _prune(target, before)
+            _break_at('restart')
+            restarted = _restart()
+            print(
+                f'Installed Kairos {version} ({_folder_of(target).name}). The version before it, '
+                f'{before or "none"}, is kept: `make back` puts it back.'
             )
+            if not restarted:
+                raise Stop(
+                    'Kairos is installed, but the restart did not work: start the hub and the runner by hand.'
+                )
+
+
+class _Hold:
+    """The hold of this install on this machine: nothing new starts here while it stands. It is renewed in the
+    background, so a long check or build keeps it. It ends when the install ends, however that goes; an
+    install that was killed leaves a lease that runs out by itself."""
+
+    def __init__(self) -> None:
+        self.since = 0.0
+        self._done = threading.Event()
+        self._renewing = threading.Thread(target=self._renew, daemon=True)
+
+    def __enter__(self) -> '_Hold':
+        self.since = time.time()
+        self._write()
+        self._renewing.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._done.set()
+        self._renewing.join()
+        with contextlib.suppress(FileNotFoundError):
+            HOLD.unlink()
+
+    def _renew(self) -> None:
+        while not self._done.wait(RENEW):
+            self._write()
+
+    def _write(self) -> None:
+        _write_json(HOLD, {'since': self.since, 'lease': time.time() + LEASE})
+
+
+def _wait_for_quiet(since: float, wait: float, go_on: bool) -> None:
+    """Returns when the runner on this machine says, after the hold began, that no session here is in a turn.
+    It waits at most `wait` seconds. Then it says what is still at work and stops, unless `go_on` says to
+    switch anyway. A machine with no runner set up here has nothing at work, and nothing to wait for."""
+    deadline = time.time() + wait
+    while True:
+        told = _status_since(since)
+        if told is not None and told['answered'] and not told['busy']:
+            return
+        if told is None and not RUNNER_CONFIG.exists():
+            print('No runner is set up on this machine, so no session here is at work.')
+            return
+        if told is None and time.time() - since > ANSWER:
+            if go_on:
+                print('The runner on this machine did not say what is at work: switching anyway.')
+                return
+            raise Stop(
+                'The runner on this machine did not say what is at work within a minute, so nothing was '
+                'installed. Start it, or run the install again with ARGS="--go-on".'
+            )
+        if time.time() >= deadline:
+            busy = told['busy'] if told else []
+            named = ', '.join(busy) if busy else 'nothing the runner has named'
+            if go_on:
+                print(f'Switching anyway, with {named} still at work.')
+                return
+            raise Stop(
+                f'Still at work after {wait / 60:g} minutes: {named}. Nothing was switched, so the sessions '
+                'go on. Run the install again with a longer --wait, or with --go-on to switch anyway.'
+            )
+        time.sleep(POLL)
+
+
+def _status_since(since: float) -> dict[str, Any] | None:
+    """What the runner said after the hold began, or None when it has said nothing since."""
+    try:
+        told = json.loads(STATUS.read_text())
+    except (OSError, ValueError):
+        return None
+    if type(told) is not dict or type(told.get('at')) not in (int, float) or told['at'] < since:
+        return None
+    busy = told.get('busy')
+    if type(busy) is not list:
+        return None
+    return {'answered': told.get('answered') is True, 'busy': [str(one) for one in busy]}
+
+
+def _write_json(path: Path, told: dict[str, Any]) -> None:
+    fresh = path.with_suffix('.new')
+    fresh.write_text(json.dumps(told))
+    fresh.replace(path)  # one rename: a reader never sees half of it
 
 
 def back() -> None:

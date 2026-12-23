@@ -25,7 +25,7 @@ const ticket = { key: 'T-1', type: 'story',
   title: 'A ticket with a fairly long title that runs on for a while',
   state: 'building', priority: 3, version: 1, body: 'Some text.', done_when: '', branch: '',
   session: null, area: '', milestone: '', assignee: '', has: null, blocked_by: [],
-  waits_for: [], sessions: [], unproven: {}, needs_test: 0, activity: [], at_ceiling: 0,
+  waits_for: [], sessions: [], unproven: {}, needs_test: 0, activity: [], results: [], at_ceiling: 0,
   why: null, created: 0, updated: 0, time: __TIME__ };
 const weeks = [{ week: '2026-12-14', working: 3725, checks: 712, waiting: 2430, held: 300,
     gap: 0 },

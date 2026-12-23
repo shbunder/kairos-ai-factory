@@ -98,11 +98,22 @@ def waits(store: Store, id: str, *kinds: str) -> bool:
     return bool(of_session(store, id, OFFERED, kinds or KINDS))
 
 
-def offered(store: Store, machine: str, since: float) -> list[Row]:
+def offered(store: Store, machine: str, since: float, held: Iterable[str] | None = None) -> list[Row]:
     """What this machine is to take. Once more what it took before `since` and said nothing about: the answer
-    to it may have got lost on the way."""
+    to it may have got lost on the way. A command is taken again only when the machine says it does not hold
+    it: `held` is what the runner says it has (its folders of commands, runner/command.py). None, when the
+    runner says nothing of it, means no command is taken again. A held command may be running, and a second
+    run would repeat it (floor/commands.py)."""
     which = f'state IN {marks(OFFERED)} OR (state IN {marks(IN_HAND)} AND taken < ?)'
-    return store.all(f'SELECT * FROM jobs WHERE machine = ? AND ({which}) ORDER BY rowid', machine, since)  # noqa: S608 - our own words
+    rows = store.all(f'SELECT * FROM jobs WHERE machine = ? AND ({which}) ORDER BY rowid', machine, since)  # noqa: S608 - our own words
+    if held is None:
+        return [row for row in rows if not (row['kind'] == 'command' and row['state'] in IN_HAND)]
+    have = set(held)
+    return [
+        row
+        for row in rows
+        if not (row['kind'] == 'command' and row['state'] in IN_HAND and row['id'] in have)
+    ]
 
 
 def over(store: Store, id: str) -> None:
@@ -115,7 +126,8 @@ def restart(store: Store, machine: str) -> None:
     that it is not known that it got lost, and only what was in hand is offered again."""
     states = marks((*IN_HAND, GIVEN))
     which = (
-        f'JOIN sessions s ON s.id = j.session WHERE j.machine = ? AND j.state IN {states} ORDER BY j.rowid'
+        f'JOIN sessions s ON s.id = j.session WHERE j.machine = ? AND j.state IN {states}'
+        " AND j.kind != 'command' ORDER BY j.rowid"  # a command that runs goes on: its runner finds it again
     )
     here = store.all(f'SELECT j.*, s.away FROM jobs j LEFT {which}', machine)  # noqa: S608 - our own words
     happens(store, 'restart', [job for job in here if job['state'] != GIVEN or not job['away']])

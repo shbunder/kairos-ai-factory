@@ -133,6 +133,8 @@ make install
 
 It refuses a folder that is not clean, or whose commit is not exactly `refs/remotes/origin/main` after a fetch, and says what to do about it. Files that are not shown by git's settings count too: an untracked file always refuses it. A detached checkout exactly at `origin/main` is accepted. Then it runs `make check`, and installs nothing if that fails: it changes nothing before the check has passed. On a machine where no Chromium starts, `make check` fails with the sentence that says so, and the install shows that sentence as the reason; set `KAIROS_CHROME` or `LD_LIBRARY_PATH` for the browser, then run it again. It installs with the versions `uv.lock` names, not with newer ones, and refuses a build that holds a file git does not track. The version is the count of commits and the commit itself, such as `0.2.308+g6bbb348` (the `g` keeps a commit of digits alone from losing its leading zeros, as uv would do), so a version from a branch cannot pass for main's: `kairos --version` says it. A copy installed from a git address says its commit too, and is not `.dirty`: the file uv leaves in its own checkout is not a change.
 
+Once the folder is accepted, the install holds this machine: nothing new starts on it, and no words go to a running session, until the install is over. The ticket says why, on the page. The hold is kept while the install runs, and it ends when the install ends, also when that fails; an install that was killed leaves a hold that runs out by itself, within a minute. Before the new version is switched on, the install waits until the runner on this machine says that no session here is in a turn: a session that waits for you to answer holds nothing up. It waits 30 minutes at most. Give another time with `make install ARGS="--wait 10"` (minutes), or switch at once with `make install ARGS="--go-on"`. When the time is up and work is still going, the install says what is still at work and does not switch, so the sessions go on; `--go-on` switches anyway, and breaks them off. A machine with no runner set up has nothing to wait for.
+
 Each version gets a folder of its own under `~/.local/state/kairos/install/versions`, made at the place where it stays and never written to again. The new folder is checked first: the program starts and says its commit, and the hub can be imported. Only then is `~/.local/bin/kairos`, the program that the hub and the runner start, moved to it, with one rename. Then the hub and the runner are restarted. If the restart fails, the install is still in place, the command says so, and it exits with an error: start the hub and the runner by hand.
 
 The version it replaces is kept: it is the version before. To put that one back, run this in the same folder, and the hub and the runner are restarted:
@@ -166,8 +168,26 @@ The plugin in Claude Code is apart from that, and does not renew itself. On each
 claude plugin marketplace update kairos && claude plugin update kairos@kairos
 ```
 
-Then open the Claude sessions there again, or type `/reload-plugins` in them. The first half fetches what is on the main branch; the second half alone finds nothing new. The plugin has no version number of its own: its version is the commit it came from, so nobody has to raise a number. After a change elsewhere in Kairos it is renewed too, and is then the same.
+Then open the Claude sessions there again, or type `/reload-plugins` in them. The first half fetches the marketplace from the main branch; the second half alone finds nothing new. The plugin is not what main holds: `.claude-plugin/marketplace.json` names the commit it is taken from (the `sha`), so what lands on main does not become hooks in a session by itself. A change to the plugin reaches the machines when that commit is moved to a reviewed one that has it. The plugin has no version number of its own: its version is that commit.
 
 Sessions at work stop with the runner and go on where they were when it is back.
 
 The page in your browser is the new one when you next load it, also behind a door that keeps files. A page that was left open says that there is a newer version, with a button that loads it.
+
+## Landing a branch
+
+A branch that a reviewer has read goes onto the main branch with one command, run in any checkout of Kairos:
+
+```sh
+make land BRANCHES="story/KAI-323"
+```
+
+Several names separated by spaces or commas land one after another. With no `BRANCHES`, the names come from `KAIROS_BRANCHES`. Each branch goes through the same steps, in a folder of its own that git makes at the newest `origin/main` and removes after:
+
+- it is merged onto that main, with a merge commit, and `make check` runs on the result;
+- when main moved meanwhile, the merge and the check are made again, three tries at most;
+- the commit that was checked is pushed to main as it is, and only as a fast-forward, so nothing already on main is overwritten.
+
+A branch that main holds already is skipped, and named, so starting the same command twice does no harm. A clash, a failed check, or a push that origin refuses lands nothing, and one sentence says why; the run then ends with a failure, and the branches named after it are not tried. When the cause lies outside the branch (origin cannot be reached, or main moved at every try), a file named by `KAIROS_RESULT` is written with `retry`, so whoever started it can start it again.
+
+The folder you run it in keeps its branch, its files and its commit, and no other folder changes. It never installs Kairos: `make install` stays a step of its own, for the owner. The project's landing setting `land` can say `make land`. The code is `scripts/land.py`, and the tests are in `tests/test_land.py`.

@@ -13,9 +13,10 @@ from typing import Any
 
 from kairos import asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
 from kairos.errors import Refused
+from kairos.floor import commands, phases, results
 from kairos.floor.ceilings import _check_day, _check_room
 from kairos.floor.machines import BEFORE, _kept, _see_branches, machines, one_machine
-from kairos.floor.place import _add_session, _check_agent, _place, _placed, let_on
+from kairos.floor.place import _add_session, _check_agent, _place_at, _placed, let_on
 from kairos.floor.rules import FREE, _count_wake, _plan_holds, why_not
 from kairos.floor.runs import _note_run
 from kairos.floor.scene import NO_TICKET, Scene, Wish
@@ -55,6 +56,18 @@ WHAT_TO_DO = {  # said under the reason, so they do not say it again
     'setting': 'Not tried again. Change the setting named above, then start the ticket again.',
     'other': 'Not tried again. Read the log of the session, then start the ticket again if that is right.',
 }
+
+
+def busy(store: Store, name: str) -> list[str]:
+    """The names of the sessions this machine runs that are in a turn now: what an install waits for. One that
+    waits for a person holds nothing up, so it is not in this list."""
+    rows = store.all(
+        "SELECT name FROM sessions WHERE machine = ? AND ours = 1 AND state IN ('starting', 'working')"
+        ' ORDER BY started LIMIT ?',
+        name,
+        SEEN,
+    )
+    return [row['name'] or 'a session' for row in rows] + commands.running(store, name)
 
 
 def hello(store: Store, name: str, told: Row) -> None:
@@ -352,9 +365,9 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
         if (why := why_not(here, wish)) and not (who.kind == KAIROS.kind and why.rule == FREE):
             raise Refused(why.told(who), 409)
         settings, role = here.settings, wish.role
-        place, _, choice = _place(here, wish)
+        place, agent, _, choice = _place_at(here, wish)
         branch = ticket['branch'] or f'story/{key}'
-        _add_session(store, who, id, project, place, role, f'{role} {key}', branch)
+        _add_session(store, who, id, project, place, role, f'{role} {key}', branch, agent=agent)
         tickets_claim.claim(store, OWNER, project, key, id, asked=who)
         taken_up = {'stopped': 0} if role in tickets.builder_roles(settings) else {}
         store.set('tickets', {'project': project, 'key': key}, branch=branch, **taken_up)
@@ -660,10 +673,18 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
         failed_for = MISSING
     # Failed while its program was not yet seen to work, and before it said anything: its start was refused.
     refused = int(state == 'failed' and one['state'] in ('queued', 'starting') and not one['said'])
+    phase = (
+        ''  # the state its ticket is in now: a session that could not run is tried again in the same phase
+    )
+    if one['project'] and one['ticket']:
+        ticket = store.one(
+            'SELECT state FROM tickets WHERE project = ? AND key = ?', one['project'], one['ticket']
+        )
+        phase = ticket['state'] if ticket else ''
     with store.change():
         store.set(
             'sessions', {'id': id}, state=state, waiting=why, away=0, updated=now(),
-            failed_for=failed_for, refused=refused,
+            failed_for=failed_for, refused=refused, phase=phase,
         )  # fmt: skip
         revoke(store, session=id)
         hearing.over(store, id)
@@ -675,6 +696,8 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
         if state == 'failed' and failed_for == 'setting' and one['project']:
             _refused(store, one, why)
         if one['project'] and one['ticket']:
+            results.settle(store, one, state, why, refused=bool(refused))  # a result, unless handed in
+            phases.step_ended(store, one)  # an agent's step of the ticket's phase is judged now (KAI-316)
             tickets_claim.release(store, one['project'], one['ticket'], id)
             itself = Who('agent', one['name'], one['project'], id)
             if state == 'failed':
@@ -765,6 +788,8 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         _hear_signs(store, id, news)
         _hear_address(store, id, news)
         _hear_lines(store, one, news)
+        if 'result' in news and one['state'] not in OVER:
+            results.hold(store, id, news['result'])  # the last turn's result: written when the session ends
         _hear_settled(store, one, news)
         state, waiting = _hear_away(store, one, news), _words(news.get('waiting'))
         if state == 'turn':

@@ -10,17 +10,22 @@ guide says the same in docs/how-it-works.md, *Where work runs*. Tests: tests/tes
 tests/test_where_runs.py.
 """
 
+from dataclasses import replace
+
 from kairos import asks, crew, hearing, needs, projects
 from kairos.errors import Refused
-from kairos.floor.machines import machines
-from kairos.floor.scene import Reason, Scene, Wish, _agent_full, _room, _takes
+from kairos.floor.machines import machines, one_machine
+from kairos.floor.scene import OUTSIDE, Reason, Scene, Wish, _agent_full, _outside_used, _room, _takes
 from kairos.floor.shared import apart, is_lead
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, Who
 
 
 def _placed(store: Store, one: Row, every: list[Row]) -> Row:
-    return {**one, 'place': _where_it_runs(store, one, every)}
+    """A session as the page shows it: where it runs, and its cost, which is None (not known) when the place
+    outside its machine gives none."""
+    cost = one['cost'] if one.get('costed', 1) else None
+    return {**one, 'place': _where_it_runs(store, one, every), 'cost': cost}
 
 
 def _pick_machine(store: Store, settings: Row, wish: str, role: str) -> str:
@@ -88,8 +93,11 @@ def _any_machine(
     """Any machine that is on, has the agent and every need. Else why there is none."""
     fit = [m for m in every if _has(m, words)]
     able = [m for m in fit if m['on'] and not _agent_on(m, settings, role, scheduled)[1]]
-    if able:
-        return able, ''
+    free = [m for m in able if not m['installing']]
+    if free:
+        return free, ''
+    if able:  # every one of them is under an install: the work waits for it
+        return [], _installing_text(able[0]['name'])
     agent = crew.program(settings, role)
     outside = next((m for m in fit if m['on'] and _far(m, agent)), None)
     if outside and _needs_tools(settings, role, scheduled):  # the only program is outside the machine
@@ -110,8 +118,17 @@ def _named_machine(
         return [], f'{chosen["name"]} does not have {_said_needs(words)}: it can start on a machine that has.'
     if not chosen['on']:
         return [], f'{chosen["name"]} is off: the ticket can start when it is on.'
+    if chosen['installing']:
+        return [], _installing_text(chosen['name'])
     why = _agent_on(chosen, settings, role, scheduled)[1]
     return ([], why) if why else ([chosen], '')
+
+
+def _installing_text(name: str) -> str:
+    return (
+        f'{name} is being installed, so nothing new starts there: the install waits for the sessions at work'
+        ' there to finish, then switches. The ticket can start when it is done.'
+    )
 
 
 def _far(machine: Row, agent: str) -> bool:
@@ -151,7 +168,9 @@ def _who_needs_tools(role: str) -> str:
 
 
 def _running_agent(store: Store, one: Row, settings: Row) -> str:
-    """The coding agent a session of the factory runs on its machine."""
+    """The coding agent a session of the factory runs on: the one it started with, else its machine's own."""
+    if one.get('agent'):
+        return one['agent']
     found = next((m for m in machines(store) if m['id'] == one['machine']), None)
     return (
         _agent_on(found, settings, one['role'], _scheduled(one))[0]
@@ -170,7 +189,10 @@ def _where_it_runs(store: Store, one: Row, every: list[Row]) -> str:
     found = next((m for m in every if m['id'] == one['machine']), None)
     if not (one['ours'] and one['role'] and one['project'] and found):
         return ''
-    agent = _agent_on(found, projects.get(store, one['project'])['settings'], one['role'], _scheduled(one))[0]
+    agent = (
+        one.get('agent')
+        or _agent_on(found, projects.get(store, one['project'])['settings'], one['role'], _scheduled(one))[0]
+    )
     if not _far(found, agent):
         return ''
     return f'{found["report"]["where"][agent]["place"]}, through {found["name"]}'
@@ -204,8 +226,13 @@ def _check_agent(store: Store, project: str, role: str) -> None:
 
 
 def _place(here: Scene, wish: Wish) -> tuple[str, Reason | None, str]:
-    """The machine this session goes to, why none, and the one sentence on the ticket that says the choice: of
-    those it may go to, the one `in_order` puts first with a place. Else why none."""
+    """The machine this session goes to, why none, and the one sentence on the ticket that says the choice."""
+    place, _, reason, choice = _place_at(here, wish)
+    return place, reason, choice
+
+
+def _place_at(here: Scene, wish: Wish) -> tuple[str, str, Reason | None, str]:
+    """`_place`, with the coding agent the session runs on: its machine's own, or the one outside it."""
     return here.once(_place_for, here, wish.machine, wish.role, wish.line is not None, _needs_of(here, wish))
 
 
@@ -254,30 +281,113 @@ def _chosen(place: Row, takes: list[Row], left: set[str], words: tuple[str, ...]
     return f'Runs on {name}: it is the only one that is on and takes this.'
 
 
+def _outside_sentence(place: Row, agent: str) -> str:
+    """The sentence on the ticket for a session that runs in a place outside its machine."""
+    return f'Runs in {place["report"]["where"][agent]["place"]}, through {place["name"]}.'
+
+
+def _may_outside(settings: Row, role: str, scheduled: bool, machine: str) -> bool:
+    """Whether this session may work in a place outside a machine when no machine has a free place: a worker
+    the owner allowed it (`cloud` in its settings), on a ticket, asked for no machine. The orchestrator, a
+    challenge and a session on a schedule need the factory's tools, which such a place does not have."""
+    if machine or scheduled or role == crew.CHALLENGER or crew.agent(settings, role)['lead']:
+        return False
+    return bool(crew.agent(settings, role)['cloud'])
+
+
+def _outside_agent(machine: Row) -> str:
+    """The coding agent of this machine that works outside it, if it offers one; else ''."""
+    return next((a for a in machine['report'].get('agents', []) if _far(machine, a)), '')
+
+
+def _outside_place(here: Scene) -> tuple[str, str, str, str]:
+    """The first machine, in order, with a free place outside it: (machine, agent, '', sentence). Else
+    (`'', '', why, '')`, the reason it waits there, in plain words."""
+    offers = [(m, _outside_agent(m)) for m in here.machines if m['on'] and not m['installing']]
+    offers = [(m, a) for m, a in offers if a and _takes(m, here.project['repo'])]
+    if not offers:
+        return '', '', 'No machine offers a place outside it: its runner.toml says which.', ''
+    free = {m['id']: OUTSIDE - here.once(_outside_used, here.store, m['id'], a) for m, a in offers}
+    by_id = {m['id']: (m, a) for m, a in offers}
+    for place in in_order([m['id'] for m, _ in offers], set(), set(), free):
+        if free[place] > 0:
+            machine, agent = by_id[place]
+            return place, agent, '', _outside_sentence(machine, agent)
+    machine, agent = offers[0]
+    where = machine['report']['where'][agent]['place']
+    told = ' and '.join(m['name'] for m, _ in offers)
+    return '', '', f'{where} is full too: its places through {told} are all taken.', ''
+
+
 def _place_for(
-    here: Scene, wish: str, role: str, scheduled: bool, words: tuple[str, ...]
-) -> tuple[str, Reason | None, str]:
-    able, why = _able_machines(here.machines, here.settings, wish, role, scheduled, words)
+    here: Scene, machine: str, role: str, scheduled: bool, words: tuple[str, ...]
+) -> tuple[str, str, Reason | None, str]:
+    """Where a session goes, and with which agent. Own machines first, as the owner's rules say: a machine
+    with a free place, else a place outside one when the worker may use it. A ticket with needs never goes
+    outside; the ticket says why, and when a place outside is allowed and cannot be used, says why too."""
+    place, agent, reason, text = _own_place(here, machine, role, scheduled, words)
+    if place or not _may_outside(here.settings, role, scheduled, machine):
+        return place, agent, reason, text
+    if words:
+        more = (
+            f'Not outside the machine: it needs {_said_needs(words)}, and a place outside has none of them.'
+        )
+        return '', '', _said_more(reason, more), ''
+    out, agent, why, sentence = _outside_place(here)
+    if out:
+        return out, agent, None, sentence
+    return '', '', _said_more(reason, why), ''
+
+
+def _said_more(reason: Reason | None, more: str) -> Reason:
+    """The reason the session waits, with one more sentence for the owner to read."""
+    if reason is None:  # a place was there, but it is not kept for a session outside
+        return Reason('room', more)
+    return replace(reason, text=f'{reason.text} {more}')
+
+
+def _own_place(
+    here: Scene, machine: str, role: str, scheduled: bool, words: tuple[str, ...]
+) -> tuple[str, str, Reason | None, str]:
+    """The machine of the agent this session runs on, its agent, why none, and the sentence that says the
+    choice: of those it may go to, the one `in_order` puts first with a place. Else why none."""
+    able, why = _able_machines(here.machines, here.settings, machine, role, scheduled, words)
     if why:
-        return '', Reason('machine', why), ''
+        return '', '', Reason('machine', why), ''
     takes = [m for m in able if _takes(m, here.project['repo'])]
     if not takes and not here.project['repo']:
         text = 'This project has no repository yet: the owner gives its address in the project settings.'
-        return '', Reason('repo', text), ''
+        return '', '', Reason('repo', text), ''
     if not takes:
         one = f'{able[0]["name"]} does not take' if len(able) == 1 else 'No machine that is on takes'
         text = f'{one} this project. The runner.toml on a machine says what it takes.'
-        return '', Reason('machine', text), ''
-    kept = set() if wish else here.once(_kept_now, here.store)  # the owner's machine is not kept for others
-    far = {m['id'] for m in takes if _far(m, crew.program(here.settings, role))}
-    free = {m['id']: _free(here.store, m['id']) for m in takes}
+        return '', '', Reason('machine', text), ''
+    kept = (
+        set() if machine else here.once(_kept_now, here.store)
+    )  # the owner's machine is not kept for others
+    agent = {m['id']: _agent_on(m, here.settings, role, scheduled)[0] for m in takes}
+    far = {m['id'] for m in takes if _far(m, agent[m['id']])}
+    free = {
+        m['id']: OUTSIDE - here.once(_outside_used, here.store, m['id'], agent[m['id']])
+        if m['id'] in far
+        else _free(here.store, m['id'])
+        for m in takes
+    }
     order = in_order([m['id'] for m in takes], kept, far, free)
     left = {m['id'] for m in takes if m['id'] in kept and m['id'] not in order}  # kept, and not to be taken
     by_id = {m['id']: m for m in takes}
     for place in order:
-        if not here.once(here.places_taken, place):
-            return place, None, _chosen(by_id[place], takes, left, words, bool(wish))
-    return '', _waiting_for(here, takes, order, left, words), ''
+        taken = (
+            here.outside_taken(place, agent[place]) if place in far else here.once(here.places_taken, place)
+        )
+        if not taken:
+            text = (
+                _outside_sentence(by_id[place], agent[place])
+                if place in far
+                else _chosen(by_id[place], takes, left, words, bool(machine))
+            )
+            return place, agent[place], None, text
+    return '', '', _waiting_for(here, takes, order, left, words), ''
 
 
 def _waiting_for(
@@ -319,12 +429,16 @@ def _add_session(
     name: str,
     branch: str,
     lead: bool = False,
+    agent: str = '',
 ) -> None:
     """`lead`: it is the orchestrator. The column `lead_of` says so with an empty text, and is NULL for every
-    other session."""
+    other session. `agent`: the coding agent it runs on, when it is chosen by `_place_at`; '' is the machine's
+    own. A session outside its machine has no cost known to Kairos: `costed` is 0 for it."""
+    outside = bool(agent) and _far(one_machine(store, place), agent)
     store.add(
         'sessions', id=id, project=project, machine=place, role=role, name=name, state='queued', ours=1,
         branch=branch, people=list(who.people), lead_of='' if lead else None, started=now(), updated=now(),
+        agent=agent, costed=0 if outside else 1,
     )  # fmt: skip
 
 
