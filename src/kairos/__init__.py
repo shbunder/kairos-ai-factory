@@ -9,4 +9,6 @@ __version__ = version('kairos')  # build_version.py makes it
 # the job done: the two are refused to each other.
 # 3: a job of kind `command` (a project's command, run without a session) and its `result`. A runner of 2
 # reads neither, so it gets no work, and its page says to upgrade (machines.refusal).
-PROTOCOL = 4
+# 4: a phase's command of a branch (`ref`) the job runs in. A runner of 3 reads no `ref` and checks out the
+# project's main branch, so it would judge a ticket's command on main: the two are refused to each other.
+PROTOCOL = 5
