@@ -72,7 +72,12 @@ def start(command: list[str] | str, **more: object) -> subprocess.Popen[str]:
 
 
 def group_alive(group: int) -> bool:
-    """Whether a program of this group is alive; a zombie is gone. Read from /proc, by the group's number."""
+    """Whether a program of this group is alive; a zombie is gone. Read from /proc, by the group's number, or
+    from `ps` where there is no /proc (a Mac)."""
+    if not Path('/proc').is_dir():
+        listed = subprocess.run(['ps', '-A', '-o', 'pgid=,stat='], capture_output=True, text=True, check=True)
+        rows = [line.split() for line in listed.stdout.splitlines()]
+        return any(int(row[0]) == group and not row[1].startswith('Z') for row in rows)
     for stat in Path('/proc').glob('[0-9]*/stat'):
         try:
             fields = stat.read_text().rsplit(')', 1)[1].split()  # state, parent, group, ...
@@ -90,7 +95,8 @@ def end_recorded(where: Path, wait: float = 5) -> None:
     groups = [int(line) for line in where.read_text().split()] if where.exists() else []
     for sign in (signal.SIGTERM, signal.SIGKILL):
         for group in groups:
-            with contextlib.suppress(ProcessLookupError):
+            # A Mac says PermissionError for a group of zombies only. One that truly lives on is found below.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(group, sign)
         end = time.monotonic() + wait
         while time.monotonic() < end and any(group_alive(group) for group in groups):
