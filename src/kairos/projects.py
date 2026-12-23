@@ -198,6 +198,10 @@ def _check_workers(settings: Row) -> None:
 
 PHASE_KEYS = {'command', 'minutes', 'where', 'branch', 'to', 'back', 'one_at_a_time'}
 COMMAND_KEYS = PHASE_KEYS - {'back'}  # what one command step says of itself; `back` is the phase's
+OLD_FLOW, STEPS_FLOW = (
+    'old',
+    'steps',
+)  # what `flow` says: the rules before phases of steps, and phases of steps (KAI-335)
 STEPS = 'steps'  # a phase's ordered steps (KAI-316): each one an agent or a command, run top to bottom
 STEP_KINDS = ('agent', 'command')  # a person step is not built yet
 MOST_STEPS = 10

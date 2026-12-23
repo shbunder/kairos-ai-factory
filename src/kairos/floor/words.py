@@ -7,7 +7,7 @@ from dataclasses import replace
 from itertools import groupby
 from typing import Any
 
-from kairos import crew, hearing, spoken, tickets
+from kairos import crew, hearing, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.floor.shared import LAST, MAYBE_HEARD, MOST, ROLES, TOLD_AGAIN, UNHEARD, _cut_to, _job, is_lead
 from kairos.store import Row, Store
@@ -25,12 +25,18 @@ def role(store: Store, who: Who, project: str, id: str) -> Row:
     return {'text': text, 'version': own['version'] if own else 0}
 
 
+# The factory's roles for a project on its old rules, where the agent moves its ticket (KAI-337).
+OLD_ROLES = 'old_rules'
+
+
 def role_text(store: Store, project: str, role: str) -> str:
-    """The project's own version of the role (a document), else the factory's."""
+    """The project's own version of the role (a document), else the factory's: the one for its flow. A project
+    on phases of steps is told that Kairos moves the ticket; one on its old rules is told to move it."""
     own = store.one('SELECT body FROM docs WHERE project = ? AND path = ?', project, f'roles/{role}')
     if own:
         return own['body']
-    default = ROLES / f'{role}.md'
+    old = projects.get(store, project)['flow'] != projects.STEPS_FLOW
+    default = ROLES / (OLD_ROLES if old else '') / f'{role}.md'
     if not role.isalpha() or not default.is_file():
         raise Refused(f'There is no role {role}. Write one as the document roles/{role}.')
     return default.read_text()
