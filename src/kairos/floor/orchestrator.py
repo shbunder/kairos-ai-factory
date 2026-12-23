@@ -28,9 +28,11 @@ from kairos import (
     projects,
     spoken,
     tickets,
+    tickets_move,
     tickets_write,
 )
 from kairos.errors import Refused, missing
+from kairos.floor import phases
 from kairos.floor.ceilings import _check_day
 from kairos.floor.machines import machines
 from kairos.floor.place import _add_session, _check_agent, _pick_machine, _place
@@ -114,6 +116,98 @@ def say(store: Store, who: Who, id: str, text: str) -> None:
         _tell_orchestrator(store, who, one['project'], by, text, [spoken.by(who, 'wrote', text)])
     else:
         _say(store, who, one, text, by, [told or text], told)
+
+
+CHOICES = ('again', 'send_back', 'change', 'owner', 'give_up')  # what the orchestrator may choose (KAI-334)
+
+
+def choose_after_failure(store: Store, who: Who, project: str, key: str, choice: str, note: str = '') -> Row:
+    """The orchestrator's choice for a ticket whose phase failed the third time (KAI-334). Each choice
+    does what its name says, and none passes a failed step:
+    `again`: the phase runs again from its first step; an agent's step is started now.
+    `send_back`: the ticket goes back to the state the phase names, with the note as a comment, and the commit
+    that failed is not judged again: the repair comes first. Needs a note.
+    `change`: as `again`, but the failures of the phase count from zero, and only once the ticket was edited
+    since it failed (`edit_ticket`).
+    `owner`: the owner is asked the note, and the ticket waits for the answer. Needs a note.
+    `give_up`: the ticket moves to the state given up, with the note as the reason. Needs a note.
+    """
+    one = session(store, who.session) if who.kind == 'agent' and who.session else None
+    if one is None or one['lead_of'] != '' or one['project'] != project or one['role'] != crew.ORCHESTRATOR:
+        raise Refused('Only the orchestrator of this project chooses after a failure.', 403)
+    if choice not in CHOICES:
+        raise Refused(f'Choose one of: {", ".join(CHOICES)}.')
+    note = ' '.join(note.split())
+    if choice in ('send_back', 'owner', 'give_up') and not note:
+        raise Refused(f'{choice} needs a note: one plain sentence on what it does and why.')
+    with store.change():
+        progress = phases.stuck_in(store, project, key)
+        if progress is None:
+            raise Refused(f'{key} has no failure to choose for: its phase did not fail the third time.', 409)
+        settings = projects.get(store, project)['settings']
+        state = tickets.get(store, project, key)['state']
+        if choice == 'owner':
+            why = progress['why'] or 'no reason was given'
+            phases.ask_owner(store, who, project, key, note, f'Its last failure: {why}')
+        elif choice == 'give_up':
+            phases.unstick(store, project, key, state)
+            tickets_move.move(store, who, project, key, _given_up(settings), note)
+        elif choice == 'send_back':
+            _send_back(store, who, project, key, state, note, settings)
+        else:
+            _again(store, who, project, key, state, note, choice, progress, settings)
+    return tickets.get(store, project, key)
+
+
+def _send_back(store: Store, who: Who, project: str, key: str, state: str, note: str, settings: Row) -> None:
+    """Back to the state the phase names. The commit that failed is not judged again until a new one comes."""
+    back = projects.phase_of(settings, state)['back']
+    phases.unstick(store, project, key, state, hold=True)
+    tickets.note(store, project, key, 'comment', note, who)
+    tickets_move.by_phase(store, project, key, state, back, 'The orchestrator sent it back.')
+
+
+def _again(
+    store: Store, who: Who, project: str, key: str, state: str, note: str, choice: str, progress: Row,
+    settings: Row,
+) -> None:  # fmt: skip
+    """The phase runs again from its first step, and an agent's step is started now: nothing else starts
+    it. For `change` the ticket must have been edited since it failed, and its failures count from zero."""
+    change = choice == 'change'
+    if change and not _edited_since(store, project, key, progress['since']):
+        raise Refused(
+            f'Change {key} first, with edit_ticket: its phase is judged afresh only once its words have'
+            ' changed since it failed.',
+            409,
+        )
+    phases.unstick(store, project, key, state, reset=change)
+    said = 'The orchestrator chose to change it, and its phase starts again.' if change else (
+        'The orchestrator chose to try it again.'
+    )  # fmt: skip
+    tickets.note(store, project, key, 'comment', f'{said} {note}'.strip(), who)
+    if projects.steps_of(projects.phase_of(settings, state))[0]['kind'] == 'agent':
+        start(store, who, project, key)
+
+
+def _given_up(settings: Row) -> str:
+    """The state a ticket goes to when it is given up: the last closed one, after the state that is done."""
+    closed = [s['id'] for s in settings['states'] if s['column'] == 'closed']
+    if len(closed) < 2:
+        raise Refused('This project has no state for what is given up.')
+    return closed[-1]
+
+
+def _edited_since(store: Store, project: str, key: str, since: float) -> bool:
+    """Whether somebody edited the ticket after it failed: what it says changed."""
+    return (
+        store.one(
+            "SELECT 1 FROM activity WHERE project = ? AND ticket = ? AND kind = 'edit' AND at > ?",
+            project,
+            key,
+            since,
+        )
+        is not None
+    )
 
 
 class Taken(Exception):

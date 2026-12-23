@@ -326,6 +326,15 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return _brief(proven.move(store, who(), here(project), key, state, why))
 
     @mcp.tool(annotations=change)
+    def choose_after_failure(key: str, choice: str, note: str = '', project: str = '') -> Row:
+        """The orchestrator's choice for a ticket whose phase failed three times and waits for one. `choice`:
+        `again` runs its phase again; `send_back` moves it back to the state its phase names, with `note` for
+        its agent; `change` runs it again once `edit_ticket` changed what it says; `owner` asks the owner
+        `note`; `give_up` moves it to the state given up, with `note` as the reason. No choice passes a failed
+        step. Nobody chooses within half an hour: then the owner is asked."""
+        return _brief(floor_orchestrator.choose_after_failure(store, who(), here(project), key, choice, note))
+
+    @mcp.tool(annotations=change)
     def claim_ticket(key: str, session: str = '', project: str = '') -> Row:
         """Takes a ticket for this session, so nobody else does. Kairos told you your session id when you
         started; a session Kairos started itself already has its ticket."""

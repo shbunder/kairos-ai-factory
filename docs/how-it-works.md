@@ -308,7 +308,10 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
 - **Success**, exit code 0: the next step goes on. **Failed**: the ticket goes back to the state the owner names, with
   the command's output as a comment. A phase of steps may name its own state: its agent works it again.
 - **At most twice** for one ticket and phase: the third failure is handed to the orchestrator, and the ticket stays
-  where it is (what the orchestrator then chooses is KAI-334). The count is kept when a new commit comes.
+  where it is. It chooses one with `choose_after_failure` (`src/kairos/floor/orchestrator.py`): try again, send back
+  with a note, change the ticket (after an edit of it), ask the owner, or give it up. A failed step is never passed:
+  `move_ticket` refuses it. Within half an hour, with no choice, Kairos asks the owner (`ask_if_unchosen`,
+  `src/kairos/floor/phases.py`). The count is kept when a new commit comes.
 - **A result counts only for its commit.** A new commit on the ticket's branch voids the results of its phase, and its
   steps run again. A ticket sent back by a failed command waits for a new commit before that command judges it again:
   the same commit is not judged twice. Its agent repairs meanwhile.
@@ -359,6 +362,8 @@ gets no command, and its page says that it must be upgraded.
 ## Time and the page
 
 A ticket shows its time as working, checks, waiting for you, and held for a place or a machine that is away (`src/kairos/clock.py`). Time while the hub was off is shown as not measured, never guessed. Pages a project brings are made with the kairos-sdk (`docs/kairos-sdk.md`); the look is in `docs/page-design.md`.
+
+Each open ticket is at work, waits for something named, is with the orchestrator, or is with the owner, and its page line says which. A ticket with none of these is shown as a fault of Kairos (`_why_nobody`, `src/kairos/floor/board.py`).
 
 A project with open tickets, and nothing at work or asked of the owner, says on its page why nothing moves, with the reason of its first open ticket. The line is written again only when that reason changes, and it wakes nobody (`tell_idle` in `src/kairos/floor/board.py`).
 

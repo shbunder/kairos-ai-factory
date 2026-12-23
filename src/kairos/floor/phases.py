@@ -4,9 +4,10 @@ A phase holds ordered steps: an agent (the state's agent, a session) or a comman
 session). They run from top to bottom and stop at the first that does not succeed. When every step succeeded,
 the ticket goes on to the next state. A failed step sends the ticket back to the state the owner names
 (`back`), with the report: at most twice for one ticket and phase. The third failure is handed to the
-orchestrator (what it then chooses is KAI-334). A result counts only for its commit: when the branch has a
-new commit, the results of the phase are void and its steps run again; the count is not reset. A ticket sent
-back waits for a new commit: the same commit is not judged twice.
+orchestrator, which chooses one thing (`orchestrator.choose_after_failure`); the owner is asked when it
+has not chosen within CHOOSE_FOR (`ask_if_unchosen`). A result counts only for its commit: when the branch
+has a new commit, the results of the phase are void and its steps run again; the count is not reset. A
+ticket sent back waits for a new commit: the same commit is not judged twice.
 
 A command step runs on a machine, with the exact commit of the step before it, so the next machine judges what
 the last one did. Progress is kept on the ticket (`tickets.phase_steps`, see `_progress`).
@@ -27,14 +28,14 @@ Nothing here runs anything: the machine runs the command, and this module decide
 
 from typing import Any
 
-from kairos import hearing, landed, needs, projects, shares, tickets, tickets_move
+from kairos import asks, hearing, landed, needs, projects, shares, tickets, tickets_move
 from kairos.errors import Refused
 from kairos.floor import commands
 from kairos.floor.machines import one_machine
 from kairos.floor.scene import Reason, Scene, Wish
-from kairos.floor.shared import PAUSES, RETRIES, _job
+from kairos.floor.shared import CHOOSE_FOR, PAUSES, RETRIES, _job, apart
 from kairos.store import Row, Store, now
-from kairos.who import KAIROS, OWNER
+from kairos.who import KAIROS, OWNER, Who
 
 PHASE = 'phase'  # the rule of a ticket whose phase has a command or an agent step: see `reason`
 GRACE = (
@@ -42,6 +43,7 @@ GRACE = (
 )
 OUTPUT = 2000  # the most characters of a command's output that go on the ticket
 SENT_BACK = 2  # failures of one phase that send the ticket back by itself; the next one is the orchestrator's
+WHY = 300  # signs of the failure's sentence that the ticket keeps, for the question the owner is asked
 
 
 def tick(store: Store) -> None:
@@ -123,6 +125,8 @@ def _blocked(store: Store, project: str, ticket: Row, state: str, kind: str) -> 
     meanwhile. '' when nothing holds it."""
     progress = _progress_now(store, project, ticket['key'], state)
     if progress['stuck'] == state:
+        if open_ask(store, progress['asked']):
+            return f'It waits for the owner: {state} failed three times, and the owner was asked what next.'
         return (
             f'It waits for the orchestrator: {state} failed three times, and the orchestrator chooses what'
             ' comes next.'
@@ -154,6 +158,8 @@ def _progress(raw: Row, state: str) -> Row:
     """Where the ticket is in its phase: the step it is at, the commit that step's result came on, the
     failures of each phase (kept across states), the hold after a send-back, and the state it is stuck in.
     A step is counted in the state the progress was kept for; in another state it starts again at the first.
+    `since`: when it was last handed to the orchestrator (stuck, or the owner's answer); `asked`: the question
+    the owner was asked about it; `why`: the failure's sentence; `failed_on`: the commit of the last failure.
     """
     fresh = raw.get('state') == state
     return {
@@ -163,6 +169,10 @@ def _progress(raw: Row, state: str) -> Row:
         'stuck': str(raw.get('stuck', '')),
         'fails': {str(k): int(v) for k, v in (raw.get('fails') or {}).items()},
         'hold': dict(raw.get('hold') or {}),
+        'since': float(raw.get('since') or 0.0),
+        'asked': str(raw.get('asked') or ''),
+        'why': str(raw.get('why') or ''),
+        'failed_on': str(raw.get('failed_on') or ''),
     }
 
 
@@ -422,10 +432,10 @@ def _step_done(
         return
     fails = progress['fails'].get(state, 0) + 1
     progress['fails'][state] = fails
-    progress.update(at=0, commit='')
+    progress.update(at=0, commit='', failed_on=commit)
     text = f'The step of {state} failed: {sentence}'
     if fails > SENT_BACK:
-        progress['stuck'] = state
+        progress.update(stuck=state, since=now(), asked='', why=sentence[:WHY])
         store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
         title = next(s['title'] for s in settings['states'] if s['id'] == state)
         tickets.note(
@@ -467,3 +477,90 @@ def _next_state(store: Store, project: str, state: str) -> str:
     states = projects.get(store, project)['settings']['states']
     ids = [s['id'] for s in states]
     return states[ids.index(state) + 1]['id']
+
+
+def stuck_in(store: Store, project: str, key: str) -> Row | None:
+    """The progress of a ticket whose phase failed the third time and waits for a choice; None when it is not
+    stuck in the state it stands in."""
+    ticket = tickets.get(store, project, key)
+    progress = _progress_now(store, project, key, ticket['state'])
+    return progress if progress['stuck'] == ticket['state'] else None
+
+
+def unstick(
+    store: Store, project: str, key: str, state: str, *, reset: bool = False, hold: bool = False
+) -> None:
+    """The orchestrator's choice for a stuck ticket: it is no longer handed to the orchestrator, and its phase
+    starts again at its first step. `reset`: the failures of the phase count again from zero. `hold`: the
+    commit that failed is not judged again, as after a send-back, whose repair comes first."""
+    progress = _progress_now(store, project, key, state)
+    progress.update(stuck='', since=0.0, asked='', why='', at=0, commit='')
+    if reset:
+        progress['fails'][state] = 0
+    if hold:
+        progress['hold'] = {'state': state, 'commit': progress['failed_on']}
+    store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+
+
+def ask_owner(store: Store, who: Who, project: str, key: str, question: str, advice: str = '') -> None:
+    """The owner is asked what comes next for a ticket that failed the third time. The ticket is the owner's
+    until the question is answered (`asked`). `who`: the orchestrator, or Kairos when the half hour is over.
+    """
+    row = asks.add(store, who, project, question, advice, ticket=key)
+    state = tickets.get(store, project, key)['state']
+    progress = _progress_now(store, project, key, state)
+    progress['asked'] = row['id']
+    store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+
+
+def open_ask(store: Store, id: str) -> bool:
+    """Whether the owner's question about a stuck ticket stands unanswered."""
+    if not id:
+        return False
+    row = store.one('SELECT answered FROM asks WHERE id = ?', id)
+    return row is not None and row['answered'] is None
+
+
+def ask_if_unchosen(store: Store) -> None:
+    """One round of the clock: a ticket that failed the third time, and that the orchestrator has not chosen
+    for within CHOOSE_FOR, is put to the owner once. Until that question is answered the owner has the
+    ticket; the answer hands it back to the orchestrator, and the time starts again from the answer. Whether
+    the orchestrator is held back or woken does not change this: nothing else is waited for."""
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        project = row['id']
+        with apart(project):
+            _ask_unchosen(store, project)
+
+
+def _ask_unchosen(store: Store, project: str) -> None:
+    for ticket in store.all('SELECT key, state, phase_steps FROM tickets WHERE project = ?', project):
+        raw = ticket['phase_steps'] or {}
+        if raw.get('stuck') != ticket['state']:
+            continue
+        progress = _progress(raw, ticket['state'])
+        if open_ask(store, progress['asked']):
+            continue
+        if not progress['since'] and not progress['asked']:  # stuck before this was kept: the time starts now
+            progress['since'] = now()
+            store.set('tickets', {'project': project, 'key': ticket['key']}, phase_steps=progress)
+            continue
+        answered = (
+            store.one('SELECT answered FROM asks WHERE id = ?', progress['asked'])
+            if progress['asked']
+            else None
+        )
+        handed = float((answered or {}).get('answered') or progress['since'])
+        if now() - handed < CHOOSE_FOR:
+            continue
+        settings = projects.get(store, project)['settings']
+        title = next(s['title'] for s in settings['states'] if s['id'] == ticket['state'])
+        ask_owner(
+            store,
+            KAIROS,
+            project,
+            ticket['key'],
+            f'{ticket["key"]} failed the third time in {title}, and nothing was chosen for it in half an'
+            ' hour. What should happen to it?',
+            'The orchestrator chooses one: try it again, send it back with a note, change the ticket, or give'
+            f' it up. Its last failure: {progress["why"] or "no reason was given."}',
+        )
