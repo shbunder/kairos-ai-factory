@@ -206,6 +206,7 @@ def _wait_json(file: Path) -> dict[str, str]:
     raise AssertionError(f'{file.name} was not written')
 
 
+@pytest.mark.skipif(shutil.which('tmux') is None, reason='the cloud is reached through tmux')
 def test_the_cloud_window_and_its_tmux_server_have_none_of_the_leaks(stands: Stands, tmp_path: Path) -> None:
     """A window of a cloud session: its program has none of them, and the tmux server it is made by is started
     with what a session is given. A window that a session makes later inherits the server's environment."""
