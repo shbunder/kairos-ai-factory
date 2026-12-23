@@ -20,7 +20,7 @@ from kairos.tickets import (
     get,
     note,
 )
-from kairos.tickets_move import _check_landed
+from kairos.tickets_move import _check_landed, _check_says_where
 from kairos.who import Who
 
 
@@ -67,6 +67,7 @@ def add(
     _check_scheduled_adds(who, states[0], state, {**chosen, 'key': key})
     if chosen.get('assignee'):
         _check_hands_out(store, who, project, {'assignee': ''})
+    named = key
     with store.change():
         enters(store, who, project, key, '', state, new=True, history=history)
         key = key or _next_key(store, project, settings['prefix'] or 'T')
@@ -75,6 +76,7 @@ def add(
         if store.one('SELECT key FROM tickets WHERE project = ? AND key = ?', project, key):
             raise Refused(f'There already is a ticket {key}.', 409)
         chosen = _clean(store, project, {**chosen, 'title': title}, key)
+        _check_says_where(store, who, project, settings, {**chosen, 'key': named}, state, new=True)
         if who.scheduled:
             _check_run_has_room(store, who)
             _check_no_double(store, project, settings, title)
