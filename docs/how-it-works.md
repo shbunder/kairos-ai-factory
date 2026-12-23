@@ -180,7 +180,9 @@ The first page says how many sessions work in a place outside a machine now, bes
 1. The hub checks the ticket with `why_not` (`src/kairos/floor/rules.py`), the same check the board shows. It takes
    the ticket and leaves a job for the chosen machine, in one step.
 2. The runner makes a folder of its own for the ticket's branch (a git worktree), and starts `claude` there with the
-   ticket, the role, and a key for this session only.
+   ticket, the role, and a key for this session only. A folder that is there already is first moved forward to the
+   server's newest commit of the branch. When its own commits or changes stand in the way, nothing in it is touched
+   and the start is refused, with what stands in the way (`_catch_up` in `src/kairos/runner/workspace.py`).
 3. The session works with the factory's tools: it reads the ticket, asks the owner, comments on the ticket. It does not
    move the ticket: Kairos moves it, by the steps of its phase. On a project on its old rules, it moves the ticket
    itself, as its role text says.
@@ -397,7 +399,8 @@ the time limit reached), or could not run (the command wrote `retry` into `KAIRO
 exit code). Three could-not-run results in a row stop that command until it changes. An outcome the factory did not
 hear is sent again by the runner, with a growing pause, until it hears it. A runner that restarts while a command
 runs finds it again by its folder and hands in its outcome; a command taken but not yet started when its runner
-stopped could not run, and that is what is handed in. A take that got no answer is offered again after the same
+stopped could not run, and that is what is handed in. When a command is over, its checkout is removed and the programs
+it left in the background end with it. A take that got no answer is offered again after the same
 pause as any job, unless the runner holds the command: its take names the commands it holds, by their folders not yet
 handed in. Nothing runs a command twice. A machine on an older protocol
 gets no command, and its page says that it must be upgraded.
