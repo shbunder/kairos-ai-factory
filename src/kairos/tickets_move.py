@@ -32,7 +32,7 @@ def move(
     """`asked`: who wants this, when Kairos moves it for them."""
     who.may_change(project)
     _own_ticket_only(store, who, project, key)
-    _agents_report(store, who, key)
+    _agents_report(store, who, project, key)
     with store.change():
         ticket = get(store, project, key)
         settings = projects.get(store, project)['settings']
@@ -74,11 +74,12 @@ def _stuck(ticket: Row) -> bool:
     return bool((ticket['phase_steps'] or {}).get('stuck') == ticket['state'])
 
 
-def _agents_report(store: Store, who: Who, key: str) -> None:
+def _agents_report(store: Store, who: Who, project: str, key: str) -> None:
     """An agent that works on a ticket reports its result, and Kairos moves the ticket when its steps have
-    succeeded: the agent does not move it (the owner's decision of 22 December 2026). A person, a session
-    opened by hand and Kairos keep the right. The orchestrator keeps its own: it makes tickets ready, sends
-    them back to an idea and drops them, as its role says."""
+    succeeded: the agent does not move it (the owner's decision of 22 December 2026). This holds for a project
+    on phases of steps. A project on its old rules keeps its agents' moves until its change-over (KAI-337,
+    changeover.py). A person, a session opened by hand and Kairos keep the right. The orchestrator keeps its
+    own: it makes tickets ready, sends them back to an idea and drops them, as its role says."""
     if who.session is None or _is_lead(store, who):
         return
     row = store.one('SELECT ours FROM sessions WHERE id = ?', who.session)
@@ -86,6 +87,8 @@ def _agents_report(store: Store, who: Who, key: str) -> None:
         raise Refused(f'{key} is not moved: Kairos does not know the session that asks.', 403)
     if not row['ours']:
         return  # a session opened by hand: the person at work
+    if projects.get(store, project)['flow'] != projects.STEPS_FLOW:
+        return  # its old rules: the agent moves its ticket, as it did before phases of steps
     raise Refused(
         f'{key} moves when its steps succeed. An agent does not move it: it reports its result, and Kairos'
         ' moves the ticket.',

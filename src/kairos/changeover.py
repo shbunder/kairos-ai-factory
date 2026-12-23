@@ -22,7 +22,7 @@ from kairos.errors import Refused
 from kairos.store import Row, Store, new_id, now
 from kairos.who import Who
 
-OLD, STEPS = 'old', 'steps'  # what `projects.flow` says
+OLD, STEPS = projects.OLD_FLOW, projects.STEPS_FLOW  # what `projects.flow` says
 LIVE, UNDONE = 'live', 'undone'  # what a change-over says
 AGENT = {'kind': 'agent'}
 

@@ -157,8 +157,10 @@ shares of the projects with the usual cost of its project. Its details are at th
 
 The orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
 runs its own program, never a place outside it.
-A builder does not move its ticket, wherever it runs, so the ticket stays where it is after the builder hands in its
-result. Kairos moves it only by the steps of its phase (KAI-333). Kairos then starts no second builder on it by itself:
+On a project with phases of steps, a builder does not move its ticket, wherever it runs, so the ticket stays where it
+is after the builder hands in its result. Kairos moves it only by the steps of its phase (KAI-333). A project on its
+old rules, until its change-over, keeps the agents' own moves as they were: the agent moves its ticket, and its role
+text says so (`src/kairos/roles/old_rules/`, KAI-337). Kairos then starts no second builder on it by itself:
 the owner or the orchestrator does (`_left_undone`, `src/kairos/floor/rules.py`).
 The first page says how many sessions work in a place outside a machine now, beside the count of those at work.
 
@@ -169,7 +171,8 @@ The first page says how many sessions work in a place outside a machine now, bes
 2. The runner makes a folder of its own for the ticket's branch (a git worktree), and starts `claude` there with the
    ticket, the role, and a key for this session only.
 3. The session works with the factory's tools: it reads the ticket, asks the owner, comments on the ticket. It does not
-   move the ticket: Kairos moves it, by the steps of its phase.
+   move the ticket: Kairos moves it, by the steps of its phase. On a project on its old rules, it moves the ticket
+   itself, as its role text says.
 4. When its turn is over and it asked nothing, the session is finished and its key is dead. If it asked a question,
    it waits, keeps its folder and gives up its place on the machine, so other work goes on.
 
