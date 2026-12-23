@@ -5,6 +5,7 @@ from typing import Any
 
 from kairos import asks, landed, projects, tickets
 from kairos.errors import Refused
+from kairos.floor import flow
 from kairos.floor.machines import machines
 from kairos.floor.place import _placed
 from kairos.floor.rules import LEFT_UNDONE, NOBODY, _plan_holds, nobody_text, why_not
@@ -26,10 +27,13 @@ def ticket(store: Store, who: Who, project: str, key: str) -> Row:
     """One ticket whole, with the same reason as on the board."""
     row = tickets.full(store, who, project, key)
     every = machines(store)
+    here = Scene(store, project)
+    why = _why(here, who, row)
     return {
         **row,
-        'why': _why(Scene(store, project), who, row),
+        'why': why,
         'sessions': [_offer(_placed(store, one, every)) for one in row['sessions']],
+        'flow': flow.of_ticket(store, project, row, here.settings, why),  # the phases of the ticket (KAI-317)
     }
 
 

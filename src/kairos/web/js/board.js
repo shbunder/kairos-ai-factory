@@ -2,6 +2,7 @@
 import { html, useState, useMemo, useRef, useEffect, Icon, whoIcon, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Open, Dialog, Problem, toast, mayChange, mayRule, offMachine, stateWord, dotOf } from './lib.js';
 import { Spent, spent } from './time.js';
 import { cutAtSentence } from './cut.js';
+import { TicketFlow, FlowBoard } from './flow.js';
 
 const COLUMNS = { backlog: 'Backlog', active: 'In progress', closed: 'Closed' };
 const TYPE = { story: ['bookmark', 'Story'], bug: ['bug', 'Bug'], finding: ['lightbulb', 'Finding'], task: ['list-todo', 'Task'] };
@@ -100,6 +101,7 @@ export function Board({ project, part, sessions, asks, overview }) {
       ${writes && html`<button class="btn main-act" onClick=${() => setAdding(true)} title="New ticket (C)"><${Icon} name="plus" size=${15} width=${2} />New ticket</button>`}
     </div>`}
     ${project.reserve_gap && html`<p class="c-bronze" style="padding:0 16px">${project.reserve_gap}</p>`}
+    ${!open && project.settings.phases && html`<${FlowBoard} project=${project} tickets=${tickets} base=${base} />`}
     <div class="holds" hidden=${!!open}>
       ${tickets.length === 0 ? html`<div class="page"><div class="empty"><h2>No tickets yet</h2><p>${mayRule(project) ? `Add the first one, or tell the orchestrator what you want and let it write them.` : writes ? 'Add the first one.' : 'The owner and the members add them.'}</p></div></div>` : html`<div class="board">
         ${Object.entries(COLUMNS).map(([id, title]) => { const mine = states.filter((s) => s.column === id); const inside = seen.filter((t) => mine.some((s) => s.id === t.state));
@@ -176,7 +178,7 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
       : html`<div class="what"><h1>${t.title}</h1>
         ${t.time && html`<${Spent} time=${t.time} />`}
         ${now && html`<${Past} s=${now} ...${each} />`}
-        ${!t.waits_for.length && !(t.why?.rule === 'ticket_full') && html`<${Why} why=${t.why} size=${14} flow=${`/p/${project.id}/settings/flow`} />`}
+        ${!t.waits_for.length && !(t.why?.rule === 'ticket_full') && !t.flow?.phases?.length && html`<${Why} why=${t.why} size=${14} flow=${`/p/${project.id}/settings/flow`} />`}
         ${t.waits_for.length > 0 && html`<div class="row c-trouble" style="flex-wrap:wrap"><${Icon} name="lock" size=${14} />Cannot start before these close: ${t.waits_for.map((k) => html`<a class="chip mono" href=${`/p/${project.id}/board/${k}`}>${k}</a>`)}</div>`}
         ${t.at_ceiling > 0 && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} />${t.stopped
           ? 'The owner said Stop. Nothing starts on it until the owner or the orchestrator takes it up.'
@@ -192,7 +194,8 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
           ${fact('Area', 'area', known('area'))}${fact('Milestone', 'milestone', known('milestone'))}
           <label class="lab"><span>Waits for</span><input class="field ${t.waits_for.length ? 'mono' : ""}" value=${t.waits_for.join(', ')} placeholder="Nothing" onChange=${(e) => change({ blocked_by: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>
         </fieldset>
-        <div class="rest">${t.results.length > 0 && html`<section class="part"><h2>Results</h2>${t.results.map((r) => html`<${Outcome} key=${r.session} r=${r} />`)}</section>`}
+        <div class="rest">${t.flow?.phases?.length > 0 && html`<${TicketFlow} flow=${t.flow} />`}
+        ${(() => { const phased = new Set((t.flow?.phases || []).map((p) => p.state)); const other = t.results.filter((r) => !phased.has(r.state)); return other.length > 0 && html`<section class="part"><h2>Results</h2>${other.map((r) => html`<${Outcome} key=${r.session} r=${r} />`)}</section>`; })()}
         ${before.length > 0 && html`<section class="part"><h2>${now ? 'Sessions before this one' : 'Sessions'}</h2>${before.map((s) => html`<${Past} key=${s.id} s=${s} ...${each} />`)}</section>`}
         <section class="part"><h2>What happened</h2>
           <form class="row" style="margin-bottom:12px" onSubmit=${async (e) => { e.preventDefault(); if (comment.trim() && (await act('POST', `${path}/comment`, { text: comment }))) { setComment(''); again(); } }}><input class="field grow" aria-label="Comment" placeholder="Write a comment" value=${comment} onInput=${(e) => setComment(e.target.value)} />${comment.trim() && html`<button class="btn">Comment</button>`}</form>

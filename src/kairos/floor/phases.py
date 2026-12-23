@@ -176,6 +176,11 @@ def _progress(raw: Row, state: str) -> Row:
     }
 
 
+def progress_of(store: Store, project: str, key: str, state: str) -> Row:
+    """The progress of a ticket in its phase, as the page shows it (floor/flow.py)."""
+    return _progress_now(store, project, key, state)
+
+
 def _progress_now(store: Store, project: str, key: str, state: str) -> Row:
     """The progress of the ticket in `state`, kept up to date: when the branch has a commit the step's result
     did not come on, the results of the phase are void and it starts again at its first step."""
