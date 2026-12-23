@@ -120,7 +120,8 @@ def _command_turn(
         return f'{key} waits for {who}, whose command runs on {where} now.', None
     if said := _retry_wait(store, one['id'], key, state):
         return said, None
-    words = tuple(needs.of(one['settings'], ticket))
+    # the ticket's needs, and this command's own: for this step only (the agent steps are not held by them)
+    words = tuple(dict.fromkeys([*needs.of(one['settings'], ticket), *current.get('needs', [])]))
     if (machine := commands.fitting(store, one, words)) is None:
         return _no_machine(words), None
     return '', machine

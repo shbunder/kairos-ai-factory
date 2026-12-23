@@ -54,6 +54,9 @@ def in_use(store: Any) -> list[str]:
     words: set[str] = set()
     for row in store.all('SELECT settings FROM projects'):
         words |= {word for ws in (row['settings'].get('areas') or {}).values() for word in ws}
+        for spec in (row['settings'].get('phases') or {}).values():  # a command step names its own needs
+            steps = spec.get('steps', [spec])
+            words |= {word for step in steps for word in step.get('needs') or []}
     for row in store.all('SELECT needs FROM tickets WHERE needs != ?', '[]'):
         words |= set(row['needs'])
     return sorted(word for word in words if plain(word))[:TOTAL]

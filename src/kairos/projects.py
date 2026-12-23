@@ -200,7 +200,7 @@ def _check_workers(settings: Row) -> None:
             raise Refused(f'The orchestrator takes no tickets. Choose another agent for {state}.')
 
 
-PHASE_KEYS = {'command', 'minutes', 'where', 'branch', 'to', 'back', 'one_at_a_time'}
+PHASE_KEYS = {'command', 'minutes', 'where', 'branch', 'to', 'back', 'one_at_a_time', 'needs'}
 COMMAND_KEYS = PHASE_KEYS - {'back'}  # what one command step says of itself; `back` is the phase's
 OLD_FLOW, STEPS_FLOW = (
     'old',
@@ -272,8 +272,8 @@ def _check_phase_spec(state: str, spec: Any) -> None:
         return _check_steps(state, spec)
     if not isinstance(spec, dict) or set(spec) - PHASE_KEYS:
         raise Refused(
-            "A phase's command has these settings only: command, minutes, where, branch, to, back and"
-            ' one_at_a_time.'
+            "A phase's command has these settings only: command, minutes, where, branch, to, back,"
+            ' one_at_a_time and needs.'
         )
     _check_command(state, {k: v for k, v in spec.items() if k != 'back'})
 
@@ -335,6 +335,9 @@ def _check_command(state: str, spec: Row) -> None:
         raise Refused(f'The branch that the command of {state} moves is the name of a branch, or nothing.')
     if type(spec.get('one_at_a_time')) is not bool:
         raise Refused(f'Whether one {state} runs at a time is yes or no.')
+    # the machine must have these as well as the ticket's needs: the same words (see needs.py)
+    if 'needs' in spec:
+        needs.check(spec['needs'])
 
 
 def _owners_rules(who: Who, before: Row, after: Row, new: bool = False) -> None:
