@@ -125,6 +125,15 @@ CREATE TABLE IF NOT EXISTS results (
   report TEXT NOT NULL DEFAULT '', commit_sha TEXT NOT NULL DEFAULT '', at REAL NOT NULL,
   seconds REAL NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS results_by_ticket ON results (project, ticket, at);
+-- The change-over of a project from its old rules to phases of steps (see changeover.py). One a switch or an
+-- undo: `shown_table` is the table the owner was shown, as the switch was made on it; `phases_before`
+-- holds the phases it replaced.
+-- `state`: live while it stands, undone once it was taken back.
+CREATE TABLE IF NOT EXISTS changeovers (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, state TEXT NOT NULL, at REAL NOT NULL,
+  by TEXT NOT NULL DEFAULT '',
+  shown_table TEXT NOT NULL DEFAULT '{}', phases_before TEXT NOT NULL DEFAULT '{}');
+CREATE INDEX IF NOT EXISTS changeovers_by_project ON changeovers (project, at);
 CREATE TABLE IF NOT EXISTS findings (
   id TEXT PRIMARY KEY, project TEXT NOT NULL, challenger TEXT NOT NULL, kind TEXT NOT NULL,
   words TEXT NOT NULL, at REAL NOT NULL, woke INTEGER NOT NULL DEFAULT 0,
@@ -239,6 +248,12 @@ GROWN = (
     # Of an ended session on a ticket: the state the ticket was in when it ended. A session that could not run
     # is tried again only in the phase it ended in (see rules.py). Empty: it has not ended on a ticket.
     ('sessions', 'phase', "TEXT NOT NULL DEFAULT ''"),
+    # 'old' until the project's change-over to phases of steps is made; 'steps' after it, and for a project
+    # that is added then (see changeover.py). Every project that was there before this column is 'old'.
+    ('projects', 'flow', "TEXT NOT NULL DEFAULT 'old'"),
+    # 1 when the project's change-over was made while this session was open: it keeps the old rules until it
+    # ends, so ending without a result is no 'could not run' (see changeover.py, results.py).
+    ('sessions', 'crossed', 'INTEGER NOT NULL DEFAULT 0'),
     # The session on a schedule that added it.
     ('tickets', 'found_by', "TEXT NOT NULL DEFAULT ''"),
     # Of a line of the schedule. `look`: what its session looks for, beside its role. `findings`: the most
@@ -286,6 +301,8 @@ JSON_FIELDS = {
     'report',
     'sent_back',
     'settings',
+    'phases_before',
+    'shown_table',
     'steps',
     'unproven',
 }

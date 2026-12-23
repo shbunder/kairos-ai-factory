@@ -340,6 +340,17 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   branch is kept (KAI-208). A project without such a command keeps that rule, unless its owner turns `lands` off.
 - A step that is a person, and groups of tickets, come later. A phase with an agent step needs the state's agent.
 
+## The change-over of a project to phases of steps
+
+A project that was there before phases of steps (`flow` `old`) is carried over by a table, made per project
+(`src/kairos/changeover.py`). Each of its states gets a row: the phase it has, who works there, and what a ticket
+standing there does next: where a success goes, and where a failure goes back. Nothing moves a ticket by the switch.
+The owner is shown the table first: `GET /api/projects/{project}/changeover`, with its digest. The switch is made by
+`POST` with `do` `switch` and that digest as `shown`, and refused when the table has changed since, or does not hold.
+`do` `undo` puts back the phases the project had before, and the project is `old` again. A project added now starts
+on steps. A session open at the switch keeps the old rules until it ends: ending without a finish is no 'could not
+run', so no second session starts beside it. The page does not show the table yet.
+
 ## A command of a project, with no session
 
 The owner can run one command of a project once: `POST /api/projects/{project}/commands`, and the last ones with
