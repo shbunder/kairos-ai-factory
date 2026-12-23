@@ -373,6 +373,11 @@ def test_connect_runs_claude_in_the_persons_own_environment(stands: Stands) -> N
 # Every place under src/kairos/runner that starts a program, by file and function: how it is chosen, the road
 # test that starts it, and the reason for the runner's own. The road tests above are the proof of each.
 PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
+    ('command.py', 'start'): (
+        GIVEN,
+        'test_the_command_gets_its_names_and_no_key_of_kairos',
+        '',
+    ),
     ('session.py', 'Running.__init__'): (
         GIVEN,
         'test_a_session_woken_up_starts_with_none_of_the_leaks',

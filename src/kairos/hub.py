@@ -31,6 +31,7 @@ from kairos.front import Front
 from kairos.hub_api import (
     _agent_routes,
     _ask_routes,
+    _command_routes,
     _decision_routes,
     _document_routes,
     _door_routes,
@@ -118,6 +119,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _door_routes(hub, door, settings)
     _people_routes(hub, store, door, settings)
     _project_routes(hub, store, door)
+    _command_routes(hub, store, door)
     _share_routes(hub, store, door)
     _ticket_routes(hub, store, door)
     _ask_routes(hub, store, door)

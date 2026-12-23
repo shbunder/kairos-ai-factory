@@ -221,6 +221,22 @@ folder with main before each start and names the step that brings it back (`src/
 
 These guards stop a mistake, not a session that means to get around them, since a session runs as the user of its machine. The files still open are named at the top of `workspace.py` (KAI-227).
 
+## A command of a project, with no session
+
+The owner can run one command of a project once: `POST /api/projects/{project}/commands`, and the last ones with
+`GET` (owner only, `src/kairos/hub_api.py`). The hub picks the first machine, by name, that is on, takes the
+project's repository, runs the factory's version of Kairos, and is not under an install. No other place is looked
+at, so a project whose agent runs in Claude's cloud still runs its commands on a machine (`src/kairos/floor/commands.py`).
+
+The machine runs the command as a shell script, in a fresh checkout of the project's branch, with a time limit the
+owner gave in whole minutes. It gets the names a session gets, plus `KAIROS_TICKETS`, `KAIROS_BRANCHES`,
+`KAIROS_COMMIT` and `KAIROS_RESULT`, and no key of Kairos (`src/kairos/runner/command.py`). Each run has one
+outcome, with one sentence and the last 4000 characters of its output: success (exit 0), failed (another exit, or
+the time limit reached), or could not run (the command wrote `retry` into `KAIROS_RESULT`, or it ended without an
+exit code). Three could-not-run results in a row stop that command until it changes. A runner that restarts while a
+command runs finds it again by its folder and hands in its outcome; nothing runs a command twice. A machine on an
+older protocol gets no command, and its page says that it must be upgraded.
+
 ## Time and the page
 
 A ticket shows its time as working, checks, waiting for you, and held for a place or a machine that is away (`src/kairos/clock.py`). Time while the hub was off is shown as not measured, never guessed. Pages a project brings are made with the kairos-sdk (`docs/kairos-sdk.md`); the look is in `docs/page-design.md`.

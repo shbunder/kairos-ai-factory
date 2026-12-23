@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 from kairos import crew, hearing, projects, screens, spoken
 from kairos.errors import missing
+from kairos.floor import commands
 from kairos.floor.machines import is_installing, machines
 from kairos.floor.place import _running_agent, let_on
 from kairos.floor.runs import RUN_RULE
@@ -31,6 +32,8 @@ def take(store: Store, name: str, mine: Callable[[], bool] = lambda: True) -> li
         let_on(store, name)
         held = is_installing(store, name)  # an install holds it: nothing new starts there until it is done
         for job in hearing.offered(store, name, now() - AGAIN):
+            if job['kind'] == 'command' and held:
+                continue  # an install holds the machine: the command is offered after it
             if job['kind'] in ('start', 'say') and (held or not _may_hear(store, job['session'])):
                 continue
             taken = now()  # the take this is: a machine that leaves it says so by this stamp
@@ -139,6 +142,7 @@ def finished(
     away: bool = False,
     reason: str = '',
     left: float | None = None,
+    result: Row | None = None,
 ) -> None:
     """What came of a job, as its machine tells it. `away`: a stop that only asked for it, as the work goes on
     outside the machine: that session is over when its machine says so. `reason`: why it failed, if it did.
@@ -152,6 +156,13 @@ def finished(
         return
     if left is not None:  # nothing of it was said to any session: its session is as it was
         return _job_left(store, row, left)
+    if row['kind'] == 'command':  # its own outcome, with the output: nothing else is said of a command
+        return commands.finished(store, row, result, error)
+    _settled(store, row, error, away, reason)
+
+
+def _settled(store: Store, row: Row, error: str, away: bool, reason: str) -> None:
+    """What a job that is not a command does to its session, once its machine says what came of it."""
     with store.change():
         hearing.happens(store, 'fail' if error else 'done', [row], error=error, finished=now())
         if not row['session']:

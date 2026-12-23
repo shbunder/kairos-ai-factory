@@ -101,7 +101,8 @@ def waits(store: Store, id: str, *kinds: str) -> bool:
 def offered(store: Store, machine: str, since: float) -> list[Row]:
     """What this machine is to take. Once more what it took before `since` and said nothing about: the answer
     to it may have got lost on the way."""
-    which = f'state IN {marks(OFFERED)} OR (state IN {marks(IN_HAND)} AND taken < ?)'
+    # A command is never taken twice: it may be running, and a second run would repeat it (floor/commands.py).
+    which = f"state IN {marks(OFFERED)} OR (state IN {marks(IN_HAND)} AND taken < ? AND kind != 'command')"
     return store.all(f'SELECT * FROM jobs WHERE machine = ? AND ({which}) ORDER BY rowid', machine, since)  # noqa: S608 - our own words
 
 
@@ -115,7 +116,8 @@ def restart(store: Store, machine: str) -> None:
     that it is not known that it got lost, and only what was in hand is offered again."""
     states = marks((*IN_HAND, GIVEN))
     which = (
-        f'JOIN sessions s ON s.id = j.session WHERE j.machine = ? AND j.state IN {states} ORDER BY j.rowid'
+        f'JOIN sessions s ON s.id = j.session WHERE j.machine = ? AND j.state IN {states}'
+        " AND j.kind != 'command' ORDER BY j.rowid"  # a command that runs goes on: its runner finds it again
     )
     here = store.all(f'SELECT j.*, s.away FROM jobs j LEFT {which}', machine)  # noqa: S608 - our own words
     happens(store, 'restart', [job for job in here if job['state'] != GIVEN or not job['away']])

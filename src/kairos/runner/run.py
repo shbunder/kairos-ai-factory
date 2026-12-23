@@ -18,7 +18,7 @@ import httpx
 from kairos import PROTOCOL, __version__, needs
 from kairos.errors import Refused
 from kairos.projects import repo_key
-from kairos.runner import installing, machine, reading
+from kairos.runner import command, installing, machine, reading
 from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
@@ -28,7 +28,7 @@ from kairos.store import Row
 
 REPORT = 15.0
 # The kinds of work that start a program or words to one: none starts while an install holds the machine.
-STARTS = ('start', 'say')
+STARTS = ('start', 'say', 'command')  # a command runs a program of the project: an install holds it too
 # The pauses between the tries of one news for a session: about four minutes in all.
 TELLS = (1, 2, 5, 10, 30, 60, 60, 60)
 LOOK_AT_PLAN = 600.0
@@ -227,7 +227,9 @@ class Runner:
             'stop': self._stop,
             'look': self._look,
             'see': self._see,
+            'command': self._command,
         }
+        self._results: dict[str, Row] = {}  # a command's outcome, from its run to its report
         self.over = threading.Event()
         self._reports = threading.Lock()  # one at a time, so an older look never comes after a newer one
         self._turns: dict[str, threading.Lock] = {}
@@ -436,7 +438,10 @@ class Runner:
                     self.tell(job['session'], {'away': False})  # nothing of it runs elsewhere: it failed here
             if error and self.over.is_set() and job['kind'] in ('start', 'say'):
                 return  # cut off by this runner's own end: the next one is offered this again
-            self._jobs[job['id']] = {'error': error, 'away': away, 'reason': reason}
+            came = {'error': error, 'away': away, 'reason': reason}
+            if (result := self._results.pop(job['id'], None)) is not None:
+                came['result'] = result  # a command: its outcome is the job's, not the error of the runner
+            self._jobs[job['id']] = came
             self._finished(job['id'])  # before the next job, such as a stop: else the hub hears that first
 
     def _reason_of(self, job: Row, text: str) -> str:
@@ -453,6 +458,45 @@ class Runner:
             self.post(f'jobs/{id}', came)
         except (httpx.HTTPError, Refused) as problem:
             say(f'could not report a job: {plain(problem)}')
+            return
+        if came.get('result') is not None:  # handed in: a later runner does not hand it in again
+            command.reported(command.folder_of(self.config.root, id))
+
+    def _command(self, job: Row) -> None:
+        """A command of a project, run here with no session, in a fresh checkout of its branch. The job says
+        the command's outcome (runner/command.py)."""
+        folder, checkout = command.folder_of(self.config.root, job['id']), None
+        try:
+            its = next((one for one in self._projects if one['id'] == job['project']), None)
+            if its is None:
+                raise Refused(f'This machine does not work on {job["project"]}.')
+            checkout = self.spaces.for_once(its['id'], its['repo'], job['base'], command.PREFIX + job['id'])
+            spec = {**job, 'job': job['id'], 'commit': self.spaces.commit_of(checkout)}
+            proc = command.start(folder, checkout, spec, self.config.session_environment())
+            result = command.wait(folder, proc)
+        except Exception as problem:  # it never started: could not run, and why
+            result = {
+                'outcome': 'could not run',
+                'sentence': plain(problem)[:500],
+                'output': '',
+                'commit': '',
+            }
+        if checkout is not None:
+            self.spaces.throw_away(checkout)
+        self._results[job['id']] = result
+
+    def _hand_in_unreported(self) -> None:
+        """Commands an earlier runner of this machine started and did not hand in: they are waited for, and
+        their outcome is handed in now. None is started again."""
+        for folder in command.unreported(self.config.root):
+            threading.Thread(target=self._hand_in, args=(folder,), daemon=True).start()
+
+    def _hand_in(self, folder: Path) -> None:
+        result = command.resume(folder)
+        if result is None:
+            return
+        self._jobs[folder.name] = {'error': '', 'away': False, 'reason': '', 'result': result}
+        self._finished(folder.name)
 
     def _start(self, job: Row) -> None:
         self._give(self._open(job, first=job['prompt']), job['prompt'], job['id'])
@@ -832,6 +876,7 @@ class Runner:
 
     def _run(self) -> None:
         self._sweep()
+        self._hand_in_unreported()
         pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:

@@ -13,10 +13,10 @@ from fastapi import Depends, FastAPI, Request
 from kairos import asks, needs, projects, tickets
 from kairos.door import Door
 from kairos.errors import Refused
+from kairos.floor import commands, shared
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
 from kairos.floor import sessions as floor_sessions
-from kairos.floor import shared
 from kairos.hub_common import LONGEST_ASK, Json, _runner
 from kairos.store import Row, Store, now
 from kairos.who import Who
@@ -105,8 +105,16 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def finished(id: str, told: Json, name: str = machine) -> Row:
         reason = str(told.get('reason') or '')
         left = _stamp(told)  # a runner over before the job would start: the stamp of the take it leaves
+        result = commands.checked(told.get('result'))  # a command's outcome, when it ran
         floor_jobs.finished(
-            store, name, id, str(told.get('error', '')), told.get('away') is True, reason, left
+            store,
+            name,
+            id,
+            str(told.get('error', '')),
+            told.get('away') is True,
+            reason,
+            left,
+            result=result,
         )
         return {'ok': True}
 
