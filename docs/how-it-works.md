@@ -341,6 +341,10 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
 - **Landing**: there is no landing in Kairos. A project with a command in its phases is not held to the rule that a
   done ticket is on main. A ticket that is done while its work is on no main branch says so, as information, and its
   branch is kept (KAI-208). A project without such a command keeps that rule, unless its owner turns `lands` off.
+- **Files the owner names** (`owner_files`, owner only): a landing, a command step that moves a branch, waits
+  for the owner's yes when the branch's commit changes one of them. The owner is asked with the files and the commit's
+  subject; a yes counts for that commit only, a no sends the ticket back, once. A branch that changes none of them
+  lands with no question (`src/kairos/floor/phases.py`, `_owner_waits`, `_ask_for_yes`).
 - A step that is a person, and groups of tickets, come later. A phase with an agent step needs the state's agent.
 - **The page Flow** (project settings, *Flow*): the owner adds, orders and removes phases and their steps, and says where
   a failure goes back to; *Try it* runs a command once, with nothing moved. A ticket shows its phases with each step, every
