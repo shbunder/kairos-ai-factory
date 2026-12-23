@@ -13,7 +13,7 @@ from typing import Any
 
 from kairos import asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
 from kairos.errors import Refused
-from kairos.floor import commands, results
+from kairos.floor import commands, phases, results
 from kairos.floor.ceilings import _check_day, _check_room
 from kairos.floor.machines import BEFORE, _kept, _see_branches, machines, one_machine
 from kairos.floor.place import _add_session, _check_agent, _place_at, _placed, let_on
@@ -697,6 +697,7 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
             _refused(store, one, why)
         if one['project'] and one['ticket']:
             results.settle(store, one, state, why, refused=bool(refused))  # a result, unless handed in
+            phases.step_ended(store, one)  # an agent's step of the ticket's phase is judged now (KAI-316)
             tickets_claim.release(store, one['project'], one['ticket'], id)
             itself = Who('agent', one['name'], one['project'], id)
             if state == 'failed':

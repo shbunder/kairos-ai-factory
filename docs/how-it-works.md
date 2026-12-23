@@ -297,14 +297,24 @@ These guards stop a mistake, not a session that means to get around them, since 
 
 ## A phase with a command
 
-A phase of a project can have a command where it would have an agent. Only the owner sets it, in the project's
-settings (`phases`, `src/kairos/projects.py`): for a state in progress that has no agent, the command, its time
-limit, where it runs, the branch it moves, the state a failure goes back to, and whether one ticket at a time runs.
-No Claude session is started for it; a machine runs the command (`src/kairos/floor/phases.py`).
+A state in progress can be a phase of steps: `steps`, in order, each an agent (the state's agent, a session) or a
+command (a machine runs it, with no session). Only the owner sets them, in the project's settings (`phases`,
+`src/kairos/projects.py`). A phase with one command and no `steps` is one command step. For a command: its time
+limit, where it runs, the branch it moves, the state a failure goes back to, and whether one ticket at a time runs
+(`src/kairos/floor/phases.py`).
 
-- **Success**, exit code 0: the ticket goes on to the next state. **Failed**: the ticket goes back to the state the
-  owner names, with the command's output as a comment. **Could not run**: tried again after 1, 5 and 15 minutes,
-  three times at most; then the orchestrator or the owner looks.
+- **Steps**: they run from top to bottom and stop at the first that does not succeed. All succeeded: the ticket goes on
+  to the next state, and nobody moves it. A step that did not succeed is a failure of the phase.
+- **Success**, exit code 0: the next step goes on. **Failed**: the ticket goes back to the state the owner names, with
+  the command's output as a comment. A phase of steps may name its own state: its agent works it again.
+- **At most twice** for one ticket and phase: the third failure is handed to the orchestrator, and the ticket stays
+  where it is (what the orchestrator then chooses is KAI-334). The count is kept when a new commit comes.
+- **A result counts only for its commit.** A new commit on the ticket's branch voids the results of its phase, and its
+  steps run again. A ticket sent back by a failed command waits for a new commit before that command judges it again:
+  the same commit is not judged twice. Its agent repairs meanwhile.
+- **Each command step** runs on a machine of its own, with the exact commit the step before it passed on: the runner
+  checks that commit out, so the next machine judges what the last one did.
+- **Could not run**: tried again after 1, 5 and 15 minutes, three times at most; then the orchestrator or the owner looks.
 - **Where it runs**: in the ticket's branch, or in a fresh copy of the branch the phase names. In a fresh copy the
   script that runs is the one on that branch, not the one of the ticket's branch.
 - **A command that moves a branch** (`to`): after exit 0 Kairos checks that the ticket's work is on that branch, as
@@ -324,7 +334,7 @@ No Claude session is started for it; a machine runs the command (`src/kairos/flo
 - **Landing**: there is no landing in Kairos. A project with a command in its phases is not held to the rule that a
   done ticket is on main. A ticket that is done while its work is on no main branch says so, as information, and its
   branch is kept (KAI-208). A project without such a command keeps that rule, unless its owner turns `lands` off.
-- Phases with an agent work as before. More than one step in a phase, and groups, come later.
+- A step that is a person, and groups of tickets, come later. A phase with an agent step needs the state's agent.
 
 ## A command of a project, with no session
 

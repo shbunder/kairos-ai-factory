@@ -405,6 +405,14 @@ class Workspaces:
         """The commit a folder of the runner's is on."""
         return self._git(folder, 'rev-parse', 'HEAD').strip()
 
+    def check_out(self, folder: Path, commit: str) -> None:
+        """Puts a folder of the runner's on exactly this commit: a step after another runs on the commit that
+        step passed (KAI-316). Refused when the clone does not have that commit, so the step does not run."""
+        if not _COMMIT.fullmatch(commit):
+            raise Refused(f'{commit[:12]} is not a commit, so the step cannot run on it.')
+        self._git(folder, 'cat-file', '-e', f'{commit}^{{commit}}')
+        self._git(folder, 'checkout', '--quiet', '--force', '--detach', commit)
+
     def for_reading(self, project: str, repo: str, base: str) -> Path:
         """The clone itself, standing on the newest main branch. Nobody builds here."""
         folder = self.refresh(project, repo)
