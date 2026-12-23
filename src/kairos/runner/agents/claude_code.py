@@ -151,12 +151,13 @@ class ClaudeCode:
         # Such as when a program it left running in the background ends.
         origin = told.get('origin')
         own = isinstance(origin, dict) and origin.get('kind') == 'task-notification'
-        cost = float(told.get('total_cost_usd') or 0)
+        # A turn is over whatever shape the rest of the line has: one that is not told of holds its ticket.
+        counted, errors = told.get('total_cost_usd'), told.get('errors')
+        cost = float(counted) if isinstance(counted, (int, float)) else 0.0
         heard = Heard(turn_over=True, took=not went_wrong, own=own, cost=cost)
         if went_wrong:
-            why = str(
-                told.get('result') or '; '.join(map(str, told.get('errors') or [])) or told.get('subtype')
-            )
+            listed = '; '.join(map(str, errors)) if isinstance(errors, list) else str(errors or '')
+            why = str(told.get('result') or listed or told.get('subtype'))
             heard.lines.append({'kind': 'trouble', 'text': why})
             if SIGNED_OUT.search(why):
                 heard.trouble = 'Claude Code is signed out on this machine. Run: claude auth login'
