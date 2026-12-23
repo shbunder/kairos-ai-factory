@@ -189,9 +189,8 @@ def _settled(store: Store, row: Row, error: str, away: bool, reason: str) -> Non
         leaves = leaving(store, one['id'])  # else it was woken up since
         if error:
             stops = row['kind'] != 'look' and leaves  # its end is up to that
-            late = (
-                row['kind'] == 'start' and one['state'] not in STARTING
-            )  # a start reported late: at work already
+            # a start reported late, of a session at work already (an away one keeps its own rule)
+            late = row['kind'] == 'start' and one['state'] not in STARTING and not one['away']
             if row['kind'] not in ('start', 'say', 'look') or stops or late:
                 _log(store, one['id'], 'trouble', error)
             elif one['state'] not in OVER:  # else how it ended stays as it is
