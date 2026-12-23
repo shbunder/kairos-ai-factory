@@ -82,6 +82,16 @@ long it ran with it. A session that ends without one, that crashes, or whose sta
 "could not run" with the reason, written by Kairos. A session has one result, for its own ticket only. The
 ticket shows its results, newest first.
 
+**A session in Claude's cloud hands in its result through its last message.** It has no key of the hub, so it
+cannot call `finish`. Its last message ends with the result on lines of their own: `Result: success` or
+`Result: failed`, then `Summary:` with one sentence, then `Report:` and the rest. At the end of each turn the
+runner on its machine reads that message and tells the hub the result, with the commit the runner fetched for the
+branch. Kairos writes the last turn's result when the session ends, so a turn that only asks a question does not
+end it. A last message without the form, or with no commit the runner fetched, is "could not run", with the reason
+(`src/kairos/runner/agents/claude_cloud.py`, `result_of`; `src/kairos/floor/results.py`, `hold` and `settle`).
+Only a runner of protocol 4 or later tells it, since an older hub would not read it (`PROTOCOL` in
+`src/kairos/__init__.py`).
+
 A finding, a new problem a session notices, is a ticket of its own in the backlog. It blocks no other ticket.
 
 ## Who may do what

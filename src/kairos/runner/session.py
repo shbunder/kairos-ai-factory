@@ -302,6 +302,10 @@ class Running:
             news['lines'] = [{**line, **mark} for line in heard.lines]
         if heard.address:
             news |= {'address': heard.address, 'seen_as': heard.seen_as}
+        if (
+            heard.result
+        ):  # the result its last message holds, or why none: kept by the hub for the session's end
+            news['result'] = heard.result
         news |= self._elsewhere(heard)
         if heard.turn_over:
             # The agent counts a session from its first start, resumed or not: this turn is what its total

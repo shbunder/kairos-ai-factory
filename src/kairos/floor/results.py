@@ -2,6 +2,10 @@
 without one. A session has one result, for its own ticket only, and every result of a ticket is kept.
 """
 
+import json
+import re
+from typing import Any
+
 from kairos.errors import Refused
 from kairos.floor.shared import OVER, _cut_to, _short, session
 from kairos.store import Row, Store, now
@@ -12,6 +16,9 @@ HANDED = (SUCCESS, FAILED)  # what a session hands in; `could_not_run` is writte
 SUMMARY = 300  # signs of the one sentence a result says
 REPORT = 20000  # signs of the report a result keeps
 NO_REASON = 'No reason was given.'
+COMMIT = re.compile(r'[0-9a-f]{7,40}')  # a commit as a machine reports it
+NO_COMMIT = 'the commit of its branch is not known to the machine.'
+NO_SUMMARY = 'its result has no summary sentence.'
 
 
 def commit_of(store: Store, project: str, machine: str, branch: str) -> str:
@@ -24,7 +31,7 @@ def commit_of(store: Store, project: str, machine: str, branch: str) -> str:
     return str(row['data'].get('commit', '')) if row else ''
 
 
-def _write(store: Store, one: Row, outcome: str, summary: str, report: str) -> None:
+def _write(store: Store, one: Row, outcome: str, summary: str, report: str, commit: str = '') -> None:
     at = now()
     store.add(
         'results',
@@ -36,7 +43,7 @@ def _write(store: Store, one: Row, outcome: str, summary: str, report: str) -> N
         outcome=outcome,
         summary=summary,
         report=report,
-        commit_sha=commit_of(store, one['project'], one['machine'], one['branch']),
+        commit_sha=commit or commit_of(store, one['project'], one['machine'], one['branch']),
         at=at,
         seconds=max(0.0, at - one['started']),
     )
@@ -62,6 +69,42 @@ def finish(store: Store, who: Who, outcome: str, summary: str, report: str = '')
         _write(store, one, outcome, _cut_to(summary, SUMMARY), _cut_to(report, REPORT))
     store.tell(one['project'], 'tickets')
     return {'ticket': one['ticket'], 'outcome': outcome}
+
+
+def hold(store: Store, id: str, told: Any) -> None:
+    """What a machine says its cloud session's last turn holds: the result in its form, with the commit the
+    machine fetched, or the reason it has none. A session's machine tells it at each turn's end; only the last
+    one counts, and it is written as the session's result when the session ends (`settle`)."""
+    if type(told) is not dict:
+        return
+    commit = told.get('commit')
+    summary = ' '.join(str(told.get('summary') or '').split())
+    if 'missing' in told:
+        kept = {'missing': _short(' '.join(str(told['missing']).split())) or NO_REASON}
+    elif told.get('outcome') not in HANDED or type(commit) is not str or not COMMIT.fullmatch(commit):
+        kept = {'missing': _short(NO_COMMIT)}
+    elif not summary:
+        kept = {'missing': _short(NO_SUMMARY)}
+    else:
+        kept = {
+            'outcome': told['outcome'],
+            'summary': _cut_to(summary, SUMMARY),
+            'report': _cut_to(str(told.get('report') or ''), REPORT),
+            'commit': commit,
+        }
+    store.set('sessions', {'id': id}, handed=json.dumps(kept))
+
+
+def settle(store: Store, one: Row, state: str, why: str, refused: bool) -> None:
+    """The result of a session on a ticket when it ends: what its last turn held, when that is a result, else
+    Kairos's could not run, with the reason the turn gave."""
+    if store.one('SELECT 1 FROM results WHERE session = ?', one['id']) is not None:
+        return
+    kept = json.loads(one['handed'] or '{}')
+    if 'outcome' in kept:
+        _write(store, one, kept['outcome'], kept['summary'], kept['report'], kept['commit'])
+        return
+    could_not_run(store, one, state, kept.get('missing') or why, refused)
 
 
 def could_not_run(store: Store, one: Row, state: str, why: str, refused: bool) -> None:

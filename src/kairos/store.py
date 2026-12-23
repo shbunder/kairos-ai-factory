@@ -218,6 +218,9 @@ GROWN = (
     # `reached` once it used all of one. NULL: it is not on a schedule.
     ('sessions', 'schedule', 'TEXT'),
     ('sessions', 'most', "TEXT NOT NULL DEFAULT '{}'"),
+    # What the last turn of a session holds as its result, as its machine told it (see floor/results.py): kept
+    # until the session ends, which writes it as the result. Empty: nothing was told.
+    ('sessions', 'handed', "TEXT NOT NULL DEFAULT ''"),
     # Of a failed session: why, as one word the hub acts on (see FAILED_FOR in floor/sessions.py).
     # Empty: it did not fail.
     ('sessions', 'failed_for', "TEXT NOT NULL DEFAULT ''"),
