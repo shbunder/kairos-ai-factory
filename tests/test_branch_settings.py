@@ -30,6 +30,15 @@ HOOK = '{"hooks": {"Stop": []}}'
 MULTI = '{\n  "hooks": {}\n}\n'
 
 
+@pytest.fixture
+def tells_names_apart(tmp_path: Path) -> None:
+    """For a test that puts a look-alike of a name beside it. The usual disk of a Mac cannot hold both:
+    there the look-alike is the file itself, which is compared with main as it is."""
+    (tmp_path / 'one-name').touch()
+    if (tmp_path / 'ONE-NAME').exists():
+        pytest.skip('this disk takes names that differ in case for one name')
+
+
 def _settings(mark: Path) -> str:
     hook = {
         'hooks': {
@@ -197,7 +206,9 @@ def test_a_folder_not_on_the_list_is_refused(tmp_path: Path, repo: Path) -> None
         ws.same_settings('thing', 'main', folder)
 
 
-def test_a_name_that_only_folds_to_settings_is_refused(tmp_path: Path, repo: Path) -> None:
+def test_a_name_that_only_folds_to_settings_is_refused(
+    tmp_path: Path, repo: Path, tells_names_apart: None
+) -> None:
     """The long s folds to `s` in Unicode: such a name is not `settings.json`, and it is not main's."""
     _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
     ws = Workspaces(tmp_path / 'kairos')
@@ -211,7 +222,7 @@ def test_a_name_that_only_folds_to_settings_is_refused(tmp_path: Path, repo: Pat
 
 
 def test_a_look_alike_of_claude_at_the_top_is_refused_unless_main_has_the_same(
-    tmp_path: Path, repo: Path
+    tmp_path: Path, repo: Path, tells_names_apart: None
 ) -> None:
     _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
     ws = Workspaces(tmp_path / 'kairos')
@@ -424,7 +435,9 @@ def test_a_file_main_removed_that_the_branch_keeps_starts_and_a_change_to_it_is_
         ws.same_settings('thing', 'main', folder)
 
 
-def test_the_step_for_a_look_alike_at_the_top_works(tmp_path: Path, repo: Path) -> None:
+def test_the_step_for_a_look_alike_at_the_top_works(
+    tmp_path: Path, repo: Path, tells_names_apart: None
+) -> None:
     _seed(tmp_path, repo, main={'CLAUDE.md': RULE, '.claude/settings.json': MAIN}, branch={'NOTES.md': 'x'})
     ws = Workspaces(tmp_path / 'kairos')
     folder = ws.for_branch('thing', str(repo), 'main', 'story/T-1')
