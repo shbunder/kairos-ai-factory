@@ -206,6 +206,7 @@ TICKET = {
     'stopped': 0,
     'unproven': {},
     'activity': [],
+    'results': [],
     'sessions': [SESSIONS[1]],
     'time': None,
     'branch': 'story/KAI-301',

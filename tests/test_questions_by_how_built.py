@@ -90,3 +90,9 @@ def test_how_it_works_says_the_same_as_the_roles() -> None:
     assert 'Nobody is woken by a builder that stops or a reviewer that moves a ticket back' in text
     assert 'a session that moves a ticket, starts, ends, comments or asks you' in text
     assert 'a builder leaves it in Building, a reviewer in Built' in text
+    assert '**Every session on a ticket ends with a result.**' in text
+    assert '`finish`: `success` or' in text
+    assert 'Kairos keeps the commit, the machine, and when the session started' in text
+    assert 'whose start is refused gets the result' in text
+    assert '"could not run" with the reason, written by Kairos.' in text
+    assert 'ticket shows its results, newest first.' in text

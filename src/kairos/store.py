@@ -117,6 +117,14 @@ CREATE TABLE IF NOT EXISTS lead_questions (
   id TEXT PRIMARY KEY, project TEXT NOT NULL, asker TEXT NOT NULL, question TEXT NOT NULL,
   read_hash TEXT NOT NULL, woke INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL,
   told REAL, answer TEXT, answered REAL);  -- told: when it was put to the orchestrator; NULL while it waits
+-- What a session on a ticket ends with: handed in with `finish`, or written by Kairos as could not run. One a
+-- session, kept with its ticket. `commit_sha`: the commit of its branch on its machine, as last reported.
+CREATE TABLE IF NOT EXISTS results (
+  session TEXT PRIMARY KEY, project TEXT NOT NULL, ticket TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
+  machine TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
+  report TEXT NOT NULL DEFAULT '', commit_sha TEXT NOT NULL DEFAULT '', at REAL NOT NULL,
+  seconds REAL NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS results_by_ticket ON results (project, ticket, at);
 CREATE TABLE IF NOT EXISTS findings (
   id TEXT PRIMARY KEY, project TEXT NOT NULL, challenger TEXT NOT NULL, kind TEXT NOT NULL,
   words TEXT NOT NULL, at REAL NOT NULL, woke INTEGER NOT NULL DEFAULT 0,

@@ -74,6 +74,12 @@ the hub checks that the ticket's branch is on main as the machines see it. Each 
 branch every 15 seconds; the hub only compares (`src/kairos/tickets_move.py`, `proven.py`, `landed.py`). When the
 check fails, the ticket stays open and says why.
 
+**Every session on a ticket ends with a result.** A session hands in one result with `finish`: `success` or
+`failed`, one sentence, and a report. Kairos keeps the commit, the machine, and when the session started and how
+long it ran with it. A session that ends without one, that crashes, or whose start is refused gets the result
+"could not run" with the reason, written by Kairos. A session has one result, for its own ticket only. The
+ticket shows its results, newest first.
+
 A finding, a new problem a session notices, is a ticket of its own in the backlog. It blocks no other ticket.
 
 ## Who may do what

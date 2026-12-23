@@ -391,6 +391,7 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
         'new': [{'title': 'x'}],
         'question': 'May I?', 'what': 'x', 'why': 'x', 'answer': 'x', 'document': 'design/x',
         'phase': 'checks', 'program': 'docker', 'area': 'ios', 'needs': ['docker'],
+        'outcome': 'success', 'summary': 'Done.',
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     went = set()

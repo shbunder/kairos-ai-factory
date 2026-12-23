@@ -30,6 +30,7 @@ from kairos.errors import Refused
 from kairos.floor import board as floor_board
 from kairos.floor import machines as floor_machines
 from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import results
 from kairos.floor import sessions as floor_sessions
 from kairos.given import only
 from kairos.store import Row, Store
@@ -280,6 +281,14 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             raise Refused('Only a session that works on a ticket says its phase.')
         clock.mark(store, me.session, phase)
         return 'Noted.'
+
+    @mcp.tool(annotations=change)
+    def finish(outcome: str, summary: str, report: str = '') -> Row:
+        """Hands in this session's result for its ticket, once, as the last thing it does. `outcome`: success
+        or failed. `summary`: the result in one sentence. `report`: what was done and how it was shown,
+        or what went wrong. Kairos keeps the commit, the machine and the time with it. Nothing else is
+        named: the ticket is the one this session works on."""
+        return results.finish(store, who(), outcome, summary, report)
 
     @mcp.tool(annotations=change)
     def missing_program(program: str, why: str = '') -> str:

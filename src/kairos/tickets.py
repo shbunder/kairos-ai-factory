@@ -100,6 +100,9 @@ def full(store: Store, who: Who, project: str, key: str) -> Row:
         f'{project}/{key}',
     )
     ticket['sessions'] = [crew.shown(store, crew.as_seen(who, row)) for row in rows]
+    ticket['results'] = store.all(
+        'SELECT * FROM results WHERE project = ? AND ticket = ? ORDER BY at DESC, rowid DESC', project, key
+    )
     live = next((row for row in rows if row['id'] == ticket['session']), None)
     ticket['has'] = crew.has(store, projects.get(store, project)['settings'], ticket, live)
     ticket['time'] = clock.of_ticket(store, project, key)
