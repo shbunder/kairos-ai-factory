@@ -233,9 +233,11 @@ owner gave in whole minutes. It gets the names a session gets, plus `KAIROS_TICK
 `KAIROS_COMMIT` and `KAIROS_RESULT`, and no key of Kairos (`src/kairos/runner/command.py`). Each run has one
 outcome, with one sentence and the last 4000 characters of its output: success (exit 0), failed (another exit, or
 the time limit reached), or could not run (the command wrote `retry` into `KAIROS_RESULT`, or it ended without an
-exit code). Three could-not-run results in a row stop that command until it changes. A runner that restarts while a
-command runs finds it again by its folder and hands in its outcome; a command taken but not yet started when its runner stopped could not run, and that is what is handed in. Nothing runs a command twice. A machine on an
-older protocol gets no command, and its page says that it must be upgraded.
+exit code). Three could-not-run results in a row stop that command until it changes. An outcome the factory did not
+hear is sent again by the runner, with a growing pause, until it hears it. A runner that restarts while a command
+runs finds it again by its folder and hands in its outcome; a command taken but not yet started when its runner
+stopped could not run, and that is what is handed in. Nothing runs a command twice. A machine on an older protocol
+gets no command, and its page says that it must be upgraded.
 
 ## Time and the page
 

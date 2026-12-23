@@ -5,7 +5,7 @@ from collections.abc import Callable
 from kairos import crew, hearing, projects, screens, spoken
 from kairos.errors import missing
 from kairos.floor import commands
-from kairos.floor.machines import is_installing, machines
+from kairos.floor.machines import is_installing, machines, refused_by
 from kairos.floor.place import _running_agent, let_on
 from kairos.floor.runs import RUN_RULE
 from kairos.floor.sessions import _over, _said_after, cleared, end
@@ -31,9 +31,10 @@ def take(store: Store, name: str, mine: Callable[[], bool] = lambda: True) -> li
         store.set('machines', {'id': name}, seen=now())  # whoever asks for work is on
         let_on(store, name)
         held = is_installing(store, name)  # an install holds it: nothing new starts there until it is done
+        refused = bool(refused_by(store, name))  # its last report is of another protocol: no command for it
         for job in hearing.offered(store, name, now() - AGAIN):
-            if job['kind'] == 'command' and held:
-                continue  # an install holds the machine: the command is offered after it
+            if job['kind'] == 'command' and (held or refused):
+                continue  # an install holds the machine, or it is refused: the command waits for it
             if job['kind'] in ('start', 'say') and (held or not _may_hear(store, job['session'])):
                 continue
             taken = now()  # the take this is: a machine that leaves it says so by this stamp

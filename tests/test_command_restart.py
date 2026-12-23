@@ -2,11 +2,13 @@
 runner is stopped during the fresh checkout, before the command starts, and the next runner hands in that
 it could not run."""
 
+import time
 from pathlib import Path
 
+import httpx
 import pytest
 
-from kairos.runner import command, config
+from kairos.runner import command, config, run
 from kairos.runner.run import Runner
 from kairos.store import Row, Store
 from kairos.who import make_key
@@ -58,3 +60,27 @@ def test_a_command_that_could_not_be_started_keeps_its_outcome_for_a_lost_report
     kept = runner._results['job-7']
     assert kept['outcome'] == 'could not run'
     assert command.resume(folder) == kept  # the next runner hands in the same outcome, not a second try
+
+
+def test_a_command_outcome_the_hub_did_not_hear_is_sent_again_without_a_restart(
+    store: Store, address: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first report fails: the runner sends the kept outcome again on its own, until the hub hears it. The
+    folder is marked reported only then, so no restart is needed for it to go."""
+    monkeypatch.setattr(run, 'REPORT_PAUSE', 0.01)
+    runner = _runner(store, address, tmp_path)
+    sent: list[tuple[str, Row]] = []
+
+    def post(path: str, body: Row, shaped: object = None) -> None:
+        sent.append((path, body))
+        if len(sent) == 1:
+            raise httpx.ConnectError('the factory did not answer')
+
+    monkeypatch.setattr(runner, 'post', post)
+    runner.do({**JOB, 'project': 'nowhere', 'minutes': 1, 'commit': ''})
+    deadline = time.monotonic() + 5
+    while len(sent) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert [path for path, _ in sent] == ['jobs/job-7', 'jobs/job-7']
+    assert sent[1][1]['result']['outcome'] == 'could not run'
+    assert command.unreported(tmp_path) == []  # heard: marked, not sent again

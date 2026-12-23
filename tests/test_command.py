@@ -177,3 +177,15 @@ def test_a_command_result_must_have_the_shape_it_is_sent_in(store: Store, projec
 
 def _result(outcome: str, sentence: str, output: str) -> dict[str, str]:
     return {'outcome': outcome, 'sentence': sentence, 'output': output, 'commit': 'abc123'}
+
+
+def test_a_command_is_not_given_to_a_runner_whose_last_report_refuses_it(store: Store, project: str) -> None:
+    """A take waiting when a newer hello of an older protocol is refused: the newer report stands, so the
+    command offered in the meantime is not given to that machine."""
+    _box(store)
+    _ask(store)
+    with pytest.raises(Refused):
+        machines.check_version(store, 'box', {**BOX, 'protocol': PROTOCOL - 1, 'repos': ALLOWS})
+    assert jobs.take(store, 'box') == []
+    (row,) = store.all("SELECT state FROM jobs WHERE kind = 'command'")
+    assert row['state'] in hearing.OFFERED  # still for a machine that may take it

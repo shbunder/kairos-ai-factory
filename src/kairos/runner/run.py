@@ -27,6 +27,7 @@ from kairos.runner.workspace import Workspaces, git_dir_of
 from kairos.store import Row
 
 REPORT = 15.0
+REPORT_PAUSE = 1.0  # a command's outcome the hub did not hear is sent again after this, doubling to a minute
 # The kinds of work that start a program or words to one: none starts while an install holds the machine.
 STARTS = ('start', 'say', 'command')  # a command runs a program of the project: an install holds it too
 # The pauses between the tries of one news for a session: about four minutes in all.
@@ -230,6 +231,7 @@ class Runner:
             'command': self._command,
         }
         self._results: dict[str, Row] = {}  # a command's outcome, from its run to its report
+        self._resending: set[str] = set()  # the commands whose outcome is sent again until the hub hears it
         self.over = threading.Event()
         self._reports = threading.Lock()  # one at a time, so an older look never comes after a newer one
         self._turns: dict[str, threading.Lock] = {}
@@ -451,16 +453,41 @@ class Runner:
         return agent.reason_of(text) if agent else ''
 
     def _finished(self, id: str) -> None:
-        """Tells what came of a job. When this gets lost the hub offers the job again, and hears it then."""
+        """Tells what came of a job. When this gets lost the hub offers the job again, and hears it then. A
+        command is never offered again, so its outcome is sent again from here until the hub hears it."""
+        if not self._tell(id) and self._jobs[id].get('result') is not None:
+            self._report_again(id)
+
+    def _tell(self, id: str) -> bool:
+        """Sends what came of a job once. True when the hub heard it, or there is nothing to tell."""
         if (came := self._jobs[id]) is None:
-            return
+            return True
         try:
             self.post(f'jobs/{id}', came)
         except (httpx.HTTPError, Refused) as problem:
             say(f'could not report a job: {plain(problem)}')
-            return
+            return False
         if came.get('result') is not None:  # handed in: a later runner does not hand it in again
             command.reported(command.folder_of(self.config.root, id))
+        return True
+
+    def _report_again(self, id: str) -> None:
+        """A command's outcome the hub did not hear, sent again from a thread of its own, with a pause that
+        doubles up to a minute, until the hub hears it or this runner is over. A restart hands it in too."""
+        if id in self._resending:
+            return
+        self._resending.add(id)
+        threading.Thread(target=self._resend, args=(id,), daemon=True).start()
+
+    def _resend(self, id: str) -> None:
+        pause = REPORT_PAUSE
+        try:
+            while not self.over.wait(pause):
+                if self._tell(id):
+                    return
+                pause = min(pause * 2, 60)
+        finally:
+            self._resending.discard(id)
 
     def _command(self, job: Row) -> None:
         """A command of a project, run here with no session, in a fresh checkout of its branch. The job says
