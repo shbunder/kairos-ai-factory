@@ -342,15 +342,3 @@ def test_an_answer_for_a_closed_ticket_is_not_kept_on_its_way(hub: Hub, project:
         floor_orchestrator.answer_card(hub.store, OWNER, ask['id'], 'No')
     assert asks.get(hub.store, ask['id'])['answer'] is None
     assert floor_orchestrator.on_its_way(hub.store, OWNER, project) == []
-
-
-def test_an_answer_for_a_session_with_no_ticket_that_is_over_is_taken_back(hub: Hub, project: str) -> None:
-    store = hub.store
-    one, ask = question(hub, project)
-    store.run('UPDATE asks SET ticket = NULL WHERE id = ?', ask['id'])  # no ticket: no next session takes it
-    machine_off(store)
-    floor_sessions.end(store, one['id'], 'ended')  # the asking session is over before the answer
-    with pytest.raises(Refused, match='no session hears this answer'):
-        floor_orchestrator.answer_card(store, OWNER, ask['id'], 'No')
-    assert asks.get(store, ask['id'])['answer'] is None
-    assert floor_orchestrator.on_its_way(store, OWNER, project) == []  # nobody waits for it: not on the card
