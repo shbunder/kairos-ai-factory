@@ -264,6 +264,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             handout.hand_out,  # the tickets: a due line that is not late yet waits for them, as it should
             schedule.start,  # again: a line that waited for a review or a build that has just started
             floor_board.tell_stuck,  # before the news of the round: what only the orchestrator starts wakes
+            floor_board.tell_held,  # a ticket that waits for the orchestrator says what holds it back
             floor_board.tell_idle,  # the page says why nothing stands at work, and nothing is asked
             orchestrator.wake,
             ceilings.tell_ceilings,

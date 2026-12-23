@@ -233,6 +233,9 @@ GROWN = (
     # Of a failed session: 1 when it failed before its program was seen to work and said nothing, so its start
     # was refused, not its ticket. Such a start does not count as the ticket's last session (see rules.py).
     ('sessions', 'refused', 'INTEGER NOT NULL DEFAULT 0'),
+    # Of an ended session on a ticket: the state the ticket was in when it ended. A session that could not run
+    # is tried again only in the phase it ended in (see rules.py). Empty: it has not ended on a ticket.
+    ('sessions', 'phase', "TEXT NOT NULL DEFAULT ''"),
     # The session on a schedule that added it.
     ('tickets', 'found_by', "TEXT NOT NULL DEFAULT ''"),
     # Of a line of the schedule. `look`: what its session looks for, beside its role. `findings`: the most

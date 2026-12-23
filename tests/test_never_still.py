@@ -1,7 +1,7 @@
 """A project never stands still without anybody hearing it: a ticket that only the orchestrator or the owner
-starts again wakes it, a start refused before the agent spoke does not count as the ticket's last session (up
-to a limit), a built ticket whose work is on main is put before the orchestrator, and an open project that
-stands says why on its page."""
+starts again wakes it, a session that could not run does not count as the ticket's last session (Kairos
+tries it again, up to a limit; see test_retries.py), a built ticket whose work is on main is put before the
+orchestrator, and an open project that stands says why on its page."""
 
 from typing import Any
 
@@ -33,8 +33,15 @@ def reviewer_on_built(store: Store) -> str:
 
 
 def refuse_before_speech(store: Store, id: str) -> None:
-    """The program could not start: it failed, and said nothing."""
-    floor_sessions.end(store, id, 'failed', 'Claude Code is not set up on this machine', reason='other')
+    """The machine lost the start: it failed, and said nothing. A cause that passes by itself."""
+    floor_sessions.end(
+        store, id, 'failed', 'The machine lost its notes before the agent spoke', reason='machine'
+    )
+
+
+def backdate(store: Store, id: str) -> None:
+    """As if it ended long enough ago for Kairos to try again."""
+    store.run('UPDATE sessions SET updated = ? WHERE id = ?', now() - 10 * 86400.0, id)
 
 
 def test_a_ticket_only_the_orchestrator_starts_again_is_named_and_wakes_it(
@@ -82,6 +89,8 @@ def test_a_start_refused_before_the_agent_spoke_is_tried_again_once_its_cause_is
     on(store)
     reviewer = reviewer_on_built(store)
     refuse_before_speech(store, reviewer)
+    assert rounds(store, 1) == []  # after a pause, not at once
+    backdate(store, reviewer)
     assert rounds(store, 1) == ['thing/T-1'] and sessions(store)[-1] == ('T-1', 'reviewer')
 
 
@@ -90,11 +99,19 @@ def test_such_starts_are_tried_only_up_to_a_limit(store: Store, project: str) ->
     add(store, 'T-1')
     on(store)
     refuse_before_speech(store, reviewer_on_built(store))
-    for _ in range(rules.REFUSED_LIMIT - 1):
+    for _ in range(rules.RETRIES):
+        backdate(store, newest_session(store))
         assert rounds(store, 1) == ['thing/T-1']
-        refuse_before_speech(store, tickets.get(store, 'thing', 'T-1')['session'])
+        refuse_before_speech(store, newest_session(store))
+    backdate(store, newest_session(store))
     assert rounds(store, 2) == []  # the limit is reached: a person starts it
     assert why(store, 'T-1')['rule'] == 'left'
+
+
+def newest_session(store: Store) -> str:
+    return store.one('SELECT id FROM sessions WHERE ticket = ? ORDER BY started DESC, rowid DESC', 'T-1')[
+        'id'
+    ]
 
 
 def test_a_failure_after_the_agent_spoke_still_counts_as_the_last_session(store: Store, project: str) -> None:

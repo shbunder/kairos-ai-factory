@@ -16,6 +16,8 @@ from kairos.runner.agents import CodingAgent, Heard, Order
 from kairos.runner.machine import ask
 from kairos.store import Row
 
+CRASH = 'crash'  # the reason of a program that ended by itself with no reason known (see floor/shared.py)
+
 NOTHING_FOLLOWS = 30.0
 BESIDE = 0.4  # seconds between looks at what the agent's helpers noted
 PATIENCE = 10.0  # for a program to end by itself, before it is killed
@@ -144,6 +146,11 @@ class Running:
     def why(self) -> str:
         """The last words of its program, for when it ended by itself."""
         return self._errors.read_text()[-1500:].strip()
+
+    def reason(self, words: str) -> str:
+        """Why its program ended by itself with these words: the agent's reason, else a crash. The one rule
+        for a program that ends, whether it ends after it heard its words or before."""
+        return self.agent.reason_of(words) or CRASH
 
     def bid_farewell(self, owner: bool) -> None:
         """Asks work that goes on elsewhere to stop. The program stays until it saw that it did."""
@@ -338,7 +345,7 @@ class Running:
                 self.tell(self.id, {'lines': lines, 'took': took, **lost})
                 return
             away = self.agent.away(self.order)
-            reason = self.agent.reason_of(f'{why} {self.trouble or ""}')
+            reason = self.reason(f'{why} {self.trouble or ""}')
             self.tell(
                 self.id, {'state': 'failed', 'waiting': why, 'away': away, 'took': took, 'reason': reason}
             )

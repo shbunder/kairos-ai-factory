@@ -6,10 +6,11 @@ from datetime import datetime
 
 from kairos import crew, projects, shares, tickets, tickets_write
 from kairos.errors import Refused
+from kairos.floor import results
 from kairos.floor.machines import machines, one_machine
 from kairos.floor.place import _place
 from kairos.floor.scene import Reason, Scene, Wish, _ticket_full
-from kairos.floor.shared import AT_WORK, DAY, OVER, RAISE
+from kairos.floor.shared import AT_WORK, DAY, OVER, PAUSES, RAISE, RETRIES, RETRY_PASSES
 from kairos.floor.words import _role_for, role_text
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, MEMBER, OWNER, Who
@@ -433,47 +434,95 @@ FREE = 'by_hand'  # the rule of a ticket that nothing holds: all that is left is
 GIVEN = ('new', 'move', 'edit', 'assign')  # what puts a ticket where it stands and says what it asks
 
 
-REFUSED_LIMIT = (
-    3  # starts refused before the agent said anything, in a row, before the ticket waits for a person
-)
 LEFT_UNDONE = 'left'
+AGAIN = 'again'  # a session that could not run is started again after its pause
 
 
-def _refused_before_speech(row: Row) -> bool:
-    """A session whose start was refused before its agent said anything (see `end` in floor/sessions.py): the
-    machine or the program refused it, not the ticket. Once the cause is gone, it does not count as the
-    ticket's last session."""
-    return bool(row['refused'])
+def _recent(store: Store, ticket: Row) -> list[Row]:
+    """The newest sessions on a ticket, at most RETRIES + 1 of them, with the phase each ended in and the
+    result each handed in or Kairos wrote."""
+    return store.all(
+        'SELECT s.role, s.state, s.failed_for, s.updated, s.waiting, s.phase, r.outcome FROM sessions s'
+        ' LEFT JOIN results r ON r.session = s.id'
+        ' WHERE s.project = ? AND s.ticket = ? ORDER BY s.started DESC, s.rowid DESC LIMIT ?',
+        ticket['project'],
+        ticket['key'],
+        RETRIES + 1,
+    )
 
 
-def _same_role_again(store: Store, settings: Row, ticket: Row) -> bool:
-    """Whether the role that is next on the ticket is the role of the last session on it. A session somebody
-    opened by hand has no role. Starts refused before the agent spoke are skipped, up to REFUSED_LIMIT in a
-    row: after that the ticket waits for a person, as for any role that failed again and again."""
-    rows = store.all(
-        'SELECT role, refused FROM sessions WHERE project = ? AND ticket = ?'
-        ' ORDER BY started DESC, rowid DESC LIMIT ?',
-        ticket['project'], ticket['key'], REFUSED_LIMIT,
-    )  # fmt: skip
-    refused = 0
+def _could_not_run(row: Row) -> bool:
+    """A session that ended for a cause that can pass by itself (RETRY_PASSES) and handed in no result of its
+    own: Kairos wrote its result, that it could not run. A session that handed in a result, success or failed,
+    is the work itself: it is never tried again by Kairos."""
+    return (
+        row['state'] == 'failed'
+        and row['failed_for'] in RETRY_PASSES
+        and row['outcome'] not in results.HANDED
+    )
+
+
+def _in_a_row(rows: list[Row], state: str) -> int:
+    """How many of the newest sessions could not run one after the other, all in the phase `state`: the
+    ticket's present state. A new commit does not start the count again; only a move of the ticket does."""
+    n = 0
     for row in rows:
-        if not _refused_before_speech(row):
-            return row['role'] == _role_for(settings, ticket)
-        refused += 1
-    return refused >= REFUSED_LIMIT  # only refused starts, as many as the limit: the ticket waits
+        if row['phase'] != state or not _could_not_run(row):
+            break
+        n += 1
+    return n
 
 
 def _left_undone(here: Scene, wish: Wish) -> Reason | None:
     """Kairos never starts the same role twice in a row on a ticket by itself. A session that failed, that
     stopped without handing its ticket on, or whose ticket was moved back, would only be started again and
-    again: somebody looks first. The owner or the orchestrator starts the next one. A start refused before
-    the agent spoke does not count, up to REFUSED_LIMIT of them, once its cause is gone."""
-    if not here.settings['coordinator'] or not _same_role_again(here.store, here.settings, wish.ticket):
+    again: somebody looks first. The owner or the orchestrator starts the next one. A session that could not
+    run does not count: Kairos tries it again (`_retry_pause`) up to RETRIES times, and only then is it for
+    somebody to look at, with the reasons. Sessions of earlier phases of the ticket do not count."""
+    if not here.settings['coordinator']:
         return None
+    rows = _recent(here.store, wish.ticket)
+    n = _in_a_row(rows, wish.ticket['state'])
+    if n:
+        if n <= RETRIES:
+            return None  # the pause (`_retry_pause`) decides, and then Kairos starts it again
+        reasons = ' / '.join(dict.fromkeys((row['waiting'] or results.NO_REASON)[:200] for row in rows[:n]))
+        return Reason(
+            LEFT_UNDONE,
+            f'Its {wish.role} could not run {n} times in a row, and Kairos tried it again {RETRIES} times.'
+            f' The reasons: {reasons} Kairos starts no more by itself: the owner or the orchestrator starts'
+            ' the next one.',
+        )
+    if rows and rows[0]['role'] == _role_for(here.settings, wish.ticket):
+        return Reason(
+            LEFT_UNDONE,
+            f'Its last session was a {wish.role} too, and did not hand it on. Kairos starts no second one by'
+            ' itself: the owner or the orchestrator starts it.',
+        )
+    return None
+
+
+def _retry_pause(here: Scene, wish: Wish) -> Reason | None:
+    """A session that could not run is tried again by Kairos, with the same role, after a pause that grows
+    (PAUSES): RETRIES times at most in a phase of the ticket. Until the pause is over, the ticket is held back
+    from Kairos; the owner and the orchestrator are not held by it. Where the coordinator is off, Kairos
+    starts nothing, so there is no pause to tell of."""
+    if not here.settings['coordinator']:
+        return None
+    rows = _recent(here.store, wish.ticket)
+    n = _in_a_row(rows, wish.ticket['state'])
+    if not n or n > RETRIES or rows[0]['role'] != wish.role:
+        return None
+    due = (rows[0]['updated'] or 0) + PAUSES[n - 1]
+    if now() >= due:
+        return None
+    minutes = max(1, -(-int(due - now()) // 60))
+    reason = (rows[0]['waiting'] or results.NO_REASON)[:200]
+    unit = 'minute' if minutes == 1 else 'minutes'
     return Reason(
-        LEFT_UNDONE,
-        f'Its last session was a {wish.role} too, and did not hand it on. Kairos starts no second one by'
-        ' itself: the owner or the orchestrator starts it.',
+        AGAIN,
+        f'The {wish.role} could not run: {reason} Kairos tries it again in {minutes} {unit},'
+        f' try {n} of {RETRIES}.',
     )
 
 
@@ -515,7 +564,7 @@ STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
 
 # What the board says of a free ticket. It stops nobody who may hand out work.
 HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _is_archived, _left_undone, _a_member_asked, _not_by_itself,
+    _is_archived, _left_undone, _retry_pause, _a_member_asked, _not_by_itself,
 )  # fmt: skip
 
 
