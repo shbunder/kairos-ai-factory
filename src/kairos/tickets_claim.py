@@ -1,7 +1,8 @@
 """Who has a ticket: a session claims it, and gives it up when it ends.
 
 A session that has a ticket keeps it until it stops; only a person gives it to an agent. The orchestrator has
-no ticket and cannot take one (`lead_of`). A session opened by hand holds the ticket it took last.
+no ticket and cannot take one (`lead_of`). A session opened by hand holds the ticket it took last, until a
+move puts the ticket where an agent other than a builder is next (`tickets_move._stand`).
 """
 
 from kairos import clock, projects

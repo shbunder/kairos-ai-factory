@@ -13,10 +13,10 @@ import pytest
 from conftest import REPO, Hub, People
 from test_boundaries import call
 
-from kairos import asks, floor, projects, proven, tickets, tickets_move, tickets_write
+from kairos import asks, floor, projects, proven, tickets, tickets_claim, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import board as floor_board
-from kairos.floor import handout, rules
+from kairos.floor import handout, rules, shared
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import orchestrator as floor_orchestrator
 from kairos.floor import sessions as floor_sessions
@@ -925,3 +925,44 @@ def test_a_session_whose_ticket_is_closed_did_not_leave_it(store: Store, project
     floor_sessions.end(store, id, 'ended')
     assert not store.one("SELECT 1 FROM activity WHERE kind = 'left'")
     assert floor_orchestrator.wake(store) == []
+
+
+def hand_session(store: Store, id: str = 'hand') -> None:
+    """A session the owner opened by hand, that the machine of the factory sees and that is still open."""
+    seen = {'id': id, 'state': 'working', 'repo': 'github.com/someone/thing'}
+    floor_sessions.report(store, 'box', {**BOX, 'sessions': [seen]})
+
+
+def test_a_session_opened_by_hand_gives_its_ticket_to_the_reviewer_while_it_stays_open(
+    store: Store, project: str
+) -> None:
+    box(store)
+    add(store, 'T-1', 'building')
+    hand_session(store)
+    tickets_claim.claim(store, OWNER, 'thing', 'T-1', 'hand')
+    by_hand = Who('agent', 'a laptop', 'thing', 'hand')  # the session the owner opened by hand moves it
+    tickets_move.move(store, by_hand, 'thing', 'T-1', 'built', 'It passes')
+    assert tickets.get(store, project, 'T-1')['session'] is None  # the reviewer is next: nobody keeps it
+    on(store)
+    assert rounds(store, 2) == ['thing/T-1']  # Kairos starts the reviewer while the session is still open
+    ticket = tickets.get(store, project, 'T-1')
+    (reviewer,) = [row for row in store.all('SELECT * FROM sessions') if row['role'] == 'reviewer']
+    assert (ticket['state'], ticket['session']) == ('built', reviewer['id'])
+    assert shared.session(store, 'hand')['state'] == 'working'
+    assert shared.session(store, 'hand')['ticket'] is None
+
+
+def test_a_session_opened_by_hand_keeps_its_ticket_when_it_moves_it_within_its_own_work(
+    store: Store, project: str
+) -> None:
+    box(store)
+    add(store, 'T-1', 'built')
+    hand_session(store)
+    tickets_claim.claim(store, OWNER, 'thing', 'T-1', 'hand')
+    by_hand = Who('agent', 'a laptop', 'thing', 'hand')
+    tickets_move.move(
+        store, by_hand, 'thing', 'T-1', 'building', 'Repair it'
+    )  # a builder is next: its own work
+    assert tickets.get(store, project, 'T-1')['session'] == 'hand'
+    on(store)
+    assert rounds(store, 2) == []  # nothing else starts on it: the session keeps the ticket
