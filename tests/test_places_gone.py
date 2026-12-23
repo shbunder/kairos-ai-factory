@@ -65,6 +65,7 @@ def test_a_ticket_that_fits_both_runs_on_the_machine_not_kept_for_other_work(
     sessions.hello(store, 'box', BOX)
     ticket(store, project, 'T-1')
     ticket(store, project, 'T-2', needs=['xcodebuild'])  # waits, and only the Mac can do it
+    projects.update(store, OWNER, project, settings={'coordinator': True})  # so that Kairos starts it there
     sessions.start(store, OWNER, project, 'T-1')
     said = store.one("SELECT text FROM activity WHERE ticket = 'T-1' AND kind = 'start'")['text']
     assert said == 'A builder starts. Runs on Box: Mac is kept for work that only it can do.'

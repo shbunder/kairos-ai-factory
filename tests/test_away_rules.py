@@ -56,7 +56,7 @@ def test_a_stop_whose_program_is_gone_follows_work_that_is_away(
         gone = False
         trouble = None
 
-        def __init__(self, agent: object, order: object, tell: object) -> None:
+        def __init__(self, agent: object, order: object, tell: object, fault: object) -> None:
             followed.append(order.session)
 
         def bid_farewell(self, owner: bool) -> None:

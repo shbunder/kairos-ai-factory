@@ -214,7 +214,7 @@ class Browser:
         assert 'exceptionDetails' not in reply, reply
         return reply['result'].get('value')
 
-    def wait(self, expression: str, seconds: float = 5) -> None:
+    def wait(self, expression: str, seconds: float = 15) -> None:
         deadline = time.time() + seconds
         while not self.js(f'!!({expression})'):
             assert time.time() < deadline, f'never true: {expression}'

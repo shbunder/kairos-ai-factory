@@ -30,7 +30,7 @@ Map the project's own states to Kairos' states. Keep the default states unless t
 
 Tell the person in a few lines: name and id, what you bring (how many tickets and documents, from where), the states, the check, how work lands, which machine or area, and the needs of each area (below).
 
-**Needs per area.** A need is a system (`linux`, `macos`) or a program a machine must have (`docker`, `xcodebuild`). For each area of the project, read what its work calls: the check and CI files, the Makefile or package scripts, a Dockerfile, the platform the code targets. Propose only what the repository shows, each with its reason in a few words, such as `ios: xcodebuild, because the check runs xcodebuild`. An area that needs nothing gets none. Machines find out what they have by themselves; nobody fills in a list. A session that misses a program gives the need itself later, so a missing one costs one start, not a day. Ask only what you could not find out, in one go. If they already said to go ahead, go on without waiting.
+**Needs per area.** A need is a system (`linux`, `macos`) or a program a machine must have (`docker`, `xcodebuild`). For each area of the project, read what its work calls: the check and CI files, the Makefile or package scripts, a Dockerfile, the platform the code targets. Propose only what the repository shows, each with its reason in a few words, such as `ios: xcodebuild, because the check runs xcodebuild`. List every area: one that needs nothing gets `[]`, which says any machine. An area that is not listed says nothing, and its tickets may not get ready. Machines find out what they have by themselves; nobody fills in a list. A session that misses a program gives the need itself later, so a missing one costs one start, not a day. Ask only what you could not find out, in one go. If they already said to go ahead, go on without waiting.
 
 ## 4. Bring it
 
@@ -40,7 +40,7 @@ Tell the person in a few lines: name and id, what you bring (how many tickets an
    - Make a folder only you can read: `mktemp -d`. Ask for an `upload_address`, and put the address in a file in that folder with the tool Write. The address holds a key, and every user of the machine can read a command line: so never put it in a command, also not with `echo` or a here-document.
    - Send: `python3 "${CLAUDE_PLUGIN_ROOT}/bin/send.py" docs FOLDER --to design < THAT-FILE`.
    - Remove that folder when everything is sent, after step 3 and the pictures of part 5.
-3. Tickets: write a small script in a temporary folder that turns the project's own board into a JSON list. Each ticket: `key`, `title`, `body`, `done_when`, `type` (story, bug, finding, task), `state`, `milestone`, `area`, `priority` (1 first, 5 last), `blocked_by`. Titles are short and say the result; the rest goes in `body`. Look at ten of them before sending: `send.py tickets FILE.json < THAT-FILE`.
+3. Tickets: write a small script in a temporary folder that turns the project's own board into a JSON list. Each ticket: `key`, `title`, `body`, `done_when`, `type` (story, bug, finding, task), `state`, `milestone`, `area`, `priority` (1 first, 5 last), `blocked_by`. A ticket in no area gets `needs`, with `["any"]` for any machine. Titles are short and say the result; the rest goes in `body`. Look at ten of them before sending: `send.py tickets FILE.json < THAT-FILE`.
 4. Write the document `how-we-work` with `write_document`: how a ticket becomes finished work here, in the project's own rules. Short. The orchestrator and every session read it first.
 
 ## 5. Its own screens

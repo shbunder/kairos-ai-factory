@@ -35,8 +35,7 @@ def role_text(store: Store, project: str, role: str) -> str:
     own = store.one('SELECT body FROM docs WHERE project = ? AND path = ?', project, f'roles/{role}')
     if own:
         return own['body']
-    old = projects.get(store, project)['flow'] != projects.STEPS_FLOW
-    default = ROLES / (OLD_ROLES if old else '') / f'{role}.md'
+    default = ROLES / ('' if _on_steps(store, project) else OLD_ROLES) / f'{role}.md'
     if not role.isalpha() or not default.is_file():
         raise Refused(f'There is no role {role}. Write one as the document roles/{role}.')
     return default.read_text()
@@ -106,7 +105,8 @@ def _since_hand_over(store: Store, ticket: Row) -> list[str]:
 
 def _judging(store: Store, ticket: Row, settings: Row) -> str:
     """The opening of a session that judges a built ticket: its own work, that building is done by somebody
-    else, what stands on the ticket since the last hand-over, and the two ways it may end."""
+    else, what stands on the ticket since the last hand-over, and the two ways it may end. On phases of steps
+    it says what it found, and Kairos moves the ticket; on its old rules it lands and moves it itself."""
     states = settings['states']
     builders = tickets.builder_roles(settings)
     order = [s['id'] for s in states]
@@ -129,12 +129,31 @@ def _judging(store: Store, ticket: Row, settings: Row) -> str:
         f'must be repaired, and move it to "{back[-1]}". Any other stop: first a comment on the ticket that '
         'says why, and the ticket is left where it stands.'
     )
+    if _on_steps(store, ticket['project']):
+        ends = (
+            'It ends with `finish`, once: `success` when nothing must be repaired, `failed` when something'
+            ' must, or when it stops for any other reason. First comment on the ticket what must be repaired,'
+            ' or why it stops. It does not land the branch and does not move the ticket: Kairos moves it,'
+            ' by the result.'
+        )
     return '\n\n'.join([judging, f'Since its last hand-over:\n{lines}', ends])
+
+
+def _on_steps(store: Store, project: str) -> bool:
+    return projects.get(store, project)['flow'] == projects.STEPS_FLOW
+
+
+def _lands_by_command(settings: Row) -> bool:
+    """Whether a command of the project's phases moves a branch: then a reviewer is not told how to land."""
+    return any(step.get('to') for spec in settings['phases'].values() for step in projects.steps_of(spec))
 
 
 def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str, role: str = '') -> str:
     states = ' -> '.join(s['id'] for s in settings['states'])
+    land = settings['land']
     if _judges(settings, ticket, role):
+        if _on_steps(store, ticket['project']) and _lands_by_command(settings):
+            land = ''
         parts = [
             _judging(store, ticket, settings),
             "What its builder was asked, as the ticket's text. The 'you' in it is that builder, not you:",
@@ -158,7 +177,7 @@ def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str, role: s
         f'States a ticket goes through: {states}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
         f"The project's check: {settings['check']}" if settings['check'] else '',
-        f'How finished work lands: {settings["land"]}' if settings['land'] else '',
+        f'How finished work lands: {land}' if land else '',
         f'From whoever started you: {words}' if words else '',
     ]
     return '\n\n'.join(part for part in parts if part)

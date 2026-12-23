@@ -173,6 +173,19 @@ def finished(store: Store, row: Row, result: Row | None, error: str = '') -> Non
     store.tell(row['payload'].get('project', ''), 'jobs')
 
 
+def left(store: Store, name: str) -> None:
+    """The machine no longer works for the factory: nobody hands in what came of its open commands, so each
+    could not run, and its turn is over (phases.py). It is tried again elsewhere by the rules of its kind."""
+    marks = ', '.join('?' * len(hearing.OFFERED + hearing.IN_HAND))
+    for row in store.all(
+        f"SELECT * FROM jobs WHERE machine = ? AND kind = 'command' AND state IN ({marks}) ORDER BY rowid",  # noqa: S608
+        name,
+        *hearing.OFFERED,
+        *hearing.IN_HAND,
+    ):
+        finished(store, row, None, 'Its machine no longer works for the factory.')
+
+
 def running(store: Store, name: str) -> list[str]:
     """The commands this machine is running now: what an install waits for."""
     rows = store.all(
@@ -426,13 +439,14 @@ def _line_outcome(store: Store, job: str) -> None:
 def settle_moves(store: Store) -> None:
     """Judges the commands of lines that succeeded and move a branch: the commit of the run must be on that
     branch as the machines see it. The machines get GRACE seconds to see it; then it did not succeed,
-    whatever the exit code said."""
+    whatever the exit code said. A command of a phase is not judged here (`phases.settle`)."""
     at = now()
     for row in store.all(
-        "SELECT * FROM jobs WHERE kind = 'command' AND state = 'done' ORDER BY rowid DESC LIMIT 200"
+        "SELECT * FROM jobs WHERE kind = 'command' AND state = 'done'"
+        " AND json_extract(payload, '$.verdict') = 'pending' ORDER BY rowid"
     ):
         given = row['payload']
-        if given.get('verdict') != 'pending':
+        if not given.get('line'):
             continue
         project, branch, commit = given['project'], given['to'], given['result'].get('commit', '')
         seen = {c for report in landed.reports(store, project, branch) for c in report['commits']}

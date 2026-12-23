@@ -172,12 +172,22 @@ GROWN = (
     # see floor/flow.py.
     # Empty: a result from before this column.
     ('results', 'state', "TEXT NOT NULL DEFAULT ''"),
+    # 1 once its session ended with it: it was judged then, and is not judged again when that session is woken
+    # up and ends once more (floor/phases.py, `step_ended`). A result writes its own 0; the default is for
+    # those from before this column, which were dealt with then. A session at work during that upgrade: when
+    # it has not handed in yet, its result counts as any. When it has, and had not ended, that result is kept
+    # and moves nothing; it may hand in once more, or else somebody moves the ticket or starts the next one.
+    ('results', 'counted', 'INTEGER NOT NULL DEFAULT 1'),
     # When it was removed; 0: it is there. It can be brought back.
     ('screens', 'removed', 'REAL NOT NULL DEFAULT 0'),
     # The share of the pie the owner gave this project, in percent: all of them together make 100. NULL: none
     # was given yet (a project from before shares), and it shares what the others do not have
     # (kairos/shares.py).
     ('projects', 'share', 'REAL'),
+    # The needs a machine was last asked about, in the answer to its report, and those its last report answers
+    # for: the words it was asked before that report (floor/machines.py, `ask_words`).
+    ('machines', 'words_asked', "TEXT NOT NULL DEFAULT '[]'"),
+    ('machines', 'words_answered', "TEXT NOT NULL DEFAULT '[]'"),
     # The coding agent a session runs on: its machine's own, or a place outside it (see floor/place.py). ''
     # for a session from before this column, which runs on its machine's own agent.
     ('sessions', 'agent', "TEXT NOT NULL DEFAULT ''"),
@@ -318,6 +328,8 @@ JSON_FIELDS = {
     'shown_table',
     'steps',
     'unproven',
+    'words_answered',
+    'words_asked',
 }
 
 
