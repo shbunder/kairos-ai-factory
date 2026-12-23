@@ -1137,3 +1137,16 @@ def test_a_session_on_time_says_nothing_of_lateness(box: Store) -> None:
     run(box, due=-5)
     (row,) = schedule.every(box, OWNER, 'thing')['lines']
     assert row['last']['late'] is None
+
+
+def test_a_finding_is_given_up_in_the_last_closed_state_kairos_may_enter(box: Store) -> None:
+    states = projects.get(box, 'thing')['settings']['states']
+    for state in states:
+        if state['id'] == 'dropped':  # the owner guards it: Kairos may not move a ticket into it
+            state['owner'] = True
+    projects.update(box, OWNER, 'thing', settings={'states': states})
+    one = run(box, findings=2)
+    keys = found(box, one, 'Stale', 'Also stale')
+    box.run('UPDATE tickets SET created = ?', now() - 8 * 24 * HOUR)
+    assert schedule.give_up(box) == keys  # no refusal every round, and nothing left to block the line
+    assert [tickets.get(box, 'thing', key)['state'] for key in keys] == ['done', 'done']

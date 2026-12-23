@@ -463,7 +463,8 @@ def tell_reasons(store: Store, told: dict[str, list[tuple[str, str]]]) -> None:
 def give_up(store: Store) -> list[str]:
     """One round: a finding of a session on a schedule that nobody took up in the days of its line is given
     up. Taken up: it left the first state, or somebody wrote something on it. Without a state for what is
-    given up, and once its line is off the list, it stays."""
+    given up, and once its line is off the list, it stays. What is given up goes to the last closed state the
+    owner does not guard: where the owner guards every one, it stays, and the line is not blocked (KAI-56)."""
     gone = []
     for row in store.all(
         'SELECT t.project, t.key, l.days, l.name FROM tickets t JOIN sessions s ON s.id = t.found_by'
@@ -476,16 +477,20 @@ def give_up(store: Store) -> list[str]:
         project, key = row['project'], row['key']
         with shared.apart(project), store.change():
             states = projects.get(store, project)['settings']['states']
-            closed = [state['id'] for state in states if state['column'] == 'closed']
+            closed = [state for state in states if state['column'] == 'closed']
             written = (
                 store.one(  # again, now that nobody else changes it: a ticket that moved has that written
                     "SELECT 1 FROM activity WHERE project = ? AND ticket = ? AND kind != 'new'", project, key
                 )
             )
-            if len(closed) < 2 or written:
+            into = next((state['id'] for state in reversed(closed) if not state.get('owner')), None)
+            if len(closed) < 2 or written or into is None:
                 continue
             why = f'Nobody took it up in {projects.counted(row["days"], "day")}, so Kairos gave it up.'
-            tickets_move.move(store, KAIROS, project, key, closed[-1], why)
+            try:
+                tickets_move.move(store, KAIROS, project, key, into, why)
+            except Refused:  # a move that passes over a state the owner guards: the finding stays
+                continue
             gone.append(key)
     return gone
 
