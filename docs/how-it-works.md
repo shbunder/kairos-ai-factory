@@ -157,9 +157,9 @@ shares of the projects with the usual cost of its project. Its details are at th
 
 The orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
 runs its own program, never a place outside it.
-A builder in a place outside its machine cannot move its ticket, so the ticket stays where it is after the builder hands
-in its result. Kairos then starts no second builder on it by itself: the owner or the orchestrator does (`_left_undone`,
-`src/kairos/floor/rules.py`).
+A builder does not move its ticket, wherever it runs, so the ticket stays where it is after the builder hands in its
+result. Kairos moves it only by the steps of its phase (KAI-333). Kairos then starts no second builder on it by itself:
+the owner or the orchestrator does (`_left_undone`, `src/kairos/floor/rules.py`).
 The first page says how many sessions work in a place outside a machine now, beside the count of those at work.
 
 ## Starting a session
@@ -168,7 +168,8 @@ The first page says how many sessions work in a place outside a machine now, bes
    the ticket and leaves a job for the chosen machine, in one step.
 2. The runner makes a folder of its own for the ticket's branch (a git worktree), and starts `claude` there with the
    ticket, the role, and a key for this session only.
-3. The session works with the factory's tools: it reads the ticket, asks the owner, moves the ticket on.
+3. The session works with the factory's tools: it reads the ticket, asks the owner, comments on the ticket. It does not
+   move the ticket: Kairos moves it, by the steps of its phase.
 4. When its turn is over and it asked nothing, the session is finished and its key is dead. If it asked a question,
    it waits, keeps its folder and gives up its place on the machine, so other work goes on.
 
@@ -181,7 +182,7 @@ count here: Kairos tries it again by its own rule (see Limits, below).
 **Limits**, set by the owner in the project's settings and enforced in code:
 
 - The most builder starts on one ticket is `builder_starts_per_ticket`, 6 by default. Only builder starts count; a
-  review or a landing never does (`tickets.builder_roles`).
+  review never does (`tickets.builder_roles`).
 - The most sessions in any 24 hours is `sessions_per_day`, 20 by default, except sessions that found their machine
   lacked a program (`src/kairos/floor/ceilings.py`).
 - A reserve on the Claude plan (`reserve`). At 75% of the plan, reviews and landings go before new builds; at 90%,
@@ -209,7 +210,7 @@ without handing its ticket on, a close the hub refused, a ticket that only it or
 a built ticket whose work is already on the main branch as the machines see it (told to close it), and what a
 person did or said wake it. Each of these is named once for each time its reason comes. The
 ordinary course of the work does not: a session that moves a ticket, starts, ends, comments or asks you does not
-wake the orchestrator. With `coordinator` off nothing starts by itself. Nobody is woken by a builder that stops or a reviewer that moves a ticket back: the ticket and its comment wait on the board for the owner or for the orchestrator the owner starts. What it hears is built in `src/kairos/spoken.py`, with the owner's words last, whole
+wake the orchestrator. With `coordinator` off nothing starts by itself. Nobody is woken by a builder that stops or by a reviewer whose result sends a ticket back to Building: the ticket and its comment wait on the board for the owner or for the orchestrator the owner starts. What it hears is built in `src/kairos/spoken.py`, with the owner's words last, whole
 and as typed.
 
 **Words given to a session** count as told only once it surely took them. Words it may have heard without confirming go on to the next session, marked as such (`src/kairos/hearing.py`).
