@@ -282,7 +282,9 @@ def cloud_is(what: str) -> bool:
 def cloud_turn(text: str) -> None:
     """What the far side keeps of one turn. The first look at it comes in the middle."""
     turn = len(cloud_file().read_text().splitlines()) if cloud_file().exists() else 0
-    said = [{'type': 'text', 'text': f'cloud heard: {text}'}]
+    reply = cloud_file().with_name('cloud_says')  # what the last message of a turn says, when a test chose it
+    final = reply.read_text() if reply.exists() else f'cloud heard: {text}'
+    said = [{'type': 'text', 'text': final}]
     lines = [
         {'type': 'user', 'uuid': f'u{turn}', 'message': {'content': text}},
         {

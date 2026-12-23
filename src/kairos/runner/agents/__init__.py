@@ -8,7 +8,7 @@ class that has these methods, and one line in `AGENTS`.
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from kairos.store import Row
 
@@ -58,6 +58,7 @@ class Heard:
     doubt: str = ''  # with `away`: why that cannot be known now, and what the owner can do
     settled: list[str] = field(default_factory=list)  # the hub's names of questions it needs no answer to
     ended: bool = False  # it was asked to stop, and it did
+    result: dict[str, Any] = field(default_factory=dict)  # a cloud session's result, or why it has none
 
 
 class CodingAgent(Protocol):

@@ -626,3 +626,78 @@ def test_words_the_session_read_before_a_restart_are_heard_after_it(cloud: Floor
     until(lambda: len(begins(cloud)) == 2)
     assert 'Paint it red' not in begins(cloud)[1]
     until(lambda: cloud.session(second)['state'] in shared.OVER)  # the stand-in has nothing new to commit
+
+
+FORM = (
+    'I painted it and pushed.\n\nResult: success\nSummary: The paint is blue.\n'
+    'Report:\nI changed the colour and pushed the branch.'
+)
+
+
+def says(tmp_path: Path, text: str) -> None:
+    """What the stand-in answers as its last message, for each turn (see `cloud_turn` in fake_claude.py)."""
+    (tmp_path / 'cloud_says').write_text(text)
+
+
+@tmux
+def test_a_cloud_session_hands_in_its_result_with_the_commit_the_runner_fetched(
+    cloud: Floor, repo: Path, tmp_path: Path
+) -> None:
+    says(tmp_path, FORM)
+    id = begin(cloud)
+    cloud.reaches(id, 'ended')
+    [kept] = results_of(cloud.store, 'thing')
+    assert (kept['outcome'], kept['summary'], kept['report']) == (
+        'success',
+        'The paint is blue.',
+        'I changed the colour and pushed the branch.',
+    )
+    assert kept['commit_sha'] == git(repo, 'rev-parse', 'story/T-1')
+
+
+@tmux
+def test_a_cloud_session_without_the_form_is_could_not_run_with_the_reason(
+    cloud: Floor, tmp_path: Path
+) -> None:
+    says(tmp_path, 'I painted it, I think.')
+    id = begin(cloud)
+    cloud.reaches(id, 'ended')
+    [kept] = results_of(cloud.store, 'thing')
+    assert kept['outcome'] == 'could_not_run'
+    assert 'the session ended without a result' in kept['summary']
+    assert 'no result in the form' in kept['summary']
+
+
+@pytest.mark.parametrize(
+    'text, outcome, summary, report',
+    [
+        (FORM, 'success', 'The paint is blue.', 'I changed the colour and pushed the branch.'),
+        ('Result: failed\nSummary: The tests fail.', 'failed', 'The tests fail.', ''),
+    ],
+)
+def test_the_form_of_a_last_message_is_read(text: str, outcome: str, summary: str, report: str) -> None:
+    assert claude_cloud.result_of(text, 'abc1234') == {
+        'outcome': outcome,
+        'summary': summary,
+        'report': report,
+        'commit': 'abc1234',
+    }
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        '',
+        'Done.',
+        'Result: maybe\nSummary: x',
+        'Result: success',
+        'Result: success\nReport:\nno summary here',
+    ],
+)
+def test_a_last_message_without_the_form_says_why_it_has_no_result(text: str) -> None:
+    kept = claude_cloud.result_of(text, 'abc1234')
+    assert set(kept) == {'missing'} and kept['missing']
+
+
+def results_of(store: Store, project: str, key: str = 'T-1') -> list[Row]:
+    return tickets.full(store, OWNER, project, key)['results']

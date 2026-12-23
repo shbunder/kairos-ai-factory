@@ -163,3 +163,49 @@ def test_results_of_a_ticket_are_kept_and_the_newest_comes_first(store: Store, p
 
     kept = results_of(store, project)
     assert [r['summary'] for r in kept] == ['Second round is done.', 'First round failed.']
+
+
+CLOUD_RESULT = {'outcome': 'success', 'summary': 'It builds.', 'report': 'Ran it.', 'commit': 'abc1234'}
+
+
+def test_a_cloud_sessions_result_is_written_when_the_session_ends_not_before(
+    store: Store, project: str
+) -> None:
+    id = started(store, project)
+    sessions.heard(store, 'box', id, {'result': CLOUD_RESULT})  # its machine tells it, at the end of a turn
+    assert results_of(store, project) == []  # a turn that ends is not the end of the session
+
+    sessions.end(store, id, 'ended')
+    [kept] = results_of(store, project)
+    assert (kept['outcome'], kept['summary'], kept['report']) == ('success', 'It builds.', 'Ran it.')
+    assert kept['commit_sha'] == 'abc1234'  # the commit the machine fetched, not one it last reported
+
+
+def test_the_last_turn_of_a_cloud_session_is_its_result(store: Store, project: str) -> None:
+    id = started(store, project)
+    results.hold(store, id, {'missing': 'its last message holds no result in the form.'})
+    results.hold(store, id, CLOUD_RESULT)
+    sessions.end(store, id, 'ended')
+    [kept] = results_of(store, project)
+    assert kept['outcome'] == 'success'
+
+
+def test_a_cloud_session_without_a_result_is_could_not_run_with_the_reason(
+    store: Store, project: str
+) -> None:
+    id = started(store, project)
+    results.hold(store, id, {'missing': 'its last message holds no result in the form.'})
+    sessions.end(store, id, 'ended')
+    [kept] = results_of(store, project)
+    assert kept['outcome'] == 'could_not_run'
+    assert kept['summary'].endswith('Reason: its last message holds no result in the form.')
+
+
+def test_a_cloud_result_without_a_commit_the_machine_fetched_is_not_a_result(
+    store: Store, project: str
+) -> None:
+    id = started(store, project)
+    results.hold(store, id, {**CLOUD_RESULT, 'commit': 'not-a-commit'})
+    sessions.end(store, id, 'ended')
+    [kept] = results_of(store, project)
+    assert kept['outcome'] == 'could_not_run' and 'commit' in kept['summary']

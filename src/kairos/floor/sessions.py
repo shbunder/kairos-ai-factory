@@ -688,7 +688,7 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
         if state == 'failed' and failed_for == 'setting' and one['project']:
             _refused(store, one, why)
         if one['project'] and one['ticket']:
-            results.could_not_run(store, one, state, why, refused=bool(refused))  # a result, unless handed in
+            results.settle(store, one, state, why, refused=bool(refused))  # a result, unless handed in
             tickets_claim.release(store, one['project'], one['ticket'], id)
             itself = Who('agent', one['name'], one['project'], id)
             if state == 'failed':
@@ -779,6 +779,8 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         _hear_signs(store, id, news)
         _hear_address(store, id, news)
         _hear_lines(store, one, news)
+        if 'result' in news and one['state'] not in OVER:
+            results.hold(store, id, news['result'])  # the last turn's result: written when the session ends
         _hear_settled(store, one, news)
         state, waiting = _hear_away(store, one, news), _words(news.get('waiting'))
         if state == 'turn':

@@ -9,4 +9,4 @@ __version__ = version('kairos')  # build_version.py makes it
 # the job done: the two are refused to each other.
 # 3: a job of kind `command` (a project's command, run without a session) and its `result`. A runner of 2
 # reads neither, so it gets no work, and its page says to upgrade (machines.refusal).
-PROTOCOL = 3
+PROTOCOL = 4
