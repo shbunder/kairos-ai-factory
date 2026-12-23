@@ -5,7 +5,16 @@ import { Schedule } from './schedule.js';
 import { Pages } from './screens.js';
 import { NewKey } from './connect.js';
 import { programs } from './places.js';
+import { SUPPORTED, turnOn, turnOff } from './push.js';
 import { FlowSetup } from './flow.js';
+
+// What the notices switch says, by what this browser allows.
+const NOTICE = {
+  none: 'This browser cannot send them. On an iPhone, add Kairos to the Home Screen and open it from there.',
+  denied: 'This browser blocks them. Allow notifications for this site first.',
+  default: 'Works also when Kairos is closed. On an iPhone, open Kairos from the Home Screen and turn it on there.',
+  granted: 'Works also when Kairos is closed. On an iPhone, open Kairos from the Home Screen and turn it on there.',
+};
 
 export const idOf = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 30).replace(/-+$/, '');
 const hasTickets = (one) => one.id !== 'orchestrator';
@@ -42,12 +51,19 @@ export function Settings({ overview, look, setLook }) {
   const { data: keys, again } = useData('keys', '', ['machines', 'keys', 'people']);
   const makes = owner || overview.projects.some((p) => p.role === 'member');
   const [making, setMaking] = useState(false);
-  const [note, setNote] = useState(typeof Notification === 'undefined' ? 'none' : Notification.permission);
+  const [note, setNote] = useState(SUPPORTED ? Notification.permission : 'none');
+  // Turns this device's notices on or off. Turning on asks the browser's permission first.
+  const switchOn = async (on) => {
+    try {
+      if (on) { const said = await turnOn(); setNote(said); setLook({ ...look, notify: said === 'granted' }); }
+      else { await turnOff(); setLook({ ...look, notify: false }); }
+    } catch (problem) { toast.say(problem.message, 'trouble'); }
+  };
   return html`<div class="head"><h1>Settings</h1>${makes && html`<span class="grow"></span><button class="btn main-act" onClick=${() => setMaking(true)}><${Icon} name="plus" size=${14} />Connect a computer</button>`}</div><div class="scroll"><div class="page">
     <section class="sec" style="margin-top:0"><h2>Look</h2><div class="form">
       <div class="row"><span class="grow">Light instead of dark</span><${Switch} label="Light" on=${look.theme === 'light'} set=${(on) => setLook({ ...look, theme: on ? 'light' : 'dark' })} /></div>
       <div class="row"><span class="grow">Pages on the right, conversation on the left</span><${Switch} label="Pages on the right" on=${look.right} set=${(right) => setLook({ ...look, right })} /></div>
-      ${note !== 'none' && html`<div class="row"><span class="grow">Tell me on this device when something waits for me<br /><small>${note === 'denied' ? 'This browser blocks it. Allow notifications for this site first.' : 'Works while Kairos is open, also in the background.'}</small></span><${Switch} label="Notifications" on=${look.notify && note === 'granted'} set=${async (on) => { if (on && note !== 'granted') setNote(await Notification.requestPermission()); setLook({ ...look, notify: on }); }} /></div>`}</div></section>
+      ${owner && html`<div class="row"><span class="grow">Tell me on this device when a question blocks work<br /><small>${NOTICE[note]}</small></span>${note !== 'none' && html`<${Switch} label="Notices" on=${look.notify && note === 'granted'} set=${switchOn} />`}</div>`}</div></section>
     ${!owner && html`<section class="sec"><h2>You</h2><p class="dim">You are here as ${name}. That name stands under what you do.</p><p style="margin-top:12px"><a class="btn" href="/cdn-cgi/access/logout" target="_self"><${Icon} name="log-out" size=${14} />Sign out</a></p></section>`}
     ${owner && html`<${People} projects=${overview.projects} />
     <section class="sec"><h2>Machines</h2>
