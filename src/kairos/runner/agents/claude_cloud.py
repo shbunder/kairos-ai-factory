@@ -101,7 +101,7 @@ class ClaudeCloud(ClaudeCode):
             told = {
                 'role': order.role_text,
                 'mode': order.permission_mode,
-                'model': order.model or machine_model(),
+                'model': order.model or machine_model(order.environment),
             }
             (order.notes / 'order.json').write_text(json.dumps({**told, 'first': order.first}))
         place = [str(order.folder), str(order.notes), str(self.look)]
