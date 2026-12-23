@@ -546,7 +546,8 @@ class Runner:
         if not running.say(text, job):
             self.running.pop(running.id, None)
             running.stop()
-            raise Refused(running.why() or 'The program was gone before it heard anything.')
+            why = running.why()
+            raise Refused(why or 'The program was gone before it heard anything.', why=running.reason(why))
 
     def _stop(self, job: Row) -> bool:
         """Whether it was only asked to stop: its work goes on outside this machine until it heard that."""

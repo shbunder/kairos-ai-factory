@@ -147,6 +147,11 @@ class Running:
         """The last words of its program, for when it ended by itself."""
         return self._errors.read_text()[-1500:].strip()
 
+    def reason(self, words: str) -> str:
+        """Why its program ended by itself with these words: the agent's reason, else a crash. The one rule
+        for a program that ends, whether it ends after it heard its words or before."""
+        return self.agent.reason_of(words) or CRASH
+
     def bid_farewell(self, owner: bool) -> None:
         """Asks work that goes on elsewhere to stop. The program stays until it saw that it did."""
         if self._process.stdin:
@@ -340,8 +345,7 @@ class Running:
                 self.tell(self.id, {'lines': lines, 'took': took, **lost})
                 return
             away = self.agent.away(self.order)
-            # a program that ended by itself with no known cause crashed: a cause that can pass by itself
-            reason = self.agent.reason_of(f'{why} {self.trouble or ""}') or CRASH
+            reason = self.reason(f'{why} {self.trouble or ""}')
             self.tell(
                 self.id, {'state': 'failed', 'waiting': why, 'away': away, 'took': took, 'reason': reason}
             )
