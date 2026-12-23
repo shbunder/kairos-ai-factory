@@ -156,6 +156,10 @@ shares of the projects with the usual cost of its project. Its details are at th
 
 The orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
 runs its own program, never a place outside it.
+A builder in a place outside its machine cannot move its ticket, so the ticket stays where it is after the builder hands
+in its result. Kairos then starts no second builder on it by itself: the owner or the orchestrator does (`_left_undone`,
+`src/kairos/floor/rules.py`).
+The first page says how many sessions work in a place outside a machine now, beside the count of those at work.
 
 ## Starting a session
 

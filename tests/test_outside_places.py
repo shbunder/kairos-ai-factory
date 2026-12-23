@@ -10,6 +10,7 @@ from kairos import projects, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import handout, machines, shared
 from kairos.floor import place as floor_place
+from kairos.floor import results as floor_results
 from kairos.floor import sessions as floor_sessions
 from kairos.floor.scene import OUTSIDE, Reason, Scene, Wish
 from kairos.store import Store
@@ -194,3 +195,35 @@ def test_the_cloud_setting_is_yes_or_no(store: Store, project: str) -> None:
         assert 'yes or no' in str(problem)
     else:
         raise AssertionError('a cloud setting that is not yes or no was accepted')
+
+
+def _cloud_builder_handed_in(store: Store, project: str, key: str, outcome: str = 'success') -> None:
+    """A builder that worked outside its machine on `key`, and handed in its result (`outcome`)."""
+    now = time.time()
+    store.add(
+        'sessions', id=f'cloud-{key}', project=project, machine='box', role='builder', name=f'builder {key}',
+        state='working', ours=1, branch=f'story/{key}', agent='claude-cloud', started=now, updated=now,
+        costed=0, ticket=key,
+    )  # fmt: skip
+    floor_results.hold(
+        store,
+        f'cloud-{key}',
+        {'outcome': outcome, 'summary': 'It builds.', 'report': '', 'commit': 'abc1234'},
+    )
+    floor_results.settle(store, shared.session(store, f'cloud-{key}'), 'ended', '', refused=False)
+
+
+def test_a_cloud_builder_that_handed_in_its_result_is_not_started_again_by_kairos(
+    store: Store, project: str
+) -> None:
+    floor_sessions.hello(store, 'box', ONE)
+    projects.update(store, OWNER, project, settings={'coordinator': True})
+    _cloud_for(store, project, 'builder', True)
+    tickets_write.add(store, OWNER, project, 'Work T-1', key='T-1', state='building')
+    _cloud_builder_handed_in(store, project, 'T-1')
+
+    assert (
+        handout.hand_out(store) == []
+    )  # the ticket stays in building, and no second builder starts by itself
+    # The owner may still start one by hand: the rule holds only what Kairos starts.
+    assert floor_sessions.start(store, OWNER, project, 'T-1')['role'] == 'builder'
