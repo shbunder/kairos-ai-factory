@@ -191,3 +191,53 @@ Several names separated by spaces or commas land one after another. With no `BRA
 A branch that main holds already is skipped, and named, so starting the same command twice does no harm. A clash, a failed check, or a push that origin refuses lands nothing, and one sentence says why; the run then ends with a failure, and the branches named after it are not tried. When the cause lies outside the branch (origin cannot be reached, or main moved at every try), a file named by `KAIROS_RESULT` is written with `retry`, so whoever started it can start it again.
 
 The folder you run it in keeps its branch, its files and its commit, and no other folder changes. It never installs Kairos: `make install` stays a step of its own, for the owner. The project's landing setting `land` can say `make land`. The code is `scripts/land.py`, and the tests are in `tests/test_land.py`.
+
+## The hub in Docker: dev first, then live
+
+The hub can run as a Docker image, built from the Dockerfile in this repository. The runner does not: it stays a service on its machine, with the Claude sign-in and the project folders. Two commands put the hub on Docker, both run in any checkout of Kairos, on a machine with Docker. Neither runs `make check`: a commit is checked before it is reviewed and lands.
+
+The image is built from one commit, in a clean clone of it that is removed after, with the versions `uv.lock` names. It is called `kairos-hub:` and seven digits of its commit, and it says that commit at `/api/health`.
+
+**`make deploy-dev`** puts the newest commit of origin/main on the dev hub:
+
+- It builds the image, and replaces the dev hub with it. The dev hub listens on `127.0.0.1:7460` and keeps its data in `~/.kairos-dev`: its own keys, never the live data, and no live runner joins it.
+- It succeeds only when the new dev hub starts, answers, and says that commit. Otherwise the dev hub from before is put back, and the command fails with the reason.
+- Run again for a commit that the dev hub already runs and answers for, it changes nothing and succeeds.
+- Two at once: the second waits for the first. When it cannot wait, or Docker does not answer, or the network fails, it writes `retry` to the file that `KAIROS_RESULT` names, and the ticket is not sent back for it.
+- Old images are removed by name. The newest ten stay, and a container's image never goes.
+
+The names and places are set by `KAIROS_DEV_NAME`, `KAIROS_DEV_PORT` and `KAIROS_DEV_DATA`. The tests use other ones, so that nothing live is touched.
+
+**`make deploy-prod`** is for the owner, by hand. No phase and no session runs it. From a clean checkout at origin/main:
+
+```sh
+make deploy-prod ARGS="--wait 10"
+```
+
+It puts the image that the dev hub runs on the live hub, without a build of the hub or a test of it:
+
+1. It refuses unless the dev hub runs and answers for origin/main, and this folder is at origin/main and clean.
+2. It installs the runner of this machine on that commit, with `scripts/install.py install`: the same hold, the same `--wait` and `--go-on`, and the data copied first. That step builds the runner's program and runs `make check`, as `make install` does.
+3. It moves the live hub to the image, on the same data folder, address and settings (`~/.config/kairos/hub.env`), and on port 7450. The live hub is then a container called `kairos-live`. The old container is kept, stopped, until the new one answers.
+4. It checks that the new live hub answers and says the commit. If not, it puts the version before back: the old container, or the systemd service, and the runner with `install.py back`. The data is not changed back, and the command says so.
+
+**The first move** takes the live hub from the systemd service `kairos-hub` to the container. The steps:
+
+```sh
+make deploy-dev                       # the dev hub runs origin/main and answers
+make deploy-prod ARGS="--wait 10"     # the live hub moves, as above
+```
+
+The service is stopped and disabled by the move, and its unit file stays. Its way back, if the new hub does not answer, is what `deploy-prod` does by itself: the service starts again, and the runner goes back with `make back`. Later, by hand, to put the service back after a move that went through:
+
+```sh
+docker rm -f kairos-live
+systemctl --user enable --now kairos-hub
+make back                             # in a checkout of Kairos: the runner goes back one version
+```
+
+The data is not changed back in any of these. A version may not read what a newer one wrote (see *A newer version*), so going back can leave the data as the newer version left it. A copy from before each install is kept as before, in `~/.local/state/kairos/install/before`.
+
+To go back one version by hand after a deploy that went through, stop the live container and start the image before it with the same settings: `docker run -d --name kairos-live --restart unless-stopped --user "$(id -u):$(id -g)" -p 127.0.0.1:7450:7450 -v ~/.kairos:/data -e KAIROS_DATA=/data --env-file ~/.config/kairos/hub.env kairos-hub:<seven digits of that commit>`, then `make back` for the runner. The images of the last ten commits are kept for this.
+
+The live names are set by `KAIROS_LIVE_NAME`, `KAIROS_LIVE_PORT`, `KAIROS_LIVE_DATA` and `KAIROS_LIVE_ENV`.
