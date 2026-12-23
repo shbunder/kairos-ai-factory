@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kairos import asks, bring, byhand, clock, page, proven, push, schedule
+from kairos import asks, bring, byhand, clock, page, proven, push, schedule, tickets_claim
 from kairos.door import Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
@@ -293,6 +293,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             orchestrator.tell_overturned,
             orchestrator.tell_answers,
             byhand.tidy,
+            tickets_claim.free_unseen,  # a claim by a session no machine reports is freed after UNSEEN
             floor_jobs.tidy,  # once a day: what finished thirty days ago
         )
         for step in steps:
