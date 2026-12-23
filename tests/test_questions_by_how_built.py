@@ -87,7 +87,10 @@ def test_how_it_works_says_the_same_as_the_roles() -> None:
     assert 'what "done" means for the project, such as whether a review or a test on a real device' in text
     assert TEST in text
     assert 'A done_when that the way of building cannot meet' in text
-    assert 'Nobody is woken by a builder that stops or a reviewer that moves a ticket back' in text
+    assert (
+        'Nobody is woken by a builder that stops or by a reviewer '
+        'whose result sends a ticket back to Building' in text
+    )
     assert 'a session that moves a ticket, starts, ends, comments or asks you' in text
     assert 'a builder leaves it in Building, a reviewer in Built' in text
     assert '**Every session on a ticket ends with a result.**' in text
