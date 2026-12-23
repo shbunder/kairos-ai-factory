@@ -48,7 +48,7 @@ def use(store: Store, at: float | None = None) -> dict[str, float]:
     usual, fallback = _usual(store)
     marks = ', '.join('?' * len(AT_WORK))
     rows = store.all(
-        'SELECT project, cost, updated, state FROM sessions WHERE project IS NOT NULL'  # noqa: S608 - only marks
+        'SELECT project, cost, costed, updated, state FROM sessions WHERE project IS NOT NULL'  # noqa: S608 - only marks
         f' AND (updated > ? OR state IN ({marks}))',
         at - LOOKBACK,
         *AT_WORK,
@@ -57,7 +57,11 @@ def use(store: Store, at: float | None = None) -> dict[str, float]:
     for row in rows:
         project = row['project']
         weight = 0.5 ** (max(0.0, at - row['updated']) / HALF_LIFE)
-        out[project] = out.get(project, 0.0) + row['cost'] * weight
+        out[project] = out.get(project, 0.0)
+        if row['costed']:
+            out[project] += row['cost'] * weight
+        elif row['state'] not in AT_WORK:  # no cost known (a place outside a machine): its usual cost counts
+            out[project] += usual.get(project, fallback) * weight
         if row['state'] in AT_WORK:
             out[project] += usual.get(project, fallback)
     return out

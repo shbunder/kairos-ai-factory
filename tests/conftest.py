@@ -90,6 +90,11 @@ def shelter(folder: Path, env: pytest.MonkeyPatch) -> Path:
         'TMUX',
     ):  # the data folder is then the home folder's; no agent may see a KAIROS name
         env.delenv(name, raising=False)
+    # Git's settings come from the test's own home folder only. A machine may give git its settings in the
+    # environment (a cloud does, with rewrites of addresses and helpers): the tests must not depend on them.
+    for name in [name for name in os.environ if name.startswith('GIT_CONFIG')]:
+        env.delenv(name, raising=False)
+    env.setenv('GIT_CONFIG_NOSYSTEM', '1')  # no /etc/gitconfig either: the same on every machine
     return home
 
 

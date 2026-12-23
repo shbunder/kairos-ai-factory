@@ -14,6 +14,7 @@ still refuses a push from there.
 """
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from kairos.runner import config
 from kairos.runner.workspace import Workspaces
 
 HELPER = '/usr/bin/made-up-secret-helper-for-the-test'
+GIT_SETTING = re.compile(r'GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)')
 
 
 @pytest.fixture
@@ -132,4 +134,5 @@ def test_the_helper_is_given_in_the_environment_and_on_no_command_line(
     given = session.session_environment()
     assert not any(name.startswith('GIT_CONFIG') for name in given)
     assert HELPER not in ' '.join(given.values())
-    assert not any(name.startswith('GIT_CONFIG_') for name in os.environ)
+    # the runner's own settings (count, keys and values) are in no environment of the runner itself
+    assert not any(GIT_SETTING.fullmatch(name) for name in os.environ)

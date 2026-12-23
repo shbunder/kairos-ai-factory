@@ -153,6 +153,12 @@ GROWN = (
     # was given yet (a project from before shares), and it shares what the others do not have
     # (kairos/shares.py).
     ('projects', 'share', 'REAL'),
+    # The coding agent a session runs on: its machine's own, or a place outside it (see floor/place.py). ''
+    # for a session from before this column, which runs on its machine's own agent.
+    ('sessions', 'agent', "TEXT NOT NULL DEFAULT ''"),
+    # 0 when the place outside the machine gives no cost: it shows as not known, and counts with the
+    # project's usual cost (floor/handout.py).
+    ('sessions', 'costed', 'INTEGER NOT NULL DEFAULT 1'),
     # Where the agent's own app shows a session, and the name it has there.
     ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
     ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),

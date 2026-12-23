@@ -46,8 +46,9 @@ DEFAULTS: Row = {
     'agent': 'claude-code',
     # Who works here. The id is the role: its text is the document roles/<id>, or the factory's own.
     # `at_once`: 0 is as many as there is room for. `model`: which model it thinks with; none is what the
-    # machine uses. `runs`: the coding agent it works with, if not the project's. Kairos picks the machine
-    # by itself (see floor/place.py). The orchestrator has no tickets; all others are workers.
+    # machine uses. `runs`: the coding agent it works with, if not the project's. `cloud`: it may also work
+    # in a place outside a machine, such as Claude's cloud, when no machine has a free place. Kairos picks
+    # the machine by itself (see floor/place.py). The orchestrator has no tickets; all others are workers.
     'agents': [
         {'id': ORCHESTRATOR, 'name': 'Orchestrator', 'at_once': 0},
         {'id': 'builder', 'name': 'Builder', 'at_once': 0},
@@ -155,7 +156,7 @@ def _check_how_it_works(one: Row) -> None:
         raise Refused("What an agent runs is the name of a coding agent, or nothing for the project's.")
 
 
-KNOWN = {'id', 'name', 'at_once', 'model', 'runs'}
+KNOWN = {'id', 'name', 'at_once', 'model', 'runs', 'cloud'}
 GONE = {'shown', 'lead', 'about', 'colour', 'machine'}  # what an earlier version kept with an agent
 
 
@@ -170,7 +171,7 @@ def _check_agents(agents: list[Row]) -> None:
         raise Refused('Each agent has an id of its own, and one of them is the orchestrator.')
     for one in agents:
         if set(one) - KNOWN:
-            raise Refused('An agent has an id, a name, how many it does at_once, a model and runs.')
+            raise Refused('An agent has an id, a name, how many it does at_once, a model, runs and cloud.')
         _check_how_it_works(one)
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', one.get('id', '')):
             raise Refused('The id of an agent is small letters, digits and dashes, and starts with a letter.')
@@ -178,6 +179,8 @@ def _check_agents(agents: list[Row]) -> None:
             raise Refused('An agent needs a name.')
         if type(one.get('at_once', 0)) is not int or one.get('at_once', 0) < 0:
             raise Refused('How many an agent does at_once is a whole number; 0 is any.')
+        if type(one.get('cloud', False)) is not bool:
+            raise Refused("Whether an agent may also work in Claude's cloud is yes or no.")
 
 
 def _check_workers(settings: Row) -> None:
