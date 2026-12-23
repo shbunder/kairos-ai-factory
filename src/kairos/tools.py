@@ -135,7 +135,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         check (the command), land (how finished work reaches the main branch, in words), agent
         (the coding agent; only the owner changes it), permission_mode, workers ({state: agent}),
         phases ({state: {command, minutes, where: ticket|fresh, branch, to, back, one_at_a_time}}: a state in
-        progress with a command instead of an agent; only the owner changes it), lands (false: its tickets
+        progress with a command instead of an agent; only the owner changes it),
+        owner_files (paths the owner names: a branch that changes one waits for the owner's yes before it
+        lands; only the owner changes it), lands (false: its tickets
         need not be on main when done; only the owner changes it),
         agents (a list of {id, name, at_once, model, runs, cloud}; cloud says whether a worker may also
         work in a place outside its machine, when no machine has a free place; the id

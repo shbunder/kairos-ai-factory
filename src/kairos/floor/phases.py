@@ -44,6 +44,10 @@ GRACE = (
 OUTPUT = 2000  # the most characters of a command's output that go on the ticket
 SENT_BACK = 2  # failures of one phase that send the ticket back by itself; the next one is the orchestrator's
 WHY = 300  # signs of the failure's sentence that the ticket keeps, for the question the owner is asked
+YES, NO = (
+    'Yes',
+    'No',
+)  # the two answers the owner picks from for a landing that changes a file the owner named
 
 
 def tick(store: Store) -> None:
@@ -51,6 +55,7 @@ def tick(store: Store) -> None:
     command of each waiting ticket, where its turn comes. Only a project whose coordinator is on starts
     anything by itself, and only one that has a share of the work."""
     settle(store)
+    owner_answers(store)
     for row in store.all('SELECT id FROM projects WHERE archived = 0 ORDER BY id'):
         project = row['id']
         try:
@@ -66,6 +71,7 @@ def tick(store: Store) -> None:
             spec = projects.phase_of(settings, ticket['state'])
             if spec is None or ticket['session']:
                 continue
+            _ask_for_yes(store, one, ticket, spec)
             why, machine = _turn(store, one, ticket, spec)
             if not why and machine is not None:
                 _give_command(store, one, ticket, spec, machine)
@@ -94,6 +100,8 @@ def _turn(store: Store, one: Row, ticket: Row, spec: Row) -> tuple[str, Row | No
         return '', None  # the state's agent starts by the sessions' own rules
     if blocked := _blocked(store, project, ticket, state, 'command'):
         return blocked, None
+    if waits := _owner_waits(store, project, ticket, current, one['settings']):
+        return waits, None
     return _command_turn(store, one, ticket, current, _open(store, project, state))
 
 
@@ -159,7 +167,8 @@ def _progress(raw: Row, state: str) -> Row:
     failures of each phase (kept across states), the hold after a send-back, and the state it is stuck in.
     A step is counted in the state the progress was kept for; in another state it starts again at the first.
     `since`: when it was last handed to the orchestrator (stuck, or the owner's answer); `asked`: the question
-    the owner was asked about it; `why`: the failure's sentence; `failed_on`: the commit of the last failure.
+    the owner was asked about it; `why`: the failure's sentence; `failed_on`: the commit of the last failure;
+    `person`: the owner's question about the landing's commit, and whether its answer was judged (KAI-318).
     """
     fresh = raw.get('state') == state
     return {
@@ -173,6 +182,7 @@ def _progress(raw: Row, state: str) -> Row:
         'asked': str(raw.get('asked') or ''),
         'why': str(raw.get('why') or ''),
         'failed_on': str(raw.get('failed_on') or ''),
+        'person': dict(raw.get('person') or {}),
     }
 
 
@@ -477,6 +487,127 @@ def _next_state(store: Store, project: str, state: str) -> str:
     states = projects.get(store, project)['settings']['states']
     ids = [s['id'] for s in states]
     return states[ids.index(state) + 1]['id']
+
+
+def _seen(
+    store: Store, project: str, ticket: Row, step: Row, settings: Row
+) -> tuple[str, list[str] | None, str] | None:
+    """What the machines see of a landing's commit (KAI-318): the commit, the files it changes that the owner
+    named (None when no machine has said which files that commit changes), and its subject. None when the step
+    does not move a branch, the ticket has no commit yet, or the project names no file."""
+    named = set(settings.get('owner_files') or [])
+    if not step.get('to') or not named or not ticket['branch']:
+        return None
+    head = _head(store, project, ticket)
+    if not head:
+        return None
+    for row in store.all(
+        'SELECT data FROM branches WHERE project = ? AND name = ?', project, ticket['branch']
+    ):
+        data = row['data']
+        if data.get('commit') == head and 'files' in data:
+            return head, [name for name in data['files'] if name in named], str(data.get('subject') or '')
+    return head, None, ''
+
+
+def _names(files: list[str]) -> str:
+    """The first names of a list of files, and how many more there are."""
+    more = f' and {len(files) - 3} more' if len(files) > 3 else ''
+    return ', '.join(files[:3]) + more
+
+
+def _answer_of(store: Store, person: Row) -> str:
+    """The owner's answer to the question about a landing's commit; '' while it stands unanswered."""
+    if not person.get('ask'):
+        return ''
+    row = store.one('SELECT answer FROM asks WHERE id = ?', person['ask'])
+    return str((row or {}).get('answer') or '')
+
+
+def _owner_waits(store: Store, project: str, ticket: Row, step: Row, settings: Row) -> str:
+    """Why a landing waits for the owner, in words; '' when it may go on (KAI-318). A landing of a branch that
+    changes a file the owner named waits for a yes on that very commit. A new commit needs a new yes. A commit
+    whose files the machines have not reported yet waits too: nothing lands unseen."""
+    seen = _seen(store, project, ticket, step, settings)
+    if seen is None:
+        return ''
+    head, files, _ = seen
+    if files is None:
+        return 'It waits: the machines have not said yet which files its commit changes.'
+    if not files:
+        return ''
+    person = _progress_now(store, project, ticket['key'], ticket['state'])['person']
+    if person.get('commit') == head and person.get('ask'):
+        said = _answer_of(store, person)
+        if said == YES:
+            return ''
+        if said == NO:
+            return 'It waits for a new commit: the owner did not say yes to this one.'
+    return f'It waits for the owner: a yes to the change of {_names(files)} in commit {head[:7]}.'
+
+
+def _ask_for_yes(store: Store, one: Row, ticket: Row, spec: Row) -> None:
+    """Asks the owner, once for each commit, whether a landing that changes a file the owner named may go on.
+    The question names the files; the advice gives the commit and its subject, so the change is shown."""
+    project, key, state = one['id'], ticket['key'], ticket['state']
+    step = projects.steps_of(spec)[_current(store, project, ticket, spec)]
+    if step['kind'] != 'command' or _blocked(store, project, ticket, state, 'command'):
+        return
+    seen = _seen(store, project, ticket, step, one['settings'])
+    if seen is None or not seen[1]:
+        return
+    head, files, subject = seen
+    progress = _progress_now(store, project, key, state)
+    if progress['person'].get('commit') == head:
+        return
+    about = f' Its subject: {subject[:120]}.' if subject else ''
+    advice = (
+        f'Commit {head[:7]} of {ticket["branch"]} changes {", ".join(files[:10])}.{about}'
+        ' A yes counts for this commit only: a new commit is asked again.'
+    )
+    question = f'May {key} land its change of {_names(files)} on {step["to"]}?'
+    row = asks.add(store, KAIROS, project, question, advice, [YES, NO], ticket=key)
+    progress['person'] = {'commit': head, 'ask': row['id'], 'judged': False}
+    store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+
+
+def owner_answers(store: Store) -> None:
+    """One round of the clock: a no to a landing's question sends the ticket back, once, as a failed step does
+    (KAI-318). A yes needs no act here: `_turn` lets the landing go on for that commit."""
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        project = row['id']
+        try:
+            one = projects.get(store, project)
+        except Exception as problem:  # broken settings keep no answer of the others: their own rules say so
+            print(f'kairos: {project}: its settings do not read: {problem!r}', flush=True)
+            continue
+        if not one['settings']['phases']:
+            continue
+        for ticket in tickets.board(store, OWNER, project):
+            spec = projects.phase_of(one['settings'], ticket['state'])
+            if spec is not None and not ticket['session']:
+                _owner_said_no(store, one, ticket, spec)
+
+
+def _owner_said_no(store: Store, one: Row, ticket: Row, spec: Row) -> None:
+    """The owner said no to a landing on the commit it stands on: the ticket goes back as a failed step
+    does, with the commit held, so the same commit is not judged again. Judged once."""
+    project, key, state = one['id'], ticket['key'], ticket['state']
+    step = projects.steps_of(spec)[_current(store, project, ticket, spec)]
+    if step['kind'] != 'command':
+        return
+    seen = _seen(store, project, ticket, step, one['settings'])
+    if seen is None or not seen[1]:
+        return
+    head, files, _ = seen
+    progress = _progress_now(store, project, key, state)
+    person = progress['person']
+    if person.get('commit') != head or person.get('judged') or _answer_of(store, person) != NO:
+        return
+    progress['person'] = {**person, 'judged': True}
+    store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+    sentence = f'The owner did not say yes to the change of {_names(files or [])} in commit {head[:7]}.'
+    _step_done(store, project, key, state, False, sentence, '', head)
 
 
 def stuck_in(store: Store, project: str, key: str) -> Row | None:
