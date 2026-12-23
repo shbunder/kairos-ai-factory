@@ -8,7 +8,7 @@ import pytest
 from conftest import Hub
 from test_boundaries import BOX, as_session, work
 
-from kairos import asks, crew, decisions, hearing
+from kairos import asks, crew, decisions, hearing, tickets_move
 from kairos.errors import Refused
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import orchestrator as floor_orchestrator
@@ -332,3 +332,13 @@ def test_taking_an_answer_back_removes_its_decision_its_line_and_its_job_in_one_
     assert again['answered'] is None and again['refused'] == 'Nobody can hear it.'
     assert decided(store, ask['id']) == []
     assert store.one('SELECT 1 FROM jobs WHERE id = ?', job['id']) is None
+
+
+def test_an_answer_for_a_closed_ticket_is_not_kept_on_its_way(hub: Hub, project: str) -> None:
+    _, ask = question(hub, project)
+    machine_off(hub.store)  # the answer would wait for its machine: unless the ticket is closed
+    tickets_move.move(hub.store, OWNER, project, 'T-1', 'done')
+    with pytest.raises(Refused, match='closed'):
+        floor_orchestrator.answer_card(hub.store, OWNER, ask['id'], 'No')
+    assert asks.get(hub.store, ask['id'])['answer'] is None
+    assert floor_orchestrator.on_its_way(hub.store, OWNER, project) == []

@@ -216,13 +216,15 @@ class Taken(Exception):
 
 def never_hears(store: Store, ask: Row) -> str:
     """Why nobody can ever hear this answer; '' when a session or the orchestrator can still hear it. Only a
-    session on a schedule that is over, or one whose machine left the factory, is such: the next one of its
-    line is another session, and it gets no answers."""
+    session on a schedule that is over, one whose machine left the factory, or a ticket that is closed, is
+    such: the next one of its line is another session, and it gets no answers."""
     if ask['session'] is None:
         return ''
     one = store.one('SELECT * FROM sessions WHERE id = ? AND ours = 1', ask['session'])
     if one is None or is_lead(one):
         return ''  # nobody waits for it, or the orchestrator hears it in its conversation
+    if ask['ticket'] and ask['ticket'] in tickets.closed_keys(store, ask['project']):
+        return 'The ticket is closed, so no session hears this answer.'
     if one['away'] and _left(store, one['machine']):
         return 'Its machine no longer works for the factory, so no session hears it.'
     if one['state'] in OVER and one['schedule'] is not None and _has_now(store, one) is None:
