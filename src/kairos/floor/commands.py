@@ -10,13 +10,17 @@ number is checked by `machines.refusal`, before a machine is on the list at all)
 What a machine holds while it runs a command is work under way: `running` names it, so an install waits.
 """
 
+import re
+import shlex
 from typing import Any
 
-from kairos import projects
+from kairos import hearing, landed, projects, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor.machines import machines
-from kairos.floor.shared import _job
+from kairos.floor.scene import Reason, Scene
+from kairos.floor.shared import PAUSES, _job
 from kairos.store import Row, Store, now
+from kairos.who import KAIROS
 
 OUTCOMES = ('success', 'failed', 'could not run')
 MINUTES = (1, 720)  # the owner's time limit, in whole minutes: at least one, at most twelve hours
@@ -110,14 +114,21 @@ def _machine_for(store: Store, one: Row) -> Row:
 def fitting(store: Store, one: Row, words: tuple[str, ...] = ()) -> Row | None:
     """The first machine, by name, that can run a command of this project: on, taking its repository, the same
     version as the factory, not under an install, and with every need in `words`. None when there is none."""
+    found = takers(store, one, words)
+    return found[0] if found else None
+
+
+def takers(store: Store, one: Row, words: tuple[str, ...] = ()) -> list[Row]:
+    """Every machine that can run a command of this project, by name (see `fitting`)."""
+    out = []
     for mine in machines(store):
         told = mine['report'].get('repos')
         if not mine['on'] or mine['refused'] or mine['installing'] or told is None:
             continue
         if not projects.allowed(one['repo'], told) or not set(words) <= set(mine['report'].get('has') or []):
             continue
-        return mine
-    return None
+        out.append(mine)
+    return out
 
 
 def _could_not_run_in_a_row(store: Store, project: str, command: str) -> int:
@@ -155,6 +166,10 @@ def finished(store: Store, row: Row, result: Row | None, error: str = '') -> Non
             error='' if done == 'done' else result['sentence'],
             payload={**row['payload'], 'result': result},
         )
+        if row['payload'].get(
+            'line'
+        ):  # a command of a line of the schedule: what came of it is kept on the line
+            _line_outcome(store, row['id'])
     store.tell(row['payload'].get('project', ''), 'jobs')
 
 
@@ -192,3 +207,385 @@ def listed(store: Store, project: str) -> list[Row]:
             }
         )
     return out[:20]
+
+
+# A line of the schedule that is a command (KAI-282): no session, one machine, one commit. Its commands run
+# from
+# top to bottom in one script (`set -e`, after the project's setup), so the second is not run after a failure
+# of
+# the first. Its run is a command job of its machine, the same as a command of a phase, and so is its place.
+
+LINE_STEPS = 5  # the most commands one line runs
+LINE_STEP = 500  # the most characters of one command
+LINE_SCRIPT = 3000  # the most characters of the commands of one line, the setup not counted
+GRACE = (
+    90.0  # seconds the machines have to see what a command that moves a branch pushed, before it is judged
+)
+FAILS = 3  # runs of one line that failed in a row: then it waits for somebody (as a session on a schedule)
+TAIL_LINES = 30  # the last lines of its output that a finding or the page shows
+TAIL = 2500  # and at most this many characters of them
+BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,99}')
+STEP = re.compile(r'kairos: step (\d+) of (\d+): (.*)')
+
+
+def steps_of(text: str) -> list[str]:
+    """The commands of a line, one a line; the blank ones are left out. Refused when there are none, too many,
+    too long, or one with a control character in it."""
+    steps = [one.strip() for one in text.split('\n') if one.strip()]
+    if not steps:
+        raise Refused('Say the commands of the line, one on each line.')
+    if len(steps) > LINE_STEPS:
+        raise Refused(f'A line runs at most {LINE_STEPS} commands, one on each line.')
+    if any(len(step) > LINE_STEP or not step.isprintable() for step in steps):
+        raise Refused(f'Each command is at most {LINE_STEP} characters, on a line of its own.')
+    if sum(len(step) for step in steps) > LINE_SCRIPT:
+        raise Refused(f'The commands of a line are at most {LINE_SCRIPT} characters together.')
+    return steps
+
+
+def branch_ok(name: str) -> bool:
+    """A branch name a line may name: plain, and not a path out of the repository."""
+    return bool(BRANCH.fullmatch(name)) and '..' not in name and not name.endswith(('/', '.lock'))
+
+
+def script_of(setup: str, steps: list[str]) -> str:
+    """The script a machine runs for a line: the project's setup, then each command in turn, stopping at the
+    first that fails. Each command says its place first, so the output shows where it stopped."""
+    lines = ['set -e']
+    if setup.strip():
+        lines += [f'echo {shlex.quote("kairos: setup")}', setup.strip()]
+    for number, step in enumerate(steps, 1):
+        lines += [f'echo {shlex.quote(f"kairos: step {number} of {len(steps)}: {step}")}', step]
+    return '\n'.join(lines) + '\n'
+
+
+def head_of(store: Store, project: str, branch: str) -> str:
+    """The commit of a branch as the machines last saw it: the server's, where a machine has it, else its own.
+    Empty when no machine has reported the branch."""
+    row = store.one(
+        'SELECT b.data FROM branches b JOIN machines m ON m.id = b.machine WHERE b.project = ? AND b.name = ?'
+        ' ORDER BY m.seen DESC LIMIT 1',
+        project,
+        branch,
+    )
+    if row is None:
+        return ''
+    data = row['data']
+    return str((data.get('there') or {}).get('commit') or data.get('commit') or '')
+
+
+def branch_of(project: Row, line: Row) -> str:
+    """The branch a line runs in: the one it names, or the project's."""
+    return line['branch'] or project['settings']['branch']
+
+
+def wants_run(store: Store, line: Row) -> bool:
+    """Whether a line that starts when its branch has something new has something new: the branch's commit is
+    not that of its last run that passed. A line at its time always wants its run."""
+    if line['starts'] != 'new':
+        return True
+    head = head_of(store, line['project'], branch_of(projects.get(store, line['project']), line))
+    return bool(head) and head != line['ran']
+
+
+def _open_runs(store: Store, line: Row) -> list[Row]:
+    marks = ', '.join('?' * len(hearing.OFFERED + hearing.IN_HAND))
+    rows = store.all(
+        f"SELECT id, machine, state, payload FROM jobs WHERE kind = 'command' AND state IN ({marks})"  # noqa: S608
+        ' ORDER BY rowid',
+        *hearing.OFFERED,
+        *hearing.IN_HAND,
+    )
+    return [
+        r
+        for r in rows
+        if r['payload'].get('line') == line['id'] and r['payload'].get('project') == line['project']
+    ]
+
+
+def fails_in_a_row(store: Store, line: Row) -> int:
+    """How many runs of this line failed one after the other, the newest first, since its owner said to try
+    again. A run that is still being judged does not count."""
+    count = 0
+    for row in store.all(
+        "SELECT state, payload, taken FROM jobs WHERE kind = 'command' AND state IN ('done', 'failed')"
+        ' ORDER BY rowid DESC LIMIT 200'
+    ):
+        given = row['payload']
+        if given.get('line') != line['id'] or given.get('project') != line['project']:
+            continue
+        if given.get('verdict') == 'pending':
+            continue
+        if (row['taken'] or 0) <= line['again'] or row['state'] == 'done':
+            break
+        count += 1
+    return count
+
+
+def why_no_line(store: Store, line: Row) -> Reason | None:
+    """Why a command line does not start now, or None when it may start. The same rules as for a session on a
+    schedule: one at a time, failing three times in a row waits, and a machine with no free place waits."""
+    project = projects.get(store, line['project'])
+    if project['archived']:
+        return Reason('archived', 'This project is archived, so no line of the schedule runs in it.')
+    if _open_runs(store, line):
+        return Reason('before', 'The one before it is still at work: it can start when that one is over.')
+    if (fails := fails_in_a_row(store, line)) >= FAILS:
+        return Reason(
+            'failing',
+            f'It failed {fails} times in a row: it can start when somebody says on the schedule to try it'
+            ' again.',
+        )
+    takers_now = takers(store, project)
+    if not takers_now:
+        return Reason(
+            'no_machine',
+            'No machine can run it now: one must be on, take this repository, have the same version as the'
+            ' factory, and not be under an install.',
+        )
+    here = Scene(store, line['project'])
+    if any(not here.places_taken(machine['id']) for machine in takers_now):
+        return None
+    machine = takers_now[0]
+    return Reason(
+        'places',
+        f'{machine["name"]} has no free place now {here.places_taken(machine["id"])}: it can start when'
+        ' one is free.',
+    )
+
+
+def start_line(store: Store, line: Row) -> str:
+    """Hands the commands of a line to a machine that can run them now: the line starts. Refused, with why,
+    when it may not start. Returns the job."""
+    project = projects.get(store, line['project'])
+    if not project['repo']:
+        raise Refused('This project has no repository, so no machine can run its commands.')
+    if why := why_no_line(store, line):
+        raise Refused(why.text, 409)
+    machine = next(
+        m for m in takers(store, project) if not Scene(store, line['project']).places_taken(m['id'])
+    )
+    branch, steps = branch_of(project, line), steps_of(line['commands'])
+    payload = {
+        'project': line['project'],
+        'repo': project['repo'],
+        'base': project['settings']['branch'],
+        'ref': branch,
+        'command': script_of(project['settings']['setup'], steps),
+        'minutes': line['minutes'],
+        'tickets': '',
+        'branches': '',
+        'to': line['moves'],
+        'line': line['id'],
+        'name': line['name'],
+        'steps': steps,
+        'branch': branch,
+    }
+    job = _job(store, machine['id'], 'command', '', payload)
+    tickets.note(
+        store,
+        line['project'],
+        None,
+        'run',
+        f'{line["name"]} starts on {machine["name"]}, as scheduled',
+        KAIROS,
+    )
+    return job
+
+
+def _took(row: Row) -> str:
+    started = row['taken'] or row['created'] or 0
+    minutes = max(1, round(((row['finished'] or now()) - started) / 60))
+    return f'after {minutes} min'
+
+
+def _tail(output: str) -> str:
+    return '\n'.join(output.splitlines()[-TAIL_LINES:])[-TAIL:]
+
+
+def _where_stopped(output: str) -> str:
+    """The command that was running last, as its own script named it; or ''."""
+    found = STEP.findall(output)
+    return found[-1][2] if found else ''
+
+
+def _line_outcome(store: Store, job: str) -> None:
+    """What came of a command of a line, once its machine handed it in. A success that moves a branch is
+    judged in `settle_moves`, once the machines have seen what it pushed."""
+    row = store.one('SELECT * FROM jobs WHERE id = ?', job)
+    given = row['payload']
+    result = given.get('result') or {}
+    if result.get('outcome') == 'success' and given.get('to'):
+        store.set('jobs', {'id': job}, payload={**given, 'verdict': 'pending'})
+        return
+    _line_judged(
+        store, row, result.get('outcome') == 'success', result.get('sentence', ''), result.get('output', '')
+    )
+
+
+def settle_moves(store: Store) -> None:
+    """Judges the commands of lines that succeeded and move a branch: the commit of the run must be on that
+    branch as the machines see it. The machines get GRACE seconds to see it; then it did not succeed,
+    whatever the exit code said."""
+    at = now()
+    for row in store.all(
+        "SELECT * FROM jobs WHERE kind = 'command' AND state = 'done' ORDER BY rowid DESC LIMIT 200"
+    ):
+        given = row['payload']
+        if given.get('verdict') != 'pending':
+            continue
+        project, branch, commit = given['project'], given['to'], given['result'].get('commit', '')
+        seen = {c for report in landed.reports(store, project, branch) for c in report['commits']}
+        if commit and commit in seen:
+            store.set('jobs', {'id': row['id']}, payload={**given, 'verdict': 'judged'})
+            _line_judged(store, row, True, given['result']['sentence'], given['result'].get('output', ''))
+            continue
+        if at - (row['finished'] or 0) < GRACE:
+            continue
+        head = head_of(store, project, branch)
+        sentence = (
+            f'The command exited with code 0, but {branch} is not at its commit {commit[:12] or "(none)"}:'
+            f' as the machines see it, it is at {head[:12] or "no commit a machine has seen"}.'
+        )
+        tickets.note(store, project, None, 'run_trouble', sentence, KAIROS)  # the owner reads it on the board
+        result = {**given['result'], 'outcome': 'failed', 'sentence': sentence}
+        store.set(
+            'jobs',
+            {'id': row['id']},
+            state='failed',
+            error=sentence,
+            payload={**given, 'verdict': 'judged', 'result': result},
+        )
+        _line_judged(
+            store, store.one('SELECT * FROM jobs WHERE id = ?', row['id']), False, sentence, result['output']
+        )
+
+
+def _line_judged(store: Store, row: Row, ok: bool, sentence: str, output: str) -> None:
+    """What a run of a line says: passed, with its time, on the line; or failed, which opens a finding of the
+    line or adds a comment to the one it has. A line taken off the schedule meanwhile keeps its outcome on
+    the job."""
+    given = row['payload']
+    project = given['project']
+    line = store.one('SELECT * FROM schedule WHERE project = ? AND id = ?', project, given['line'])
+    if line is None:
+        return
+    commit = (given.get('result') or {}).get('commit', '')
+    where = _machine_name(store, row['machine'])
+    if ok:
+        store.set('schedule', {'project': project, 'id': line['id']}, ran=commit)
+        tickets.note(
+            store,
+            project,
+            None,
+            'run',
+            f'{line["name"]} passed on {where}, {_took(row)}, at {commit[:12]}.',
+            KAIROS,
+        )
+        return
+    if (given.get('result') or {}).get('outcome') == 'could not run':
+        tickets.note(
+            store,
+            project,
+            None,
+            'run_trouble',
+            f'{line["name"]} could not run on {where}: {sentence}',
+            KAIROS,
+        )
+    else:
+        _failed(store, project, line, row, sentence, output, where)
+    if (
+        line['starts'] == 'new'
+    ):  # a run that failed on this commit waits a pause, and three in a row wait for somebody
+        pause = PAUSES[min(max(fails_in_a_row(store, line), 1), len(PAUSES)) - 1]
+        store.set('schedule', {'project': project, 'id': line['id']}, due=now() + pause)
+
+
+def _failed(store: Store, project: str, line: Row, row: Row, sentence: str, output: str, where: str) -> None:
+    """One finding of a line for its failure, with the last lines of what it printed. A failure again while
+    that finding is open is a comment on it, not a new one."""
+    tail, took = _tail(output), _took(row)
+    if line['finding'] and _is_open(store, project, line['finding']):
+        tickets.note(
+            store,
+            project,
+            line['finding'],
+            'comment',
+            f'It failed again on {where}, {took}: {sentence}\n\n{tail}',
+            KAIROS,
+        )
+        return
+    given = row['payload']
+    commit = (given.get('result') or {}).get('commit', '')
+    stopped = _where_stopped(output)
+    title = f'{line["name"]} failed' + (f': {stopped}' if stopped else '')
+    body = (
+        f'{sentence}\n\nIt ran on {given["branch"]} at {commit[:12] or "(no commit)"}, on {where},'
+        f' {took}.\n\n'
+        f'Steps, in order, stopping at the first that fails: {"; ".join(given["steps"])}\n\n'
+        f'Its last lines:\n{tail}'
+    )
+    found = tickets_write.add(store, KAIROS, project, title, type='finding', body=body[:4000])
+    store.set('schedule', {'project': project, 'id': line['id']}, finding=found['key'])
+
+
+def _is_open(store: Store, project: str, key: str) -> bool:
+    row = store.one('SELECT state FROM tickets WHERE project = ? AND key = ?', project, key)
+    if row is None:
+        return False
+    closed = {s['id'] for s in projects.get(store, project)['settings']['states'] if s['column'] == 'closed'}
+    return row['state'] not in closed
+
+
+def _machine_name(store: Store, id: str) -> str:
+    return next((m['name'] for m in machines(store) if m['id'] == id), id)
+
+
+def last_of(store: Store, line: Row) -> Row | None:
+    """The newest run of a command line, for the page: when it started, how long it took, and what came of
+    it."""
+    for row in store.all("SELECT * FROM jobs WHERE kind = 'command' ORDER BY rowid DESC LIMIT 200"):
+        given = row['payload']
+        if given.get('line') != line['id'] or given.get('project') != line['project']:
+            continue
+        result = given.get('result') or {}
+        started = row['taken'] or row['created']
+        return {
+            'id': row['id'],
+            'command': True,
+            'machine': _machine_name(store, row['machine']),
+            'started': started,
+            'seconds': round((row['finished'] or now()) - started),
+            'outcome': result.get('outcome', ''),
+            'sentence': result.get('sentence', ''),
+            'pending': given.get('verdict') == 'pending',
+            'finding': line['finding'] if result.get('outcome') not in (None, 'success') else '',
+            'output': _tail(result.get('output', '')).splitlines()[-TAIL_LINES:],
+            'reached': '',
+            'late': None,
+        }
+    return None
+
+
+def kept(store: Store, project: str) -> list[Row]:
+    """The hours kept for the command lines of a project: from the start of each run for its minutes, the
+    newest first, and the runs still open."""
+    out = []
+    for row in store.all("SELECT * FROM jobs WHERE kind = 'command' ORDER BY rowid DESC LIMIT 200"):
+        given = row['payload']
+        if given.get('project') != project or 'line' not in given:
+            continue
+        open_ = row['state'] in (*hearing.OFFERED, *hearing.IN_HAND)
+        started = row['taken'] or row['created']
+        if not open_ and (row['finished'] or 0) < now() - 86400:
+            continue
+        out.append(
+            {
+                'machine': _machine_name(store, row['machine']),
+                'line': given.get('name', ''),
+                'started': started,
+                'minutes': given.get('minutes', 0),
+                'open': open_,
+            }
+        )
+    return out[:30]

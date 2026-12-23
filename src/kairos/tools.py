@@ -630,6 +630,10 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         cost: float | None = None,
         findings: int | None = None,
         days: int | None = None,
+        commands: str | None = None,
+        branch: str | None = None,
+        starts: str | None = None,
+        moves: str | None = None,
         remove: bool = False,
         project: str = '',
     ) -> Row:
@@ -642,10 +646,15 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         for, in plain words. `every`: day, week or month; `day`: 0 (Monday) to 6, or 1 to 28 of the month;
         `at`: like 06:30, in the time zone `zone`. `minutes` and `cost` (dollars): the most one session of
         it uses; you must give a cost. `findings`: the most one session adds, 1 to 5. `days`: after so many
-        a finding nobody took up is given up; 0 is never."""
+        a finding nobody took up is given up; 0 is never.
+
+        A line of commands instead of a role: `commands`, one a line, run from top to bottom on one commit, in
+        a fresh copy of `branch` (the project's when left out), with no session. `starts`: `time`, or `new`
+        when `branch` has something new that passed. `moves` (owner only): a branch the commands may move."""
         chosen = {
             'role': role, 'look': look, 'every': every, 'day': day, 'at': at, 'zone': zone,
             'minutes': minutes, 'cost': cost, 'findings': findings, 'days': days,
+            'commands': commands, 'branch': branch, 'starts': starts, 'moves': moves,
         }  # fmt: skip
         given = {k: float(v) if k == 'cost' else v for k, v in chosen.items() if v is not None}
         return schedule.put(store, who(), here(project), name, given, remove)

@@ -92,7 +92,7 @@ def box(store: Store, project: str) -> Store:
 
 def test_the_list_is_empty_and_only_the_owner_changes_it(hub: Hub, people: People, project: str) -> None:
     store, path = hub.store, f'/api/projects/{project}/schedule'
-    empty = {'lines': [], 'a_week': 0, 'a_day': 0, 'agents': {'lines': 0, 'dollars': 0}}
+    empty = {'lines': [], 'a_week': 0, 'a_day': 0, 'agents': {'lines': 0, 'dollars': 0}, 'kept': []}
     assert hub.web.get(path).json() == empty
     docs.save(store, OWNER, project, 'roles/docs-check', 'Look.')
     given = {'name': 'Docs check', 'role': 'docs-check'}

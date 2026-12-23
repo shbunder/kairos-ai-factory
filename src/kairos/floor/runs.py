@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from kairos import projects, spoken, tickets
 from kairos.errors import Refused
+from kairos.floor import commands
 from kairos.floor.ceilings import _minutes, used_up
 from kairos.floor.machines import one_machine
 from kairos.floor.place import _add_session, _place
@@ -17,7 +18,10 @@ from kairos.who import KAIROS, OWNER
 
 
 def why_no_run(store: Store, line: Row) -> Reason | None:
-    """Why the session of this line of the schedule does not start now."""
+    """Why the session of this line of the schedule does not start now. A command line has no session: its own
+    rules say why it waits (`commands.why_no_line`)."""
+    if line['commands'].strip():
+        return commands.why_no_line(store, line)
     return why_not(Scene(store, line['project']), _wish_of(line))
 
 
