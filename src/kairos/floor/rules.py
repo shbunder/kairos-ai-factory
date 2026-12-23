@@ -6,7 +6,7 @@ from datetime import datetime
 
 from kairos import crew, projects, shares, tickets, tickets_write
 from kairos.errors import Refused
-from kairos.floor import results
+from kairos.floor import phases, results
 from kairos.floor.machines import machines, one_machine
 from kairos.floor.place import _place
 from kairos.floor.scene import Reason, Scene, Wish, _ticket_full
@@ -557,8 +557,8 @@ TAKE_UP = 'Nothing starts on it until the owner or the orchestrator takes it up.
 
 # What stops everybody, in the order it is told.
 STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, _nobody_next, _no_role, _had_its_sessions,
-    _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
+    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, phases.reason, _nobody_next, _no_role,
+    _had_its_sessions, _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
 )  # fmt: skip
 
 

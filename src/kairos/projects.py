@@ -58,6 +58,12 @@ DEFAULTS: Row = {
     # Which role works on a ticket that stands here. A state with no agent is kept as ''; one that is missing
     # from an old project gets the default below, see `get`.
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
+    # A state in progress with a command instead of an agent: a machine runs the command, and when it succeeds
+    # the ticket goes on, when it fails it goes back (floor/phases.py). Only the owner sets it.
+    'phases': {},
+    # Whether a ticket that is done must be on the main branch, as the machines see it. Off: its tickets need
+    # not land. A project with a command in its phases never has to (see `must_land`).
+    'lands': True,
     # Kairos hands out the work by itself, and tells the orchestrator what needs it.
     'coordinator': False,
     # What the orchestrator, and a session the owner opened, may put on the schedule: so many lines in all,
@@ -189,11 +195,83 @@ def _check_workers(settings: Row) -> None:
             raise Refused(f'The orchestrator takes no tickets. Choose another agent for {state}.')
 
 
+PHASE_KEYS = {'command', 'minutes', 'where', 'branch', 'to', 'back', 'one_at_a_time'}
+WHERE = ('ticket', 'fresh')  # in the ticket's branch, or in a fresh copy of the branch named
+BRANCH = re.compile(r'[A-Za-z0-9._/-]{1,100}')
+LONGEST_COMMAND = 2000
+
+
+def phase_of(settings: Row, state: str) -> Row | None:
+    """The command of a state in progress, when it has one instead of an agent."""
+    return (settings.get('phases') or {}).get(state) or None
+
+
+def must_land(settings: Row) -> bool:
+    """Whether a done ticket must be on the main branch, as the machines see it. That is the rule of a project
+    whose flow has no command of its own, unless its owner says its tickets need not land (KAI-321)."""
+    return bool(settings['lands']) and not settings.get('phases')
+
+
+def _check_phases(merged: Row) -> None:
+    """A phase with a command is a state in progress with no agent. Where a command moves the ticket on, and
+    where a failure sends it back, are states of this project; never one the owner alone moves tickets to."""
+    states = merged['states']
+    place = {s['id']: n for n, s in enumerate(states)}
+    for state, spec in (merged.get('phases') or {}).items():
+        if state not in place or states[place[state]]['column'] != 'active':
+            raise Refused(f'A command goes in a state in progress, and {state} is not one here.')
+        if merged['workers'].get(state):
+            raise Refused(
+                f'{states[place[state]]["title"]} has an agent: a phase has an agent or a command, not both.'
+                ' Choose no agent for it first.'
+            )
+        _check_phase_spec(state, spec)
+        ahead = place[state] + 1
+        if ahead >= len(states) or states[ahead].get('owner'):
+            raise Refused(f"After {state} a ticket goes to the next state, which must not be the owner's.")
+        back = spec.get('back', '')
+        if back not in place or place[back] >= place[state] or states[place[back]]['column'] != 'active':
+            raise Refused(
+                f'A command that fails sends the ticket back to a state in progress before {state}.'
+            )
+        if states[place[back]].get('owner'):
+            title = states[place[back]]['title']
+            raise Refused(f"A command that fails cannot send the ticket to {title}: it is the owner's.")
+
+
+def _check_phase_spec(state: str, spec: Any) -> None:
+    """The settings of one command, as the owner gave them."""
+    if not isinstance(spec, dict) or set(spec) - PHASE_KEYS:
+        raise Refused(
+            "A phase's command has these settings only: command, minutes, where, branch, to, back and"
+            ' one_at_a_time.'
+        )
+    text = spec.get('command')
+    if type(text) is not str or not text.strip() or len(text) > LONGEST_COMMAND:
+        raise Refused(f'The command of {state} is text of 1 to {LONGEST_COMMAND} characters.')
+    minutes = spec.get('minutes')
+    if type(minutes) is not int or not 1 <= minutes <= 720:
+        raise Refused(f'The time limit of the command of {state} is whole minutes, from 1 to 720.')
+    where, branch, to = spec.get('where'), spec.get('branch', ''), spec.get('to', '')
+    if where not in WHERE:
+        raise Refused(
+            f"The command of {state} runs in the ticket's branch (ticket), or in a fresh copy (fresh)."
+        )
+    if where == 'fresh' and not (type(branch) is str and BRANCH.fullmatch(branch)):
+        raise Refused(f'The command of {state} runs in a fresh copy of a branch: name the branch.')
+    if where == 'ticket' and branch:
+        raise Refused(f"The command of {state} runs in the ticket's branch: it names no branch to run in.")
+    if to and not (type(to) is str and BRANCH.fullmatch(to)):
+        raise Refused(f'The branch that the command of {state} moves is the name of a branch, or nothing.')
+    if type(spec.get('one_at_a_time')) is not bool:
+        raise Refused(f'Whether one {state} runs at a time is yes or no.')
+
+
 def _owners_rules(who: Who, before: Row, after: Row, new: bool = False) -> None:
     """How free sessions are is the owner's to say: no other key widens it."""
     rules = (
         'coordinator', 'permission_mode', 'builder_starts_per_ticket', 'sessions_per_day',
-        'agents', 'agent', 'reserve', 'schedule_lines', 'schedule_dollars',
+        'agents', 'agent', 'reserve', 'schedule_lines', 'schedule_dollars', 'phases', 'lands',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
@@ -219,6 +297,7 @@ def _settings(who: Who, given: Row, before: Row, new: bool = False) -> Row:
     check_states(merged['states'])
     _check_agents(merged['agents'])
     _check_workers(merged)
+    _check_phases(merged)
     if merged['permission_mode'] not in ('auto', 'acceptEdits', 'manual', 'plan', 'dontAsk'):
         raise Refused(
             'permission_mode is auto, acceptEdits, manual, plan or dontAsk. Kairos never skips them all.'

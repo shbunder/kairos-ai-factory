@@ -177,6 +177,7 @@ layers = [
     "kairos.floor.runs",
     "kairos.floor.ceilings",
     "kairos.floor.rules",
+    "kairos.floor.phases",
     "kairos.floor.place",
     "kairos.floor.scene",
     "kairos.floor.machines | kairos.floor.words",

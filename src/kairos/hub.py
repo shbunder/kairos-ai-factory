@@ -23,7 +23,7 @@ from kairos import asks, bring, byhand, clock, page, proven, schedule
 from kairos.door import Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
-from kairos.floor import ceilings, handout, orchestrator
+from kairos.floor import ceilings, handout, orchestrator, phases
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
 from kairos.floor import place as floor_place
@@ -262,6 +262,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             schedule.give_up,
             schedule.start,  # before the tickets: a line late by half its rhythm goes before new builds
             handout.hand_out,  # the tickets: a due line that is not late yet waits for them, as it should
+            phases.tick,  # a phase with a command: its command starts when its turn comes (KAI-321)
             schedule.start,  # again: a line that waited for a review or a build that has just started
             floor_board.tell_stuck,  # before the news of the round: what only the orchestrator starts wakes
             floor_board.tell_held,  # a ticket that waits for the orchestrator says what holds it back

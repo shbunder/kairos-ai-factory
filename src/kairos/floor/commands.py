@@ -99,16 +99,25 @@ def ask(
 def _machine_for(store: Store, one: Row) -> Row:
     """The first machine, by name, that is on, takes the repository, is up to date, and is not under an
     install. No other place is looked at."""
-    for mine in machines(store):
-        told = mine['report'].get('repos')
-        if not mine['on'] or mine['refused'] or mine['installing'] or told is None:
-            continue
-        if projects.allowed(one['repo'], told):
-            return mine
+    if mine := fitting(store, one):
+        return mine
     raise Refused(
         'No machine can run this command now: one must be on, take this repository, have the same version '
         'as the factory, and not be under an install.'
     )
+
+
+def fitting(store: Store, one: Row, words: tuple[str, ...] = ()) -> Row | None:
+    """The first machine, by name, that can run a command of this project: on, taking its repository, the same
+    version as the factory, not under an install, and with every need in `words`. None when there is none."""
+    for mine in machines(store):
+        told = mine['report'].get('repos')
+        if not mine['on'] or mine['refused'] or mine['installing'] or told is None:
+            continue
+        if not projects.allowed(one['repo'], told) or not set(words) <= set(mine['report'].get('has') or []):
+            continue
+        return mine
+    return None
 
 
 def _could_not_run_in_a_row(store: Store, project: str, command: str) -> int:

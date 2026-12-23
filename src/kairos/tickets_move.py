@@ -18,7 +18,7 @@ from kairos.tickets import (
     open_blockers,
     passed_state,
 )
-from kairos.who import Who
+from kairos.who import KAIROS, Who
 
 
 class NotSeen(Refused):
@@ -46,7 +46,7 @@ def move(
         if target['column'] == 'active' and (waits := open_blockers(store, project, ticket)):
             raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
         if target['column'] == 'closed':
-            _check_closes(store, who, project, ticket, state, why)
+            _check_closes(store, who, project, ticket, state, why, settings)
         actor = asked or who
         reviewed = _reviewed(settings, target)
         if reviewed and not (_is_somebody(actor) or _is_lead(store, actor)):
@@ -54,9 +54,49 @@ def move(
         sent = _sent_back(store, actor, project, settings, ticket, target, why)
         _stand(store, project, settings, ticket, target, sent_back=sent or ({} if reviewed else None))
         text = f'{target["title"]}{": " + why if why else ""}'
+        if target['column'] == 'closed':
+            text += _not_on_main(store, project, ticket, settings)
         note(store, project, key, 'move', text, asked or who, why, state=target['title'])
     store.tell(project, 'tickets')
     return get(store, project, key)
+
+
+def by_phase(
+    store: Store, project: str, key: str, from_state: str, to_state: str, sentence: str, output: str = ''
+) -> bool:
+    """A command of a phase (floor/phases.py) moves its ticket to `to_state`, when it still stands in
+    `from_state`. Kairos moves it: the command has shown the work, so no session is asked for a proof. Nothing
+    else is checked, and no limit of a state: the flow's command goes on. `output`: what the command printed,
+    kept with the ticket as a comment. False when the ticket was moved meanwhile: then nothing is changed."""
+    with store.change():
+        ticket = get(store, project, key)
+        if ticket['state'] != from_state:
+            return False
+        settings = projects.get(store, project)['settings']
+        target = next(s for s in settings['states'] if s['id'] == to_state)
+        enters(store, KAIROS, project, key, from_state, to_state, room=False)
+        text = f'{target["title"]}: {sentence}'
+        if target['column'] == 'closed':
+            text += _not_on_main(store, project, ticket, settings)
+        _stand(store, project, settings, ticket, target)
+        note(store, project, key, 'move', text, KAIROS, sentence, state=target['title'])
+        if output:
+            note(store, project, key, 'comment', f'The output of the command:\n{output}', KAIROS)
+    store.tell(project, 'tickets')
+    return True
+
+
+def _not_on_main(store: Store, project: str, ticket: Row, settings: Row) -> str:
+    """What a done ticket says when its work is not on the main branch, as the machines see it: information
+    only, for a project whose tickets need not land (KAI-321)."""
+    if projects.must_land(settings):
+        return ''
+    differs = landed.differences(store, project, ticket)
+    return (
+        f' Its work is not on {settings["branch"]}, as the machines see it: {" ".join(differs)}'
+        if differs
+        else ''
+    )
 
 
 def _stand(
@@ -157,13 +197,17 @@ def _check_seen_since(store: Store, project: str, ticket: Row, target: Row) -> N
     )
 
 
-def _check_closes(store: Store, who: Who, project: str, ticket: Row, state: str, why: str) -> None:
+def _check_closes(
+    store: Store, who: Who, project: str, ticket: Row, state: str, why: str, settings: Row
+) -> None:
     """A session closes a ticket only when it says how that was proven, and the work is on the main branch.
-    What is given up needs no such sentence."""
-    passes = state == passed_state(projects.get(store, project)['settings'])
+    What is given up needs no such sentence. The main-branch check goes for a project that must land, see
+    `projects.must_land`."""
+    passes = state == passed_state(settings)
     if passes and not why.strip() and not _is_somebody(who):
         raise Refused(f'Say in one sentence how {ticket["key"]} was proven.')
-    _check_landed(store, who, project, ticket)
+    if projects.must_land(settings):
+        _check_landed(store, who, project, ticket)
 
 
 def _check_landed(store: Store, who: Who, project: str, ticket: Row) -> None:

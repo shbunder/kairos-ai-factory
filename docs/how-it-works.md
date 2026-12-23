@@ -74,7 +74,8 @@ A done_when that the way of building cannot meet is not built around: the builde
 **Finished means proven.** A session cannot close a ticket on its word alone. It says how the work was proven, and
 the hub checks that the ticket's branch is on main as the machines see it. Each runner reports what it sees of each
 branch every 15 seconds; the hub only compares (`src/kairos/tickets_move.py`, `proven.py`, `landed.py`). When the
-check fails, the ticket stays open and says why.
+check fails, the ticket stays open and says why. A project whose phases have a command, or whose owner turned
+`lands` off, is not held to that check: see the next section.
 
 **Every session on a ticket ends with a result.** A session hands in one result with `finish`: `success` or
 `failed`, one sentence, and a report. Kairos keeps the commit, the machine, and when the session started and how
@@ -175,7 +176,7 @@ The first page says how many sessions work in a place outside a machine now, bes
 `src/kairos/floor/rules.py`). Where the role next on a ticket is the role of its last session (that session failed,
 stopped without handing the ticket on, or the ticket was moved back), the owner or the orchestrator starts the next
 one. A start that failed before the agent said anything, because its machine or its program refused it, does not
-count; after three such starts in a row, the ticket waits for a person.
+count here: Kairos tries it again by its own rule (see Limits, below).
 
 **Limits**, set by the owner in the project's settings and enforced in code:
 
@@ -248,6 +249,37 @@ clone. A branch that changes `.claude` in a way that could run something does no
 folder with main before each start and names the step that brings it back (`src/kairos/runner/workspace.py`).
 
 These guards stop a mistake, not a session that means to get around them, since a session runs as the user of its machine. The files still open are named at the top of `workspace.py` (KAI-227).
+
+## A phase with a command
+
+A phase of a project can have a command where it would have an agent. Only the owner sets it, in the project's
+settings (`phases`, `src/kairos/projects.py`): for a state in progress that has no agent, the command, its time
+limit, where it runs, the branch it moves, the state a failure goes back to, and whether one ticket at a time runs.
+No Claude session is started for it; a machine runs the command (`src/kairos/floor/phases.py`).
+
+- **Success**, exit code 0: the ticket goes on to the next state. **Failed**: the ticket goes back to the state the
+  owner names, with the command's output as a comment. **Could not run**: tried again after 1, 5 and 15 minutes,
+  three times at most; then the orchestrator or the owner looks.
+- **Where it runs**: in the ticket's branch, or in a fresh copy of the branch the phase names. In a fresh copy the
+  script that runs is the one on that branch, not the one of the ticket's branch.
+- **A command that moves a branch** (`to`): after exit 0 Kairos checks that the ticket's work is on that branch, as
+  the machines see it. If not, the command did not succeed, whatever its exit code. The machines get 90 seconds to
+  see a push first.
+- **One at a time** (the default): one command of the phase runs over all machines at once. A waiting ticket says
+  which one it waits for. The hub holds the turn: when a machine goes away while its command runs, the turn is not
+  given on by the clock. The hub knows the command ended only when its machine hands in the outcome, which the runner
+  does when it is back and finds the command's folder. Until then the ticket says that its command runs on that
+  machine, which is away. Nothing else starts in that phase.
+- **Where it may run**: only on a machine that takes the project's repository, has the version of the factory, and
+  has the ticket's needs. Never in Claude's cloud, even when the project's agents work there.
+- **Started by itself** only when the project's `coordinator` is on, and the project has a share of the work.
+- **Started twice**: a command that moves a branch must do no harm when it is started twice. A machine that loses its
+  answer may be offered the command again, so its script checks what is already done first (for `make land`: a branch
+  that is already on main is not merged again).
+- **Landing**: there is no landing in Kairos. A project with a command in its phases is not held to the rule that a
+  done ticket is on main. A ticket that is done while its work is on no main branch says so, as information, and its
+  branch is kept (KAI-208). A project without such a command keeps that rule, unless its owner turns `lands` off.
+- Phases with an agent work as before. More than one step in a phase, and groups, come later.
 
 ## A command of a project, with no session
 

@@ -55,6 +55,19 @@ def test_an_older_runner_gets_no_command_and_its_page_says_to_upgrade(store: Sto
     assert 'Upgrade Kairos on this machine' in box['refused']
 
 
+def test_a_runner_of_protocol_4_gets_no_command_because_it_ignores_the_ref(
+    store: Store, project: str
+) -> None:
+    """A runner of protocol 4 reads no `ref`: it checks out the project's main branch, so a ticket's
+    command would be judged on main. Refused by the hub, and its page says to upgrade. Fails if PROTOCOL is
+    still 4."""
+    _box(store, protocol=4)
+    with pytest.raises(Refused, match='No machine can run this command now'):
+        _ask(store)
+    (box,) = machines.machines(store)
+    assert 'Upgrade Kairos on this machine' in box['refused']
+
+
 def test_a_machine_under_an_install_gets_no_command_until_it_is_done(
     store: Store, project: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

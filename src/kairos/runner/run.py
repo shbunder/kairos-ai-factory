@@ -498,7 +498,8 @@ class Runner:
             its = next((one for one in self._projects if one['id'] == job['project']), None)
             if its is None:
                 raise Refused(f'This machine does not work on {job["project"]}.')
-            checkout = self.spaces.for_once(its['id'], its['repo'], job['base'], command.PREFIX + job['id'])
+            ref = job.get('ref') or job['base']  # a phase's command may name the branch it runs in (KAI-321)
+            checkout = self.spaces.for_once(its['id'], its['repo'], ref, command.PREFIX + job['id'])
             spec = {**job, 'job': job['id'], 'commit': self.spaces.commit_of(checkout)}
             proc = command.start(folder, checkout, spec, self.config.session_environment())
             result = command.wait(folder, proc)
