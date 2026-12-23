@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS results (
   session TEXT PRIMARY KEY, project TEXT NOT NULL, ticket TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
   machine TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
   report TEXT NOT NULL DEFAULT '', commit_sha TEXT NOT NULL DEFAULT '', at REAL NOT NULL,
-  seconds REAL NOT NULL DEFAULT 0);
+  seconds REAL NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS results_by_ticket ON results (project, ticket, at);
 -- The change-over of a project from its old rules to phases of steps (see changeover.py). One a switch or an
 -- undo: `shown_table` is the table the owner was shown, as the switch was made on it; `phases_before`
@@ -139,6 +139,15 @@ CREATE TABLE IF NOT EXISTS findings (
   words TEXT NOT NULL, at REAL NOT NULL, woke INTEGER NOT NULL DEFAULT 0,
   told REAL);  -- what a challenger said, for the orchestrator; told: when put to it, NULL while it waits
 CREATE INDEX IF NOT EXISTS findings_by_project ON findings (project, told);
+-- Web push (push.py): the devices the owner turned notices on at, the questions sent to each, and the key
+-- that signs what is sent. One row of push_key, made once.
+CREATE TABLE IF NOT EXISTS push_devices (
+  id TEXT PRIMARY KEY, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+  made REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS push_sent (
+  ask TEXT NOT NULL, device TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (ask, device));
+CREATE TABLE IF NOT EXISTS push_key (
+  id INTEGER PRIMARY KEY CHECK (id = 1), private TEXT NOT NULL, public TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS search
   USING fts5 (project UNINDEXED, kind UNINDEXED, ref UNINDEXED, title, body);
 """
@@ -159,6 +168,10 @@ GROWN = (
     # Where the ticket is in its phase of steps (KAI-316): the step, the commit it passed on, the failures of
     # each phase, the hold after a send-back, and the state it waits for the orchestrator in. Empty: none.
     ('tickets', 'phase_steps', "TEXT NOT NULL DEFAULT '{}'"),
+    # The state of the ticket the result was handed in on: the round of a phase that the page shows,
+    # see floor/flow.py.
+    # Empty: a result from before this column.
+    ('results', 'state', "TEXT NOT NULL DEFAULT ''"),
     # When it was removed; 0: it is there. It can be brought back.
     ('screens', 'removed', 'REAL NOT NULL DEFAULT 0'),
     # The share of the pie the owner gave this project, in percent: all of them together make 100. NULL: none

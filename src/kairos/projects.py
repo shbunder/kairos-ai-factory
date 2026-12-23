@@ -73,6 +73,10 @@ DEFAULTS: Row = {
     'schedule_dollars': 0,
     # The needs of each area of the project, by its name: its tickets take them over (see kairos/needs.py).
     'areas': {},
+    # The files the owner names, by path in the repository. A branch that changes one of them waits for the
+    # owner's yes before it lands, and the yes counts for that commit only (floor/phases.py). Only the owner
+    # sets it.
+    'owner_files': [],
 }
 
 CEILINGS = {
@@ -198,6 +202,10 @@ def _check_workers(settings: Row) -> None:
 
 PHASE_KEYS = {'command', 'minutes', 'where', 'branch', 'to', 'back', 'one_at_a_time'}
 COMMAND_KEYS = PHASE_KEYS - {'back'}  # what one command step says of itself; `back` is the phase's
+OLD_FLOW, STEPS_FLOW = (
+    'old',
+    'steps',
+)  # what `flow` says: the rules before phases of steps, and phases of steps (KAI-335)
 STEPS = 'steps'  # a phase's ordered steps (KAI-316): each one an agent or a command, run top to bottom
 STEP_KINDS = ('agent', 'command')  # a person step is not built yet
 MOST_STEPS = 10
@@ -291,6 +299,21 @@ def _check_steps(state: str, spec: Row) -> None:
             _check_command(state, {k: v for k, v in step.items() if k != 'kind'})
 
 
+OWNER_FILE = re.compile(r'[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}')  # a path in the repository, from its top
+MOST_OWNER_FILES = 50
+
+
+def _check_owner_files(names: Any) -> None:
+    """The files the owner names: a list of paths in the repository, none of them outside it."""
+    if type(names) is not list or len(names) > MOST_OWNER_FILES:
+        raise Refused(f'The files the owner names are a list of at most {MOST_OWNER_FILES} paths.')
+    for name in names:
+        if type(name) is not str or not OWNER_FILE.fullmatch(name) or '..' in name.split('/'):
+            raise Refused(f'{name!r} is not a path in the repository: write it from its top, as main has it.')
+        if name.endswith('/'):
+            raise Refused(f'{name!r} is a file: write the path of the file itself.')
+
+
 def _check_command(state: str, spec: Row) -> None:
     """The settings of one command, as the owner gave them."""
     text = spec.get('command')
@@ -319,6 +342,7 @@ def _owners_rules(who: Who, before: Row, after: Row, new: bool = False) -> None:
     rules = (
         'coordinator', 'permission_mode', 'builder_starts_per_ticket', 'sessions_per_day',
         'agents', 'agent', 'reserve', 'schedule_lines', 'schedule_dollars', 'phases', 'lands',
+        'owner_files',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
@@ -340,6 +364,8 @@ def _settings(who: Who, given: Row, before: Row, new: bool = False) -> Row:
     if unknown:
         raise Refused(f'Unknown settings: {", ".join(sorted(unknown))}. Known: {", ".join(DEFAULTS)}.')
     _check_kinds(given)
+    if 'owner_files' in given:
+        _check_owner_files(given['owner_files'])
     merged = {**before, **given}
     check_states(merged['states'])
     _check_agents(merged['agents'])

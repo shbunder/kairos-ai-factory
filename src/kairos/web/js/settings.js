@@ -5,6 +5,16 @@ import { Schedule } from './schedule.js';
 import { Pages } from './screens.js';
 import { NewKey } from './connect.js';
 import { programs } from './places.js';
+import { SUPPORTED, turnOn, turnOff } from './push.js';
+import { FlowSetup } from './flow.js';
+
+// What the notices switch says, by what this browser allows.
+const NOTICE = {
+  none: 'This browser cannot send them. On an iPhone, add Kairos to the Home Screen and open it from there.',
+  denied: 'This browser blocks them. Allow notifications for this site first.',
+  default: 'Works also when Kairos is closed. On an iPhone, open Kairos from the Home Screen and turn it on there.',
+  granted: 'Works also when Kairos is closed. On an iPhone, open Kairos from the Home Screen and turn it on there.',
+};
 
 export const idOf = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 30).replace(/-+$/, '');
 const hasTickets = (one) => one.id !== 'orchestrator';
@@ -41,12 +51,19 @@ export function Settings({ overview, look, setLook }) {
   const { data: keys, again } = useData('keys', '', ['machines', 'keys', 'people']);
   const makes = owner || overview.projects.some((p) => p.role === 'member');
   const [making, setMaking] = useState(false);
-  const [note, setNote] = useState(typeof Notification === 'undefined' ? 'none' : Notification.permission);
+  const [note, setNote] = useState(SUPPORTED ? Notification.permission : 'none');
+  // Turns this device's notices on or off. Turning on asks the browser's permission first.
+  const switchOn = async (on) => {
+    try {
+      if (on) { const said = await turnOn(); setNote(said); setLook({ ...look, notify: said === 'granted' }); }
+      else { await turnOff(); setLook({ ...look, notify: false }); }
+    } catch (problem) { toast.say(problem.message, 'trouble'); }
+  };
   return html`<div class="head"><h1>Settings</h1>${makes && html`<span class="grow"></span><button class="btn main-act" onClick=${() => setMaking(true)}><${Icon} name="plus" size=${14} />Connect a computer</button>`}</div><div class="scroll"><div class="page">
     <section class="sec" style="margin-top:0"><h2>Look</h2><div class="form">
       <div class="row"><span class="grow">Light instead of dark</span><${Switch} label="Light" on=${look.theme === 'light'} set=${(on) => setLook({ ...look, theme: on ? 'light' : 'dark' })} /></div>
       <div class="row"><span class="grow">Pages on the right, conversation on the left</span><${Switch} label="Pages on the right" on=${look.right} set=${(right) => setLook({ ...look, right })} /></div>
-      ${note !== 'none' && html`<div class="row"><span class="grow">Tell me on this device when something waits for me<br /><small>${note === 'denied' ? 'This browser blocks it. Allow notifications for this site first.' : 'Works while Kairos is open, also in the background.'}</small></span><${Switch} label="Notifications" on=${look.notify && note === 'granted'} set=${async (on) => { if (on && note !== 'granted') setNote(await Notification.requestPermission()); setLook({ ...look, notify: on }); }} /></div>`}</div></section>
+      ${owner && html`<div class="row"><span class="grow">Tell me on this device when a question blocks work<br /><small>${NOTICE[note]}</small></span>${note !== 'none' && html`<${Switch} label="Notices" on=${look.notify && note === 'granted'} set=${switchOn} />`}</div>`}</div></section>
     ${!owner && html`<section class="sec"><h2>You</h2><p class="dim">You are here as ${name}. That name stands under what you do.</p><p style="margin-top:12px"><a class="btn" href="/cdn-cgi/access/logout" target="_self"><${Icon} name="log-out" size=${14} />Sign out</a></p></section>`}
     ${owner && html`<${People} projects=${overview.projects} />
     <section class="sec"><h2>Machines</h2>
@@ -164,6 +181,7 @@ export function ProjectSettings({ project, overview, refresh, part }) {
     <${Workers} project=${project} s=${s} set=${set} machines=${overview.machines} />
     <${Schedule} project=${project} agents=${s.agents} Brief=${RoleText} />`}
     ${at === 'flow' && html`    <div class="row" style="padding:10px 0"><span class="grow"><b>Kairos hands out the work</b><br /><span class="dim">A free place goes to the ticket nearest to done, a review before a new build, then by priority. The orchestrator hears of new tickets, failures and what people did. Every limit holds.</span></span><${Switch} label="Kairos hands out the work" on=${s.coordinator} set=${(coordinator) => set({ ...s, coordinator })} /></div>
+    <${FlowSetup} project=${project} s=${s} set=${set} agents=${s.agents.filter(hasTickets)} />
     <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td></tr>`)}</tbody></table></div></section>
     <div class="pair"><label class="lab"><span>Most builder starts on one ticket. A builder woken up by a message counts too; a review or a landing does not</span><input class="field" type="number" min="1" value=${s.builder_starts_per_ticket} onInput=${(e) => set({ ...s, builder_starts_per_ticket: e.target.value })} /></label>
       <label class="lab"><span>Most sessions in 24 hours, the orchestrator's too</span><input class="field" type="number" min="1" value=${s.sessions_per_day} onInput=${(e) => set({ ...s, sessions_per_day: e.target.value })} /></label></div>

@@ -34,6 +34,9 @@ def commit_of(store: Store, project: str, machine: str, branch: str) -> str:
 def _write(store: Store, one: Row, outcome: str, summary: str, report: str, commit: str = '') -> None:
     at = now()
     sha = commit or commit_of(store, one['project'], one['machine'], one['branch'])
+    ticket = store.one(
+        'SELECT state FROM tickets WHERE project = ? AND key = ?', one['project'], one['ticket']
+    )
     store.add(
         'results',
         session=one['id'],
@@ -47,6 +50,7 @@ def _write(store: Store, one: Row, outcome: str, summary: str, report: str, comm
         commit_sha=sha,
         at=at,
         seconds=max(0.0, at - one['started']),
+        state=(ticket or {}).get('state', ''),  # the state the round ran in: the page's rounds of a phase
     )
 
 

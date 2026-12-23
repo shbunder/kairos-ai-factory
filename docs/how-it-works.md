@@ -157,8 +157,10 @@ shares of the projects with the usual cost of its project. Its details are at th
 
 The orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
 runs its own program, never a place outside it.
-A builder does not move its ticket, wherever it runs, so the ticket stays where it is after the builder hands in its
-result. Kairos moves it only by the steps of its phase (KAI-333). Kairos then starts no second builder on it by itself:
+On a project with phases of steps, a builder does not move its ticket, wherever it runs, so the ticket stays where it
+is after the builder hands in its result. Kairos moves it only by the steps of its phase (KAI-333). A project on its
+old rules, until its change-over, keeps the agents' own moves as they were: the agent moves its ticket, and its role
+text says so (`src/kairos/roles/old_rules/`, KAI-337). Kairos then starts no second builder on it by itself:
 the owner or the orchestrator does (`_left_undone`, `src/kairos/floor/rules.py`).
 The first page says how many sessions work in a place outside a machine now, beside the count of those at work.
 
@@ -169,7 +171,8 @@ The first page says how many sessions work in a place outside a machine now, bes
 2. The runner makes a folder of its own for the ticket's branch (a git worktree), and starts `claude` there with the
    ticket, the role, and a key for this session only.
 3. The session works with the factory's tools: it reads the ticket, asks the owner, comments on the ticket. It does not
-   move the ticket: Kairos moves it, by the steps of its phase.
+   move the ticket: Kairos moves it, by the steps of its phase. On a project on its old rules, it moves the ticket
+   itself, as its role text says.
 4. When its turn is over and it asked nothing, the session is finished and its key is dead. If it asked a question,
    it waits, keeps its folder and gives up its place on the machine, so other work goes on.
 
@@ -338,7 +341,16 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
 - **Landing**: there is no landing in Kairos. A project with a command in its phases is not held to the rule that a
   done ticket is on main. A ticket that is done while its work is on no main branch says so, as information, and its
   branch is kept (KAI-208). A project without such a command keeps that rule, unless its owner turns `lands` off.
+- **Files the owner names** (`owner_files`, owner only): a landing, a command step that moves a branch, waits
+  for the owner's yes when the branch's commit changes one of them. The owner is asked with the files and the commit's
+  subject; a yes counts for that commit only, a no sends the ticket back, once. A branch that changes none of them
+  lands with no question (`src/kairos/floor/phases.py`, `_owner_waits`, `_ask_for_yes`).
 - A step that is a person, and groups of tickets, come later. A phase with an agent step needs the state's agent.
+- **The page Flow** (project settings, *Flow*): the owner adds, orders and removes phases and their steps, and says where
+  a failure goes back to; *Try it* runs a command once, with nothing moved. A ticket shows its phases with each step, every
+  round (result, time, and the report on a click) and one sentence: what runs now and what comes next. The board shows the
+  phases over it with the tickets in each and why they wait (`src/kairos/floor/flow.py`, `src/kairos/web/js/flow.js`).
+  A round is kept with the state it ran in (`results.state`).
 
 ## The change-over of a project to phases of steps
 
@@ -374,6 +386,8 @@ gets no command, and its page says that it must be upgraded.
 ## Time and the page
 
 A ticket shows its time as working, checks, waiting for you, and held for a place or a machine that is away (`src/kairos/clock.py`). Time while the hub was off is shown as not measured, never guessed. Pages a project brings are made with the kairos-sdk (`docs/kairos-sdk.md`); the look is in `docs/page-design.md`.
+
+**Notices on the owner's devices.** A question or a permission that holds a worker's session up is sent, once, by web push to each device whose owner switch is on, while it is still open (`src/kairos/push.py`). Nothing else is sent: not a question of the orchestrator, not one Kairos asks itself. An ask answered before its push went out is not sent. The hub calls the browser's push service, never a machine. On an iPhone the page must first be added to the Home Screen. The switch shows what the hub holds: the page asks the hub when it opens and when it is shown again, and a device the hub does not hold (never turned on, or dropped by its push service) is switched off there. A member has no switch, so a member's device gets the page's own notice. On a device where push is off, the open page gives its own notice of a new question while it is in the background, and gives none where push is on, so nothing is shown twice (`web/js/told.js`).
 
 Each open ticket is at work, waits for something named, is with the orchestrator, or is with the owner, and its page line says which. A ticket with none of these is shown as a fault of Kairos (`_why_nobody`, `src/kairos/floor/board.py`).
 
