@@ -457,16 +457,28 @@ def test_the_keys_are_not_in_what_a_log_may_show(runner_toml: Path) -> None:
     assert not shows(repr(told), SECRET)
 
 
-def test_every_change_to_the_plugin_is_a_newer_version() -> None:
-    """Claude Code takes a written version as it is, and a plugin that has it already stays old. Without
-    one, in either file, the version is the commit the plugin came from, if it comes from this repository."""
+def test_the_plugin_is_pinned_to_a_commit_not_to_main() -> None:
+    """Whatever lands on main must not become hooks in a session: the marketplace names the commit the
+    plugin is taken from, and that commit holds the plugin. A written version stays out: Claude Code takes
+    it as it is, and a plugin that has it already stays old."""
     top = Path(__file__).parent.parent
     market = json.loads((top / '.claude-plugin/marketplace.json').read_text())
     (entry,) = market['plugins']
-    plugin = json.loads((top / entry['source'] / '.claude-plugin/plugin.json').read_text())
-    assert (entry['source'], market['name'], plugin['name']) == ('./plugin', 'kairos', 'kairos')
+    source = entry['source']
+    assert market['name'] == 'kairos' and entry['name'] == 'kairos', market
+    assert source['source'] == 'git-subdir' and source['path'] == 'plugin', source
+    assert source['url'] == 'https://github.com/shbunder/kairos-ai-factory.git', source
+    assert re.fullmatch(r'[0-9a-f]{40}', source['sha']), 'a full commit, not a branch'
+    plugin = json.loads((top / 'plugin/.claude-plugin/plugin.json').read_text())
+    assert plugin['name'] == 'kairos'
     assert 'version' not in plugin, 'a written version keeps every machine on the plugin it has'
     assert 'version' not in entry, 'a written version keeps every machine on the plugin it has'
+    if (top / '.git').exists():  # a checkout of the repository, not an installed copy
+        shown = subprocess.run(
+            ['git', 'cat-file', '-e', f'{source["sha"]}:plugin/.claude-plugin/plugin.json'],
+            cwd=top, capture_output=True, check=False,
+        )  # fmt: skip
+        assert shown.returncode == 0, 'the commit the marketplace names does not hold the plugin'
 
 
 def test_the_page_and_the_docs_give_the_same_line_for_a_newer_plugin() -> None:
