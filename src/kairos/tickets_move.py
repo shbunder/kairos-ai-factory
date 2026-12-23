@@ -43,6 +43,13 @@ def move(
             )
         if ticket['state'] == state:
             return ticket
+        if _is_lead(store, who) and _stuck(ticket) and state != ticket['state']:
+            raise Refused(
+                f'{key} failed in {ticket["state"]} three times, and waits for a choice. A failed step cannot'
+                ' be passed: the orchestrator chooses with choose_after_failure, to try again, send it back'
+                ' with a note, change it, ask the owner, or give it up.',
+                409,
+            )
         enters(store, asked or who, project, key, ticket['state'], state)
         if target['column'] == 'active' and (waits := open_blockers(store, project, ticket)):
             raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
@@ -60,6 +67,11 @@ def move(
         note(store, project, key, 'move', text, asked or who, why, state=target['title'])
     store.tell(project, 'tickets')
     return get(store, project, key)
+
+
+def _stuck(ticket: Row) -> bool:
+    """A ticket whose phase in its state failed the third time: it waits for the orchestrator's choice."""
+    return bool((ticket['phase_steps'] or {}).get('stuck') == ticket['state'])
 
 
 def _agents_report(store: Store, who: Who, key: str) -> None:

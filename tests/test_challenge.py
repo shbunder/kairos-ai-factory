@@ -256,6 +256,7 @@ def test_the_hub_refuses_a_challenger_every_tool_that_changes_something(hub: Hub
         'new': [{'title': 'x'}], 'question': 'May I?', 'what': 'x', 'why': 'x', 'answer': 'x',
         'document': DOCUMENT, 'phase': 'checks', 'program': 'docker', 'area': 'ios', 'needs': ['docker'],
         'outcome': 'success', 'summary': 'Done.',
+        'choice': 'again',  # choose_after_failure: a choice only the orchestrator makes
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     before = (

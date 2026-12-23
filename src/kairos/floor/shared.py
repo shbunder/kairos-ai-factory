@@ -97,6 +97,7 @@ RETRY_PASSES = ('machine', 'restart', 'crash')
 RETRIES = 3
 PAUSES = (60.0, 300.0, 900.0)  # seconds to wait before the 1st, 2nd and 3rd try again
 HELD_FOR = 1800.0  # seconds the orchestrator may be held back from a ticket before the owner is asked
+CHOOSE_FOR = 1800.0  # seconds the orchestrator has to choose after a third failure, then the owner is asked
 
 MISSING = 'missing'  # why a session ends that says its machine lacks a program: it ended, it did not fail
 

@@ -48,7 +48,15 @@ def _why_nobody(here: Scene, ticket: Row) -> Reason | None:
     open_work = here.column.get(state) == 'active' and not ticket['assignee']
     if state in here.column and state != here.last and not _worker(here.settings, ticket) and not open_work:
         return None
-    return why_not(here, Wish(ticket, KAIROS, _role_for(here.settings, ticket)))
+    why = why_not(here, Wish(ticket, KAIROS, _role_for(here.settings, ticket)))
+    if why is None and here.column.get(state) == 'active':
+        # No reason at all: a fault of Kairos, not of the ticket (KAI-334).
+        return Reason(
+            'strange',
+            f'Kairos has no reason for {ticket["key"]} here: it is not at work, waits for nothing named,'
+            ' and is not with the orchestrator or the owner. This is a fault of Kairos, not of the ticket.',
+        )
+    return why
 
 
 def tell_reasons(store: Store, told: dict[str, list[Any]]) -> None:

@@ -263,6 +263,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             schedule.start,  # before the tickets: a line late by half its rhythm goes before new builds
             handout.hand_out,  # the tickets: a due line that is not late yet waits for them, as it should
             phases.tick,  # a phase with a command: its command starts when its turn comes (KAI-321)
+            phases.ask_if_unchosen,  # a ticket that failed three times, not chosen for in half an hour: owner
             commands.settle_moves,  # a line's command that moves a branch: judged once machines have seen it
             schedule.start,  # again: a line that waited for a review or a build that has just started
             floor_board.tell_stuck,  # before the news of the round: what only the orchestrator starts wakes
