@@ -7,4 +7,6 @@ __version__ = version('kairos')  # build_version.py makes it
 # other (the rule is in CLAUDE.md). A runner with the same number works, whatever its commit.
 # 2: a runner over leaves a job it will not start with `left`. A hub of 1 does not read it, so it would mark
 # the job done: the two are refused to each other.
-PROTOCOL = 2
+# 3: a job of kind `command` (a project's command, run without a session) and its `result`. A runner of 2
+# reads neither, so it gets no work, and its page says to upgrade (machines.refusal).
+PROTOCOL = 3

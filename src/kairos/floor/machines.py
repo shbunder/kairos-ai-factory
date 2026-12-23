@@ -192,6 +192,13 @@ def refusal(report: Row) -> str:
     )
 
 
+def refused_by(store: Store, name: str) -> str:
+    """Why the machine's last report refuses it work, as `check_version` says it; '' when it may take work.
+    A machine that never reported is refused too."""
+    row = store.one('SELECT report FROM machines WHERE id = ?', name)
+    return refusal(_fitting(row['report']) if row else {})
+
+
 def check_version(store: Store, name: str, told: Row | None = None) -> None:
     """A runner works for the factory only when it speaks the same protocol (see `refusal`): so each knows all
     the other says. `told`: what the runner says of itself when it starts. It is kept, so the page shows which

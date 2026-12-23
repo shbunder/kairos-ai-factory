@@ -322,3 +322,22 @@ def test_the_list_is_short_and_has_no_agent_bus_or_key_in_it() -> None:
     assert not [
         name for name in runner_config.SESSION_NAMES if name.startswith(('KAIROS', 'CLAUDE', 'ANTHROPIC'))
     ]
+
+
+def test_the_command_gets_its_names_and_no_key_of_kairos(tmp_path: Path, runner_environment: None) -> None:
+    """A command of a project (KAI-315) is started with the names a session gets, and the KAIROS_ names of its
+    own, and none of the leaks: its environment is dumped by the command itself."""
+    from kairos.runner import command
+
+    checkout = tmp_path / 'checkout'
+    checkout.mkdir()
+    dump = tmp_path / 'env.json'
+    script = f'python3 -c "import json, os; json.dump(dict(os.environ), open({str(dump)!r}, \'w\'))"'
+    spec = {'job': 'job1', 'command': script, 'commit': 'abc123', 'minutes': 1}
+    folder = command.folder_of(tmp_path / 'root', 'job1')
+    proc = command.start(folder, checkout, spec, config().session_environment())
+    assert command.wait(folder, proc)['outcome'] == 'success'
+    env = json.loads(dump.read_text())
+    assert not [name for name in LEAKS if name in env]
+    assert env['KAIROS_COMMIT'] == 'abc123' and 'KAIROS_RESULT' in env
+    assert 'PATH' in env

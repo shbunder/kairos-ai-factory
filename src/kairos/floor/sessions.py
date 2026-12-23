@@ -13,7 +13,7 @@ from typing import Any
 
 from kairos import asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
 from kairos.errors import Refused
-from kairos.floor import results
+from kairos.floor import commands, results
 from kairos.floor.ceilings import _check_day, _check_room
 from kairos.floor.machines import BEFORE, _kept, _see_branches, machines, one_machine
 from kairos.floor.place import _add_session, _check_agent, _place, _placed, let_on
@@ -67,7 +67,7 @@ def busy(store: Store, name: str) -> list[str]:
         name,
         SEEN,
     )
-    return [row['name'] or 'a session' for row in rows]
+    return [row['name'] or 'a session' for row in rows] + commands.running(store, name)
 
 
 def hello(store: Store, name: str, told: Row) -> None:
