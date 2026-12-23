@@ -1,8 +1,8 @@
 """The page Flow (KAI-317) in a browser, at 1440 and 390 pixels wide, in the light and the dark look: a phase
 with an agent and a command is added and saved; a ticket in its second round shows both rounds; a failed step
-opens its report; a waiting ticket names what it waits for; and the board shows the phases with the tickets in
-each. The hub's answers are fixed here (its own rules are in test_flow_strip.py). Each picture is kept in the
-test's folder."""
+opens its report; a waiting ticket names what it waits for; and the board shows the steps of each phase with
+its tickets. The hub's answers are fixed here (its own rules are in test_flow_strip.py). Each picture is kept
+in the test's folder."""
 
 import base64
 import json
@@ -418,18 +418,20 @@ def test_a_waiting_ticket_names_what_it_waits_for(
 @needs_chromium
 @pytest.mark.parametrize('width,height', SIZES)
 @pytest.mark.parametrize('theme', THEMES)
-def test_the_board_shows_each_phase_with_its_tickets_and_why_they_wait(
+def test_the_board_shows_the_steps_of_each_phase_and_why_its_tickets_wait(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
 ) -> None:
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board', [T1, T2], width, height, theme)
     try:
-        one.wait("!!document.querySelector('.flow-board')")
-        columns = one.js("[...document.querySelectorAll('.flow-col')].map((c) => c.innerText)")
+        one.wait("!!document.querySelector('.board')")
+        groups = 'document.querySelectorAll(\'.col[aria-label="In progress"] .group\')'
+        columns = one.js(f'[...{groups}].map((c) => c.innerText)')
         _picture(one, tmp_path / f'board-{width}-{theme}.png')
         _fits(one)
     finally:
         one.close()
     assert len(columns) == 2, columns
+    assert 'Builder' in columns[0] and 'make check' in columns[1], columns
     assert 'Building' in columns[0] and 'T-2' in columns[0] and 'Waits for KAI-316.' in columns[0], columns
     assert 'Checking' in columns[1] and 'T-1' in columns[1], columns
     assert json.dumps(columns)  # the columns are text
