@@ -311,7 +311,9 @@ def test_a_malformed_address_still_shows_the_page(page: Callable[..., HubPage], 
 def test_the_schedule_asks_each_thing_once(page: Callable[..., HubPage]) -> None:
     one = page()
     one.open('/p/thing/settings/agents', '.form')
+    one.wait("button('Put a session on the schedule')")  # the schedule comes in after the form
     one.do("button('Put a session on the schedule').click();")
+    one.wait("document.querySelector('.dialog .lab')")
     asked = one.js("[...document.querySelectorAll('.dialog .lab > span')].map((e) => e.textContent)")
     assert len(asked) == len(set(asked)), asked
     assert {'How often', 'On'} <= set(asked) and any(a.startswith('At, by the clock') for a in asked)
