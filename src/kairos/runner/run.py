@@ -466,6 +466,7 @@ class Runner:
         """A command of a project, run here with no session, in a fresh checkout of its branch. The job says
         the command's outcome (runner/command.py)."""
         folder, checkout = command.folder_of(self.config.root, job['id']), None
+        command.begin(folder)  # first: a runner stopped from here on leaves it (command.resume)
         try:
             its = next((one for one in self._projects if one['id'] == job['project']), None)
             if its is None:
@@ -483,6 +484,7 @@ class Runner:
             }
         if checkout is not None:
             self.spaces.throw_away(checkout)
+        command.keep(folder, result)  # so that the next runner hands it in, if this one's report is lost
         self._results[job['id']] = result
 
     def _hand_in_unreported(self) -> None:

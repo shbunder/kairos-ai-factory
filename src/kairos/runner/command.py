@@ -31,6 +31,7 @@ from typing import Any
 
 COMMANDS = 'commands'  # under the runner's root: one folder per job
 PREFIX = 'cmd-'  # the name of a command's checkout: a clean-up at start leaves these to the command
+TAKEN = 'taken'  # in the folder from the take on: a runner stopped before the command starts leaves this
 TAIL = 4000  # the most characters of output a result keeps
 RETRY = 'retry'
 POLL = 0.5
@@ -39,6 +40,19 @@ POLL = 0.5
 def folder_of(root: Path, job: str) -> Path:
     """The folder of one job's command, under the runner's root."""
     return root / COMMANDS / job
+
+
+def begin(folder: Path) -> None:
+    """Keeps the folder of a command the runner has taken, before its checkout: so a runner stopped before the
+    command starts still leaves it for the next runner, which hands in that it could not run."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / TAKEN).touch()
+
+
+def keep(folder: Path, result: dict[str, str]) -> dict[str, str]:
+    """Keeps the outcome of a command in its folder, so that it is handed in again if the report was lost."""
+    _write(folder / 'outcome.json', result)
+    return result
 
 
 def _write(path: Path, value: Any) -> None:
@@ -167,25 +181,37 @@ def _outcome(folder: Path, meta: dict[str, Any], how: str, code: int | None) -> 
         outcome, sentence = 'success', 'The command exited with code 0.'
     else:
         outcome, sentence = 'failed', f'The command exited with code {code}.'
-    result = {
-        'outcome': outcome,
-        'sentence': sentence,
-        'output': _tail(folder / 'log'),
-        'commit': str(meta.get('commit', '')),
-    }
-    _write(folder / 'outcome.json', result)
-    return result
+    return keep(
+        folder,
+        {
+            'outcome': outcome,
+            'sentence': sentence,
+            'output': _tail(folder / 'log'),
+            'commit': str(meta.get('commit', '')),
+        },
+    )
 
 
 def resume(folder: Path) -> dict[str, str] | None:
-    """The outcome of a command an earlier runner started: waited for while it runs, else what it gave. None
+    """The outcome of a command an earlier runner took: what it gave when it is kept, else waited for while it
+    runs. A command taken but never started (its runner stopped before the checkout ended) could not run. None
     when the folder holds no command."""
     kept = _read(folder / 'outcome.json')
     if kept is not None:
         return kept
-    if _read(folder / 'meta.json') is None:
+    if _read(folder / 'meta.json') is not None:
+        return wait(folder)
+    if not (folder / TAKEN).is_file():
         return None
-    return wait(folder)
+    return keep(
+        folder,
+        {
+            'outcome': 'could not run',
+            'sentence': 'The runner stopped before the command started, so it could not run.',
+            'output': '',
+            'commit': '',
+        },
+    )
 
 
 def reported(folder: Path) -> None:
@@ -194,13 +220,15 @@ def reported(folder: Path) -> None:
 
 
 def unreported(root: Path) -> list[Path]:
-    """The commands of this runner's root whose outcome is not yet handed in: meta, and no `reported` mark."""
+    """The commands of this runner's root whose outcome is not yet handed in: taken (or started, with meta),
+    and no `reported` mark."""
     out = []
     base = root / COMMANDS
     if not base.is_dir():
         return out
     for folder in sorted(base.iterdir()):
-        if (folder / 'meta.json').is_file() and not (folder / 'reported').exists():
+        taken = (folder / 'meta.json').is_file() or (folder / TAKEN).is_file()
+        if taken and not (folder / 'reported').exists():
             out.append(folder)
     return out
 
