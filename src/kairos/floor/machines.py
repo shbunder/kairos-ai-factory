@@ -38,6 +38,23 @@ def machines(store: Store) -> list[Row]:
     ]
 
 
+def ask_words(store: Store, name: str) -> list[str]:
+    """The needs in use, for the answer to a machine's report. The machine looks for them and says in its next
+    report which it has. What it is asked is kept, so that this next report counts as its answer to them."""
+    words = needs.in_use(store)
+    row = store.one('SELECT words_asked FROM machines WHERE id = ?', name)
+    if row and row['words_asked'] != words:
+        store.set('machines', {'id': name}, words_asked=words)
+    return words
+
+
+def has_answered(machine: Row, words: tuple[str, ...]) -> bool:
+    """Whether this machine said, one way or the other, whether it has these needs. A runner from before needs
+    says nothing of them and never will: that is its answer."""
+    told = machine['report'].get('has')
+    return told is None or set(words) <= {*machine['words_answered'], *told}
+
+
 def _is_hold(value: Any) -> bool:
     """What an install holding a machine tells: its start and its lease, and nothing else of any size."""
     return (
@@ -97,7 +114,7 @@ def machines_for(store: Store, who: Who) -> list[Row]:
     if not who.bound:
         return [
             {
-                **one,
+                **{k: v for k, v in one.items() if k not in ('words_asked', 'words_answered')},
                 'report': {**_told_of(one['report'], who), **_allows(one, repos, lambda _: True)},
                 'together': together.get(one['id'], []),
             }

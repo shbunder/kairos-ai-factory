@@ -178,6 +178,10 @@ GROWN = (
     # was given yet (a project from before shares), and it shares what the others do not have
     # (kairos/shares.py).
     ('projects', 'share', 'REAL'),
+    # The needs a machine was last asked about, in the answer to its report, and those its last report answers
+    # for: the words it was asked before that report (floor/machines.py, `ask_words`).
+    ('machines', 'words_asked', "TEXT NOT NULL DEFAULT '[]'"),
+    ('machines', 'words_answered', "TEXT NOT NULL DEFAULT '[]'"),
     # The coding agent a session runs on: its machine's own, or a place outside it (see floor/place.py). ''
     # for a session from before this column, which runs on its machine's own agent.
     ('sessions', 'agent', "TEXT NOT NULL DEFAULT ''"),
@@ -318,6 +322,8 @@ JSON_FIELDS = {
     'shown_table',
     'steps',
     'unproven',
+    'words_answered',
+    'words_asked',
 }
 
 

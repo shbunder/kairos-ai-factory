@@ -143,7 +143,9 @@ A session in a place outside its machine says so on the ticket: *Runs in Claude'
 
 **Needs** are plain words: a system (`linux`, `macos`) or a program on the path (`xcodebuild`). An area of the
 project can have needs, and its tickets take them over. A machine only looks for a program and never runs it
-(`src/kairos/needs.py`). A session whose machine lacks a program ends without a failed start, and its ticket goes
+(`src/kairos/needs.py`). A new word reaches the machines in the answer to their next report. The owner is asked about
+a need that no machine has only when every machine that is on has answered for it; until then the ticket says that
+the machines are being asked. A session whose machine lacks a program ends without a failed start, and its ticket goes
 on to a machine that has it: Kairos starts it there by itself, where it starts the project's work.
 
 **A place outside a machine**, such as Claude's cloud, is a place an agent runs through a machine that offers it.

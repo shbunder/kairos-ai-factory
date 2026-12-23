@@ -75,7 +75,10 @@ def hello(store: Store, name: str, told: Row) -> None:
     finished is offered again; who was at work goes on."""
     kept = _kept(told)
     with store.change():
-        store.put('machines', ('id',), id=name, seen=now(), report=kept)
+        # It knows no word when it starts, so what it says now answers none.
+        store.put(
+            'machines', ('id',), id=name, seen=now(), report=kept, words_asked=[], words_answered=[]
+        )  # fmt: skip
         hearing.restart(store, name)
         for cut_off in store.all(
             'SELECT id, project, state, lead_of FROM sessions WHERE machine = ? AND ours = 1 AND away = 0'
@@ -182,7 +185,8 @@ def report(store: Store, name: str, told: Row) -> None:
     if 'sessions' in told and (type(told['sessions']) is not list or len(told['sessions']) > SEEN):
         raise Refused(f'What this machine says of its sessions is a list of at most {SEEN}, and it is not.')
     with store.change():
-        store.put('machines', ('id',), id=name, seen=now(), report=kept)
+        answers = before['words_asked'] if before else []  # it looked for these before it told this
+        store.put('machines', ('id',), id=name, seen=now(), report=kept, words_answered=answers)
         if 'sessions' in told:
             looked = told.get('looked')
             looked = min(looked, now()) if type(looked) in (int, float) else now() - BEFORE
@@ -541,7 +545,10 @@ def lacks(store: Store, who: Who, program: str, why: str = '') -> None:
     has = [word for word in machine['report'].get('has') or [] if word != program]
     with store.change():
         store.set('tickets', {'project': project, 'key': key}, needs=own)
-        store.set('machines', {'id': machine['id']}, report={**machine['report'], 'has': has})
+        store.set(
+            'machines', {'id': machine['id']}, report={**machine['report'], 'has': has},
+            words_answered=[*machine['words_answered'], program],
+        )  # fmt: skip
         tickets.note(store, project, key, 'missing', text, _itself(one), why)
         _tell_area(
             store,

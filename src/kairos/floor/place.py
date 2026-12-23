@@ -16,7 +16,7 @@ from dataclasses import replace
 
 from kairos import asks, crew, hearing, needs, projects
 from kairos.errors import Refused
-from kairos.floor.machines import machines, one_machine
+from kairos.floor.machines import has_answered, machines, one_machine
 from kairos.floor.scene import OUTSIDE, Reason, Scene, Wish, _agent_full, _outside_used, _room, _takes
 from kairos.floor.shared import apart, is_lead
 from kairos.store import Row, Store, now
@@ -67,6 +67,19 @@ def _has(machine: Row, words: tuple[str, ...]) -> bool:
     return set(words) <= set(machine['report'].get('has') or [])
 
 
+def _still_asked(every: list[Row], words: tuple[str, ...]) -> bool:
+    """Whether a machine that is on has not said yet whether it has these needs: it hears a new word in the
+    answer to one report, and answers in the next."""
+    return any(m['on'] and not has_answered(m, words) for m in every)
+
+
+def _asked_text(words: tuple[str, ...]) -> str:
+    return (
+        f'The machines are being asked whether they have {_said_needs(words)}: the ticket can start when one'
+        ' does.'
+    )
+
+
 def _said_needs(words: tuple[str, ...]) -> str:
     """The needs in words: `docker`, `docker and linux`, `a, b and c`."""
     return ' and '.join(words) if len(words) <= 2 else f'{", ".join(words[:-1])} and {words[-1]}'
@@ -83,6 +96,8 @@ def _able_machines(
     """The one asked for, else any that is on. Else why there is none. Only a machine that has every need of
     `words` counts: work never starts where a need is missing."""
     if words and not any(_has(m, words) for m in every):
+        if _still_asked(every, words):
+            return [], _asked_text(words)
         return [], f'No machine has {_said_needs(words)}: the ticket can start when one does.'
     if not wish:
         return _any_machine(every, settings, role, scheduled, words)
@@ -454,8 +469,9 @@ def _add_session(
 
 def tell_needs(store: Store) -> None:
     """One round, for each project that is not archived: the owner is asked once about each open ticket whose
-    needs no machine has all of. The question is taken away when it no longer holds, such as when a machine
-    gets the need, or the ticket's needs change. Told once is kept, so the same need is not asked again."""
+    needs no machine has all of, and only once every machine that is on has said so. The question is taken
+    away when it no longer holds, such as when a machine gets the need, or the ticket's needs change. Told
+    once is kept, so the same need is not asked again."""
     every = machines(store)
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         project = row['id']
@@ -476,6 +492,9 @@ def tell_needs(store: Store) -> None:
                     store.run('DELETE FROM asks WHERE id = ?', ask['id'])
                     store.tell(project, 'asks')
             for key, words in wanted.items():
+                # One that stands stays, also while a machine that starts again is asked again.
+                if not any(m['on'] for m in every) or _still_asked(every, words):
+                    continue
                 _ask_needs(store, project, key, words)
 
 
