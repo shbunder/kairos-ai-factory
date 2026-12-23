@@ -20,7 +20,7 @@ function Has({ has, session, column, machines }) {
 }
 
 // Why nobody works on this ticket. Red is what stops everybody; the rest only keeps it from starting by itself.
-const WAITS = { waits: 'lock', person: 'user', owner: 'user', left: 'user', member: 'user' };
+const WAITS = { waits: 'lock', phase: 'lock', person: 'user', owner: 'user', left: 'user', member: 'user' };
 // A ceiling is a warning in words too: its sentence takes the warning colour on its own span (KAI-44).
 const CEILINGS = ['ticket_full', 'day_full'];
 // `flow`: where the project's agents are chosen. A state that nobody works in says so, with a way there.

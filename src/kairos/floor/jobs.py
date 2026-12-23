@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable
 
 from kairos import crew, hearing, projects, screens, spoken
 from kairos.errors import missing
-from kairos.floor import commands
+from kairos.floor import commands, phases
 from kairos.floor.machines import is_installing, machines, refused_by
 from kairos.floor.place import _running_agent, let_on
 from kairos.floor.runs import RUN_RULE
@@ -165,7 +165,8 @@ def finished(
     if left is not None:  # nothing of it was said to any session: its session is as it was
         return _job_left(store, row, left)
     if row['kind'] == 'command':  # its own outcome, with the output: nothing else is said of a command
-        return commands.finished(store, row, result, error)
+        commands.finished(store, row, result, error)
+        return phases.outcome(store, row['id'])  # a command of a ticket's phase moves the ticket (KAI-321)
     _settled(store, row, error, away, reason)
 
 

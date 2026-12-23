@@ -8,11 +8,12 @@ from kairos import projects
 from kairos.store import Row, Store
 
 
-def differences(store: Store, project: str, ticket: Row) -> list[str]:
+def differences(store: Store, project: str, ticket: Row, onto: str = '') -> list[str]:
     """Why its work does not count as on the main branch, in words for people. Empty when all of it is there.
-    A ticket without a branch has nothing to compare."""
+    A ticket without a branch has nothing to compare. `onto`: the branch it must be on, when not the main one
+    (a command that names the branch it moves, KAI-321)."""
     its, branch = projects.get(store, project), ticket['branch']
-    main = its['settings']['branch']
+    main = onto or its['settings']['branch']
     if not branch or not its['repo']:
         return []
     if branch == main:

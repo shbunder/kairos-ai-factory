@@ -6,7 +6,8 @@ it: the runner that comes next finds it again by its folder, waits for it, and r
 time limit is kept in the folder too, as a clock, not as a timer of this process.
 
 Its environment is `Config.session_environment()` (the names a session is given) plus `KAIROS_TICKETS`,
-`KAIROS_BRANCHES`, `KAIROS_COMMIT` and `KAIROS_RESULT`. No key of Kairos is in it.
+`KAIROS_BRANCHES`, `KAIROS_COMMIT`, `KAIROS_TO` (the branch a phase's command moves, if any) and
+`KAIROS_RESULT`. No key of Kairos is in it.
 
 Each run has one outcome:
 - the time limit reached: failed, and the sentence says the limit;
@@ -84,6 +85,7 @@ def start(
         'KAIROS_TICKETS': spec.get('tickets', ''),
         'KAIROS_BRANCHES': spec.get('branches', ''),
         'KAIROS_COMMIT': spec['commit'],
+        'KAIROS_TO': spec.get('to', ''),
         'KAIROS_RESULT': str(result),
     }
     # The exit code is written by the shell after the command, by one rename.
