@@ -32,6 +32,7 @@ def move(
     """`asked`: who wants this, when Kairos moves it for them."""
     who.may_change(project)
     _own_ticket_only(store, who, project, key)
+    _agents_report(store, who, key)
     with store.change():
         ticket = get(store, project, key)
         settings = projects.get(store, project)['settings']
@@ -59,6 +60,22 @@ def move(
         note(store, project, key, 'move', text, asked or who, why, state=target['title'])
     store.tell(project, 'tickets')
     return get(store, project, key)
+
+
+def _agents_report(store: Store, who: Who, key: str) -> None:
+    """An agent that works on a ticket reports its result, and Kairos moves the ticket when its steps have
+    succeeded: the agent does not move it (the owner's decision of 22 December 2026). A person, a session
+    opened by hand and Kairos keep the right. The orchestrator keeps its own: it makes tickets ready, sends
+    them back to an idea and drops them, as its role says."""
+    if who.session is None or _is_lead(store, who):
+        return
+    if not (store.one('SELECT ours FROM sessions WHERE id = ?', who.session) or {}).get('ours'):
+        return  # a session opened by hand: the person at work
+    raise Refused(
+        f'{key} moves when its steps succeed. An agent does not move it: it reports its result, and Kairos'
+        ' moves the ticket.',
+        403,
+    )
 
 
 def by_phase(

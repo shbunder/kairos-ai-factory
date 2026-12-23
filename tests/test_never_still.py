@@ -25,8 +25,8 @@ def kinds(store: Store, kind: str) -> list[Any]:
 
 def reviewer_on_built(store: Store) -> str:
     """T-1 built by its builder, which is over: a reviewer is next on it."""
-    id, builder = working_session(store)
-    tickets_move.move(store, builder, 'thing', 'T-1', 'built', 'It works')
+    id, _ = working_session(store)
+    tickets_move.by_phase(store, 'thing', 'T-1', 'building', 'built', 'It works')  # Kairos moves it
     floor_sessions.end(store, id, 'ended')
     assert rounds(store, 1) == ['thing/T-1']
     return tickets.get(store, 'thing', 'T-1')['session']
@@ -146,8 +146,8 @@ def test_a_built_ticket_whose_work_is_on_main_is_put_before_the_orchestrator(
     box(store)
     add(store, 'T-1')
     on(store)
-    id, builder = working_session(store)
-    tickets_move.move(store, builder, project, 'T-1', 'built', 'It works')
+    id, _ = working_session(store)
+    tickets_move.by_phase(store, project, 'T-1', 'building', 'built', 'It works')
     floor_sessions.end(store, id, 'ended')
     sees_main(store, project, ahead=1)
     floor_board.tell_stuck(store)
@@ -165,8 +165,8 @@ def test_a_built_ticket_with_a_session_at_work_is_not_put_to_close(store: Store,
     box(store)
     add(store, 'T-1')
     on(store)
-    id, builder = working_session(store)
-    tickets_move.move(store, builder, project, 'T-1', 'built', 'It works')
+    id, _ = working_session(store)
+    tickets_move.by_phase(store, project, 'T-1', 'building', 'built', 'It works')
     floor_sessions.end(store, id, 'ended')
     assert rounds(store, 1) == ['thing/T-1']  # the reviewer is at work on it
     sees_main(store, project, ahead=0)

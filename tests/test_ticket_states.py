@@ -8,7 +8,7 @@ from kairos.errors import Refused
 from kairos.floor import sessions as floor_sessions
 from kairos.floor import shared
 from kairos.store import Store
-from kairos.who import OWNER, make_key, who_has
+from kairos.who import OWNER, Who, make_key, who_has
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
 
@@ -63,11 +63,14 @@ def test_a_reviewer_closes_its_ticket_once_its_branch_is_on_main(store: Store, p
     reviewer = who_has(store, make_key(store, 'agent', 'a session', project, id))
     assert reviewer is not None and shared.session(store, id)['role'] == 'reviewer'
     sees(store, T_1=2)
-    with pytest.raises(tickets.Unproven, match='T-1 does not close: 2 commits of story/T-1 not on main'):
+    with pytest.raises(Refused, match='An agent does not move it'):
         tickets_move.move(store, reviewer, project, 'T-1', 'done', 'The check passed on main.')
+    by_hand = Who('agent', 'a laptop', project)  # a session opened by hand: the person at work
+    with pytest.raises(tickets.Unproven, match='T-1 does not close: 2 commits of story/T-1 not on main'):
+        tickets_move.move(store, by_hand, project, 'T-1', 'done', 'The check passed on main.')
     assert state(store, 'T-1') == 'built'
     sees(store, T_1=0)
     assert (
-        tickets_move.move(store, reviewer, project, 'T-1', 'done', 'The check passed on main.')['state']
+        tickets_move.move(store, by_hand, project, 'T-1', 'done', 'The check passed on main.')['state']
         == 'done'
     )
