@@ -13,7 +13,7 @@ import { orchestratorNow, withChat } from './orchestrator.js';
 import { Settings, ProjectSettings } from './settings.js';
 import { isNewer } from './version.js';
 import { useNew, noticeHere } from './told.js';
-import { pushOn } from './push.js';
+import { pushOn, held } from './push.js';
 import { Bar, PAGES } from './bar.js';
 import { stays } from './stays.js';
 
@@ -101,6 +101,17 @@ function App() {
   const toggle = () => { if (talking) stopTalking(); else if (rules) go(withChat(here, true)); };
   const brought = (useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens']).data || []).filter((one) => !one.standard);
 
+  // The saved switch is only what the hub holds: a device that never turned on under this build, or that the hub
+  // dropped, is switched off here, so the page gives its own notice instead. Asked at each look at the page. A
+  // hub that cannot be asked counts as not held. A member, who has no switch, is switched off the same way.
+  const lookNow = useRef(look);
+  lookNow.current = look;
+  useEffect(() => {
+    const ask = () => { if (lookNow.current.notify) held().catch(() => false).then((on) => { if (!on) setLook({ ...lookNow.current, notify: false }); }); };
+    ask();
+    addEventListener('visibilitychange', ask);
+    return () => removeEventListener('visibilitychange', ask);
+  }, []);
   useEffect(() => listen(setLive, (version) => setNewer(isNewer(version))), []);
   document.documentElement.dataset.theme = look.theme; // before what is drawn below, which reads it
   useEffect(() => { if (at[0] === 'p' && at[1] !== last) setLast(at[1]); }, [at[1]]);

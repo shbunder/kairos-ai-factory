@@ -25,12 +25,19 @@ window.load = () => {};
 window.posted = [];
 window.subscribed = 0;
 window.unsubscribed = 0;
+window.held = __HELD__;
+window.checks = 0;
+const seeded = __SEEDED__;
+if (seeded) localStorage.setItem('kairos.look', JSON.stringify(seeded));
+Object.defineProperty(Notification, 'permission', { configurable: true, get: () => 'granted' });
 let current = null;
 const subscription = {
   endpoint: __ENDPOINT__,
   toJSON: () => ({ endpoint: __ENDPOINT__, keys: { p256dh: __KEY__, auth: 'AUTH-SECRET-16B' } }),
   unsubscribe: async () => { window.unsubscribed += 1; current = null; return true; },
 };
+// A device that was on keeps its subscription in the browser, whether or not the hub still holds it.
+if (seeded) current = subscription;
 const worker = {
   pushManager: {
     getSubscription: async () => current,
@@ -58,6 +65,10 @@ window.fetch = async (url, opts = {}) => {
     window.posted.push({ route: 'on', body: JSON.parse(opts.body) });
     return json({ id: 'device-1' });
   }
+  if (path.includes('/api/push/devices/held')) {
+    window.checks += 1;
+    return json({ on: window.held });
+  }
   if (path.endsWith('/api/push/devices/off') && opts.method === 'POST') {
     window.posted.push({ route: 'off', body: JSON.parse(opts.body) });
     return json({ ok: true });
@@ -71,8 +82,19 @@ window.fetch = async (url, opts = {}) => {
 SWITCH = 'document.querySelector(\'[role=switch][aria-label="Notices"]\')'
 
 
-def _open(make: Callable[..., Browser], monkeypatch: pytest.MonkeyPatch) -> Browser:
-    text = PAGE.replace('__ENDPOINT__', json.dumps(ENDPOINT)).replace('__KEY__', json.dumps(KEY))
+def _open(
+    make: Callable[..., Browser],
+    monkeypatch: pytest.MonkeyPatch,
+    seeded: dict[str, object] | None = None,
+    held: bool = True,
+) -> Browser:
+    """`seeded`: the saved look the page starts with; `held`: whether the hub still holds this device."""
+    text = (
+        PAGE.replace('__ENDPOINT__', json.dumps(ENDPOINT))
+        .replace('__KEY__', json.dumps(KEY))
+        .replace('__SEEDED__', json.dumps(seeded))
+        .replace('__HELD__', json.dumps(held))
+    )
     monkeypatch.setattr(test_asks_stay, 'HARNESS', text)
     page = make(1440, 900, 'light')
     page.wait(f'!!{SWITCH}')
@@ -98,3 +120,45 @@ def test_the_notices_switch_turns_this_device_on_and_off(
     page.wait(f'{SWITCH}.getAttribute("aria-checked") === "false"')
     assert page.js('window.unsubscribed') == 1
     assert page.js('window.posted')[-1] == {'route': 'off', 'body': {'endpoint': ENDPOINT}}
+
+
+ON = {'theme': 'light', 'right': False, 'notify': True}
+
+
+@needs_chromium
+def test_a_saved_switch_the_hub_does_not_hold_is_switched_off(
+    browser: Callable[..., Browser],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A device that was on under an older build, or whose row the hub dropped: the page asks the hub, and the
+    switch shows off, so that the page gives its own notice instead of silence."""
+    page = _open(browser, monkeypatch, seeded=ON, held=False)
+    page.wait('JSON.parse(localStorage.getItem("kairos.look")).notify === false')
+    assert page.js(f'{SWITCH}.getAttribute("aria-checked")') == 'false'
+    assert page.js('window.checks') == 1
+    assert page.js('window.posted') == []
+
+
+@needs_chromium
+def test_a_saved_switch_the_hub_holds_stays_on(
+    browser: Callable[..., Browser],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = _open(browser, monkeypatch, seeded=ON, held=True)
+    page.wait('window.checks === 1')
+    assert page.js(f'{SWITCH}.getAttribute("aria-checked")') == 'true'
+    assert page.js('JSON.parse(localStorage.getItem("kairos.look")).notify') is True
+
+
+@needs_chromium
+def test_the_page_asks_again_when_it_comes_back_into_view(
+    browser: Callable[..., Browser],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hub may drop a device while the page is away: it is asked again when the page is shown."""
+    page = _open(browser, monkeypatch, seeded=ON, held=True)
+    page.wait('window.checks === 1')
+    page.js('window.held = false')
+    page.js("document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))")
+    page.wait('JSON.parse(localStorage.getItem("kairos.look")).notify === false')
+    assert page.js('window.checks') == 2

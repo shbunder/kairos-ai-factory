@@ -294,6 +294,10 @@ def _push_routes(hub: FastAPI, store: Store, door: Door) -> None:
         push.unsubscribe(store, only(told, {'endpoint': str}).get('endpoint', ''))
         return {'ok': True}
 
+    @hub.get('/api/push/devices/held')
+    def is_held(endpoint: str = '', who: Who = owner) -> Row:
+        return {'on': push.held(store, endpoint)}
+
 
 def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)

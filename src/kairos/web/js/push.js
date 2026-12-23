@@ -4,8 +4,19 @@ import { call } from './lib.js';
 
 export const SUPPORTED = typeof Notification !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window;
 
-// Whether this device gets its notices by push: the switch is on (as settings.js shows it), and the browser allows it.
+// Whether this device gets its notices by push: the switch is on, and the browser allows it. The switch is on only
+// while the hub holds this device (see held, and app.js, which asks at each look).
 export const pushOn = (look) => SUPPORTED && !!look.notify && Notification.permission === 'granted';
+
+// Whether the hub still holds this device. The hub drops a device its push service has forgotten and nothing tells
+// the page so, so the switch is checked against the hub. Throws when the hub cannot be asked.
+export async function held() {
+  if (!SUPPORTED) return false;
+  const worker = await navigator.serviceWorker.getRegistration();
+  const found = await worker?.pushManager.getSubscription();
+  if (!found) return false;
+  return (await call('GET', `push/devices/held?endpoint=${encodeURIComponent(found.endpoint)}`)).on === true;
+}
 
 // The hub's public key, which the push service checks each message with: base64url, without its padding.
 const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));

@@ -266,6 +266,18 @@ def test_only_the_owner_turns_notices_on(hub: Hub, project: str) -> None:
     assert hub.store.all('SELECT * FROM push_devices') == []
 
 
+def test_the_hub_says_whether_it_still_holds_a_device(hub: Hub, project: str) -> None:
+    device = Device()
+    held = {'endpoint': ENDPOINT}
+    assert hub.web.get('/api/push/devices/held', params=held).json() == {'on': False}
+    assert hub.web.post('/api/push/devices', json=device.told()).status_code == 200
+    assert hub.web.get('/api/push/devices/held', params=held).json() == {'on': True}
+    agent = hub.key('agent', project=project)
+    assert hub.web.get('/api/push/devices/held', params=held, headers=agent).status_code == 403
+    hub.web.post('/api/push/devices/off', json=held)
+    assert hub.web.get('/api/push/devices/held', params=held).json() == {'on': False}
+
+
 def test_the_page_has_its_worker_at_the_root(hub: Hub) -> None:
     answer = hub.web.get('/sw.js')
     assert answer.status_code == 200

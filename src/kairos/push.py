@@ -109,6 +109,12 @@ def unsubscribe(store: Store, endpoint: str) -> None:
         store.run('DELETE FROM push_devices WHERE endpoint = ?', endpoint)
 
 
+def held(store: Store, endpoint: str) -> bool:
+    """Whether the hub still sends to a device. The hub drops a device its push service has forgotten, and the
+    page asks, so that its switch shows what the hub holds."""
+    return store.one('SELECT id FROM push_devices WHERE endpoint = ?', endpoint) is not None
+
+
 def encrypt(words: bytes, device: bytes, secret: bytes) -> bytes:
     """One message body in aes128gcm, as RFC 8291 says for a push service: `device` is the device's public key
     (uncompressed), `secret` its auth secret."""
