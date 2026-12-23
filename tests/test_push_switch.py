@@ -15,6 +15,9 @@ ENDPOINT = 'https://push.example.com/device-1'
 
 # The settings page, with the hub's answers and the browser's push service faked. `posted` records what the
 # page sends to the device routes; `subscribed` and `unsubscribed` count what it asks of the push service.
+# `held` is what the hub answers to "do you hold this device"; null means the hub cannot be asked (the request
+# fails). `asks` is what the overview shows from its second answer on, so a new question arrives then.
+# `shown` counts the notices the page itself gives; `hidden` says the page is in the background.
 PAGE = """<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="/web/sdk.css"><link rel="stylesheet" href="/web/app.css"></head>
@@ -27,6 +30,10 @@ window.subscribed = 0;
 window.unsubscribed = 0;
 window.held = __HELD__;
 window.checks = 0;
+window.overviews = 0;
+window.asks = __ASKS__;
+window.shown = 0;
+if (__HIDDEN__) Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
 const seeded = __SEEDED__;
 if (seeded) localStorage.setItem('kairos.look', JSON.stringify(seeded));
 Object.defineProperty(Notification, 'permission', { configurable: true, get: () => 'granted' });
@@ -49,6 +56,10 @@ Object.defineProperty(navigator, 'serviceWorker', {
   value: { register: async () => worker, getRegistration: async () => worker },
 });
 Notification.requestPermission = async () => 'granted';
+const Native = Notification;
+window.Notification = class extends Native {
+  constructor(title, options) { window.shown += 1; super(title, options); }
+};
 const overview = {
   me: { owner: true, name: 'Pat' }, projects: [], machines: [], version: '1.0',
   sessions: [], asks: [], on_its_way: [],
@@ -58,7 +69,10 @@ window.fetch = async (url, opts = {}) => {
     status, headers: { 'Content-Type': 'application/json' },
   });
   const path = String(url);
-  if (path.includes('overview')) return json(overview);
+  if (path.includes('overview')) {
+    window.overviews += 1;
+    return json(window.overviews >= 2 ? { ...overview, asks: window.asks } : overview);
+  }
   if (path.includes('people')) return json({ people: [], can_come: true });
   if (path.endsWith('/api/push/key')) return json({ key: __KEY__ });
   if (path.endsWith('/api/push/devices') && opts.method === 'POST') {
@@ -67,6 +81,7 @@ window.fetch = async (url, opts = {}) => {
   }
   if (path.includes('/api/push/devices/held')) {
     window.checks += 1;
+    if (window.held === null) throw new TypeError('Failed to fetch');
     return json({ on: window.held });
   }
   if (path.endsWith('/api/push/devices/off') && opts.method === 'POST') {
@@ -86,14 +101,19 @@ def _open(
     make: Callable[..., Browser],
     monkeypatch: pytest.MonkeyPatch,
     seeded: dict[str, object] | None = None,
-    held: bool = True,
+    held: bool | None = True,
+    asks: list[dict[str, object]] | None = None,
+    hidden: bool = False,
 ) -> Browser:
-    """`seeded`: the saved look the page starts with; `held`: whether the hub still holds this device."""
+    """`seeded`: the saved look the page starts with; `held`: whether the hub still holds this device, or None
+    when the hub cannot be asked; `asks`: the questions the hub shows from its second answer on."""
     text = (
         PAGE.replace('__ENDPOINT__', json.dumps(ENDPOINT))
         .replace('__KEY__', json.dumps(KEY))
         .replace('__SEEDED__', json.dumps(seeded))
         .replace('__HELD__', json.dumps(held))
+        .replace('__ASKS__', json.dumps(asks or []))
+        .replace('__HIDDEN__', json.dumps(hidden))
     )
     monkeypatch.setattr(test_asks_stay, 'HARNESS', text)
     page = make(1440, 900, 'light')
@@ -162,3 +182,49 @@ def test_the_page_asks_again_when_it_comes_back_into_view(
     page.js("document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))")
     page.wait('JSON.parse(localStorage.getItem("kairos.look")).notify === false')
     assert page.js('window.checks') == 2
+
+
+# A question the hub shows the page after its first answer: one the page has not seen before.
+ASK = {
+    'id': 'ask-1',
+    'project': 'thing',
+    'by': 'Builder KAI-1',
+    'at': 0,
+    'question': 'Which way?',
+    'advice': 'Use the first one.',
+    'kind': 'question',
+    'options': [],
+    'advised': '',
+    'explains': [],
+    'ticket': 'T-1',
+    'yours': True,
+}
+
+
+@needs_chromium
+def test_a_saved_on_stays_on_when_the_hub_cannot_be_asked(
+    browser: Callable[..., Browser],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On a phone the page can be shown before the network is back. The hub still holds the device then, so
+    the saved switch is not switched off by a question that could not be asked."""
+    page = _open(browser, monkeypatch, seeded=ON, held=None)
+    page.wait('window.checks === 1')
+    page.js('new Promise((done) => setTimeout(done, 300))')
+    assert page.js(f'{SWITCH}.getAttribute("aria-checked")') == 'true'
+    assert page.js('JSON.parse(localStorage.getItem("kairos.look")).notify') is True
+    assert page.js('window.posted') == []
+
+
+@needs_chromium
+def test_no_page_notice_while_push_is_on_and_the_hub_cannot_be_asked(
+    browser: Callable[..., Browser],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The page is in the background, a new question comes, and the hub cannot be asked when the page is
+    shown. The hub still sends to this device, so the page gives no notice of its own: nothing shows twice."""
+    page = _open(browser, monkeypatch, seeded=ON, held=None, asks=[ASK], hidden=True)
+    page.wait('window.overviews >= 2', seconds=10)
+    page.js('new Promise((done) => setTimeout(done, 300))')
+    assert page.js(f'{SWITCH}.getAttribute("aria-checked")') == 'true'
+    assert page.js('window.shown') == 0

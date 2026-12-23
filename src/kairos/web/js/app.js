@@ -102,12 +102,14 @@ function App() {
   const brought = (useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens']).data || []).filter((one) => !one.standard);
 
   // The saved switch is only what the hub holds: a device that never turned on under this build, or that the hub
-  // dropped, is switched off here, so the page gives its own notice instead. Asked at each look at the page. A
-  // hub that cannot be asked counts as not held. A member, who has no switch, is switched off the same way.
+  // dropped, is switched off here, so the page gives its own notice instead. Asked at each look at the page. Only a
+  // clear answer of the hub switches it off: a hub that cannot be asked (no network yet, as on a phone resuming the
+  // page) leaves the saved switch as it is, since the hub may still send to this device. A member, who has no
+  // switch, is switched off the same way.
   const lookNow = useRef(look);
   lookNow.current = look;
   useEffect(() => {
-    const ask = () => { if (lookNow.current.notify) held().catch(() => false).then((on) => { if (!on) setLook({ ...lookNow.current, notify: false }); }); };
+    const ask = () => { if (lookNow.current.notify) held().then((on) => { if (!on) setLook({ ...lookNow.current, notify: false }); }, () => {}); };
     ask();
     addEventListener('visibilitychange', ask);
     return () => removeEventListener('visibilitychange', ask);
