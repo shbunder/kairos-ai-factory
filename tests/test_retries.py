@@ -196,6 +196,25 @@ def test_a_held_orchestrator_is_said_on_the_ticket_and_the_owner_is_asked_after_
     assert len(kinds(store, 'held')) == 1  # said once on the ticket
 
 
+def test_an_answered_question_about_a_held_orchestrator_is_not_asked_again(
+    store: Store, project: str
+) -> None:
+    box(store)
+    tickets_write.add(store, OWNER, 'thing', 'Paint', key='T-1', state='ready')
+    on(store)
+    holder(store)
+    projects.update(store, OWNER, 'thing', settings={'coordinator': True, 'sessions_per_day': 1})
+    floor_board.tell_held(store)
+    store.run("UPDATE marks SET value = ? WHERE name LIKE 'held:%'", now() - shared.HELD_FOR - 1)
+    floor_board.tell_held(store)
+    store.run("UPDATE asks SET answered = ?, answer = 'Seen' WHERE says = 'held'", now())
+    floor_board.tell_held(store)
+    floor_board.tell_held(store)
+    asked = store.all("SELECT id FROM asks WHERE project = 'thing' AND says = 'held'")
+    assert len(asked) == 1  # one question for the whole episode, answered or not
+    assert len(kinds(store, 'held')) == 1
+
+
 def test_a_held_orchestrator_that_is_free_again_says_nothing_more(store: Store, project: str) -> None:
     box(store)
     tickets_write.add(store, OWNER, 'thing', 'Paint', key='T-1', state='ready')

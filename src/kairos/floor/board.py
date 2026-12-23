@@ -168,8 +168,12 @@ def _tell_held_project(store: Store, project: str) -> None:
                 tickets.note(store, project, key, 'held', text, KAIROS)
             marks[key] = now()
     since = min(marks.values(), default=now())
+    # One question for each held episode: an answered one counts too, asked since the episode began.
     if now() - since < HELD_FOR or store.one(
-        'SELECT 1 FROM asks WHERE project = ? AND says = ? AND answered IS NULL', project, ASKED
+        'SELECT 1 FROM asks WHERE project = ? AND says = ? AND (answered IS NULL OR at >= ?)',
+        project,
+        ASKED,
+        since,
     ):
         return
     asks.add(
