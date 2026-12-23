@@ -245,6 +245,9 @@ def prod(args: list[str]) -> None:
         except Stop as failed:
             answers = _back(live, before)
             raise Stop(f'{failed} {answers} The data is not changed back.') from None
+        if before[0] == 'container':
+            _remove(_backup(live))  # the one it took the place of: it is not needed once the new one answers
+        _prune()
         print(f'The live hub runs {commit[:7]} ({expected}) on {live.data}, and answers for it.')
 
 
