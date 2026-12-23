@@ -2,7 +2,8 @@
 
 The order, the first step that decides it stands: asked for by hand on a named machine; else a machine that
 fits (on, takes the project's repository, has the agent and every need of the ticket); a machine kept for open
-work that only it can do is left to that work; a machine that runs the agent itself before one that runs it
+work that only it can do, and that Kairos would start there by itself, is left to that work (rules.py,
+`_kept_for`); a machine that runs the agent itself before one that runs it
 outside (a cloud through the machine); then the most free places, a tie in name order. The
 orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
 runs its own program, never a place outside one. Each choice and each wait is one sentence on the ticket. The
@@ -10,6 +11,7 @@ guide says the same in docs/how-it-works.md, *Where work runs*. Tests: tests/tes
 tests/test_where_runs.py.
 """
 
+from collections.abc import Callable
 from dataclasses import replace
 
 from kairos import asks, crew, hearing, needs, projects
@@ -249,22 +251,32 @@ def _free(store: Store, name: str) -> int:
     return room - at_work - held
 
 
-def _kept_now(store: Store) -> set[str]:
-    """The places that open work of any project needs and only they can do. Open work is a ticket that nobody
-    holds, in a state a worker takes. It fits the machines that have its needs and take its repository."""
-    every, waiting = machines(store), []
-    for row in store.all('SELECT id, repo FROM projects WHERE archived = 0'):
-        try:
-            settings = projects.get(store, row['id'])['settings']
-        except Exception as problem:  # broken settings keep no place of the others: their own rules say so
-            print(f'kairos: {row["id"]}: its settings do not read: {problem!r}', flush=True)
-            continue
-        for ticket in store.all('SELECT * FROM tickets WHERE project = ? AND session IS NULL', row['id']):
-            if not settings['workers'].get(ticket['state']):
-                continue
-            words = tuple(needs.of(settings, ticket))
-            waiting.append({m['id'] for m in every if _has(m, words) and _takes(m, row['repo'])})
-    return kept_places(waiting)
+def only_place(here: Scene, role: str, words: tuple[str, ...]) -> set[str]:
+    """The one machine of all that this work fits: it has the needs, takes the repository, and has the agent.
+    Empty when more fit, when none does, and when the agent works outside it: then no place of it is taken."""
+    able = {
+        m['id']: _agent_on(m, here.settings, role)[0]
+        for m in here.machines
+        if _has(m, words) and _takes(m, here.project['repo']) and not _agent_on(m, here.settings, role)[1]
+    }
+    return {
+        m['id'] for m in here.machines if m['id'] in kept_places([set(able)]) and not _far(m, able[m['id']])
+    }
+
+
+# Which places are kept, by the rules on what Kairos starts. Those stand in rules.py, above this part, which
+# asks this part for a place: so rules.py gives its answer here (`keep_by`), and this part imports nothing.
+_keeps: list[Callable[[Scene], set[str]]] = []
+
+
+def keep_by(rule: Callable[[Scene], set[str]]) -> Callable[[Scene], set[str]]:
+    _keeps[:] = [rule]
+    return rule
+
+
+def _kept_now(here: Scene) -> set[str]:
+    """The machines kept for open work that only they can do, and that Kairos would start there."""
+    return {name for rule in _keeps for name in rule(here)}
 
 
 def _chosen(place: Row, takes: list[Row], left: set[str], words: tuple[str, ...], asked: bool) -> str:
@@ -362,9 +374,7 @@ def _own_place(
         one = f'{able[0]["name"]} does not take' if len(able) == 1 else 'No machine that is on takes'
         text = f'{one} this project. The runner.toml on a machine says what it takes.'
         return '', '', Reason('machine', text), ''
-    kept = (
-        set() if machine else here.once(_kept_now, here.store)
-    )  # the owner's machine is not kept for others
+    kept = set() if machine else here.once(_kept_now, here)  # the owner's machine is not kept for others
     agent = {m['id']: _agent_on(m, here.settings, role, scheduled)[0] for m in takes}
     far = {m['id'] for m in takes if _far(m, agent[m['id']])}
     free = {
