@@ -138,6 +138,14 @@ def _words_of(told: Row) -> list[str]:
     return [word for word in words if needs.plain(word)] if type(words) is list else []
 
 
+def without_files(branches: Row) -> Row:
+    """The branches of a report too large for the factory, each without the files it changes. Left out, not
+    sent as none: the factory counts a branch without files as not reported, so its landing waits."""
+    return {
+        id: [{k: v for k, v in one.items() if k != 'files'} for one in rows] for id, rows in branches.items()
+    }
+
+
 def is_jobs(body: Any) -> bool:
     return isinstance(body, list) and all(
         isinstance(job, dict) and 'id' in job and 'kind' in job for job in body
@@ -803,7 +811,7 @@ class Runner:
                         'the files each branch changes are left out of it, so that the machine still reports.'
                     )
                 self._lean_since = time.monotonic()
-        branches = {id: [{**one, 'files': []} for one in rows] for id, rows in told['branches'].items()}
+        branches = without_files(told['branches'])
         try:
             return self.post('report', {**told, 'branches': branches}, shaped=is_report)
         except httpx.HTTPStatusError as problem:

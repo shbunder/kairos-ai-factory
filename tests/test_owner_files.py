@@ -5,6 +5,7 @@ Each rule is held by a test that fails without it.
 
 from kairos import PROTOCOL, asks, projects, tickets, tickets_write
 from kairos.floor import jobs, phases, sessions
+from kairos.runner.run import without_files
 from kairos.store import Store, now
 from kairos.who import OWNER
 
@@ -115,6 +116,32 @@ def test_a_branch_that_changes_no_named_file_goes_on_to_its_landing(store: Store
     phases.tick(store)
     assert _asks(store) == []  # nobody is asked
     assert len(_landings(store)) == 1  # the landing runs on the box
+
+
+def test_a_commit_whose_files_were_left_out_of_the_report_waits_and_asks_nobody(
+    store: Store, project: str
+) -> None:
+    """A machine whose report is too large sends its branches without their files. That is not a branch that
+    changes none: the landing waits, and nobody is asked about a change that is not known."""
+    _machine(store)
+    _flow(store, ['Makefile'])
+    _ticket(store)
+    full = {
+        'thing': [
+            {
+                'name': 'story/T-1',
+                'commit': 'c1',
+                'at': 1,
+                'ahead': 1,
+                'files': ['Makefile'],
+                'subject': 'Change the gate',
+            }
+        ]
+    }
+    sessions.report(store, 'box', {'branches': without_files(full)})  # as the runner sends it when too large
+    phases.tick(store)
+    assert _landings(store) == []  # the landing did not start
+    assert _asks(store) == []  # nobody is asked a question about nothing
 
 
 def test_a_project_that_names_no_file_asks_nobody(store: Store, project: str) -> None:
