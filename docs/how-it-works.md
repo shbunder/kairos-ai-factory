@@ -46,7 +46,9 @@ them under *Agents* in the project's settings. A role text is the document `role
 - **A session** is one run of one agent on one ticket. The orchestrator has no ticket. A session holds its ticket
   until it stops, and only a person gives it to another agent (`src/kairos/tickets_claim.py`).
 - **A session opened by hand**, in an editor or a terminal, is the person at work. The plugin's hooks tell the hub
-  about it (`src/kairos/byhand.py`).
+  about it (`src/kairos/byhand.py`). When it moves its ticket to a state where an agent other than a builder is
+  next, it gives the ticket up at once, and Kairos starts that agent while the session is still open; a move
+  within its own work keeps the ticket (`src/kairos/tickets_move.py`).
 - **A challenge** is a worker with no ticket, the role `challenger`. It reads one document at one commit, through
   a read-only server (`src/kairos/runner/reading.py`), changes nothing, and reports to the orchestrator.
 - **A ticket** is for a person, for an agent, or left open. Left open, it is for the agent whose turn it is.

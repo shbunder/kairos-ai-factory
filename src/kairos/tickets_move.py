@@ -66,7 +66,9 @@ def _stand(
     session no longer has it. `sent_back`: what a review sent it back with, when a move says so; None keeps
     what it had, and a closed ticket has none."""
     key = ticket['key']
-    stays = target['column'] == 'active' or _is_away(store, ticket['session'])
+    stays = _is_away(store, ticket['session']) or (
+        target['column'] == 'active' and not _handed_on(store, settings, ticket, target)
+    )
     session = ticket['session'] if stays else None
     if session is None:  # a session somebody opened by hand no longer shows it as its own
         _put_down(store, project, key)
@@ -82,6 +84,15 @@ def _stand(
         version=ticket['version'] + 1,
         updated=now(),
     )
+
+
+def _handed_on(store: Store, settings: Row, ticket: Row, target: Row) -> bool:
+    """A session opened by hand gives its ticket up when the move puts it where an agent other than a builder
+    is next: Kairos starts that agent now, and the builder does not review its own work. A move within its own
+    work (a builder is next) keeps it. A session Kairos started keeps its ticket until it ends."""
+    if not ticket['session'] or not _reviewed(settings, target):
+        return False
+    return store.one('SELECT 1 FROM sessions WHERE id = ? AND ours = 0', ticket['session']) is not None
 
 
 def _reviewed(settings: Row, target: Row) -> bool:
