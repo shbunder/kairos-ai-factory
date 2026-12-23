@@ -173,8 +173,11 @@ GROWN = (
     # Empty: a result from before this column.
     ('results', 'state', "TEXT NOT NULL DEFAULT ''"),
     # 1 once its session ended with it: it was judged then, and is not judged again when that session is woken
-    # up and ends once more (floor/phases.py, `step_ended`).
-    ('results', 'counted', 'INTEGER NOT NULL DEFAULT 0'),
+    # up and ends once more (floor/phases.py, `step_ended`). A result writes its own 0; the default is for
+    # those from before this column, which were dealt with then. A session at work during that upgrade: when
+    # it has not handed in yet, its result counts as any. When it has, and had not ended, that result is kept
+    # and moves nothing; it may hand in once more, or else somebody moves the ticket or starts the next one.
+    ('results', 'counted', 'INTEGER NOT NULL DEFAULT 1'),
     # When it was removed; 0: it is there. It can be brought back.
     ('screens', 'removed', 'REAL NOT NULL DEFAULT 0'),
     # The share of the pie the owner gave this project, in percent: all of them together make 100. NULL: none

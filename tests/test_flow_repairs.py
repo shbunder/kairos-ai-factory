@@ -142,6 +142,46 @@ def test_a_cloud_session_that_works_again_has_its_new_result_and_not_the_old_one
     assert _state(store, 'T-1') == 'checking'
 
 
+def _before_the_column(store: Store) -> Store:
+    """The same database as a version from before `results.counted` left it, opened by this one."""
+    store.run('ALTER TABLE results DROP COLUMN counted')
+    store.close()
+    return Store(store.folder)
+
+
+def test_a_result_from_before_it_was_kept_whether_it_was_judged_is_not_judged_again(
+    store: Store, project: str
+) -> None:
+    _reviewed(store)
+    _hand_in(store, 'T-1', 'success', 'Built.')
+    store.set('tickets', {'project': 'thing', 'key': 'T-1'}, state='building')  # back at its builder
+    store = _before_the_column(store)
+    id = _wake(store)['id']
+    sessions.end(store, id, 'ended')  # it only answered
+    assert _state(store, 'T-1') == 'building'
+    _wake(store)
+    results.finish(store, _as(store, id), 'success', 'Repaired.')
+    sessions.end(store, id, 'ended')
+    assert _state(store, 'T-1') == 'checking'
+
+
+def test_what_a_cloud_session_held_before_the_upgrade_is_not_handed_in_again(
+    store: Store, project: str
+) -> None:
+    _reviewed(store)
+    id = sessions.start(store, OWNER, 'thing', 'T-1', machine='box')['id']
+    told = {'outcome': 'failed', 'summary': 'Not yet.', 'report': '', 'commit': 'a' * 40}
+    results.hold(store, id, told)
+    held = _session(store)['handed']
+    sessions.end(store, id, 'ended')
+    store.set('sessions', {'id': id}, handed=held)  # an earlier version left it there
+    store = _before_the_column(store)
+    _wake(store)
+    sessions.end(store, id, 'ended')
+    assert _progress(store, 'T-1')['fails'] == {'building': 1}
+    assert len(tickets.full(store, OWNER, 'thing', 'T-1')['results']) == 1
+
+
 # A landing that the machines have not confirmed is open.
 
 

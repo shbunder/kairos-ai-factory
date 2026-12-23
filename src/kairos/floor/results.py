@@ -65,6 +65,7 @@ def _write(store: Store, one: Row, outcome: str, summary: str, report: str, comm
         at=at,
         seconds=max(0.0, at - one['started']),
         state=(ticket or {}).get('state', ''),  # the state the round ran in: the page's rounds of a phase
+        counted=0,  # judged when its session ends
     )
 
 
@@ -124,6 +125,13 @@ def settle(store: Store, one: Row, state: str, why: str, refused: bool) -> None:
     kept = json.loads(one['handed'] or '{}')
     store.set('sessions', {'id': one['id']}, handed='')
     if 'outcome' in kept:
+        last = store.one(
+            'SELECT outcome, summary, report, commit_sha FROM results WHERE session = ?', one['id']
+        )
+        if last and tuple(last.values()) == tuple(
+            kept[name] for name in ('outcome', 'summary', 'report', 'commit')
+        ):
+            return  # an earlier version left it with the session after it was written
         _write(store, one, kept['outcome'], kept['summary'], kept['report'], kept['commit'])
         return
     # It ran through the change-over: it keeps the old rules, and ending is no 'could not run'.
