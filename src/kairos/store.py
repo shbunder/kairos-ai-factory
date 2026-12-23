@@ -147,6 +147,9 @@ GROWN = (
     ('tickets', 'unproven', "TEXT NOT NULL DEFAULT '{}'"),
     # What a review sent the ticket back with: the commits its machines saw, and what it asked. Empty: none.
     ('tickets', 'sent_back', "TEXT NOT NULL DEFAULT '{}'"),
+    # Where the ticket is in its phase of steps (KAI-316): the step, the commit it passed on, the failures of
+    # each phase, the hold after a send-back, and the state it waits for the orchestrator in. Empty: none.
+    ('tickets', 'phase_steps', "TEXT NOT NULL DEFAULT '{}'"),
     # When it was removed; 0: it is there. It can be brought back.
     ('screens', 'removed', 'REAL NOT NULL DEFAULT 0'),
     # The share of the pie the owner gave this project, in percent: all of them together make 100. NULL: none
@@ -279,6 +282,7 @@ JSON_FIELDS = {
     'options',
     'payload',
     'people',
+    'phase_steps',
     'report',
     'sent_back',
     'settings',

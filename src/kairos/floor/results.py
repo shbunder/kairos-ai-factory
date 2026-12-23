@@ -33,6 +33,7 @@ def commit_of(store: Store, project: str, machine: str, branch: str) -> str:
 
 def _write(store: Store, one: Row, outcome: str, summary: str, report: str, commit: str = '') -> None:
     at = now()
+    sha = commit or commit_of(store, one['project'], one['machine'], one['branch'])
     store.add(
         'results',
         session=one['id'],
@@ -43,7 +44,7 @@ def _write(store: Store, one: Row, outcome: str, summary: str, report: str, comm
         outcome=outcome,
         summary=summary,
         report=report,
-        commit_sha=commit or commit_of(store, one['project'], one['machine'], one['branch']),
+        commit_sha=sha,
         at=at,
         seconds=max(0.0, at - one['started']),
     )

@@ -58,8 +58,9 @@ DEFAULTS: Row = {
     # Which role works on a ticket that stands here. A state with no agent is kept as ''; one that is missing
     # from an old project gets the default below, see `get`.
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
-    # A state in progress with a command instead of an agent: a machine runs the command, and when it succeeds
-    # the ticket goes on, when it fails it goes back (floor/phases.py). Only the owner sets it.
+    # A state in progress with steps, each an agent or a command: they run in order, and when all succeed the
+    # ticket goes on; a failure goes back (floor/phases.py). A state with one command and no steps is one
+    # command step. Only the owner sets it.
     'phases': {},
     # Whether a ticket that is done must be on the main branch, as the machines see it. Off: its tickets need
     # not land. A project with a command in its phases never has to (see `must_land`).
@@ -196,14 +197,26 @@ def _check_workers(settings: Row) -> None:
 
 
 PHASE_KEYS = {'command', 'minutes', 'where', 'branch', 'to', 'back', 'one_at_a_time'}
+COMMAND_KEYS = PHASE_KEYS - {'back'}  # what one command step says of itself; `back` is the phase's
+STEPS = 'steps'  # a phase's ordered steps (KAI-316): each one an agent or a command, run top to bottom
+STEP_KINDS = ('agent', 'command')  # a person step is not built yet
+MOST_STEPS = 10
 WHERE = ('ticket', 'fresh')  # in the ticket's branch, or in a fresh copy of the branch named
 BRANCH = re.compile(r'[A-Za-z0-9._/-]{1,100}')
 LONGEST_COMMAND = 2000
 
 
 def phase_of(settings: Row, state: str) -> Row | None:
-    """The command of a state in progress, when it has one instead of an agent."""
+    """The phase of a state in progress, when it has one: its steps, or a single command (KAI-321)."""
     return (settings.get('phases') or {}).get(state) or None
+
+
+def steps_of(spec: Row) -> list[Row]:
+    """The steps of a phase, in order. A phase with a command and no `steps` is one command step (KAI-321).
+    A step is `{'kind': 'agent'}`, or a command with the fields of a single command."""
+    if STEPS in spec:
+        return list(spec[STEPS])
+    return [{'kind': 'command', **{k: v for k, v in spec.items() if k != 'back'}}]
 
 
 def must_land(settings: Row) -> bool:
@@ -220,17 +233,23 @@ def _check_phases(merged: Row) -> None:
     for state, spec in (merged.get('phases') or {}).items():
         if state not in place or states[place[state]]['column'] != 'active':
             raise Refused(f'A command goes in a state in progress, and {state} is not one here.')
-        if merged['workers'].get(state):
+        _check_phase_spec(state, spec)
+        kinds = {step['kind'] for step in steps_of(spec)}
+        title = states[place[state]]['title']
+        if 'agent' in kinds and not merged['workers'].get(state):
+            raise Refused(f'A step of {title} is an agent, so {title} needs one: choose its agent.')
+        if 'agent' not in kinds and merged['workers'].get(state):
             raise Refused(
-                f'{states[place[state]]["title"]} has an agent: a phase has an agent or a command, not both.'
+                f'{title} has an agent: a phase has an agent or a command, not both.'
                 ' Choose no agent for it first.'
             )
-        _check_phase_spec(state, spec)
         ahead = place[state] + 1
         if ahead >= len(states) or states[ahead].get('owner'):
             raise Refused(f"After {state} a ticket goes to the next state, which must not be the owner's.")
         back = spec.get('back', '')
-        if back not in place or place[back] >= place[state] or states[place[back]]['column'] != 'active':
+        # A phase of steps may send its ticket back to itself: its agent works it again, with the report.
+        earlier = place[back] < place[state] or (STEPS in spec and back == state)
+        if back not in place or not earlier or states[place[back]]['column'] != 'active':
             raise Refused(
                 f'A command that fails sends the ticket back to a state in progress before {state}.'
             )
@@ -240,12 +259,40 @@ def _check_phases(merged: Row) -> None:
 
 
 def _check_phase_spec(state: str, spec: Any) -> None:
-    """The settings of one command, as the owner gave them."""
+    """The settings of a phase, as the owner gave them: its steps, or one command."""
+    if isinstance(spec, dict) and STEPS in spec:
+        return _check_steps(state, spec)
     if not isinstance(spec, dict) or set(spec) - PHASE_KEYS:
         raise Refused(
             "A phase's command has these settings only: command, minutes, where, branch, to, back and"
             ' one_at_a_time.'
         )
+    _check_command(state, {k: v for k, v in spec.items() if k != 'back'})
+
+
+def _check_steps(state: str, spec: Row) -> None:
+    """A phase of steps: an ordered list, each step an agent or a command, and where a failure goes back."""
+    if set(spec) - {STEPS, 'back'}:
+        raise Refused(f'The phase of {state} has these settings only: steps and back.')
+    steps = spec[STEPS]
+    if type(steps) is not list or not 1 <= len(steps) <= MOST_STEPS:
+        raise Refused(f'The phase of {state} has from 1 to {MOST_STEPS} steps, in order.')
+    for step in steps:
+        if not isinstance(step, dict) or step.get('kind') not in STEP_KINDS:
+            raise Refused(f'A step of {state} is an agent or a command.')
+        if step['kind'] == 'agent':
+            if set(step) != {'kind'}:
+                raise Refused(f'A step that is an agent of {state} has no settings of its own.')
+        elif set(step) - {'kind', *COMMAND_KEYS}:
+            raise Refused(
+                f'A command step of {state} has these settings only: {", ".join(sorted(COMMAND_KEYS))}.'
+            )
+        else:
+            _check_command(state, {k: v for k, v in step.items() if k != 'kind'})
+
+
+def _check_command(state: str, spec: Row) -> None:
+    """The settings of one command, as the owner gave them."""
     text = spec.get('command')
     if type(text) is not str or not text.strip() or len(text) > LONGEST_COMMAND:
         raise Refused(f'The command of {state} is text of 1 to {LONGEST_COMMAND} characters.')
