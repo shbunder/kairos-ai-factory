@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, File, Request, UploadFile
@@ -320,6 +321,13 @@ def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
 def _push_routes(hub: FastAPI, store: Store, door: Door) -> None:
     """The owner's devices that turned the switch on: see push.py. Only the owner's browser has a switch."""
     owner = _owner(door)
+    # The page's worker is found at the root, not under web/: the page's own files are loaded by version.
+    worker = Path(__file__).parent / 'sw.js'
+
+    @hub.get('/sw.js', include_in_schema=False)
+    def page_worker() -> FileResponse:
+        """The page's worker: it shows the notices that push sends, and caches nothing."""
+        return FileResponse(worker, media_type='text/javascript', headers={'Cache-Control': 'no-cache'})
 
     @hub.get('/api/push/key')
     def key(who: Who = owner) -> Row:

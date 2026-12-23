@@ -14,7 +14,7 @@ from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -54,8 +54,6 @@ from kairos.store import Store
 from kairos.tools import make_tools
 
 WEB = Path(__file__).parent / 'web'
-# The page's worker is found at the root, not under web/: the page's own files are loaded by version.
-WORKER = Path(__file__).parent / 'sw.js'
 
 
 WAITING = 256
@@ -148,11 +146,6 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     # Any version gets the files there are: a page that is still loading while Kairos restarts stays whole.
     hub.mount('/web/at/{version}', StaticFiles(directory=WEB))
     hub.mount('/web', StaticFiles(directory=WEB))
-
-    @hub.get('/sw.js', include_in_schema=False)
-    def worker() -> FileResponse:
-        """The page's worker: it shows the notices that push sends, and caches nothing."""
-        return FileResponse(WORKER, media_type='text/javascript', headers={'Cache-Control': 'no-cache'})
 
     @hub.get('/{path:path}', include_in_schema=False)
     def first_page(path: str) -> HTMLResponse:
