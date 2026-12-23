@@ -6,6 +6,7 @@ import { stays } from './stays.js';
 import { AddProject } from './add.js';
 import { FirstSteps, firstSteps } from './first.js';
 import { Pie } from './pie.js';
+import { outsideWords } from './places.js';
 
 // As whom a machine's sessions run, in plain words. The hub says which words each viewer may see: `owner` for
 // the owner, `person` for anybody else. Any other word is not known.
@@ -95,7 +96,7 @@ export function Home({ overview }) {
   const decided = projects.filter((p) => p.week.sent || p.week.alone);
   const title = asks.length ? `${asks.length === 1 ? 'One thing waits' : `${asks.length} things wait`} for you` : busy.length ? `${busy.length === 1 ? 'One session is' : `${busy.length} sessions are`} at work` : showSteps ? 'Three first steps' : 'Nothing waits for you';
   return html`<div class="scroll"><div class="page">
-    <header class="hero"><${Talos} mood=${asks.length ? 'wants' : off.length ? 'trouble' : 'calm'} working=${busy.length > 0} /><div><h1>${title}</h1><p class="dim">${showSteps && !asks.length && !busy.length ? 'Each one opens when the one before it is done. Kairos ticks each one by itself.' : html`${busy.length && asks.length ? `${busy.length} at work. ` : ''}${machines.length ? `${machines.length - off.length} of ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'} on.` : 'No machine has joined yet.'}`}</p></div></header>
+    <header class="hero"><${Talos} mood=${asks.length ? 'wants' : off.length ? 'trouble' : 'calm'} working=${busy.length > 0} /><div><h1>${title}</h1><p class="dim">${showSteps && !asks.length && !busy.length ? 'Each one opens when the one before it is done. Kairos ticks each one by itself.' : html`${busy.length && asks.length ? `${busy.length} at work. ` : ''}${outsideWords(busy)}${machines.length ? `${machines.length - off.length} of ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'} on.` : 'No machine has joined yet.'}`}</p></div></header>
     ${showSteps && html`<${FirstSteps} steps=${steps} project=${projects[0]} />`}
     ${cards.length > 0 && html`<div class="asks">${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} where=${names[a.project]} />`)}</div>`}
     ${(!showSteps || projects.length > 0) && html`<section class="sec"><h2>Projects<span class="grow"></span>${me.owner && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a project</button>`}</h2>
