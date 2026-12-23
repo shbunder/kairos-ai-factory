@@ -304,9 +304,12 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=change)
     def set_area_needs(area: str, needs: list[str], project: str = '') -> Row:
-        """Sets what the tickets of an area need, such as ['xcodebuild'] or ['linux', 'docker']: each ticket
-        of the area takes them over, unless it has needs of its own. [] for none. Only the owner and the
-        orchestrator set it; nothing else of the project's settings changes."""
+        """Sets what the tickets of an area need. A need is a system that a machine reports as its own,
+        `linux` or `macos`, or a program that it has on its path, such as ['xcodebuild'] or ['docker']; a
+        need that no machine reports leaves its tickets waiting. Examples: ['linux'], ['macos'],
+        ['linux', 'docker']. Each ticket of the area takes them over, unless it has needs of its own. []
+        for none. Only the owner and the orchestrator set it; nothing else of the project's settings
+        changes."""
         return projects.set_area(store, who(), here(project), area, needs)
 
     @mcp.tool(annotations=change)
