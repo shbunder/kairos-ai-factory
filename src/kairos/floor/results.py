@@ -1,5 +1,6 @@
 """Results: what a session on a ticket hands in with `finish`, and what Kairos writes for a session that ends
-without one. A session has one result, for its own ticket only, and every result of a ticket is kept.
+without one. A session has one result, for its own ticket only, and every result of a ticket is kept. One that
+is woken up after it ended may hand in a new one: the one before was judged at that end, and stays (`_kept`).
 """
 
 import json
@@ -31,12 +32,25 @@ def commit_of(store: Store, project: str, machine: str, branch: str) -> str:
     return str(row['data'].get('commit', '')) if row else ''
 
 
+def _open(store: Store, id: str) -> bool:
+    """Whether this session has a result that was not judged yet: then it hands in no other."""
+    return store.one('SELECT 1 FROM results WHERE session = ? AND counted = 0', id) is not None
+
+
+def _kept(store: Store, id: str) -> None:
+    """The result of this session's earlier work makes room for a new one: it is kept as `<session>/<number>`,
+    so what is under the session's own id is always its last."""
+    before = store.one("SELECT COUNT(*) AS n FROM results WHERE session LIKE ? || '/%'", id) or {'n': 0}
+    store.run('UPDATE results SET session = ? WHERE session = ?', f'{id}/{before["n"] + 1}', id)
+
+
 def _write(store: Store, one: Row, outcome: str, summary: str, report: str, commit: str = '') -> None:
     at = now()
     sha = commit or commit_of(store, one['project'], one['machine'], one['branch'])
     ticket = store.one(
         'SELECT state FROM tickets WHERE project = ? AND key = ?', one['project'], one['ticket']
     )
+    _kept(store, one['id'])
     store.add(
         'results',
         session=one['id'],
@@ -55,7 +69,8 @@ def _write(store: Store, one: Row, outcome: str, summary: str, report: str, comm
 
 
 def finish(store: Store, who: Who, outcome: str, summary: str, report: str = '') -> Row:
-    """What a session hands in for its ticket, once. The ticket is the session's own: none is named."""
+    """What a session hands in for its ticket, once each time it works. The ticket is the session's own: none
+    is named."""
     if not who.session or who.reads_only or who.scheduled:
         raise Refused('Only a session that works on a ticket hands in a result.')
     one = session(store, who.session)
@@ -63,7 +78,7 @@ def finish(store: Store, who: Who, outcome: str, summary: str, report: str = '')
         raise Refused('This session works on no ticket: it has no result to hand in.')
     if one['state'] in OVER:
         raise Refused('That session is over: its result was written by Kairos.')
-    if store.one('SELECT 1 FROM results WHERE session = ?', one['id']) is not None:
+    if _open(store, one['id']):
         raise Refused('This session has handed in its result already.')
     if outcome not in HANDED:
         raise Refused('The outcome is success or failed.')
@@ -102,10 +117,12 @@ def hold(store: Store, id: str, told: Any) -> None:
 
 def settle(store: Store, one: Row, state: str, why: str, refused: bool) -> None:
     """The result of a session on a ticket when it ends: what its last turn held, when that is a result, else
-    Kairos's could not run, with the reason the turn gave."""
-    if store.one('SELECT 1 FROM results WHERE session = ?', one['id']) is not None:
+    Kairos's could not run, with the reason the turn gave. What a turn held is written once: a session that is
+    woken up and only answers has nothing new."""
+    if _open(store, one['id']):
         return
     kept = json.loads(one['handed'] or '{}')
+    store.set('sessions', {'id': one['id']}, handed='')
     if 'outcome' in kept:
         _write(store, one, kept['outcome'], kept['summary'], kept['report'], kept['commit'])
         return

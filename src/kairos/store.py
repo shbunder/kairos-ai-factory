@@ -172,6 +172,9 @@ GROWN = (
     # see floor/flow.py.
     # Empty: a result from before this column.
     ('results', 'state', "TEXT NOT NULL DEFAULT ''"),
+    # 1 once its session ended with it: it was judged then, and is not judged again when that session is woken
+    # up and ends once more (floor/phases.py, `step_ended`).
+    ('results', 'counted', 'INTEGER NOT NULL DEFAULT 0'),
     # When it was removed; 0: it is there. It can be brought back.
     ('screens', 'removed', 'REAL NOT NULL DEFAULT 0'),
     # The share of the pie the owner gave this project, in percent: all of them together make 100. NULL: none

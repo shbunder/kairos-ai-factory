@@ -159,7 +159,8 @@ def _answer_entry(ask: Row) -> spoken.Entry:
 
 def leave(store: Store, name: str) -> None:
     """One of its keys ended. Only when no key of the machine is left: then its sessions lose theirs, and
-    their tickets are free for another machine. While another key is left, the machine and its work go on."""
+    their tickets are free for another machine, and its open commands could not run. While another key is
+    left, the machine and its work go on."""
     if not _left(store, name):
         return
     with store.change():
@@ -171,6 +172,7 @@ def leave(store: Store, name: str) -> None:
         )
         for one in here:
             _over(store, one['id'], 'ended', 'This machine no longer works for the factory.')
+        commands.left(store, name)
     store.tell('', 'machines')
 
 
