@@ -707,7 +707,10 @@ class Runner:
         if scheduled:
             return self.spaces.for_once(space, job['repo'], job['base'], job['session'])
         if job['branch']:
-            return self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
+            folder = self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
+            # An older hub does not say who builds.
+            self.spaces.guard_main(folder, job['base'], job.get('builds', job['role'] == 'builder'))
+            return folder
         return self.spaces.for_reading(space, job['repo'], job['base'])
 
     def _same_settings(self, space: str, base: str, folder: Path) -> None:
