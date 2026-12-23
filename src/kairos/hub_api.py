@@ -49,7 +49,8 @@ def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
 
     @hub.get('/api/health')
     def health() -> Row:
-        return {'ok': True}
+        # The version says the commit it runs (build_version.py): `make deploy-dev` checks it.
+        return {'ok': True, 'version': __version__}
 
     @hub.post('/api/sign-in')
     def sign_in(told: Json, request: Request) -> JSONResponse:
