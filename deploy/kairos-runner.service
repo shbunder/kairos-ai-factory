@@ -1,11 +1,14 @@
-# Does the work on this machine, under your own Claude Code sign-in: see docs/install.md
+# Does the work on this machine: a system unit, run as the runner's own Linux user, kairos-run, which is not
+# the owner's and is in no group that gives root or docker. See docs/install.md
 [Unit]
 Description=Kairos runner
 After=network-online.target kairos-hub.service
 
 [Service]
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/.local/bin/kairos runner
+User=kairos-run
+Group=kairos-run
+Environment=PATH=/var/lib/kairos-run/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/kairos runner
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=40
@@ -13,4 +16,4 @@ TimeoutStopSec=40
 KillMode=mixed
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target

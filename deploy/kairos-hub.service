@@ -1,15 +1,18 @@
-# The factory itself. Install as your own user, no root needed: see docs/install.md
+# The factory itself: a system unit, run as the hub's own Linux user, kairos-hub, never as the owner.
+# Install it with sudo: see docs/install.md
 [Unit]
 Description=Kairos hub
 After=network-online.target
 
 [Service]
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+User=kairos-hub
+Group=kairos-hub
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
 # Address, Cloudflare Access and the like: see docs/install.md. The file is optional.
-EnvironmentFile=-%h/.config/kairos/hub.env
-ExecStart=%h/.local/bin/kairos hub
+EnvironmentFile=-/etc/kairos/hub.env
+ExecStart=/usr/local/bin/kairos hub
 Restart=on-failure
 RestartSec=3
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target

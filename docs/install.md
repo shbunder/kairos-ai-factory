@@ -1,26 +1,173 @@
 # Install it for good
 
-## The hub and a runner, as services
+## On Linux: the hub and the runner as services, each under a user of its own
 
-On Linux with systemd, as your own user:
+This is the install to use. The hub and the runner each run under a Linux user that is neither you nor each other, so a session can read neither your folder nor the hub's. The steps marked **owner, with sudo** need an administrator's account on the machine: yours, if you are its only user. Steps in a `sudo -iu` shell are typed as the user that shell is for. Nothing here puts a key on a command line.
+
+| Who | Linux user | Keeps |
+|---|---|---|
+| You | your own account, `owner` in the examples | your files, your Claude sign-in, your SSH keys. Nothing of Kairos is kept there |
+| The hub | `kairos-hub`, home `/var/lib/kairos-hub` | the hub's data in `/var/lib/kairos-hub/.kairos`: the database, the keys, the backups |
+| The runner and its sessions | `kairos-run`, home `/var/lib/kairos-run` | the runner's settings with this machine's key, its clones in `/var/lib/kairos-run/kairos`, its own Claude sign-in, its own git key |
+
+The examples use `owner` for your account and `me` for your name on GitHub. Put your own in their place.
+
+### 1. Check the machine (owner, with sudo)
 
 ```sh
-uv tool install git+https://github.com/shbunder/kairos-ai-factory
-git clone https://github.com/shbunder/kairos-ai-factory && cd kairos-ai-factory
-mkdir -p ~/.config/systemd/user && cp deploy/kairos-*.service deploy/kairos-*.timer ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now kairos-hub kairos-backup.timer
-loginctl enable-linger      # keep going when you are not logged in
+uname -s              # Linux
+systemctl --version   # systemd runs the services
+git --version
+command -v uv         # uv installs Kairos; if nothing shows, install uv for your own account first
 ```
 
-Sign in at http://127.0.0.1:7450 with the key in `~/.kairos/owner.key`. Then **Settings**, *Connect a computer*, with *Kairos may start work here* ticked, and:
+Your folder must not be readable by other users. Check it, and close it if it is not:
 
 ```sh
+ls -ld ~              # the line must start with drwx------
+chmod 700 ~           # only if it does not
+```
+
+### 2. Make the two users (owner, with sudo)
+
+```sh
+sudo useradd --system --create-home --home-dir /var/lib/kairos-hub --shell /usr/sbin/nologin kairos-hub
+sudo useradd --system --create-home --home-dir /var/lib/kairos-run --shell /bin/bash kairos-run
+sudo chmod 700 /var/lib/kairos-hub /var/lib/kairos-run
+sudo mkdir -p /etc/kairos
+id kairos-run         # no docker and no sudo in the list of groups
+```
+
+Neither user is given a password, and neither is put in the group `docker`, `sudo` or `adm`.
+
+### 3. Install Kairos once, for both (owner, with sudo)
+
+The program goes to `/opt/kairos` and `/usr/local/bin`, where both users can run it, and not into your folder:
+
+```sh
+sudo env UV_TOOL_DIR=/opt/kairos/tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_INSTALL_DIR=/opt/kairos/python \
+  "$(command -v uv)" tool install git+https://github.com/shbunder/kairos-ai-factory
+kairos --version
+sudo -iu kairos-run kairos --version
+```
+
+Both lines must print the same version. If `kairos` is found in your own folder instead (an install from before this guide), see *Moving an install of today over* below first.
+
+### 4. Get the service files (owner)
+
+```sh
+git clone https://github.com/shbunder/kairos-ai-factory ~/kairos-ai-factory
+sudo cp ~/kairos-ai-factory/deploy/kairos-hub.service ~/kairos-ai-factory/deploy/kairos-runner.service \
+  ~/kairos-ai-factory/deploy/kairos-backup.service ~/kairos-ai-factory/deploy/kairos-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+```
+
+### 5. Start the hub (owner, with sudo)
+
+```sh
+sudo systemctl enable --now kairos-hub kairos-backup.timer
+journalctl -u kairos-hub -n 20 --no-pager
+```
+
+The first start makes your key to sign in and says where it is. It is in `/var/lib/kairos-hub/.kairos/owner.key`, readable by the hub's user only.
+
+To change the hub's settings, for instance the address it is reached at through a tunnel (see *From outside, through Cloudflare* below), write them in `/etc/kairos/hub.env` and run `sudo systemctl restart kairos-hub`.
+
+### 6. Sign in, then take the key off the server (owner, with sudo)
+
+Read the key once, and keep it in your password manager:
+
+```sh
+sudo cat /var/lib/kairos-hub/.kairos/owner.key
+```
+
+Open http://127.0.0.1:7450 in a browser on this machine, or on your own computer through a tunnel, `ssh -L 7450:127.0.0.1:7450 owner@the-machine`, and sign in with the key. Then take the file off the server:
+
+```sh
+sudo rm /var/lib/kairos-hub/.kairos/owner.key
+```
+
+The hub keeps the key in its database and does not make the file again. Only the file goes: the key still works. To get in again when the key is lost, make a new one on the hub's machine, as the hub's user, and sign in with the key it prints:
+
+```sh
+sudo -H -u kairos-hub /usr/local/bin/kairos key owner recovery
+```
+
+The old key keeps working until you end it under **Settings**, *Keys*.
+
+### 7. Connect this machine (owner, in the browser)
+
+In **Settings**, *Connect a computer*, tick *Kairos may start work here*, and copy the key that the page shows. It is shown once.
+
+### 8. Make the runner's own settings (owner, in a shell of the runner's user)
+
+```sh
+sudo -iu kairos-run
 kairos join http://127.0.0.1:7450 --repo 'github.com/me/*'
-systemctl --user enable --now kairos-runner
+exit
 ```
 
-`kairos join` asks for the key. No command takes a key as an option: it would stay in the shell's history, and other users of the machine could read it. Where a command needs one it asks, and what you paste does not show. A script gives it as the input: `kairos join ... < FILE`, with one answer on each line.
+`kairos join` asks for the machine's key. What you paste does not show. It writes `/var/lib/kairos-run/.config/kairos/runner.toml`, which only the runner's user can read. The line `repos` lists what may be worked on here; see the table below.
+
+### 9. Give the runner's user its own Claude sign-in (owner, in a shell of the runner's user)
+
+Install Claude Code for that user, with the command from Anthropic's Claude Code page, so that `claude` is in `/var/lib/kairos-run/.local/bin`. Then sign in there:
+
+```sh
+sudo -iu kairos-run
+claude auth login
+exit
+```
+
+Your own sign-in stays in your own folder. The sessions of this machine use this one.
+
+### 10. Give the runner's user its own way into the repositories (owner, in a shell of the runner's user)
+
+A key with no passphrase, since the runner cannot type one:
+
+```sh
+sudo -iu kairos-run
+ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ''
+cat ~/.ssh/id_ed25519.pub
+exit
+```
+
+Add that public key on GitHub, under *Settings*, *SSH and GPG keys* of an account that is only for the factory, or as a deploy key of each repository. Then, as the runner's user, check it once: `sudo -iu kairos-run ssh -T git@github.com`. The project's address must then be the `git@` form, such as `git@github.com:me/thing.git`.
+
+### 11. Start the runner (owner, with sudo)
+
+```sh
+sudo systemctl enable --now kairos-runner
+```
+
+### 12. See that it works (owner)
+
+```sh
+sudo systemctl status kairos-hub kairos-runner --no-pager
+```
+
+Both must say `active (running)`. In the browser at http://127.0.0.1:7450, the machine's card says: *The sessions on this machine run as a Linux user of its own, not as the owner.*
+
+Then check what a session can reach. A session runs as `kairos-run`, so run the same things as that user. Each of the first three must say `Permission denied`, or for the key `No such file or directory` once step 6 has taken it off. The last must list no `docker` and no `sudo` group:
+
+```sh
+sudo -H -u kairos-run ls /home/owner
+sudo -H -u kairos-run ls /var/lib/kairos-hub
+sudo -H -u kairos-run cat /var/lib/kairos-hub/.kairos/owner.key
+sudo -H -u kairos-run id
+```
+
+Replace `/home/owner` with your own folder. If the first line shows files, your folder is open to other users: go back to step 1.
+
+Then open a project on the page, and start a ticket on it, to see that work goes through the runner.
+
+### What is still open
+
+- **The sessions share one user.** Every session of this machine runs as `kairos-run`, so one session can read the runner's settings with this machine's key (that key takes work and reports on it, and reads no tickets), the keys of the other sessions that are on the machine, and the runner's Claude sign-in and git key. Nothing in this guide stops that. It takes a user for each session, which Kairos does not make yet.
+- A session can push with the runner's git key to every repository that key reaches. Give that key access to the repositories of the factory only.
+- Updating this install is repeating step 3 with `--reinstall --refresh`, then `sudo systemctl restart kairos-hub kairos-runner`. `make install` and `make back` do not do this yet: they work for an install of your own user only (see *A newer version*).
+
+## The runner's settings
 
 `~/.config/kairos/runner.toml` is the machine's own say, and only you change it:
 
@@ -49,7 +196,7 @@ A session is given the list in *What a session gets* in `how-it-works.md`, and n
 
 A variable a project needs that is not on this list is named here, by the owner, in `pass_env`, and then every session on the machine gets it.
 
-A session can do on a machine what its user can. If that user also holds things a session should never reach, make a user of its own for the runner.
+A session can do on a machine what its user can. The guide above gives the runner a user of its own, which holds none of your files, and of the hub's.
 
 On a Mac, run `kairos runner` in a terminal, or from a launch agent.
 
@@ -69,6 +216,63 @@ A machine that reaches GitHub with an SSH key, while the project gives an `https
 A project whose `https` address asks for a sign-in gets the credential helper that the owner's `~/.gitconfig` names for that address (`git config --global credential.helper ...`, or `gh auth setup-git` for GitHub). The runner hands that helper to git and reads nothing else of the file. Without a helper that works there, the project is refused, and its address must be an ssh one (`git@`) with an ssh key. A session can write `~/.gitconfig` too: it runs as the user of the runner.
 
 A machine that starts sessions in Claude's cloud needs `tmux` (`sudo apt install tmux`, `brew install tmux`). Nothing else does. Only a machine whose `runner.toml` lists `"claude-cloud"` under `agents` is offered there: the page does not show the cloud for any other, and only you, on that machine, decide to add it.
+
+## Moving an install of today over, and the way back
+
+*Today's install* runs the hub and the runner as services of your own user (`systemctl --user`), with the hub's data in `~/.kairos`. Nothing here deletes it: the old folders stay where they are until you remove them yourself, and that is what makes the way back possible.
+
+### Move (owner, with sudo, and in a shell of each user)
+
+1. **Let the work finish.** No session should be at work on this machine when you stop the runner. A session that is at work then goes on only from its own folder, and the new runner makes its clones again. Work that matters must be pushed to its branch first.
+2. **Stop the old services, and keep them off**, as your own user:
+
+   ```sh
+   systemctl --user stop kairos-runner kairos-hub
+   systemctl --user disable kairos-runner kairos-hub kairos-backup.timer
+   ```
+
+3. **Copy the hub's data to the hub's user.** The hub is stopped, so the copy is whole:
+
+   ```sh
+   sudo mkdir -p /var/lib/kairos-hub/.kairos
+   sudo cp -a ~/.kairos/. /var/lib/kairos-hub/.kairos/
+   sudo rm -f /var/lib/kairos-hub/.kairos/owner.key ~/.kairos/owner.key
+   sudo chown -R kairos-hub:kairos-hub /var/lib/kairos-hub/.kairos
+   sudo chmod 700 /var/lib/kairos-hub/.kairos
+   ```
+
+   The key to sign in is the one you already have, so the file is taken off both copies. Then do steps 5 and 6 of the guide above: start the hub, and sign in with the key you have.
+4. **Connect this machine again.** Make a new machine key under **Settings**, *Connect a computer*, and do steps 8 to 11 of the guide above. The runner's settings of its own user are new. `~/.config/kairos/runner.toml` of your own account stays where it is, for the way back.
+5. **When the new install has worked for a while**, end the old machine's key under **Settings**, *Keys*. If you will not go back, delete `~/.config/kairos/runner.toml` and `~/.kairos` yourself.
+
+### The way back (owner, with sudo)
+
+This takes the install of today up again. Its data is the one in `~/.kairos`, as it was when you moved. So first copy back what the new install wrote since, or that is lost.
+
+1. **Stop the new services**, the runner first:
+
+   ```sh
+   sudo systemctl disable --now kairos-runner
+   sudo systemctl disable --now kairos-hub kairos-backup.timer
+   ```
+
+2. **Copy the newest data back:**
+
+   ```sh
+   sudo cp -a /var/lib/kairos-hub/.kairos/. ~/.kairos/
+   sudo chown -R "$(id -un):$(id -gn)" ~/.kairos
+   ```
+
+3. **Start the old services again**, the hub first, as your own user:
+
+   ```sh
+   systemctl --user enable --now kairos-hub kairos-backup.timer
+   systemctl --user enable --now kairos-runner
+   ```
+
+4. **See that it works:** the page at http://127.0.0.1:7450 shows the machine on again. A runner that does not come on says why in `journalctl --user -u kairos-runner`.
+
+The copies made by the move, and the system files of the new services in `/etc/systemd/system`, stay where they are until you remove them yourself.
 
 ## Claude Code on a machine that joined
 
@@ -102,7 +306,7 @@ This needs a key for Claude Code. The machine's own key only takes work, and you
    It asks for the machine's key, then for the ID and the secret of the token.
 
    The **plugin** on another machine (see `kairos connect` above) cannot send a service token yet. So it is the one exception to step 2: a second Access application on the same host name, with the policy *Bypass* for the paths `/mcp` and `/api/agent`. Programs go there with a Kairos key of their own; without one they get nothing.
-4. `~/.config/kairos/hub.env`, then `systemctl --user restart kairos-hub`:
+4. `/etc/kairos/hub.env` (owner, with sudo), then `sudo systemctl restart kairos-hub`:
 
 ```sh
 KAIROS_ADDRESS=https://factory.example.com
@@ -119,11 +323,13 @@ With the Access lines, a sign-in at Cloudflare with your address is also your si
 
 ## Copies
 
-`kairos backup FOLDER` copies everything the hub keeps into one file while it runs, and keeps the newest fourteen. The timer does it every night into `~/kairos-backups`. Put that folder on another disk too. To go back: stop the hub, unpack a copy into `~/.kairos`, start the hub.
+`kairos backup FOLDER` copies everything the hub keeps into one file while it runs, and keeps the newest fourteen. The timer does it every night into `/var/lib/kairos-hub/backups`, which only the hub's user can enter, so copy them out with `sudo` to another disk too. To go back, see *The way back* above: it unpacks what the hub keeps into `~/.kairos`.
 
 ## A newer version
 
 An update to this version starts from version 0.2.588, the one before it. A database that an older version opened is refused at the start, in one sentence that names 0.2.588: update to that version first, start its hub once, then start this one. Nothing is written to such a database. A database that 0.2.588 or this version opened is read as it is; what 0.2.588 left in it that this version does not use is taken out when it opens, with its rows kept.
+
+This section is for an install of your own user, as in *Moving an install of today over*. The two-user install of the guide above is updated by its step 3, with `--reinstall --refresh`, and then `sudo systemctl restart kairos-hub kairos-runner`; `make install` does not do that yet.
 
 On the machine of the hub, in a checkout of the main branch that is clean and exactly at `origin/main` (`git switch main && git pull --ff-only`):
 
