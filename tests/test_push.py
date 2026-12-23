@@ -1,6 +1,6 @@
-"""The notices of web push: a question that holds a worker up is sent, once, to each device that turned the
-switch on, while it is open and new. Nothing else is sent. The message is what RFC 8291 says, and the push
-service's key checks out. The routes are the owner's: nobody else turns a switch on."""
+"""The notices of web push: a question or a permission that holds a worker up is sent, once, to each device
+that turned the switch on, while it is open and new. Nothing else is sent. The message is what RFC 8291 says,
+and the push service's key checks out. The routes are the owner's: nobody else turns a switch on."""
 
 import base64
 import json
@@ -104,16 +104,25 @@ def test_a_question_that_holds_a_worker_up_is_sent_once_to_each_device(store: St
     assert len(pipe.sent) == 1
 
 
+def test_a_permission_that_holds_a_worker_up_is_sent_once(store: Store, project: str) -> None:
+    subscribe(store)
+    session(store, 's1')
+    asks.add(
+        store, Who('agent', 's1', 'thing', 's1'), 'thing', 'May it run tests?', '', ['Allow', 'Deny'],
+        kind='permission', session='s1',
+    )  # fmt: skip
+    pipe = Pipe()
+    assert push.send_due(store, pipe) == 1
+    assert push.send_due(store, pipe) == 0
+    assert len(pipe.sent) == 1
+
+
 def test_nothing_else_is_sent(store: Store, project: str) -> None:
     subscribe(store)
     session(store, 's1')
     session(store, 'lead', role='orchestrator')
     asks.add(store, KAIROS, 'thing', 'A sign-in stood in the address?', '', ['Seen'], says='sign_in')
     asks.add(store, Who('agent', 'lead', 'thing', 'lead'), 'thing', 'Which first?', session='lead')
-    asks.add(
-        store, Who('agent', 's1', 'thing', 's1'), 'thing', 'May it run tests?', '', ['Allow', 'Deny'],
-        kind='permission', session='s1',
-    )  # fmt: skip
     pipe = Pipe()
     assert push.send_due(store, pipe) == 0
     assert pipe.sent == []
@@ -176,6 +185,18 @@ def test_a_question_older_than_the_window_is_not_sent(store: Store, project: str
     pipe = Pipe()
     assert push.send_due(store, pipe, at=now() + push.WINDOW + 1) == 0
     assert pipe.sent == []
+
+
+def test_a_permission_notice_says_it_is_a_permission(store: Store, project: str) -> None:
+    device = subscribe(store)
+    session(store, 's1')
+    asks.add(
+        store, Who('agent', 's1', 'thing', 's1'), 'thing', 'May it run tests?', '', ['Allow', 'Deny'],
+        kind='permission', session='s1',
+    )  # fmt: skip
+    pipe = Pipe()
+    push.send_due(store, pipe)
+    assert device.read(pipe.sent[0][2])['title'] == 'Thing: permission'
 
 
 def test_the_notice_is_encrypted_signed_and_says_where_the_question_is(store: Store, project: str) -> None:

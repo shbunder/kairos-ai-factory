@@ -1,8 +1,9 @@
-"""Web push: a question that blocks work reaches the owner's devices that turned the switch on, and no other.
+"""Web push: a question or a permission that blocks work reaches the owner's devices that turned the switch
+on, and no other.
 
-A session that asked the owner a question stops until it is answered, so that question is sent, once to each
-device, while it is still open and new. Nothing else is sent: not a permission, not a question of the
-orchestrator, not one Kairos asks itself. A question answered before its push went out is not sent.
+A session that asked the owner a question or a permission stops until it is answered, so that ask is sent,
+once to each device, while it is still open and new. Nothing else is sent: not a question of the orchestrator,
+not one Kairos asks itself. An ask answered before its push went out is not sent.
 
 The push goes through the browser's own push service. That service sees the address it is sent to and the
 words only as encrypted bytes (RFC 8291); the words are the question and where it is. The hub calls that
@@ -140,10 +141,11 @@ def _vapid(endpoint: str, private: str, public: str) -> str:
 
 
 def _waiting(store: Store, at: float) -> list[Row]:
-    """The questions that block work and are still open: a worker's session asked them, and it is not over.
-    Those of the orchestrator, of a permission, and of Kairos itself are no such question."""
+    """The asks that block work and are still open: a worker's session asked them (a question or a
+    permission), and it is not over. Those of the orchestrator and of Kairos itself are no such ask."""
     rows = store.all(
-        "SELECT a.* FROM asks a JOIN sessions s ON s.id = a.session WHERE a.kind = 'question'"
+        'SELECT a.* FROM asks a JOIN sessions s ON s.id = a.session'
+        " WHERE a.kind IN ('question', 'permission')"
         " AND a.answered IS NULL AND a.at > ? AND s.role != ? AND s.state NOT IN ('ended', 'failed')"
         ' ORDER BY a.at',
         at - WINDOW,
@@ -157,12 +159,13 @@ def _open(store: Store, id: str) -> bool:
 
 
 def _payload(store: Store, ask: Row) -> bytes:
-    """What the notice says. Plain words: the project, the number of the question, and the question itself.
-    The name is cut short, so that the words fit in one record of the encryption."""
+    """What the notice says. Plain words: the project, the number of a question (a permission has none), and
+    the ask itself. The name is cut short, so that the words fit in one record of the encryption."""
     name = projects.get(store, ask['project'])['name'][:60]
+    title = f'{name}: permission' if ask['kind'] == 'permission' else f'{name}: question {ask["number"]}'
     return json.dumps(
         {
-            'title': f'{name}: question {ask["number"]}',
+            'title': title,
             'body': ask['question'],
             'tag': ask['id'],
             'url': f'/p/{ask["project"]}',
@@ -207,7 +210,7 @@ def _send_to(store: Store, send: Sender, ask: Row, device: Row) -> bool:
 
 
 def send_due(store: Store, send: Sender = post, at: float = 0.0) -> int:
-    """Sends each question that blocks work to each device with the switch on, once. Returns how many were
+    """Sends each ask that blocks work to each device with the switch on, once. Returns how many were
     sent. `at`: the moment to judge by; 0 is now."""
     at = at or now()
     sent = 0
