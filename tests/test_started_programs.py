@@ -206,6 +206,7 @@ def _wait_json(file: Path) -> dict[str, str]:
     raise AssertionError(f'{file.name} was not written')
 
 
+@pytest.mark.skipif(shutil.which('tmux') is None, reason='the cloud is reached through tmux')
 def test_the_cloud_window_and_its_tmux_server_have_none_of_the_leaks(stands: Stands, tmp_path: Path) -> None:
     """A window of a cloud session: its program has none of them, and the tmux server it is made by is started
     with what a session is given. A window that a session makes later inherits the server's environment."""
@@ -327,6 +328,9 @@ def test_the_runners_own_git_in_a_session_folder_keeps_the_runners_environment(
     stands.wrap_git()
 
     class Lists(ClaudeCode):
+        def there(self) -> bool:
+            return True  # made up: the test needs no Claude Code on the machine
+
         def others(self, environment: dict[str, str]) -> list:
             return [{'id': 'other-1', 'name': '', 'state': 'working', 'waiting': '', 'folder': str(folder)}]
 

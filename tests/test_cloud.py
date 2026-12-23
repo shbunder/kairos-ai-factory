@@ -523,6 +523,7 @@ def test_words_that_did_not_arrive_yet_keep_the_turn_open() -> None:
     assert over(*first, queued, claude('Done more', 'end_turn'), sent=('Go', 'More'))
 
 
+@tmux
 def test_a_session_does_not_wake_up_in_a_cloud_the_project_left(cloud: Floor) -> None:
     notes = cloud.root / 'sessions' / 'old'
     notes.mkdir(parents=True)

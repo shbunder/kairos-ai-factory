@@ -237,6 +237,9 @@ def test_the_runner_asks_claude_with_the_list_at_its_own_call_sites(
     written: list[dict[str, str]] = []
 
     class Writes(ClaudeCode):
+        def there(self) -> bool:
+            return True  # made up: the test needs no Claude Code on the machine
+
         def state(self, environment: dict[str, str]) -> dict:
             written.append(dict(environment))
             return {}

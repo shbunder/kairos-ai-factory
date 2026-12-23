@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from chrome import Chromium
+from chrome import Chromium, PageServer
 from websockets.sync.client import ClientConnection, connect
 
 from kairos.hub import WEB
@@ -72,7 +72,7 @@ class Probe:
         (folder / 'web').symlink_to(WEB)
         (folder / 'harness.html').write_text(HARNESS)
         handler = functools.partial(_Quiet, directory=str(folder))
-        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+        self.server = PageServer(('127.0.0.1', 0), handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         address, self.release = chromium.new_page()
         self.ws: ClientConnection = connect(address, max_size=None)
