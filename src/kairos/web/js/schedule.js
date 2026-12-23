@@ -37,10 +37,6 @@ function Line({ line, agents, roles, close, save, owner }) {
       ${l.every === 'week' && html`<label class="lab"><span>On</span><select class="field" value=${l.day} onChange=${put('day', Number)}>${DAYS.map((name, i) => html`<option value=${i}>${name}</option>`)}</select></label>`}
       ${l.every === 'month' && html`<label class="lab"><span>On day, 1 to 28</span><input class="field" type="number" min="1" max="28" value=${l.day} onInput=${put('day', Number)} /></label>`}</div>
     <div class="pair"><label class="lab"><span>At, by the clock in ${l.zone}</span><input class="field" type="time" value=${l.at} onInput=${put('at')} /></label></div>`}
-    <div class="pair"><label class="lab"><span>How often</span><select class="field" value=${l.every} onChange=${often}><option value="day">Every day</option><option value="week">Every week</option><option value="month">Every month</option></select></label>
-      ${l.every === 'week' && html`<label class="lab"><span>On</span><select class="field" value=${l.day} onChange=${put('day', Number)}>${DAYS.map((name, i) => html`<option value=${i}>${name}</option>`)}</select></label>`}
-      ${l.every === 'month' && html`<label class="lab"><span>On day, 1 to 28</span><input class="field" type="number" min="1" max="28" value=${l.day} onInput=${put('day', Number)} /></label>`}</div>
-    <div class="pair"><label class="lab"><span>At, by the clock in ${l.zone}</span><input class="field" type="time" value=${l.at} onInput=${put('at')} /></label></div>
     ${commanded ? html`<div class="pair"><label class="lab"><span>At most this many minutes, for all its commands</span><input class="field" type="number" min="1" max="1440" value=${l.minutes} onInput=${put('minutes', Number)} /></label></div>
       <p class="dim">Its minutes are kept on its machine from its start: no Claude session starts there in that time that would take the place. A run that reaches them fails, and its last lines become a finding.</p>`
       : html`<div class="pair"><label class="lab"><span>At most this many minutes</span><input class="field" type="number" min="1" max="1440" value=${l.minutes} onInput=${put('minutes', Number)} /></label>

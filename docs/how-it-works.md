@@ -348,8 +348,9 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
 - A step that is a person, and groups of tickets, come later. A phase with an agent step needs the state's agent.
 - **The page Flow** (project settings, *Flow*): the owner adds, orders and removes phases and their steps, and says where
   a failure goes back to; *Try it* runs a command once, with nothing moved. A ticket shows its phases with each step, every
-  round (result, time, and the report on a click) and one sentence: what runs now and what comes next. The board shows the
-  phases over it with the tickets in each and why they wait (`src/kairos/floor/flow.py`, `src/kairos/web/js/flow.js`).
+  round (result, time, and the report on a click) and one sentence: what runs now and what comes next. The board
+  shows the steps of a phase under the title of its state, and on a ticket the step it is at when there is more than one
+  (`src/kairos/floor/flow.py`, `src/kairos/web/js/flow.js`).
   A round is kept with the state it ran in (`results.state`).
 
 ## The change-over of a project to phases of steps

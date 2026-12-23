@@ -1,5 +1,5 @@
-// The flow of a project (KAI-317): the phases a ticket goes through, with each step and every round of it; the same
-// phases over the board, with the tickets in each and why they wait; and the setup of the phases in the settings.
+// The flow of a project (KAI-317): the phases a ticket goes through, with each step and every round of it; the names
+// of the steps, for the board; and the setup of the phases in the settings.
 import { html, useState, Icon, act, ago, Dialog, Markdown, useData } from './lib.js';
 import { spent } from './time.js';
 
@@ -41,26 +41,14 @@ function Report({ r, n, step, phase, close }) {
     <div class="row"><span class="grow"></span><button class="btn main-act">Close</button></div><//>`;
 }
 
-// The phases over the board: each phase with its tickets, and for each ticket why it waits.
-export function FlowBoard({ project, tickets, base }) {
-  const { states, phases } = project.settings;
-  const names = Object.fromEntries((project.settings.agents || []).map((one) => [one.id, one.name]));
-  const shown = states.filter((s) => phases?.[s.id]);
-  if (!shown.length) return null;
-  return html`<section class="flow-board" aria-label="Flow of the project">${shown.map((state) => {
-    const here = tickets.filter((t) => t.state === state.id);
-    return html`<div class="flow-col" key=${state.id}>
-      <header class="row" style="gap:8px"><h3>${state.title}</h3><span class="faint">${here.length}</span></header>
-      <p class="faint" style="font-size:12px;margin:0">${summary(phases[state.id], names[project.settings.workers[state.id]] || 'Agent')}</p>
-      ${here.map((t) => html`<a class="flow-t" key=${t.key} href=${`${base}/${t.key}`}><span class="mono faint">${t.key}</span><span style="overflow-wrap:anywhere">${t.title}</span>
-        ${(t.why || t.session) && html`<span class="why"><${Icon} name=${t.why?.starts ? 'play' : t.session ? 'bot' : 'lock'} size=${12} /><span>${t.why ? t.why.text : 'At work'}</span></span>`}</a>`)}
-      ${!here.length && html`<p class="faint" style="margin:0">Nothing here</p>`}
-    </div>`;
-  })}</section>`;
+// The steps of a state's phase, each with its kind and its name: its agent, or the first line of its command. None
+// without a phase.
+export function stepsOf({ settings }, state) {
+  const spec = settings.phases?.[state];
+  if (!spec) return [];
+  const agent = (settings.agents || []).find((one) => one.id === settings.workers?.[state])?.name || 'An agent';
+  return steps(spec).map(({ kind, command }) => ({ kind, name: kind === 'agent' ? agent : command.split('\n')[0] }));
 }
-
-// The steps of a phase in words: `Builder, then make check`.
-const summary = (spec, agent) => steps(spec).map((step) => (step.kind === 'agent' ? agent : step.command.split('\n')[0])).join(', then ');
 const steps = (spec) => spec.steps || [{ kind: 'command', ...spec, back: undefined }];
 
 // The phases of the project, set up by the owner: added, ordered, removed, their steps and where a failure goes back.
@@ -70,6 +58,8 @@ const COMMAND = { kind: 'command', command: '', minutes: 30, where: 'ticket', br
 // Each change makes a new settings draft; the page saves it with the rest of the project's settings.
 export const flowOps = {
   add(s, title, agent) {
+    const there = flowOps.named(s, title);
+    if (there) return flowOps.resume(s, there, agent);
     const id = SLUG(title.trim());
     const active = s.states.map((x, n) => [x, n]).filter(([x]) => x.column === 'active');
     const at = active.length ? active[active.length - 1][1] + 1 : s.states.length;
@@ -78,6 +68,20 @@ export const flowOps = {
     const before = active.length ? active[active.length - 1][0].id : id;
     const step = agent ? { kind: 'agent' } : COMMAND;
     return { ...s, states, phases: { ...s.phases, [id]: { steps: [step], back: before } }, workers: { ...s.workers, [id]: agent || s.workers[id] || '' } };
+  },
+  // The state that has this name already, or would get the same id.
+  named: (s, title) => s.states.find((x) => x.id === SLUG(title.trim()) || x.title.toLowerCase() === title.trim().toLowerCase()),
+  // A state in progress that is there gets a phase, and keeps its place and its agent. A failure goes back to the state
+  // in progress before it, or to itself when it is the first.
+  resume(s, { id }, agent) {
+    const before = s.states.slice(0, s.states.findIndex((x) => x.id === id)).filter((x) => x.column === 'active' && !x.owner).at(-1);
+    const works = s.workers[id] || agent;
+    return { ...s, phases: { ...s.phases, [id]: { steps: [works ? { kind: 'agent' } : COMMAND], back: before?.id || id } }, workers: { ...s.workers, [id]: works || '' } };
+  },
+  // Why this name cannot become a phase, or nothing.
+  cannot(s, title) {
+    const there = flowOps.named(s, title);
+    return !there ? '' : there.column !== 'active' ? `${there.title} is not a state in progress, so it cannot have a phase.` : s.phases?.[there.id] ? `${there.title} has a phase already.` : '';
   },
   remove: (s, state) => ({ ...s, phases: Object.fromEntries(Object.entries(s.phases).filter(([id]) => id !== state)) }),
   move(s, state, by) {
@@ -103,9 +107,10 @@ export function FlowSetup({ project, s, set, agents }) {
   const [title, setTitle] = useState('');
   const phased = s.states.filter((x) => s.phases?.[x.id]);
   const change = (next) => set(next);
+  const cannot = title.trim() && flowOps.cannot(s, title);
   const lands = phased.some((x) => steps(s.phases[x.id]).some((step) => step.to));
   const add = () => {
-    if (!title.trim()) return;
+    if (!title.trim() || cannot) return;
     change(flowOps.add(s, title, agents[0]?.id || ''));
     setTitle('');
   };
@@ -114,7 +119,7 @@ export function FlowSetup({ project, s, set, agents }) {
     ${phased.length === 0 && html`<p class="faint">No phase yet: tickets only move by hand.</p>`}
     <div style="display:grid;gap:12px">${phased.map((x, n) => html`<${Phase} key=${x.id} project=${project} s=${s} state=${x} first=${n === 0} last=${n === phased.length - 1} agents=${agents} change=${change} />`)}</div>
     <div class="row" style="margin-top:10px;flex-wrap:wrap"><input class="field" style="width:220px" aria-label="Name of a new phase" placeholder="Name, such as Review" value=${title} onInput=${(e) => setTitle(e.target.value)} onKeyDown=${(e) => e.key === 'Enter' && add()} />
-      <button type="button" class="btn" disabled=${!title.trim()} onClick=${add}><${Icon} name="plus" size=${14} />Add a phase</button></div>
+      <button type="button" class="btn" disabled=${!title.trim() || !!cannot} onClick=${add}><${Icon} name="plus" size=${14} />Add a phase</button>${cannot && html`<span class="c-trouble" style="font-size:12px">${cannot}</span>`}</div>
     ${!lands && phased.length > 0 && html`<p class="faint" style="margin-top:10px">Nothing in this flow lands work.</p>`}
   </section>`;
 }
