@@ -33,7 +33,7 @@ from kairos import (
 )
 from kairos.errors import Refused, missing
 from kairos.floor import phases
-from kairos.floor.ceilings import _check_day
+from kairos.floor.ceilings import _check_day, room_reason
 from kairos.floor.machines import machines
 from kairos.floor.place import _add_session, _check_agent, _pick_machine, _place
 from kairos.floor.rules import _plan_holds
@@ -314,6 +314,9 @@ def _reach(store: Store, who: Who, ask: Row) -> None:
         raise Taken(why)
     if ask['told']:
         return
+    over = store.one('SELECT * FROM sessions WHERE id = ? AND ours = 1', ask['session'])
+    if over is not None and over['state'] in OVER and (why := room_reason(store, who, over)):
+        raise Taken(why)  # waking it would start a builder past its most: not kept to wait for room (KAI-31)
     try:
         hear_answer(store, who, ask)
     except Refused as failed:  # waking it really failed

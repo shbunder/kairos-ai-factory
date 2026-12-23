@@ -42,18 +42,24 @@ def _check_day(store: Store, project: str) -> None:
 
 
 def _check_room(store: Store, who: Who, one: Row) -> None:
-    """A builder that wakes up is a builder start: at its ticket's most it waits. Stop holds it for the owner
-    or the orchestrator to take up, and a review or a landing that wakes up always goes on."""
+    if why := room_reason(store, who, one):
+        raise Refused(why, 409)
+
+
+def room_reason(store: Store, who: Who, one: Row) -> str:
+    """Why a session that wakes up may not start now, '' when it may. A builder that wakes up is a builder
+    start: at its ticket's most it waits. Stop holds it for the owner or the orchestrator to take up, and a
+    review or a landing that wakes up always goes on."""
     project, key = one['project'], one['ticket']
     if not key or one['role'] not in tickets.builder_roles(projects.get(store, project)['settings']):
-        return
+        return ''
     if key not in tickets.at_ceiling(store, project):
-        return
+        return ''
     stopped = tickets.get(store, project, key)['stopped']
     if stopped and _takes_up(store, who):
-        return
+        return ''
     tail = TAKE_UP if stopped else RAISE_TICKET
-    raise Refused(f'{_ticket_full(store, project, key)} {tail}', 409)
+    return f'{_ticket_full(store, project, key)} {tail}'
 
 
 def tell_ceilings(store: Store) -> None:
