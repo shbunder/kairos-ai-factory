@@ -142,7 +142,10 @@ A session in a place outside its machine says so on the ticket: *Runs in Claude'
 **Needs** are plain words: a system (`linux`, `macos`) or a program on the path (`xcodebuild`). An area of the
 project can have needs, and its tickets take them over. A machine only looks for a program and never runs it
 (`src/kairos/needs.py`). A session whose machine lacks a program ends without a failed start, and its ticket goes
-on to a machine that has it.
+on to a machine that has it. Where a Mac and a machine that is no Mac both take the project's repository, a ticket
+says where it can run before it comes to a state where a worker starts: it has needs of its own, where `any` is any
+machine, or its area is listed, where an empty list is any machine (`_check_says_where` in
+`src/kairos/tickets_move.py`).
 
 **A place outside a machine**, such as Claude's cloud, is a place an agent runs through a machine that offers it.
 The owner allows it per worker: *May also work in Claude's cloud*, `cloud` in the agent's settings, off by default.

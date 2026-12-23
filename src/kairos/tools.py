@@ -15,6 +15,7 @@ from kairos import (
     clock,
     decisions,
     docs,
+    needs,
     pace,
     projects,
     proven,
@@ -217,10 +218,11 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         needs: list[str] | None = None,
         project: str = '',
     ) -> Row:
-        """Adds a ticket: type story, bug, finding or task; priority 1 (first) to 5. `key` only when
-        the ticket already had one. Without a state it starts in the backlog. `search` first: no doubles.
-        `needs`: the systems and programs it needs, such as `linux` or `docker`: it starts only where all are
-        (left out, its area's needs count).
+        """Adds a ticket: one whole thing a user can do or notice, with every part it takes (server, app,
+        tests), not a ticket per layer. `type`: story, bug, finding or task; `priority`: 1 (first) to 5. `key`
+        only when it already had one. Without a state it starts in the backlog. `search` first: no doubles.
+        `needs`: the systems and programs it needs, such as `linux` or `docker`: it starts only where all are.
+        ['any'] is any machine; left out, its area's needs count.
 
         A session Kairos started adds in the first state only. Nobody adds in a closed state, or past a
         state's limit.
@@ -237,8 +239,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
 
     @mcp.tool(annotations=change)
     def add_tickets(new: list[dict[str, Any]], project: str = '') -> Row:
-        """Adds many tickets at once, all or none: each with the same fields as `add_ticket`. One that waits
-        for another comes after it in the list."""
+        """Adds many tickets at once, all or none: each as `add_ticket` says, with the same fields: whole
+        things, with their needs. One that waits for another comes after it in the list."""
         me, id = who(), here(project)
         with store.change():
             for one in new:
@@ -267,7 +269,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     ) -> Row:
         """Changes what a ticket says. Only what you give changes. `assignee`: who it is for: an agent's
         id, a person's such as `@owner`, or '' for whoever is next where it stands. `needs`: the systems and
-        programs it needs, instead of its area's; [] for none of its own."""
+        programs it needs, instead of its area's; ['any'] for any machine, [] for none of its own."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
             'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch,
@@ -305,6 +307,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         me = who()
         if not me.session or me.reads_only:
             raise Refused('Only a session that works on a ticket says that its machine lacks a program.')
+        if program == needs.ANY:  # it would free the ticket for this machine again, without end
+            raise Refused('Name the program that is missing, such as docker.')
         floor_sessions.lacks(store, me, program, why)
         return 'Noted: the ticket needs it now, and goes on a machine that has it.'
 
@@ -313,9 +317,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         """Sets what the tickets of an area need. A need is a system that a machine reports as its own,
         `linux` or `macos`, or a program that it has on its path, such as ['xcodebuild'] or ['docker']; a
         need that no machine reports leaves its tickets waiting. Examples: ['linux'], ['macos'],
-        ['linux', 'docker']. Each ticket of the area takes them over, unless it has needs of its own. []
-        for none. Only the owner and the orchestrator set it; nothing else of the project's settings
-        changes."""
+        ['linux', 'docker']. Each ticket of the area takes them over, unless it has needs of its own. An
+        area that is not listed says nothing: list it too, with [] for any machine. Only the owner and
+        the orchestrator set it; nothing else of the project's settings changes."""
         return projects.set_area(store, who(), here(project), area, needs)
 
     @mcp.tool(annotations=change)

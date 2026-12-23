@@ -1,7 +1,9 @@
 """Moving a ticket from one state to the next: what must hold, and what is sent back."""
 
-from kairos import crew, landed, projects
+from kairos import crew, landed, needs, projects
 from kairos.errors import Refused
+from kairos.floor.machines import machines
+from kairos.floor.scene import _takes
 from kairos.store import Row, Store, now
 from kairos.tickets import (
     LATELY,
@@ -53,6 +55,8 @@ def move(
         enters(store, asked or who, project, key, ticket['state'], state)
         if target['column'] == 'active' and (waits := open_blockers(store, project, ticket)):
             raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
+        if asked is None:  # Kairos that starts a session on it goes on: it asks for no more than was asked
+            _check_says_where(store, who, project, settings, ticket, state)
         if target['column'] == 'closed':
             _check_closes(store, who, project, ticket, state, why, settings)
         actor = asked or who
@@ -67,6 +71,58 @@ def move(
         note(store, project, key, 'move', text, asked or who, why, state=target['title'])
     store.tell(project, 'tickets')
     return get(store, project, key)
+
+
+def _check_says_where(
+    store: Store, who: Who, project: str, settings: Row, ticket: Row, state: str, new: bool = False
+) -> None:
+    """A ticket that comes to where a worker starts says where it can run (`needs.said`), when the machines of
+    the project differ in system: else it starts on one that cannot do it. A ticket that is there already, or
+    comes back from a state in progress, is not held, and neither is one for a person. `new`: it is added
+    there, so it has no state yet and its key may be unknown to who asks."""
+    workers = settings['workers']
+    if who.kind == KAIROS.kind or not workers.get(state) or crew.is_person(ticket.get('assignee', '')):
+        return
+    active = {s['id'] for s in settings['states'] if s['column'] == 'active'}
+    if not new and (workers.get(ticket['state']) or ticket['state'] in active):
+        return
+    if needs.said(settings, ticket) or not _systems_differ(store, project):
+        return
+    raise Refused(_say_where(store, who, settings, ticket, new), 409)
+
+
+def _systems_differ(store: Store, project: str) -> bool:
+    """Whether a Mac and a machine that is no Mac both take the project's repository. Read from what each says
+    it is (`system`): the words of `has` are only those that somebody named, so they show no difference where
+    nobody named a need. Two kinds of Linux are one system here; a program one lacks is found by
+    `missing_program`."""
+    repo = projects.get(store, project)['repo']
+    told = [m['report'].get('system', '') for m in machines(store) if _takes(m, repo)]
+    return len({system.lower().startswith('macos') for system in told if system}) > 1
+
+
+def _say_where(store: Store, who: Who, settings: Row, ticket: Row, new: bool) -> str:
+    """What to set, for who asks: the page has no field for it, and only the owner and the orchestrator set
+    what an area needs."""
+    area = ticket.get('area', '')
+    text = (
+        f'{"This ticket" if new and not ticket["key"] else ticket["key"]} does not say where it can run, and'
+    )
+    text += ' the machines of this project have different systems: '
+    if _is_somebody(who):
+        first = f'add it in {settings["states"][0]["title"]} first, and ' if new else ''
+        whom = 'the orchestrator' if who.owner else 'the owner'
+        text += f"{first}ask {whom} to set its needs, such as ['macos'], or ['any'] for any machine"
+        return text + (f', or to list its area {area}, which is not listed.' if area else '.')
+    how = 'give it `needs` as you add it' if new else 'set its `needs` with edit_ticket'
+    text += f"{how}, such as ['macos'], or ['any'] for any machine"
+    if not area:
+        return text + '.'
+    if _is_lead(store, who):
+        return (
+            text + f'; or list its area {area}, which is not listed, with set_area_needs: [] is any machine.'
+        )
+    return text + f'. Its area {area} is not listed: only the owner and the orchestrator list one.'
 
 
 def _stuck(ticket: Row) -> bool:
