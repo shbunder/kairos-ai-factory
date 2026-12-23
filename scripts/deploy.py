@@ -234,16 +234,20 @@ def prod(args: list[str]) -> None:
             print(f'The live hub already answers for {commit[:7]}. Nothing was changed.')
             return
         before = _live_before(live)
+        if before[0] == 'container':
+            _check_backup_free(live)  # refused here, before the runner or the hub is changed
         if not _install(['install', *args]):
             raise Stop(
                 'The runner here was not updated, so the live hub did not move. Nothing of the hub changed.'
             )
+        # Outside the try: a failure here has parked nothing, so there is nothing for _back to put back.
+        parked = _park(live) if before[0] == 'container' else False
         try:
             _move(live, image, before)
             if not _wait_answer(live.port, expected, HEALTH_WAIT):
                 raise Stop(f'The live hub does not answer with {expected} within a minute.')
         except Stop as failed:
-            answers = _back(live, before)
+            answers = _back(live, before, parked)
             raise Stop(f'{failed} {answers} The data is not changed back.') from None
         if before[0] == 'container':
             _remove(_backup(live))  # the one it took the place of: it is not needed once the new one answers
@@ -251,11 +255,14 @@ def prod(args: list[str]) -> None:
         print(f'The live hub runs {commit[:7]} ({expected}) on {live.data}, and answers for it.')
 
 
-def _back(live: Place, before: tuple[str, str | None]) -> str:
-    """Puts the version before back: the runner first, then the hub it ran. Says how it went."""
+def _back(live: Place, before: tuple[str, str | None], parked: bool) -> str:
+    """Puts the version before back: the runner first, then the hub it ran. Says how it went. A container that
+    was not parked is still the one running, so it is not touched."""
     kind, _ = before
-    _remove(live.name)
     notes = [] if _install(['back']) else ['The runner here did not go back: run make back by hand.']
+    if kind == 'container' and not parked:
+        return ' '.join([*notes, 'The live hub from before was not stopped, so it runs as it did.'])
+    _remove(live.name)
     if kind == 'container':
         answers = _put_back(live, parked=True)
     elif kind == 'service':
@@ -276,11 +283,10 @@ def _said_back(had_one: bool, answers: bool, what: str) -> str:
 
 
 def _move(live: Place, image: str, before: tuple[str, str | None]) -> None:
-    """The live hub moves to the container, on the same data. The old one is kept, stopped, for a put back."""
+    """The live hub moves to the container, on the same data. The old container was parked before (`_park`);
+    the systemd service, when it ran, is stopped here."""
     kind, _ = before
-    if kind == 'container':
-        _park(live)
-    elif kind == 'service':
+    if kind == 'service':
         _systemctl('disable', '--now', SERVICE)  # it must not start again at a boot, beside the container
     _start(live, image)
 
@@ -335,14 +341,20 @@ def _start(place: Place, image: str) -> None:
     _docker(*args, image)
 
 
+def _check_backup_free(place: Place) -> None:
+    """Refuses while a container of an earlier deploy sits under the backup name, before anything changes."""
+    if _inspect(_backup(place)) is not None:
+        raise Stop(
+            f'{_backup(place)} is left from an earlier deploy: remove it with docker rm, then run again. '
+            'Nothing was changed.'
+        )
+
+
 def _park(place: Place) -> bool:
     """Stops the place's container and keeps it under the backup name. True when there was one to keep."""
     if _inspect(place.name) is None:
         return False
-    if _inspect(_backup(place)) is not None:
-        raise Stop(
-            f'{_backup(place)} is left from an earlier deploy: remove it with docker rm, then run again.'
-        )
+    _check_backup_free(place)
     _docker('stop', place.name)
     _docker('rename', place.name, _backup(place))
     return True

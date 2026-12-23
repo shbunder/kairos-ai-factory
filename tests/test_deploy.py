@@ -5,6 +5,7 @@ The rules are plain functions, so they are tested by calling them. Two tests run
 reached. Nothing here starts a container, reads the live data, or touches a service.
 """
 
+import contextlib
 import fcntl
 import importlib.util
 import subprocess
@@ -200,3 +201,96 @@ def test_the_make_targets_run_the_script() -> None:
     assert 'deploy-dev:' in makefile
     assert 'python3 scripts/deploy.py dev' in makefile
     assert 'python3 scripts/deploy.py prod $(ARGS)' in makefile
+
+
+OLD = deploy.version_of(11, 'bbbbbbb')  # the version the live hub answers with before the deploy
+
+
+def _run_prod(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, containers: dict[str, str], *, start_fails: bool
+):
+    """Runs `deploy.prod` with docker, the runner, the answers and the dev hub stood in. `containers` maps a
+    container's name to its image. Returns what was asked of docker and of the runner, in order, and the
+    error prod raised (or None)."""
+    asked: list[tuple[str, ...]] = []
+    installs: list[list[str]] = []
+    for name in ('KAIROS_DEV_NAME', 'KAIROS_LIVE_NAME', 'KAIROS_LIVE_PORT'):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('KAIROS_LIVE_DATA', str(tmp_path / 'live-data'))
+    monkeypatch.setenv('KAIROS_LIVE_ENV', str(tmp_path / 'no-settings.env'))
+
+    def fake_inspect(name: str) -> dict[str, object] | None:
+        image = containers.get(name)
+        return None if image is None else {'running': True, 'image': image, 'commit': COMMIT}
+
+    def fake_docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        asked.append(args)
+        if args[0] == 'run' and start_fails:
+            raise deploy.Stop('docker run failed: the new hub does not start.')
+        return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+
+    monkeypatch.setattr(deploy, '_locked', lambda: contextlib.nullcontext())
+    monkeypatch.setattr(deploy, '_docker_answers', lambda: None)
+    monkeypatch.setattr(deploy, '_git', lambda *args, **kwargs: COMMIT if args[0] == 'rev-parse' else '')
+    monkeypatch.setattr(deploy, '_target', lambda: (COMMIT, EXPECTED, f'{deploy.IMAGE}:{COMMIT[:7]}'))
+    monkeypatch.setattr(deploy, '_seen', lambda place: deploy.Seen(True, COMMIT, EXPECTED))
+    monkeypatch.setattr(deploy, '_inspect', fake_inspect)
+    monkeypatch.setattr(deploy, '_answer', lambda port: OLD)
+    monkeypatch.setattr(deploy, '_wait_answer', lambda port, want, wait: True)
+    monkeypatch.setattr(deploy, '_prune', lambda: None)
+    monkeypatch.setattr(deploy, '_docker', fake_docker)
+    monkeypatch.setattr(deploy, '_install', lambda args: installs.append(args) or True)
+    monkeypatch.setattr(deploy, '_systemctl', lambda *args: 0)
+    failed: Exception | None = None
+    try:
+        deploy.prod([])
+    except deploy.Stop as stop:
+        failed = stop
+    return asked, installs, failed
+
+
+def test_a_leftover_backup_refuses_before_the_live_hub_or_runner_is_touched(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The live hub runs the old version and a container of an earlier deploy is left under the backup name:
+    prod refuses at once. The live container is not stopped, removed or renamed, the runner is not installed,
+    so the old version keeps running (the regression: it was removed and the leftover put in its place)."""
+    asked, installs, failed = _run_prod(
+        monkeypatch,
+        tmp_path,
+        {
+            'kairos-live': 'kairos-hub:old',
+            'kairos-live-before': 'kairos-hub:older',
+            'kairos-dev': 'kairos-hub:x',
+        },
+        start_fails=False,
+    )
+    assert failed is not None and 'kairos-live-before' in str(failed) and 'Nothing was changed' in str(failed)
+    assert installs == []
+    assert asked == []
+
+
+def test_a_new_hub_that_does_not_start_puts_the_parked_one_back(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The old container is parked by this run, the new one does not start: the new one is removed and the
+    parked one takes the live name again (the only container removed is the new one)."""
+    asked, installs, failed = _run_prod(
+        monkeypatch,
+        tmp_path,
+        {'kairos-live': 'kairos-hub:old', 'kairos-dev': 'kairos-hub:x'},
+        start_fails=True,
+    )
+    assert failed is not None and 'does not start' in str(failed)
+    assert installs == [['install'], ['back']]
+    assert [call[:2] for call in asked] == [
+        ('stop', 'kairos-live'),
+        ('rename', 'kairos-live'),
+        ('run', '-d'),
+        ('rm', '-f'),  # the new one, taken away by the put back
+        ('rm', '-f'),  # and again by the put back itself: harmless, nothing else is removed
+        ('rename', 'kairos-live-before'),
+        ('start', 'kairos-live'),
+    ]
+    assert asked[3] == asked[4] == ('rm', '-f', 'kairos-live')
+    assert asked[5] == ('rename', 'kairos-live-before', 'kairos-live')

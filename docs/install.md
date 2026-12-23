@@ -216,7 +216,7 @@ make deploy-prod ARGS="--wait 10"
 
 It puts the image that the dev hub runs on the live hub, without a build of the hub or a test of it:
 
-1. It refuses unless the dev hub runs and answers for origin/main, and this folder is at origin/main and clean.
+1. It refuses unless the dev hub runs and answers for origin/main, and this folder is at origin/main and clean. It also refuses when a container called `kairos-live-before` is left from an earlier deploy: remove it with `docker rm`, then run again. Every refusal comes before the runner or the hub is changed.
 2. It installs the runner of this machine on that commit, with `scripts/install.py install`: the same hold, the same `--wait` and `--go-on`, and the data copied first. That step builds the runner's program and runs `make check`, as `make install` does.
 3. It moves the live hub to the image, on the same data folder, address and settings (`~/.config/kairos/hub.env`), and on port 7450. The live hub is then a container called `kairos-live`. The old container is kept, stopped, until the new one answers.
 4. It checks that the new live hub answers and says the commit. If not, it puts the version before back: the old container, or the systemd service, and the runner with `install.py back`. The data is not changed back, and the command says so.
@@ -227,6 +227,8 @@ It puts the image that the dev hub runs on the live hub, without a build of the 
 make deploy-dev                       # the dev hub runs origin/main and answers
 make deploy-prod ARGS="--wait 10"     # the live hub moves, as above
 ```
+
+**Not proven yet:** the move from the service has not been run on a machine. The builder had no systemd user session to run it under, and used throwaway names with no service, so the step that stops and disables `kairos-hub`, and its way back, are only read, not run. The first real move is the one to watch.
 
 The service is stopped and disabled by the move, and its unit file stays. Its way back, if the new hub does not answer, is what `deploy-prod` does by itself: the service starts again, and the runner goes back with `make back`. Later, by hand, to put the service back after a move that went through:
 
