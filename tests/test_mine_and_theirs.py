@@ -13,8 +13,9 @@ ONE = {'a': 1, 'most': {'building': 4, 'built': 2}, 'agents': [{'id': 'builder'}
 
 
 def _run(call: str) -> Any:
-    program = f"""import {{ newest, changed, both }} from {json.dumps((WEB / 'js' / 'mine.js').as_uri())};
-      console.log(JSON.stringify({call}));"""
+    # The file's own text, not an import of it: Node before 22 takes a .js file without a package.json for the
+    # old kind of module.
+    program = f'{(WEB / "js" / "mine.js").read_text()}\nconsole.log(JSON.stringify({call}));'
     done = subprocess.run(
         ['node', '--input-type=module'], input=program, capture_output=True, text=True, check=True
     )

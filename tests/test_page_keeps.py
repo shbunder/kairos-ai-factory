@@ -321,8 +321,9 @@ def test_the_schedule_asks_each_thing_once(page: Callable[..., HubPage]) -> None
 
 def test_every_icon_the_page_names_is_in_its_set() -> None:
     """One that is not is drawn as a window."""
-    icons = json.dumps((WEB / 'vendor' / 'icons.js').as_uri())
-    program = f"import {{ ICONS }} from {icons}; console.log(Object.keys(ICONS).join(' '))"
+    # The file's own text, not an import of it: see test_mine_and_theirs.
+    icons = (WEB / 'vendor' / 'icons.js').read_text()
+    program = f"{icons}\nconsole.log(Object.keys(ICONS).join(' '))"
     known = subprocess.run(
         ['node', '--input-type=module'], input=program, capture_output=True, text=True, check=True
     )
