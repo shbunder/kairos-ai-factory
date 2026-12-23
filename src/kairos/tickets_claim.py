@@ -26,13 +26,14 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
         check_for_a_person(store, asked or who, project, ticket, session)
         settings = projects.get(store, project)['settings']
         theirs = store.one('SELECT * FROM sessions WHERE id = ?', session)
+        # Whose it is comes first: a member is told that it is somebody else's.
+        if who.session is None and who.bound:
+            _check_theirs(store, who, session, theirs)
         _check_can_have_one(who, project, theirs)
         if theirs and theirs['ours'] and theirs['ticket'] not in (None, key):
             raise Refused(
                 f'{theirs["ticket"]} is the ticket this session was started on, and it keeps it.', 409
             )
-        if who.session is None and who.bound:
-            _check_theirs(store, who, session, theirs)
         left = [] if theirs and theirs['ours'] else _held(store, session, project, key)
         if any(not who.sees(one['project']) for one in left):
             raise Refused('That session works on another project.', 403)
