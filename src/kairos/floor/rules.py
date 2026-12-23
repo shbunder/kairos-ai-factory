@@ -442,7 +442,8 @@ def _recent(store: Store, ticket: Row) -> list[Row]:
     """The newest sessions on a ticket, at most RETRIES + 1 of them, with the phase each ended in and the
     result each handed in or Kairos wrote."""
     return store.all(
-        'SELECT s.role, s.state, s.failed_for, s.updated, s.waiting, s.phase, r.outcome FROM sessions s'
+        'SELECT s.role, s.state, s.failed_for, s.updated, s.waiting, s.phase, s.crossed, r.outcome'
+        ' FROM sessions s'
         ' LEFT JOIN results r ON r.session = s.id'
         ' WHERE s.project = ? AND s.ticket = ? ORDER BY s.started DESC, s.rowid DESC LIMIT ?',
         ticket['project'],
@@ -454,11 +455,13 @@ def _recent(store: Store, ticket: Row) -> list[Row]:
 def _could_not_run(row: Row) -> bool:
     """A session that ended for a cause that can pass by itself (RETRY_PASSES) and handed in no result of its
     own: Kairos wrote its result, that it could not run. A session that handed in a result, success or failed,
-    is the work itself: it is never tried again by Kairos."""
+    is the work itself: it is never tried again by Kairos. A session that ran through the change-over keeps
+    the old rules: no result of its is written, so it is no 'could not run' either (changeover.py)."""
     return (
         row['state'] == 'failed'
         and row['failed_for'] in RETRY_PASSES
         and row['outcome'] not in results.HANDED
+        and not row['crossed']
     )
 
 

@@ -370,7 +370,10 @@ def create(
     prefix = re.sub(r'[^A-Z]', '', name.upper())[:4] or id[:3].upper()
     chosen = _settings(who, settings or {}, {**DEFAULTS, 'prefix': prefix}, new=True)
     with store.change():
-        store.add('projects', id=id, name=name, about=about, repo=repo, settings=chosen, created=now())
+        # A project that is added starts on phases of steps; only one that was there before is changed over.
+        store.add(
+            'projects', id=id, name=name, about=about, repo=repo, settings=chosen, created=now(), flow='steps'
+        )
         shares.give(store, id, shares.TOTAL / len(shares.of(store)))  # an equal part of the pie
         _note_sign_in(store, id, given)
         store.add(

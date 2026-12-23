@@ -13,6 +13,7 @@ from kairos import (
     asks,
     bring,
     byhand,
+    changeover,
     clock,
     crew,
     decisions,
@@ -121,6 +122,28 @@ def _share_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def share(project: str, told: Json, who: Who = owner) -> Row:
         shares.set_by(store, who, project, only(told, {'share': float}).get('share'))
         return {'shares': floor_handout.report(store)}
+
+
+def _changeover_routes(hub: FastAPI, store: Store, door: Door) -> None:
+    """The change-over of a project to phases of steps: the table the owner sees, the switch on it, and its
+    undo (changeover.py)."""
+    owner = _owner(door)
+
+    @hub.get('/api/projects/{project}/changeover')
+    def changeover_table(project: str, who: Who = owner) -> Row:
+        """What the change-over of the project would be now, state by state, with its digest."""
+        return changeover.table(store, project)
+
+    @hub.post('/api/projects/{project}/changeover')
+    def changeover_do(project: str, told: Json, who: Who = owner) -> Row:
+        """The owner switches the project on the table it was shown (`shown`: its digest), or takes it back
+        (`do`: switch or undo)."""
+        given = only(told, {'do': str, 'shown': str})
+        if given.get('do') == 'undo':
+            return changeover.undo(store, who, project)
+        if given.get('do') == 'switch':
+            return changeover.switch(store, who, project, given.get('shown', ''))
+        raise Refused('do is switch or undo.')
 
 
 def _command_routes(hub: FastAPI, store: Store, door: Door) -> None:

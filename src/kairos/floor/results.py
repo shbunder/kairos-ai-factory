@@ -105,6 +105,9 @@ def settle(store: Store, one: Row, state: str, why: str, refused: bool) -> None:
     if 'outcome' in kept:
         _write(store, one, kept['outcome'], kept['summary'], kept['report'], kept['commit'])
         return
+    # It ran through the change-over: it keeps the old rules, and ending is no 'could not run'.
+    if one['crossed']:
+        return
     could_not_run(store, one, state, kept.get('missing') or why, refused)
 
 
