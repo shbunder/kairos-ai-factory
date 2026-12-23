@@ -13,10 +13,10 @@ import pytest
 from conftest import REPO, Hub, People
 from test_boundaries import call
 
-from kairos import asks, floor, projects, proven, tickets, tickets_move, tickets_write
+from kairos import asks, floor, projects, proven, tickets, tickets_claim, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import board as floor_board
-from kairos.floor import handout, rules
+from kairos.floor import handout, rules, shared
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import orchestrator as floor_orchestrator
 from kairos.floor import sessions as floor_sessions
@@ -598,7 +598,7 @@ def test_what_a_session_does_in_the_course_of_its_work_wakes_nobody(store: Store
     on(store)
     id, builder = working_session(store)
     tickets_write.comment(store, builder, project, 'T-1', 'Halfway there')
-    tickets_move.move(store, builder, project, 'T-1', 'built', 'All tests pass')
+    tickets_move.by_phase(store, project, 'T-1', 'building', 'built', 'All tests pass')
     floor_sessions.heard(store, 'box', id, {'lines': [{'kind': 'said', 'text': 'Built it.'}]})
     floor_sessions.heard(
         store, 'box', id, {'state': 'idle'}
@@ -618,7 +618,9 @@ def test_what_a_session_does_in_the_course_of_its_work_wakes_nobody(store: Store
     for line in (
         'Session "builder T-1" | commented | ticket: "T-1" | text: "Halfway there"',
         'Session "a laptop" | asked the owner a question',
-        'Session "builder T-1" | moved a ticket | ticket: "T-1" | state: "Built" | text: "All tests pass"',
+        # The phase's move to Built, with the sentence of its step as the proof. It was once told as an
+        # agent's move; the sentence could not be told as Kairos's own words, so the move came out as unknown.
+        'Kairos | moved a ticket | ticket: "T-1" | state: "Built" | proof: "All tests pass"',
         'Session "builder T-1" | stopped | ticket: "T-1" | role: "builder" | text: "Built it."',
         'Kairos | started a session | ticket: "T-1" | role: "reviewer" | machine: "Box"',
         'Session "a laptop" | commented | ticket: "T-1" | text: "Seen from a laptop"',
@@ -649,15 +651,17 @@ def test_a_session_that_fails_wakes_the_orchestrator(store: Store, project: str)
     assert line in told(store)[0]
 
 
-def test_a_close_that_kairos_refused_wakes_the_orchestrator(store: Store, project: str) -> None:
+def test_a_close_by_hand_that_kairos_refuses_is_said_on_the_ticket(store: Store, project: str) -> None:
+    """Replaces the test that an agent's refused close wakes the orchestrator: an agent no longer closes a
+    ticket (KAI-333). Only a person's refused close is checked here, and only its reason on the ticket."""
     box(store)
-    add(store, 'T-1')
-    on(store)
-    _, builder = working_session(store)
+    add(store, 'T-1', 'building', branch='story/T-1')
+    hand_session(store)
+    tickets_claim.claim(store, OWNER, 'thing', 'T-1', 'hand')
+    by_hand = Who('agent', 'a laptop', 'thing', 'hand')  # a session opened by hand: the person at work
     with pytest.raises(Refused, match='T-1 does not close'):
-        proven.move(store, builder, project, 'T-1', 'done', 'All checks passed')
-    assert floor_orchestrator.wake(store) == [project]
-    assert 'Session "builder T-1" | wanted to close a ticket, and Kairos said no' in told(store)[0]
+        proven.move(store, by_hand, project, 'T-1', 'done', 'All checks passed')
+    assert tickets.get(store, project, 'T-1')['unproven']['why'] == 'No machine sees its branch story/T-1.'
 
 
 def owner_moves(store: Store) -> None:
@@ -843,8 +847,8 @@ def test_a_ticket_moved_back_while_its_session_still_runs_gets_no_second_session
     box(store)
     add(store, 'T-1')
     on(store)
-    _, builder = working_session(store)
-    tickets_move.move(store, builder, project, 'T-1', 'ready', 'I cannot do this')
+    working_session(store)
+    tickets_move.move(store, OWNER, project, 'T-1', 'ready', 'I cannot do this')
     assert tickets.get(store, project, 'T-1')['session'] is None
     assert rounds(store, 3) == [] and sessions(store) == [('T-1', 'builder')]
 
@@ -853,15 +857,13 @@ def test_a_ticket_its_session_handed_on_goes_to_the_next_agent(store: Store, pro
     box(store)
     add(store, 'T-1')
     on(store)
-    id, builder = working_session(store)
-    tickets_move.move(store, builder, project, 'T-1', 'built', 'It works')
+    id, _ = working_session(store)
+    tickets_move.by_phase(store, project, 'T-1', 'building', 'built', 'It works')  # Kairos moves it
     floor_sessions.end(store, id, 'ended')
     assert floor_orchestrator.wake(store) == []  # the ordinary course of the work
     assert rounds(store, 2) == ['thing/T-1'] and sessions(store)[-1] == ('T-1', 'reviewer')
     reviewer = tickets.get(store, project, 'T-1')['session']
-    tickets_move.move(
-        store, Who('agent', 'reviewer T-1', project, reviewer), project, 'T-1', 'building', 'No'
-    )
+    tickets_move.by_phase(store, project, 'T-1', 'built', 'building', 'No')  # the review found a problem
     floor_sessions.end(store, reviewer, 'ended')
     assert rounds(store, 2) == ['thing/T-1'] and sessions(store)[-1] == ('T-1', 'builder')
 
@@ -925,3 +927,44 @@ def test_a_session_whose_ticket_is_closed_did_not_leave_it(store: Store, project
     floor_sessions.end(store, id, 'ended')
     assert not store.one("SELECT 1 FROM activity WHERE kind = 'left'")
     assert floor_orchestrator.wake(store) == []
+
+
+def hand_session(store: Store, id: str = 'hand') -> None:
+    """A session the owner opened by hand, that the machine of the factory sees and that is still open."""
+    seen = {'id': id, 'state': 'working', 'repo': 'github.com/someone/thing'}
+    floor_sessions.report(store, 'box', {**BOX, 'sessions': [seen]})
+
+
+def test_a_session_opened_by_hand_gives_its_ticket_to_the_reviewer_while_it_stays_open(
+    store: Store, project: str
+) -> None:
+    box(store)
+    add(store, 'T-1', 'building')
+    hand_session(store)
+    tickets_claim.claim(store, OWNER, 'thing', 'T-1', 'hand')
+    by_hand = Who('agent', 'a laptop', 'thing', 'hand')  # the session the owner opened by hand moves it
+    tickets_move.move(store, by_hand, 'thing', 'T-1', 'built', 'It passes')
+    assert tickets.get(store, project, 'T-1')['session'] is None  # the reviewer is next: nobody keeps it
+    on(store)
+    assert rounds(store, 2) == ['thing/T-1']  # Kairos starts the reviewer while the session is still open
+    ticket = tickets.get(store, project, 'T-1')
+    (reviewer,) = [row for row in store.all('SELECT * FROM sessions') if row['role'] == 'reviewer']
+    assert (ticket['state'], ticket['session']) == ('built', reviewer['id'])
+    assert shared.session(store, 'hand')['state'] == 'working'
+    assert shared.session(store, 'hand')['ticket'] is None
+
+
+def test_a_session_opened_by_hand_keeps_its_ticket_when_it_moves_it_within_its_own_work(
+    store: Store, project: str
+) -> None:
+    box(store)
+    add(store, 'T-1', 'built')
+    hand_session(store)
+    tickets_claim.claim(store, OWNER, 'thing', 'T-1', 'hand')
+    by_hand = Who('agent', 'a laptop', 'thing', 'hand')
+    tickets_move.move(
+        store, by_hand, 'thing', 'T-1', 'building', 'Repair it'
+    )  # a builder is next: its own work
+    assert tickets.get(store, project, 'T-1')['session'] == 'hand'
+    on(store)
+    assert rounds(store, 2) == []  # nothing else starts on it: the session keeps the ticket

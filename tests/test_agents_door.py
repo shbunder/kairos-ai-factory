@@ -194,8 +194,10 @@ def test_a_session_of_the_factory_needs_to_say_nothing_about_itself(
     assert (ask['session'], ask['by'], ask['options']) == (id, 'builder T-1', ['Navy', 'Sky'])
     with pytest.raises(ToolError, match='Only the owner and the orchestrator'):
         use(address, key, 'start_session', key='T-1')
-    use(address, key, 'move_ticket', key='T-1', state='built', why='The test passes')
-    assert tickets.get(store, project, 'T-1')['state'] == 'built'
+    before = tickets.get(store, project, 'T-1')['state']
+    with pytest.raises(ToolError, match='An agent does not move it'):
+        use(address, key, 'move_ticket', key='T-1', state='built', why='The test passes')
+    assert tickets.get(store, project, 'T-1')['state'] == before
 
 
 def test_nobody_uses_the_tools_without_a_key(address: str) -> None:

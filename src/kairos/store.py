@@ -117,6 +117,23 @@ CREATE TABLE IF NOT EXISTS lead_questions (
   id TEXT PRIMARY KEY, project TEXT NOT NULL, asker TEXT NOT NULL, question TEXT NOT NULL,
   read_hash TEXT NOT NULL, woke INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL,
   told REAL, answer TEXT, answered REAL);  -- told: when it was put to the orchestrator; NULL while it waits
+-- What a session on a ticket ends with: handed in with `finish`, or written by Kairos as could not run. One a
+-- session, kept with its ticket. `commit_sha`: the commit of its branch on its machine, as last reported.
+CREATE TABLE IF NOT EXISTS results (
+  session TEXT PRIMARY KEY, project TEXT NOT NULL, ticket TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
+  machine TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
+  report TEXT NOT NULL DEFAULT '', commit_sha TEXT NOT NULL DEFAULT '', at REAL NOT NULL,
+  seconds REAL NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS results_by_ticket ON results (project, ticket, at);
+-- The change-over of a project from its old rules to phases of steps (see changeover.py). One a switch or an
+-- undo: `shown_table` is the table the owner was shown, as the switch was made on it; `phases_before`
+-- holds the phases it replaced.
+-- `state`: live while it stands, undone once it was taken back.
+CREATE TABLE IF NOT EXISTS changeovers (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, state TEXT NOT NULL, at REAL NOT NULL,
+  by TEXT NOT NULL DEFAULT '',
+  shown_table TEXT NOT NULL DEFAULT '{}', phases_before TEXT NOT NULL DEFAULT '{}');
+CREATE INDEX IF NOT EXISTS changeovers_by_project ON changeovers (project, at);
 CREATE TABLE IF NOT EXISTS findings (
   id TEXT PRIMARY KEY, project TEXT NOT NULL, challenger TEXT NOT NULL, kind TEXT NOT NULL,
   words TEXT NOT NULL, at REAL NOT NULL, woke INTEGER NOT NULL DEFAULT 0,
@@ -148,12 +165,21 @@ GROWN = (
     ('tickets', 'unproven', "TEXT NOT NULL DEFAULT '{}'"),
     # What a review sent the ticket back with: the commits its machines saw, and what it asked. Empty: none.
     ('tickets', 'sent_back', "TEXT NOT NULL DEFAULT '{}'"),
+    # Where the ticket is in its phase of steps (KAI-316): the step, the commit it passed on, the failures of
+    # each phase, the hold after a send-back, and the state it waits for the orchestrator in. Empty: none.
+    ('tickets', 'phase_steps', "TEXT NOT NULL DEFAULT '{}'"),
     # When it was removed; 0: it is there. It can be brought back.
     ('screens', 'removed', 'REAL NOT NULL DEFAULT 0'),
     # The share of the pie the owner gave this project, in percent: all of them together make 100. NULL: none
     # was given yet (a project from before shares), and it shares what the others do not have
     # (kairos/shares.py).
     ('projects', 'share', 'REAL'),
+    # The coding agent a session runs on: its machine's own, or a place outside it (see floor/place.py). ''
+    # for a session from before this column, which runs on its machine's own agent.
+    ('sessions', 'agent', "TEXT NOT NULL DEFAULT ''"),
+    # 0 when the place outside the machine gives no cost: it shows as not known, and counts with the
+    # project's usual cost (floor/handout.py).
+    ('sessions', 'costed', 'INTEGER NOT NULL DEFAULT 1'),
     # Where the agent's own app shows a session, and the name it has there.
     ('sessions', 'address', "TEXT NOT NULL DEFAULT ''"),
     ('sessions', 'seen_as', "TEXT NOT NULL DEFAULT ''"),
@@ -219,12 +245,24 @@ GROWN = (
     # `reached` once it used all of one. NULL: it is not on a schedule.
     ('sessions', 'schedule', 'TEXT'),
     ('sessions', 'most', "TEXT NOT NULL DEFAULT '{}'"),
+    # What the last turn of a session holds as its result, as its machine told it (see floor/results.py): kept
+    # until the session ends, which writes it as the result. Empty: nothing was told.
+    ('sessions', 'handed', "TEXT NOT NULL DEFAULT ''"),
     # Of a failed session: why, as one word the hub acts on (see FAILED_FOR in floor/sessions.py).
     # Empty: it did not fail.
     ('sessions', 'failed_for', "TEXT NOT NULL DEFAULT ''"),
     # Of a failed session: 1 when it failed before its program was seen to work and said nothing, so its start
     # was refused, not its ticket. Such a start does not count as the ticket's last session (see rules.py).
     ('sessions', 'refused', 'INTEGER NOT NULL DEFAULT 0'),
+    # Of an ended session on a ticket: the state the ticket was in when it ended. A session that could not run
+    # is tried again only in the phase it ended in (see rules.py). Empty: it has not ended on a ticket.
+    ('sessions', 'phase', "TEXT NOT NULL DEFAULT ''"),
+    # 'old' until the project's change-over to phases of steps is made; 'steps' after it, and for a project
+    # that is added then (see changeover.py). Every project that was there before this column is 'old'.
+    ('projects', 'flow', "TEXT NOT NULL DEFAULT 'old'"),
+    # 1 when the project's change-over was made while this session was open: it keeps the old rules until it
+    # ends, so ending without a result is no 'could not run' (see changeover.py, results.py).
+    ('sessions', 'crossed', 'INTEGER NOT NULL DEFAULT 0'),
     # The session on a schedule that added it.
     ('tickets', 'found_by', "TEXT NOT NULL DEFAULT ''"),
     # Of a line of the schedule. `look`: what its session looks for, beside its role. `findings`: the most
@@ -240,6 +278,18 @@ GROWN = (
     # Of one on a schedule: when its line was due, and why it waited, when it started. NULL: not due.
     ('sessions', 'was_due', 'REAL'),
     ('sessions', 'waited', "TEXT NOT NULL DEFAULT ''"),
+    # Of a line of the schedule that is a command (KAI-282), not a role. `commands`: one a line, run from top
+    # to
+    # bottom on one commit. `branch`: the branch they run in; '' is the project's. `starts`: 'time' (at its
+    # time) or 'new' (when `branch` has something new since the last run that passed). `moves`: the branch the
+    # owner lets it move, or ''. `ran`: the commit of its last run that passed. `finding`: the open finding of
+    # its failures, or ''.
+    ('schedule', 'commands', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'branch', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'starts', "TEXT NOT NULL DEFAULT 'time'"),
+    ('schedule', 'moves', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'ran', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'finding', "TEXT NOT NULL DEFAULT ''"),
     # What a ticket needs of a machine, as plain words: its own, in place of its area's. Empty: none.
     ('tickets', 'needs', "TEXT NOT NULL DEFAULT '[]'"),
 )
@@ -256,9 +306,12 @@ JSON_FIELDS = {
     'options',
     'payload',
     'people',
+    'phase_steps',
     'report',
     'sent_back',
     'settings',
+    'phases_before',
+    'shown_table',
     'steps',
     'unproven',
 }

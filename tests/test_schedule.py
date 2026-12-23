@@ -92,7 +92,7 @@ def box(store: Store, project: str) -> Store:
 
 def test_the_list_is_empty_and_only_the_owner_changes_it(hub: Hub, people: People, project: str) -> None:
     store, path = hub.store, f'/api/projects/{project}/schedule'
-    empty = {'lines': [], 'a_week': 0, 'a_day': 0, 'agents': {'lines': 0, 'dollars': 0}}
+    empty = {'lines': [], 'a_week': 0, 'a_day': 0, 'agents': {'lines': 0, 'dollars': 0}, 'kept': []}
     assert hub.web.get(path).json() == empty
     docs.save(store, OWNER, project, 'roles/docs-check', 'Look.')
     given = {'name': 'Docs check', 'role': 'docs-check'}
@@ -391,6 +391,8 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
         'new': [{'title': 'x'}],
         'question': 'May I?', 'what': 'x', 'why': 'x', 'answer': 'x', 'document': 'design/x',
         'phase': 'checks', 'program': 'docker', 'area': 'ios', 'needs': ['docker'],
+        'outcome': 'success', 'summary': 'Done.',
+        'choice': 'again',  # choose_after_failure: a choice only the orchestrator makes
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     went = set()
@@ -406,7 +408,7 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
         no = (
             'A session on a schedule adds', 'cannot add projects', 'does not change the rules',
             'Only a session the owner opened by hand', 'Only a session that works on a ticket',
-            'Only the owner and the orchestrator',
+            'Only the owner and the orchestrator', 'Only the orchestrator of this project chooses',
         )  # fmt: skip
         assert ok or any(one in said for one in no), (tool.name, said)
     assert len(changing) > 15 and went == {'add_ticket', 'comment'}

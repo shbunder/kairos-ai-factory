@@ -1,0 +1,566 @@
+"""A phase of steps (KAI-316), and a phase with one command (KAI-321).
+
+A phase holds ordered steps: an agent (the state's agent, a session) or a command (a machine runs it, with no
+session). They run from top to bottom and stop at the first that does not succeed. When every step succeeded,
+the ticket goes on to the next state. A failed step sends the ticket back to the state the owner names
+(`back`), with the report: at most twice for one ticket and phase. The third failure is handed to the
+orchestrator, which chooses one thing (`orchestrator.choose_after_failure`); the owner is asked when it
+has not chosen within CHOOSE_FOR (`ask_if_unchosen`). A result counts only for its commit: when the branch
+has a new commit, the results of the phase are void and its steps run again; the count is not reset. A
+ticket sent back waits for a new commit: the same commit is not judged twice.
+
+A command step runs on a machine, with the exact commit of the step before it, so the next machine judges what
+the last one did. Progress is kept on the ticket (`tickets.phase_steps`, see `_progress`).
+
+The owner sets the phases in the project's settings, `phases`, per state in progress: either `steps` and
+`back`, or, as before, one command with its time limit, where it runs (`where`), the branch it moves (`to`),
+`back` and `one_at_a_time`. See `projects.steps_of`.
+
+The hub gives the turn: `tick` starts the command of the first waiting ticket whose current step is a command,
+once no other command of that phase is open on any machine. A machine that goes away with a command open keeps
+its turn: the hub does not give it on by the clock, as the command may still be running. The turn ends
+machine hands in the outcome, which a runner does when it is back (`runner/command.py`, `resume`). A command
+that could not run is tried again by the rules of a session that could not run: after 1, 5 and 15 minutes,
+three times at most.
+
+Nothing here runs anything: the machine runs the command, and this module decides from what it reports.
+"""
+
+from typing import Any
+
+from kairos import asks, hearing, landed, needs, projects, shares, tickets, tickets_move
+from kairos.errors import Refused
+from kairos.floor import commands
+from kairos.floor.machines import one_machine
+from kairos.floor.scene import Reason, Scene, Wish
+from kairos.floor.shared import CHOOSE_FOR, PAUSES, RETRIES, _job, apart
+from kairos.store import Row, Store, now
+from kairos.who import KAIROS, OWNER, Who
+
+PHASE = 'phase'  # the rule of a ticket whose phase has a command or an agent step: see `reason`
+GRACE = (
+    90.0  # seconds the machines have to see what a command that moves a branch pushed, before it is judged
+)
+OUTPUT = 2000  # the most characters of a command's output that go on the ticket
+SENT_BACK = 2  # failures of one phase that send the ticket back by itself; the next one is the orchestrator's
+WHY = 300  # signs of the failure's sentence that the ticket keeps, for the question the owner is asked
+
+
+def tick(store: Store) -> None:
+    """One round of the clock: first the outcomes that wait for the machines to see a branch, then the next
+    command of each waiting ticket, where its turn comes. Only a project whose coordinator is on starts
+    anything by itself, and only one that has a share of the work."""
+    settle(store)
+    for row in store.all('SELECT id FROM projects WHERE archived = 0 ORDER BY id'):
+        project = row['id']
+        try:
+            one = projects.get(store, project)
+        except Exception as problem:  # broken settings keep no command of the others: their own rules say so
+            print(f'kairos: {project}: its settings do not read: {problem!r}', flush=True)
+            continue
+        settings = one['settings']
+        if not settings['phases'] or not settings['coordinator'] or shares.of(store).get(project, 0) <= 0:
+            continue
+        waiting = sorted(tickets.board(store, OWNER, project), key=lambda t: (t['priority'], t['position']))
+        for ticket in waiting:
+            spec = projects.phase_of(settings, ticket['state'])
+            if spec is None or ticket['session']:
+                continue
+            why, machine = _turn(store, one, ticket, spec)
+            if not why and machine is not None:
+                _give_command(store, one, ticket, spec, machine)
+
+
+def reason(here: Scene, wish: Wish) -> Reason | None:
+    """Why the ticket's phase does not run now, for the board and `why_not`. None when its phase has nothing
+    to wait for: no phase, or an agent step that may start (the sessions start that agent, not this module).
+    A command step, or a hold, is a reason: such a ticket is never started as a session."""
+    spec = projects.phase_of(here.settings, wish.ticket['state'])
+    if spec is None:
+        return None
+    if projects.steps_of(spec)[_current(here.store, here.id, wish.ticket, spec)]['kind'] == 'agent':
+        blocked = _blocked(here.store, here.id, wish.ticket, wish.ticket['state'], 'agent')
+        return Reason(PHASE, blocked) if blocked else None
+    why, _ = _turn(here.store, here.project, wish.ticket, spec)
+    return Reason(PHASE, why or 'Its command starts when its turn comes.')
+
+
+def _turn(store: Store, one: Row, ticket: Row, spec: Row) -> tuple[str, Row | None]:
+    """Why the command of the ticket's current step does not start now, in words; or '' and the machine it
+    starts on. The answer stays the same until the machines say something new."""
+    project, state = one['id'], ticket['state']
+    current = projects.steps_of(spec)[_current(store, project, ticket, spec)]
+    if current['kind'] == 'agent':
+        return '', None  # the state's agent starts by the sessions' own rules
+    if blocked := _blocked(store, project, ticket, state, 'command'):
+        return blocked, None
+    return _command_turn(store, one, ticket, current, _open(store, project, state))
+
+
+def _command_turn(
+    store: Store, one: Row, ticket: Row, current: Row, open_: list[Row]
+) -> tuple[str, Row | None]:
+    """The turn of a command step that is not held: its machine, its branch, its place in line, its pause."""
+    key, state = ticket['key'], ticket['state']
+    if mine := [row for row in open_ if row['payload'].get('ticket') == key]:
+        return f'Its command runs on {_named(store, mine[0])} now.', None
+    if current['where'] == 'ticket' and not ticket['branch']:
+        return 'It has no branch, so its command has nothing to run in.', None
+    if current['one_at_a_time'] and open_:
+        first = open_[0]
+        who, where = first['payload']['ticket'], _named(store, first)
+        return f'{key} waits for {who}, whose command runs on {where} now.', None
+    if said := _retry_wait(store, one['id'], key, state):
+        return said, None
+    words = tuple(needs.of(one['settings'], ticket))
+    if (machine := commands.fitting(store, one, words)) is None:
+        return _no_machine(words), None
+    return '', machine
+
+
+def _blocked(store: Store, project: str, ticket: Row, state: str, kind: str) -> str:
+    """Why the ticket's phase waits now for a step of this kind ('agent' or 'command'). Handed to the
+    orchestrator after its third failure, it waits for every step. A command that judged the commit it has,
+    and sent the ticket back, waits for a new commit: the same commit is not judged twice. Its agent repairs
+    meanwhile. '' when nothing holds it."""
+    progress = _progress_now(store, project, ticket['key'], state)
+    if progress['stuck'] == state:
+        if open_ask(store, progress['asked']):
+            return f'It waits for the owner: {state} failed three times, and the owner was asked what next.'
+        return (
+            f'It waits for the orchestrator: {state} failed three times, and the orchestrator chooses what'
+            ' comes next.'
+        )
+    hold = progress['hold']
+    held = kind == 'command' and hold.get('state') == state and hold.get('commit')
+    if held and _head(store, project, ticket) in ('', hold['commit']):
+        return 'It waits for a new commit: it was sent back on the commit it has, which is not judged again.'
+    return ''
+
+
+def _current(store: Store, project: str, ticket: Row, spec: Row) -> int:
+    """The index of the step the ticket is at, in its phase."""
+    progress = _progress_now(store, project, ticket['key'], ticket['state'])
+    return min(progress['at'], len(projects.steps_of(spec)) - 1)
+
+
+def _head(store: Store, project: str, ticket: Row) -> str:
+    """The commit of the ticket's branch as the machines last saw it; '' when none has reported it."""
+    return commands.head_of(store, project, ticket['branch']) if ticket['branch'] else ''
+
+
+def _read(store: Store, project: str, key: str) -> Row:
+    row = store.one('SELECT phase_steps FROM tickets WHERE project = ? AND key = ?', project, key)
+    return dict((row or {})['phase_steps'] or {}) if row else {}
+
+
+def _progress(raw: Row, state: str) -> Row:
+    """Where the ticket is in its phase: the step it is at, the commit that step's result came on, the
+    failures of each phase (kept across states), the hold after a send-back, and the state it is stuck in.
+    A step is counted in the state the progress was kept for; in another state it starts again at the first.
+    `since`: when it was last handed to the orchestrator (stuck, or the owner's answer); `asked`: the question
+    the owner was asked about it; `why`: the failure's sentence; `failed_on`: the commit of the last failure.
+    """
+    fresh = raw.get('state') == state
+    return {
+        'state': state,
+        'at': int(raw.get('at', 0)) if fresh else 0,
+        'commit': str(raw.get('commit', '')) if fresh else '',
+        'stuck': str(raw.get('stuck', '')),
+        'fails': {str(k): int(v) for k, v in (raw.get('fails') or {}).items()},
+        'hold': dict(raw.get('hold') or {}),
+        'since': float(raw.get('since') or 0.0),
+        'asked': str(raw.get('asked') or ''),
+        'why': str(raw.get('why') or ''),
+        'failed_on': str(raw.get('failed_on') or ''),
+    }
+
+
+def _progress_now(store: Store, project: str, key: str, state: str) -> Row:
+    """The progress of the ticket in `state`, kept up to date: when the branch has a commit the step's result
+    did not come on, the results of the phase are void and it starts again at its first step."""
+    raw = _read(store, project, key)
+    progress = _progress(raw, state)
+    branch = store.one('SELECT branch FROM tickets WHERE project = ? AND key = ?', project, key)
+    head = commands.head_of(store, project, branch['branch']) if branch and branch['branch'] else ''
+    if progress['at'] and progress['commit'] and head and head != progress['commit']:
+        progress['at'], progress['commit'] = 0, ''  # void: a new commit, its steps run again; the count stays
+    if progress != _progress(raw, state) or raw.get('state') != state:
+        store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+    return progress
+
+
+def _retry_wait(store: Store, project: str, key: str, state: str) -> str:
+    """Why a command that could not run is not tried again yet, or ''. As for a session that could not run:
+    after 1, 5 and 15 minutes, three times at most (shared.PAUSES)."""
+    count, last = _could_not_run_in_a_row(store, project, key, state)
+    if count > RETRIES:  # the first try and three again, as for a session
+        return (
+            f'Its command could not run {count} times in a row, so it is not run again: the orchestrator or'
+            ' the owner looks at it.'
+        )
+    if count and now() < last + PAUSES[count - 1]:
+        return 'Its command could not run, so it is tried again after the pause.'
+    return ''
+
+
+def _no_machine(words: tuple[str, ...]) -> str:
+    said = f', and have {" and ".join(words)}' if words else ''
+    return (
+        'No machine can run its command now: one must be on, take this repository, have the same version as'
+        f' the factory, and not be under an install{said}.'
+    )
+
+
+def _named(store: Store, row: Row) -> str:
+    """The name of the machine a command runs on; and that it is away, when it is."""
+    machine = one_machine(store, row['machine'])
+    if machine['on']:
+        return machine['name']
+    return f'{machine["name"]}, which is away: its command counts until it hands in its result'
+
+
+def _open(store: Store, project: str, state: str) -> list[Row]:
+    """The commands of this phase not handed in yet, waiting for their machine or taken by it, in order."""
+    rows = [
+        row
+        for job_state in (*hearing.OFFERED, *hearing.IN_HAND)
+        for row in store.all(
+            "SELECT id, machine, state, payload, rowid FROM jobs WHERE kind = 'command' AND state = ?",
+            job_state,
+        )
+    ]
+    rows.sort(key=lambda row: row['rowid'])
+    return [
+        row
+        for row in rows
+        if row['payload'].get('project') == project and row['payload'].get('state') == state
+    ]
+
+
+def _could_not_run_in_a_row(store: Store, project: str, key: str, state: str) -> tuple[int, float]:
+    """How many of the newest commands of this ticket and phase could not run one after the other, and when
+    the newest of them was handed in."""
+    count, last = 0, 0.0
+    for row in store.all(
+        "SELECT payload, finished FROM jobs WHERE kind = 'command' AND state IN ('done', 'failed')"
+        ' ORDER BY rowid DESC LIMIT 200'
+    ):
+        given = row['payload']
+        if given.get('project') != project or given.get('ticket') != key or given.get('state') != state:
+            continue
+        if (given.get('result') or {}).get('outcome') != 'could not run':
+            break
+        if not count:
+            last = row['finished'] or 0.0
+        count += 1
+    return count, last
+
+
+def _give_command(store: Store, one: Row, ticket: Row, spec: Row, machine: Row) -> str:
+    """The current step's command goes to the machine that can run it. It runs in the ticket's branch, or in a
+    fresh copy of the branch the step names: then the script of that branch is the one that runs. KAIROS_TO is
+    the branch it moves, when it moves one. `commit`: the exact commit the step before it passed on, when
+    there is one: the machine checks that commit out, so it judges what that step did."""
+    key = ticket['key']
+    progress = _progress_now(store, one['id'], key, ticket['state'])
+    steps = projects.steps_of(spec)
+    step = steps[progress['at']]
+    payload: dict[str, Any] = {
+        'project': one['id'],
+        'repo': one['repo'],
+        'base': one['settings']['branch'],
+        'ref': step['branch'] if step['where'] == 'fresh' else ticket['branch'],
+        'command': step['command'],
+        'minutes': step['minutes'],
+        'tickets': key,
+        'branches': ticket['branch'] or '',
+        'to': step.get('to', ''),
+        'ticket': key,
+        'state': ticket['state'],
+        'back': spec['back'],
+        'step': progress['at'],
+        'steps': len(steps),
+        'commit': progress['commit'],
+    }
+    return _job(store, machine['id'], 'command', '', payload)
+
+
+def outcome(store: Store, job: str) -> None:
+    """What came of a command of a ticket's phase, once its machine handed it in (`jobs.finished`). A command
+    that could not run moves nothing: `_turn` decides when it is tried again. A command that succeeded and
+    moves a branch is judged in `settle`, once the machines have seen what it pushed."""
+    row = store.one('SELECT * FROM jobs WHERE id = ?', job)
+    if row is None or not row['payload'].get('ticket') or row['state'] not in ('done', 'failed'):
+        return
+    given = row['payload']
+    result = given.get('result') or {}
+    if result.get('outcome') == 'could not run':
+        return
+    if result.get('outcome') == 'success' and given.get('to'):
+        store.set('jobs', {'id': job}, payload={**given, 'verdict': 'pending'})
+        return
+    ok = result.get('outcome') == 'success'
+    _judged(store, row, ok, result.get('sentence', ''), result.get('output', ''))
+
+
+def settle(store: Store) -> None:
+    """Judges the commands that succeeded and moved a branch: the work must be on that branch as the machines
+    see it. Until they have seen it the command waits, GRACE seconds at most; then it did not succeed."""
+    at = now()
+    for row in store.all(
+        "SELECT id, payload, finished FROM jobs WHERE kind = 'command' AND state = 'done' ORDER BY rowid DESC"
+        ' LIMIT 200'
+    ):
+        given = row['payload']
+        if given.get('verdict') != 'pending' or not tickets.is_key(given['ticket']):
+            continue
+        try:
+            ticket = tickets.get(store, given['project'], given['ticket'])
+        except Refused:  # the ticket is gone: nothing to move, and the other commands are judged all the same
+            store.set('jobs', {'id': row['id']}, payload={**given, 'verdict': 'judged'})
+            continue
+        differs = landed.differences(store, given['project'], ticket, onto=given['to'])
+        if differs and at - (row['finished'] or 0) < GRACE:
+            continue
+        result = given['result']
+        if not differs:
+            store.set('jobs', {'id': row['id']}, payload={**given, 'verdict': 'judged'})
+            _judged(store, row, True, result['sentence'], result['output'])
+            continue
+        sentence = (
+            f'The command exited with code 0, but its work is not on {given["to"]}: {" ".join(differs)}'
+        )
+        failed = {**result, 'outcome': 'failed', 'sentence': sentence}
+        store.set(
+            'jobs',
+            {'id': row['id']},
+            state='failed',
+            error=sentence,
+            payload={**given, 'verdict': 'judged', 'result': failed},
+        )
+        _judged(
+            store, store.one('SELECT * FROM jobs WHERE id = ?', row['id']), False, sentence, result['output']
+        )
+
+
+def step_ended(store: Store, one: Row) -> None:
+    """An agent's session on a ticket is over: what it handed in is the result of the ticket's step, when
+    that step is an agent (KAI-316). A result that could not run is tried again by the sessions instead."""
+    if not one['project'] or not one['ticket']:
+        return
+    kept = store.one('SELECT outcome, summary, report, commit_sha FROM results WHERE session = ?', one['id'])
+    if kept is None or kept['outcome'] not in ('success', 'failed'):
+        return
+    step_handed(
+        store,
+        one['project'],
+        one['ticket'],
+        kept['outcome'],
+        kept['summary'],
+        kept['report'],
+        kept['commit_sha'],
+    )
+
+
+def step_handed(
+    store: Store, project: str, key: str, outcome: str, summary: str, report: str, commit: str
+) -> None:
+    """An agent's result on a ticket: when the step the ticket is at is an agent, the result is that step's.
+    Only a result that succeeded or failed counts."""
+    row = store.one('SELECT state, branch FROM tickets WHERE project = ? AND key = ?', project, key)
+    if row is None or outcome not in ('success', 'failed'):
+        return
+    spec = projects.phase_of(projects.get(store, project)['settings'], row['state'])
+    if spec is None:
+        return
+    progress = _progress_now(store, project, key, row['state'])
+    if projects.steps_of(spec)[min(progress['at'], len(projects.steps_of(spec)) - 1)]['kind'] != 'agent':
+        return
+    _step_done(store, project, key, row['state'], outcome == 'success', summary, report, commit)
+
+
+def _judged(store: Store, row: Row, ok: bool, sentence: str, output: str) -> None:
+    """A command's outcome, judged: its step is over, on the commit it ran on. A pass of a step the ticket has
+    already left is void: the ticket stands where its newer step is, and that step runs again."""
+    given = row['payload']
+    commit = str((given.get('result') or {}).get('commit') or '')
+    stale = ok and given.get('step') is not None
+    if (
+        stale
+        and _progress_now(store, given['project'], given['ticket'], given['state'])['at'] != given['step']
+    ):
+        tickets.note(
+            store,
+            given['project'],
+            given['ticket'],
+            'comment',
+            'A step passed on a commit its ticket no longer stands on: it is void, and runs again.',
+            KAIROS,
+        )
+        return
+    _step_done(store, given['project'], given['ticket'], given['state'], ok, sentence, output, commit)
+
+
+def _step_done(
+    store: Store, project: str, key: str, state: str, ok: bool, sentence: str, output: str, commit: str
+) -> None:
+    """A step of the ticket's phase is over, on `commit`. A step that succeeded: the next one goes on, or
+    after the last the ticket goes on. A step that failed: the ticket goes back to the state the phase names,
+    with the report; the third failure of the phase is handed to the orchestrator, and the ticket stays where
+    it is.
+    """
+    raw = store.one('SELECT state, branch FROM tickets WHERE project = ? AND key = ?', project, key)
+    if raw is None or raw['state'] != state:
+        return  # moved meanwhile: its step's result is kept in its results, and nothing moves
+    settings = projects.get(store, project)['settings']
+    spec = projects.phase_of(settings, state)
+    if spec is None:
+        return
+    steps = projects.steps_of(spec)
+    progress = _progress_now(store, project, key, state)
+    # A commit is kept only for a step that ran on the ticket's own branch: the void rule compares with it.
+    on_ticket = steps[progress['at']].get('where', 'ticket') == 'ticket'
+    commit = commit if on_ticket else ''
+    if ok:
+        if progress['at'] + 1 < len(steps):
+            progress.update(at=progress['at'] + 1, commit=commit)
+            store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+            store.tell(project, 'tickets')
+            return
+        _move(store, project, key, state, _next_state(store, project, state), sentence)
+        return
+    fails = progress['fails'].get(state, 0) + 1
+    progress['fails'][state] = fails
+    progress.update(at=0, commit='', failed_on=commit)
+    text = f'The step of {state} failed: {sentence}'
+    if fails > SENT_BACK:
+        progress.update(stuck=state, since=now(), asked='', why=sentence[:WHY])
+        store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+        title = next(s['title'] for s in settings['states'] if s['id'] == state)
+        tickets.note(
+            store,
+            project,
+            key,
+            'trouble',
+            f'The phase {title} failed the third time: {sentence} The orchestrator chooses what comes next.',
+            KAIROS,
+        )
+        return
+    back = spec['back']
+    # The phase that judged it waits for a new commit: its repair (in `back`) runs, and the same commit is not
+    # judged again.
+    progress['hold'] = {'state': state, 'commit': commit}
+    store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+    _move(store, project, key, state, back, text, output)
+
+
+def _move(
+    store: Store, project: str, key: str, state: str, target: str, sentence: str, output: str = ''
+) -> None:
+    """Moves the ticket by its phase's step. A ticket moved meanwhile stays where it is, and the ticket says
+    so."""
+    try:
+        moved = tickets_move.by_phase(store, project, key, state, target, sentence, output[-OUTPUT:])
+    except Refused as no:  # the flow does not allow the move: the ticket says so, and stands where it is
+        tickets.note(
+            store, project, key, 'comment', f'Its step ended, but Kairos cannot move it: {no.said}', KAIROS
+        )
+        return
+    if not moved:
+        tickets.note(
+            store, project, key, 'comment', 'Its step ended, and the ticket was moved meanwhile.', KAIROS
+        )
+
+
+def _next_state(store: Store, project: str, state: str) -> str:
+    states = projects.get(store, project)['settings']['states']
+    ids = [s['id'] for s in states]
+    return states[ids.index(state) + 1]['id']
+
+
+def stuck_in(store: Store, project: str, key: str) -> Row | None:
+    """The progress of a ticket whose phase failed the third time and waits for a choice; None when it is not
+    stuck in the state it stands in."""
+    ticket = tickets.get(store, project, key)
+    progress = _progress_now(store, project, key, ticket['state'])
+    return progress if progress['stuck'] == ticket['state'] else None
+
+
+def unstick(
+    store: Store, project: str, key: str, state: str, *, reset: bool = False, hold: bool = False
+) -> None:
+    """The orchestrator's choice for a stuck ticket: it is no longer handed to the orchestrator, and its phase
+    starts again at its first step. `reset`: the failures of the phase count again from zero. `hold`: the
+    commit that failed is not judged again, as after a send-back, whose repair comes first."""
+    progress = _progress_now(store, project, key, state)
+    progress.update(stuck='', since=0.0, asked='', why='', at=0, commit='')
+    if reset:
+        progress['fails'][state] = 0
+    if hold:
+        progress['hold'] = {'state': state, 'commit': progress['failed_on']}
+    store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+
+
+def ask_owner(store: Store, who: Who, project: str, key: str, question: str, advice: str = '') -> None:
+    """The owner is asked what comes next for a ticket that failed the third time. The ticket is the owner's
+    until the question is answered (`asked`). `who`: the orchestrator, or Kairos when the half hour is over.
+    """
+    row = asks.add(store, who, project, question, advice, ticket=key)
+    state = tickets.get(store, project, key)['state']
+    progress = _progress_now(store, project, key, state)
+    progress['asked'] = row['id']
+    store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+
+
+def open_ask(store: Store, id: str) -> bool:
+    """Whether the owner's question about a stuck ticket stands unanswered."""
+    if not id:
+        return False
+    row = store.one('SELECT answered FROM asks WHERE id = ?', id)
+    return row is not None and row['answered'] is None
+
+
+def ask_if_unchosen(store: Store) -> None:
+    """One round of the clock: a ticket that failed the third time, and that the orchestrator has not chosen
+    for within CHOOSE_FOR, is put to the owner once. Until that question is answered the owner has the
+    ticket; the answer hands it back to the orchestrator, and the time starts again from the answer. Whether
+    the orchestrator is held back or woken does not change this: nothing else is waited for."""
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        project = row['id']
+        with apart(project):
+            _ask_unchosen(store, project)
+
+
+def _ask_unchosen(store: Store, project: str) -> None:
+    for ticket in store.all('SELECT key, state, phase_steps FROM tickets WHERE project = ?', project):
+        raw = ticket['phase_steps'] or {}
+        if raw.get('stuck') != ticket['state']:
+            continue
+        progress = _progress(raw, ticket['state'])
+        if open_ask(store, progress['asked']):
+            continue
+        if not progress['since'] and not progress['asked']:  # stuck before this was kept: the time starts now
+            progress['since'] = now()
+            store.set('tickets', {'project': project, 'key': ticket['key']}, phase_steps=progress)
+            continue
+        answered = (
+            store.one('SELECT answered FROM asks WHERE id = ?', progress['asked'])
+            if progress['asked']
+            else None
+        )
+        handed = float((answered or {}).get('answered') or progress['since'])
+        if now() - handed < CHOOSE_FOR:
+            continue
+        settings = projects.get(store, project)['settings']
+        title = next(s['title'] for s in settings['states'] if s['id'] == ticket['state'])
+        ask_owner(
+            store,
+            KAIROS,
+            project,
+            ticket['key'],
+            f'{ticket["key"]} failed the third time in {title}, and nothing was chosen for it in half an'
+            ' hour. What should happen to it?',
+            'The orchestrator chooses one: try it again, send it back with a note, change the ticket, or give'
+            f' it up. Its last failure: {progress["why"] or "no reason was given."}',
+        )

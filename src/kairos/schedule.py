@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from kairos import crew, projects, shares, tickets, tickets_move
 from kairos.errors import Refused, missing
-from kairos.floor import ceilings, machines, runs, shared
+from kairos.floor import ceilings, commands, machines, runs, shared
 from kairos.floor import sessions as floor_sessions
 from kairos.floor import words as floor_words
 from kairos.given import Shape
@@ -35,6 +35,7 @@ from kairos.who import KAIROS, OWNER, Who
 SHAPE: Shape = {
     'name': str, 'role': str, 'look': str, 'every': str, 'day': int, 'at': str, 'zone': str,
     'minutes': int, 'cost': float, 'findings': int, 'days': int,
+    'commands': str, 'branch': str, 'starts': str, 'moves': str,
 }  # fmt: skip
 A_WEEK = {'day': 7.0, 'week': 1.0, 'month': 12 * 7 / 365.25}
 DAYS = {'day': range(1), 'week': range(7), 'month': range(1, 29)}  # every month has those
@@ -48,6 +49,10 @@ START: Row = {
     'look': '',
     'findings': 1,
     'days': 7,
+    'commands': '',  # a command line: its commands, one a line, instead of a role
+    'branch': '',  # the branch its commands run in; '' is the project's
+    'starts': 'time',  # 'time': at its time; 'new': when its branch has something new that passed
+    'moves': '',  # a branch the owner lets it move, after its commands succeed; '' none
 }
 LONGEST = 24 * 60
 LATE_SAID = 60.0  # seconds after its time from which the page says that a session started late
@@ -55,6 +60,7 @@ LOOK = 4000  # signs of what to look for
 FINDINGS = 5  # the most one session adds, whatever its line says
 DAYS_KEPT = 90
 WHEN = ('every', 'day', 'at', 'zone')
+STARTS = ('time', 'new')
 
 
 # The list
@@ -75,11 +81,12 @@ def every(store: Store, who: Who, project: str) -> Row:
         'a_week': round(sum(A_WEEK[line['every']] for line in lines), 2),
         'a_day': round(_a_day(lines), 2),
         'agents': {'lines': settings['schedule_lines'], 'dollars': settings['schedule_dollars']},
+        'kept': commands.kept(store, project),  # the hours the command lines keep on their machines
     }
 
 
 def _why(store: Store, who: Who, line: Row) -> str:
-    if line['due'] > now():
+    if line['due'] > now() or not commands.wants_run(store, line):
         return ''
     try:
         _zone(line['zone'])
@@ -97,7 +104,10 @@ def _stuck(store: Store, line: Row) -> bool:
 
 def _last(store: Store, line: Row) -> Row | None:
     """`reached`: the limit it used all of, in words; empty when it did not. `late`: how far after its time it
-    started, and why it waited; None when it was on time."""
+    started, and why it waited; None when it was on time. A command line keeps its runs as jobs
+    (`commands`)."""
+    if line['commands'].strip():
+        return commands.last_of(store, line)
     row = store.one(
         'SELECT id, state, started, updated, most, was_due, waited FROM sessions WHERE project = ?'
         ' AND schedule = ? ORDER BY started DESC LIMIT 1',
@@ -123,6 +133,7 @@ def add(store: Store, who: Who, project: str, given: Row) -> Row:
     _may_change(store, who, project)
     line = {'name': '', 'role': '', **START, **{k: v for k, v in given.items() if k in SHAPE}}
     _check(store, project, line)
+    _check_owner_moves(who, line, START)
     id = new_id()
     with store.change():
         _check_allowed(store, who, project, [*_lines(store, project), line], line)
@@ -135,7 +146,7 @@ def add(store: Store, who: Who, project: str, given: Row) -> Row:
             **line,
             machine='',
             by=by,
-            due=next_time(line, now()),
+            due=due_of(line, now()),
             made=now(),
         )
         tickets.note(store, project, None, 'project', f'On the schedule now: {_said(line)}', who)
@@ -152,16 +163,35 @@ def change(store: Store, who: Who, project: str, id: str, given: Row) -> Row:
         if chosen:
             line = {**before, **chosen}
             _check(store, project, line)
+            _check_owner_moves(who, line, before, chosen)
             others = [one for one in _lines(store, project) if one['id'] != id]
             _check_allowed(store, who, project, [*others, line], line)
-            if set(chosen) & set(WHEN):  # a time that was missed on the old plan is not caught up with
-                chosen['due'] = next_time(line, now())
+            if set(chosen) & {
+                *WHEN,
+                'starts',
+            }:  # a time that was missed on the old plan is not caught up with
+                chosen['due'] = due_of(line, now())
             if set(chosen) & {'look', 'role'}:  # what the session is told to do is now this one's words
                 chosen['by'] = _by(who)
             store.set('schedule', {'project': project, 'id': id}, **chosen)
             tickets.note(store, project, None, 'project', f'Changed on the schedule: {_said(line)}', who)
     store.tell(project, 'schedule')
     return get(store, project, id)
+
+
+def _check_owner_moves(who: Who, line: Row, before: Row, chosen: Row | None = None) -> None:
+    """Only the owner names a branch a line may move, and only the owner changes what a line that moves one
+    runs: its commands and the branch they run in. Anybody else may keep it on, as it is."""
+    if who.owner:
+        return
+    if chosen is None:  # a new line
+        if line['moves']:
+            raise Refused('Only the owner names a branch that a line may move.', 403)
+        return
+    if 'moves' in chosen:
+        raise Refused('Only the owner names a branch that a line may move.', 403)
+    if (before['moves'] or line['moves']) and set(chosen) & {'commands', 'branch', 'starts'}:
+        raise Refused('Only the owner changes what a line that moves a branch runs, and when.', 403)
 
 
 def _by(who: Who) -> str:
@@ -252,7 +282,7 @@ def _check_allowed(store: Store, who: Who, project: str, lines: list[Row], line:
             f' keep it at {most} at the most. Take one off, or ask the owner.',
             409,
         )
-    if not line['cost']:
+    if not line['cost'] and not line['commands'].strip():  # a command costs no Claude
         raise Refused('Say the most one session of it may cost in dollars. Only the owner leaves that open.')
     if (a_day := _a_day(lines)) > dollars:
         raise Refused(
@@ -271,12 +301,10 @@ def _said(line: Row) -> str:
 def _check(store: Store, project: str, line: Row) -> None:
     if not line['name'].strip() or len(line['name']) > 60 or not line['name'].isprintable():
         raise Refused('Give it a name of at most 60 characters, on one line.')
-    settings = projects.get(store, project)['settings']
-    if crew.agent(settings, line['role'])['lead']:
-        raise Refused('The orchestrator works for the whole project, at no set time. Choose another role.')
-    if line['role'] == crew.CHALLENGER:
-        raise Refused('A challenger is asked for on a document, not on a schedule. Choose another role.')
-    floor_words.role_text(store, project, line['role'])  # it says so when there is none
+    if line['commands'].strip():
+        _check_command_line(line)
+    else:
+        _check_role_line(store, project, line)
     if line['every'] not in DAYS:
         raise Refused(f'How often is one of: {", ".join(DAYS)}.')
     if line['every'] != 'day' and line['day'] not in DAYS[line['every']]:
@@ -289,6 +317,37 @@ def _check(store: Store, project: str, line: Row) -> None:
     if not 0 <= line['cost'] <= 10_000:  # also no number at all
         raise Refused('The most it may cost is an amount in dollars, or 0 for no such limit.')
     _check_findings(line)
+
+
+def _check_role_line(store: Store, project: str, line: Row) -> None:
+    """A line whose session is a role: a Claude session, at its time, that finds what its role says."""
+    settings = projects.get(store, project)['settings']
+    if line['branch'] or line['moves'] or line['starts'] != 'time':
+        raise Refused(
+            'Only a line of commands names a branch, starts when a branch has something new, or moves one.'
+        )
+    if not line['role']:
+        raise Refused('Give it a role, or the commands it runs.')
+    if crew.agent(settings, line['role'])['lead']:
+        raise Refused('The orchestrator works for the whole project, at no set time. Choose another role.')
+    if line['role'] == crew.CHALLENGER:
+        raise Refused('A challenger is asked for on a document, not on a schedule. Choose another role.')
+    floor_words.role_text(store, project, line['role'])  # it says so when there is none
+
+
+def _check_command_line(line: Row) -> None:
+    """A line of commands: no session, so no role; its commands, the branch they run in and the branch they
+    may move, which are plain names. It starts at its time, or when its branch has something new."""
+    if line['role']:
+        raise Refused('A line is either a role or commands, not both. Choose one.')
+    if line['look']:
+        raise Refused('What a session looks for is for a role. A line of commands says its commands instead.')
+    commands.steps_of(line['commands'])
+    for name in (line['branch'], line['moves']):
+        if name and not commands.branch_ok(name):
+            raise Refused('A branch is named plainly, such as next or story/KAI-282.')
+    if line['starts'] not in STARTS:
+        raise Refused('A line starts at its time (time) or when its branch has something new (new).')
 
 
 def _check_findings(line: Row) -> None:
@@ -310,6 +369,12 @@ def _zone(name: str) -> ZoneInfo:
         return ZoneInfo(name)
     except (OSError, ValueError, KeyError):  # not there, or no name of one
         raise Refused(f'Kairos does not know the time zone {name}.') from None
+
+
+def due_of(line: Row, after: float) -> float:
+    """When a line is due next. A line that starts when its branch has something new is due at once: whether
+    it has something new is looked at each round (`commands.wants_run`)."""
+    return 0.0 if line['starts'] == 'new' else next_time(line, after)
 
 
 def next_time(line: Row, after: float) -> float:
@@ -351,7 +416,18 @@ def start(store: Store) -> list[str]:
             try:
                 with store.change():
                     line = get(store, row['project'], row['id'])
-                    if line['due'] <= now():
+                    if line['due'] <= now() and line['commands'].strip():
+                        if not commands.wants_run(store, line):
+                            continue  # its branch has nothing new since its last run that passed
+                        id = commands.start_line(store, line)
+                        store.set(
+                            'schedule',
+                            {'project': line['project'], 'id': line['id']},
+                            due=due_of(line, now()),
+                            waited='',
+                        )
+                        started.append(id)
+                    elif line['due'] <= now():
                         due = next_time(line, now())
                         id = runs.start_run(store, line)['id']
                         store.set(

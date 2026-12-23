@@ -46,6 +46,7 @@ MODES = ('auto', 'acceptEdits', 'plan')  # the cloud has no way to ask the owner
 NOTE = 'kairos-note'  # a line of our own: what this program itself did or saw
 COPIED = 'This session is being continued from another machine.'
 STAND = 'kairos-stand'  # and one: whether work may go on there, and whether that can be known
+RESULT = 'kairos-result'  # and one: the result its last message holds, or why it holds none, with the commit
 PROBLEMS = (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError)
 SILENT = 7200.0  # nothing new for this long: nobody knows whether it still works
 SILENT_STOPPED = 600.0  # the same, once it was told to stop
@@ -67,8 +68,17 @@ TOLD = (
     'Work on the branch {branch}. Begin with `git fetch origin {branch} && git checkout -B {branch}'
     ' origin/{branch}`, commit there and push to {branch} on origin. Push nothing else, also when another'
     ' branch was made for you. Open no pull request, follow none, and plan no later check: your work is over'
-    ' when you have pushed and said your last words. That goes before any other rule about pull requests.'
+    ' when you have pushed and said your last words. That goes before any other rule about pull requests.\n\n'
+    'End your last message with your result, on lines of their own: `Result: success` or `Result: failed`,'
+    ' then `Summary:` and one sentence, then `Report:` and what was done and how it was shown. Kairos reads'
+    ' only that form; a message without it is a result of could not run.'
 )
+NO_FORM = (
+    'its last message holds no result in the form: a line `Result: success` or `Result: failed`, then'
+    ' `Summary:` with one sentence, then `Report:`.'
+)
+NO_SUMMARY = 'its result has no `Summary:` line with a sentence in it.'
+RESULT_LINE = re.compile(r'Result: (success|failed)\s*')
 
 
 class ClaudeCloud(ClaudeCode):
@@ -106,6 +116,8 @@ class ClaudeCloud(ClaudeCode):
                 return Heard(lines=[{'kind': told['kind'], 'text': told['text']}])
             if told.get('type') == STAND:
                 return Heard(away=told['away'], doubt=told['doubt'], ended=told['ended'])
+            if told.get('type') == RESULT:
+                return Heard(result={key: value for key, value in told.items() if key != 'type'})
         return super().read(line)
 
     def away(self, order: Order) -> bool:
@@ -145,6 +157,25 @@ def turn(lines: list[str], sent: list[str]) -> tuple[list[Row], bool]:
         elif one.get('type') == 'user' or text_of(one):
             over = text_of(one).startswith('[Request interrupted')
     return entries, over
+
+
+def result_of(text: str, commit: str) -> Row:
+    """The result a last message holds, in the form TOLD asks for, with the commit it is about. Else what is
+    missing, for `could not run`. The last `Result:` line is the one that counts."""
+    lines = text.splitlines()
+    marks = [(i, found.group(1)) for i, line in enumerate(lines) if (found := RESULT_LINE.fullmatch(line))]
+    if not marks:
+        return {'missing': NO_FORM}
+    after = lines[marks[-1][0] + 1 :]
+    summary = next((line[len('Summary:') :].strip() for line in after if line.startswith('Summary:')), '')
+    if not summary:
+        return {'missing': NO_SUMMARY}
+    report = ''
+    for at, line in enumerate(after):
+        if line.startswith('Report:'):
+            report = '\n'.join([line[len('Report:') :].strip(), *after[at + 1 :]]).strip()
+            break
+    return {'outcome': marks[-1][1], 'summary': summary, 'report': report, 'commit': commit}
 
 
 def _made_up(one: Row) -> bool:
@@ -400,8 +431,9 @@ class Cloud:
             ours.unlink(missing_ok=True)
         return lines
 
-    def news(self) -> tuple[list[str], bool]:
-        """What was said since the last look, as lines for the runner, and whether the turn is over."""
+    def news(self) -> tuple[list[str], bool, str]:
+        """What was said since the last look, as lines for the runner, whether the turn is over, and what its
+        last message says (when it is over)."""
         copy = self.copy()
         entries, over = turn(copy, self.sent)
         # Words that seemed not to arrive may have arrived after all.
@@ -422,13 +454,22 @@ class Cloud:
             if fresh:
                 lines += [read(id) for id in (ids[0] if ids else [])]
                 lines += [line for line in [said(json.dumps(one))] if line]
-        return lines, over
+        texts = [text_of(one) for one in entries if one.get('type') == 'assistant' and text_of(one)]
+        return lines, over, texts[-1] if over and texts else ''
 
     def fetch(self, branch: str) -> None:
         """What the server has of this branch comes into the folder here."""
         self.git('fetch', '--quiet', 'origin')
         if self.git('for-each-ref', f'refs/remotes/origin/{branch}'):
             self.git('merge', '--quiet', '--ff-only', f'refs/remotes/origin/{branch}')
+
+    def result(self, final: str) -> Row:
+        """What the last message of a turn holds, with the commit the branch has here now, as fetched."""
+        try:
+            commit = self.git('rev-parse', 'HEAD')
+        except PROBLEMS:
+            commit = ''
+        return result_of(final, commit)
 
     def arrived(self) -> str:
         try:
@@ -642,7 +683,7 @@ class Post:
             self.settle()
             return
         try:
-            lines, over = cloud.news()
+            lines, over, final = cloud.news()
         except PROBLEMS as problem:
             self._missed += 1
             if self._missed >= UNSEEN:
@@ -656,7 +697,7 @@ class Post:
         if lines:
             self.heard_at = time.monotonic()
         if over and (cloud.stopping or not cloud.unsent):
-            self.over()
+            self.over(final)
         elif over and self._tries >= TRIES:
             cloud.working, cloud.unsent = False, []
             cloud.keep()
@@ -669,8 +710,9 @@ class Post:
                 self.sure()
             self.send()
 
-    def over(self) -> None:
+    def over(self, final: str) -> None:
         tell(self.cloud.arrived())
+        tell(json.dumps({'type': RESULT, **self.cloud.result(final)}))  # before the turn is said to be over
         if self.cloud.stopping:
             self.ended()
             return

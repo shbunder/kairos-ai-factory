@@ -1,4 +1,4 @@
-"""Finished means proven: a session closes a ticket only when report, board and main branch agree."""
+"""Finished means proven: a person's move closes a ticket only when report, board and main branch agree."""
 
 import threading
 from collections.abc import Callable
@@ -41,8 +41,10 @@ def state(store: Store, key: str = 'T-1') -> str:
 
 @pytest.fixture
 def builder(store: Store, project: str) -> Who:
-    tickets_write.add(store, OWNER, project, 'One', key='T-1', state='ready')
-    return session_on(store, 'T-1')
+    """A session opened by hand: the person at work, who closes a ticket. An agent does not move one."""
+    sessions.hello(store, 'box', BOX)
+    tickets_write.add(store, OWNER, project, 'One', key='T-1', state='building', branch='story/T-1')
+    return Who('agent', 'a laptop', 'thing')
 
 
 def refused(store: Store, who: Who, says: str) -> None:
@@ -247,8 +249,8 @@ def test_a_refusal_is_on_the_ticket_and_the_owner_is_asked_nothing(store: Store,
     assert state(store) == 'building' and asks.waiting(store, OWNER) == []
     told = [a for a in tickets.full(store, OWNER, 'thing', 'T-1')['activity'] if a['kind'] == 'unproven']
     assert [a['by'] for a in told] == [builder.name]  # once, however often it tries
-    sessions.end(store, builder.session or '', 'ended')
-    assert sessions.start(store, OWNER, 'thing', 'T-1')['state'] == 'queued'  # nothing is held up
+    # Not checked here any more: that a refused session that ends holds up no next start. It was for an
+    # agent's refused close, and an agent no longer closes a ticket (KAI-333); a person's session has none.
 
 
 def test_the_reason_follows_what_the_machines_see_and_goes(store: Store, builder: Who) -> None:

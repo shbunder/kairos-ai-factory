@@ -51,7 +51,7 @@ def agent(settings: Row, id: str) -> Row:
     """One that is not in the project's list, such as a role from before there were agents, still has a
     name. `lead`: it is the orchestrator, which has no tickets."""
     listed = next((one for one in settings['agents'] if one['id'] == id), {})
-    quiet = {'at_once': 0, 'model': ''}
+    quiet = {'at_once': 0, 'model': '', 'cloud': False}
     return {'kind': 'agent', 'id': id, 'name': id.capitalize(), **quiet, **listed, 'lead': id == ORCHESTRATOR}
 
 

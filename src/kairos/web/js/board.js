@@ -1,6 +1,6 @@
 // The board: every ticket in three columns, grouped by state. Drag one to change its state or its place.
 import { html, useState, useMemo, useRef, useEffect, Icon, whoIcon, useData, act, call, go, ago, moment, remembered, Markdown, Status, STATE_WORDS, Open, Dialog, Problem, toast, mayChange, mayRule, offMachine, stateWord, dotOf } from './lib.js';
-import { Spent } from './time.js';
+import { Spent, spent } from './time.js';
 import { cutAtSentence } from './cut.js';
 
 const COLUMNS = { backlog: 'Backlog', active: 'In progress', closed: 'Closed' };
@@ -20,7 +20,7 @@ function Has({ has, session, column, machines }) {
 }
 
 // Why nobody works on this ticket. Red is what stops everybody; the rest only keeps it from starting by itself.
-const WAITS = { waits: 'lock', person: 'user', owner: 'user', left: 'user', member: 'user' };
+const WAITS = { waits: 'lock', phase: 'lock', person: 'user', owner: 'user', left: 'user', member: 'user' };
 // A ceiling is a warning in words too: its sentence takes the warning colour on its own span (KAI-44).
 const CEILINGS = ['ticket_full', 'day_full'];
 // `flow`: where the project's agents are chosen. A state that nobody works in says so, with a way there.
@@ -192,7 +192,8 @@ function Ticket({ project, id, close, sessions, tickets, machines }) {
           ${fact('Area', 'area', known('area'))}${fact('Milestone', 'milestone', known('milestone'))}
           <label class="lab"><span>Waits for</span><input class="field ${t.waits_for.length ? 'mono' : ""}" value=${t.waits_for.join(', ')} placeholder="Nothing" onChange=${(e) => change({ blocked_by: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>
         </fieldset>
-        <div class="rest">${before.length > 0 && html`<section class="part"><h2>${now ? 'Sessions before this one' : 'Sessions'}</h2>${before.map((s) => html`<${Past} key=${s.id} s=${s} ...${each} />`)}</section>`}
+        <div class="rest">${t.results.length > 0 && html`<section class="part"><h2>Results</h2>${t.results.map((r) => html`<${Outcome} key=${r.session} r=${r} />`)}</section>`}
+        ${before.length > 0 && html`<section class="part"><h2>${now ? 'Sessions before this one' : 'Sessions'}</h2>${before.map((s) => html`<${Past} key=${s.id} s=${s} ...${each} />`)}</section>`}
         <section class="part"><h2>What happened</h2>
           <form class="row" style="margin-bottom:12px" onSubmit=${async (e) => { e.preventDefault(); if (comment.trim() && (await act('POST', `${path}/comment`, { text: comment }))) { setComment(''); again(); } }}><input class="field grow" aria-label="Comment" placeholder="Write a comment" value=${comment} onInput=${(e) => setComment(e.target.value)} />${comment.trim() && html`<button class="btn">Comment</button>`}</form>
           <${Happened} list=${t.activity} /></section></div>`}
@@ -224,6 +225,17 @@ function Said({ text }) {
   const cut = cutAtSentence(text);
   return html`<div>${cut && !open ? html`<${Markdown} text=${cut} />` : html`<${Markdown} text=${text} />`}${cut && html`<button class="btn quiet" style="height:28px;margin-top:4px" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}>${open ? 'Show less' : 'Read on'}</button>`}</div>`;
 }
+// One result of a session on the ticket: what it said, how it ended, and the commit, machine and time it has.
+const OUTCOME = { success: ['Success', 'check', 'c-alive'], failed: ['Failed', 'x', 'c-trouble'], could_not_run: ['Could not run', 'triangle-alert', 'c-trouble'] };
+function Outcome({ r }) {
+  const [word, icon, cls] = OUTCOME[r.outcome] || [r.outcome, 'circle-dot', 'faint'];
+  const where = [r.role, r.machine, ago(r.at), `${spent(Math.round(r.seconds))} long`].filter(Boolean).join(', ');
+  return html`<div style="margin-bottom:14px"><div class="row"><${Icon} name=${icon} size=${14} cls=${cls} /><strong>${word}</strong></div>
+    <p style="overflow-wrap:anywhere">${r.summary}</p>
+    <small class="faint" style="overflow-wrap:anywhere">${where}${r.commit_sha ? html`, commit <span class="mono">${r.commit_sha.slice(0, 7)}</span>` : ''}</small>
+    ${r.report && html`<${Markdown} text=${r.report} />`}</div>`;
+}
+
 export const Happened = ({ list, keys, base }) => html`<div style="display:grid;gap:9px">${list.map((a) => html`<div class="row" style="align-items:flex-start"><${Icon} name=${KIND[a.kind] || 'circle-dot'} size=${14} cls=${['trouble', 'run_trouble', 'refused'].includes(a.kind) ? 'c-trouble' : a.kind === 'ask' ? 'c-bronze' : 'faint'} /><div class="grow" style="margin-top:-2px;overflow-wrap:anywhere">${keys && a.ticket && html`<a class="mono c-bronze" href=${`${base}/board/${a.ticket}`}>${a.ticket}</a> `}<${Said} text=${a.text} /> <small title=${moment(a.at)}>${a.by}, ${ago(a.at)}</small></div></div>`)}</div>`;
 
 function Start({ ticket, project, machines, close }) {

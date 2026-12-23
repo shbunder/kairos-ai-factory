@@ -59,13 +59,14 @@ def test_a_full_state_takes_no_more(store: Store, project: str) -> None:
     assert tickets.get(store, project, 'T-2')['state'] == 'idea'
 
 
-def test_a_builder_moves_its_own_ticket_only_but_the_orchestrator_any(store: Store, project: str) -> None:
+def test_a_builder_moves_no_ticket_but_the_orchestrator_any(store: Store, project: str) -> None:
     for key in ('T-1', 'T-2'):
         tickets_write.add(store, OWNER, project, key, key=key)
     builder = seat(store, 'b', ticket='T-1')
     with pytest.raises(Refused, match='works on T-1'):
         tickets_move.move(store, builder, project, 'T-2', 'done')
-    tickets_move.move(store, builder, project, 'T-1', 'built')
+    with pytest.raises(Refused, match='An agent does not move it'):
+        tickets_move.move(store, builder, project, 'T-1', 'built')
     assert (
         tickets_move.move(store, seat(store, 'o', 'orchestrator'), project, 'T-2', 'ready')['state']
         == 'ready'

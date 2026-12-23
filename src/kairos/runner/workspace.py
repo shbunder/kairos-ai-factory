@@ -40,6 +40,7 @@ from pathlib import Path
 
 from kairos.errors import Refused
 from kairos.runner import machine
+from kairos.runner.command import PREFIX as COMMAND_PREFIX
 from kairos.store import Row
 
 PROTOCOLS = 'https:ssh:file'  # not `ext`, which runs a program
@@ -400,6 +401,18 @@ class Workspaces:
             return 'The server of the repository did not answer.'
         return ''
 
+    def commit_of(self, folder: Path) -> str:
+        """The commit a folder of the runner's is on."""
+        return self._git(folder, 'rev-parse', 'HEAD').strip()
+
+    def check_out(self, folder: Path, commit: str) -> None:
+        """Puts a folder of the runner's on exactly this commit: a step after another runs on the commit that
+        step passed (KAI-316). Refused when the clone does not have that commit, so the step does not run."""
+        if not _COMMIT.fullmatch(commit):
+            raise Refused(f'{commit[:12]} is not a commit, so the step cannot run on it.')
+        self._git(folder, 'cat-file', '-e', f'{commit}^{{commit}}')
+        self._git(folder, 'checkout', '--quiet', '--force', '--detach', commit)
+
     def for_reading(self, project: str, repo: str, base: str) -> Path:
         """The clone itself, standing on the newest main branch. Nobody builds here."""
         folder = self.refresh(project, repo)
@@ -480,9 +493,13 @@ class Workspaces:
     def throw_all_away(self) -> None:
         """What a runner that is gone left. No program works there any more."""
         for folder in self.root.glob(f'*/{ONCE}/*'):
-            self.throw_away(folder)
+            if not folder.name.startswith(
+                COMMAND_PREFIX
+            ):  # a command that runs is found again, not thrown away
+                self.throw_away(folder)
         for gitdir in self.root.glob(f'*/{ONCE_GIT}/*'):
-            shutil.rmtree(gitdir, ignore_errors=True)
+            if not gitdir.name.startswith(COMMAND_PREFIX):
+                shutil.rmtree(gitdir, ignore_errors=True)
 
     def same_settings(self, project: str, base: str, folder: Path) -> None:
         """Refuses unless what stands in this folder's `.claude`, and at the top under any name a file

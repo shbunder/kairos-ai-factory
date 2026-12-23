@@ -23,7 +23,7 @@ from kairos import asks, bring, byhand, clock, page, proven, push, schedule
 from kairos.door import Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
-from kairos.floor import ceilings, handout, orchestrator
+from kairos.floor import ceilings, commands, handout, orchestrator, phases
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
 from kairos.floor import place as floor_place
@@ -31,6 +31,8 @@ from kairos.front import Front
 from kairos.hub_api import (
     _agent_routes,
     _ask_routes,
+    _changeover_routes,
+    _command_routes,
     _decision_routes,
     _document_routes,
     _door_routes,
@@ -125,6 +127,8 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
     _door_routes(hub, door, settings)
     _people_routes(hub, store, door, settings)
     _project_routes(hub, store, door)
+    _command_routes(hub, store, door)
+    _changeover_routes(hub, store, door)
     _share_routes(hub, store, door)
     _ticket_routes(hub, store, door)
     _ask_routes(hub, store, door)
@@ -282,8 +286,12 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             schedule.give_up,
             schedule.start,  # before the tickets: a line late by half its rhythm goes before new builds
             handout.hand_out,  # the tickets: a due line that is not late yet waits for them, as it should
+            phases.tick,  # a phase with a command: its command starts when its turn comes (KAI-321)
+            phases.ask_if_unchosen,  # a ticket that failed three times, not chosen for in half an hour: owner
+            commands.settle_moves,  # a line's command that moves a branch: judged once machines have seen it
             schedule.start,  # again: a line that waited for a review or a build that has just started
             floor_board.tell_stuck,  # before the news of the round: what only the orchestrator starts wakes
+            floor_board.tell_held,  # a ticket that waits for the orchestrator says what holds it back
             floor_board.tell_idle,  # the page says why nothing stands at work, and nothing is asked
             orchestrator.wake,
             ceilings.tell_ceilings,
