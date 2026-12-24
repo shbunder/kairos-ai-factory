@@ -11,7 +11,7 @@ import re
 import uuid
 from typing import Any
 
-from kairos import asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
+from kairos import SILENT, asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
 from kairos.errors import Refused
 from kairos.floor import commands, phases, results
 from kairos.floor.ceilings import _check_day, _check_room
@@ -246,6 +246,8 @@ def _see_sessions(store: Store, name: str, seen: list[Row], looked: float) -> No
         store.tell(project, 'sessions')
 
 
+# The kind of the line a runner tells when it ended a program that stayed silent after its input was closed.
+SILENCED = 'silenced'
 SAID_LINE = 300  # signs of the last line of what a session said, in a list: its own page has the rest
 WAITING_SHOWN = 600  # signs of why a session waits or failed, in a list
 LISTED_ENDED = 20  # the last sessions that ended, a list shows as many as this ...
@@ -265,6 +267,27 @@ def _listed(one: Row) -> Row:
         'said': _cut_short(last[-1] if last else '', SAID_LINE),
         'waiting': _cut_short(one['waiting'], WAITING_SHOWN),
     }
+
+
+def stuck(store: Store, one: Row, every: list[Row]) -> Row | None:
+    """Why a session Kairos runs, at work, seems to hang, from what its runner last reported; None when it
+    does not. `gone`: its machine went off with it on it (`since`: when the machine was last seen). `silent`:
+    it said no line for SILENT seconds (`since`: its last line, or its start). `runs`: the command its last
+    line shows, which still runs, as a long check does. One that waits for a person, or whose work goes on
+    outside its machine, is never named. Being named changes nothing by itself."""
+    if not one['ours'] or one['state'] != 'working' or one['away']:
+        return None
+    machine = next((m for m in every if m['id'] == one['machine']), None)
+    if machine is None or not machine['on']:
+        return {'how': 'gone', 'since': machine['seen'] if machine else one['updated'], 'runs': ''}
+    last = store.one(
+        'SELECT kind, text, at FROM session_log WHERE session = ? ORDER BY id DESC LIMIT 1', one['id']
+    )
+    since = max(one['started'], last['at'] if last else 0.0)
+    if now() - since < SILENT:
+        return None
+    runs = _cut_short(last['text'], SAID_LINE) if last and last['kind'] == 'tool' else ''
+    return {'how': 'silent', 'since': since, 'runs': runs}
 
 
 def _last_ended(store: Store, who: Who, base: str, project: str, since: float, ended: int) -> list[Row]:
@@ -305,7 +328,7 @@ def sessions(store: Store, who: Who, project: str = '', ended: int = 0, since: f
     ]
     if who.reads_only:  # a challenger sees its own session, and no words of any session, its own included
         return [{**_listed(one), 'said': ''} for one in shown if one['id'] == who.session]
-    return [_offer(_listed(one)) for one in shown]
+    return [{**_offer(_listed(one)), 'stuck': stuck(store, one, every)} for one in shown]
 
 
 def log(store: Store, who: Who, id: str) -> list[Row]:
@@ -320,8 +343,9 @@ def log(store: Store, who: Who, id: str) -> list[Row]:
 
 def one_session(store: Store, who: Who, id: str) -> Row:
     said = log(store, who, id)  # first: it says no to whoever may not see this session
-    one = _placed(store, crew.shown(store, crew.as_seen(who, session(store, id))), machines(store))
-    return {**_offer(one), 'log': said}
+    every = machines(store)
+    one = _placed(store, crew.shown(store, crew.as_seen(who, session(store, id))), every)
+    return {**_offer(one), 'log': said, 'stuck': stuck(store, one, every)}
 
 
 def _check_may_start(who: Who) -> None:
@@ -866,6 +890,9 @@ def _hear_lines(store: Store, one: Row, news: Row) -> None:
 
 def _hear_line(store: Store, one: Row, kind: str, text: str, mark: str = '') -> None:
     _log(store, one['id'], kind, text, mark=mark)  # cut to LOG there, and it says so
+    # Its runner ended its program, silent after its input was closed: its ticket says so.
+    if kind == SILENCED and one['project'] and one['ticket']:
+        tickets.note(store, one['project'], one['ticket'], SILENCED, _cut_to(text, LOG), _itself(one))
     if kind == 'said':
         if one['role'] == crew.CHALLENGER:  # its findings are all its words, not only the last line
             so_far = store.one('SELECT said FROM sessions WHERE id = ?', one['id'])['said']

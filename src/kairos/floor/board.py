@@ -3,15 +3,15 @@
 import json
 from typing import Any
 
-from kairos import asks, landed, projects, tickets
+from kairos import SILENT, asks, landed, projects, tickets
 from kairos.errors import Refused
 from kairos.floor import flow
 from kairos.floor.machines import machines
 from kairos.floor.place import _placed
 from kairos.floor.rules import LEFT_UNDONE, NOBODY, _plan_holds, nobody_text, why_not
 from kairos.floor.scene import Reason, Scene, Wish, _day_full
-from kairos.floor.sessions import _offer
-from kairos.floor.shared import AT_WORK, HELD_FOR, apart
+from kairos.floor.sessions import _offer, stuck
+from kairos.floor.shared import AT_WORK, HELD_FOR, apart, is_lead
 from kairos.floor.words import _role_for, _worker
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, OWNER, Who
@@ -140,6 +140,51 @@ def tell_stuck(store: Store) -> None:
                 with store.change():
                     store.put('marks', ('project', 'name'), project=project, name=name, value=now())
                     tickets.note(store, project, key, kind, text, KAIROS)
+
+
+SILENT_MARK = 'silent:'  # a mark per session: the orchestrator was told that it said nothing for long
+GONE_MARK = 'gone:'  # a mark per session: the orchestrator was told that its machine went off with it on it
+
+
+def tell_silent(store: Store) -> None:
+    """One round: a session at work that is silent, or gone with its machine (see `sessions.stuck`), is news
+    once, on its ticket. That news wakes the orchestrator, which stops it or sends it a message; it changes
+    nothing by itself. A mark per session: once it is no longer so, as when it says something, the mark goes,
+    and the next time is told again. The orchestrator is not told of itself."""
+    every = machines(store)
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        with apart(project := row['id']):
+            wanted: dict[str, tuple[str, Row, str]] = {}
+            for one in store.all(
+                "SELECT * FROM sessions WHERE project = ? AND ours = 1 AND state = 'working'", project
+            ):
+                found = None if is_lead(one) else stuck(store, one, every)
+                if found:
+                    mark = (SILENT_MARK if found['how'] == 'silent' else GONE_MARK) + one['id']
+                    wanted[mark] = (found['how'], one, _stuck_words(one, found, every))
+            for name in [m['name'] for m in store.all('SELECT name FROM marks WHERE project = ?', project)]:
+                if name.startswith((SILENT_MARK, GONE_MARK)) and name not in wanted:
+                    store.run('DELETE FROM marks WHERE project = ? AND name = ?', project, name)
+            for name, (kind, one, text) in wanted.items():
+                if store.one('SELECT 1 FROM marks WHERE project = ? AND name = ?', project, name):
+                    continue
+                with store.change():
+                    store.put('marks', ('project', 'name'), project=project, name=name, value=now())
+                    tickets.note(store, project, one['ticket'], kind, text, KAIROS)
+
+
+def _stuck_words(one: Row, found: Row, every: list[Row]) -> str:
+    machine = next((m['name'] for m in every if m['id'] == one['machine']), one['machine'])
+    minutes = round((now() - found['since']) / 60)
+    if found['how'] == 'gone':
+        return (
+            f'The {one["role"]} was at work on {machine}, and that machine went off {minutes} minutes ago.'
+            ' Nothing is heard of it until the machine is back. Stop it to free its ticket, or wait.'
+        )
+    text = f'The {one["role"]} on {machine} said nothing for {round(SILENT / 60)} minutes while at work.'
+    if found['runs']:
+        text += f' Its last line is a command that still runs, for {minutes} minutes: {found["runs"]}.'
+    return text + ' Being named changes nothing by itself: stop it, or send it a message.'
 
 
 HELD = 'held:'  # a mark per ticket: it was told that the orchestrator is held back from it, and since when

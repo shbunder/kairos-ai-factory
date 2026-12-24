@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from kairos import SILENT
 from kairos.runner.agents import CodingAgent, Heard, Order
 from kairos.runner.machine import ask
 from kairos.store import Row
@@ -28,6 +29,10 @@ COUNTED = 'counted'  # in its notes: the total the agent counted for the session
 PENDING = 'given.json'  # in its notes: the messages given that are not over yet, and what was read of them
 
 UNREADABLE = 'What the program said could not be read any more, so the runner ended it.'
+SILENCED = 'silenced'  # the kind of the line that says the runner ended a program that stayed silent
+SILENT_WORDS = (
+    'Its program said nothing for {minutes} minutes after its input was closed, so the runner ended it.'
+)
 
 type Tell = Callable[[str, Row], str]
 type Fault = Callable[[BaseException], None]
@@ -84,6 +89,9 @@ class Running:
         # A resumed session goes on from what the agent had counted: it does not count from zero again.
         self._cost = _counted_before(self._counted_file) if order.resume else 0.0
         self._closing = False
+        self._closed_at: float | None = None  # when its input was closed, by `close`
+        self._said_at = time.monotonic()  # when it last said a line
+        self._silenced = False  # it was ended for its silence after its input was closed
         self._over = False  # the hub has nothing more for it: when the program ends, so does the session
         self._stopped = False
         self._pending = order.notes / PENDING
@@ -177,9 +185,37 @@ class Running:
     def close(self) -> None:
         """No more messages: it finishes by itself and can be woken up later."""
         self._closing = True
+        self._closed_at = self._closed_at or time.monotonic()
         if self._process.stdin:
             with contextlib.suppress(OSError):  # it was already gone
                 self._process.stdin.close()
+
+    def end_if_silent(self) -> bool:
+        """A program that said nothing for SILENT seconds after its input was closed hangs: nothing will come
+        of it, and its session would stay at work for good. Not one whose work goes on outside this machine:
+        that one waits for it. It is ended, and the hub is told so, which puts it
+        on its ticket. When the hub had nothing more for it, its session is over then, as when it ends by
+        itself. Whether it was ended now; once."""
+        with self._count:
+            closed, said = self._closed_at, self._said_at
+            if self._silenced or self._stopped or self.away or closed is None or self.gone:
+                return False
+            if time.monotonic() - max(closed, said) < SILENT:
+                return False
+            self._silenced = True
+        threading.Thread(target=self._end_silent, daemon=True).start()
+        return True
+
+    def _end_silent(self) -> None:
+        over = self._over
+        self.stop()
+        with self._count:
+            given, took = self._jobs(), self._jobs('took')
+        words = SILENT_WORDS.format(minutes=round(SILENT / 60))
+        news: Row = {'lines': [{'kind': SILENCED, 'text': words}], 'took': took}
+        if over:
+            news |= {'state': 'idle', 'given': given}
+        self.tell(self.id, news)
 
     def closing(self) -> None:
         """The runner stops: when the program ends now, that is no failure, and the session is not over."""
@@ -313,6 +349,7 @@ class Running:
         self._ended(code)
 
     def _hear(self, line: str) -> None:
+        self._said_at = time.monotonic()
         heard = self.agent.read(line)
         if not heard.address:  # where its app shows it is no sign of a next turn
             self._heard += 1

@@ -25,7 +25,23 @@ export function Run({ s, project, machines, named }) {
     <${Status} state=${dotOf(s, machines)} />${named && html`<span class="row" style="gap:6px;flex:none"><${Icon} name=${whoIcon(s.who)} size=${14} cls="dim" /><b class="name">${s.who.name}</b></span>`}
     <${Doing} s=${s} /><span class="cut grow dim">${s.about || (s.ours ? '' : s.name)}</span>
     <span class=${dotOf(s, machines) === 'off' ? 'faint' : s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'}>${stateWord(s, machines)}</span>
-    <small>${over ? ago(s.updated) : off ? `started ${moment(s.started)}` : `since ${moment(s.started)}, ${lasted(s.started).toLowerCase()}`}</small><small><${Where} machines=${machines} id=${s.machine} place=${s.place} size=${12} /></small>${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}${s.state === 'failed' && s.waiting && html`<div class="dim" style="flex:1 0 100%">${s.waiting}</div>`}</div>`;
+    <small>${over ? ago(s.updated) : off ? `started ${moment(s.started)}` : `since ${moment(s.started)}, ${lasted(s.started).toLowerCase()}`}</small><small><${Where} machines=${machines} id=${s.machine} place=${s.place} size=${12} /></small>${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}${s.state === 'failed' && s.waiting && html`<div class="dim" style="flex:1 0 100%">${s.waiting}</div>`}
+    ${s.stuck && !over && html`<${Stuck} s=${s} where=${where} project=${project} />`}</div>`;
+}
+
+// Why a session at work seems to hang, as the hub derives it, and the two things to do about it. Being named
+// changes nothing by itself.
+const STUCK = {
+  silent: (s) => (s.stuck.runs ? `A command still runs, for ${lasted(s.stuck.since)}: ${s.stuck.runs}` : `Silent: no line for ${lasted(s.stuck.since)}`),
+  gone: (s) => `Gone: its machine went off ${ago(s.stuck.since)}`,
+};
+function Stuck({ s, where, project }) {
+  const [stopping, setStopping] = useState(false);
+  const words = (STUCK[s.stuck.how] || STUCK.silent)(s);
+  const may = s.ours === 1 && project && mayChange(project);
+  return html`<div class="row c-trouble stuck" style="flex:1 0 100%;flex-wrap:wrap;gap:6px 10px"><${Icon} name="triangle-alert" size=${13} /><span class="grow" style="overflow-wrap:anywhere">${words}</span>
+    ${may && html`<button class="btn quiet stop" disabled=${stopping} onClick=${async () => { setStopping(true); if (!(await act('POST', `sessions/${s.id}/stop`))) setStopping(false); }}><${Icon} name="circle-stop" size=${13} />${stopping ? 'Stopping' : 'Stop'}</button>
+    <a class="btn quiet" href=${`/p/${where}/sessions/${s.id}`}><${Icon} name="message-square" size=${13} />Message</a>`}</div>`;
 }
 
 const About = ({ one, machines }) => html`<span class="dim" style="font-size:12px">${[
@@ -100,7 +116,7 @@ function Session({ id, project, overview, ask }) {
       ${speaks && !over && html`<button class="btn quiet stop" disabled=${stopping} onClick=${async () => { setStopping(true); if (!(await act('POST', `sessions/${id}/stop`))) setStopping(false); }}><${Icon} name="circle-stop" size=${14} />${stopping ? 'Stopping' : 'Stop'}</button>`}
     </div>
     <div class="row dim" style="padding:8px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;gap:4px 18px;font-size:12px">
-      <span class=${s.state === 'waiting' ? 'c-bronze' : ''}>${stateWord(s, overview.machines)}${s.state === 'waiting' && s.waiting ? `: ${s.waiting}` : ''}</span><${Where} machines=${overview.machines} id=${s.machine} place=${s.place} />
+      <span class=${s.state === 'waiting' ? 'c-bronze' : ''}>${stateWord(s, overview.machines)}${s.state === 'waiting' && s.waiting ? `: ${s.waiting}` : ''}</span>${s.stuck && !over && html`<span class="c-trouble">${(STUCK[s.stuck.how] || STUCK.silent)(s)}</span>`}<${Where} machines=${overview.machines} id=${s.machine} place=${s.place} />
       ${s.branch && html`<span class="row mono" style="gap:5px"><${Icon} name="git-branch" size=${13} />${s.branch}</span>`}
       <span title="How long it ran">${lasted(s.started, over ? s.updated : undefined)}</span>${s.cost > 0 && html`<span title="What Claude Code reckons this would cost at API prices. A Claude plan is not billed this way.">$${s.cost.toFixed(2)} at API prices</span>`}${s.cost === null && html`<span title="This place outside the machine gives no cost. It counts with the project's usual cost in the shares.">cost not known</span>`}
       ${s.folder && html`<span class="row mono" style="gap:5px;overflow-wrap:anywhere"><${Icon} name="folder" size=${13} />${s.folder}</span>`}

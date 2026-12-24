@@ -235,6 +235,13 @@ three times at most in one phase of the ticket; then the orchestrator is woken w
 itself. A sign-in, a used-up plan, a wrong setting or a failure the session reported itself is never tried again by
 Kairos (`src/kairos/floor/rules.py`).
 
+A session that hangs is named, from what its runner last reported (`stuck` in `src/kairos/floor/sessions.py`):
+*silent* when it is at work and said no line for 45 minutes (`SILENT` in `src/kairos/__init__.py`, not a setting),
+with the command its last line shows when that still runs; *gone* when its machine went off with it at work. One
+that waits for a person is never named. Being named changes nothing by itself: the page puts Stop and Message
+beside it, and the orchestrator is told once. A program that says nothing for the same time after its input was
+closed is ended by its runner, and its ticket says so.
+
 ## The orchestrator
 
 The orchestrator is a Claude Code session with its own role: one per project, with one log. Only the owner talks to
@@ -247,7 +254,8 @@ list.
 
 It is woken only when the owner turned `coordinator` on. Then a new ticket, a session that failed or stopped
 without handing its ticket on, a close the hub refused, a ticket that only it or the owner starts again (*stuck*),
-a built ticket whose work is already on the main branch as the machines see it (told to close it), and what a
+a built ticket whose work is already on the main branch as the machines see it (told to close it), a session
+that is silent or gone (see above), and what a
 person did or said wake it. Each of these is named once for each time its reason comes. The
 ordinary course of the work does not: a session that moves a ticket, starts, ends, comments or asks you does not
 wake the orchestrator. With `coordinator` off nothing starts by itself. Nobody is woken by a builder that stops or by a reviewer whose result sends a ticket back to Building: the ticket and its comment wait on the board for the owner or for the orchestrator the owner starts. What it hears is built in `src/kairos/spoken.py`, with the owner's words last, whole

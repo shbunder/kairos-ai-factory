@@ -14,3 +14,8 @@ __version__ = version('kairos')  # build_version.py makes it
 # 6: a command's `commit`: a step after another runs on the exact commit that one passed. A runner of 5 reads
 # none and runs the branch's tip, so it would judge the wrong commit: the two are refused to each other.
 PROTOCOL = 6
+
+# A session at work that says no line for this long is named as silent on the page, and told to the
+# orchestrator once (floor/sessions.py). A program that says nothing for this long after its input was closed
+# is ended by its runner (runner/session.py). One number for both, and not a setting.
+SILENT = 45 * 60.0

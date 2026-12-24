@@ -923,6 +923,8 @@ class Runner:
                 self.running.pop(id, None)
         for running in self._to_put_away():
             running.close()
+        for running in list(self.running.values()):
+            running.end_if_silent()  # it hangs after its input was closed: its runner ends it, once
 
     def _to_put_away(self) -> list[Running]:
         """All that were quiet for long."""

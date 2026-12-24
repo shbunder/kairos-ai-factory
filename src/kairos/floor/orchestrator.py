@@ -62,7 +62,7 @@ TOLD_AN_HOUR = 20  # and not more often than this
 # The kinds of activity that are news to the orchestrator. Each has a sentence in spoken.SAYS.
 NEWS = (
     'new', 'move', 'assign', 'start', 'stop', 'end', 'left', 'trouble', 'comment', 'unproven', 'ask',
-    'decision', 'nobody', 'missing', 'area_needs', 'stuck', 'on_main',
+    'decision', 'nobody', 'missing', 'area_needs', 'stuck', 'on_main', 'silent', 'gone', 'silenced',
 )  # fmt: skip
 
 
@@ -802,7 +802,7 @@ def _news(store: Store, project: str, after: int) -> list[Row]:
 
 
 # What needs the orchestrator, whoever did it.
-WAKES = ('new', 'left', 'trouble', 'unproven', 'nobody', 'area_needs', 'stuck', 'on_main')
+WAKES = ('new', 'left', 'trouble', 'unproven', 'nobody', 'area_needs', 'stuck', 'on_main', 'silent', 'gone')
 
 
 COURSE = ('start', 'stop', 'end')  # of a session: no news that wakes, whoever started or stopped it

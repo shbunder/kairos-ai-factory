@@ -45,6 +45,13 @@ SAYS = {
     ' the ticket so that it can start. Say so to the owner if unsure',
     'on_main': 'has a built ticket whose work is on the main branch already, as the machines see it. Close'
     ' it, with one sentence on how it was proven, or say to the owner why not',
+    'silent': 'has a session at work that said nothing for 45 minutes. It may hang, or run a long command:'
+    ' the words say which. Being named changes nothing by itself: stop it with `stop_session`, or send it a'
+    ' message with `message_session`. Say so to the owner if unsure',
+    'gone': 'has a session at work on a machine that went off. Nothing is heard of it until that machine is'
+    ' back: stop it with `stop_session` to free its ticket, or wait. Say so to the owner if unsure',
+    'silenced': 'had a session whose program said nothing for 45 minutes after its input was closed, so its'
+    ' runner ended that program. Nothing to do, unless it comes back',
     'missing': 'had a machine that lacks a program its ticket needs. The ticket needs it now, and it goes on'
     ' a machine that has it. Nothing to do, unless the same need comes up on more tickets of one area',
     'area_needs': 'saw that several open tickets of one area need the same program, and the area does not.'
