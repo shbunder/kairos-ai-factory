@@ -24,7 +24,6 @@ from kairos.who import Who
 
 OLD, STEPS = projects.OLD_FLOW, projects.STEPS_FLOW  # what `projects.flow` says
 LIVE, UNDONE = 'live', 'undone'  # what a change-over says
-AGENT = {'kind': 'agent'}
 
 
 def table(store: Store, project: str) -> Row:
@@ -54,8 +53,8 @@ def table(store: Store, project: str) -> Row:
 def _rows(settings: Row) -> list[Row]:
     states = settings['states']
     workers = settings['workers']
+    phases = projects.agent_phases(settings)
     out = []
-    back = ''  # the last state in progress that has a worker: where a failure of this one goes back to
     for n, state in enumerate(states):
         who = workers.get(state['id']) or ''
         base = {'state': state['id'], 'title': state['title'], 'column': state['column'], 'who': who}
@@ -70,13 +69,12 @@ def _rows(settings: Row) -> list[Row]:
             out.append({**base, 'phase': None, 'passes_to': '', 'back_to': '', 'does': says})
             continue
         passes = states[n + 1]['id'] if n + 1 < len(states) else ''
-        here = back or state['id']  # the first one in progress goes back to itself: its agent works it again
-        back = state['id']
+        here = phases[state['id']]['back']
         title = {s['id']: s['title'] for s in states}
         out.append(
             {
                 **base,
-                'phase': {'steps': [AGENT], 'back': here},
+                'phase': phases[state['id']],
                 'passes_to': passes,
                 'back_to': here,
                 'does': f'{who} works on it. Success moves it to {title.get(passes, "nothing")};'

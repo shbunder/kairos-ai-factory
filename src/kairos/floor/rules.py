@@ -1,6 +1,6 @@
 """The rules that say why a ticket or a line does not start now (`why_not`), and the tables that hold them."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime
 
@@ -8,10 +8,10 @@ from kairos import crew, projects, shares, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import phases, results
 from kairos.floor.machines import machines, one_machine
-from kairos.floor.place import _place
+from kairos.floor.place import _needs_of, _place, keep_by, only_place
 from kairos.floor.scene import Reason, Scene, Wish, _ticket_full
-from kairos.floor.shared import AT_WORK, DAY, OVER, PAUSES, RAISE, RETRIES, RETRY_PASSES
-from kairos.floor.words import _role_for, role_text
+from kairos.floor.shared import AT_WORK, DAY, MISSING, OVER, PAUSES, RAISE, RETRIES, RETRY_PASSES
+from kairos.floor.words import _role_for, _worker, role_text
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, MEMBER, OWNER, Who
 
@@ -19,7 +19,7 @@ PLAN_FULL = 90  # percent of the Claude plan; above it no orchestrator is woken 
 PLAN_LOW = 75  # percent of the Claude plan from which it is running low: reviews go before new builds
 
 
-def why_not(here: Scene, wish: Wish) -> Reason | None:
+def why_not(here: Scene, wish: Wish, place: bool = True) -> Reason | None:
     """The one place that decides whether a session starts on a ticket, and says why not: the first that
     holds. The board shows it, and `start` goes by it, so the two never differ. Nothing: it can start.
 
@@ -27,11 +27,14 @@ def why_not(here: Scene, wish: Wish) -> Reason | None:
     what the board says of a ticket that is free, which stops nobody who may hand out work.
     A new rule is one more function in one of the two lists.
 
-    Something strange about one ticket is the reason of that ticket, and of no other."""
+    Something strange about one ticket is the reason of that ticket, and of no other.
+
+    `place`: False leaves out whether a machine has a place for it (see `_kept_for`, which that rule asks)."""
     if wish.line:
         return _why_no_run(here, wish)
+    stops = STOPS if place else [rule for rule in STOPS if rule is not _no_machine]
     try:
-        if why := next((why for rule in STOPS if (why := rule(here, wish))), None):
+        if why := next((why for rule in stops if (why := rule(here, wish))), None):
             return why
         if why := _plan_holds(here, wish):  # the reserve, and the plan nearly used up: one place
             return why
@@ -105,21 +108,10 @@ def _ticket_wants_place(here: Scene, wish: Wish) -> Reason | None:
 def _ticket_that_wants(store: Store, place: str, reviews_only: bool) -> tuple[str, str, str] | None:
     """The first ticket that Kairos hands out work to, that could start now and whose place is `place`: its
     key, its project, and the name of the machine. With `reviews_only`, only a review or a landing counts."""
-    given = shares.of(store)
-    for row in store.all('SELECT id FROM projects WHERE archived = 0 ORDER BY id'):
-        project = row['id']
-        if given.get(project, 0) <= 0:  # a project at 0% starts nothing by itself
-            continue
-        try:
-            settings = projects.get(store, project)['settings']
-        except Exception as problem:  # broken settings keep no place of the others: their own rules say so
-            print(f'kairos: {project}: its settings do not read: {problem!r}', flush=True)
-            continue
-        if not settings['coordinator']:
-            continue
-        here, builders = Scene(store, project), tickets.builder_roles(settings)
+    for here in _handed_out(store):
+        project, builders = here.id, tickets.builder_roles(here.settings)
         for ticket in tickets.board(store, OWNER, project):
-            role = _role_for(settings, ticket)
+            role = _role_for(here.settings, ticket)
             if (reviews_only and role in builders) or not _could_start(here, ticket):
                 continue
             if _place(here, Wish(ticket, KAIROS, role))[0] == place:
@@ -127,11 +119,46 @@ def _ticket_that_wants(store: Store, place: str, reviews_only: bool) -> tuple[st
     return None
 
 
-def _could_start(here: Scene, ticket: Row) -> bool:
-    """Whether Kairos would start a session on this ticket now: nothing holds it, nobody works on it yet."""
+def _handed_out(store: Store) -> Iterator[Scene]:
+    """The projects that Kairos starts work in by itself: not archived, with a share, and switched on."""
+    for project, share in shares.of(store).items():
+        if share <= 0:  # a project at 0% starts nothing by itself
+            continue
+        try:
+            here = Scene(store, project)
+        except Exception as problem:  # broken settings keep no place of the others: their own rules say so
+            print(f'kairos: {project}: its settings do not read: {problem!r}', flush=True)
+            continue
+        if here.settings['coordinator']:
+            yield here
+
+
+@keep_by
+def _kept_for(here: Scene) -> set[str]:
+    """The machines that open work of any project keeps: it fits only that one, and Kairos would start it
+    there by itself if a place were free. That is asked of the rules themselves, all but the one on places,
+    which asks this. Only of work that fits one machine, and no more once that machine is kept."""
+    kept: set[str] = set()
+    if len(here.machines) < 2:
+        return kept  # there is no other place to leave it for
+    for there in _handed_out(here.store):
+        for ticket in here.store.all('SELECT * FROM tickets WHERE project = ? AND session IS NULL', there.id):
+            role = _worker(there.settings, ticket)
+            if not role:
+                continue
+            words = _needs_of(there, Wish(ticket, KAIROS, role))
+            only = there.once(only_place, there, role, words)
+            if only - kept and _could_start(there, ticket, place=False):
+                kept |= only
+    return kept
+
+
+def _could_start(here: Scene, ticket: Row, place: bool = True) -> bool:
+    """Whether Kairos would start a session on this ticket now: nothing holds it, nobody works on it yet.
+    `place`: False asks whether it would if a place were free."""
     if ticket['session'] or here.column.get(ticket['state']) == 'closed':
         return False
-    why = why_not(here, Wish(ticket, KAIROS, _role_for(here.settings, ticket)))
+    why = why_not(here, Wish(ticket, KAIROS, _role_for(here.settings, ticket)), place)
     return why is not None and why.rule == FREE
 
 
@@ -442,7 +469,8 @@ def _recent(store: Store, ticket: Row) -> list[Row]:
     """The newest sessions on a ticket, at most RETRIES + 1 of them, with the phase each ended in and the
     result each handed in or Kairos wrote."""
     return store.all(
-        'SELECT s.role, s.state, s.failed_for, s.updated, s.waiting, s.phase, s.crossed, r.outcome'
+        'SELECT s.role, s.state, s.failed_for, s.updated, s.waiting, s.phase, s.crossed, r.outcome,'
+        ' r.at AS handed_at, r.state AS handed_in'
         ' FROM sessions s'
         ' LEFT JOIN results r ON r.session = s.id'
         ' WHERE s.project = ? AND s.ticket = ? ORDER BY s.started DESC, s.rowid DESC LIMIT ?',
@@ -476,12 +504,40 @@ def _in_a_row(rows: list[Row], state: str) -> int:
     return n
 
 
+def _sent_back(here: Scene, ticket: Row, last: Row) -> bool:
+    """Whether a phase sent the ticket back after its last session handed in a result: to where that session
+    worked, or before it. Only a move by a phase counts (`tickets_move.by_phase`), and only when it is the
+    last move: a ticket that a person or an agent moved back waits for somebody. How often a phase sends a
+    ticket back is held in phases.py, and how often a builder starts by `_had_its_sessions`."""
+    order = list(here.column)
+    if last['outcome'] not in results.HANDED or last['handed_in'] not in order:
+        return False
+    if order.index(ticket['state']) > order.index(last['handed_in']):
+        return False  # it went on
+    move = here.store.one(
+        "SELECT speaker, names, at FROM activity WHERE project = ? AND ticket = ? AND kind = 'move'"
+        ' ORDER BY id DESC LIMIT 1',
+        here.id,
+        ticket['key'],
+    )
+    return bool(
+        move
+        and move['speaker'] == KAIROS.kind
+        and 'proof' in move['names']
+        and move['at'] >= last['handed_at']
+    )
+
+
 def _left_undone(here: Scene, wish: Wish) -> Reason | None:
     """Kairos never starts the same role twice in a row on a ticket by itself. A session that failed, that
     stopped without handing its ticket on, or whose ticket was moved back, would only be started again and
     again: somebody looks first. The owner or the orchestrator starts the next one. A session that could not
     run does not count: Kairos tries it again (`_retry_pause`) up to RETRIES times, and only then is it for
-    somebody to look at, with the reasons. Sessions of earlier phases of the ticket do not count."""
+    somebody to look at, with the reasons. Sessions of earlier phases of the ticket do not count.
+
+    Two more do not count, since the next one does not do the same again. One whose machine lacked a program:
+    the ticket needs that program now, so the next goes to a machine that has it. And one that handed in its
+    result, after which a phase sent the ticket back (`_sent_back`)."""
     if not here.settings['coordinator']:
         return None
     rows = _recent(here.store, wish.ticket)
@@ -496,7 +552,9 @@ def _left_undone(here: Scene, wish: Wish) -> Reason | None:
             f' The reasons: {reasons} Kairos starts no more by itself: the owner or the orchestrator starts'
             ' the next one.',
         )
-    if rows and rows[0]['role'] == _role_for(here.settings, wish.ticket):
+    if not rows or rows[0]['failed_for'] == MISSING or _sent_back(here, wish.ticket, rows[0]):
+        return None
+    if rows[0]['role'] == _role_for(here.settings, wish.ticket):
         return Reason(
             LEFT_UNDONE,
             f'Its last session was a {wish.role} too, and did not hand it on. Kairos starts no second one by'

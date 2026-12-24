@@ -216,7 +216,8 @@ def store(tmp_path: Path) -> Generator[Store]:
 
 @pytest.fixture
 def project(store: Store) -> str:
-    projects.create(store, OWNER, 'thing', 'Thing', 'Does things.', REPO, {'prefix': 'T'})
+    # No phases: most tests are of the rules around them. Those a new project gets: test_flow_repairs.py.
+    projects.create(store, OWNER, 'thing', 'Thing', 'Does things.', REPO, {'prefix': 'T', 'phases': {}})
     return 'thing'
 
 
