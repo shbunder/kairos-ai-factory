@@ -1,5 +1,6 @@
 // The project's documents: a tree beside the text, every version kept.
-import { html, useState, useMemo, useEffect, Icon, useData, call, act, go, ago, moment, Markdown, remembered, toast, Dialog, Problem, mayChange, mayRule } from './lib.js';
+import { html, useState, useMemo, useEffect, Icon, useData, call, act, go, ago, moment, Markdown, remembered, toast, Dialog, Problem, mayChange, mayRule, useTyped } from './lib.js';
+import { Changed, MINE, LATE } from './changed.js';
 
 function grow(docs) {
   const root = { folders: {}, docs: [] };
@@ -19,7 +20,7 @@ function Branch({ name, node, open, base, depth, path, project }) {
   return html`<button class="item row" style=${`padding-left:${10 + depth * 16}px;display:flex`} aria-expanded=${String(showing)} onClick=${() => set(!shut)}><${Icon} name=${showing ? 'chevron-down' : 'chevron-right'} size=${14} cls="faint" /><b class="cut grow" style="font-weight:600">${words(name)}</b><small>${count(node)}</small></button>${showing && html`<${Folder} node=${node} open=${open} base=${base} depth=${depth + 1} path=${path} project=${project} />`}`;
 }
 
-export function Docs({ project, part }) {
+export function Docs({ project, part, overview }) {
   const base = `/p/${project.id}/docs`;
   const open = part.join('/');
   const { data, error } = useData(`projects/${project.id}/docs`, project.id, ['docs']);
@@ -31,7 +32,7 @@ export function Docs({ project, part }) {
       <div class="row" style="padding:2px 2px 8px"><input class="field grow" placeholder="Find a document" aria-label="Find a document" value=${find} onInput=${(e) => setFind(e.target.value)} />${mayChange(project) && html`<button class="tool" title="New document" aria-label="New document" onClick=${() => setAdding(true)}><${Icon} name="plus" /></button>`}</div>
       ${!data.length && html`<div class="empty" style="padding:18px 8px"><h2>No documents yet</h2><p>Design, decisions, research, how you work: what used to be in a wiki or in the repository goes here.</p></div>`}
       <${Folder} node=${tree} open=${open} base=${base} project=${project.id} /></nav>
-    <section>${open ? html`<${Doc} key=${open} project=${project} path=${open} base=${base} />` : html`<div class="page"><div class="empty"><h2>Pick a document</h2><p>Every version is kept, whoever wrote it. Sessions read and write the same documents.</p></div></div>`}</section>
+    <section>${open ? html`<${Doc} key=${open} project=${project} path=${open} base=${base} me=${overview.me?.id} />` : html`<div class="page"><div class="empty"><h2>Pick a document</h2><p>Every version is kept, whoever wrote it. Sessions read and write the same documents.</p></div></div>`}</section>
     ${adding && html`<${NewDoc} base=${base} close=${() => setAdding(false)} />`}</div>`;
 }
 
@@ -42,28 +43,38 @@ function NewDoc({ base, close }) {
     <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!path}>Write it</button></div><//>`;
 }
 
-function Doc({ project, path, base }) {
+function Doc({ project, path, base, me }) {
   const api = `projects/${project.id}/docs/${path}`;
   const { data: doc, error, again } = useData(api, project.id, ['docs']);
   const fresh = new URLSearchParams(location.search).has('new');
-  const [text, setText] = useState(null);
-  const [from, setFrom] = useState(0);
+  // An edit: its `text`, and `from`, the version it was made on. It is kept from the first change on, also when the page is left.
+  const [kept, keep] = useTyped(`${me} ${project.id} docs/${path}`);
+  const [opened, setOpened] = useState(null);
+  const editing = kept || opened;
+  const text = editing ? editing.text : null;
+  const stop = () => { keep(null); setOpened(null); };
   const [old, setOld] = useState(null); // the version picked in the history: its text comes when it is opened
   const { data: picked } = useData(old ? `projects/${project.id}/doc-versions/${old.version}/${path}` : null, project.id, []);
   const [past, setPast] = useState(false);
   const missing = error?.status === 404;
-  useEffect(() => { if (missing && fresh && text === null) { setText(`# ${words(path.split('/').at(-1))}\n\n`); setFrom(0); } }, [missing]);
+  useEffect(() => { if (missing && fresh && text === null) setOpened({ text: `# ${words(path.split('/').at(-1))}\n\n`, from: 0 }); }, [missing]);
   if (error && !(missing && text !== null) && !doc) return html`<${Problem} error=${error} />`;
   if (!doc && text === null) return null;
-  const save = async () => { try { await call('PUT', api, { body: text, version: from }); setText(null); go(`${base}/${path}`, true); again(); } catch (problem) { toast.say(problem.message, 'trouble'); } };
+  const now = missing ? 0 : doc?.version ?? editing.from; // the version there is now; 0 for none
+  const clash = !!editing && now !== editing.from && (missing || doc.body !== text);
+  const save = async () => {
+    try { await call('PUT', api, { body: text, version: now }); stop(); go(`${base}/${path}`, true); again(); }
+    catch (problem) { if (problem.status === 409) await again(); toast.say(problem.status === 409 ? LATE : problem.message, 'trouble'); }
+  };
   const shown = old ? { ...old, updated: old.at, body: picked?.body ?? '' } : doc;
   const writes = mayRule(project) || (mayChange(project) && !path.startsWith('roles/'));
   return html`<div class="head"><a class="tool phone-only" aria-label="All documents" href=${base}><${Icon} name="chevron-left" size=${18} /></a><h1 class="cut">${words(path.split('/').at(-1))}</h1><span class="mono faint cut grow">${path}</span>
-      ${text !== null ? html`<button class="btn main-act" onClick=${save}>Save</button><button class="btn quiet" onClick=${() => { setText(null); if (!doc) go(base); }}>Cancel</button>` : html`
+      ${text !== null ? html`<button class="btn main-act" onClick=${save}>${clash ? MINE : 'Save'}</button><button class="btn quiet" onClick=${() => { stop(); if (!doc) go(base); }}>Cancel</button>` : html`
         <button class="btn quiet" aria-pressed=${String(past)} onClick=${() => { setPast(!past); setOld(null); }}><${Icon} name="history" size=${14} /><span class="wide-only">Version ${shown.version}</span></button>
-        ${!writes ? '' : old ? html`<button class="btn" disabled=${!picked} onClick=${() => { setText(picked.body); setFrom(doc.version); setOld(null); setPast(false); }}>Bring this one back</button>` : html`<button class="btn" onClick=${() => { setText(doc.body); setFrom(doc.version); }}><${Icon} name="pencil" size=${14} />Edit</button>`}`}</div>
+        ${!writes ? '' : old ? html`<button class="btn" disabled=${!picked} onClick=${() => { setOpened({ text: picked.body, from: doc.version }); setOld(null); setPast(false); }}>Bring this one back</button>` : html`<button class="btn" onClick=${() => setOpened({ text: doc.body, from: doc.version })}><${Icon} name="pencil" size=${14} />Edit</button>`}`}</div>
+    ${clash && html`<${Changed} what="This document" now=${missing ? [] : [['Its text', doc.body]]} gone=${missing} />`}
     <div class="scroll" style="display:flex">
-      ${text !== null ? html`<textarea class="field code" aria-label="The document, in Markdown" style="flex:1;border:0;border-radius:0;padding:28px 36px;resize:none;background:var(--surface);line-height:21px" value=${text} onInput=${(e) => setText(e.target.value)} onKeyDown=${(e) => { if (e.key === 's' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } }}></textarea>`
+      ${text !== null ? html`<textarea class="field code" aria-label="The document, in Markdown" style="flex:1;border:0;border-radius:0;padding:28px 36px;resize:none;background:var(--surface);line-height:21px" value=${text} onInput=${(e) => keep({ text: e.target.value, from: editing.from })} onKeyDown=${(e) => { if (e.key === 's' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } }}></textarea>`
       : html`<article class="doc grow">${!/^\s*#\s/.test(shown.body) && html`<h1 style="font-size:26px;line-height:34px;margin-bottom:16px">${shown.title}</h1>`}<${Markdown} text=${shown.body} /><p class="faint" style="margin-top:40px;font-size:12px">${shown.by}, ${moment(shown.updated || shown.at)}</p></article>`}
       ${past && text === null && html`<aside style="flex:none;width:210px;border-left:1px solid var(--line);padding:10px 8px;overflow:auto">${doc.history.map((v) => html`<button class="item ${(old?.version ?? doc.version) === v.version ? 'on' : ''}" onClick=${() => setOld(v.version === doc.version ? null : v)}><span class="name">Version ${v.version}</span><small>${v.by}, ${ago(v.at)}</small></button>`)}</aside>`}
     </div>`;

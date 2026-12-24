@@ -92,7 +92,7 @@ function Session({ id, project, overview, ask }) {
   const speaks = s.ours === 1 && (mayRule(project) || (mayChange(project) && s.lead_of === null));
   // With the orchestrator there is one place to talk: the chat. This page shows what it did.
   const lead = s.lead_of !== null && project.team.find((one) => one.lead);
-  return html`<div class="head">
+  return html`<div class="head toolbar">
       <a class="tool phone-only" aria-label="Who is at work" href=${`/p/${project.id}/sessions`}><${Icon} name="chevron-left" size=${18} /></a>
       <h1><${Status} state=${dotOf(s, overview.machines)} /><span class="cut">${s.called}</span></h1><span class="grow"></span>
       ${!s.ticket && html`<span class="dim">${DOING(s)}</span>`}${s.ticket && html`<a class="chip mono" href=${`/p/${project.id}/board/${s.ticket}`}>${s.ticket}</a>`}

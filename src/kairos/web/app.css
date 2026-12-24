@@ -235,7 +235,7 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
   .head .main-act { order: -1; } .head h1 { flex: none; } .head h1, .head .tool.phone-only { order: -2; }
   /* A toolbar too wide for the phone takes a second line, so nothing is cut off (page-design rule 11). */
   .head.toolbar { flex-wrap: wrap; row-gap: 8px; height: auto; min-height: 44px; overflow: visible; }
-  .head.toolbar .find { order: -1; flex: 1 1 160px; max-width: 240px; height: 44px; } .head.toolbar .main-act { min-height: 44px; }
+  .head.toolbar .find { order: -1; flex: 1 1 160px; max-width: 240px; height: 44px; } .head.toolbar .main-act, .head.toolbar .stop { min-height: 44px; }
   .head { overflow-x: auto; scrollbar-width: none; } .head > * { flex-shrink: 0; } .head > .cut, .head > .grow { flex-shrink: 1; } .veil { padding-top: 24px; }
 }
 
@@ -283,23 +283,25 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .branch { display: grid; gap: 6px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .landed { margin-top: 18px; } .landed summary { cursor: pointer; color: var(--dim); min-height: 28px; display: flex; align-items: center; }
 
-/* The flow (KAI-317): a ticket's phases with each round, the phases over the board, and the setup of the phases. */
+/* The flow (KAI-317): a ticket's phases with each round, a phase's steps under its state on the board, and the setup. */
+.its-steps { margin: -4px 6px 6px 27px; font-size: 12px; line-height: 17px; color: var(--dim); overflow-wrap: anywhere; }
 .flow { display: grid; gap: 12px; }
 .flow-now { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
-.phases, .flow-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; align-items: start; }
-.phase, .flow-col, .phase-edit { display: grid; gap: 6px; align-content: start; min-width: 0; padding: 10px 12px; border-radius: 8px; background: var(--container); }
+.phases { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; align-items: start; }
+.phase, .phase-edit { display: grid; gap: 6px; align-content: start; min-width: 0; padding: 10px 12px; border-radius: 8px; background: var(--container); }
 .phase.now { box-shadow: inset 3px 0 0 var(--alive); }
 .phase.later { color: var(--dim); }
-.phase > header, .flow-col > header { display: flex; align-items: baseline; gap: 8px; }
-.phase h3, .flow-col h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.phase > header { display: flex; align-items: baseline; gap: 8px; }
+.phase h3 { margin: 0; font-size: 13px; font-weight: 600; }
 .step { display: grid; gap: 3px; padding-top: 6px; border-top: 1px solid var(--line); min-width: 0; }
 .step .row { min-width: 0; }
 .round { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; width: 100%; min-height: 28px; padding: 2px 6px; margin: 0 -6px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .round:hover, .round:focus-visible { background: var(--high); }
 .round-none { font-size: 12px; }
-.flow-t { display: grid; gap: 2px; padding: 6px 8px; border-radius: 6px; background: var(--high); color: var(--text); text-decoration: none; font-size: 13px; min-width: 0; }
-.flow-t .why { font-size: 12px; }
 .step-edit { display: grid; gap: 8px; padding: 8px 10px; border-radius: 6px; background: var(--high); min-width: 0; }
 .rot { transform: rotate(180deg); }
-@media (max-width: 760px) { .round { min-height: 44px; } .phases, .flow-board { grid-template-columns: 1fr; } }
+/* Somebody else changed what is being edited: what it says now, over the box with your own words. */
+.changed { flex: none; display: grid; gap: 4px; padding: 10px 14px; border-radius: 8px; background: var(--container); } .changed p { margin: 0; align-items: flex-start; } .changed svg { flex: none; margin-top: 3px; }
+.changed pre { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/18px var(--mono); }
+@media (max-width: 760px) { .round { min-height: 44px; } .phases { grid-template-columns: 1fr; } }
 

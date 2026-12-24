@@ -34,7 +34,7 @@ import subprocess
 import tempfile
 import threading
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -316,6 +316,7 @@ class Workspaces:
         self._counts: dict[tuple[str, str], tuple[int, int]] = {}
         self._changed: dict[tuple[str, str], list[str]] = {}
         self._adds: dict[tuple[str, str], bool] = {}
+        self.kept: dict[str, str] = {}  # finished branches whose folder `tidy` kept, by folder: the reason
         self._landed: set[str] = set()  # commits whose work was seen on the main branch: it stays there
         # The branches of each project's server as the last fetch of the runner had them. Main is read from
         # here, never from a ref a session could have moved.
@@ -421,7 +422,8 @@ class Workspaces:
         return folder
 
     def for_branch(self, project: str, repo: str, base: str, branch: str) -> Path:
-        """A folder of its own for this branch. The same branch always gets the same folder."""
+        """A folder of its own for this branch. The same branch always gets the same folder. It has what the
+        server has of the branch, or this refuses (`_catch_up`)."""
         branch = _branch(branch)
         main = self.refresh(project, repo)
         folder = self.root / project / WORK / branch.replace('/', '--')
@@ -436,7 +438,53 @@ class Workspaces:
                     self._git(
                         main, 'worktree', 'add', '--quiet', '--no-track', '-b', branch, str(folder), start
                     )
+            self._catch_up(folder, branch, self._tips.get(project, {}).get(branch, ''))
         return folder
+
+    def _catch_up(self, folder: Path, branch: str, tip: str) -> None:
+        """Moves a folder that is behind the server's commit of its branch forward to it, so that nobody
+        judges or builds on old code. Forward only, and only where git writes over nothing of the folder.
+        Otherwise this refuses and leaves it all as it is. A folder that had the server's commit before is
+        left as it is too: a builder that rewrote its commits, or is in the middle of that, misses nothing."""
+        if not tip or not self._lacks(folder, tip, 'HEAD'):
+            return  # the same, or with commits that are not pushed yet
+        on_branch = self._on(folder) == branch
+        own = self._lacks(folder, 'HEAD', tip)
+        if on_branch and not own:
+            try:
+                # An ignored file counts as well: git would write over one without a word.
+                self._git(folder, 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', tip)
+                return
+            except Refused:
+                pass
+        if not self._lacks(folder, tip, *self._named(folder, branch)):
+            return
+        if not on_branch:
+            way = 'is not on that branch'
+        elif own:
+            way = 'has commits of its own that the server does not have'
+        else:
+            way = 'has changed files of its own that the newer commits would write over'
+        raise Refused(
+            f'The branch {branch} has newer commits on the server, and its folder on this machine, {folder}, '
+            f'{way}, so no session starts here: bring that folder up to date by hand, then start again.',
+            why='setting',
+        )
+
+    def _on(self, folder: Path) -> str:
+        """The branch this folder is on; empty when it is on none."""
+        return self._git(folder, 'branch', '--show-current')
+
+    def _lacks(self, folder: Path, commit: str, *those: str) -> bool:
+        """Whether `commit`, or one before it, is in none of `those`."""
+        return bool(self._git(folder, 'rev-list', '--max-count=1', commit, '--not', *those))
+
+    def _named(self, folder: Path, branch: str) -> list[str]:
+        """What HEAD and the branch of this folder are now, and every commit their reflogs say they were."""
+        named = {'HEAD', f'refs/heads/{branch}'}
+        for ref in ('HEAD', f'refs/heads/{branch}'):
+            named.update(self._git(folder, 'reflog', 'show', '--format=%H', ref).split())
+        return sorted(named)
 
     def for_once(self, project: str, repo: str, base: str, session: str) -> Path:
         """A copy of its own for a session on a schedule, on the newest main branch and on no branch. Its
@@ -490,16 +538,23 @@ class Workspaces:
             shutil.rmtree(folder, ignore_errors=True)
             shutil.rmtree(folder.parent.parent / ONCE_GIT / folder.name, ignore_errors=True)
 
-    def throw_all_away(self) -> None:
-        """What a runner that is gone left. No program works there any more."""
+    def throw_all_away(self, held: Collection[str] = ()) -> None:
+        """What a runner that is gone left. No program works there any more, but for the commands `held`: such
+        a command is found again, and its checkout goes when it is over (`throw_away_command`)."""
+        kept = {COMMAND_PREFIX + job for job in held}
         for folder in self.root.glob(f'*/{ONCE}/*'):
-            if not folder.name.startswith(
-                COMMAND_PREFIX
-            ):  # a command that runs is found again, not thrown away
+            if folder.name not in kept:
                 self.throw_away(folder)
         for gitdir in self.root.glob(f'*/{ONCE_GIT}/*'):
-            if not gitdir.name.startswith(COMMAND_PREFIX):
+            if gitdir.name not in kept:
                 shutil.rmtree(gitdir, ignore_errors=True)
+
+    def throw_away_command(self, job: str) -> None:
+        """The checkout of a command an earlier runner took, and its git folder, whole or half made. Its
+        project is not needed: the name of a job is in one project only."""
+        for kind in (ONCE, ONCE_GIT):
+            for folder in self.root.glob(f'*/{kind}/{COMMAND_PREFIX}{job}'):
+                shutil.rmtree(folder, ignore_errors=True)
 
     def same_settings(self, project: str, base: str, folder: Path) -> None:
         """Refuses unless what stands in this folder's `.claude`, and at the top under any name a file
@@ -728,7 +783,9 @@ class Workspaces:
         session moved changes nothing here: every commit the folder's HEAD, its branch and their reflogs name
         is checked, so a commit moved out of both is still kept (KAI-250). A branch with no recorded tip has
         nothing pushed. The folder is removed as files, and never by git inside it: git would read the `.git`
-        the session wrote. A folder that cannot be checked stays. The clone then forgets the worktree."""
+        the session wrote. A folder that cannot be checked stays. The clone then forgets the worktree. A
+        folder with a git worktree or a clone in it stays too, and `kept` says so: git does not show what is
+        in one that is ignored, and its work would go unseen."""
         main = self.clone(project)
         gone = []
         with self._lock:
@@ -742,7 +799,14 @@ class Workspaces:
                         continue
                 except (Refused, subprocess.TimeoutExpired):
                     continue  # what cannot be checked stays
+                if held := next((one for one in sorted(where.iterdir()) if _holds_worktree(one)), None):
+                    self.kept[folder] = (
+                        f'kept the folder of the finished branch {branch}, {folder}: there is a git worktree '
+                        f'or a clone in its {held.name}, which may hold work. Remove that by hand first.'
+                    )
+                    continue
                 shutil.rmtree(where)
+                self.kept.pop(folder, None)
                 self._git(main, 'worktree', 'prune')
                 gone.append(branch)
         return gone
@@ -751,10 +815,8 @@ class Workspaces:
         """Whether a commit of this folder is not on the server at the last fetch. Not only what the branch
         and HEAD say now, which a session can move: also every commit that their reflogs name, so a commit
         moved out of both is still here (KAI-250). A branch with no recorded tip is not pushed."""
-        named = {'HEAD', f'refs/heads/{branch}'}
-        for ref in ('HEAD', f'refs/heads/{branch}'):
-            named.update(self._git(where, 'reflog', 'show', '--format=%H', ref).split())
-        return bool(self._git(where, 'rev-list', '--max-count=1', *sorted(named), '--not', *server))
+        named = self._named(where, branch)
+        return bool(self._git(where, 'rev-list', '--max-count=1', *named, '--not', *server))
 
     def _dirty(self, folder: str | None) -> bool:
         if not folder or not Path(folder).is_dir():
