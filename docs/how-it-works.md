@@ -213,6 +213,10 @@ the same agent starts again, within the limits of the phase and of the ticket.
   review never does (`tickets.builder_roles`).
 - The most sessions in any 24 hours is `sessions_per_day`, 20 by default, except sessions that found their machine
   lacked a program (`src/kairos/floor/ceilings.py`).
+- The most tickets in a state is `at_most`, 4 in Building by default. It holds back new work only: a ticket that goes
+  back from a state in progress to an earlier one is never refused for it, whoever moves it. The state can then be over
+  its limit, and nothing new enters until it is under it again. A ticket that stands in the state needs no free place
+  in it, so its builder starts, before that of a ready ticket (`enters` in `src/kairos/tickets.py`).
 - A reserve on the Claude plan (`reserve`). At 75% of the plan, reviews and landings go before new builds; at 90%,
   nothing starts by itself and no orchestrator is woken (`src/kairos/floor/rules.py`).
 

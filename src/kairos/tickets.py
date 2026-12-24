@@ -292,7 +292,9 @@ def enters(
 
     - Only the owner moves a ticket into a state that is the owner's, and only the owner passes over one.
     - Nobody adds a ticket in a closed state, and a state with a limit takes no more than that, for a move
-      or an add. A session Kairos started adds in the first state only.
+      or an add. Work in progress that goes back to an earlier state in progress is not new, so the limit
+      does not hold it: that state can be over its limit, and nothing new enters until it is under it again.
+      A session Kairos started adds in the first state only.
     `history`: the ticket comes from an earlier board, and a person brings it in as it stood: no closed-state
     or limit rule for that import.
     `room`: off where the caller checks the limit itself, such as a start that says why not.
@@ -317,8 +319,15 @@ def enters(
         raise Refused(f'Nobody adds a ticket in {target["title"]}, which is closed.', 403)
     if new and session and state != ids[0] and not _is_lead(store, who):
         raise Refused(f'A session adds a ticket in {states[0]["title"]} only.', 403)
-    if room and ((not new and target['column'] == 'active') or (new and not imported)):
+    comes_back = not new and _comes_back(states, now_in, state)
+    if room and not comes_back and ((not new and target['column'] == 'active') or (new and not imported)):
         _room(store, project, settings, state, key)
+
+
+def _comes_back(states: list[Row], now_in: str, state: str) -> bool:
+    """Whether this move takes work in progress back to an earlier state in progress."""
+    active = [s['id'] for s in states if s['column'] == 'active']
+    return now_in in active and state in active[: active.index(now_in)]
 
 
 def _next_key(store: Store, project: str, prefix: str) -> str:
@@ -379,9 +388,14 @@ def state_full(store: Store, project: str, settings: Row, state: str, key: str =
     if len(here) < most:
         return ''
     title = next(s['title'] for s in settings['states'] if s['id'] == state)
-    if not here:
+    if most < 1:
         return f'{title} takes no tickets: its limit in the project settings is {most}.'
     now_in = ', '.join(row['key'] for row in here)
+    if len(here) > most:  # work was sent back to it
+        return (
+            f'{title} is full: at most {most}, now {len(here)}: {now_in}. {len(here) - most + 1} of them have'
+            ' to move on before another one enters.'
+        )
     return f'{title} is full: at most {most}, now {now_in}. One of them has to move on first.'
 
 
