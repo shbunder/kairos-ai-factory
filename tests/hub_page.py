@@ -65,6 +65,13 @@ class HubPage(Browser):
         self.send('Page.navigate', url=self.address + path)
         self.wait('!window.old && document.readyState === "complete"', 15)
 
+    def reload(self) -> None:
+        """Loads the page again where it stands. What the test asks next, the new page answers: a longer
+        question to the old one would be cut off as it goes."""
+        self.js('window.old = true')
+        self.send('Page.reload')
+        self.wait('!window.old && document.readyState === "complete"', 15)
+
     def open(self, path: str, shows: str = '.frame') -> None:
         """Loads the page at `path` and waits for what it shows."""
         self._load(path)
