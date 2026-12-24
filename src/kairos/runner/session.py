@@ -431,8 +431,11 @@ def unmark(program: Path, mine: str) -> None:
 
 
 def _signal_all(process: subprocess.Popen[str], how: signal.Signals) -> None:
-    """To every program of the session: its process group."""
-    os.killpg(process.pid, how)
+    """To every program of the session: its process group. ProcessLookupError when none is left."""
+    try:
+        os.killpg(process.pid, how)
+    except PermissionError:  # on a Mac, a group of which every program has ended already
+        raise ProcessLookupError(process.pid) from None
 
 
 def command_line(pid: int) -> str:

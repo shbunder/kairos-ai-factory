@@ -48,12 +48,13 @@ def tell(**what: object) -> None:
 
 def end_group(program: subprocess.Popen[str]) -> None:
     """Ends the group of the program, and so every program it started: TERM first, as a session ends a hook,
-    then KILL for whatever is left. Each program is started in a group of its own (start_new_session)."""
-    with contextlib.suppress(ProcessLookupError):
+    then KILL for whatever is left. Each program is started in a group of its own (start_new_session).
+    PermissionError: on a Mac, a group of which every program has ended already."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(program.pid, signal.SIGTERM)
     with contextlib.suppress(subprocess.TimeoutExpired):
         program.wait(5)
-    with contextlib.suppress(ProcessLookupError):
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(program.pid, signal.SIGKILL)
     program.wait()
 

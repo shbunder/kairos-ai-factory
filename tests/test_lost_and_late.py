@@ -371,6 +371,24 @@ class Moves(Lingers):
         return super().read(line)
 
 
+def test_a_stop_of_a_program_that_has_just_ended_is_no_fault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Mac says `not permitted`, where Linux says `no such process`, of a group whose programs have all
+    ended and are not taken away yet. The stop then has nothing left to do: it does not fail."""
+    order = Order('s', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {})
+    running = session_module.Running(Moves(), order, lambda _, news: '')  # type: ignore[arg-type]
+    real = os.killpg
+
+    def as_a_mac(group: int, how: int) -> None:
+        real(group, how)
+        raise PermissionError(1, 'Operation not permitted')
+
+    monkeypatch.setattr(session_module.os, 'killpg', as_a_mac)
+    running.stop()
+    assert until(lambda: running.gone)
+
+
 def test_a_new_address_is_not_a_next_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(session_module, 'NOTHING_FOLLOWS', 0.6)
     told: list[Row] = []
