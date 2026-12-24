@@ -35,6 +35,7 @@ systemctl --user enable --now kairos-runner
 | `[headers]` | Sent with every call, for a door in front of the hub |
 | `[environment]` | Given to the coding agent, like `ANTHROPIC_API_KEY` to use an API key instead of a Claude plan |
 | `pass_env` | Names of variables of this machine's own environment that sessions are given too. Nothing by default. A Mac whose push over SSH needs the agent (a key with a passphrase) may name `SSH_AUTH_SOCK` here, and then every session on it gets your SSH agent. See *What a session gets* in `how-it-works.md` |
+| `[copy."..."]` | Files git does not know, such as a local settings file, that are copied into each new folder of a ticket. Nothing by default. See *Files git does not know* below |
 
 A line this version does not know stops the runner with a sentence that names it.
 
@@ -48,6 +49,27 @@ A session is given the list in *What a session gets* in `how-it-works.md`, and n
 - `LD_LIBRARY_PATH`: libraries a project's tests load from a folder of their own.
 
 A variable a project needs that is not on this list is named here, by the owner, in `pass_env`, and then every session on the machine gets it.
+
+### Files git does not know
+
+Some projects need a file to build or test that is not in the repository, such as a local settings file. List it on the machine, per repository:
+
+```toml
+[copy."github.com/me/thing"]
+from = "~/kairos-files/thing"
+files = [".env", "config/local.toml"]
+```
+
+The heading names one repository in the short form that `repos` takes, without a `*`. `from` is a folder on this machine that you make and fill yourself. `files` are paths from the top of the repository, and the same paths in that folder: here `~/kairos-files/thing/config/local.toml` is copied to `config/local.toml`. Put these lines below the ones without a heading, and start the runner again after a change.
+
+- **Sessions can read what is copied**, and so can every program they start. List only what they may see, such as a key for testing, never one for the live system.
+- The files are copied once, when the folder for a ticket is made. A folder that is there already gets nothing new. The copy a session on a schedule works in, the folder for reading, and a session in Claude's cloud do not get them.
+- A file that is already in the folder is kept as it is.
+- Git ignores a copied file in that folder, so it does not end up in a commit by accident. If the project's own `.gitignore` says that git must see the file, it is not copied.
+- A listed file that is not there, or cannot be copied, does not stop the session: its log names the file. What is in a file is never sent to the hub or written in a log.
+- A path that leads outside the repository or outside `from` is refused, also through a link. One in `.git` or `.claude` is refused too. A wrong path in `runner.toml` stops the runner with a sentence that says so; a link that leads outside stops the start of the session.
+
+Only this file on the machine sets the list: the hub and a project cannot.
 
 A session can do on a machine what its user can. If that user also holds things a session should never reach, make a user of its own for the runner.
 
@@ -66,7 +88,7 @@ A machine that reaches GitHub with an SSH key, while the project gives an `https
 "https://github.com/" = "git@github.com:"
 ```
 
-A project whose `https` address asks for a sign-in gets the credential helper that the owner's `~/.gitconfig` names for that address (`git config --global credential.helper ...`, or `gh auth setup-git` for GitHub). The runner hands that helper to git and reads nothing else of the file. Without a helper that works there, the project is refused, and its address must be an ssh one (`git@`) with an ssh key. A session can write `~/.gitconfig` too: it runs as the user of the runner.
+A project whose `https` address asks for a sign-in gets the credential helper that the owner's `~/.gitconfig` names for that address (`git config --global credential.helper ...`, or `gh auth setup-git` for GitHub). The runner hands that helper to git. Of the rest of the file it uses only the ignore file it names, and only for a folder it copies files into. Without a helper that works there, the project is refused, and its address must be an ssh one (`git@`) with an ssh key. A session can write `~/.gitconfig` too: it runs as the user of the runner.
 
 A machine that starts sessions in Claude's cloud needs `tmux` (`sudo apt install tmux`, `brew install tmux`). Nothing else does. Only a machine whose `runner.toml` lists `"claude-cloud"` under `agents` is offered there: the page does not show the cloud for any other, and only you, on that machine, decide to add it.
 

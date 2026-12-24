@@ -25,6 +25,7 @@ from kairos import (
     schedule,
     screens,
     shares,
+    summary,
     tickets,
     tickets_move,
     tickets_write,
@@ -187,6 +188,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'role': who.roles.get(p['id'], 'owner'),
                     'week': decisions.week(store, p['id']),
                     'glance': pace.glance(store, p['id']),
+                    'yesterday': summary.yesterday(store, p['id']) if who.owner else None,
                     'reserve_gap': rules.reserve_gap(store, p['settings']) if who.owner else '',
                 }
                 for p in projects.overview(store, who)

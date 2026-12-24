@@ -9,8 +9,9 @@ The runner fetches from the address the hub gave for the project, and takes main
 tips its last fetch recorded, never from a ref a session can move.
 
 The runner takes one thing from the git settings of the user's own `~/.gitconfig`: its credential helpers,
-which it hands to git itself (`_helper_pairs`), so an https address with a sign-in works as it did. Nothing
-else of that file is read.
+which it hands to git itself (`_helper_pairs`), so an https address with a sign-in works as it did. Where it
+copies files into a new folder (`bring`), it also asks git which ignore file the user has, and copies what
+that says. Nothing else of that file is read.
 
 Not closed here: the files the runner's git reads that a session can write, as the same user. They are the git
 configuration of a clone (which its worktrees share) and of a copy in `once-git`; a worktree's `commondir`,
@@ -27,6 +28,7 @@ ignores do not count unless Claude Code reads their name. The runner fetches fro
 and takes main and what is pushed from the tips its last fetch recorded, never from a ref a session can move.
 """
 
+import contextlib
 import os
 import re
 import shutil
@@ -38,8 +40,9 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+from kairos.address import repo_key
 from kairos.errors import Refused
-from kairos.runner import machine
+from kairos.runner import copies, machine
 from kairos.runner.command import PREFIX as COMMAND_PREFIX
 from kairos.store import Row
 
@@ -59,6 +62,7 @@ _COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')  # an object id, sha-1 or sha
 ONCE = 'once'  # the folder with the copies that are thrown away
 ONCE_GIT = 'once-git'  # the git folders of those copies: the runner's, not in the copy
 MAIN = 'main'  # the clone of a project: its git folder is its own `.git`, in a folder no session writes
+NEW = 'kairos-new'  # in the git folder of a branch's folder, until the listed files are copied (`bring`)
 WORK = 'work'  # the folder with one worktree per branch
 CLAUDE = '.claude'  # the folder of Claude's settings
 # What Claude Code keeps in .claude and runs nothing from: rules/ and output-styles/. Skills, commands and
@@ -358,8 +362,14 @@ def _git_run(
 
 
 class Workspaces:
-    def __init__(self, root: Path, rewrite: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        rewrite: dict[str, str] | None = None,
+        copy: Mapping[str, copies.Copy] | None = None,
+    ) -> None:
         self.root = root
+        self.copy = copy or {}
         self.rewrite = rewrite or {}
         self._lock = threading.Lock()
         self._counts: dict[tuple[str, str], tuple[int, int]] = {}
@@ -501,8 +511,65 @@ class Workspaces:
                     self._git(
                         main, 'worktree', 'add', '--quiet', '--no-track', '-b', branch, str(folder), start
                     )
+                (git_dir_of(folder) / NEW).touch()
             self._catch_up(folder, branch, self._tips.get(project, {}).get(branch, ''))
         return folder
+
+    def bring(self, folder: Path, repo: str) -> list[str]:
+        """Copies the files that this machine's runner.toml lists for `repo` into a folder of a ticket, once:
+        when it is new. Says of each file that could not be copied which one it is, and why, never what is in
+        it. A file that is there already is kept. A path that leads outside is refused, before anything is
+        copied, and the folder stays new for the next start."""
+        new = git_dir_of(folder) / NEW
+        if not new.exists():
+            return []
+        left = []
+        if copy := self.copy.get(repo_key(repo)):
+            places = copies.places(copy, folder)
+            absent = {file: at for file, at in places.items() if not os.path.lexists(at[1])}
+            with self._lock:
+                self._keep_out(folder, [here for _, here in absent.values()])
+                left = [why for file, at in absent.items() if (why := self._bring_one(folder, file, *at))]
+        new.unlink()
+        return left
+
+    def _bring_one(self, folder: Path, file: str, there: Path, here: Path) -> str:
+        """Copies one file; the sentence that says why not, or nothing."""
+        start = f'`{file}`, which this machine copies into each new folder, was not copied: '
+        if not os.path.isfile(there):  # also when it may not be looked at
+            return f'{start}there is no such file in the folder that runner.toml names.'
+        try:
+            self._git(folder, 'check-ignore', '--quiet', '--', str(here.relative_to(folder.resolve())))
+        except Refused:
+            return (
+                f"{start}the project's own .gitignore says git must see it, so it could end up in a commit."
+            )
+        try:
+            copies.put(there, here)
+        except OSError as problem:
+            return f'{start}{problem.strerror or "it could not be read or written"}.'
+        return ''
+
+    def _keep_out(self, folder: Path, files: list[Path]) -> None:
+        """Has git ignore these files in this one folder. Git's own `info/exclude` counts for every folder of
+        a clone, so an ignore file is named in the settings of this worktree. It stands in place of the user's
+        own ignore file there, so what that one says is taken along."""
+        if not files:
+            return
+        env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
+        words = ('config', '--includes', '--type=path', '--get', 'core.excludesFile')
+        own = machine.ask(*git_words(folder), *words, folder=folder, env=env)
+        home = os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config'
+        lines = b''
+        with contextlib.suppress(OSError):  # most users have none
+            lines = (folder / (own or Path(home, 'git/ignore'))).read_bytes() + b'\n'
+        top = folder.resolve()
+        for file in files:
+            lines += os.fsencode(copies.pattern(str(file.relative_to(top)))) + b'\n'
+        ignore = git_dir_of(folder) / 'kairos-ignore'
+        ignore.write_bytes(lines)  # after a start that was cut off `own` is this one, and it is added to
+        self._git(folder, 'config', 'extensions.worktreeConfig', 'true')
+        self._git(folder, 'config', '--worktree', 'core.excludesFile', str(ignore.resolve()))
 
     def guard_main(self, folder: Path, base: str, builds: bool) -> None:
         """Whether a push to the main branch is refused in this folder of a branch: for a builder, and not for

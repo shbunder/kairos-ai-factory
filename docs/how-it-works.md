@@ -185,6 +185,14 @@ text says so (`src/kairos/roles/old_rules/`, KAI-337). Kairos then starts no sec
 the owner or the orchestrator does (`_left_undone`, `src/kairos/floor/rules.py`).
 The first page says how many sessions work in a place outside a machine now, beside the count of those at work.
 
+## Yesterday, on the first page
+
+The owner's first page shows, for each project, what the day before brought (`src/kairos/summary.py`): the tickets that
+landed, what was decided without the owner and by whom, what failed and why, and what waits for the owner now. It is
+read from the hub's own records each time; no model writes it, and nothing is sent. A day runs from midnight to midnight
+by the clock of the hub. A ticket that failed stands once, with its last reason; a session somebody stopped is not a
+failure. Of each kind the first five are shown, with how many there were.
+
 ## Starting a session
 
 1. The hub checks the ticket with `why_not` (`src/kairos/floor/rules.py`), the same check the board shows. It takes
@@ -321,6 +329,11 @@ Four:
 A session gets a short list of the runner's environment (`SESSION_NAMES` in `src/kairos/runner/config.py`), and
 nothing else of it. A machine that needs more names them in `runner.toml` as `pass_env`. Tests check what each
 program really gets (`tests/test_started_programs.py`).
+
+A new folder of a ticket also gets the files that `runner.toml` lists for its repository and that git does not know,
+such as a local settings file. A session can read them. Only the machine says which, git ignores them in that
+folder, and what is in them never goes to the hub (`src/kairos/runner/copies.py`, and *Files git does not know* in
+[install](install.md)).
 
 A session does not read the project's Claude settings or the user's, and no hook, permission or skill of `.claude`
 runs in it. Only the user's choice of model is handed on, for an agent that has none in the project's settings. It gets the project's memory from **main**: the `CLAUDE.md` files of main, read from the runner's own
