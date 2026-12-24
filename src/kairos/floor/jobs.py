@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable
 
-from kairos import crew, hearing, projects, screens, spoken
+from kairos import crew, hearing, projects, screens, spoken, tickets
 from kairos.errors import missing
 from kairos.floor import commands, phases
 from kairos.floor.machines import is_installing, machines, refused_by
@@ -95,6 +95,7 @@ def _may_hear(store: Store, id: str) -> bool:
 def _details(store: Store, one: Row) -> Row:
     project = projects.get(store, one['project'])
     settings = project['settings']
+    ticket = tickets.get(store, one['project'], one['ticket']) if one['ticket'] else None
     return {
         'project': project['id'],
         'repo': project['repo'],
@@ -102,6 +103,7 @@ def _details(store: Store, one: Row) -> Row:
         'role': one['role'],
         'lead': is_lead(one),
         'reads_only': one['role'] in READ_ONLY,  # it reads, and its tools say so
+        'builds': _builds(settings, one['role'], ticket),  # its folder refuses a push to the main branch
         'role_text': role_text(store, project['id'], one['role'])
         + (f'\n\n{spoken.RULE}' if is_lead(one) else '')
         + (f'\n\n{RUN_RULE}' if one['schedule'] is not None else _keeps(store, one)),
@@ -115,6 +117,14 @@ def _details(store: Store, one: Row) -> Row:
         'agent': _running_agent(store, one, settings),
         'permission_mode': settings['permission_mode'],
     }
+
+
+def _builds(settings: Row, role: str, ticket: Row | None) -> bool:
+    """Whether this agent is here to build. One that also has a later state, such as the review, does not
+    build while the ticket stands there."""
+    if ticket is None or role not in tickets.builder_roles(settings):
+        return False
+    return ticket['state'] in ('ready', 'building') or crew.by_state(settings, ticket) != role
 
 
 def _keeps(store: Store, one: Row) -> str:

@@ -322,6 +322,16 @@ folder with main before each start and names the step that brings it back (`src/
 
 These guards stop a mistake, not a session that means to get around them, since a session runs as the user of its machine. The files still open are named at the top of `workspace.py` (KAI-227).
 
+**A builder does not push to the main branch.** In the folder Kairos gives a builder's session, git refuses a push
+that would change the project's main branch, and says why. The builder's own branch goes through, and so do the
+project's own git hooks. A reviewer gets the same folder without that refusal, so it can land with `make land`
+(`guard_main` in `src/kairos/runner/workspace.py`). This stops an accident. It is no wall against a session that sets
+out to get round it: `git push --no-verify` goes past it, as does a push from another folder. It does not reach a
+session in Claude's cloud, which has no folder of the runner's. Only a rule for the main branch at the server of the
+repository, such as GitHub's, holds for all of them. While the guard is there, git has `core.hooksPath` set in that
+folder, so a tool that installs git hooks, such as `pre-commit install`, may refuse to; hooks that are installed
+already keep running.
+
 ## A phase with a command
 
 A state in progress can be a phase of steps: `steps`, in order, each an agent (the state's agent, a session) or a

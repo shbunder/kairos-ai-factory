@@ -88,6 +88,55 @@ READS = (
 # Where git is told to push from such a copy: no address, and it says why.
 NO_PUSH = '/a-session-on-a-schedule-does-not-push'
 NO_PUSH_HOOK = '#!/bin/sh\necho "A session on a schedule does not push." >&2\nexit 1\n'
+# The hooks of a folder for a branch (`guard_main`). Git looks for them in one place, so each stands for the
+# project's own of that name, looked up when it runs: a project may name its place later.
+HOOKS = (
+    'applypatch-msg',
+    'pre-applypatch',
+    'post-applypatch',
+    'pre-commit',
+    'pre-merge-commit',
+    'prepare-commit-msg',
+    'commit-msg',
+    'post-commit',
+    'pre-rebase',
+    'post-checkout',
+    'post-merge',
+    'pre-push',
+    'post-rewrite',
+    'reference-transaction',
+    'post-index-change',
+    'pre-auto-gc',
+    'sendemail-validate',
+)
+OWN_HOOK = """\
+own=
+for level in --local --global --system; do
+  [ -n "$own" ] || own=$(git config "$level" --includes --type=path core.hooksPath)
+done
+[ -n "$own" ] || own=$(git rev-parse --git-common-dir)/hooks
+own=$own/${0##*/}
+[ -x "$own" ] || exit 0
+"""
+PASS_ON = f'#!/bin/sh\n# Kairos: runs the hook of the project.\n{OWN_HOOK}exec "$own" "$@"\n'
+# BASE is the project's main branch: letters, digits and ./_- only (`_branch`).
+NO_MAIN = f"""\
+#!/bin/sh
+# Kairos: a builder does not push to the main branch. Then runs the hook of the project.
+pushed=$(cat)
+while read -r _ _ to _; do
+  if [ "$to" = 'refs/heads/BASE' ]; then
+    echo 'A builder does not push to BASE: finished work is reviewed first, and then landed.' >&2
+    echo 'Nothing was pushed. Push your own branch, and hand the ticket on.' >&2
+    exit 1
+  fi
+done <<END
+$pushed
+END
+{OWN_HOOK}[ -z "$pushed" ] || pushed="$pushed
+"
+printf %s "$pushed" | "$own" "$@"
+"""
 # An https address that asks for a sign-in. The runner hands git the credential helpers of the user's
 # ~/.gitconfig and no other setting of it. When no helper serves the address, or it fails, the project is
 # refused with this sentence, which names both ways out.
@@ -440,6 +489,26 @@ class Workspaces:
                     )
             self._catch_up(folder, branch, self._tips.get(project, {}).get(branch, ''))
         return folder
+
+    def guard_main(self, folder: Path, base: str, builds: bool) -> None:
+        """Whether a push to the main branch is refused in this folder of a branch: for a builder, and not for
+        a reviewer, who may land. Said at each start and wake-up, as both get the same folder. A hook refuses
+        it, named in the settings of this one worktree, so no other folder or repository is held to it. The
+        project's own hooks run as before. That stops a mistake, not a session that means to: `--no-verify`
+        goes past it, and the session can write the hook."""
+        hooks = git_dir_of(folder) / 'kairos-hooks'
+        with self._lock:
+            if not builds and not hooks.is_dir():
+                return
+            hooks.mkdir(exist_ok=True)
+            for name in HOOKS:
+                refuses = builds and name == 'pre-push'
+                fresh = hooks / f'{name}.new'  # a git of a session may run the old one now
+                fresh.write_text(NO_MAIN.replace('BASE', _branch(base)) if refuses else PASS_ON)
+                fresh.chmod(0o755)
+                fresh.replace(hooks / name)
+            self._git(folder, 'config', 'extensions.worktreeConfig', 'true')
+            self._git(folder, 'config', '--worktree', 'core.hooksPath', str(hooks.resolve()))
 
     def _catch_up(self, folder: Path, branch: str, tip: str) -> None:
         """Moves a folder that is behind the server's commit of its branch forward to it, so that nobody
