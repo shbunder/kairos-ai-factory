@@ -65,8 +65,9 @@ def test_the_move_brings_the_hubs_settings_before_the_new_hub_starts() -> None:
 def test_the_move_keeps_the_key_before_it_removes_the_file_and_brings_the_runners_settings() -> None:
     move = _part('### Move', '### The way back')
     assert move.index('cat ~/.kairos/owner.key') < move.index('rm -f ~/.kairos/owner.key')
-    for line in ('repos', 'room', 'agents', '[rewrite]', '[environment]', 'pass_env'):
+    for line in ('repos', 'room', 'agents', '[rewrite]', '[environment]', 'pass_env', '[copy."..."]'):
         assert f'`{line}`' in move, line
+    assert 'sudo chown -R kairos-run:kairos-run /var/lib/kairos-run/kairos-files' in move  # the files it copies
 
 
 def test_the_way_back_says_which_settings_count_and_never_mixes_two_databases() -> None:

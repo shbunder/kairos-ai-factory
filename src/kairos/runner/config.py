@@ -14,6 +14,7 @@ import httpx
 from kairos.errors import Refused
 from kairos.given import only
 from kairos.projects import allowed
+from kairos.runner import copies
 
 KEY = re.compile(r'kairos_(?:owner|machine|agent)_([A-Za-z0-9_-]+)')
 HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
@@ -38,10 +39,11 @@ SESSION_NAMES = (
 HIDDEN_LINE = 'a line whose name is not shown, as it may be a key'
 HIDDEN_HEADER = 'a header'
 
-# What each line of runner.toml must be. In the last three, every value is text.
+# What each line of runner.toml must be. In `rewrite`, `headers` and `environment`, every value is text.
 SHAPE = {
     'address': str, 'key': str, 'repos': [str], 'name': str, 'kind': str, 'root': str, 'room': int,
     'horae': int, 'agents': [str], 'rewrite': dict, 'headers': dict, 'environment': dict, 'pass_env': [str],
+    'copy': dict,
 }  # fmt: skip
 
 
@@ -153,7 +155,8 @@ class Config:
     """`repos`: which repositories may be worked on here, like github.com/me/*. `headers`: sent with every
     call, for a door in front of the hub. `environment`: given to the coding agent, like an API key.
     `pass_env`: names of variables of this machine's own environment that sessions are given too, such as
-    SSH_AUTH_SOCK for a Mac that pushes over SSH. See `session_environment`."""
+    SSH_AUTH_SOCK for a Mac that pushes over SSH. See `session_environment`. `copy`: per repository, the files
+    git does not know that each new folder of a ticket gets. See `copies`."""
 
     address: str
     key: str = field(repr=False)
@@ -170,6 +173,7 @@ class Config:
     headers: dict[str, str] = field(default_factory=dict, repr=False)
     environment: dict[str, str] = field(default_factory=dict, repr=False)
     pass_env: tuple[str, ...] = ()
+    copy: dict[str, copies.Copy] = field(default_factory=dict)
 
     def allows(self, repo: str) -> bool:
         return allowed(repo, self.repos)
@@ -213,6 +217,7 @@ def read(path: Path) -> Config:
             'key': a_key(told['key']),
             'headers': {a_header_name(k): a_header(k, v) for k, v in told.get('headers', {}).items()},
             'pass_env': tuple(a_variable(name) for name in told.get('pass_env', [])),
+            'copy': copies.read(told.get('copy', {})),
         }
     except Refused as no:
         raise Refused(f'{path}: {no.said}') from None

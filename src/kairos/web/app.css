@@ -191,6 +191,7 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .proj h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; } .proj .why-less { font-size: 12px; margin-top: 4px; }
 .proj > .row-link { position: absolute; inset: 0; } .proj .share { position: relative; }
 .split-bar { display: flex; gap: 2px; height: 8px; } .split-bar i { border-radius: 2px; min-width: 3px; } .only-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.day { padding: 6px 0 14px; } .day h3 { font-size: 15px; font-weight: 600; } .day p, .day ul { max-width: 80ch; } .of-day { margin-top: 8px; } .of-day h4 { margin: 0; font-size: 13px; font-weight: 500; } .of-day ul { margin: 2px 0 0; padding: 0; list-style: none; } .of-day li { padding: 2px 0; font-size: 14px; overflow-wrap: anywhere; } .of-day li a { display: inline-block; padding: 4px 0; min-width: 28px; } @media (max-width: 760px) { .of-day li { padding: 0; } .of-day li a { padding: 12px 0; min-width: 44px; } }
 /* The first steps of an empty factory (first.js): one panel of three, the open one has its bronze tick and its words. */
 .first { display: grid; margin: 0; padding: 4px 18px; list-style: none; background: var(--container); border-radius: 10px; }
 .first > li { display: grid; gap: 12px; padding: 16px 0; }

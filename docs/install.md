@@ -198,6 +198,7 @@ Then open a project on the page, and start a ticket on it, to see that work goes
 | `[headers]` | Sent with every call, for a door in front of the hub |
 | `[environment]` | Given to the coding agent, like `ANTHROPIC_API_KEY` to use an API key instead of a Claude plan |
 | `pass_env` | Names of variables of this machine's own environment that sessions are given too. Nothing by default. A Mac whose push over SSH needs the agent (a key with a passphrase) may name `SSH_AUTH_SOCK` here, and then every session on it gets your SSH agent. See *What a session gets* in `how-it-works.md` |
+| `[copy."..."]` | Files git does not know, such as a local settings file, that are copied into each new folder of a ticket. Nothing by default. See *Files git does not know* below |
 
 A line this version does not know stops the runner with a sentence that names it.
 
@@ -212,7 +213,28 @@ A session is given the list in *What a session gets* in `how-it-works.md`, and n
 
 A variable a project needs that is not on this list is named here, by the owner, in `pass_env`, and then every session on the machine gets it.
 
-A session can do on a machine what its user can. The guide above gives the runner a user of its own, which holds none of your files, and of the hub's.
+### Files git does not know
+
+Some projects need a file to build or test that is not in the repository, such as a local settings file. List it on the machine, per repository:
+
+```toml
+[copy."github.com/me/thing"]
+from = "~/kairos-files/thing"
+files = [".env", "config/local.toml"]
+```
+
+The heading names one repository in the short form that `repos` takes, without a `*`. `from` is a folder on this machine that you make and fill yourself, and that the runner's user can read. `~` is the home of that user: after the guide above, `~/kairos-files/thing` is `/var/lib/kairos-run/kairos-files/thing`, and a folder in your own home does not work. `files` are paths from the top of the repository, and the same paths in that folder: here `~/kairos-files/thing/config/local.toml` is copied to `config/local.toml`. Put these lines below the ones without a heading, and start the runner again after a change.
+
+- **Sessions can read what is copied**, and so can every program they start. List only what they may see, such as a key for testing, never one for the live system.
+- The files are copied once, when the folder for a ticket is made. A folder that is there already gets nothing new. The copy a session on a schedule works in, the folder for reading, and a session in Claude's cloud do not get them.
+- A file that is already in the folder is kept as it is.
+- Git ignores a copied file in that folder, so it does not end up in a commit by accident. If the project's own `.gitignore` says that git must see the file, it is not copied.
+- A listed file that is not there, or cannot be copied, does not stop the session: its log names the file. What is in a file is never sent to the hub or written in a log.
+- A path that leads outside the repository or outside `from` is refused, also through a link. One in `.git` or `.claude` is refused too. A wrong path in `runner.toml` stops the runner with a sentence that says so; a link that leads outside stops the start of the session.
+
+Only this file on the machine sets the list: the hub and a project cannot.
+
+A session can do on a machine what its user can. The guide above gives the runner a user of its own, which can read neither your files nor the hub's.
 
 On a Mac, run `kairos runner` in a terminal, or from a launch agent.
 
@@ -229,7 +251,7 @@ A machine that reaches GitHub with an SSH key, while the project gives an `https
 "https://github.com/" = "git@github.com:"
 ```
 
-A project whose `https` address asks for a sign-in gets the credential helper that the owner's `~/.gitconfig` names for that address (`git config --global credential.helper ...`, or `gh auth setup-git` for GitHub). The runner hands that helper to git and reads nothing else of the file. Without a helper that works there, the project is refused, and its address must be an ssh one (`git@`) with an ssh key. A session can write `~/.gitconfig` too: it runs as the user of the runner.
+A project whose `https` address asks for a sign-in gets the credential helper that the owner's `~/.gitconfig` names for that address (`git config --global credential.helper ...`, or `gh auth setup-git` for GitHub). The runner hands that helper to git. Of the rest of the file it uses only the ignore file it names, and only for a folder it copies files into. Without a helper that works there, the project is refused, and its address must be an ssh one (`git@`) with an ssh key. A session can write `~/.gitconfig` too: it runs as the user of the runner.
 
 A machine that starts sessions in Claude's cloud needs `tmux` (`sudo apt install tmux`, `brew install tmux`). Nothing else does. Only a machine whose `runner.toml` lists `"claude-cloud"` under `agents` is offered there: the page does not show the cloud for any other, and only you, on that machine, decide to add it.
 
@@ -245,6 +267,7 @@ What today's install keeps, and where it goes:
 | `~/.config/kairos/hub.env`, the hub's settings | `/etc/kairos/hub.env` | copied in step 6 |
 | Your own changes to the services, if you made any | `/etc/systemd/system` | by hand, in step 6 |
 | `~/.config/kairos/runner.toml`, the runner's settings | `/var/lib/kairos-run/.config/kairos/runner.toml` | a new key, and the other lines by hand, in step 8 |
+| The folders that `[copy."..."]` in `runner.toml` names with `from`, such as `~/kairos-files` | `/var/lib/kairos-run/kairos-files` | copied in step 8, if you have them |
 | `~/kairos`, the clones and the folders of sessions | `/var/lib/kairos-run/kairos` | not copied: the runner makes its clones again |
 | Your Claude sign-in, SSH key and `~/.gitconfig` | the runner's user has its own | steps 9 and 10 of the guide above |
 | `~/.claude`: your own instructions and settings for Claude Code | `/var/lib/kairos-run/.claude` | not copied. Write there again what the sessions need, and never copy the sign-in |
@@ -304,10 +327,21 @@ What today's install keeps, and where it goes:
    sudo -iu kairos-run nano .config/kairos/runner.toml
    ```
 
-   Bring over `repos`, `room`, `horae`, `agents`, `name`, `kind`, `pass_env`, `[rewrite]`, `[environment]` and `[headers]`, as far as they are there. Leave `key` and `address` as `kairos join` wrote them. Leave out `root`: that folder is yours, and the runner's user cannot enter it.
+   Bring over `repos`, `room`, `horae`, `agents`, `name`, `kind`, `pass_env`, `[rewrite]`, `[environment]`, `[headers]` and each `[copy."..."]`, as far as they are there. Leave `key` and `address` as `kairos join` wrote them. Leave out `root`: that folder is yours, and the runner's user cannot enter it.
+
+   If you have a `[copy."..."]`, the folder it names with `from` must come over too. It is in your own folder, which the runner's user cannot enter, and a file the runner cannot find is named only in the log of a session. For the folder `~/kairos-files`:
+
+   ```sh
+   sudo cp -a ~/kairos-files /var/lib/kairos-run/kairos-files
+   sudo chown -R kairos-run:kairos-run /var/lib/kairos-run/kairos-files
+   sudo chmod -R go-rwx /var/lib/kairos-run/kairos-files
+   sudo -H -u kairos-run ls -RA /var/lib/kairos-run/kairos-files
+   ```
+
+   The last line must show your files. A `from` that starts with `~/kairos-files` stays as it is, since `~` is now the home of the runner's user. Write one that starts with `/home/owner` anew, with `/var/lib/kairos-run` in its place. If your files are in another folder, use its name in these lines. Every session on this machine can read this folder, whichever project it works on.
 
    Then do steps 9 to 12.
-9. **When the new install has worked for a while**, end the old machine's key under **Settings**, *Keys*: of the two with this machine's name, the one made first. If you will not go back, remove `~/.config/kairos/runner.toml`, `~/.config/kairos/hub.env` and `~/.kairos` yourself.
+9. **When the new install has worked for a while**, end the old machine's key under **Settings**, *Keys*: of the two with this machine's name, the one made first. If you will not go back, remove `~/.config/kairos/runner.toml`, `~/.config/kairos/hub.env`, `~/.kairos` and, if you copied it, `~/kairos-files` yourself.
 
 After the move, do not run `make install` (but for the way back, below), `make back` or `make deploy-prod`: they work on the install of your own user, and `make deploy-prod` would start a second hub on the old data.
 
@@ -343,7 +377,7 @@ make install ARGS="--go-on"
 
    If neither file is there, there are no settings to bring back. If only the one in `/etc` is there, you made it after the move: copy it with `sudo install -m 600 -o "$(id -un)" -g "$(id -gn)" /etc/kairos/hub.env ~/.config/kairos/hub.env`.
 
-   In the same way the runner reads `~/.config/kairos/runner.toml` again, with the old machine's key. If you ended that key, make a new one under **Settings**, *Connect a computer*, once the hub is back, and put it in the line `key` of that file.
+   In the same way the runner reads `~/.config/kairos/runner.toml` again, with the old machine's key. If you ended that key, make a new one under **Settings**, *Connect a computer*, once the hub is back, and put it in the line `key` of that file. The folders that `[copy."..."]` names are your own again too: a file you changed since in `/var/lib/kairos-run/kairos-files` is not changed there, so change it there as well.
 4. **Start the old services again**, the hub first, as your own user:
 
    ```sh
