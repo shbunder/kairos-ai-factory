@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from kairos import __version__
 from kairos.hub import make_hub
 from kairos.settings import Settings
 from kairos.store import Store
@@ -23,7 +24,8 @@ def test_another_name_finds_nothing(store: Store, tmp_path: Path, name: str) -> 
     'name', ['factory.example.com', 'Factory.Example.com:443', '127.0.0.1:7450', 'localhost']
 )
 def test_its_own_names_open_it(store: Store, tmp_path: Path, name: str) -> None:
-    assert web(store, tmp_path).get('/api/health', headers={'host': name}).json() == {'ok': True}
+    told = web(store, tmp_path).get('/api/health', headers={'host': name}).json()
+    assert told == {'ok': True, 'version': __version__}  # the version says the commit it runs (deploy)
 
 
 def test_a_name_that_is_not_its_own_passes_on_no_sign_in(store: Store, tmp_path: Path) -> None:
