@@ -362,6 +362,10 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   commands could not run, and the turn goes on.
 - **Where it may run**: only on a machine that takes the project's repository, has the version of the factory, and
   has the ticket's needs. Never in Claude's cloud, even when the project's agents work there.
+- **Its own needs**: a command may name `needs` too, plain words such as `linux` or `docker`, set by the owner like the
+  rest of `phases`. Its machine must have them together with the ticket's needs. They count for that command only:
+  an agent step beside it is not held by them. When no machine has them all, the ticket's reason names the words the
+  command needs.
 - **Started by itself** only when the project's `coordinator` is on, and the project has a share of the work.
 - **Started twice**: a command that moves a branch must do no harm when it is started twice. A machine that loses its
   answer may be offered the command again, so its script checks what is already done first (for `make land`: a branch
