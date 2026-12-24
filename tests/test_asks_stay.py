@@ -393,3 +393,13 @@ def test_a_long_unbroken_title_wraps_inside_its_card(browser: Callable[..., Brow
         ' a.getBoundingClientRect().right <= innerWidth]; })()'
     )
     assert inside == [True, True]
+
+
+@needs_chromium
+def test_the_card_of_an_answer_no_session_waits_for_says_so(browser: Callable[..., Browser]) -> None:
+    page = browser()
+    kept = _ask(1, answer='Use two', on_its_way=True, nobody=True, waits='', ticket=None)
+    page.js(f'window.load({json.dumps(_overview([], [kept]))})')
+    page.wait(f'{page.card(0)}.querySelector(".onway")')
+    said = page.js(f'{page.card(0)}.querySelector(".onway").textContent')
+    assert said.strip() == 'Answered: Use two. No session waits for this answer any more.'

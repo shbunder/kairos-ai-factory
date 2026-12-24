@@ -255,7 +255,7 @@ def hear_answer(store: Store, who: Who, ask: Row) -> str:
         return 'nobody'
     one = store.one('SELECT * FROM sessions WHERE id = ? AND ours = 1', ask['session'])
     if one is None:  # Kairos asked, or somebody at work by hand: nobody waits for it
-        store.set('asks', {'id': ask['id']}, told=1)
+        _keep_for_nobody(store, ask)
         return 'nobody'
     name, words = 'The owner', ask['answer']
     if who.invited:  # on one line, so no part of it can look like the owner's
@@ -286,6 +286,17 @@ def hear_answer(store: Store, who: Who, ask: Row) -> str:
             job = _job(store, one['machine'], 'kept', one['id'], {}, _kept_words(entries), hearing.MISSED)
             store.set('asks', {'id': ask['id']}, job=job)
     return 'kept'
+
+
+def _keep_for_nobody(store: Store, ask: Row) -> None:
+    """An answer Kairos brings to no session. Where the one that asked is over and no next one comes, a job
+    that nobody takes keeps it, so that its card says so. One still at work by hand reads it by itself."""
+    with store.change():
+        store.set('asks', {'id': ask['id']}, told=1)
+        one = store.one('SELECT * FROM sessions WHERE id = ?', ask['session'])
+        if one and one['state'] in OVER and _no_next(ask, one):
+            job = _job(store, one['machine'], 'kept', one['id'], {}, state=hearing.MISSED)
+            store.set('asks', {'id': ask['id']}, job=job)
 
 
 def answer_card(store: Store, who: Who, id: str, text: str) -> Row:
@@ -329,17 +340,30 @@ def _reach(store: Store, who: Who, ask: Row) -> None:
 
 def on_its_way(store: Store, who: Who, project: str = '') -> list[Row]:
     """The answers on their way that the card shows, each with what it waits for now: read from its job and
-    its session as they are, so that it never says what has changed already."""
+    its session as they are, so that it never says what has changed already. `nobody`: no session waits for it
+    any more, and none comes that hears it; it is kept all the same."""
     out = []
     for ask in asks.on_its_way(store, who, project):
         job = store.one('SELECT * FROM jobs WHERE id = ?', ask['job']) if ask['job'] else None
-        out.append({**ask, 'waits': _waits(store, ask, job)})
+        one = store.one('SELECT * FROM sessions WHERE id = ?', ask['session']) if ask['session'] else None
+        nobody = _missed(job) and one is not None and _no_next(ask, one)
+        out.append({**ask, 'nobody': nobody, 'waits': '' if nobody else _waits(store, ask, job, one)})
     return out
 
 
-def _waits(store: Store, ask: Row, job: Row | None) -> str:
-    one = store.one('SELECT * FROM sessions WHERE id = ?', ask['session']) if ask['session'] else None
-    if job is not None and job['state'] in (hearing.MISSED, hearing.MAYBE):  # its session is over
+def _missed(job: Row | None) -> bool:
+    """Its session is over, and did not surely hear it."""
+    return job is not None and job['state'] in (hearing.MISSED, hearing.MAYBE)
+
+
+def _no_next(ask: Row, one: Row) -> bool:
+    """Whether no session comes after this one to hear what it missed: it has no ticket, and is not the
+    orchestrator. See `gather` in hearing.py."""
+    return not ask['ticket'] and not one['ticket'] and not is_lead(one)
+
+
+def _waits(store: Store, ask: Row, job: Row | None, one: Row | None) -> str:
+    if _missed(job):
         who = (
             f'the next session on {ask["ticket"]} hears it'
             if ask['ticket']

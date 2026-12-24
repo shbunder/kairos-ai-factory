@@ -371,3 +371,38 @@ def test_an_answer_kept_for_a_session_that_ends_on_a_closed_ticket_is_taken_back
     assert asks.get(store, ask['id'])['answer'] is None
     assert 'closed' in asks.get(store, ask['id'])['refused']
     assert floor_orchestrator.on_its_way(store, OWNER, project) == []
+
+
+@pytest.mark.parametrize('ours', [1, 0])
+def test_an_answer_no_session_waits_for_is_kept_and_its_card_says_so(
+    hub: Hub, project: str, ours: int
+) -> None:
+    """The session that asked is over and has no ticket: one of Kairos, answered by a member, who wakes
+    none, or one opened by hand, which nobody but its person can wake."""
+    store = hub.store
+    floor_sessions.hello(store, 'box', BOX)
+    store.add(
+        'sessions', id='over', project=project, machine='box', role='builder', name='over', state='ended',
+        ours=ours, started=0, updated=0,
+    )  # fmt: skip
+    asker = Who('agent', 'builder', project, 'over')
+    ask = asks.add(store, asker, project, 'Blue?', options=['Yes', 'No'], members=True)
+    who = Who('person', 'bob', roles={project: 'member'}) if ours else OWNER
+    floor_orchestrator.answer_card(store, who, ask['id'], 'Yes')
+    for _ in range(2):  # and it stays so when the clock comes round
+        kept = asks.get(store, ask['id'])
+        assert kept['answer'] == 'Yes' and kept['refused'] == ''
+        (card,) = hub.web.get('/api/overview').json()['on_its_way']
+        assert (card['id'], card['nobody'], card['waits']) == (ask['id'], True, '')
+        assert floor_jobs.take(store, 'box') == []
+        assert store.one('SELECT state FROM sessions WHERE id = ?', 'over')['state'] == 'ended'
+        floor_orchestrator.tell_answers(store)
+
+
+def test_an_answer_a_session_can_still_hear_does_not_say_that_nobody_waits(hub: Hub, project: str) -> None:
+    one, ask = question(hub, project)
+    machine_off(hub.store)
+    floor_orchestrator.answer_card(hub.store, OWNER, ask['id'], 'No')
+    assert [a['nobody'] for a in floor_orchestrator.on_its_way(hub.store, OWNER, project)] == [False]
+    floor_sessions.end(hub.store, one['id'], 'ended')  # the next session on its ticket hears it
+    assert [a['nobody'] for a in floor_orchestrator.on_its_way(hub.store, OWNER, project)] == [False]
