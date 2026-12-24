@@ -35,7 +35,10 @@ def role_text(store: Store, project: str, role: str) -> str:
     own = store.one('SELECT body FROM docs WHERE project = ? AND path = ?', project, f'roles/{role}')
     if own:
         return own['body']
-    default = ROLES / ('' if _on_steps(store, project) else OLD_ROLES) / f'{role}.md'
+    default = ROLES / f'{role}.md'
+    old = ROLES / OLD_ROLES / f'{role}.md'
+    if role.isalpha() and old.is_file() and not _on_steps(store, project):
+        default = old  # only a role that says something else there: the others have one text for both flows
     if not role.isalpha() or not default.is_file():
         raise Refused(f'There is no role {role}. Write one as the document roles/{role}.')
     return default.read_text()

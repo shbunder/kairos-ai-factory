@@ -168,8 +168,23 @@ UNTAKEN = 10  # findings of one line that nobody took up: with so many it does n
 FAILS = 3  # sessions of one line that failed in a row: then it waits for somebody
 
 
+def nobody_took_up(store: Store) -> list[Row]:
+    """The findings of sessions on a schedule that nobody took up in the days of their line, on every project
+    that is not archived: each stands where it was put, and nobody wrote on it."""
+    return store.all(
+        'SELECT t.project, t.key, l.id AS line, l.days FROM tickets t JOIN sessions s ON s.id = t.found_by'
+        ' JOIN schedule l ON l.project = s.project AND l.id = s.schedule JOIN projects p ON p.id = t.project'
+        " WHERE t.found_by != '' AND l.days > 0 AND p.archived = 0 AND t.created <= ? - l.days * 86400.0"
+        ' AND NOT EXISTS (SELECT 1 FROM activity a'
+        " WHERE a.project = t.project AND a.ticket = t.key AND a.kind != 'new')",
+        now(),
+    )
+
+
 def _findings_wait(here: Scene, wish: Wish) -> Reason | None:
-    """More findings help nobody while those before them still stand where they were put."""
+    """More findings help nobody while those before them still stand where they were put. Where only the owner
+    moves a ticket to what is given up, Kairos cannot give up those nobody took up in time: they stay, and
+    count no more, so they do not hold the line for good."""
     line, first = wish.line or {}, here.settings['states'][0]
     n = here.store.one(
         'SELECT COUNT(*) AS n FROM tickets t JOIN sessions s ON s.id = t.found_by'
@@ -178,6 +193,10 @@ def _findings_wait(here: Scene, wish: Wish) -> Reason | None:
         line['id'],
         first['id'],
     )['n']
+    closed = [state for state in here.settings['states'] if state['column'] == 'closed']
+    if n >= UNTAKEN and len(closed) > 1 and closed[-1].get('owner'):
+        late = nobody_took_up(here.store)
+        n -= len([one for one in late if (one['project'], one['line']) == (here.id, line['id'])])
     if n < UNTAKEN:
         return None
     return Reason(

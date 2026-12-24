@@ -48,7 +48,9 @@ them under *Agents* in the project's settings. A role text is the document `role
 - **A session opened by hand**, in an editor or a terminal, is the person at work. The plugin's hooks tell the hub
   about it (`src/kairos/byhand.py`). When it moves its ticket to a state where an agent other than a builder is
   next, it gives the ticket up at once, and Kairos starts that agent while the session is still open; a move
-  within its own work keeps the ticket (`src/kairos/tickets_move.py`).
+  within its own work keeps the ticket (`src/kairos/tickets_move.py`). A session that claimed a ticket, and of
+  which no machine and no hook tells anything within 30 minutes, loses it (`free_unseen` in
+  `src/kairos/tickets_claim.py`).
 - **A challenge** is a worker with no ticket, the role `challenger`. It reads one document at one commit, through
   a read-only server (`src/kairos/runner/reading.py`), changes nothing, and reports to the orchestrator.
 - **A ticket** is for a person, for an agent, or left open. Left open, it is for the agent whose turn it is.
@@ -248,7 +250,8 @@ The regular upkeep of a project is a session that starts at a set time, with no 
 A due line waits for a ticket that could start on the same place. A line late by half its own rhythm goes before
 new builds, but not before a review or a landing. A missed time is done once, however late. Each session stops at
 its limit in minutes and, when given, dollars. Findings it adds are tickets of their own, and one nobody takes up
-within the days of its line is given up. The rules are in `src/kairos/floor/runs.py` and
+within the days of its line is given up, also past states the owner guards. Where the owner guards the state for
+what is given up, it stays and no longer holds its line. The rules are in `src/kairos/floor/runs.py` and
 `src/kairos/floor/rules.py`.
 
 ## A line of the schedule that is a command
@@ -322,6 +325,16 @@ folder with main before each start and names the step that brings it back (`src/
 
 These guards stop a mistake, not a session that means to get around them, since a session runs as the user of its machine. The files still open are named at the top of `workspace.py` (KAI-227).
 
+**A builder does not push to the main branch.** In the folder Kairos gives a builder's session, git refuses a push
+that would change the project's main branch, and says why. The builder's own branch goes through, and so do the
+project's own git hooks. A reviewer gets the same folder without that refusal, so it can land with `make land`
+(`guard_main` in `src/kairos/runner/workspace.py`). This stops an accident. It is no wall against a session that sets
+out to get round it: `git push --no-verify` goes past it, as does a push from another folder. It does not reach a
+session in Claude's cloud, which has no folder of the runner's. Only a rule for the main branch at the server of the
+repository, such as GitHub's, holds for all of them. While the guard is there, git has `core.hooksPath` set in that
+folder, so a tool that installs git hooks, such as `pre-commit install`, may refuse to; hooks that are installed
+already keep running.
+
 ## A phase with a command
 
 A state in progress can be a phase of steps: `steps`, in order, each an agent (the state's agent, a session) or a
@@ -362,6 +375,10 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   commands could not run, and the turn goes on.
 - **Where it may run**: only on a machine that takes the project's repository, has the version of the factory, and
   has the ticket's needs. Never in Claude's cloud, even when the project's agents work there.
+- **Its own needs**: a command may name `needs` too, plain words such as `linux` or `docker`, set by the owner like the
+  rest of `phases`. Its machine must have them together with the ticket's needs. They count for that command only:
+  an agent step beside it is not held by them. When no machine has them all, the ticket's reason names the words the
+  command needs.
 - **Started by itself** only when the project's `coordinator` is on, and the project has a share of the work.
 - **Started twice**: a command that moves a branch must do no harm when it is started twice. A machine that loses its
   answer may be offered the command again, so its script checks what is already done first (for `make land`: a branch

@@ -253,6 +253,21 @@ def test_there_is_one_orchestrator_at_a_time(store: Store, box: str) -> None:
     assert floor_orchestrator.conversation(store, OWNER, box)['session']['id'] == fresh
 
 
+def test_a_fresh_orchestrator_starts_when_the_stop_of_the_one_before_failed(store: Store, box: str) -> None:
+    floor_orchestrator.talk(store, OWNER, box, 'Hello')
+    does(store)
+    first = now_there(store)['id']
+    floor_sessions.stop(store, OWNER, first)
+    floor_orchestrator.talk(store, OWNER, box, 'Once more')
+    fresh = now_there(store)['id']
+    assert fresh != first  # the first one is being stopped, so the fresh one is there and waits for it
+    stop = store.one("SELECT id FROM jobs WHERE session = ? AND kind = 'stop'", first)
+    floor_jobs.take(store, 'box')
+    floor_jobs.finished(store, 'box', stop['id'], 'no network')  # the stop fails: it is not known to stop
+    assert 'Once more' in does(store)[ME]  # the fresh one is not held back for ever
+    assert shared.session(store, first)['state'] in shared.OVER
+
+
 def test_the_answer_to_its_question_goes_to_the_one_that_is_there_now(store: Store, box: str) -> None:
     floor_orchestrator.talk(store, OWNER, box, 'Hello')
     does(store)

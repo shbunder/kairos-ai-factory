@@ -429,6 +429,12 @@ PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
         "Reads the memory of main out of the runner's own clone of the project, with git's own store: "
         'no network, no sign-in, and nothing of a session or of a branch runs in it.',
     ),
+    ('agents/claude_code.py', '_has_commit'): (
+        OWN,
+        'test_the_runners_own_git_keeps_the_runners_environment',
+        "Asks git whether main has a commit in the runner's own clone, with the environment of `_git`: a "
+        'repository with no commit yet gives its sessions no memory (KAI-193).',
+    ),
     ('workspace.py', '_git_run'): (
         OWN,
         'test_the_runners_own_git_keeps_the_runners_environment',

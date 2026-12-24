@@ -301,7 +301,8 @@ class _Taken:
     def __init__(self, main: Path, ref: str) -> None:
         self.main = main
         self.files: dict[str, str] = {}  # path -> object id, for each regular file of `ref`; a link is none
-        for line in _git(main, 'ls-tree', '-r', '-z', ref).split(b'\0'):
+        listed = _git(main, 'ls-tree', '-r', '-z', ref) if _has_commit(main, ref) else b''
+        for line in listed.split(b'\0'):
             if line:
                 meta, path = line.decode('utf-8', 'surrogateescape').split('\t', 1)
                 mode, kind, sha = meta.split()
@@ -386,6 +387,20 @@ class _Taken:
                 return self.expand(target, text, (*chain, target))
             return f'@{token} (left out: the memory text is full)'
         return f'@{token} (not loaded: not a file of main, or a loop, or too deep)'
+
+
+def _has_commit(main: Path, ref: str) -> bool:
+    """Whether `ref` names a commit of the runner's clone. A repository with no commit yet has no main to
+    read, and its sessions get no memory from it (KAI-193)."""
+    done = subprocess.run(
+        [*git_words(main), 'rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}'],
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        timeout=300,
+        check=False,
+        env=git_env(),
+    )
+    return done.returncode == 0
 
 
 def _git(main: Path, *words: str) -> bytes:

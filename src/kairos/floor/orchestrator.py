@@ -33,7 +33,7 @@ from kairos import (
 )
 from kairos.errors import Refused, missing
 from kairos.floor import phases
-from kairos.floor.ceilings import _check_day
+from kairos.floor.ceilings import _check_day, room_reason
 from kairos.floor.machines import machines
 from kairos.floor.place import _add_session, _check_agent, _pick_machine, _place
 from kairos.floor.rules import _plan_holds
@@ -216,8 +216,9 @@ class Taken(Exception):
 
 def never_hears(store: Store, ask: Row) -> str:
     """Why nobody can ever hear this answer; '' when a session or the orchestrator can still hear it. Only a
-    session on a schedule that is over, or one whose machine left the factory, is such: the next one of its
-    line is another session, and it gets no answers."""
+    session that is over is such, when it was on a schedule (the next one of its line is another session, and
+    gets no answers) or its ticket is closed (no next one starts), or one whose machine left the factory. A
+    session at work hears it, also when its ticket is closed already."""
     if ask['session'] is None:
         return ''
     one = store.one('SELECT * FROM sessions WHERE id = ? AND ours = 1', ask['session'])
@@ -225,8 +226,11 @@ def never_hears(store: Store, ask: Row) -> str:
         return ''  # nobody waits for it, or the orchestrator hears it in its conversation
     if one['away'] and _left(store, one['machine']):
         return 'Its machine no longer works for the factory, so no session hears it.'
-    if one['state'] in OVER and one['schedule'] is not None and _has_now(store, one) is None:
+    over = one['state'] in OVER and _has_now(store, one) is None
+    if over and one['schedule'] is not None:
         return 'The session that asked is on a schedule and is over: its next one comes at its time.'
+    if over and ask['ticket'] in tickets.closed_keys(store, ask['project']):
+        return 'The ticket is closed and its session is over, so no session hears this answer.'
     return ''
 
 
@@ -312,6 +316,11 @@ def _reach(store: Store, who: Who, ask: Row) -> None:
         raise Taken(why)
     if ask['told']:
         return
+    one = store.one('SELECT * FROM sessions WHERE id = ? AND ours = 1', ask['session'])
+    # Over, and no other session has the ticket now to hear it: then the one that asked would be woken up.
+    wakes = one if one and one['state'] in OVER and _has_now(store, one) is None else None
+    if wakes and (why := room_reason(store, who, wakes)):
+        raise Taken(why)  # it would start a builder past its most: not kept to wait for room (KAI-31)
     try:
         hear_answer(store, who, ask)
     except Refused as failed:  # waking it really failed

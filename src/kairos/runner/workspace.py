@@ -88,6 +88,55 @@ READS = (
 # Where git is told to push from such a copy: no address, and it says why.
 NO_PUSH = '/a-session-on-a-schedule-does-not-push'
 NO_PUSH_HOOK = '#!/bin/sh\necho "A session on a schedule does not push." >&2\nexit 1\n'
+# The hooks of a folder for a branch (`guard_main`). Git looks for them in one place, so each stands for the
+# project's own of that name, looked up when it runs: a project may name its place later.
+HOOKS = (
+    'applypatch-msg',
+    'pre-applypatch',
+    'post-applypatch',
+    'pre-commit',
+    'pre-merge-commit',
+    'prepare-commit-msg',
+    'commit-msg',
+    'post-commit',
+    'pre-rebase',
+    'post-checkout',
+    'post-merge',
+    'pre-push',
+    'post-rewrite',
+    'reference-transaction',
+    'post-index-change',
+    'pre-auto-gc',
+    'sendemail-validate',
+)
+OWN_HOOK = """\
+own=
+for level in --local --global --system; do
+  [ -n "$own" ] || own=$(git config "$level" --includes --type=path core.hooksPath)
+done
+[ -n "$own" ] || own=$(git rev-parse --git-common-dir)/hooks
+own=$own/${0##*/}
+[ -x "$own" ] || exit 0
+"""
+PASS_ON = f'#!/bin/sh\n# Kairos: runs the hook of the project.\n{OWN_HOOK}exec "$own" "$@"\n'
+# BASE is the project's main branch: letters, digits and ./_- only (`_branch`).
+NO_MAIN = f"""\
+#!/bin/sh
+# Kairos: a builder does not push to the main branch. Then runs the hook of the project.
+pushed=$(cat)
+while read -r _ _ to _; do
+  if [ "$to" = 'refs/heads/BASE' ]; then
+    echo 'A builder does not push to BASE: finished work is reviewed first, and then landed.' >&2
+    echo 'Nothing was pushed. Push your own branch, and hand the ticket on.' >&2
+    exit 1
+  fi
+done <<END
+$pushed
+END
+{OWN_HOOK}[ -z "$pushed" ] || pushed="$pushed
+"
+printf %s "$pushed" | "$own" "$@"
+"""
 # An https address that asks for a sign-in. The runner hands git the credential helpers of the user's
 # ~/.gitconfig and no other setting of it. When no helper serves the address, or it fails, the project is
 # refused with this sentence, which names both ways out.
@@ -381,6 +430,17 @@ class Workspaces:
             raise Refused(f'The branch {base} of the project could not be read: fetch it first.')
         return tip
 
+    def _is_empty(self, project: str) -> bool:
+        """A repository with no commit yet: its server had no branch at the last fetch, and the clone never
+        had a commit either. One that lost its branches is not such: its clone has files from before."""
+        if self._tips.get(project) != {}:
+            return False
+        try:
+            self._git(self.clone(project), 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}')
+        except Refused:
+            return True
+        return False
+
     def cannot_push(self, project: str, repo: str, environ: Mapping[str, str]) -> str:
         """Why a session here could not push its work, or nothing. `environ` is what a session is given, so
         the push is tried the way a session's is, to the address the hub gave. Sends nothing."""
@@ -415,9 +475,12 @@ class Workspaces:
         self._git(folder, 'checkout', '--quiet', '--force', '--detach', commit)
 
     def for_reading(self, project: str, repo: str, base: str) -> Path:
-        """The clone itself, standing on the newest main branch. Nobody builds here."""
+        """The clone itself, standing on the newest main branch. Nobody builds here. Of a repository with no
+        commit yet it is the clone as it is, with no files (KAI-193)."""
         folder = self.refresh(project, repo)
         with self._lock:
+            if self._is_empty(project):
+                return folder
             self._git(folder, 'checkout', '--quiet', '--force', '--detach', self._tip(project, base))
         return folder
 
@@ -440,6 +503,26 @@ class Workspaces:
                     )
             self._catch_up(folder, branch, self._tips.get(project, {}).get(branch, ''))
         return folder
+
+    def guard_main(self, folder: Path, base: str, builds: bool) -> None:
+        """Whether a push to the main branch is refused in this folder of a branch: for a builder, and not for
+        a reviewer, who may land. Said at each start and wake-up, as both get the same folder. A hook refuses
+        it, named in the settings of this one worktree, so no other folder or repository is held to it. The
+        project's own hooks run as before. That stops a mistake, not a session that means to: `--no-verify`
+        goes past it, and the session can write the hook."""
+        hooks = git_dir_of(folder) / 'kairos-hooks'
+        with self._lock:
+            if not builds and not hooks.is_dir():
+                return
+            hooks.mkdir(exist_ok=True)
+            for name in HOOKS:
+                refuses = builds and name == 'pre-push'
+                fresh = hooks / f'{name}.new'  # a git of a session may run the old one now
+                fresh.write_text(NO_MAIN.replace('BASE', _branch(base)) if refuses else PASS_ON)
+                fresh.chmod(0o755)
+                fresh.replace(hooks / name)
+            self._git(folder, 'config', 'extensions.worktreeConfig', 'true')
+            self._git(folder, 'config', '--worktree', 'core.hooksPath', str(hooks.resolve()))
 
     def _catch_up(self, folder: Path, branch: str, tip: str) -> None:
         """Moves a folder that is behind the server's commit of its branch forward to it, so that nobody
@@ -571,10 +654,14 @@ class Workspaces:
         What the branch did not change is no change of the branch: an entry the same as in the commit the
         branch left main at, or the same as main, stops nothing. So a branch that is only behind main starts.
         An untracked entry that main's `.gitignore` ignores stops nothing either, unless Claude Code reads its
-        name (`READS`). Main's `.gitignore` alone counts: the branch's own does not."""
+        name (`READS`). Main's `.gitignore` alone counts: the branch's own does not. Of a repository with no
+        commit yet main has nothing, so anything there stops the start."""
         main = self.clone(project)
         try:
-            tip = self._tip(project, base)
+            if self._is_empty(project):
+                tip = self._git(main, 'hash-object', '-t', 'tree', '/dev/null')  # git's name for no files
+            else:
+                tip = self._tip(project, base)
             fork = self._fork_claude(main, tip, folder)
             theirs = self._main_claude(main, tip)
             here = _folder_claude(folder, _gate(theirs, fork), lambda rel: self._stored(folder, rel))
