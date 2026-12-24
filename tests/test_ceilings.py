@@ -433,3 +433,22 @@ def test_an_answer_at_the_ceiling_is_taken_back_with_the_reason_and_not_kept_for
         floor_orchestrator.answer_card(store, OWNER, ask['id'], 'Yes')
     assert asks.get(store, ask['id'])['answer'] is None  # not kept on its way until there is room
     assert floor_orchestrator.on_its_way(store, OWNER, project) == []
+
+
+@pytest.mark.parametrize('role', ['builder', 'reviewer'])
+def test_an_answer_at_the_ceiling_reaches_the_session_that_has_the_ticket_now(
+    store: Store, project: str, role: str
+) -> None:
+    ready(store)
+    id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
+    ask = asks.add(store, Who('agent', 'builder', project, id), project, 'Ship it?', session=id)
+    floor_sessions.end(store, id, 'ended')
+    had(store, 4 if role == 'builder' else 5)
+    there = floor_sessions.start(
+        store, OWNER, project, 'T-1', role=role
+    )  # now six builder starts in all: the most
+    assert there['role'] == role and 'T-1' in tickets.at_ceiling(store, project)
+    assert floor_orchestrator.answer_card(store, OWNER, ask['id'], 'Yes')['answer'] == 'Yes'
+    said = store.all("SELECT payload FROM jobs WHERE session = ? AND kind = 'say'", there['id'])
+    assert any('The owner answers: Yes' in str(job['payload']) for job in said)  # it hears it: no new start
+    assert shared.session(store, id)['state'] == 'ended'

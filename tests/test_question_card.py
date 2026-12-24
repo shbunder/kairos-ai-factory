@@ -335,10 +335,39 @@ def test_taking_an_answer_back_removes_its_decision_its_line_and_its_job_in_one_
 
 
 def test_an_answer_for_a_closed_ticket_is_not_kept_on_its_way(hub: Hub, project: str) -> None:
-    _, ask = question(hub, project)
-    machine_off(hub.store)  # the answer would wait for its machine: unless the ticket is closed
+    one, ask = question(hub, project)
     tickets_move.move(hub.store, OWNER, project, 'T-1', 'done')
+    floor_sessions.end(hub.store, one['id'], 'ended')
     with pytest.raises(Refused, match='closed'):
         floor_orchestrator.answer_card(hub.store, OWNER, ask['id'], 'No')
     assert asks.get(hub.store, ask['id'])['answer'] is None
     assert floor_orchestrator.on_its_way(hub.store, OWNER, project) == []
+
+
+def test_the_session_that_asked_hears_the_answer_when_its_ticket_is_closed_already(
+    hub: Hub, project: str
+) -> None:
+    store = hub.store
+    one, ask = question(hub, project)
+    floor_jobs.take(store, 'box')
+    store.set('sessions', {'id': one['id']}, state='working')
+    tickets_move.move(store, OWNER, project, 'T-1', 'done')
+    assert floor_orchestrator.answer_card(store, OWNER, ask['id'], 'No')['answer'] == 'No'
+    assert 'The owner answers: No' in words_of(store, one['id'])[-1]['payload']['text']
+
+
+def test_an_answer_kept_for_a_session_that_ends_on_a_closed_ticket_is_taken_back(
+    hub: Hub, project: str
+) -> None:
+    store = hub.store
+    one, ask = question(hub, project)
+    machine_off(store)
+    tickets_move.move(store, OWNER, project, 'T-1', 'done')
+    floor_orchestrator.answer_card(store, OWNER, ask['id'], 'No')  # its session can hear it once it is back
+    floor_orchestrator.tell_answers(store)
+    assert asks.get(store, ask['id'])['answer'] == 'No'
+    floor_sessions.end(store, one['id'], 'ended')  # it is over, and heard nothing
+    floor_orchestrator.tell_answers(store)
+    assert asks.get(store, ask['id'])['answer'] is None
+    assert 'closed' in asks.get(store, ask['id'])['refused']
+    assert floor_orchestrator.on_its_way(store, OWNER, project) == []
