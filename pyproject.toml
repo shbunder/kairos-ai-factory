@@ -131,7 +131,7 @@ forbidden_modules = [
     "kairos.front", "kairos.hearing", "kairos.hub", "kairos.hub_api", "kairos.hub_common", "kairos.hub_runner",
     "kairos.landed", "kairos.pace",
     "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
-    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim",
+    "kairos.spoken", "kairos.store", "kairos.summary", "kairos.tickets", "kairos.tickets_claim",
     "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who",
     "kairos.projects", "kairos.sdk", "kairos.cli", "kairos.push",
 ]
@@ -161,7 +161,7 @@ source_modules = [
     "kairos.front", "kairos.hearing", "kairos.hub", "kairos.hub_api", "kairos.hub_common", "kairos.hub_runner",
     "kairos.landed", "kairos.pace",
     "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
-    "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim",
+    "kairos.spoken", "kairos.store", "kairos.summary", "kairos.tickets", "kairos.tickets_claim",
     "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who", "kairos.push",
 ]
 forbidden_modules = ["kairos.runner"]

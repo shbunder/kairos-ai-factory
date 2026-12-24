@@ -474,6 +474,13 @@ def week_windows(at: float, count: int) -> list[tuple[str, float, float]]:
     return out
 
 
+def yesterday(at: float) -> tuple[str, float, float]:
+    """The day before this one, as (its date, from, to): from midnight to midnight by the clock of the hub."""
+    today = datetime.fromtimestamp(at).replace(hour=0, minute=0, second=0, microsecond=0)
+    begins = today - timedelta(days=1)
+    return begins.date().isoformat(), begins.timestamp(), today.timestamp()
+
+
 def weeks(store: Store, project: str, count: int = 8) -> list[Row]:
     """The parts of the time of all the project's sessions, per week, the newest first.
     A week is as `week_windows` says. Time that ran over a Monday counts in both weeks."""
