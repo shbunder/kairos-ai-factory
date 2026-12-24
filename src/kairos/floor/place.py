@@ -228,8 +228,9 @@ def let_on(store: Store, name: str) -> None:
             room, at_work, _, _ = _room(store, name)
             if at_work >= room and not is_lead(one):
                 continue
-            hears = hearing.waits(store, one['id'])
-            # Without a message it is in the middle of its turn, and hears that it may go on.
+            # Without a message, or with an answer its program still waits for, it is in the middle of its
+            # turn, and hears that it may go on.
+            hears = hearing.waits(store, one['id']) and not asks.unheard(store, one['id'])
             store.set('sessions', {'id': one['id']}, state='starting' if hears else 'working', updated=now())
             store.tell(one['project'], 'sessions')
 

@@ -60,14 +60,24 @@ WHAT_TO_DO = {  # said under the reason, so they do not say it again
 
 def busy(store: Store, name: str) -> list[str]:
     """The names of the sessions this machine runs that are in a turn now: what an install waits for. One that
-    waits for a person holds nothing up, so it is not in this list."""
+    waits for a person holds nothing up, so it is not in this list. Nor is one that is not at work and only
+    has words no runner took yet: an install keeps those back, so the two would wait for each other."""
     rows = store.all(
-        "SELECT name FROM sessions WHERE machine = ? AND ours = 1 AND state IN ('starting', 'working')"
-        ' ORDER BY started LIMIT ?',
+        'SELECT id, name, state FROM sessions WHERE machine = ? AND ours = 1'
+        " AND state IN ('queued', 'starting', 'working') ORDER BY started",
         name,
-        SEEN,
     )
-    return [row['name'] or 'a session' for row in rows] + commands.running(store, name)
+    at_work = [row['name'] or 'a session' for row in rows if _in_turn(store, row)]
+    return at_work[:SEEN] + commands.running(store, name)
+
+
+def _in_turn(store: Store, one: Row) -> bool:
+    """Whether this session, one of AT_WORK, is in a turn, or its runner has words in hand that begin one. The
+    runner says `working` before it gives words to the program, so a session that is not `working` and has
+    words waiting is in a turn only while others are in hand."""
+    if one['state'] == 'working' or hearing.of_session(store, one['id'], hearing.IN_HAND):
+        return True
+    return not hearing.waits(store, one['id'])
 
 
 def hello(store: Store, name: str, told: Row) -> None:
@@ -86,7 +96,7 @@ def hello(store: Store, name: str, told: Row) -> None:
             " OR id IN (SELECT session FROM asks WHERE kind = 'permission' AND answered IS NULL))",
             name,
         ):
-            unheard = _unheard_answers(store, cut_off['id'])  # answers its program never took
+            unheard = asks.unheard(store, cut_off['id'])  # answers its program never took
             # Held, it was about to hear that it may, and the program that asked is gone. Starting, it was
             # given its words, and nothing was heard of it since. Unless it still gets words now.
             if cut_off['state'] in ('held', 'starting', 'queued') and hearing.waits(store, cut_off['id']):
@@ -105,17 +115,6 @@ def hello(store: Store, name: str, told: Row) -> None:
         ):
             _job(store, name, 'look', one['id'], {})
     store.tell('', 'machines')
-
-
-def _unheard_answers(store: Store, id: str) -> list[Row]:
-    """The owner's answers to permission questions of this session that its program never took. The hub gives
-    an answer to the hook of the program once the session is not held, and marks it then (`handed`). So what
-    is still unmarked was never handed over, and a restart ends the hook that waits for it."""
-    return store.all(
-        "SELECT * FROM asks WHERE session = ? AND kind = 'permission' AND answered IS NOT NULL"
-        " AND answered_by != '' AND told = 0 ORDER BY answered",
-        id,
-    )
 
 
 def _restart_words(store: Store, name: str, one: Row, unheard: list[Row], restarted: bool) -> None:
@@ -444,6 +443,8 @@ def _say(store: Store, who: Who, one: Row, text: str, by: str, said: list[Any], 
         _count_wake(store, who, one)
         if one['state'] != 'held':  # else it keeps its turn in the line
             state = 'starting' if one['state'] in AT_WORK else 'held'
+            if one['state'] == 'working':  # `starting` is only for one that is in no turn yet: see `busy`
+                state = 'working'
             if not _asks_permission(store, id):  # else it hears this once that is answered
                 store.set('sessions', {'id': id}, state=state, waiting='', updated=now())
         let_on(store, one['machine'])
@@ -781,8 +782,9 @@ def _after_turn(store: Store, one: Row, given: list[str]) -> tuple[str, str]:
     """A session finished its turn. It waits for the owner, for a next message, or its work is over.
     `given`: the messages it had when it finished."""
     on_their_way = hearing.of_session(store, one['id'], (*hearing.OFFERED, *hearing.IN_HAND), ['say'])
-    if any(job['id'] not in given for job in on_their_way):
-        return 'working', ''
+    if more := [job['state'] for job in on_their_way if job['id'] not in given]:
+        # In no turn until its runner takes them, and an install may keep them back: see `busy`.
+        return ('working' if any(state in hearing.IN_HAND for state in more) else 'starting'), ''
     asked = store.one('SELECT question FROM asks WHERE session = ? AND answered IS NULL', one['id'])
     if asked:
         return 'waiting', asked['question']
