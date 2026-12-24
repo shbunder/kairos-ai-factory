@@ -13,7 +13,8 @@ import { Chat } from './chat.js';
 import { orchestratorNow, withChat } from './orchestrator.js';
 import { Settings, ProjectSettings } from './settings.js';
 import { isNewer } from './version.js';
-import { useNew } from './told.js';
+import { useNew, noticeHere } from './told.js';
+import { pushOn, held } from './push.js';
 import { Bar, PAGES } from './bar.js';
 import { stays } from './stays.js';
 
@@ -101,6 +102,19 @@ function App() {
   const toggle = () => { if (talking) stopTalking(); else if (rules) go(withChat(here, true)); };
   const brought = (useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens']).data || []).filter((one) => !one.standard);
 
+  // The saved switch is only what the hub holds: a device that never turned on under this build, or that the hub
+  // dropped, is switched off here, so the page gives its own notice instead. Asked at each look at the page. Only a
+  // clear answer of the hub switches it off: a hub that cannot be asked (no network yet, as on a phone resuming the
+  // page) leaves the saved switch as it is, since the hub may still send to this device. A member, who has no
+  // switch, is switched off the same way.
+  const lookNow = useRef(look);
+  lookNow.current = look;
+  useEffect(() => {
+    const ask = () => { if (lookNow.current.notify) held().then((on) => { if (!on) setLook({ ...lookNow.current, notify: false }); }, () => {}); };
+    ask();
+    addEventListener('visibilitychange', ask);
+    return () => removeEventListener('visibilitychange', ask);
+  }, []);
   useEffect(() => listen(setLive, (version) => setNewer(isNewer(version))), []);
   document.documentElement.dataset.theme = look.theme; // before what is drawn below, which reads it
   useEffect(() => { if (at[0] === 'p' && at[1] !== last) setLast(at[1]); }, [at[1]]);
@@ -111,7 +125,8 @@ function App() {
   const waiting = (overview?.asks || []).filter((a) => a.yours);
   useEffect(() => { document.title = `${waiting.length ? `(${waiting.length}) ` : ''}${project?.name ? `${project.name} · ` : ''}Kairos`; }, [waiting.length, project?.name]);
   useNew(overview ? waiting : null, (a) => {
-    if (!look.notify || !document.hidden) return;
+    const permission = typeof Notification === 'undefined' ? 'none' : Notification.permission;
+    if (!noticeHere({ pushing: pushOn(look), hidden: document.hidden, permission })) return;
     const n = new Notification(a.question, { body: a.advice.slice(0, 160), tag: a.id, icon: new URL('../mark.svg', import.meta.url).href });
     n.onclick = () => { focus(); go('/'); };
   });

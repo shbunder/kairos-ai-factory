@@ -1,8 +1,11 @@
 name: check
 
-# Runs the project's own check, `make check`, on every push and every night.
+# Runs the project's own check, `make check`, on every push to main and every night. Not on the branch of a
+# ticket: its builder and the landing run the check there, and GitHub mails the owner about each run that fails.
+# To run it on a branch by hand: gh workflow run check.yml --ref BRANCH.
 on:
   push:
+    branches: [main]
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
@@ -15,7 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # The whole history: one test looks for the commit the plugin is pinned to, another for an older Kairos.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
       - uses: actions/setup-node@v4
         with:

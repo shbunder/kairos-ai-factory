@@ -1,0 +1,175 @@
+// The flow of a project (KAI-317): the phases a ticket goes through, with each step and every round of it; the names
+// of the steps, for the board; and the setup of the phases in the settings.
+import { html, useState, Icon, act, ago, Dialog, Markdown, useData } from './lib.js';
+import { spent } from './time.js';
+
+// What a round or a step came to, in words, with its colour and icon: green is alive, red is trouble, bronze waits.
+const OUTCOME = { success: ['Success', 'check', 'c-alive'], failed: ['Failed', 'x', 'c-trouble'], 'could not run': ['Could not run', 'triangle-alert', 'c-trouble'] };
+const STEP = { done: ['Done', 'check', 'c-alive'], now: ['Now', 'circle-dot', 'c-alive'], next: ['Next', 'circle', 'faint'], failed: ['Failed', 'triangle-alert', 'c-trouble'] };
+const WHERE = { now: 'Now', passed: 'Passed', later: 'Later' };
+const KIND = { agent: ['bot', 'An agent'], command: ['terminal', 'A command'] };
+
+// The sentence of the ticket, the phases with their steps; the rounds of each step, one button each.
+export function TicketFlow({ flow }) {
+  const [report, setReport] = useState(null);
+  if (!flow?.phases?.length) return null;
+  return html`<section class="flow" aria-label="Phases of this ticket">
+    <p class="flow-now">${flow.sentence}</p>
+    <div class="phases">${flow.phases.map((phase) => html`<section class="phase ${phase.at}" key=${phase.state} aria-label=${phase.title}>
+      <header><h3>${phase.title}</h3><span class="faint">${WHERE[phase.at]}</span></header>
+      ${phase.steps.map((step) => html`<div class="step" key=${step.index}>
+        <div class="row" style="min-width:0"><${Icon} name=${KIND[step.kind][0]} size=${13} cls="faint" /><span class=${step.kind === 'command' ? 'mono cut grow' : 'cut grow'} title=${step.label}>${step.label}</span>
+          <span class="row ${STEP[step.status][2]}" style="gap:4px;font-size:12px"><${Icon} name=${STEP[step.status][1]} size=${12} />${STEP[step.status][0]}</span></div>
+        ${step.rounds.length === 0 && html`<span class="faint round-none">Not run yet</span>`}
+        ${step.rounds.map((r, n) => html`<button class="round" key=${n} onClick=${() => setReport({ r, n: n + 1, step, phase })} aria-label=${`Round ${n + 1} of ${step.label}: ${OUTCOME[r.outcome]?.[0] || r.outcome}. Open the report`}>
+          <span class="faint">Round ${n + 1}</span><span class="row ${(OUTCOME[r.outcome] || [, , 'faint'])[2]}" style="gap:4px"><${Icon} name=${(OUTCOME[r.outcome] || [, 'circle-dot'])[1]} size=${12} />${OUTCOME[r.outcome]?.[0] || r.outcome}</span>
+          <span class="faint">${spent(Math.round(r.seconds))}, ${ago(r.at)}</span></button>`)}
+      </div>`)}
+    </section>`)}</div>
+    ${report && html`<${Report} ...${report} close=${() => setReport(null)} />`}
+  </section>`;
+}
+
+// One round in full: its sentence, its report or output, and where and when it came.
+function Report({ r, n, step, phase, close }) {
+  const [word] = OUTCOME[r.outcome] || [r.outcome];
+  return html`<${Dialog} title=${`${phase.title}: ${step.label}, round ${n}`} close=${close} onSubmit=${close}>
+    <p class="row" style="gap:6px"><strong class=${(OUTCOME[r.outcome] || [, , 'faint'])[2]}>${word}</strong><span class="faint">${spent(Math.round(r.seconds))} long, ${ago(r.at)}${r.machine ? `, on ${r.machine}` : ''}</span></p>
+    <p style="overflow-wrap:anywhere">${r.summary}</p>
+    ${r.commit && html`<p class="faint mono" style="font-size:12px">Commit ${r.commit.slice(0, 7)}</p>`}
+    ${r.report && (r.role === 'command' ? html`<pre class="mono report" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:50vh;overflow:auto">${r.report}</pre>` : html`<${Markdown} text=${r.report} />`)}
+    <div class="row"><span class="grow"></span><button class="btn main-act">Close</button></div><//>`;
+}
+
+// The steps of a state's phase, each with its kind and its name: its agent, or the first line of its command. None
+// without a phase.
+export function stepsOf({ settings }, state) {
+  const spec = settings.phases?.[state];
+  if (!spec) return [];
+  const agent = (settings.agents || []).find((one) => one.id === settings.workers?.[state])?.name || 'An agent';
+  return steps(spec).map(({ kind, command }) => ({ kind, name: kind === 'agent' ? agent : command.split('\n')[0] }));
+}
+const steps = (spec) => spec.steps || [{ kind: 'command', ...spec, back: undefined }];
+
+// The phases of the project, set up by the owner: added, ordered, removed, their steps and where a failure goes back.
+const SLUG = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 30).replace(/-+$/, '');
+const COMMAND = { kind: 'command', command: '', minutes: 30, where: 'ticket', branch: '', to: '', one_at_a_time: false };
+
+// Each change makes a new settings draft; the page saves it with the rest of the project's settings.
+export const flowOps = {
+  add(s, title, agent) {
+    const there = flowOps.named(s, title);
+    if (there) return flowOps.resume(s, there, agent);
+    const id = SLUG(title.trim());
+    const active = s.states.map((x, n) => [x, n]).filter(([x]) => x.column === 'active');
+    const at = active.length ? active[active.length - 1][1] + 1 : s.states.length;
+    const states = [...s.states];
+    states.splice(at, 0, { id, title: title.trim(), column: 'active' });
+    const before = active.length ? active[active.length - 1][0].id : id;
+    const step = agent ? { kind: 'agent' } : COMMAND;
+    return { ...s, states, phases: { ...s.phases, [id]: { steps: [step], back: before } }, workers: { ...s.workers, [id]: agent || s.workers[id] || '' } };
+  },
+  // The state that has this name already, or would get the same id.
+  named: (s, title) => s.states.find((x) => x.id === SLUG(title.trim()) || x.title.toLowerCase() === title.trim().toLowerCase()),
+  // A state in progress that is there gets a phase, and keeps its place and its agent. A failure goes back to the state
+  // in progress before it, or to itself when it is the first.
+  resume(s, { id }, agent) {
+    const before = s.states.slice(0, s.states.findIndex((x) => x.id === id)).filter((x) => x.column === 'active' && !x.owner).at(-1);
+    const works = s.workers[id] || agent;
+    return { ...s, phases: { ...s.phases, [id]: { steps: [works ? { kind: 'agent' } : COMMAND], back: before?.id || id } }, workers: { ...s.workers, [id]: works || '' } };
+  },
+  // Why this name cannot become a phase, or nothing.
+  cannot(s, title) {
+    const there = flowOps.named(s, title);
+    return !there ? '' : there.column !== 'active' ? `${there.title} is not a state in progress, so it cannot have a phase.` : s.phases?.[there.id] ? `${there.title} has a phase already.` : '';
+  },
+  remove: (s, state) => ({ ...s, phases: Object.fromEntries(Object.entries(s.phases).filter(([id]) => id !== state)) }),
+  move(s, state, by) {
+    const phased = s.states.map((x, n) => [x, n]).filter(([x]) => s.phases[x.id]);
+    const at = phased.findIndex(([x]) => x.id === state);
+    const other = phased[at + by];
+    if (!other) return s;
+    const states = [...s.states];
+    [states[phased[at][1]], states[other[1]]] = [states[other[1]], states[phased[at][1]]];
+    return { ...s, states };
+  },
+  back: (s, state, back) => ({ ...s, phases: { ...s.phases, [state]: { ...s.phases[state], back } } }),
+  steps(s, state, next) {
+    const spec = { ...s.phases[state], steps: next, back: s.phases[state].back };
+    const agent = next.some((step) => step.kind === 'agent');
+    return { ...s, phases: { ...s.phases, [state]: spec }, workers: { ...s.workers, [state]: agent ? s.workers[state] || '' : '' } };
+  },
+  agent: (s, state, id) => ({ ...s, workers: { ...s.workers, [state]: id } }),
+};
+
+// The phase's steps as the page edits them: a phase from before steps is one command.
+export function FlowSetup({ project, s, set, agents }) {
+  const [title, setTitle] = useState('');
+  const phased = s.states.filter((x) => s.phases?.[x.id]);
+  const change = (next) => set(next);
+  const cannot = title.trim() && flowOps.cannot(s, title);
+  const lands = phased.some((x) => steps(s.phases[x.id]).some((step) => step.to));
+  const add = () => {
+    if (!title.trim() || cannot) return;
+    change(flowOps.add(s, title, agents[0]?.id || ''));
+    setTitle('');
+  };
+  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Phases</h2>
+    <p class="dim" style="max-width:70ch;margin-bottom:10px">When every step of a phase succeeded, the ticket goes to the next state. A failed step sends it back to the state you choose here, with its report, at most twice; the third failure goes to the orchestrator. Steps run from top to bottom.</p>
+    ${phased.length === 0 && html`<p class="faint">No phase yet: tickets only move by hand.</p>`}
+    <div style="display:grid;gap:12px">${phased.map((x, n) => html`<${Phase} key=${x.id} project=${project} s=${s} state=${x} first=${n === 0} last=${n === phased.length - 1} agents=${agents} change=${change} />`)}</div>
+    <div class="row" style="margin-top:10px;flex-wrap:wrap"><input class="field" style="width:220px" aria-label="Name of a new phase" placeholder="Name, such as Review" value=${title} onInput=${(e) => setTitle(e.target.value)} onKeyDown=${(e) => e.key === 'Enter' && add()} />
+      <button type="button" class="btn" disabled=${!title.trim() || !!cannot} onClick=${add}><${Icon} name="plus" size=${14} />Add a phase</button>${cannot && html`<span class="c-trouble" style="font-size:12px">${cannot}</span>`}</div>
+    ${!lands && phased.length > 0 && html`<p class="faint" style="margin-top:10px">Nothing in this flow lands work.</p>`}
+  </section>`;
+}
+
+function Phase({ project, s, state, first, last, agents, change }) {
+  const spec = s.phases[state.id];
+  const list = steps(spec);
+  const earlier = s.states.filter((x, n) => x.column === 'active' && !x.owner && n <= s.states.indexOf(state));
+  const agent = list.some((step) => step.kind === 'agent');
+  const put = (next) => change(flowOps.steps(s, state.id, next));
+  return html`<article class="phase-edit" aria-label=${`Phase ${state.title}`}>
+    <header class="row" style="gap:6px;flex-wrap:wrap"><h3 style="font-size:14px;margin:0" class="grow">${state.title}</h3>
+      <button type="button" class="tool" aria-label=${`Earlier: ${state.title}`} title="Earlier" disabled=${first} onClick=${() => change(flowOps.move(s, state.id, -1))}><${Icon} name="chevron-down" size=${14} cls="rot" /></button>
+      <button type="button" class="tool" aria-label=${`Later: ${state.title}`} title="Later" disabled=${last} onClick=${() => change(flowOps.move(s, state.id, 1))}><${Icon} name="chevron-down" size=${14} /></button>
+      <button type="button" class="btn quiet" onClick=${() => change(flowOps.remove(s, state.id))}>Remove the phase</button></header>
+    <ol style="list-style:none;padding:0;margin:8px 0 0;display:grid;gap:8px">${list.map((step, n) => html`<li key=${n} class="step-edit">
+      <div class="row" style="gap:6px;flex-wrap:wrap"><span class="faint">${n + 1}.</span><${Icon} name=${KIND[step.kind][0]} size=${13} cls="faint" /><span class="grow">${KIND[step.kind][1]}</span>
+        <button type="button" class="tool" aria-label=${`Move step ${n + 1} up`} disabled=${n === 0} onClick=${() => put(swap(list, n, n - 1))}><${Icon} name="chevron-down" size=${14} cls="rot" /></button>
+        <button type="button" class="tool" aria-label=${`Move step ${n + 1} down`} disabled=${n === list.length - 1} onClick=${() => put(swap(list, n, n + 1))}><${Icon} name="chevron-down" size=${14} /></button>
+        <button type="button" class="tool" aria-label=${`Remove step ${n + 1} of ${state.title}`} disabled=${list.length === 1} onClick=${() => put(list.filter((_, i) => i !== n))}><${Icon} name="x" size=${14} /></button></div>
+      ${step.kind === 'agent' ? html`<label class="lab"><span>Agent</span><select class="field" style="width:220px" value=${s.workers[state.id] || ''} onChange=${(e) => change(flowOps.agent(s, state.id, e.target.value))}>${!s.workers[state.id] && html`<option value="">Choose one</option>`}${agents.map((one) => html`<option value=${one.id}>${one.name}</option>`)}</select></label>`
+      : html`<${Command} key=${n} project=${project} step=${step} state=${state.title} set=${(fields) => put(list.map((x, i) => (i === n ? { ...x, ...fields } : x)))} />`}
+    </li>`)}</ol>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
+      ${list.length < 10 && html`<button type="button" class="btn" onClick=${() => put([...list, { kind: 'agent' }])}><${Icon} name="bot" size=${14} />Agent step</button>`}
+      ${list.length < 10 && html`<button type="button" class="btn" onClick=${() => put([...list, COMMAND])}><${Icon} name="terminal" size=${14} />Command step</button>`}
+      ${agent && !s.workers[state.id] && html`<span class="c-trouble" style="font-size:12px">The agent step needs an agent</span>`}
+    </div>
+    <label class="lab" style="margin-top:10px"><span>When a step fails, the ticket goes back to</span><select class="field" style="width:220px" value=${spec.back} onChange=${(e) => change(flowOps.back(s, state.id, e.target.value))}>${earlier.map((x) => html`<option value=${x.id}>${x.title}</option>`)}</select></label>
+  </article>`;
+}
+
+const swap = (list, a, b) => list.map((x, i) => (i === a ? list[b] : i === b ? list[a] : x));
+
+// A command step: its command, its time limit, where it runs, the branch it moves, and a try that runs it once.
+function Command({ project, step, state, set }) {
+  const { data: runs, again } = useData(`projects/${project.id}/commands`, project.id, ['jobs']);
+  const [trying, setTrying] = useState(false);
+  const last = (runs || []).find((run) => run.command === step.command.trim() && run.finished);
+  const tryIt = async () => { setTrying(true); await act('POST', `projects/${project.id}/commands`, { command: step.command, minutes: step.minutes }); setTrying(false); again(); };
+  return html`<div class="pair">
+    <label class="lab"><span>The command</span><input class="field mono" aria-label=${`Command of ${state}`} placeholder="make check" value=${step.command} onInput=${(e) => set({ command: e.target.value })} /></label>
+    <label class="lab"><span>At most this many minutes</span><input class="field" type="number" min="1" max="720" aria-label=${`Minutes of ${state}`} value=${step.minutes} onInput=${(e) => set({ minutes: Number(e.target.value) })} /></label>
+    <label class="lab"><span>Runs in</span><select class="field" aria-label=${`Where the command of ${state} runs`} value=${step.where} onChange=${(e) => set({ where: e.target.value, branch: '' })}><option value="ticket">The ticket's branch</option><option value="fresh">A fresh copy of a branch</option></select></label>
+    ${step.where === 'fresh' && html`<label class="lab"><span>That branch</span><input class="field mono" aria-label=${`Branch of ${state}`} value=${step.branch} onInput=${(e) => set({ branch: e.target.value.trim() })} /></label>`}
+    <label class="lab"><span>Branch it may move, after it succeeds. Empty: none</span><input class="field mono" aria-label=${`Branch that the command of ${state} moves`} value=${step.to} onInput=${(e) => set({ to: e.target.value.trim() })} /></label>
+    <label class="row" style="gap:6px"><input type="checkbox" aria-label=${`One at a time for ${state}`} checked=${step.one_at_a_time} onChange=${(e) => set({ one_at_a_time: e.target.checked })} /><span>Only one runs at a time</span></label>
+    <div class="row" style="gap:8px;flex-wrap:wrap;grid-column:1/-1">
+      ${!step.to && html`<button type="button" class="btn quiet" disabled=${trying || !step.command.trim()} onClick=${tryIt}><${Icon} name="play" size=${13} />Try it</button>`}
+      ${last && html`<span class="row ${OUTCOME[last.result?.outcome]?.[2] || 'faint'}" style="gap:6px;font-size:12px"><${Icon} name=${OUTCOME[last.result?.outcome]?.[1] || 'circle-dot'} size=${12} />${OUTCOME[last.result?.outcome]?.[0] || 'Done'}, ${last.result?.sentence || ''} <span class="faint">${ago(last.finished)}</span></span>`}
+    </div>
+  </div>`;
+}

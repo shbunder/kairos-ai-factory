@@ -328,6 +328,7 @@ def test_the_tool_keeps_the_rule(store: Store, address: str, builder: Who) -> No
 
 def test_what_landed_from_another_computer_is_seen_at_once(go: Callable[..., Floor], repo: Path) -> None:
     it = go()
+    projects.update(it.store, OWNER, 'thing', settings={'phases': {}})  # only then must done work be on main
     until(lambda: any('thing' in (m['report'].get('setup') or {}) for m in floor_machines.machines(it.store)))
     tickets_write.add(it.store, OWNER, 'thing', 'One', key='T-1')
     tickets_write.edit(it.store, OWNER, 'thing', 'T-1', branch='story/T-1')

@@ -153,11 +153,14 @@ export function listen(onLive, onVersion) {
 export function useData(path, project = '', topics = []) {
   const [got, set] = useState({ path: null, data: null, error: null });
   const want = useRef(path);
+  const asked = useRef(0), shown = useRef(0); // which request: an older one's answer never comes over a newer one's
   want.current = path;
   const fetchIt = useCallback(async () => {
     if (!path) return;
-    try { const data = await call('GET', path); if (want.current === path) set({ path, data, error: null }); }
-    catch (error) { if (want.current === path) set((old) => ({ path, data: old.path === path ? old.data : null, error })); }
+    const mine = ++asked.current;
+    const counts = () => want.current === path && mine > shown.current && !!(shown.current = mine);
+    try { const data = await call('GET', path); if (counts()) set({ path, data, error: null }); }
+    catch (error) { if (counts()) set((old) => ({ path, data: old.path === path ? old.data : null, error })); }
   }, [path]);
   useEffect(() => {
     fetchIt();
@@ -184,11 +187,12 @@ export function go(to, replace = false, exactly = false) {
   history[replace ? 'replaceState' : 'pushState'](null, '', to);
   dispatchEvent(new PopStateEvent('popstate'));
 }
+const plain = (part) => { try { return decodeURIComponent(part); } catch { return part; } }; // a malformed one stays as it was typed
 export function useAddress() {
   const [now, set] = useState(location.pathname + location.search);
   useEffect(() => { const moved = () => set(location.pathname + location.search); addEventListener('popstate', moved); return () => removeEventListener('popstate', moved); }, []);
-  const { pathname, searchParams } = new URL(now, location.origin);
-  return { at: pathname.split('/').filter(Boolean).map(decodeURIComponent), here: now, talking: searchParams.has('chat') };
+  const { pathname, searchParams } = new URL(location.origin + now);
+  return { at: pathname.split('/').filter(Boolean).map(plain), here: now, talking: searchParams.has('chat') };
 }
 addEventListener('click', (event) => {
   const link = event.target.closest?.('a[href^="/"]');
@@ -210,6 +214,13 @@ export const STATE_WORDS = { queued: 'Waiting for the machine', starting: 'Start
 // What a session says of its state. One that is still live on a machine that is off says that the machine is off, and since when.
 export const stateWord = (s, machines = []) => { const off = dotOf(s, machines) === 'off' && offMachine(s, machines); return off ? `Machine off since ${moment(off.seen)}` : STATE_WORDS[s.state]; };
 export const Switch = ({ on, set, label }) => html`<button class="switch" type="button" role="switch" aria-checked=${String(!!on)} aria-label=${label} onClick=${() => set(!on)}></button>`;
+
+// What was typed at `where` and is not saved yet (typed.js), and what changes it; with null it is dropped.
+export function useTyped(where) {
+  const [, again] = useState(0);
+  useEffect(() => onTyped(() => again((n) => n + 1)), []);
+  return [typed(where), (what) => type(where, what)];
+}
 
 // `where`: which conversation this box is of. What is typed stays with it.
 // `first`: the box you came for, so you can type at once. With a finger, Enter is a new line and the button sends.

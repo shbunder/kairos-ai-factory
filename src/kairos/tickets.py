@@ -135,7 +135,8 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     settings = here.settings
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
-        ' assignee, unproven, position, version, updated, stopped, needs FROM tickets WHERE project = ?'
+        ' assignee, unproven, position, version, updated, stopped, needs, phase_steps FROM tickets'
+        ' WHERE project = ?'
         ' ORDER BY position, key',
         project,
     )
@@ -148,13 +149,21 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     }
     return [
         {
-            **row,
+            **{name: value for name, value in row.items() if name != 'phase_steps'},
+            'step': _step(row),
             'waits_for': open_blockers(store, project, row, here=here),
             'at_ceiling': full.get(row['key'], 0),
             'has': crew.has(store, settings, row, live.get(row['session'])),
         }
         for row in rows
     ]
+
+
+def _step(row: Row) -> int:
+    """Which step of its state's phase the ticket is at, from 0. What was kept for another state counts
+    for nothing."""
+    kept = row['phase_steps'] or {}
+    return int(kept.get('at', 0)) if kept.get('state') == row['state'] else 0
 
 
 def builder_roles(settings: Row) -> set[str]:

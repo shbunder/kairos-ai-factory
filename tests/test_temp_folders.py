@@ -12,6 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import conftest
 import pytest
 from conftest import ROOT_NAME, run_folder, sheltered
 
@@ -46,8 +47,12 @@ def test_the_temporary_folder_of_the_tests_is_the_runs_folder(tmp_path: Path) ->
         shutil.rmtree(made, ignore_errors=True)
 
 
-def test_a_shelter_leaves_nothing_behind_in_the_run_when_it_ends(tmp_path: Path) -> None:
-    run = run_folder()
+def test_a_shelter_leaves_nothing_behind_in_the_run_when_it_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = tmp_path / 'run'  # of its own: the tests beside this one make folders in the shared one
+    run.mkdir()
+    monkeypatch.setattr(conftest, 'run_folder', lambda: run)
     before = sorted(os.listdir(run))
 
     with sheltered(tmp_path / 'home'):

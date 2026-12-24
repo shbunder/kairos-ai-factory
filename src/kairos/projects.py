@@ -60,7 +60,8 @@ DEFAULTS: Row = {
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
     # A state in progress with steps, each an agent or a command: they run in order, and when all succeed the
     # ticket goes on; a failure goes back (floor/phases.py). A state with one command and no steps is one
-    # command step. Only the owner sets it.
+    # command step. Only the owner sets it. A project that is added without them gets those that match its
+    # states and workers, see `_first_phases`.
     'phases': {},
     # Whether a ticket that is done must be on the main branch, as the machines see it. Off: its tickets need
     # not land. A project with a command in its phases never has to (see `must_land`).
@@ -73,6 +74,10 @@ DEFAULTS: Row = {
     'schedule_dollars': 0,
     # The needs of each area of the project, by its name: its tickets take them over (see kairos/needs.py).
     'areas': {},
+    # The files the owner names, by path in the repository. A branch that changes one of them waits for the
+    # owner's yes before it lands, and the yes counts for that commit only (floor/phases.py). Only the owner
+    # sets it.
+    'owner_files': [],
 }
 
 CEILINGS = {
@@ -198,6 +203,10 @@ def _check_workers(settings: Row) -> None:
 
 PHASE_KEYS = {'command', 'minutes', 'where', 'branch', 'to', 'back', 'one_at_a_time'}
 COMMAND_KEYS = PHASE_KEYS - {'back'}  # what one command step says of itself; `back` is the phase's
+OLD_FLOW, STEPS_FLOW = (
+    'old',
+    'steps',
+)  # what `flow` says: the rules before phases of steps, and phases of steps (KAI-335)
 STEPS = 'steps'  # a phase's ordered steps (KAI-316): each one an agent or a command, run top to bottom
 STEP_KINDS = ('agent', 'command')  # a person step is not built yet
 MOST_STEPS = 10
@@ -217,6 +226,39 @@ def steps_of(spec: Row) -> list[Row]:
     if STEPS in spec:
         return list(spec[STEPS])
     return [{'kind': 'command', **{k: v for k, v in spec.items() if k != 'back'}}]
+
+
+def agent_phases(settings: Row) -> dict[str, Row]:
+    """A phase for each state in progress that has an agent: that agent is its one step. A failure goes back
+    to the state in progress with an agent before it; the first one goes back to itself, so its agent works it
+    again."""
+    out: dict[str, Row] = {}
+    back = ''
+    for state in settings['states']:
+        id = state['id']
+        if state['column'] == 'active' and settings['workers'].get(id):
+            out[id] = {STEPS: [{'kind': 'agent'}], 'back': back or id}
+            back = id
+    return out
+
+
+def _first_phases(settings: Row) -> dict[str, Row]:
+    """The phases of a project whose owner has set none. A state whose ticket only the owner moves on or back
+    has none: there the owner does it."""
+    out = {}
+    for state, spec in agent_phases(settings).items():
+        try:
+            _check_phases({**settings, 'phases': {state: spec}})
+        except Refused:
+            continue
+        out[state] = spec
+    return out
+
+
+def _workers_now(workers: Row) -> Row:
+    """A project with no agent for the state after building gets the reviewer, as a new one has. Nobody on
+    purpose is '' and stays so."""
+    return {'built': DEFAULTS['workers']['built'], **workers}
 
 
 def must_land(settings: Row) -> bool:
@@ -291,6 +333,21 @@ def _check_steps(state: str, spec: Row) -> None:
             _check_command(state, {k: v for k, v in step.items() if k != 'kind'})
 
 
+OWNER_FILE = re.compile(r'[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}')  # a path in the repository, from its top
+MOST_OWNER_FILES = 50
+
+
+def _check_owner_files(names: Any) -> None:
+    """The files the owner names: a list of paths in the repository, none of them outside it."""
+    if type(names) is not list or len(names) > MOST_OWNER_FILES:
+        raise Refused(f'The files the owner names are a list of at most {MOST_OWNER_FILES} paths.')
+    for name in names:
+        if type(name) is not str or not OWNER_FILE.fullmatch(name) or '..' in name.split('/'):
+            raise Refused(f'{name!r} is not a path in the repository: write it from its top, as main has it.')
+        if name.endswith('/'):
+            raise Refused(f'{name!r} is a file: write the path of the file itself.')
+
+
 def _check_command(state: str, spec: Row) -> None:
     """The settings of one command, as the owner gave them."""
     text = spec.get('command')
@@ -319,6 +376,7 @@ def _owners_rules(who: Who, before: Row, after: Row, new: bool = False) -> None:
     rules = (
         'coordinator', 'permission_mode', 'builder_starts_per_ticket', 'sessions_per_day',
         'agents', 'agent', 'reserve', 'schedule_lines', 'schedule_dollars', 'phases', 'lands',
+        'owner_files',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
@@ -335,21 +393,28 @@ def _owners_rules(who: Who, before: Row, after: Row, new: bool = False) -> None:
         who.only_owner('say which states only the owner moves tickets to')
 
 
-def _settings(who: Who, given: Row, before: Row, new: bool = False) -> Row:
+def _settings(who: Who, given: Row, before: Row, new: bool = False, follow: bool = False) -> Row:
+    """The settings as they are after this. `follow`: its phases are those that match its states and workers,
+    and stay so; nobody set them, so it is no change of the owner's."""
     unknown = set(given) - set(DEFAULTS)
     if unknown:
         raise Refused(f'Unknown settings: {", ".join(sorted(unknown))}. Known: {", ".join(DEFAULTS)}.')
     _check_kinds(given)
+    if 'owner_files' in given:
+        _check_owner_files(given['owner_files'])
     merged = {**before, **given}
     check_states(merged['states'])
     _check_agents(merged['agents'])
     _check_workers(merged)
+    if follow:
+        merged['workers'] = _workers_now(merged['workers'])
+        merged['phases'] = _first_phases(merged)
     _check_phases(merged)
     if merged['permission_mode'] not in ('auto', 'acceptEdits', 'manual', 'plan', 'dontAsk'):
         raise Refused(
             'permission_mode is auto, acceptEdits, manual, plan or dontAsk. Kairos never skips them all.'
         )
-    _owners_rules(who, before, merged, new)
+    _owners_rules(who, before, {**merged, 'phases': before['phases']} if follow else merged, new)
     return merged
 
 
@@ -368,7 +433,14 @@ def create(
     if repo and (other := by_repo(store, repo)):
         raise Refused(f'That repository already belongs to the project {other["id"]}.', 409)
     prefix = re.sub(r'[^A-Z]', '', name.upper())[:4] or id[:3].upper()
-    chosen = _settings(who, settings or {}, {**DEFAULTS, 'prefix': prefix}, new=True)
+    given_settings = settings or {}
+    chosen = _settings(
+        who,
+        given_settings,
+        {**DEFAULTS, 'prefix': prefix},
+        new=True,
+        follow='phases' not in given_settings,
+    )
     with store.change():
         # A project that is added starts on phases of steps; only one that was there before is changed over.
         store.add(
@@ -415,7 +487,9 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         k: v for k, v in changes.items() if k in ('name', 'about', 'repo', 'archived') and v is not None
     }
     if changes.get('settings'):
-        fields['settings'] = _settings(who, changes['settings'], project['settings'])
+        fields['settings'] = _settings(
+            who, changes['settings'], project['settings'], follow=_follows(project, changes['settings'])
+        )
         _states_in_use(store, id, fields['settings']['states'])
         _agents_in_use(store, id, fields['settings'])
     if 'repo' in fields:
@@ -433,6 +507,16 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
             _note_main(store, who, id, project['settings'], fields.get('settings', project['settings']))
         store.tell('', 'projects')
     return get(store, id)
+
+
+def _follows(project: Row, given: Row) -> bool:
+    """Whether the phases of this project go along with a change of its states or workers: it is on phases of
+    steps, they are still those that matched, and the change says no others. The page sends them all."""
+    settings = project['settings']
+    phases = settings['phases']
+    if project['flow'] != STEPS_FLOW or given.get('phases', phases) != phases:
+        return False
+    return phases == _first_phases(settings)
 
 
 def _move_share(store: Store, id: str, project: Row, fields: Row) -> None:
@@ -481,10 +565,7 @@ def get(store: Store, id: str) -> Row:
     # The name before builder starts: the number a project has stays as it is.
     if 'sessions_per_ticket' in kept:
         kept.setdefault('builder_starts_per_ticket', kept['sessions_per_ticket'])
-    # An old project with no agent for the state after building gets the reviewer, as a new one has. Nobody on
-    # purpose is '' and stays so.
-    workers = dict(kept.get('workers', DEFAULTS['workers']))
-    workers.setdefault('built', DEFAULTS['workers']['built'])
+    workers = _workers_now(kept.get('workers', DEFAULTS['workers']))
     settings = {**DEFAULTS, **kept, 'workers': workers}
     settings['agents'] = _agents_now(settings['agents'])
     return {**row, 'settings': {name: settings[name] for name in DEFAULTS}}

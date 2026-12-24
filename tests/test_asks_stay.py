@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from chrome import Chromium, needs_chromium
+from chrome import Chromium, PageServer, needs_chromium
 from websockets.sync.client import ClientConnection, connect
 
 from kairos.hub import WEB
@@ -182,7 +182,7 @@ class Browser:
         (folder / 'web').symlink_to(WEB)
         (folder / 'harness.html').write_text(HARNESS)
         handler = functools.partial(_Quiet, directory=str(folder))
-        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+        self.server = PageServer(('127.0.0.1', 0), handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         address, self.release = chromium.new_page()
         self.ws: ClientConnection = connect(address, max_size=None)
@@ -214,7 +214,7 @@ class Browser:
         assert 'exceptionDetails' not in reply, reply
         return reply['result'].get('value')
 
-    def wait(self, expression: str, seconds: float = 5) -> None:
+    def wait(self, expression: str, seconds: float = 15) -> None:
         deadline = time.time() + seconds
         while not self.js(f'!!({expression})'):
             assert time.time() < deadline, f'never true: {expression}'

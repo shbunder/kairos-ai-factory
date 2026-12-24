@@ -18,6 +18,10 @@ Each run has one outcome:
   no word.
 
 The output is the last characters of the log, the full log stays in the folder.
+
+What a command left in the background ends with it: its shell ends its own process group, itself included,
+once the exit code is written, so that this holds while no runner is there too. A later runner knows the shell
+only by its number, which another program can have by then: it looks at the command line first (`_ours`).
 """
 
 import contextlib
@@ -30,12 +34,15 @@ import time
 from pathlib import Path
 from typing import Any
 
+from kairos.runner.session import command_line
+
 COMMANDS = 'commands'  # under the runner's root: one folder per job
 PREFIX = 'cmd-'  # the name of a command's checkout: a clean-up at start leaves these to the command
 TAKEN = 'taken'  # in the folder from the take on: a runner stopped before the command starts leaves this
 TAIL = 4000  # the most characters of output a result keeps
 RETRY = 'retry'
 POLL = 0.5
+PATIENCE = 5.0  # for the shell of a command to end once its exit code is there
 
 
 def folder_of(root: Path, job: str) -> Path:
@@ -88,9 +95,10 @@ def start(
         'KAIROS_TO': spec.get('to', ''),
         'KAIROS_RESULT': str(result),
     }
-    # The exit code is written by the shell after the command, by one rename.
+    # The exit code is written by the shell after the command, by one rename. Then the shell ends its group (0
+    # is the group of whoever asks): no number is looked up for that.
     code, part = folder / 'exit.part', folder / 'exit'
-    wrapper = f'sh {_q(script)}; echo $? > {_q(code)}; mv {_q(code)} {_q(part)}'
+    wrapper = f'sh {_q(script)}; echo $? > {_q(code)}; mv {_q(code)} {_q(part)}; kill -KILL 0'
     with (folder / 'log').open('wb') as log:
         proc = subprocess.Popen(
             ['/bin/sh', '-c', wrapper],
@@ -125,42 +133,66 @@ def _exit_code(folder: Path) -> int | None:
         return None
 
 
-def _alive(pid: int) -> bool:
+def _ours(folder: Path, line: str) -> bool:
+    """Whether this command line is that of the shell which runs the command of this folder."""
+    return f'{COMMANDS}/{folder.name}/command.sh' in line
+
+
+def _alive(folder: Path, pid: int) -> bool:
+    """Whether the shell of this command still runs. A program that is there but whose command line cannot be
+    read just now counts as it: the command is then waited for, and not taken to be over."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
-    return True
+        pass
+    line = command_line(pid)
+    return not line or _ours(folder, line)
 
 
 def _kill(pid: int) -> None:
-    with contextlib.suppress(ProcessLookupError):
+    # PermissionError: on a Mac, a group of which every program has ended already
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(pid, signal.SIGKILL)  # the group: the command and what it started
 
 
 def wait(folder: Path, proc: subprocess.Popen[bytes] | None = None) -> dict[str, str]:
     """Waits until the command has an outcome, and returns it. `proc`: the process this runner started. With
-    none, an earlier runner started the command, and only its pid is known. A stop of the runner does not end
-    the command: only the time limit does."""
+    none, an earlier runner started the command, and it is known by its pid and its command line. A stop of
+    the runner does not end the command: only the time limit does."""
     meta = _read(folder / 'meta.json')
     if meta is None:
         return _outcome(folder, {'pid': 0, 'minutes': 0, 'commit': ''}, 'gone', None)
     while True:
         code = _exit_code(folder)
         if code is not None:
+            _let_end(folder, meta['pid'], proc)
             return _outcome(folder, meta, 'exit', code)
-        ended = proc.poll() is not None if proc is not None else not _alive(meta['pid'])
+        ended = proc.poll() is not None if proc is not None else not _alive(folder, meta['pid'])
         if ended:
             code = _exit_code(folder)  # it may have been written just now
+            if code is None and proc is not None:
+                # Its shell was killed, and what it started may live on. The number was our own child's until
+                # just now. For a command of an earlier runner nothing says so any more: its group is left.
+                _kill(meta['pid'])
             return _outcome(folder, meta, 'exit' if code is not None else 'gone', code)
-        if time.time() >= meta['until']:
+        # Our own child, not waited for yet, keeps its number. Any other is looked at first.
+        if time.time() >= meta['until'] and (proc is not None or _ours(folder, command_line(meta['pid']))):
             _kill(meta['pid'])
-            if proc is not None:
-                proc.wait()
+            _let_end(folder, meta['pid'], proc)
             return _outcome(folder, meta, 'limit', None)
         time.sleep(POLL)
+
+
+def _let_end(folder: Path, pid: int, proc: subprocess.Popen[bytes] | None) -> None:
+    """Waits until the shell of a command is gone, and with it what the command started: its checkout is
+    removed after this."""
+    until = time.monotonic() + PATIENCE
+    while time.monotonic() < until:
+        if proc.poll() is not None if proc is not None else not _alive(folder, pid):
+            return
+        time.sleep(0.05)
 
 
 def _outcome(folder: Path, meta: dict[str, Any], how: str, code: int | None) -> dict[str, str]:

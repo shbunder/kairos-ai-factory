@@ -523,6 +523,7 @@ def test_words_that_did_not_arrive_yet_keep_the_turn_open() -> None:
     assert over(*first, queued, claude('Done more', 'end_turn'), sent=('Go', 'More'))
 
 
+@tmux
 def test_a_session_does_not_wake_up_in_a_cloud_the_project_left(cloud: Floor) -> None:
     notes = cloud.root / 'sessions' / 'old'
     notes.mkdir(parents=True)
@@ -664,15 +665,15 @@ def test_no_second_builder_starts_on_a_ticket_whose_cloud_builder_handed_in_its_
     id = begin(cloud)
     cloud.reaches(id, 'ended')
     assert results_of(cloud.store, 'thing')[0]['outcome'] == 'success'
-    assert (
-        handout.hand_out(cloud.store) == []
-    )  # the ticket is still in building: nothing starts on it by itself
-    assert [one['id'] for one in sessions_on(cloud, 'T-1')] == [id]
+    assert tickets.get(cloud.store, 'thing', 'T-1')['state'] == 'built'  # its result moved the ticket on
+    handout.hand_out(cloud.store)
+    roles = [one['role'] for one in sessions_on(cloud, 'T-1')]
+    assert roles == ['builder', 'reviewer']  # who judges it is next, and no second builder
 
 
 def sessions_on(cloud: Floor, key: str) -> list[Row]:
     return cloud.store.all(
-        'SELECT id FROM sessions WHERE project = ? AND ticket = ? ORDER BY started', 'thing', key
+        'SELECT id, role FROM sessions WHERE project = ? AND ticket = ? ORDER BY started', 'thing', key
     )
 
 

@@ -127,13 +127,13 @@ forbidden_modules = [
     "kairos.crew", "kairos.decisions", "kairos.docs", "kairos.door", "kairos.floor", "kairos.floor.machines",
     "kairos.floor.scene", "kairos.floor.place", "kairos.floor.rules", "kairos.floor.ceilings", "kairos.floor.runs",
     "kairos.floor.sessions", "kairos.floor.words", "kairos.floor.jobs", "kairos.floor.orchestrator", "kairos.floor.handout",
-    "kairos.floor.board", "kairos.floor.results", "kairos.floor.shared",
+    "kairos.floor.board", "kairos.floor.flow", "kairos.floor.results", "kairos.floor.shared",
     "kairos.front", "kairos.hearing", "kairos.hub", "kairos.hub_api", "kairos.hub_common", "kairos.hub_runner",
     "kairos.landed", "kairos.pace",
     "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
     "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim",
     "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who",
-    "kairos.projects", "kairos.sdk", "kairos.cli",
+    "kairos.projects", "kairos.sdk", "kairos.cli", "kairos.push",
 ]
 # Not listed: kairos.given and kairos.errors. They are the words both sides share (what a request may say, and
 # Refused), and the runner imports them on purpose.
@@ -157,12 +157,12 @@ source_modules = [
     "kairos.crew", "kairos.decisions", "kairos.docs", "kairos.door", "kairos.floor", "kairos.floor.machines",
     "kairos.floor.scene", "kairos.floor.place", "kairos.floor.rules", "kairos.floor.ceilings", "kairos.floor.runs",
     "kairos.floor.sessions", "kairos.floor.words", "kairos.floor.jobs", "kairos.floor.orchestrator", "kairos.floor.handout",
-    "kairos.floor.board", "kairos.floor.results", "kairos.floor.shared",
+    "kairos.floor.board", "kairos.floor.flow", "kairos.floor.results", "kairos.floor.shared",
     "kairos.front", "kairos.hearing", "kairos.hub", "kairos.hub_api", "kairos.hub_common", "kairos.hub_runner",
     "kairos.landed", "kairos.pace",
     "kairos.page", "kairos.proven", "kairos.schedule", "kairos.screens", "kairos.settings",
     "kairos.spoken", "kairos.store", "kairos.tickets", "kairos.tickets_claim",
-    "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who",
+    "kairos.tickets_move", "kairos.tickets_write", "kairos.tools", "kairos.who", "kairos.push",
 ]
 forbidden_modules = ["kairos.runner"]
 
@@ -177,6 +177,7 @@ layers = [
     "kairos.floor.runs",
     "kairos.floor.ceilings",
     "kairos.floor.rules",
+    "kairos.floor.flow",
     "kairos.floor.phases",
     "kairos.floor.place",
     "kairos.floor.scene",

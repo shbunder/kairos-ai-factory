@@ -1,10 +1,21 @@
 // Settings: of the factory (look, machines, keys) and of one project (states, limits, who works).
 import { html, Strip, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast } from './lib.js';
+import { newest, changed } from './mine.js';
 import { Machines } from './home.js';
 import { Schedule } from './schedule.js';
 import { Pages } from './screens.js';
 import { NewKey } from './connect.js';
 import { programs } from './places.js';
+import { SUPPORTED, turnOn, turnOff } from './push.js';
+import { FlowSetup } from './flow.js';
+
+// What the notices switch says, by what this browser allows.
+const NOTICE = {
+  none: 'This browser cannot send them. On an iPhone, add Kairos to the Home Screen and open it from there.',
+  denied: 'This browser blocks them. Allow notifications for this site first.',
+  default: 'Works also when Kairos is closed. On an iPhone, open Kairos from the Home Screen and turn it on there.',
+  granted: 'Works also when Kairos is closed. On an iPhone, open Kairos from the Home Screen and turn it on there.',
+};
 
 export const idOf = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 30).replace(/-+$/, '');
 const hasTickets = (one) => one.id !== 'orchestrator';
@@ -41,12 +52,19 @@ export function Settings({ overview, look, setLook }) {
   const { data: keys, again } = useData('keys', '', ['machines', 'keys', 'people']);
   const makes = owner || overview.projects.some((p) => p.role === 'member');
   const [making, setMaking] = useState(false);
-  const [note, setNote] = useState(typeof Notification === 'undefined' ? 'none' : Notification.permission);
+  const [note, setNote] = useState(SUPPORTED ? Notification.permission : 'none');
+  // Turns this device's notices on or off. Turning on asks the browser's permission first.
+  const switchOn = async (on) => {
+    try {
+      if (on) { const said = await turnOn(); setNote(said); setLook({ ...look, notify: said === 'granted' }); }
+      else { await turnOff(); setLook({ ...look, notify: false }); }
+    } catch (problem) { toast.say(problem.message, 'trouble'); }
+  };
   return html`<div class="head"><h1>Settings</h1>${makes && html`<span class="grow"></span><button class="btn main-act" onClick=${() => setMaking(true)}><${Icon} name="plus" size=${14} />Connect a computer</button>`}</div><div class="scroll"><div class="page">
     <section class="sec" style="margin-top:0"><h2>Look</h2><div class="form">
       <div class="row"><span class="grow">Light instead of dark</span><${Switch} label="Light" on=${look.theme === 'light'} set=${(on) => setLook({ ...look, theme: on ? 'light' : 'dark' })} /></div>
       <div class="row"><span class="grow">Pages on the right, conversation on the left</span><${Switch} label="Pages on the right" on=${look.right} set=${(right) => setLook({ ...look, right })} /></div>
-      ${note !== 'none' && html`<div class="row"><span class="grow">Tell me on this device when something waits for me<br /><small>${note === 'denied' ? 'This browser blocks it. Allow notifications for this site first.' : 'Works while Kairos is open, also in the background.'}</small></span><${Switch} label="Notifications" on=${look.notify && note === 'granted'} set=${async (on) => { if (on && note !== 'granted') setNote(await Notification.requestPermission()); setLook({ ...look, notify: on }); }} /></div>`}</div></section>
+      ${owner && html`<div class="row"><span class="grow">Tell me on this device when a question blocks work<br /><small>${NOTICE[note]}</small></span>${note !== 'none' && html`<${Switch} label="Notices" on=${look.notify && note === 'granted'} set=${switchOn} />`}</div>`}</div></section>
     ${!owner && html`<section class="sec"><h2>You</h2><p class="dim">You are here as ${name}. That name stands under what you do.</p><p style="margin-top:12px"><a class="btn" href="/cdn-cgi/access/logout" target="_self"><${Icon} name="log-out" size=${14} />Sign out</a></p></section>`}
     ${owner && html`<${People} projects=${overview.projects} />
     <section class="sec"><h2>Machines</h2>
@@ -111,7 +129,9 @@ function Workers({ project, s, set, machines }) {
   const add = () => { if (free) { set({ ...s, agents: [...s.agents, { id, name: name.trim(), at_once: 0 }] }); setName(''); } };
   // The place outside a machine, as the runners say it is called: the factory names none.
   const outside = machines.flatMap((m) => Object.values(m.report?.where || {}).filter((w) => w.far).map((w) => w.place))[0] || 'a place outside the machine';
-  return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">The orchestrator hands the tickets to the others and takes none itself. Every other session is one run of one agent on one ticket. Model: a name Claude Code knows, such as sonnet or opus; empty is what that machine uses.</p>
+  // What an empty Model comes to, per machine that says so.
+  const models = machines.filter((m) => m.report?.agents).map((m) => `${m.report.model === '' ? 'none chosen, so Claude Code decides' : m.report.model || 'not reported'} on ${m.name}`).join(', ');
+  return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">The orchestrator hands the tickets to the others and takes none itself. Every other session is one run of one agent on one ticket. Model: a name Claude Code knows, such as sonnet or opus; empty is the model chosen in Claude Code on the machine it runs on${models ? `: ${models}` : ''}.</p>
     <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Works with</th><th>At once</th><th>Model</th><th>Outside the machine</th><th></th><th></th></tr></thead><tbody>${s.agents.map((one) => html`<tr key=${one.id}>
       <td><input class="field" style="width:150px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
       <td>${worksOffered(machines, one.runs) && html`<select class="field" style="width:130px" aria-label=${`Coding agent of ${one.name}`} value=${one.runs || ''} onChange=${(e) => change(one, { runs: e.target.value })}><option value="">As the project</option>${[...new Set([...programs(machines), one.runs].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select>`}</td>
@@ -132,20 +152,28 @@ const number = (typed) => (typed === '' ? '' : Number(typed));
 const PARTS = [['', 'Project'], ['agents', 'Agents'], ['flow', 'Flow'], ['pages', 'Pages']];
 
 export function ProjectSettings({ project, overview, refresh, part }) {
-  const [s, set] = useState(project.settings);
-  const [about, setAbout] = useState(project.about);
-  const [repo, setRepo] = useState(project.repo);
+  // `from`: as the hub has it. `mine`: the same with what was changed on this page and not saved yet.
+  const theirs = { about: project.about, repo: project.repo, settings: project.settings };
+  const [{ from, mine }, keep] = useState({ from: theirs, mine: theirs });
+  const { about, repo, settings: s } = mine;
+  const change = (fields) => keep((old) => ({ ...old, mine: { ...old.mine, ...fields } }));
+  const set = (settings) => change({ settings });
   const [busy, setBusy] = useState(false);
-  useEffect(() => { set(project.settings); setAbout(project.about); setRepo(project.repo); }, [project.id]);
+  // What was changed elsewhere shows here too, and is never sent back as it was before.
+  useEffect(() => keep((old) => ({ from: theirs, mine: newest(old.from, old.mine, theirs) })), [JSON.stringify(theirs)]);
   const put = (name) => (e) => set({ ...s, [name]: e.target.value });
   const limit = (state, n) => { const at_most = { ...s.at_most }; if (n) at_most[state] = Number(n); else delete at_most[state]; set({ ...s, at_most }); };
   const worker = (state, role) => set({ ...s, workers: { ...s.workers, [state]: role } });
   const save = async () => {
+    const settings = changed(from.settings, { ...s, builder_starts_per_ticket: number(s.builder_starts_per_ticket), sessions_per_day: number(s.sessions_per_day), reserve: number(s.reserve) || 0, schedule_lines: number(s.schedule_lines) || 0, schedule_dollars: number(s.schedule_dollars) || 0 });
+    const body = { ...changed({ about: from.about, repo: from.repo }, { about, repo }), ...(Object.keys(settings).length ? { settings } : {}) };
+    if (!Object.keys(body).length) { toast.say('Nothing was changed here'); return; }
     setBusy(true);
-    const kept = await act('PATCH', `projects/${project.id}`, { about, repo, settings: { ...s, builder_starts_per_ticket: number(s.builder_starts_per_ticket), sessions_per_day: number(s.sessions_per_day), reserve: number(s.reserve) || 0, schedule_lines: number(s.schedule_lines) || 0, schedule_dollars: number(s.schedule_dollars) || 0 } });
+    const kept = await act('PATCH', `projects/${project.id}`, body);
     if (kept) {
       const took = kept.repo !== repo;
-      setRepo(kept.repo);
+      const now = { about: kept.about, repo: kept.repo, settings: kept.settings };
+      keep((old) => ({ from: now, mine: newest(mine, old.mine, now) })); // what was typed while it was saved stays
       toast.say(took ? 'Saved, without the sign-in that stood in an address. End it at the repository\'s server.' : 'Saved', took ? 'trouble' : '');
     }
     refresh(); setBusy(false);
@@ -153,8 +181,8 @@ export function ProjectSettings({ project, overview, refresh, part }) {
   const at = PARTS.some(([id]) => id === part) ? part : '';
   return html`<div class="head"><${Strip} label="Settings" open=${at}>${PARTS.map(([id, title]) => html`<a key=${id} class="tab ${at === id ? 'on' : ''}" aria-current=${at === id ? 'page' : undefined} href=${`/p/${project.id}/settings${id && `/${id}`}`}>${title}</a>`)}<//>${at !== 'pages' && html`<button class="btn main-act" disabled=${busy} onClick=${save}>Save</button>`}</div><div class="scroll"><div class="page"><div class="form ${['agents', 'flow'].includes(at) ? 'roomy' : ''}">
     ${at === 'pages' && html`<${Pages} project=${project} />`}
-    ${at === '' && html`    <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => setAbout(e.target.value)} /></label>
-    <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => setRepo(e.target.value)} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
+    ${at === '' && html`    <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => change({ about: e.target.value })} /></label>
+    <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => change({ repo: e.target.value })} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
     <${Setup} project=${project} machines=${overview.machines} />
     <label class="lab"><span>What a session may do without asking</span><select class="field" value=${s.permission_mode} onChange=${put('permission_mode')}><option value="auto">Claude judges each step, and asks when unsure</option><option value="acceptEdits">Change files; ask for the rest</option><option value="manual">Ask for everything</option><option value="dontAsk">Only what is allowed; never ask</option><option value="plan">Plan only</option></select></label>
     <label class="lab"><span>Getting a fresh copy ready to work in</span><input class="field mono" placeholder="make setup" value=${s.setup} onInput=${put('setup')} /></label>
@@ -164,6 +192,7 @@ export function ProjectSettings({ project, overview, refresh, part }) {
     <${Workers} project=${project} s=${s} set=${set} machines=${overview.machines} />
     <${Schedule} project=${project} agents=${s.agents} Brief=${RoleText} />`}
     ${at === 'flow' && html`    <div class="row" style="padding:10px 0"><span class="grow"><b>Kairos hands out the work</b><br /><span class="dim">A free place goes to the ticket nearest to done, a review before a new build, then by priority. The orchestrator hears of new tickets, failures and what people did. Every limit holds.</span></span><${Switch} label="Kairos hands out the work" on=${s.coordinator} set=${(coordinator) => set({ ...s, coordinator })} /></div>
+    <${FlowSetup} project=${project} s=${s} set=${set} agents=${s.agents.filter(hasTickets)} />
     <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td></tr>`)}</tbody></table></div></section>
     <div class="pair"><label class="lab"><span>Most builder starts on one ticket. A builder woken up by a message counts too; a review or a landing does not</span><input class="field" type="number" min="1" value=${s.builder_starts_per_ticket} onInput=${(e) => set({ ...s, builder_starts_per_ticket: e.target.value })} /></label>
       <label class="lab"><span>Most sessions in 24 hours, the orchestrator's too</span><input class="field" type="number" min="1" value=${s.sessions_per_day} onInput=${(e) => set({ ...s, sessions_per_day: e.target.value })} /></label></div>

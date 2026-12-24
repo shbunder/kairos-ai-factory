@@ -430,8 +430,8 @@ def test_a_report_too_large_for_the_factory_goes_without_its_files(
 
     def factory(path: str, told: Row, shaped: Callable[[object], bool]) -> Row:
         sent.append(told)
-        files = [b['files'] for rows in told['branches'].values() for b in rows]
-        if limit['all'] or (limit['files'] and files != [[]]):
+        files = [b.get('files') for rows in told['branches'].values() for b in rows]
+        if limit['all'] or (limit['files'] and files != [None]):
             too = httpx.Response(
                 413, json={'said': 'That is too large'}, request=httpx.Request('POST', address)
             )
@@ -440,10 +440,11 @@ def test_a_report_too_large_for_the_factory_goes_without_its_files(
 
     monkeypatch.setattr(runner, 'post', factory)
     runner.report()  # the full one is refused: the report goes without its files, and that is said
-    assert [b['files'] for b in sent[1]['branches']['thing']] == [[]]
+    assert [b.get('files', 'left out') for b in sent[1]['branches']['thing']] == ['left out']  # not as none
     assert 'too large for the factory' in capsys.readouterr().out
     runner.report()  # within the while the full one is not tried again
-    assert [len(told['branches']['thing'][0]['files']) for told in sent[2:]] == [0]
+    later = [b.get('files', 'left out') for told in sent[2:] for b in told['branches']['thing']]
+    assert later == ['left out']
     assert len(sent) == 3
     runner._lean_since = time.monotonic() - FULL_AGAIN - 1  # the while is over: the full one is tried again
     limit['files'] = False

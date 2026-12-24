@@ -1,4 +1,5 @@
-// Words typed and not sent yet. They stay with the conversation they were typed in, until the page is loaded again.
+// Words typed and not sent yet, or a form that is not saved yet. They stay with the conversation, the ticket or the
+// document they were typed in, until the page is loaded again.
 // It imports nothing, so a test can run it.
 
 const kept = new Map();

@@ -6,6 +6,7 @@ DevToolsActivePort in time fails the test, in one sentence with what it wrote to
 """
 
 import glob
+import http.server
 import json
 import os
 import shutil
@@ -41,6 +42,14 @@ REQUIRED = os.environ.get('KAIROS_CHROME_REQUIRED') == '1'
 needs_chromium = pytest.mark.skipif(
     CHROME is None and not REQUIRED, reason='no Chromium that starts here (set KAIROS_CHROME)'
 )
+
+
+class PageServer(http.server.ThreadingHTTPServer):
+    """Serves the web files to a page test. A page asks for some thirty files at once; with the standard queue
+    of 5 a Mac turns some of them away, and the page then never draws."""
+
+    request_queue_size = 128
+
 
 WAIT = 30  # seconds for Chromium to write its DevToolsActivePort, which it does once it has started
 STARTS = (
@@ -111,6 +120,8 @@ class Chromium:
                     '--no-sandbox',
                     '--disable-gpu',
                     '--no-first-run',
+                    '--use-mock-keychain',  # on a Mac: else macOS asks for a Keychain
+                    '--password-store=basic',  # on Linux: the same, from the desktop's key store
                     '--remote-debugging-port=0',
                     f'--user-data-dir={profile}',
                     'about:blank',

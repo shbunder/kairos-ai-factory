@@ -7,7 +7,7 @@ from dataclasses import replace
 from itertools import groupby
 from typing import Any
 
-from kairos import crew, hearing, spoken, tickets
+from kairos import crew, hearing, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.floor.shared import LAST, MAYBE_HEARD, MOST, ROLES, TOLD_AGAIN, UNHEARD, _cut_to, _job, is_lead
 from kairos.store import Row, Store
@@ -25,12 +25,17 @@ def role(store: Store, who: Who, project: str, id: str) -> Row:
     return {'text': text, 'version': own['version'] if own else 0}
 
 
+# The factory's roles for a project on its old rules, where the agent moves its ticket (KAI-337).
+OLD_ROLES = 'old_rules'
+
+
 def role_text(store: Store, project: str, role: str) -> str:
-    """The project's own version of the role (a document), else the factory's."""
+    """The project's own version of the role (a document), else the factory's: the one for its flow. A project
+    on phases of steps is told that Kairos moves the ticket; one on its old rules is told to move it."""
     own = store.one('SELECT body FROM docs WHERE project = ? AND path = ?', project, f'roles/{role}')
     if own:
         return own['body']
-    default = ROLES / f'{role}.md'
+    default = ROLES / ('' if _on_steps(store, project) else OLD_ROLES) / f'{role}.md'
     if not role.isalpha() or not default.is_file():
         raise Refused(f'There is no role {role}. Write one as the document roles/{role}.')
     return default.read_text()
@@ -100,7 +105,8 @@ def _since_hand_over(store: Store, ticket: Row) -> list[str]:
 
 def _judging(store: Store, ticket: Row, settings: Row) -> str:
     """The opening of a session that judges a built ticket: its own work, that building is done by somebody
-    else, what stands on the ticket since the last hand-over, and the two ways it may end."""
+    else, what stands on the ticket since the last hand-over, and the two ways it may end. On phases of steps
+    it says what it found, and Kairos moves the ticket; on its old rules it lands and moves it itself."""
     states = settings['states']
     builders = tickets.builder_roles(settings)
     order = [s['id'] for s in states]
@@ -123,12 +129,31 @@ def _judging(store: Store, ticket: Row, settings: Row) -> str:
         f'must be repaired, and move it to "{back[-1]}". Any other stop: first a comment on the ticket that '
         'says why, and the ticket is left where it stands.'
     )
+    if _on_steps(store, ticket['project']):
+        ends = (
+            'It ends with `finish`, once: `success` when nothing must be repaired, `failed` when something'
+            ' must, or when it stops for any other reason. First comment on the ticket what must be repaired,'
+            ' or why it stops. It does not land the branch and does not move the ticket: Kairos moves it,'
+            ' by the result.'
+        )
     return '\n\n'.join([judging, f'Since its last hand-over:\n{lines}', ends])
+
+
+def _on_steps(store: Store, project: str) -> bool:
+    return projects.get(store, project)['flow'] == projects.STEPS_FLOW
+
+
+def _lands_by_command(settings: Row) -> bool:
+    """Whether a command of the project's phases moves a branch: then a reviewer is not told how to land."""
+    return any(step.get('to') for spec in settings['phases'].values() for step in projects.steps_of(spec))
 
 
 def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str, role: str = '') -> str:
     states = ' -> '.join(s['id'] for s in settings['states'])
+    land = settings['land']
     if _judges(settings, ticket, role):
+        if _on_steps(store, ticket['project']) and _lands_by_command(settings):
+            land = ''
         parts = [
             _judging(store, ticket, settings),
             "What its builder was asked, as the ticket's text. The 'you' in it is that builder, not you:",
@@ -152,7 +177,7 @@ def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str, role: s
         f'States a ticket goes through: {states}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
         f"The project's check: {settings['check']}" if settings['check'] else '',
-        f'How finished work lands: {settings["land"]}' if settings['land'] else '',
+        f'How finished work lands: {land}' if land else '',
         f'From whoever started you: {words}' if words else '',
     ]
     return '\n\n'.join(part for part in parts if part)
