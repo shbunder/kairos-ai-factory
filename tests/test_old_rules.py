@@ -121,3 +121,19 @@ def test_a_session_on_old_rules_is_told_to_move_its_ticket(store: Store, project
     steps = floor_words.role_text(store, PROJECT, 'builder')
     assert 'the ticket goes on when the steps of its phase succeed' in steps
     assert 'Move the ticket to the state' not in steps
+
+
+@pytest.mark.parametrize('role', ['orchestrator', 'challenger'])
+def test_a_role_with_one_text_for_both_flows_is_there_on_old_rules(
+    store: Store, project: str, role: str
+) -> None:
+    _old(store)
+    old = floor_words.role_text(store, PROJECT, role)
+    _switch(store)
+    assert old and old == floor_words.role_text(store, PROJECT, role)
+
+
+def test_a_role_nobody_wrote_is_refused_on_old_rules(store: Store, project: str) -> None:
+    _old(store)
+    with pytest.raises(Refused, match='There is no role gardener'):
+        floor_words.role_text(store, PROJECT, 'gardener')
