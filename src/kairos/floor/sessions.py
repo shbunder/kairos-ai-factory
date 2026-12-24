@@ -782,9 +782,10 @@ def _after_turn(store: Store, one: Row, given: list[str]) -> tuple[str, str]:
     """A session finished its turn. It waits for the owner, for a next message, or its work is over.
     `given`: the messages it had when it finished."""
     on_their_way = hearing.of_session(store, one['id'], (*hearing.OFFERED, *hearing.IN_HAND), ['say'])
-    if more := [job['state'] for job in on_their_way if job['id'] not in given]:
-        # In no turn until its runner takes them, and an install may keep them back: see `busy`.
-        return ('working' if any(state in hearing.IN_HAND for state in more) else 'starting'), ''
+    if any(job['id'] not in given for job in on_their_way):
+        # In no turn until its runner gives them to the program. It may also leave the ones it has in hand,
+        # and an install then keeps them back: see `busy`.
+        return 'starting', ''
     asked = store.one('SELECT question FROM asks WHERE session = ? AND answered IS NULL', one['id'])
     if asked:
         return 'waiting', asked['question']

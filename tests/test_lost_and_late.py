@@ -49,7 +49,7 @@ def test_an_answer_during_the_turn_keeps_the_session(store: Store, project: str)
     floor_sessions.heard(store, 'box', id, {'state': 'working'})
     orchestrator.say(store, OWNER, id, 'Blue')
     job = floor_jobs.take(store, 'box')[0]['id']
-    assert floor_sessions.heard(store, 'box', id, {'state': 'idle', 'given': []}) == 'working'
+    assert floor_sessions.heard(store, 'box', id, {'state': 'idle', 'given': []}) == 'starting'
     assert tickets.get(store, project, 'T-1')['session'] == id
     assert floor_sessions.heard(store, 'box', id, {'state': 'idle', 'given': [job]}) == 'ended'
 

@@ -42,7 +42,10 @@ def take(
         for job in hearing.offered(store, name, now() - AGAIN, commands_held):
             if job['kind'] == 'command' and (held or refused):
                 continue  # an install holds the machine, or it is refused: the command waits for it
-            if job['kind'] in ('start', 'say') and (held or not _may_hear(store, job['session'])):
+            # One in hand is offered again also while an install holds the machine: the runner starts
+            # nothing of it then, and says what came of it, or leaves it. Else it would hold the install up.
+            kept_back = held and job['state'] not in hearing.IN_HAND
+            if job['kind'] in ('start', 'say') and (kept_back or not _may_hear(store, job['session'])):
                 continue
             taken = now()  # the take this is: a machine that leaves it says so by this stamp
             if not job['session']:

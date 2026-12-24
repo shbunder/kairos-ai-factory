@@ -436,10 +436,11 @@ class Runner:
                     raise Leave()  # an install holds this machine: the factory offers the job on, after it
                 away = bool(self._kinds[job['kind']](job))
             except Leave:  # nothing was said to the session, and the hub offers the job on
+                # Not taken here any more, before the hub hears it: it may offer the job again at once, and
+                # that is a new take, never one to answer with the stamp of this one.
+                self._jobs.pop(job['id'], None)
                 if 'taken' in job:  # the stamp of this take: the hub may not know yet that it is left
-                    self._jobs[job['id']] = {'left': job['taken']}
-                    self._finished(job['id'])
-                self._jobs.pop(job['id'], None)  # not taken here any more: the next offer of it is run
+                    self._send_outcome(job['id'], {'left': job['taken']})
                 return
             except (
                 Exception
@@ -477,8 +478,10 @@ class Runner:
 
     def _tell(self, id: str) -> bool:
         """Sends what came of a job once. True when the hub heard it, or there is nothing to tell."""
-        if (came := self._jobs[id]) is None:
-            return True
+        came = self._jobs[id]
+        return came is None or self._send_outcome(id, came)
+
+    def _send_outcome(self, id: str, came: Row) -> bool:
         try:
             self.post(f'jobs/{id}', came)
             if came.get('result') is not None:  # handed in: a later runner does not hand it in again
