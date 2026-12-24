@@ -578,6 +578,8 @@ def test_a_runner_killed_hard_leaves_the_session_at_work(cloud: Floor, go: Calla
     # The program writes now to a pipe that nobody reads.
     orchestrator.say(cloud.store, OWNER, id, 'And green')
     assert old._process.wait(timeout=60) == 0  # it ends quietly: nothing is said of the runner that is gone
+    # Words still in hand go to the next runner as well, and that one has no cloud here: the hub hears first.
+    until(lambda: not hearing.of_session(cloud.store, id, (*hearing.OFFERED, *hearing.IN_HAND)), wait=60)
     cloud.runner.over.set()
     until(lambda: not any(one.alive for one in cloud.runner.running.values()))
     again = go()  # the next runner finds the session at work, and says nothing of the one that is gone
