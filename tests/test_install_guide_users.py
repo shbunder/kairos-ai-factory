@@ -67,7 +67,7 @@ def test_the_move_keeps_the_key_before_it_removes_the_file_and_brings_the_runner
     assert move.index('cat ~/.kairos/owner.key') < move.index('rm -f ~/.kairos/owner.key')
     for line in ('repos', 'room', 'agents', '[rewrite]', '[environment]', 'pass_env', '[copy."..."]'):
         assert f'`{line}`' in move, line
-    assert 'sudo chown -R kairos-run:kairos-run /var/lib/kairos-run/kairos-files' in move  # the files it copies
+    assert 'chown -R kairos-run:kairos-run /var/lib/kairos-run/kairos-files' in move  # what [copy] names
 
 
 def test_the_way_back_says_which_settings_count_and_never_mixes_two_databases() -> None:
