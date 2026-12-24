@@ -285,6 +285,7 @@ def enters(
     new: bool = False,
     history: bool = False,
     room: bool = True,
+    passes: bool = False,
 ) -> None:
     """The one check for a ticket that enters `state`: an add (`new`), a move, a start or a claim (`now_in`
     is where it stands). `who`: whoever it is for; when Kairos moves it for a session, that session.
@@ -294,14 +295,16 @@ def enters(
       or an add. A session Kairos started adds in the first state only.
     `history`: the ticket comes from an earlier board, and a person brings it in as it stood: no closed-state
     or limit rule for that import.
-    `room`: off where the caller checks the limit itself, such as a start that says why not."""
+    `room`: off where the caller checks the limit itself, such as a start that says why not.
+    `passes`: Kairos gives up what nobody took up (`schedule.give_up`): that goes past every state without
+    being in one, so a state between that is the owner's does not hold it. The state it goes to still does."""
     settings = projects.get(store, project)['settings']
     states = settings['states']
     ids = [s['id'] for s in states]
     target = states[ids.index(state)]
     if target.get('owner') and not (history and who.by_hand):
         who.only_owner(f'add a ticket in {state}' if new else f'move a ticket to {target["title"]}')
-    if not new and not who.owner:
+    if not new and not who.owner and not passes:
         lo, hi = sorted((ids.index(now_in), ids.index(state)))
         for passed in states[lo + 1 : hi]:
             if passed.get('owner'):

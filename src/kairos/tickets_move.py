@@ -29,9 +29,10 @@ class NotSeen(Refused):
 
 
 def move(
-    store: Store, who: Who, project: str, key: str, state: str, why: str = '', asked: Who | None = None
-) -> Row:
-    """`asked`: who wants this, when Kairos moves it for them."""
+    store: Store, who: Who, project: str, key: str, state: str, why: str = '', asked: Who | None = None,
+    passes: bool = False,
+) -> Row:  # fmt: skip
+    """`asked`: who wants this, when Kairos moves it for them. `passes`: see `enters`."""
     who.may_change(project)
     _own_ticket_only(store, who, project, key)
     _agents_report(store, who, project, key)
@@ -52,7 +53,7 @@ def move(
                 ' with a note, change it, ask the owner, or give it up.',
                 409,
             )
-        enters(store, asked or who, project, key, ticket['state'], state)
+        enters(store, asked or who, project, key, ticket['state'], state, passes=passes)
         if target['column'] == 'active' and (waits := open_blockers(store, project, ticket)):
             raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
         if asked is None:  # Kairos that starts a session on it goes on: it asks for no more than was asked

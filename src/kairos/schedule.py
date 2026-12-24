@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from kairos import crew, projects, shares, tickets, tickets_move
 from kairos.errors import Refused, missing
-from kairos.floor import ceilings, commands, machines, runs, shared
+from kairos.floor import ceilings, commands, machines, rules, runs, shared
 from kairos.floor import sessions as floor_sessions
 from kairos.floor import words as floor_words
 from kairos.given import Shape
@@ -463,17 +463,11 @@ def tell_reasons(store: Store, told: dict[str, list[tuple[str, str]]]) -> None:
 def give_up(store: Store) -> list[str]:
     """One round: a finding of a session on a schedule that nobody took up in the days of its line is given
     up. Taken up: it left the first state, or somebody wrote something on it. Without a state for what is
-    given up, and once its line is off the list, it stays. What is given up goes to the last closed state the
-    owner does not guard: where the owner guards every one, it stays, and the line is not blocked (KAI-56)."""
+    given up, and once its line is off the list, it stays. A state between that the owner guards does not hold
+    it: it was in none of them. Where the owner guards the state for what is given up, only the owner puts it
+    there: it stays, and no longer holds its line (`rules._findings_wait`)."""
     gone = []
-    for row in store.all(
-        'SELECT t.project, t.key, l.days, l.name FROM tickets t JOIN sessions s ON s.id = t.found_by'
-        ' JOIN schedule l ON l.project = s.project AND l.id = s.schedule JOIN projects p ON p.id = t.project'
-        " WHERE t.found_by != '' AND l.days > 0 AND p.archived = 0 AND t.created <= ? - l.days * 86400.0"
-        ' AND NOT EXISTS (SELECT 1 FROM activity a'
-        " WHERE a.project = t.project AND a.ticket = t.key AND a.kind != 'new')",
-        now(),
-    ):
+    for row in rules.nobody_took_up(store):
         project, key = row['project'], row['key']
         with shared.apart(project), store.change():
             states = projects.get(store, project)['settings']['states']
@@ -483,14 +477,10 @@ def give_up(store: Store) -> list[str]:
                     "SELECT 1 FROM activity WHERE project = ? AND ticket = ? AND kind != 'new'", project, key
                 )
             )
-            into = next((state['id'] for state in reversed(closed) if not state.get('owner')), None)
-            if len(closed) < 2 or written or into is None:
+            if len(closed) < 2 or written or closed[-1].get('owner'):
                 continue
             why = f'Nobody took it up in {projects.counted(row["days"], "day")}, so Kairos gave it up.'
-            try:
-                tickets_move.move(store, KAIROS, project, key, into, why)
-            except Refused:  # a move that passes over a state the owner guards: the finding stays
-                continue
+            tickets_move.move(store, KAIROS, project, key, closed[-1]['id'], why, passes=True)
             gone.append(key)
     return gone
 

@@ -1139,14 +1139,46 @@ def test_a_session_on_time_says_nothing_of_lateness(box: Store) -> None:
     assert row['last']['late'] is None
 
 
-def test_a_finding_is_given_up_in_the_last_closed_state_kairos_may_enter(box: Store) -> None:
+def ten_stale(box: Store, *guarded: str) -> list[str]:
+    """Ten findings of one line, older than its days, where the owner guards these states. The line is due."""
     states = projects.get(box, 'thing')['settings']['states']
-    for state in states:
-        if state['id'] == 'dropped':  # the owner guards it: Kairos may not move a ticket into it
-            state['owner'] = True
-    projects.update(box, OWNER, 'thing', settings={'states': states})
-    one = run(box, findings=2)
-    keys = found(box, one, 'Stale', 'Also stale')
+    owned = [{**state, 'owner': True} if state['id'] in guarded else state for state in states]
+    projects.update(box, OWNER, 'thing', settings={'states': owned})
+    one = run(box, findings=5)
+    box.run("UPDATE sessions SET most = json_set(most, '$.findings', 99) WHERE id = ?", one['id'])
+    keys = found(box, one, *(f'Finding number {n}' for n in range(10)))
+    floor_sessions.end(box, one['id'], 'ended')
     box.run('UPDATE tickets SET created = ?', now() - 8 * 24 * HOUR)
-    assert schedule.give_up(box) == keys  # no refusal every round, and nothing left to block the line
-    assert [tickets.get(box, 'thing', key)['state'] for key in keys] == ['done', 'done']
+    box.run('UPDATE schedule SET due = ?', now() - 60)
+    return keys
+
+
+@pytest.mark.parametrize('guarded', [('ready',), ('built',), ('done',), ('ready', 'built', 'done')])
+def test_a_finding_is_given_up_past_the_states_the_owner_guards(box: Store, guarded: tuple[str, ...]) -> None:
+    keys = ten_stale(box, *guarded)
+    assert schedule.give_up(box) == keys
+    assert {tickets.get(box, 'thing', key)['state'] for key in keys} == {'dropped'}  # never done
+    assert schedule.give_up(box) == []
+    (id,) = schedule.start(box)  # and its line goes on
+    with pytest.raises(Refused, match='was given up'):  # the same words are no news
+        found(box, shared.session(box, id), 'Finding number 3')
+    if 'built' in guarded:  # anybody else still may not pass it
+        tickets_write.add(box, OWNER, 'thing', 'Work', key='T-99')
+        with pytest.raises(Refused, match='only the owner moves a ticket past it'):
+            tickets_move.move(box, AGENT, 'thing', 'T-99', 'dropped')
+
+
+def test_findings_only_the_owner_may_drop_stay_and_do_not_block_their_line(box: Store) -> None:
+    keys = ten_stale(box, 'dropped')
+    count = box.one('SELECT COUNT(*) AS n FROM activity')
+    assert schedule.give_up(box) == []
+    assert {tickets.get(box, 'thing', key)['state'] for key in keys} == {'idea'}
+    assert box.one('SELECT COUNT(*) AS n FROM activity') == count  # nothing is tried, and nothing refused
+    assert len(schedule.start(box)) == 1
+
+
+def test_fresh_findings_still_hold_their_line_where_the_owner_guards_dropped(box: Store) -> None:
+    ten_stale(box, 'dropped')
+    box.run('UPDATE tickets SET created = ?', now())
+    assert schedule.start(box) == []
+    assert '10 of its findings still stand in Idea' in why(box)

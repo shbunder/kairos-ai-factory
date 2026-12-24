@@ -48,7 +48,9 @@ them under *Agents* in the project's settings. A role text is the document `role
 - **A session opened by hand**, in an editor or a terminal, is the person at work. The plugin's hooks tell the hub
   about it (`src/kairos/byhand.py`). When it moves its ticket to a state where an agent other than a builder is
   next, it gives the ticket up at once, and Kairos starts that agent while the session is still open; a move
-  within its own work keeps the ticket (`src/kairos/tickets_move.py`).
+  within its own work keeps the ticket (`src/kairos/tickets_move.py`). A session that claimed a ticket, and of
+  which no machine and no hook tells anything within 30 minutes, loses it (`free_unseen` in
+  `src/kairos/tickets_claim.py`).
 - **A challenge** is a worker with no ticket, the role `challenger`. It reads one document at one commit, through
   a read-only server (`src/kairos/runner/reading.py`), changes nothing, and reports to the orchestrator.
 - **A ticket** is for a person, for an agent, or left open. Left open, it is for the agent whose turn it is.
@@ -243,7 +245,8 @@ The regular upkeep of a project is a session that starts at a set time, with no 
 A due line waits for a ticket that could start on the same place. A line late by half its own rhythm goes before
 new builds, but not before a review or a landing. A missed time is done once, however late. Each session stops at
 its limit in minutes and, when given, dollars. Findings it adds are tickets of their own, and one nobody takes up
-within the days of its line is given up. The rules are in `src/kairos/floor/runs.py` and
+within the days of its line is given up, also past states the owner guards. Where the owner guards the state for
+what is given up, it stays and no longer holds its line. The rules are in `src/kairos/floor/runs.py` and
 `src/kairos/floor/rules.py`.
 
 ## A line of the schedule that is a command
