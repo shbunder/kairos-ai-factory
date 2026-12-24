@@ -14,6 +14,7 @@ import { Yesterday } from './yesterday.js';
 const RUN_AS = {
   owner: 'The sessions on this machine run as you. They can read your files, your keys and your sign-in, and the files of other sessions.',
   person: "The sessions on this machine run as the person whose machine it is, so what a session can read is that person's.",
+  user: 'The sessions on this machine run as a Linux user of its own, not as the owner. What a session can read is what that user can read: its own files, its own sign-in and keys, and those of the other sessions.',
 };
 const RUN_AS_NOT_KNOWN = 'This runner does not say as whom its sessions run, so Kairos does not know.';
 // The hours a machine keeps for the command lines of any project, in words: each from its start, for its minutes,

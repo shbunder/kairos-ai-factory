@@ -1,7 +1,12 @@
+# Copies what the hub keeps, as the hub's own user. Put a copy elsewhere too: see docs/install.md
 [Unit]
 Description=Copy what the Kairos hub keeps
 
 [Service]
 Type=oneshot
-EnvironmentFile=-%h/.config/kairos/hub.env
-ExecStart=%h/.local/bin/kairos backup %h/kairos-backups
+User=kairos-hub
+Group=kairos-hub
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+# The hub's settings: KAIROS_DATA there says where the data is. The file is optional.
+EnvironmentFile=-/etc/kairos/hub.env
+ExecStart=/usr/local/bin/kairos backup /var/lib/kairos-hub/backups
