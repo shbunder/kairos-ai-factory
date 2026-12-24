@@ -185,6 +185,14 @@ text says so (`src/kairos/roles/old_rules/`, KAI-337). Kairos then starts no sec
 the owner or the orchestrator does (`_left_undone`, `src/kairos/floor/rules.py`).
 The first page says how many sessions work in a place outside a machine now, beside the count of those at work.
 
+## Yesterday, on the first page
+
+The owner's first page shows, for each project, what the day before brought (`src/kairos/summary.py`): the tickets that
+landed, what was decided without the owner and by whom, what failed and why, and what waits for the owner now. It is
+read from the hub's own records each time; no model writes it, and nothing is sent. A day runs from midnight to midnight
+by the clock of the hub. A ticket that failed stands once, with its last reason; a session somebody stopped is not a
+failure. Of each kind the first five are shown, with how many there were.
+
 ## Starting a session
 
 1. The hub checks the ticket with `why_not` (`src/kairos/floor/rules.py`), the same check the board shows. It takes
