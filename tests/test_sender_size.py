@@ -71,7 +71,7 @@ def test_a_streamed_body_over_the_limit_gets_the_hubs_sentence(address: str) -> 
             yield b'x' * MIB
         yield tail
 
-    with suppress(ConnectionResetError):  # the hub closes once it has answered, with pieces still to send
+    with suppress(ConnectionResetError, BrokenPipeError):  # the hub answers, and closes with pieces to send
         link.request(
             'POST',
             '/api/agent/bring/nope/picture',

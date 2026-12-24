@@ -303,8 +303,7 @@ def test_a_malformed_address_still_shows_the_page(page: Callable[..., HubPage], 
     )
     one.js('pause(200)')
     assert one.js("document.querySelector('#app .panel')?.innerText.length > 0"), 'the page is blank'
-    one.js('location.reload()')
-    one.js('pause(100)')
+    one.reload()
     one.wait("document.querySelector('#app .panel')?.innerText.length > 0", 10)
 
 

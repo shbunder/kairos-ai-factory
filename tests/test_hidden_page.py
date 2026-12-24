@@ -24,7 +24,9 @@ const project = { id: 'thing', name: 'Thing', about: 'Does things.', role: 'owne
 const overview = { me: { owner: true }, projects: [project], machines: [], sessions: [],
   asks: [], on_its_way: [] };
 window.asked = 0;
+window.paths = [];
 window.fetch = async (url) => {
+  window.paths.push(String(url));
   if (String(url).includes('overview')) window.asked += 1;
   const body = String(url).includes('overview') ? overview : [];
   const headers = { 'Content-Type': 'application/json' };
@@ -62,6 +64,8 @@ def test_a_hidden_page_asks_seldom_and_a_shown_one_at_once(
     one = Browser(tmp_path / 'hidden', 1440, 900, 'dark', chromium)
     try:
         one.wait("document.querySelector('.frame')")
+        for part in ('overview', 'time', 'thread'):  # each part of this page that hears of sessions is there
+            one.wait(f"window.paths.some((path) => path.endsWith('{part}'))")
         one.js('window.asked = 0')
 
         one.js('window.setVisible(false)')
