@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import run_folder, shelter, sheltered
+from conftest import SOCKET_ROOM, root_of_tests, run_folder, shelter, sheltered
 
 from kairos.runner import config
 from kairos.runner.agents.claude_code import ClaudeCode
@@ -86,7 +86,7 @@ def test_a_test_gets_a_tmux_folder_of_its_own_and_ends_its_server_there(tmp_path
     folder = Path(os.environ['TMUX_TMPDIR'])
     socket_path = folder / f'tmux-{os.getuid()}' / 'default'
     assert folder.parent == run_folder() and folder.name.startswith('t')  # short: a socket path has a limit
-    assert len(str(socket_path)) < 100
+    assert len(os.path.realpath(socket_path)) <= SOCKET_ROOM  # as tmux sees it: on a Mac /var is /private/var
     try:
         subprocess.run(
             ['tmux', 'new-session', '-d', '-s', 'probe', 'sleep 60'],
@@ -223,3 +223,25 @@ def test_ending_the_shelter_leaves_a_folder_a_test_set_and_its_server_alone(tmp_
     finally:
         change.undo()
         _stop(other)
+
+
+def test_the_tests_folder_is_short_enough_for_a_tmux_socket_and_closed_to_others(tmp_path: Path) -> None:
+    """A temporary folder as long as a Mac's still leaves a tmux socket within its limit: the tests' folder is
+    then made in /tmp instead. Either way it is this user's alone."""
+    long = tmp_path / ('x' * 80)
+    long.mkdir()
+    root = root_of_tests(str(long))
+    assert len(os.path.realpath(root)) + len('/r12345678/t12345678/tmux-501/default') <= SOCKET_ROOM
+    assert root_of_tests(str(run_folder().parent.parent)) == run_folder().parent  # a short one is kept
+    for made in (root, run_folder().parent):
+        state = os.lstat(made)
+        assert state.st_uid == os.getuid() and state.st_mode & 0o077 == 0 and not made.is_symlink()
+
+
+def test_a_tests_folder_somebody_else_could_reach_is_refused() -> None:
+    short = Path(tempfile.mkdtemp(prefix='s', dir=run_folder()))
+    open_one = short / 'k'
+    open_one.mkdir(mode=0o777)
+    open_one.chmod(0o777)
+    with pytest.raises(RuntimeError, match='others'):
+        root_of_tests(str(short), 'k')

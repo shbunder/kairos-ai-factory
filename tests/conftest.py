@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -100,6 +101,10 @@ def shelter(folder: Path, env: pytest.MonkeyPatch) -> Path:
 
 ROOT_NAME = f'kairos-tests-{os.getuid()}'  # the one folder of this user's tests make, in the temporary folder
 RUN_ENV = 'KAIROS_TESTS_RUN'  # this run's folder, handed on to the workers of a parallel run
+# A tmux socket's whole path, as tmux sees it with links followed, fits in this: a Mac allows 104, Linux 108.
+SOCKET_ROOM = 100
+# A run's folder, a test's in it, then tmux's own folder and its socket.
+_SOCKET_TAIL = len(f'/r12345678/t12345678/tmux-{os.getuid()}/default')
 _run: Path | None = None
 _run_lock: int | None = None  # held open by the process that made the run: the lock says the run is going on
 
@@ -147,6 +152,21 @@ def _end_run(run: Path) -> None:
     shutil.rmtree(run, ignore_errors=True)
 
 
+def root_of_tests(temporary: str, name: str = ROOT_NAME) -> Path:
+    """The one folder of this user's tests: in the temporary folder, unless a tmux socket inside it would be
+    too long, as on a Mac, where it is /private/var/folders/...; then in /tmp. It is this user's alone: one
+    that somebody else made, or could reach, is refused, not used."""
+    base = os.path.realpath(temporary)
+    if len(base) + len(name) + 1 + _SOCKET_TAIL > SOCKET_ROOM:
+        base = os.path.realpath('/tmp')
+    root = Path(base) / name
+    root.mkdir(mode=0o700, exist_ok=True)
+    state = os.lstat(root)
+    if not stat.S_ISDIR(state.st_mode) or state.st_uid != os.getuid() or state.st_mode & 0o077:
+        raise RuntimeError(f'{root} is not a folder of this user alone: others could reach it. Remove it.')
+    return root
+
+
 def run_folder() -> Path:
     """This run's folder: one for the whole run, in the temporary folder, and gone when the run ends.
     Every temporary folder of the tests is made inside it. A parallel run's workers find it in the
@@ -158,8 +178,7 @@ def run_folder() -> Path:
     if shared and Path(shared).is_dir():
         _run = Path(shared)
     else:
-        root = Path(tempfile.gettempdir()) / ROOT_NAME
-        root.mkdir(mode=0o700, exist_ok=True)
+        root = root_of_tests(tempfile.gettempdir())
         _ends_cut_off_runs(root)
         _run = Path(tempfile.mkdtemp(prefix='r', dir=root))  # short: a tmux socket's path has a limit
         _run_lock = os.open(_run / 'lock', os.O_RDWR | os.O_CREAT, 0o600)
