@@ -58,8 +58,7 @@ def heard(store: Store, who: Who, told: Row) -> bool:
 def tidy(store: Store) -> None:
     """One round: where no runner is, nobody tells that a session was cut off. After a day without a word
     it is over, and its ticket is free; a next word brings it back. A person away for an afternoon keeps it.
-    One that never told anything, such as from a plugin before this, is known only by its ticket,
-    and stays."""
+    One that never told anything is known only by its ticket: `tickets_claim.free_unseen` ends it."""
     for one in store.all(
         "SELECT id FROM sessions WHERE ours = 0 AND machine = '' AND told_at > 0 AND told_at < ?"
         " AND state NOT IN ('ended', 'failed')",

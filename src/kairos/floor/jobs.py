@@ -9,7 +9,7 @@ from kairos.floor.machines import is_installing, machines, refused_by
 from kairos.floor.place import _running_agent, let_on
 from kairos.floor.runs import RUN_RULE
 from kairos.floor.sessions import _over, _said_after, cleared, end
-from kairos.floor.shared import OVER, _cut_to, _job, _log, is_lead, leaving, session
+from kairos.floor.shared import OVER, _cut_to, _job, _log, is_lead, leaving, session, stop_failed
 from kairos.floor.words import _given, role_text
 from kairos.store import Row, Store, now
 from kairos.who import READ_ONLY
@@ -82,6 +82,12 @@ def _may_hear(store: Store, id: str) -> bool:
         one['role'],
         id,
     )
+    failed = {other['id'] for other in others if stop_failed(store, other['id'])}
+    for other in others:  # its stop failed: it is over for the hub now, as when its machine is off for good
+        if other['id'] in failed:
+            end(store, other['id'], 'ended', 'Its stop failed, so the factory no longer waits for it.')
+            _job(store, other['machine'], 'stop', other['id'], {'owner': False, 'away': False})
+    others = [other for other in others if other['id'] not in failed]
     on = {m['id'] for m in machines(store) if m['on']} if others else set()
     if any(other['machine'] in on for other in others):
         return False
@@ -180,6 +186,9 @@ def finished(
     _settled(store, row, error, away, reason)
 
 
+STARTING = ('queued', 'starting')  # a session whose start has not been heard as begun
+
+
 def _settled(store: Store, row: Row, error: str, away: bool, reason: str) -> None:
     """What a job that is not a command does to its session, once its machine says what came of it."""
     with store.change():
@@ -190,7 +199,9 @@ def _settled(store: Store, row: Row, error: str, away: bool, reason: str) -> Non
         leaves = leaving(store, one['id'])  # else it was woken up since
         if error:
             stops = row['kind'] != 'look' and leaves  # its end is up to that
-            if row['kind'] not in ('start', 'say', 'look') or stops:
+            # a start reported late, of a session at work already (an away one keeps its own rule)
+            late = row['kind'] == 'start' and one['state'] not in STARTING and not one['away']
+            if row['kind'] not in ('start', 'say', 'look') or stops or late:
                 _log(store, one['id'], 'trouble', error)
             elif one['state'] not in OVER:  # else how it ended stays as it is
                 _over(store, one['id'], 'failed', error, reason)
