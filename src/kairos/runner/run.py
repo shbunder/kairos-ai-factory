@@ -226,7 +226,7 @@ class Runner:
         known = agents() if known is None else known
         self._known = known
         self.agents = {k: a for k, a in known.items() if k in config.agents and a.there()}
-        self.spaces = Workspaces(config.root, config.rewrite)
+        self.spaces = Workspaces(config.root, config.rewrite, config.copy)
         self.running: dict[str, Running] = {}
         # Under it no program starts once `over` is set, and none is missed when it is: see `_program`.
         self._ending = threading.Lock()
@@ -739,6 +739,8 @@ class Runner:
             folder = self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
             # An older hub does not say who builds.
             self.spaces.guard_main(folder, job['base'], job.get('builds', job['role'] == 'builder'))
+            if left := self.spaces.bring(folder, job['repo']):
+                self.tell(job['session'], {'lines': [{'kind': 'trouble', 'text': text} for text in left]})
             return folder
         return self.spaces.for_reading(space, job['repo'], job['base'])
 

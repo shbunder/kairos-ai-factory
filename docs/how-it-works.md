@@ -322,6 +322,11 @@ A session gets a short list of the runner's environment (`SESSION_NAMES` in `src
 nothing else of it. A machine that needs more names them in `runner.toml` as `pass_env`. Tests check what each
 program really gets (`tests/test_started_programs.py`).
 
+A new folder of a ticket also gets the files that `runner.toml` lists for its repository and that git does not know,
+such as a local settings file. A session can read them. Only the machine says which, git ignores them in that
+folder, and what is in them never goes to the hub (`src/kairos/runner/copies.py`, and *Files git does not know* in
+[install](install.md)).
+
 A session does not read the project's Claude settings or the user's, and no hook, permission or skill of `.claude`
 runs in it. Only the user's choice of model is handed on, for an agent that has none in the project's settings. It gets the project's memory from **main**: the `CLAUDE.md` files of main, read from the runner's own
 clone. A branch that changes `.claude` in a way that could run something does not start; the runner compares the
