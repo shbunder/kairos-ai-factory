@@ -46,3 +46,48 @@ def test_the_owner_key_is_read_once_and_taken_off_the_server_by_the_guide() -> N
     assert f'/var/lib/{HUB_USER}/.kairos/owner.key' in guide
     assert 'sudo rm' in guide
     assert 'kairos key owner' in guide  # how the owner gets in again
+
+
+def _part(start: str, end: str) -> str:
+    guide = (TOP / 'docs/install.md').read_text()
+    return guide.split(f'\n{start}', 1)[1].split(f'\n{end}', 1)[0]
+
+
+def test_the_move_brings_the_hubs_settings_before_the_new_hub_starts() -> None:
+    move = _part('### Move', '### The way back')
+    copy = 'sudo install -m 600 -o root -g root ~/.config/kairos/hub.env /etc/kairos/hub.env'
+    assert copy in move
+    assert move.index(copy) < move.index('sudo systemctl enable --now kairos-hub')
+    assert 'no such file' in move  # what to do without one
+    assert 'KAIROS_DATA' in move  # it would send the new hub to the owner's folder
+
+
+def test_the_move_keeps_the_key_before_it_removes_the_file_and_brings_the_runners_settings() -> None:
+    move = _part('### Move', '### The way back')
+    assert move.index('cat ~/.kairos/owner.key') < move.index('rm -f ~/.kairos/owner.key')
+    for line in ('repos', 'room', 'agents', '[rewrite]', '[environment]', 'pass_env'):
+        assert f'`{line}`' in move, line
+
+
+def test_the_way_back_says_which_settings_count_and_never_mixes_two_databases() -> None:
+    back = _part('### The way back', '## ')
+    assert '~/.config/kairos/hub.env' in back
+    assert '/etc/kairos/hub.env' in back
+    assert back.index('mv ~/.kairos ') < back.index('sudo cp -a /var/lib/kairos-hub/.kairos ~/.kairos')
+
+
+def test_the_backup_reads_the_settings_of_the_hub() -> None:
+    """KAIROS_DATA in it says where the data is: without it the copy is of another folder, or of nothing."""
+    line = 'EnvironmentFile=-/etc/kairos/hub.env\n'
+    assert line in _unit('kairos-hub.service')
+    assert line in _unit('kairos-backup.service')
+
+
+def test_kairos_as_the_hubs_user_never_starts_in_the_owners_folder() -> None:
+    """The owner's folder is closed, and Kairos stops with an error in a folder it cannot look in."""
+    lines = [
+        line for line in (TOP / 'docs/install.md').read_text().splitlines()
+        if line.startswith('sudo -H -u kairos-') and 'bin/kairos ' in line
+    ]  # fmt: skip
+    assert lines
+    assert all("sh -c 'cd && " in line for line in lines), lines

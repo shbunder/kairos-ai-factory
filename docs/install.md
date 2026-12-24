@@ -47,16 +47,16 @@ The program goes to `/opt/kairos` and `/usr/local/bin`, where both users can run
 ```sh
 sudo env UV_TOOL_DIR=/opt/kairos/tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_INSTALL_DIR=/opt/kairos/python \
   "$(command -v uv)" tool install git+https://github.com/shbunder/kairos-ai-factory
-kairos --version
+/usr/local/bin/kairos --version
 sudo -iu kairos-run kairos --version
 ```
 
-Both lines must print the same version. If `kairos` is found in your own folder instead (an install from before this guide), see *Moving an install of today over* below first.
+Both lines must print the same version. If you have an install under your own user already, start at *Moving an install of today over* below: it says when to do which of these steps.
 
 ### 4. Get the service files (owner)
 
 ```sh
-git clone https://github.com/shbunder/kairos-ai-factory ~/kairos-ai-factory
+git clone https://github.com/shbunder/kairos-ai-factory ~/kairos-ai-factory   # there already? git -C ~/kairos-ai-factory pull
 sudo cp ~/kairos-ai-factory/deploy/kairos-hub.service ~/kairos-ai-factory/deploy/kairos-runner.service \
   ~/kairos-ai-factory/deploy/kairos-backup.service ~/kairos-ai-factory/deploy/kairos-backup.timer /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -71,7 +71,7 @@ journalctl -u kairos-hub -n 20 --no-pager
 
 The first start makes your key to sign in and says where it is. It is in `/var/lib/kairos-hub/.kairos/owner.key`, readable by the hub's user only.
 
-To change the hub's settings, for instance the address it is reached at through a tunnel (see *From outside, through Cloudflare* below), write them in `/etc/kairos/hub.env` and run `sudo systemctl restart kairos-hub`.
+To change the hub's settings, for instance the address it is reached at through a tunnel (see *From outside, through Cloudflare* below), write them in `/etc/kairos/hub.env` and run `sudo systemctl restart kairos-hub`. Keep the file closed to other users: `sudo chmod 600 /etc/kairos/hub.env`. The hub does not need to read it: systemd does, and hands over what is in it.
 
 ### 6. Sign in, then take the key off the server (owner, with sudo)
 
@@ -90,10 +90,12 @@ sudo rm /var/lib/kairos-hub/.kairos/owner.key
 The hub keeps the key in its database and does not make the file again. Only the file goes: the key still works. To get in again when the key is lost, make a new one on the hub's machine, as the hub's user, and sign in with the key it prints:
 
 ```sh
-sudo -H -u kairos-hub /usr/local/bin/kairos key owner recovery
+sudo -H -u kairos-hub sh -c 'cd && /usr/local/bin/kairos key owner recovery'
 ```
 
-The old key keeps working until you end it under **Settings**, *Keys*.
+The `cd` is needed: Kairos looks at the folder it is started in, and the hub's user cannot enter yours.
+
+The old key keeps working too: the page has no button that ends a key of the owner.
 
 ### 7. Connect this machine (owner, in the browser)
 
@@ -111,7 +113,15 @@ exit
 
 ### 9. Give the runner's user its own Claude sign-in (owner, in a shell of the runner's user)
 
-Install Claude Code for that user, with the command from Anthropic's Claude Code page, so that `claude` is in `/var/lib/kairos-run/.local/bin`. Then sign in there:
+Install Claude Code for that user. It comes in `/var/lib/kairos-run/.local/bin`:
+
+```sh
+sudo -iu kairos-run
+curl -fsSL https://claude.ai/install.sh | bash
+exit
+```
+
+Then sign in, in a new shell, which finds `claude`:
 
 ```sh
 sudo -iu kairos-run
@@ -129,12 +139,18 @@ A key with no passphrase, since the runner cannot type one:
 sudo -iu kairos-run
 ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ''
 cat ~/.ssh/id_ed25519.pub
+git config --global user.name 'Kairos'
+git config --global user.email 'factory@example.com'
 exit
 ```
+
+The last two lines are the name and the address that stand on the commits of the sessions: put in what you want there. Without them git refuses to commit.
 
 Add that public key on GitHub, under *Settings*, *SSH and GPG keys* of an account that is only for the factory, or as a deploy key of each repository. Then, as the runner's user, check it once: `sudo -iu kairos-run ssh -T git@github.com`. The project's address must then be the `git@` form, such as `git@github.com:me/thing.git`.
 
 ### 11. Start the runner (owner, with sudo)
+
+The sessions find only the programs that are in `/var/lib/kairos-run/.local/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`. What your projects need and is in your own folder, such as `uv` or `node`, install again for the whole machine or for `kairos-run`. Docker does not work in these sessions: who may use it can read every file on the machine.
 
 ```sh
 sudo systemctl enable --now kairos-runner
@@ -219,60 +235,126 @@ A machine that starts sessions in Claude's cloud needs `tmux` (`sudo apt install
 
 ## Moving an install of today over, and the way back
 
-*Today's install* runs the hub and the runner as services of your own user (`systemctl --user`), with the hub's data in `~/.kairos`. Nothing here deletes it: the old folders stay where they are until you remove them yourself, and that is what makes the way back possible.
+*Today's install* runs the hub and the runner as services of your own user (`systemctl --user`), with the hub's data in `~/.kairos`. The move copies, and takes away one file only: `owner.key`. The rest of the old install stays where it is until you remove it yourself, and that is what makes the way back possible.
+
+What today's install keeps, and where it goes:
+
+| Today | After the move | How |
+|---|---|---|
+| `~/.kairos`, the hub's data | `/var/lib/kairos-hub/.kairos` | copied in step 5 |
+| `~/.config/kairos/hub.env`, the hub's settings | `/etc/kairos/hub.env` | copied in step 6 |
+| Your own changes to the services, if you made any | `/etc/systemd/system` | by hand, in step 6 |
+| `~/.config/kairos/runner.toml`, the runner's settings | `/var/lib/kairos-run/.config/kairos/runner.toml` | a new key, and the other lines by hand, in step 8 |
+| `~/kairos`, the clones and the folders of sessions | `/var/lib/kairos-run/kairos` | not copied: the runner makes its clones again |
+| Your Claude sign-in, SSH key and `~/.gitconfig` | the runner's user has its own | steps 9 and 10 of the guide above |
+| `~/.claude`: your own instructions and settings for Claude Code | `/var/lib/kairos-run/.claude` | not copied. Write there again what the sessions need, and never copy the sign-in |
+| `~/kairos-backups` | `/var/lib/kairos-hub/backups` | not copied: the old copies stay where they are |
 
 ### Move (owner, with sudo, and in a shell of each user)
 
-1. **Let the work finish.** No session should be at work on this machine when you stop the runner. A session that is at work then goes on only from its own folder, and the new runner makes its clones again. Work that matters must be pushed to its branch first.
-2. **Stop the old services, and keep them off**, as your own user:
+1. **Bring today's install to the newest version**, with `make install` (see *A newer version*). Then the old and the new install are the same version, and the way back can read what the new one wrote.
+2. **Do steps 1 to 4 of the guide above.** They make the two users, install the program for them and put the service files in place. They start nothing, and today's install goes on meanwhile.
+3. **Let the work finish.** No session should be at work on this machine when you stop the runner: the new runner does not go on with a session of the old one. Work that matters must be pushed to its branch first.
+4. **Stop the old services, and keep them off**, as your own user:
 
    ```sh
-   systemctl --user stop kairos-runner kairos-hub
-   systemctl --user disable kairos-runner kairos-hub kairos-backup.timer
+   systemctl --user disable --now kairos-runner
+   systemctl --user disable --now kairos-hub kairos-backup.timer
    ```
 
-3. **Copy the hub's data to the hub's user.** The hub is stopped, so the copy is whole:
+   If your hub runs in Docker (see *The hub in Docker* below), stop that too: `docker stop kairos-live`.
+5. **Keep your key, then copy the hub's data to the hub's user.** First see that your key to sign in is in your password manager. If the file is still there, this shows it:
 
    ```sh
-   sudo mkdir -p /var/lib/kairos-hub/.kairos
-   sudo cp -a ~/.kairos/. /var/lib/kairos-hub/.kairos/
-   sudo rm -f /var/lib/kairos-hub/.kairos/owner.key ~/.kairos/owner.key
+   cat ~/.kairos/owner.key
+   ```
+
+   *No such file* is fine when you have the key. If you have it nowhere, go on: step 6 of the guide above says how to make a new one. The hub is stopped, so the copy is whole:
+
+   ```sh
+   rm -f ~/.kairos/owner.key
+   sudo cp -a ~/.kairos /var/lib/kairos-hub/.kairos
    sudo chown -R kairos-hub:kairos-hub /var/lib/kairos-hub/.kairos
    sudo chmod 700 /var/lib/kairos-hub/.kairos
    ```
 
-   The key to sign in is the one you already have, so the file is taken off both copies. Then do steps 5 and 6 of the guide above: start the hub, and sign in with the key you have.
-4. **Connect this machine again.** Make a new machine key under **Settings**, *Connect a computer*, and do steps 8 to 11 of the guide above. The runner's settings of its own user are new. `~/.config/kairos/runner.toml` of your own account stays where it is, for the way back.
-5. **When the new install has worked for a while**, end the old machine's key under **Settings**, *Keys*. If you will not go back, delete `~/.config/kairos/runner.toml` and `~/.kairos` yourself.
+6. **Copy the hub's settings**, before the new hub starts. Without them it does not know its address outside or Cloudflare Access, and does not say so:
+
+   ```sh
+   sudo install -m 600 -o root -g root ~/.config/kairos/hub.env /etc/kairos/hub.env
+   sudo grep KAIROS_DATA /etc/kairos/hub.env
+   ```
+
+   - If the first line says that there is no such file, today's hub has no settings of its own. Then there is nothing to copy, and the new hub needs no file either: go on.
+   - If the second line shows a `KAIROS_DATA`, your data is in that folder, not in `~/.kairos`. Remove `/var/lib/kairos-hub/.kairos`, do step 5 again with that folder in place of `~/.kairos`, and take the line out with `sudo nano /etc/kairos/hub.env`: the hub's user cannot enter your folder.
+
+   If you ever changed the services themselves, `systemctl --user cat kairos-hub kairos-runner kairos-backup.service kairos-backup.timer` shows them with your changes. Make the same change with `sudo systemctl edit` and the name of the service. Leave out paths into your own folder.
+7. **Start the new hub**, and look at what it says:
+
+   ```sh
+   sudo systemctl enable --now kairos-hub kairos-backup.timer
+   journalctl -u kairos-hub -n 20 --no-pager
+   ```
+
+   It makes no new key: sign in with the one you have. Your projects and tickets must be there. If the hub is reached from outside, open that address too.
+8. **Connect this machine again.** Do step 7 of the guide above, and give the machine the same name as before (it stands under **Settings**, *Keys*), so that it stays the same machine on the page. Then do step 8, and bring over the other lines of your own settings. This shows them without the key:
+
+   ```sh
+   grep -v '^key' ~/.config/kairos/runner.toml
+   sudo -iu kairos-run nano .config/kairos/runner.toml
+   ```
+
+   Bring over `repos`, `room`, `horae`, `agents`, `name`, `kind`, `pass_env`, `[rewrite]`, `[environment]` and `[headers]`, as far as they are there. Leave `key` and `address` as `kairos join` wrote them. Leave out `root`: that folder is yours, and the runner's user cannot enter it.
+
+   Then do steps 9 to 12.
+9. **When the new install has worked for a while**, end the old machine's key under **Settings**, *Keys*: of the two with this machine's name, the one made first. If you will not go back, remove `~/.config/kairos/runner.toml`, `~/.config/kairos/hub.env` and `~/.kairos` yourself.
+
+After the move, do not run `make install` (but for the way back, below), `make back` or `make deploy-prod`: they work on the install of your own user, and `make deploy-prod` would start a second hub on the old data.
 
 ### The way back (owner, with sudo)
 
-This takes the install of today up again. Its data is the one in `~/.kairos`, as it was when you moved. So first copy back what the new install wrote since, or that is lost.
+This takes the install of today up again, with everything the new one wrote since. If you updated the new install after the move, first bring your own install to the newest version too, as your own user: an older version may not read what a newer one wrote. The old runner is off and cannot say what is at work, so the install is told not to wait for it, and the old services stay off:
 
-1. **Stop the new services**, the runner first:
+```sh
+make install ARGS="--go-on"
+```
+
+1. **Let the work finish**, as in step 3 of the move, and push it. Then **stop the new services**, the runner first:
 
    ```sh
    sudo systemctl disable --now kairos-runner
    sudo systemctl disable --now kairos-hub kairos-backup.timer
    ```
 
-2. **Copy the newest data back:**
+2. **Copy the newest data back.** The old data is set aside first, not written over: two databases must not mix.
 
    ```sh
-   sudo cp -a /var/lib/kairos-hub/.kairos/. ~/.kairos/
+   mv ~/.kairos ~/.kairos-before-the-move
+   sudo cp -a /var/lib/kairos-hub/.kairos ~/.kairos
    sudo chown -R "$(id -un):$(id -gn)" ~/.kairos
    ```
 
-3. **Start the old services again**, the hub first, as your own user:
+   If your data was in another folder (`KAIROS_DATA`), use that folder in place of `~/.kairos`.
+3. **Know which settings count again.** From now on the hub reads `~/.config/kairos/hub.env` again, and `/etc/kairos/hub.env` counts for nothing. The move did not change your own file. What you changed since in the one in `/etc` is not in it. See the difference, and write what you want to keep in your own file:
+
+   ```sh
+   sudo diff /etc/kairos/hub.env ~/.config/kairos/hub.env
+   ```
+
+   If neither file is there, there are no settings to bring back. If only the one in `/etc` is there, you made it after the move: copy it with `sudo install -m 600 -o "$(id -un)" -g "$(id -gn)" /etc/kairos/hub.env ~/.config/kairos/hub.env`.
+
+   In the same way the runner reads `~/.config/kairos/runner.toml` again, with the old machine's key. If you ended that key, make a new one under **Settings**, *Connect a computer*, once the hub is back, and put it in the line `key` of that file.
+4. **Start the old services again**, the hub first, as your own user:
 
    ```sh
    systemctl --user enable --now kairos-hub kairos-backup.timer
    systemctl --user enable --now kairos-runner
    ```
 
-4. **See that it works:** the page at http://127.0.0.1:7450 shows the machine on again. A runner that does not come on says why in `journalctl --user -u kairos-runner`.
+   If your hub ran in Docker, start it with `docker start kairos-live` in place of `kairos-hub`: it has the settings it was made with, whatever is in the file now.
+5. **See that it works:** the page at http://127.0.0.1:7450 shows the machine on again. A runner that does not come on says why in `journalctl --user -u kairos-runner`. Then end the key of the new runner under **Settings**, *Keys*: of the two with this machine's name, the one made last.
 
-The copies made by the move, and the system files of the new services in `/etc/systemd/system`, stay where they are until you remove them yourself.
+The two users with their folders, `/etc/kairos`, `/opt/kairos`, the service files in `/etc/systemd/system` and `~/.kairos-before-the-move` stay until you remove them yourself.
 
 ## Claude Code on a machine that joined
 
@@ -323,7 +405,18 @@ With the Access lines, a sign-in at Cloudflare with your address is also your si
 
 ## Copies
 
-`kairos backup FOLDER` copies everything the hub keeps into one file while it runs, and keeps the newest fourteen. The timer does it every night into `/var/lib/kairos-hub/backups`, which only the hub's user can enter, so copy them out with `sudo` to another disk too. To go back, see *The way back* above: it unpacks what the hub keeps into `~/.kairos`.
+`kairos backup FOLDER` copies everything the hub keeps into one file while it runs, and keeps the newest fourteen. The timer does it every night into `/var/lib/kairos-hub/backups`, which only the hub's user can enter, so copy them out with `sudo` to another disk too. To put a copy back, with its own name in place of `COPY` (owner, with sudo):
+
+```sh
+sudo ls /var/lib/kairos-hub/backups
+sudo systemctl stop kairos-hub
+sudo mv /var/lib/kairos-hub/.kairos /var/lib/kairos-hub/.kairos-before
+sudo -H -u kairos-hub mkdir -m 700 /var/lib/kairos-hub/.kairos
+sudo -H -u kairos-hub tar -xzf /var/lib/kairos-hub/backups/COPY -C /var/lib/kairos-hub/.kairos
+sudo systemctl start kairos-hub
+```
+
+An install of your own user has its copies in `~/kairos-backups`: stop the hub, set `~/.kairos` aside, unpack a copy into a new `~/.kairos`, start the hub.
 
 ## A newer version
 
@@ -399,6 +492,8 @@ A branch that main holds already is skipped, and named, so starting the same com
 The folder you run it in keeps its branch, its files and its commit, and no other folder changes. It never installs Kairos: `make install` stays a step of its own, for the owner. The project's landing setting `land` can say `make land`. The code is `scripts/land.py`, and the tests are in `tests/test_land.py`.
 
 ## The hub in Docker: dev first, then live
+
+This section is for an install of your own user. Do not use `make deploy-prod` with the two users of the guide above: it takes the data and the settings from your own folder.
 
 The hub can run as a Docker image, built from the Dockerfile in this repository. The runner does not: it stays a service on its machine, with the Claude sign-in and the project folders. Two commands put the hub on Docker, both run in any checkout of Kairos, on a machine with Docker. Neither runs `make check`: a commit is checked before it is reviewed and lands.
 

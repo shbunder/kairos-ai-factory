@@ -17,6 +17,7 @@ from kairos.who import Who
     [
         ('Linux', 998, 'user'),  # a system user, as `useradd --system` makes it
         ('Linux', 1000, 'owner'),  # the first ordinary user of a Linux machine
+        ('Linux', 0, 'owner'),  # root reads everything: never said to be kept apart
         ('Darwin', 501, 'owner'),
         ('Darwin', 250, 'owner'),  # on a Mac only the owner's machine runs the runner
     ],
