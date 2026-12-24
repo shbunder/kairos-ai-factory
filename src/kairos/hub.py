@@ -293,7 +293,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             orchestrator.tell_overturned,
             orchestrator.tell_answers,
             byhand.tidy,
-            tickets_claim.free_unseen,  # a claim by a session no machine reports is freed after UNSEEN
+            tickets_claim.free_unseen,  # a claim by a session nothing told about is freed
             floor_jobs.tidy,  # once a day: what finished thirty days ago
         )
         for step in steps:

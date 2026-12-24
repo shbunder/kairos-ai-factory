@@ -116,21 +116,25 @@ def _held(store: Store, session: str, project: str, but: str) -> list[Row]:
     )
 
 
-UNSEEN = 30 * 60  # seconds: a claim by a session that no machine has reported is kept this long, at most
+UNSEEN = 30 * 60  # seconds: a claim by a session that nothing ever told about is kept this long, at most
 
 
 def free_unseen(store: Store) -> list[str]:
-    """One round: a ticket whose session the hub has never heard of is free again once its claim is UNSEEN
-    seconds old, so that it is not taken for good. A claim made just before the session's first report still
-    holds, and so does a session that a machine reports."""
+    """One round: a ticket whose session is known only by its claim, as no machine and no hook of the plugin
+    ever told about it, is free again after UNSEEN seconds, and that session is over: it may never have been
+    there. This holds for everybody's, a member's too. A claim made just before the first report still holds.
+    One that tells later is at work again, and can claim again."""
     freed = []
     with store.change():
         for row in store.all(
             'SELECT project, key, session FROM tickets WHERE session IS NOT NULL AND updated <= ?'
-            ' AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.id = tickets.session)',
+            ' AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = tickets.session'
+            " AND (s.ours = 1 OR s.machine != '' OR s.told_at > 0))",
             now() - UNSEEN,
         ):
             release(store, row['project'], row['key'], row['session'])
+            _put_down(store, row['project'], row['key'])  # which ends a session nothing told about
+            store.tell(row['project'], 'sessions')
             freed.append(row['key'])
     return freed
 
