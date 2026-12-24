@@ -149,6 +149,11 @@ export function listen(onLive, onVersion) {
   return () => { over = true; clearTimeout(again); document.removeEventListener('visibilitychange', back); source.close(); };
 }
 
+// While the page is in a tab that is not shown, it asks the hub again at most this often (in milliseconds), not on every
+// change: with sessions at work that is many times a minute, and a browser reloads a tab that grows too big. It
+// still asks now and then, so the title and the notifications of a waiting question come.
+const HIDDEN_WAIT = 20000;
+
 // Data from `path`, fetched again when one of `topics` changes in `project`.
 export function useData(path, project = '', topics = []) {
   const [got, set] = useState({ path: null, data: null, error: null });
@@ -167,10 +172,13 @@ export function useData(path, project = '', topics = []) {
     let timer = null;
     const heard = (news) => {
       if (timer || !news.some(([p, t]) => p === '*' || ((p === project || p === '' || !project) && topics.includes(t)))) return;
-      timer = setTimeout(() => { timer = null; fetchIt(); }, 120);
+      timer = setTimeout(() => { timer = null; fetchIt(); }, document.hidden ? HIDDEN_WAIT : 120);
     };
+    // A page nobody looks at is fetched seldom, not on every change. When it is looked at again, what changed comes at once.
+    const lookedAt = () => { if (!document.hidden && timer) { clearTimeout(timer); timer = null; fetchIt(); } };
     listeners.add(heard);
-    return () => { listeners.delete(heard); clearTimeout(timer); };
+    document.addEventListener('visibilitychange', lookedAt);
+    return () => { listeners.delete(heard); document.removeEventListener('visibilitychange', lookedAt); clearTimeout(timer); };
   }, [fetchIt, project, topics.join()]);
   const fresh = got.path === path;
   return { data: fresh ? got.data : null, error: fresh ? got.error : null, again: fetchIt };
