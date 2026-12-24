@@ -14,18 +14,19 @@ from typing import Any
 import pytest
 from conftest import until
 from test_hands_out import add, box, on, rounds, why
-from test_held_restart import Hub, World, fill
+from test_held_restart import Hub, World, fill, heard, restart, taken, working
 
 import kairos.runner.run as runner_run
-from kairos import crew, projects, tickets, tickets_write
+from kairos import asks, crew, projects, tickets, tickets_write
 from kairos.errors import Refused
-from kairos.floor import handout
+from kairos.floor import handout, orchestrator, shared
 from kairos.floor import jobs as floor_jobs
+from kairos.floor import machines as floor_machines
 from kairos.floor import place as floor_place
 from kairos.floor import sessions as floor_sessions
 from kairos.runner import installing
 from kairos.store import Store, now
-from kairos.who import OWNER
+from kairos.who import OWNER, Who
 
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 9}
 
@@ -122,6 +123,97 @@ def test_busy_counts_only_sessions_in_a_turn_on_the_machine(store: Store, projec
     assert sorted(floor_sessions.busy(store, 'box')) == ['Builder T-1', 'Builder T-2']
 
 
+def waits_for_the_owner(store: Store, project: str) -> tuple[str, str]:
+    """A session whose turn is over and that asked the owner something, and the question."""
+    id = working(store, project)
+    ask = asks.add(store, Who('agent', 'builder', project, id), project, 'Which blue?')
+    assert floor_sessions.heard(store, 'box', id, {'state': 'turn'}) == 'waiting'
+    return id, ask['id']
+
+
+def test_an_answer_an_install_keeps_back_does_not_hold_it_up(store: Store, project: str) -> None:
+    id, ask = waits_for_the_owner(store, project)
+    hold_report(store)
+    orchestrator.answer_card(store, OWNER, ask, 'Navy')
+    assert floor_jobs.take(store, 'box') == []  # the install keeps it back
+    assert floor_sessions.busy(store, 'box') == []  # so the install does not wait for it
+    floor_sessions.hello(store, 'box', BOX)  # the switch: the runner begins anew, and nothing holds it
+    (job,) = taken(store)
+    assert (job['session'], 'Navy' in job['text']) == (id, True)
+    assert taken(store) == []
+
+
+def test_a_session_in_a_turn_holds_the_install_up_until_that_turn_is_over(store: Store, project: str) -> None:
+    id = working(store, project)
+    name = shared.session(store, id)['name']
+    hold_report(store)
+    orchestrator.say(store, OWNER, id, 'Blue, please')
+    assert floor_jobs.take(store, 'box') == []
+    assert floor_sessions.busy(store, 'box') == [name]
+    floor_sessions.heard(store, 'box', id, {'state': 'turn'})  # what is left are words the install keeps back
+    assert floor_sessions.busy(store, 'box') == []
+
+
+def test_a_permission_answered_in_a_turn_still_holds_the_install_up(store: Store, project: str) -> None:
+    id = working(store, project)
+    ask = asks.add(store, Who('agent', 'builder', project, id), project, 'May it?', 'ls', kind='permission')
+    store.set('sessions', {'id': id}, state='waiting')
+    hold_report(store)
+    orchestrator.say(store, OWNER, id, 'Blue, please')
+    asks.answer(store, OWNER, ask['id'], 'Deny')
+    assert floor_jobs.take(store, 'box') == []  # the words wait, and its program goes on with the answer
+    assert floor_sessions.busy(store, 'box') == [shared.session(store, id)['name']]
+
+
+def test_words_the_runner_took_hold_the_install_up_before_the_session_says_anything(
+    store: Store, project: str
+) -> None:
+    id, ask = waits_for_the_owner(store, project)
+    name = shared.session(store, id)['name']
+    orchestrator.answer_card(store, OWNER, ask, 'Navy')
+    assert [job['session'] for job in floor_jobs.take(store, 'box')] == [id]
+    hold_report(store)
+    assert floor_sessions.busy(store, 'box') == [name]
+    orchestrator.say(store, OWNER, id, 'And quickly')  # more words, which wait, change nothing in that
+    assert floor_sessions.busy(store, 'box') == [name]
+
+
+def test_words_left_after_the_turn_ended_do_not_hold_the_install_up(store: Store, project: str) -> None:
+    id = working(store, project)
+    name = shared.session(store, id)['name']
+    orchestrator.say(store, OWNER, id, 'Blue, please')
+    (job,) = floor_jobs.take(store, 'box')
+    hold_report(store)
+    floor_sessions.heard(store, 'box', id, {'state': 'turn'})  # its turn ends while the runner has the words
+    assert floor_sessions.busy(store, 'box') == [name]
+    floor_jobs.finished(store, 'box', job['id'], left=job['taken'])  # and the runner gives them back
+    assert floor_sessions.busy(store, 'box') == []
+
+
+def test_words_in_hand_are_offered_again_under_a_hold_so_a_lost_report_does_not_hold_it_up(
+    store: Store, project: str
+) -> None:
+    _, ask = waits_for_the_owner(store, project)
+    orchestrator.answer_card(store, OWNER, ask, 'Navy')
+    (first,) = floor_jobs.take(store, 'box')  # the runner leaves it, and that report gets lost
+    hold_report(store)
+    assert floor_jobs.take(store, 'box') == []
+    store.run('UPDATE jobs SET taken = ?', first['taken'] - 60)
+    (again,) = floor_jobs.take(store, 'box')
+    assert again['id'] == first['id']
+    floor_jobs.finished(store, 'box', again['id'], left=again['taken'])
+    assert floor_sessions.busy(store, 'box') == [] and floor_jobs.take(store, 'box') == []
+
+
+def test_a_start_holds_the_install_up_only_once_the_runner_took_it(store: Store, project: str) -> None:
+    box(store)
+    tickets_add(store, 'T-1')
+    id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
+    assert floor_sessions.busy(store, 'box') == []
+    assert [job['kind'] for job in floor_jobs.take(store, 'box')] == ['start']
+    assert floor_sessions.busy(store, 'box') == [shared.session(store, id)['name']]
+
+
 # The runner: the hold file is read only while its lease is in time, and what is at work is said back
 
 
@@ -205,6 +297,65 @@ def test_a_ready_ticket_waits_while_a_long_command_runs_under_an_install(world: 
         return bool(id) and it.session(id)['state'] in ('starting', 'working')
 
     until(started_t2)  # work goes on
+
+
+def test_an_answer_during_an_install_goes_to_its_session_once_after_the_switch(world: World) -> None:
+    it = world.begin()
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
+    ask = asks.add(it.store, OWNER, 'thing', 'Which blue?', session=id, ticket='T-1')
+    it.reaches(id, 'waiting')
+    hold_file()
+    until(lambda: floor_machines.is_installing(it.store, 'box'))  # the hub knows: it hands out no words
+    orchestrator.answer_card(it.store, OWNER, ask['id'], 'Navy')
+    after = time.time()
+    until(lambda: _status().get('at', 0) > after + 0.5 and _status()['answered'])  # counted after the answer
+    assert _status()['busy'] == [] and heard(it, id, 'Navy') == 0
+    (installing.folder() / installing.HOLD).unlink()
+    again = restart(world)
+    assert again.reaches(id, 'ended')
+    assert heard(again, id, 'Navy') == 1
+
+
+def test_an_answer_the_hub_hands_out_before_it_knows_of_the_hold_does_not_hold_the_install_up(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hold begins just after a report, so the hub hands the answer out and the runner leaves it. The hub
+    offers it again before the call that left it is back at the runner: the two takes cross."""
+    it = world.begin()
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
+    ask = asks.add(it.store, OWNER, 'thing', 'Which blue?', session=id, ticket='T-1')
+    it.reaches(id, 'waiting')
+    runner, told, crossed = world.runner, threading.Event(), threading.Event()
+    post, report, lefts = runner.post, runner.report, []
+
+    def slow(path: str, body: Any, **more: Any) -> Any:
+        first = 'left' in body and not lefts
+        if 'left' in body:
+            lefts.append(body['left'])
+        answer = post(path, body, **more)
+        if first:
+            crossed.wait(10)
+        elif path == 'take' and answer and lefts and not told.is_set():  # the job that was left, once more
+            told.set()  # the hub hears of the hold only now, so it offers the words no more
+            until(lambda: floor_machines.is_installing(it.store, 'box'))
+            threading.Timer(0.3, crossed.set).start()  # once this take is dealt with
+        return answer
+
+    monkeypatch.setattr(runner, 'post', slow)
+    monkeypatch.setattr(runner, 'report', lambda: report() if told.is_set() else None)
+    with runner._reports:  # no report is under way that could tell of the hold
+        hold_file()
+    orchestrator.answer_card(it.store, OWNER, ask['id'], 'Navy')
+    until(crossed.is_set)
+    until(lambda: floor_sessions.busy(it.store, 'box') == [])
+    assert len(set(lefts)) == len(lefts) == 2  # each take is left once, by its own stamp
+    assert heard(it, id, 'Navy') == 0
+    (installing.folder() / installing.HOLD).unlink()
+    again = restart(world)
+    assert again.reaches(id, 'ended')
+    assert heard(again, id, 'Navy') == 1
 
 
 def test_a_start_handed_out_while_the_hold_stands_is_left_for_the_factory(

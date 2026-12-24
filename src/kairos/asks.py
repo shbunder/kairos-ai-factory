@@ -249,6 +249,17 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
     return get(store, id)
 
 
+def unheard(store: Store, id: str) -> list[Row]:
+    """The owner's answers to permission questions of this session that its program never took. The hub gives
+    an answer to the hook of the program once the session is not held, and marks it then (`handed`). So what
+    is still unmarked was never handed over, and a restart ends the hook that waits for it."""
+    return store.all(
+        "SELECT * FROM asks WHERE session = ? AND kind = 'permission' AND answered IS NOT NULL"
+        " AND answered_by != '' AND told = 0 ORDER BY answered",
+        id,
+    )
+
+
 def on_its_way(store: Store, who: Who, project: str = '') -> list[Row]:
     """Answered questions that nobody has heard yet. They are no question for the owner any more: they only
     say where the answer is. It stays until a session heard it, or it is taken back. `on_its_way` in
