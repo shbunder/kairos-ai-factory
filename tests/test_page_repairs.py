@@ -327,15 +327,22 @@ MORE_LINKS = '.menu.more a'
 
 @needs_chromium
 @pytest.mark.parametrize('width', WIDTHS)
-def test_the_decisions_block_names_each_project_and_has_no_colour_of_what_waits(
+def test_yesterday_names_each_project_and_has_no_colour_of_what_waits(
     probe: Callable[..., Probe], width: int
 ) -> None:
     page = probe(width)
-    page.show('home', {'overview': OVERVIEW}, _fixtures())
-    name = 'document.querySelector(\'a[href="/p/thing/decisions"] .name\')'
+    none = {'n': 0, 'rows': []}
+    decided = {
+        'n': 9,
+        'rows': [{'ticket': None, 'what': 'Use one table', 'by': 'Builder', 'overturned': False}],
+    }
+    day = {'day': '2026-12-23', 'landed': none, 'decided': decided, 'failed': none, 'waits': none}
+    page.show('home', {'overview': OVERVIEW | {'projects': [PROJECT | {'yesterday': day}]}}, _fixtures())
+    name = "document.querySelector('.day h3')"
     assert page.js(f'{name}.getBoundingClientRect().width > 100'), 'the name is cut to a letter'
     assert page.js(f'{name}.scrollWidth <= {name}.clientWidth + 1')
-    assert page.js('document.querySelector(\'a[href="/p/thing/decisions"] .c-bronze\') === null')
+    assert page.js('document.querySelector(\'.day a[href="/p/thing/decisions"]\').textContent') == '8 more'
+    assert page.js("document.querySelector('.day .c-bronze') === null")
 
 
 @needs_chromium

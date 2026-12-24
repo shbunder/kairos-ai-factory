@@ -7,7 +7,7 @@ const dated = (iso) => new Date(`${iso}T00:00`).toLocaleDateString('en-GB', { we
 function Kind({ title, of, line, rest, cls = '' }) {
   if (!of.n) return null;
   const more = of.n - of.rows.length;
-  return html`<div class="of-day"><h4 class=${cls}>${title} <span class="dim">${of.n}</span></h4><ul>${of.rows.map((r, i) => html`<li key=${i}>${line(r)}</li>`)}${more > 0 && html`<li><a class="c-bronze" href=${rest}>${`${more} more`}</a></li>`}</ul></div>`;
+  return html`<div class="of-day"><h4 class=${cls}>${title} <span class="dim">${of.n}</span></h4><ul>${of.rows.map((r, i) => html`<li key=${i}>${line(r)}</li>`)}${more > 0 && html`<li><a class="dim" href=${rest}>${`${more} more`}</a></li>`}</ul></div>`;
 }
 
 function Day({ p }) {
