@@ -186,10 +186,10 @@ def test_a_project_at_no_share_starts_no_line_by_itself_and_a_line_waits(box: St
     # a second project, so that thing can have 0%
     projects.create(box, OWNER, 'alpha', 'Alpha', '', REPO.replace('thing', 'alpha'), {'prefix': 'A'})
     one = line(box)
-    shares.set_by(box, OWNER, 'thing', 0)
+    shares.divide(box, OWNER, {'thing': 0, 'alpha': 100})
     assert schedule.start(box) == []
     assert schedule.get(box, 'thing', one['id'])['due'] <= now()  # still due: the line waits, unmoved
-    shares.set_by(box, OWNER, 'thing', 25)
+    shares.divide(box, OWNER, {'thing': 25, 'alpha': 75})
     assert len(schedule.start(box)) == 1
 
 

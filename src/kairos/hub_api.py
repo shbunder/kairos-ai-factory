@@ -120,9 +120,9 @@ def _share_routes(hub: FastAPI, store: Store, door: Door) -> None:
     """The owner's pie: the share of each project (see shares.py)."""
     owner = _owner(door)
 
-    @hub.put('/api/projects/{project}/share')
-    def share(project: str, told: Json, who: Who = owner) -> Row:
-        shares.set_by(store, who, project, only(told, {'share': float}).get('share'))
+    @hub.put('/api/shares')
+    def divide(told: Json, who: Who = owner) -> Row:
+        shares.divide(store, who, only(told, {'shares': dict}).get('shares'))
         return {'shares': floor_handout.report(store)}
 
 

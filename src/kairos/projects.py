@@ -598,6 +598,11 @@ def counted(n: int, what: str) -> str:
 def overview(store: Store, who: Who) -> list[Row]:
     """Every project this key may see, with how many tickets stand where and how many questions wait."""
     out = []
+    # The place of each project in the order they were made, from 0: the page gives it a colour by that, and
+    # keeps it, whatever is archived or renamed.
+    made = {
+        row['id']: n for n, row in enumerate(store.all('SELECT id FROM projects ORDER BY created, rowid'))
+    }
     for row in store.all('SELECT * FROM projects WHERE archived = 0 ORDER BY name'):
         if not who.sees(row['id']):
             continue
@@ -626,6 +631,7 @@ def overview(store: Store, who: Who) -> list[Row]:
         out.append(
             {
                 **project,
+                'number': made[row['id']],
                 'counts': counts,
                 'active': active,
                 'asks': (waiting or {})['n'],

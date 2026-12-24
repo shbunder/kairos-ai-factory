@@ -66,13 +66,13 @@ def _project_without_a_share(store: Store, project: str) -> None:
     projects.create(store, OWNER, 'other', 'Other', '', 'https://github.com/someone/other', {'prefix': 'O'})
     projects.update(store, OWNER, 'other', settings={'coordinator': True})
     _add(store, 'other', 'O-1', needs=['xcodebuild'])
-    shares.set_by(store, OWNER, 'other', 0)
+    shares.divide(store, OWNER, {'thing': 100, 'other': 0})
 
 
 def _without_its_agent(store: Store, project: str) -> None:
     """The Mac has the program, and not the coding agent of the other project: nothing of it starts there."""
     _project_without_a_share(store, project)
-    shares.set_by(store, OWNER, 'other', 50)
+    shares.divide(store, OWNER, {'thing': 50, 'other': 50})
     projects.update(store, OWNER, 'other', settings={'agent': 'another'})
 
 

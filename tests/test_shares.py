@@ -1,6 +1,6 @@
 """The shares of the projects: the owner divides 100% over them. A new project gets an equal part, an
 archived one
-gives its part back, and changing one changes the others in proportion."""
+gives its part back. The owner divides the whole pie at once."""
 
 import pytest
 from conftest import REPO
@@ -17,8 +17,8 @@ def add(store: Store, id: str) -> None:
     projects.create(store, OWNER, id, id.title(), '', REPO.replace('thing', id), {'prefix': id[:1].upper()})
 
 
-def give(store: Store, id: str, share: float) -> dict[str, float]:
-    return shares.set_by(store, OWNER, id, share)
+def divide(store: Store, **told: float) -> dict[str, float]:
+    return shares.divide(store, OWNER, told)
 
 
 def test_the_first_project_has_the_whole_pie(store: Store, project: str) -> None:
@@ -34,7 +34,7 @@ def test_a_new_project_gets_an_equal_part_and_the_others_give_way(store: Store, 
 
 def test_a_new_project_keeps_the_proportions_of_the_others(store: Store, project: str) -> None:
     add(store, 'alpha')
-    give(store, 'thing', 80)  # thing 80, alpha 20
+    divide(store, thing=80, alpha=20)
     add(store, 'beta')  # beta gets 1/3; thing and alpha keep their ratio of 4 to 1
     got = shares.of(store)
     assert got['beta'] == pytest.approx(100 / 3)
@@ -42,26 +42,17 @@ def test_a_new_project_keeps_the_proportions_of_the_others(store: Store, project
     assert sum(got.values()) == pytest.approx(100.0)
 
 
-def test_changing_one_changes_the_others_in_proportion(store: Store, project: str) -> None:
+def test_the_owner_divides_the_whole_pie_at_once(store: Store, project: str) -> None:
     add(store, 'alpha')
     add(store, 'beta')
-    give(store, 'thing', 50)  # alpha and beta had 25 each, so they keep their ratio
-    assert shares.of(store) == {
-        'thing': pytest.approx(50.0),
-        'alpha': pytest.approx(25.0),
-        'beta': pytest.approx(25.0),
-    }
-    give(store, 'alpha', 40)  # thing and beta keep their ratio of 50 to 25: 40 and 20 of the 60 left
-    got = shares.of(store)
-    assert got['alpha'] == pytest.approx(40.0)
-    assert got['thing'] == pytest.approx(40.0)
-    assert got['beta'] == pytest.approx(20.0)
+    assert divide(store, thing=50, alpha=35, beta=15) == {'thing': 50.0, 'alpha': 35.0, 'beta': 15.0}
+    assert shares.of(store) == {'thing': 50.0, 'alpha': 35.0, 'beta': 15.0}
 
 
 def test_an_archived_project_gives_its_part_back_to_the_others(store: Store, project: str) -> None:
     add(store, 'alpha')
     add(store, 'beta')
-    give(store, 'thing', 50)  # thing 50, alpha 25, beta 25
+    divide(store, thing=50, alpha=25, beta=25)
     projects.update(store, OWNER, 'beta', archived=True)
     got = shares.of(store)
     assert set(got) == {'thing', 'alpha'}
@@ -78,24 +69,10 @@ def test_a_project_that_comes_back_gets_an_equal_part_again(store: Store, projec
     assert shares.of(store) == {'alpha': pytest.approx(50.0), 'thing': pytest.approx(50.0)}
 
 
-def test_at_zero_a_project_gets_no_share_and_the_others_have_the_pie(store: Store, project: str) -> None:
+def test_a_paused_project_has_none_and_comes_back(store: Store, project: str) -> None:
     add(store, 'alpha')
-    give(store, 'alpha', 0)
-    assert shares.of(store) == {'alpha': pytest.approx(0.0), 'thing': pytest.approx(100.0)}
-
-
-def test_when_the_others_are_all_at_zero_they_split_what_is_left_equally(store: Store, project: str) -> None:
-    add(store, 'alpha')
-    add(store, 'beta')
-    give(store, 'thing', 100)
-    give(store, 'alpha', 0)
-    give(store, 'beta', 0)
-    give(store, 'thing', 40)  # the others have nothing to scale: the 60 left is split between them
-    assert shares.of(store) == {
-        'thing': pytest.approx(40.0),
-        'alpha': pytest.approx(30.0),
-        'beta': pytest.approx(30.0),
-    }
+    assert divide(store, thing=100, alpha=0) == {'alpha': 0.0, 'thing': 100.0}
+    assert divide(store, thing=50, alpha=50) == {'alpha': 50.0, 'thing': 50.0}
 
 
 def test_a_project_from_before_shares_has_an_equal_part(store: Store, project: str) -> None:
@@ -108,7 +85,7 @@ def test_a_project_from_before_shares_has_an_equal_part(store: Store, project: s
 def test_only_the_owner_divides_the_pie(store: Store, project: str) -> None:
     add(store, 'alpha')
     with pytest.raises(Refused, match='Only the owner'):
-        shares.set_by(store, AGENT, 'alpha', 90)
+        shares.divide(store, AGENT, {'thing': 10, 'alpha': 90})
     assert shares.of(store)['alpha'] == pytest.approx(50.0)
 
 
@@ -116,24 +93,31 @@ def test_only_the_owner_divides_the_pie(store: Store, project: str) -> None:
 def test_a_share_is_a_number_from_0_to_100(store: Store, project: str, bad: object) -> None:
     add(store, 'alpha')
     with pytest.raises(Refused, match='from 0 to 100'):
-        shares.set_by(store, OWNER, 'alpha', bad)
+        shares.divide(store, OWNER, {'thing': 50, 'alpha': bad})
     assert shares.of(store)['alpha'] == pytest.approx(50.0)
 
 
-def test_with_one_project_only_the_whole_pie_is_a_share(store: Store, project: str) -> None:
-    with pytest.raises(Refused, match='whole pie: 100%'):
-        give(store, 'thing', 50)
-    assert shares.of(store) == {'thing': pytest.approx(100.0)}
-    assert give(store, 'thing', 100) == {'thing': pytest.approx(100.0)}
+@pytest.mark.parametrize('told', [{'thing': 50, 'alpha': 40}, {'thing': 60, 'alpha': 50}])
+def test_shares_that_do_not_make_100_are_refused(store: Store, project: str, told: dict[str, float]) -> None:
+    add(store, 'alpha')
+    with pytest.raises(Refused, match='must make 100%'):
+        shares.divide(store, OWNER, told)
+    assert shares.of(store)['alpha'] == pytest.approx(50.0)
+
+
+@pytest.mark.parametrize('told', [{'thing': 100}, {'thing': 50, 'alpha': 25, 'gone': 25}, {}, None])
+def test_the_shares_name_every_project_that_is_there(store: Store, project: str, told: object) -> None:
+    add(store, 'alpha')
+    with pytest.raises(Refused):
+        shares.divide(store, OWNER, told)
+    assert shares.of(store) == {'alpha': pytest.approx(50.0), 'thing': pytest.approx(50.0)}
 
 
 def test_the_pie_stays_at_100_when_archiving_leaves_one_project(store: Store, project: str) -> None:
     add(store, 'alpha')
     add(store, 'beta')
-    give(store, 'alpha', 0)  # thing and beta share the pie; alpha has none
+    divide(store, thing=50, beta=50, alpha=0)
     projects.update(store, OWNER, 'thing', archived=True)
     projects.update(store, OWNER, 'beta', archived=True)
     assert shares.of(store) == {'alpha': pytest.approx(100.0)}
     assert sum(shares.of(store).values()) == pytest.approx(100.0)
-    with pytest.raises(Refused, match='whole pie: 100%'):
-        give(store, 'alpha', 50)

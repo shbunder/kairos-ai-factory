@@ -132,6 +132,11 @@ spelling of the name (`RULES` in `src/kairos/docs.py`).
 ## Where work runs
 
 Kairos picks the machine of every session. Only the owner asks for one, and only when starting a session by hand.
+**The owner divides the work over the projects**, 100% in all (`src/kairos/shares.py`), on the home page: a line
+on the bar changes the two projects beside it, and the number in a project's row moves the others in proportion. A
+free place goes to the project furthest below its share; one with no work that fits leaves it to the others. A
+project at 0% is paused: nothing starts there by itself until *Resume* gives it an equal part.
+
 Each time a place is free, Kairos goes through these steps in order, and the first that decides it stands
 (`src/kairos/floor/place.py`):
 
