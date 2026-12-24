@@ -95,7 +95,7 @@ sudo -H -u kairos-hub sh -c 'cd && /usr/local/bin/kairos key owner recovery'
 
 The `cd` is needed: Kairos looks at the folder it is started in, and the hub's user cannot enter yours.
 
-The old key keeps working too: the page has no button that ends a key of the owner.
+The old key keeps working until you end it. Signed in with the new key, open *Settings*, *Keys*. The key with *This browser* behind it is the one you are signed in with now. Press *End* at the old one and confirm: it no longer signs in, and every browser that was signed in with it is out. Your only key to sign in cannot be ended, so make the new one first.
 
 ### 7. Connect this machine (owner, in the browser)
 

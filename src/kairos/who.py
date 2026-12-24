@@ -225,13 +225,15 @@ def _name(store: Store, person: str) -> str:
 
 def keys_of(store: Store, who: Who) -> list[Row]:
     """The owner sees every key, with whose it is; somebody invited sees their own. `whose` is empty for the
-    owner's. Keys of sessions and upload addresses end by themselves and are not here."""
+    owner's. `here`: the key they are signed in with now. Keys of sessions and upload addresses end by
+    themselves and are not listed."""
     rows = store.all(
         "SELECT k.id, k.kind, k.name, k.project, k.created, k.used, k.person, COALESCE(p.name, '') AS whose"
         ' FROM keys k LEFT JOIN people p ON p.id = k.person'
         ' WHERE k.revoked = 0 AND k.session IS NULL AND k.expires IS NULL ORDER BY k.created'
     )
-    return [row for row in rows if who.owner or (who.id and row['person'] == who.id)]
+    theirs = [row for row in rows if who.owner or (who.id and row['person'] == who.id)]
+    return [{**row, 'here': row['id'] == who.key} for row in theirs]
 
 
 def key_for(store: Store, who: Who, kind: str, name: str, project: str | None = None) -> str:
@@ -252,11 +254,29 @@ def key_for(store: Store, who: Who, kind: str, name: str, project: str | None = 
 
 
 def end_key(store: Store, who: Who, id: str) -> Row | None:
-    """The key that ended, if it had not before. The owner ends any, somebody invited their own."""
-    key = store.one('SELECT id, kind, name, person FROM keys WHERE id = ?', id)
-    if not who.owner and not (key and who.invited and key['person'] == who.id):
-        raise Refused('That is not a key of yours.', 403)
-    return key if revoke(store, key_id=id) else None
+    """The key that ended, if it had not before. The owner ends any, somebody invited their own. The only key
+    left that signs the owner in stays: without it nobody could sign in with a key."""
+    with store.change():  # two keys ended at the same moment must not both see the other one
+        key = store.one('SELECT id, kind, name, person, revoked FROM keys WHERE id = ?', id)
+        if not who.owner and not (key and who.invited and key['person'] == who.id):
+            raise Refused('That is not a key of yours.', 403)
+        if key and key['kind'] == 'owner' and not key['revoked'] and not _another_owner_key(store, id):
+            raise Refused(
+                'This is your only key to sign in, so it stays. First make another one on the machine of the'
+                ' hub, with `kairos key owner recovery`, and sign in with it.',
+                409,
+            )
+        return key if revoke(store, key_id=id) else None
+
+
+def _another_owner_key(store: Store, id: str) -> bool:
+    return bool(
+        store.one(
+            "SELECT 1 FROM keys WHERE kind = 'owner' AND id != ? AND revoked = 0"
+            ' AND (expires IS NULL OR expires > ?)',
+            id, now(),
+        )
+    )  # fmt: skip
 
 
 def one_spelling(address: str) -> str:
