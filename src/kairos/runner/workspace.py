@@ -381,6 +381,17 @@ class Workspaces:
             raise Refused(f'The branch {base} of the project could not be read: fetch it first.')
         return tip
 
+    def _is_empty(self, project: str) -> bool:
+        """A repository with no commit yet: its server had no branch at the last fetch, and the clone never
+        had a commit either. One that lost its branches is not such: its clone has files from before."""
+        if self._tips.get(project) != {}:
+            return False
+        try:
+            self._git(self.clone(project), 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}')
+        except Refused:
+            return True
+        return False
+
     def cannot_push(self, project: str, repo: str, environ: Mapping[str, str]) -> str:
         """Why a session here could not push its work, or nothing. `environ` is what a session is given, so
         the push is tried the way a session's is, to the address the hub gave. Sends nothing."""
@@ -415,9 +426,12 @@ class Workspaces:
         self._git(folder, 'checkout', '--quiet', '--force', '--detach', commit)
 
     def for_reading(self, project: str, repo: str, base: str) -> Path:
-        """The clone itself, standing on the newest main branch. Nobody builds here."""
+        """The clone itself, standing on the newest main branch. Nobody builds here. Of a repository with no
+        commit yet it is the clone as it is, with no files (KAI-193)."""
         folder = self.refresh(project, repo)
         with self._lock:
+            if self._is_empty(project):
+                return folder
             self._git(folder, 'checkout', '--quiet', '--force', '--detach', self._tip(project, base))
         return folder
 
@@ -571,10 +585,14 @@ class Workspaces:
         What the branch did not change is no change of the branch: an entry the same as in the commit the
         branch left main at, or the same as main, stops nothing. So a branch that is only behind main starts.
         An untracked entry that main's `.gitignore` ignores stops nothing either, unless Claude Code reads its
-        name (`READS`). Main's `.gitignore` alone counts: the branch's own does not."""
+        name (`READS`). Main's `.gitignore` alone counts: the branch's own does not. Of a repository with no
+        commit yet main has nothing, so anything there stops the start."""
         main = self.clone(project)
         try:
-            tip = self._tip(project, base)
+            if self._is_empty(project):
+                tip = self._git(main, 'hash-object', '-t', 'tree', '/dev/null')  # git's name for no files
+            else:
+                tip = self._tip(project, base)
             fork = self._fork_claude(main, tip, folder)
             theirs = self._main_claude(main, tip)
             here = _folder_claude(folder, _gate(theirs, fork), lambda rel: self._stored(folder, rel))
