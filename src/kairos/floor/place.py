@@ -2,7 +2,8 @@
 
 The order, the first step that decides it stands: asked for by hand on a named machine; else a machine that
 fits (on, takes the project's repository, has the agent and every need of the ticket); a machine kept for open
-work that only it can do is left to that work; a machine that runs the agent itself before one that runs it
+work that only it can do, and that Kairos would start there by itself, is left to that work (rules.py,
+`_kept_for`); a machine that runs the agent itself before one that runs it
 outside (a cloud through the machine); then the most free places, a tie in name order. The
 orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
 runs its own program, never a place outside one. Each choice and each wait is one sentence on the ticket. The
@@ -10,11 +11,12 @@ guide says the same in docs/how-it-works.md, *Where work runs*. Tests: tests/tes
 tests/test_where_runs.py.
 """
 
+from collections.abc import Callable
 from dataclasses import replace
 
 from kairos import asks, crew, hearing, needs, projects
 from kairos.errors import Refused
-from kairos.floor.machines import machines, one_machine
+from kairos.floor.machines import has_answered, machines, one_machine
 from kairos.floor.scene import OUTSIDE, Reason, Scene, Wish, _agent_full, _outside_used, _room, _takes
 from kairos.floor.shared import apart, is_lead
 from kairos.store import Row, Store, now
@@ -65,6 +67,19 @@ def _has(machine: Row, words: tuple[str, ...]) -> bool:
     return set(words) <= set(machine['report'].get('has') or [])
 
 
+def _still_asked(every: list[Row], words: tuple[str, ...]) -> bool:
+    """Whether a machine that is on has not said yet whether it has these needs: it hears a new word in the
+    answer to one report, and answers in the next."""
+    return any(m['on'] and not has_answered(m, words) for m in every)
+
+
+def _asked_text(words: tuple[str, ...]) -> str:
+    return (
+        f'The machines are being asked whether they have {_said_needs(words)}: the ticket can start when one'
+        ' does.'
+    )
+
+
 def _said_needs(words: tuple[str, ...]) -> str:
     """The needs in words: `docker`, `docker and linux`, `a, b and c`."""
     return ' and '.join(words) if len(words) <= 2 else f'{", ".join(words[:-1])} and {words[-1]}'
@@ -81,6 +96,8 @@ def _able_machines(
     """The one asked for, else any that is on. Else why there is none. Only a machine that has every need of
     `words` counts: work never starts where a need is missing."""
     if words and not any(_has(m, words) for m in every):
+        if _still_asked(every, words):
+            return [], _asked_text(words)
         return [], f'No machine has {_said_needs(words)}: the ticket can start when one does.'
     if not wish:
         return _any_machine(every, settings, role, scheduled, words)
@@ -249,22 +266,32 @@ def _free(store: Store, name: str) -> int:
     return room - at_work - held
 
 
-def _kept_now(store: Store) -> set[str]:
-    """The places that open work of any project needs and only they can do. Open work is a ticket that nobody
-    holds, in a state a worker takes. It fits the machines that have its needs and take its repository."""
-    every, waiting = machines(store), []
-    for row in store.all('SELECT id, repo FROM projects WHERE archived = 0'):
-        try:
-            settings = projects.get(store, row['id'])['settings']
-        except Exception as problem:  # broken settings keep no place of the others: their own rules say so
-            print(f'kairos: {row["id"]}: its settings do not read: {problem!r}', flush=True)
-            continue
-        for ticket in store.all('SELECT * FROM tickets WHERE project = ? AND session IS NULL', row['id']):
-            if not settings['workers'].get(ticket['state']):
-                continue
-            words = tuple(needs.of(settings, ticket))
-            waiting.append({m['id'] for m in every if _has(m, words) and _takes(m, row['repo'])})
-    return kept_places(waiting)
+def only_place(here: Scene, role: str, words: tuple[str, ...]) -> set[str]:
+    """The one machine of all that this work fits: it has the needs, takes the repository, and has the agent.
+    Empty when more fit, when none does, and when the agent works outside it: then no place of it is taken."""
+    able = {
+        m['id']: _agent_on(m, here.settings, role)[0]
+        for m in here.machines
+        if _has(m, words) and _takes(m, here.project['repo']) and not _agent_on(m, here.settings, role)[1]
+    }
+    return {
+        m['id'] for m in here.machines if m['id'] in kept_places([set(able)]) and not _far(m, able[m['id']])
+    }
+
+
+# Which places are kept, by the rules on what Kairos starts. Those stand in rules.py, above this part, which
+# asks this part for a place: so rules.py gives its answer here (`keep_by`), and this part imports nothing.
+_keeps: list[Callable[[Scene], set[str]]] = []
+
+
+def keep_by(rule: Callable[[Scene], set[str]]) -> Callable[[Scene], set[str]]:
+    _keeps[:] = [rule]
+    return rule
+
+
+def _kept_now(here: Scene) -> set[str]:
+    """The machines kept for open work that only they can do, and that Kairos would start there."""
+    return {name for rule in _keeps for name in rule(here)}
 
 
 def _chosen(place: Row, takes: list[Row], left: set[str], words: tuple[str, ...], asked: bool) -> str:
@@ -362,9 +389,7 @@ def _own_place(
         one = f'{able[0]["name"]} does not take' if len(able) == 1 else 'No machine that is on takes'
         text = f'{one} this project. The runner.toml on a machine says what it takes.'
         return '', '', Reason('machine', text), ''
-    kept = (
-        set() if machine else here.once(_kept_now, here.store)
-    )  # the owner's machine is not kept for others
+    kept = set() if machine else here.once(_kept_now, here)  # the owner's machine is not kept for others
     agent = {m['id']: _agent_on(m, here.settings, role, scheduled)[0] for m in takes}
     far = {m['id'] for m in takes if _far(m, agent[m['id']])}
     free = {
@@ -444,8 +469,9 @@ def _add_session(
 
 def tell_needs(store: Store) -> None:
     """One round, for each project that is not archived: the owner is asked once about each open ticket whose
-    needs no machine has all of. The question is taken away when it no longer holds, such as when a machine
-    gets the need, or the ticket's needs change. Told once is kept, so the same need is not asked again."""
+    needs no machine has all of, and only once every machine that is on has said so. The question is taken
+    away when it no longer holds, such as when a machine gets the need, or the ticket's needs change. Told
+    once is kept, so the same need is not asked again."""
     every = machines(store)
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         project = row['id']
@@ -466,6 +492,9 @@ def tell_needs(store: Store) -> None:
                     store.run('DELETE FROM asks WHERE id = ?', ask['id'])
                     store.tell(project, 'asks')
             for key, words in wanted.items():
+                # One that stands stays, also while a machine that starts again is asked again.
+                if not any(m['on'] for m in every) or _still_asked(every, words):
+                    continue
                 _ask_needs(store, project, key, words)
 
 

@@ -51,7 +51,8 @@ def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
 
     @hub.get('/api/health')
     def health() -> Row:
-        return {'ok': True}
+        # The version says the commit it runs (build_version.py): `make deploy-dev` checks it.
+        return {'ok': True, 'version': __version__}
 
     @hub.post('/api/sign-in')
     def sign_in(told: Json, request: Request) -> JSONResponse:
@@ -120,9 +121,9 @@ def _share_routes(hub: FastAPI, store: Store, door: Door) -> None:
     """The owner's pie: the share of each project (see shares.py)."""
     owner = _owner(door)
 
-    @hub.put('/api/projects/{project}/share')
-    def share(project: str, told: Json, who: Who = owner) -> Row:
-        shares.set_by(store, who, project, only(told, {'share': float}).get('share'))
+    @hub.put('/api/shares')
+    def divide(told: Json, who: Who = owner) -> Row:
+        shares.divide(store, who, only(told, {'shares': dict}).get('shares'))
         return {'shares': floor_handout.report(store)}
 
 
@@ -431,7 +432,8 @@ def _screen_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def add_entry(project: str, id: str, body: Json, who: Who = person) -> Row:
         return {'id': screens.put_entry(store, who, project, id, body)}
 
-    @hub.delete('/api/projects/{project}/screens/{id}/entries/{entry}')
+    # an entry's id may hold slashes, such as a link's address (KAI-140)
+    @hub.delete('/api/projects/{project}/screens/{id}/entries/{entry:path}')
     def remove_entry(project: str, id: str, entry: str, who: Who = owner) -> Row:
         screens.remove_entry(store, who, project, id, entry)
         return {'ok': True}

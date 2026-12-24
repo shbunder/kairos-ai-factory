@@ -71,7 +71,7 @@ def test_lines_the_hub_missed_come_before_the_next_ones(
 
 def settled_cost(it: Floor, id: str) -> float:
     """What the session costs once nothing more arrives for a moment: the start of the stand-in adds once."""
-    seen, since = it.session(id)['cost'], time.monotonic()
+    seen, since = until(lambda: it.session(id)['cost'], wait=60), time.monotonic()
     while time.monotonic() - since < 1.5:
         time.sleep(0.1)
         if (cost := it.session(id)['cost']) != seen:

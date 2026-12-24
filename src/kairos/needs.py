@@ -3,6 +3,7 @@
 A need is one plain word: a system (`macos`, `linux`) or the name of a program (`xcodebuild`, `docker`).
 Work starts only on a machine that has every need of its ticket. The hub knows no list of needs: the words in
 use are those that the projects and tickets name. Only the error type is shared, so the runner may import it.
+The one word that names nothing is `any`: a ticket with it runs on any machine, whatever its area needs.
 """
 
 import platform
@@ -14,6 +15,7 @@ from typing import Any
 from kairos.errors import Refused
 
 WORD = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,63}')  # a plain name: no path, no space, no shell sign
+ANY = 'any'  # said in place of needs: any machine will do. No machine is asked for it
 MOST = 20  # needs of one ticket, or of one area
 TOTAL = 500  # words in use in all: a machine is asked about no more, and its answer lists no more
 
@@ -30,6 +32,8 @@ def check(words: Any) -> None:
             'A need is a plain name: a system such as linux or macos, or a program such as docker. It has no'
             f' spaces, slashes or dots at the ends, and there are at most {MOST}.'
         )
+    if ANY in words and len(words) > 1:
+        raise Refused(f'The need {ANY} stands alone: it says that any machine will do.')
 
 
 def check_areas(areas: Any) -> None:
@@ -42,11 +46,15 @@ def check_areas(areas: Any) -> None:
 
 def of(settings: Mapping[str, Any], ticket: Mapping[str, Any]) -> list[str]:
     """What a ticket needs: its own needs, when it has any, else the needs of its area. A ticket's own needs
-    take the place of its area's, they do not add to them."""
-    own = list(ticket.get('needs') or [])
-    if own:
-        return own
-    return list((settings.get('areas') or {}).get(ticket.get('area') or '', []))
+    take the place of its area's, they do not add to them. `any` is no need: nothing is left of it here."""
+    words = ticket.get('needs') or (settings.get('areas') or {}).get(ticket.get('area') or '', [])
+    return [word for word in words if word != ANY]
+
+
+def said(settings: Mapping[str, Any], ticket: Mapping[str, Any]) -> bool:
+    """Whether somebody said where a ticket can run: it has needs of its own (`any` too), or its area is
+    listed in the project's areas. One listed with no needs says any machine; one not listed says nothing."""
+    return bool(ticket.get('needs')) or (ticket.get('area') or '') in (settings.get('areas') or {})
 
 
 def in_use(store: Any) -> list[str]:
@@ -54,9 +62,12 @@ def in_use(store: Any) -> list[str]:
     words: set[str] = set()
     for row in store.all('SELECT settings FROM projects'):
         words |= {word for ws in (row['settings'].get('areas') or {}).values() for word in ws}
+        for spec in (row['settings'].get('phases') or {}).values():  # a command step names its own needs
+            steps = spec.get('steps', [spec])
+            words |= {word for step in steps for word in step.get('needs') or []}
     for row in store.all('SELECT needs FROM tickets WHERE needs != ?', '[]'):
         words |= set(row['needs'])
-    return sorted(word for word in words if plain(word))[:TOTAL]
+    return sorted(word for word in words if plain(word) and word != ANY)[:TOTAL]
 
 
 def system_word() -> str:

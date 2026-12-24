@@ -1,4 +1,4 @@
-.PHONY: check fmt test install back land
+.PHONY: check fmt test install back land deploy-dev deploy-prod
 
 check: ## everything that must pass
 	uv run ruff format --check src tests plugin scripts
@@ -25,3 +25,9 @@ land: ## puts reviewed branches on main: merged onto the newest main, checked, p
 
 back: ## puts the version before the last install back, and starts it again; the data stays as it is
 	python3 scripts/install.py back
+
+deploy-dev: ## the newest commit of origin/main on the dev hub: built, started, answered; the hub from before comes back when it fails
+	python3 scripts/deploy.py dev
+
+deploy-prod: ## owner only, by hand: the image dev runs goes live, and the runner here is put on the same commit (ARGS="--wait 10 --go-on")
+	python3 scripts/deploy.py prod $(ARGS)

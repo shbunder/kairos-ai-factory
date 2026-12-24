@@ -27,6 +27,7 @@ def prompt(store, settings: dict, role: str) -> str:
 
 def test_a_reviewer_opens_with_its_own_work_and_both_ways_to_end(store, project: str) -> None:
     ticket(store, project, 'built')
+    store.set('projects', {'id': project}, flow='old')  # on phases of steps: see test_flow_repairs.py
     settings = projects.get(store, project)['settings']
     text = prompt(store, settings, 'reviewer')
     assert text.startswith('This session judges what is on the branch for T-1.')
@@ -63,6 +64,7 @@ def test_a_session_with_no_role_is_not_told_it_judges(store, project: str) -> No
 
 def test_other_names_for_states_and_agents_get_the_right_words(store, project: str) -> None:
     ticket(store, project, 'built')
+    store.set('projects', {'id': project}, flow='old')
     settings = copy.deepcopy(projects.get(store, project)['settings'])
     settings['workers'] = {'ready': 'coder', 'building': 'coder', 'built': 'checker'}
     for state in settings['states']:

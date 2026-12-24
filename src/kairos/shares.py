@@ -1,6 +1,6 @@
 """The shares of the projects: the owner divides 100% over them. A new project gets an equal part, an
 archived one
-gives its part back, and changing one changes the others in proportion. Who gets the next place is decided in
+gives its part back, and the others move in proportion. Who gets the next place is decided in
 `floor/handout.py`, which reads the shares from here."""
 
 from typing import Any
@@ -39,18 +39,20 @@ def give(store: Store, project: str, share: float) -> None:
         store.set('projects', {'id': id}, share=value)
 
 
-def set_by(store: Store, who: Who, project: str, share: Any) -> dict[str, float]:
-    """The owner's change of one project's share. Only the owner: the pie is theirs to divide."""
-    who.may_use(project)
+def divide(store: Store, who: Who, told: Any) -> dict[str, float]:
+    """The owner divides the whole pie at once: the share of every project that is not archived, 100% in all.
+    Only the owner: the pie is theirs to divide. Told whole, so that what the page shows is what is kept."""
     who.only_owner('divide the shares of the projects')
-    if type(share) not in (int, float) or not 0 <= share <= TOTAL:
+    if type(told) is not dict or any(
+        type(s) not in (int, float) or not 0 <= s <= TOTAL for s in told.values()
+    ):
         raise Refused('A share is a number from 0 to 100, in percent.')
-    if project not in of(store):
-        raise Refused(f'The project {project} is archived, or is not there: it has no share.', 409)
-    # with one project, any other share would not add up to 100
-    if len(of(store)) == 1 and float(share) != TOTAL:
-        raise Refused('With one project it has the whole pie: 100%.')
+    if set(told) != set(of(store)):
+        raise Refused('The projects changed meanwhile. Look at them again, then divide the work.', 409)
+    if abs(sum(told.values()) - TOTAL) > 0.01:
+        raise Refused(f'The shares make {sum(told.values()):g}% in all. They must make 100%.')
     with store.change():
-        give(store, project, float(share))
+        for id, share in told.items():
+            store.set('projects', {'id': id}, share=float(share))
     store.tell('', 'projects')
     return of(store)

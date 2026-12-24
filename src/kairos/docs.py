@@ -146,7 +146,7 @@ def search(store: Store, who: Who, words: str, project: str = '') -> list[Row]:
         "SELECT search.project, kind, ref, search.title, COALESCE(t.state, '') AS state,"
         " snippet(search, 4, '', '', '…', 18) AS part FROM search"
         " LEFT JOIN tickets t ON kind = 'ticket' AND t.project = search.project AND t.key = ref"
-        ' WHERE search MATCH ? ORDER BY rank LIMIT 60',
+        ' WHERE search MATCH ? ORDER BY rank',  # every hit: a cut would lose one project's (KAI-57)
         query,
     )
     return [r for r in rows if (not project or r['project'] == project) and who.sees(r['project'])][:30]

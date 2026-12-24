@@ -148,6 +148,16 @@ def leaving(store: Store, id: str) -> bool:
     return last is not None and last['kind'] == 'stop' and last['state'] != 'failed'
 
 
+def stop_failed(store: Store, id: str) -> bool:
+    """The last thing it was sent is a stop the machine could not give: it is not known to have stopped."""
+    last = store.one(
+        "SELECT kind, state FROM jobs WHERE session = ? AND kind IN ('start', 'say', 'stop')"
+        ' ORDER BY rowid DESC LIMIT 1',
+        id,
+    )
+    return last is not None and last['kind'] == 'stop' and last['state'] == 'failed'
+
+
 WHY = 4000  # signs of why a session is over: the page gets it with every session of the list
 
 

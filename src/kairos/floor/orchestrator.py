@@ -33,7 +33,7 @@ from kairos import (
 )
 from kairos.errors import Refused, missing
 from kairos.floor import phases
-from kairos.floor.ceilings import _check_day
+from kairos.floor.ceilings import _check_day, room_reason
 from kairos.floor.machines import machines
 from kairos.floor.place import _add_session, _check_agent, _pick_machine, _place
 from kairos.floor.rules import _plan_holds
@@ -216,8 +216,9 @@ class Taken(Exception):
 
 def never_hears(store: Store, ask: Row) -> str:
     """Why nobody can ever hear this answer; '' when a session or the orchestrator can still hear it. Only a
-    session on a schedule that is over, or one whose machine left the factory, is such: the next one of its
-    line is another session, and it gets no answers."""
+    session that is over is such, when it was on a schedule (the next one of its line is another session, and
+    gets no answers) or its ticket is closed (no next one starts), or one whose machine left the factory. A
+    session at work hears it, also when its ticket is closed already."""
     if ask['session'] is None:
         return ''
     one = store.one('SELECT * FROM sessions WHERE id = ? AND ours = 1', ask['session'])
@@ -225,8 +226,11 @@ def never_hears(store: Store, ask: Row) -> str:
         return ''  # nobody waits for it, or the orchestrator hears it in its conversation
     if one['away'] and _left(store, one['machine']):
         return 'Its machine no longer works for the factory, so no session hears it.'
-    if one['state'] in OVER and one['schedule'] is not None and _has_now(store, one) is None:
+    over = one['state'] in OVER and _has_now(store, one) is None
+    if over and one['schedule'] is not None:
         return 'The session that asked is on a schedule and is over: its next one comes at its time.'
+    if over and ask['ticket'] in tickets.closed_keys(store, ask['project']):
+        return 'The ticket is closed and its session is over, so no session hears this answer.'
     return ''
 
 
@@ -251,7 +255,7 @@ def hear_answer(store: Store, who: Who, ask: Row) -> str:
         return 'nobody'
     one = store.one('SELECT * FROM sessions WHERE id = ? AND ours = 1', ask['session'])
     if one is None:  # Kairos asked, or somebody at work by hand: nobody waits for it
-        store.set('asks', {'id': ask['id']}, told=1)
+        _keep_for_nobody(store, ask)
         return 'nobody'
     name, words = 'The owner', ask['answer']
     if who.invited:  # on one line, so no part of it can look like the owner's
@@ -284,6 +288,17 @@ def hear_answer(store: Store, who: Who, ask: Row) -> str:
     return 'kept'
 
 
+def _keep_for_nobody(store: Store, ask: Row) -> None:
+    """An answer Kairos brings to no session. Where the one that asked is over and no next one comes, a job
+    that nobody takes keeps it, so that its card says so. One still at work by hand reads it by itself."""
+    with store.change():
+        store.set('asks', {'id': ask['id']}, told=1)
+        one = store.one('SELECT * FROM sessions WHERE id = ?', ask['session'])
+        if one and one['state'] in OVER and _no_next(ask, one):
+            job = _job(store, one['machine'], 'kept', one['id'], {}, state=hearing.MISSED)
+            store.set('asks', {'id': ask['id']}, job=job)
+
+
 def answer_card(store: Store, who: Who, id: str, text: str) -> Row:
     """One click on a question's card. It is one step of the database: whether anybody can ever hear the
     answer is looked at first, and only then the answer, the owner's decision, its line in what happened and
@@ -312,6 +327,11 @@ def _reach(store: Store, who: Who, ask: Row) -> None:
         raise Taken(why)
     if ask['told']:
         return
+    one = store.one('SELECT * FROM sessions WHERE id = ? AND ours = 1', ask['session'])
+    # Over, and no other session has the ticket now to hear it: then the one that asked would be woken up.
+    wakes = one if one and one['state'] in OVER and _has_now(store, one) is None else None
+    if wakes and (why := room_reason(store, who, wakes)):
+        raise Taken(why)  # it would start a builder past its most: not kept to wait for room (KAI-31)
     try:
         hear_answer(store, who, ask)
     except Refused as failed:  # waking it really failed
@@ -320,17 +340,30 @@ def _reach(store: Store, who: Who, ask: Row) -> None:
 
 def on_its_way(store: Store, who: Who, project: str = '') -> list[Row]:
     """The answers on their way that the card shows, each with what it waits for now: read from its job and
-    its session as they are, so that it never says what has changed already."""
+    its session as they are, so that it never says what has changed already. `nobody`: no session waits for it
+    any more, and none comes that hears it; it is kept all the same."""
     out = []
     for ask in asks.on_its_way(store, who, project):
         job = store.one('SELECT * FROM jobs WHERE id = ?', ask['job']) if ask['job'] else None
-        out.append({**ask, 'waits': _waits(store, ask, job)})
+        one = store.one('SELECT * FROM sessions WHERE id = ?', ask['session']) if ask['session'] else None
+        nobody = _missed(job) and one is not None and _no_next(ask, one)
+        out.append({**ask, 'nobody': nobody, 'waits': '' if nobody else _waits(store, ask, job, one)})
     return out
 
 
-def _waits(store: Store, ask: Row, job: Row | None) -> str:
-    one = store.one('SELECT * FROM sessions WHERE id = ?', ask['session']) if ask['session'] else None
-    if job is not None and job['state'] in (hearing.MISSED, hearing.MAYBE):  # its session is over
+def _missed(job: Row | None) -> bool:
+    """Its session is over, and did not surely hear it."""
+    return job is not None and job['state'] in (hearing.MISSED, hearing.MAYBE)
+
+
+def _no_next(ask: Row, one: Row) -> bool:
+    """Whether no session comes after this one to hear what it missed: it has no ticket, and is not the
+    orchestrator. See `gather` in hearing.py."""
+    return not ask['ticket'] and not one['ticket'] and not is_lead(one)
+
+
+def _waits(store: Store, ask: Row, job: Row | None, one: Row | None) -> str:
+    if _missed(job):
         who = (
             f'the next session on {ask["ticket"]} hears it'
             if ask['ticket']

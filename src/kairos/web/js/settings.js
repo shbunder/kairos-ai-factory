@@ -1,5 +1,6 @@
 // Settings: of the factory (look, machines, keys) and of one project (states, limits, who works).
 import { html, Strip, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast } from './lib.js';
+import { newest, changed } from './mine.js';
 import { Machines } from './home.js';
 import { Schedule } from './schedule.js';
 import { Pages } from './screens.js';
@@ -128,7 +129,9 @@ function Workers({ project, s, set, machines }) {
   const add = () => { if (free) { set({ ...s, agents: [...s.agents, { id, name: name.trim(), at_once: 0 }] }); setName(''); } };
   // The place outside a machine, as the runners say it is called: the factory names none.
   const outside = machines.flatMap((m) => Object.values(m.report?.where || {}).filter((w) => w.far).map((w) => w.place))[0] || 'a place outside the machine';
-  return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">The orchestrator hands the tickets to the others and takes none itself. Every other session is one run of one agent on one ticket. Model: a name Claude Code knows, such as sonnet or opus; empty is what that machine uses.</p>
+  // What an empty Model comes to, per machine that says so.
+  const models = machines.filter((m) => m.report?.agents).map((m) => `${m.report.model === '' ? 'none chosen, so Claude Code decides' : m.report.model || 'not reported'} on ${m.name}`).join(', ');
+  return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">The orchestrator hands the tickets to the others and takes none itself. Every other session is one run of one agent on one ticket. Model: a name Claude Code knows, such as sonnet or opus; empty is the model chosen in Claude Code on the machine it runs on${models ? `: ${models}` : ''}.</p>
     <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Works with</th><th>At once</th><th>Model</th><th>Outside the machine</th><th></th><th></th></tr></thead><tbody>${s.agents.map((one) => html`<tr key=${one.id}>
       <td><input class="field" style="width:150px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
       <td>${worksOffered(machines, one.runs) && html`<select class="field" style="width:130px" aria-label=${`Coding agent of ${one.name}`} value=${one.runs || ''} onChange=${(e) => change(one, { runs: e.target.value })}><option value="">As the project</option>${[...new Set([...programs(machines), one.runs].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select>`}</td>
@@ -149,20 +152,28 @@ const number = (typed) => (typed === '' ? '' : Number(typed));
 const PARTS = [['', 'Project'], ['agents', 'Agents'], ['flow', 'Flow'], ['pages', 'Pages']];
 
 export function ProjectSettings({ project, overview, refresh, part }) {
-  const [s, set] = useState(project.settings);
-  const [about, setAbout] = useState(project.about);
-  const [repo, setRepo] = useState(project.repo);
+  // `from`: as the hub has it. `mine`: the same with what was changed on this page and not saved yet.
+  const theirs = { about: project.about, repo: project.repo, settings: project.settings };
+  const [{ from, mine }, keep] = useState({ from: theirs, mine: theirs });
+  const { about, repo, settings: s } = mine;
+  const change = (fields) => keep((old) => ({ ...old, mine: { ...old.mine, ...fields } }));
+  const set = (settings) => change({ settings });
   const [busy, setBusy] = useState(false);
-  useEffect(() => { set(project.settings); setAbout(project.about); setRepo(project.repo); }, [project.id]);
+  // What was changed elsewhere shows here too, and is never sent back as it was before.
+  useEffect(() => keep((old) => ({ from: theirs, mine: newest(old.from, old.mine, theirs) })), [JSON.stringify(theirs)]);
   const put = (name) => (e) => set({ ...s, [name]: e.target.value });
   const limit = (state, n) => { const at_most = { ...s.at_most }; if (n) at_most[state] = Number(n); else delete at_most[state]; set({ ...s, at_most }); };
   const worker = (state, role) => set({ ...s, workers: { ...s.workers, [state]: role } });
   const save = async () => {
+    const settings = changed(from.settings, { ...s, builder_starts_per_ticket: number(s.builder_starts_per_ticket), sessions_per_day: number(s.sessions_per_day), reserve: number(s.reserve) || 0, schedule_lines: number(s.schedule_lines) || 0, schedule_dollars: number(s.schedule_dollars) || 0 });
+    const body = { ...changed({ about: from.about, repo: from.repo }, { about, repo }), ...(Object.keys(settings).length ? { settings } : {}) };
+    if (!Object.keys(body).length) { toast.say('Nothing was changed here'); return; }
     setBusy(true);
-    const kept = await act('PATCH', `projects/${project.id}`, { about, repo, settings: { ...s, builder_starts_per_ticket: number(s.builder_starts_per_ticket), sessions_per_day: number(s.sessions_per_day), reserve: number(s.reserve) || 0, schedule_lines: number(s.schedule_lines) || 0, schedule_dollars: number(s.schedule_dollars) || 0 } });
+    const kept = await act('PATCH', `projects/${project.id}`, body);
     if (kept) {
       const took = kept.repo !== repo;
-      setRepo(kept.repo);
+      const now = { about: kept.about, repo: kept.repo, settings: kept.settings };
+      keep((old) => ({ from: now, mine: newest(mine, old.mine, now) })); // what was typed while it was saved stays
       toast.say(took ? 'Saved, without the sign-in that stood in an address. End it at the repository\'s server.' : 'Saved', took ? 'trouble' : '');
     }
     refresh(); setBusy(false);
@@ -170,8 +181,8 @@ export function ProjectSettings({ project, overview, refresh, part }) {
   const at = PARTS.some(([id]) => id === part) ? part : '';
   return html`<div class="head"><${Strip} label="Settings" open=${at}>${PARTS.map(([id, title]) => html`<a key=${id} class="tab ${at === id ? 'on' : ''}" aria-current=${at === id ? 'page' : undefined} href=${`/p/${project.id}/settings${id && `/${id}`}`}>${title}</a>`)}<//>${at !== 'pages' && html`<button class="btn main-act" disabled=${busy} onClick=${save}>Save</button>`}</div><div class="scroll"><div class="page"><div class="form ${['agents', 'flow'].includes(at) ? 'roomy' : ''}">
     ${at === 'pages' && html`<${Pages} project=${project} />`}
-    ${at === '' && html`    <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => setAbout(e.target.value)} /></label>
-    <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => setRepo(e.target.value)} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
+    ${at === '' && html`    <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => change({ about: e.target.value })} /></label>
+    <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => change({ repo: e.target.value })} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
     <${Setup} project=${project} machines=${overview.machines} />
     <label class="lab"><span>What a session may do without asking</span><select class="field" value=${s.permission_mode} onChange=${put('permission_mode')}><option value="auto">Claude judges each step, and asks when unsure</option><option value="acceptEdits">Change files; ask for the rest</option><option value="manual">Ask for everything</option><option value="dontAsk">Only what is allowed; never ask</option><option value="plan">Plan only</option></select></label>
     <label class="lab"><span>Getting a fresh copy ready to work in</span><input class="field mono" placeholder="make setup" value=${s.setup} onInput=${put('setup')} /></label>

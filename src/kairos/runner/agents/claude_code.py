@@ -42,6 +42,7 @@ MARKETPLACE_NAME = 'kairos'
 PLUGIN = f'kairos@{MARKETPLACE_NAME}'
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}
 SIGNED_OUT = re.compile(r'/login|not logged in|authentication_error|oauth token', re.IGNORECASE)
+MODEL = re.compile(r'[\w.:][\w.:/@\[\]-]{0,199}')  # a model's name; never one that starts as an option does
 PLAN_USED = re.compile(r'usage limit|limit reached', re.IGNORECASE)  # the Claude plan has no room for it now
 
 
@@ -89,8 +90,8 @@ class ClaudeCode:
             command += ['--tools', READ_ONLY]
         if order.reads_only:
             command += ['--tools', CHALLENGER_TOOLS]
-        if order.model:
-            command += ['--model', order.model]
+        if model := order.model or machine_model(order.environment):
+            command += ['--model', model]
         return command
 
     def _settings(self, notes: Path, reads: bool = False) -> Row:
@@ -151,12 +152,13 @@ class ClaudeCode:
         # Such as when a program it left running in the background ends.
         origin = told.get('origin')
         own = isinstance(origin, dict) and origin.get('kind') == 'task-notification'
-        cost = float(told.get('total_cost_usd') or 0)
+        # A turn is over whatever shape the rest of the line has: one that is not told of holds its ticket.
+        counted, errors = told.get('total_cost_usd'), told.get('errors')
+        cost = float(counted) if isinstance(counted, (int, float)) else 0.0
         heard = Heard(turn_over=True, took=not went_wrong, own=own, cost=cost)
         if went_wrong:
-            why = str(
-                told.get('result') or '; '.join(map(str, told.get('errors') or [])) or told.get('subtype')
-            )
+            listed = '; '.join(map(str, errors)) if isinstance(errors, list) else str(errors or '')
+            why = str(told.get('result') or listed or told.get('subtype'))
             heard.lines.append({'kind': 'trouble', 'text': why})
             if SIGNED_OUT.search(why):
                 heard.trouble = 'Claude Code is signed out on this machine. Run: claude auth login'
@@ -185,6 +187,7 @@ class ClaudeCode:
             out['trouble'] = 'Claude Code is signed out on this machine. Run: claude auth login'
         if ends := login.get('loginExpiresAt'):
             out['signed_in_until'] = datetime.fromisoformat(ends).timestamp()
+        out['model'] = machine_model(env)  # '' too: the page then says that none is chosen
         if account := _account(login):
             out['account'] = account
         now = time.time()
@@ -241,6 +244,20 @@ TAKEN_FILES = 40  # the most files of main read for it: the memory files, their 
 SAY_BYTES = 2_000  # kept back from TAKEN_BYTES for the one closing sentence, which names what was left out
 
 
+def machine_model(environment: dict[str, str]) -> str:
+    """The model the person at this machine chose in their own Claude settings; '' when they chose none. A
+    session reads no settings (`--setting-sources ''`), and Claude Code then takes a small one without
+    saying so (KAI-339). So this one word is read here and given on the command line, and nothing else of that
+    file."""
+    folder = Path(environment.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
+    try:
+        told = json.loads((folder / 'settings.json').read_text())
+    except (OSError, ValueError):
+        return ''
+    model = told.get('model') if isinstance(told, dict) else None
+    return model if isinstance(model, str) and MODEL.fullmatch(model) else ''
+
+
 def _prompt_file(order: Order) -> Path:
     """The role text and the memory, in a file in the runner's own folder for the session (the notes), which
     is not in the session's folder. Not on the command line, where another user of the machine could read it
@@ -284,7 +301,8 @@ class _Taken:
     def __init__(self, main: Path, ref: str) -> None:
         self.main = main
         self.files: dict[str, str] = {}  # path -> object id, for each regular file of `ref`; a link is none
-        for line in _git(main, 'ls-tree', '-r', '-z', ref).split(b'\0'):
+        listed = _git(main, 'ls-tree', '-r', '-z', ref) if _has_commit(main, ref) else b''
+        for line in listed.split(b'\0'):
             if line:
                 meta, path = line.decode('utf-8', 'surrogateescape').split('\t', 1)
                 mode, kind, sha = meta.split()
@@ -369,6 +387,20 @@ class _Taken:
                 return self.expand(target, text, (*chain, target))
             return f'@{token} (left out: the memory text is full)'
         return f'@{token} (not loaded: not a file of main, or a loop, or too deep)'
+
+
+def _has_commit(main: Path, ref: str) -> bool:
+    """Whether `ref` names a commit of the runner's clone. A repository with no commit yet has no main to
+    read, and its sessions get no memory from it (KAI-193)."""
+    done = subprocess.run(
+        [*git_words(main), 'rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}'],
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        timeout=300,
+        check=False,
+        env=git_env(),
+    )
+    return done.returncode == 0
 
 
 def _git(main: Path, *words: str) -> bytes:

@@ -26,13 +26,14 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
         check_for_a_person(store, asked or who, project, ticket, session)
         settings = projects.get(store, project)['settings']
         theirs = store.one('SELECT * FROM sessions WHERE id = ?', session)
+        # Whose it is comes first: a member is told that it is somebody else's.
+        if who.session is None and who.bound:
+            _check_theirs(store, who, session, theirs)
         _check_can_have_one(who, project, theirs)
         if theirs and theirs['ours'] and theirs['ticket'] not in (None, key):
             raise Refused(
                 f'{theirs["ticket"]} is the ticket this session was started on, and it keeps it.', 409
             )
-        if who.session is None and who.bound:
-            _check_theirs(store, who, session, theirs)
         left = [] if theirs and theirs['ours'] else _held(store, session, project, key)
         if any(not who.sees(one['project']) for one in left):
             raise Refused('That session works on another project.', 403)
@@ -90,14 +91,15 @@ def _check_theirs(store: Store, who: Who, session: str, known: Row | None) -> No
 
 
 def _by_hand(store: Store, who: Who, project: str, session: str, known: Row | None) -> None:
-    """Keeps whose session this is: the key says so. On a computer of a member no machine of the factory may
-    see it, so it is known from here, and is at work as long as it has a ticket."""
+    """Keeps whose session this is: the key says so. On a computer no machine of the factory may see, so it is
+    known from here, and is at work as long as it has a ticket. The owner's own is known too, with no person
+    (`_check_theirs`): otherwise Who is at work would not show it."""
     person = who.people[0] if who.people else ''
     if known:
         store.set('sessions', {'id': session}, person=person)
         if not known['machine']:
             store.set('sessions', {'id': session}, state='working', updated=now())
-    elif person:
+    else:
         store.add(
             'sessions', id=session, project=project, machine='', name=who.name, state='working',
             person=person, started=now(), updated=now(),
@@ -112,6 +114,29 @@ def _held(store: Store, session: str, project: str, but: str) -> list[Row]:
         project,
         but,
     )
+
+
+UNSEEN = 30 * 60  # seconds: a claim by a session that nothing ever told about is kept this long, at most
+
+
+def free_unseen(store: Store) -> list[str]:
+    """One round: a ticket whose session is known only by its claim, as no machine and no hook of the plugin
+    ever told about it, is free again after UNSEEN seconds, and that session is over: it may never have been
+    there. This holds for everybody's, a member's too. A claim made just before the first report still holds.
+    One that tells later is at work again, and can claim again."""
+    freed = []
+    with store.change():
+        for row in store.all(
+            'SELECT project, key, session FROM tickets WHERE session IS NOT NULL AND updated <= ?'
+            ' AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = tickets.session'
+            " AND (s.ours = 1 OR s.machine != '' OR s.told_at > 0))",
+            now() - UNSEEN,
+        ):
+            release(store, row['project'], row['key'], row['session'])
+            _put_down(store, row['project'], row['key'])  # which ends a session nothing told about
+            store.tell(row['project'], 'sessions')
+            freed.append(row['key'])
+    return freed
 
 
 def release(store: Store, project: str, key: str, session: str) -> None:

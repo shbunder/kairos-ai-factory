@@ -60,7 +60,8 @@ DEFAULTS: Row = {
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
     # A state in progress with steps, each an agent or a command: they run in order, and when all succeed the
     # ticket goes on; a failure goes back (floor/phases.py). A state with one command and no steps is one
-    # command step. Only the owner sets it.
+    # command step. Only the owner sets it. A project that is added without them gets those that match its
+    # states and workers, see `_first_phases`.
     'phases': {},
     # Whether a ticket that is done must be on the main branch, as the machines see it. Off: its tickets need
     # not land. A project with a command in its phases never has to (see `must_land`).
@@ -200,7 +201,7 @@ def _check_workers(settings: Row) -> None:
             raise Refused(f'The orchestrator takes no tickets. Choose another agent for {state}.')
 
 
-PHASE_KEYS = {'command', 'minutes', 'where', 'branch', 'to', 'back', 'one_at_a_time'}
+PHASE_KEYS = {'command', 'minutes', 'where', 'branch', 'to', 'back', 'one_at_a_time', 'needs'}
 COMMAND_KEYS = PHASE_KEYS - {'back'}  # what one command step says of itself; `back` is the phase's
 OLD_FLOW, STEPS_FLOW = (
     'old',
@@ -225,6 +226,39 @@ def steps_of(spec: Row) -> list[Row]:
     if STEPS in spec:
         return list(spec[STEPS])
     return [{'kind': 'command', **{k: v for k, v in spec.items() if k != 'back'}}]
+
+
+def agent_phases(settings: Row) -> dict[str, Row]:
+    """A phase for each state in progress that has an agent: that agent is its one step. A failure goes back
+    to the state in progress with an agent before it; the first one goes back to itself, so its agent works it
+    again."""
+    out: dict[str, Row] = {}
+    back = ''
+    for state in settings['states']:
+        id = state['id']
+        if state['column'] == 'active' and settings['workers'].get(id):
+            out[id] = {STEPS: [{'kind': 'agent'}], 'back': back or id}
+            back = id
+    return out
+
+
+def _first_phases(settings: Row) -> dict[str, Row]:
+    """The phases of a project whose owner has set none. A state whose ticket only the owner moves on or back
+    has none: there the owner does it."""
+    out = {}
+    for state, spec in agent_phases(settings).items():
+        try:
+            _check_phases({**settings, 'phases': {state: spec}})
+        except Refused:
+            continue
+        out[state] = spec
+    return out
+
+
+def _workers_now(workers: Row) -> Row:
+    """A project with no agent for the state after building gets the reviewer, as a new one has. Nobody on
+    purpose is '' and stays so."""
+    return {'built': DEFAULTS['workers']['built'], **workers}
 
 
 def must_land(settings: Row) -> bool:
@@ -272,8 +306,8 @@ def _check_phase_spec(state: str, spec: Any) -> None:
         return _check_steps(state, spec)
     if not isinstance(spec, dict) or set(spec) - PHASE_KEYS:
         raise Refused(
-            "A phase's command has these settings only: command, minutes, where, branch, to, back and"
-            ' one_at_a_time.'
+            "A phase's command has these settings only: command, minutes, where, branch, to, back,"
+            ' one_at_a_time and needs.'
         )
     _check_command(state, {k: v for k, v in spec.items() if k != 'back'})
 
@@ -335,6 +369,9 @@ def _check_command(state: str, spec: Row) -> None:
         raise Refused(f'The branch that the command of {state} moves is the name of a branch, or nothing.')
     if type(spec.get('one_at_a_time')) is not bool:
         raise Refused(f'Whether one {state} runs at a time is yes or no.')
+    # the machine must have these as well as the ticket's needs: the same words (see needs.py)
+    if 'needs' in spec:
+        needs.check(spec['needs'])
 
 
 def _owners_rules(who: Who, before: Row, after: Row, new: bool = False) -> None:
@@ -359,7 +396,9 @@ def _owners_rules(who: Who, before: Row, after: Row, new: bool = False) -> None:
         who.only_owner('say which states only the owner moves tickets to')
 
 
-def _settings(who: Who, given: Row, before: Row, new: bool = False) -> Row:
+def _settings(who: Who, given: Row, before: Row, new: bool = False, follow: bool = False) -> Row:
+    """The settings as they are after this. `follow`: its phases are those that match its states and workers,
+    and stay so; nobody set them, so it is no change of the owner's."""
     unknown = set(given) - set(DEFAULTS)
     if unknown:
         raise Refused(f'Unknown settings: {", ".join(sorted(unknown))}. Known: {", ".join(DEFAULTS)}.')
@@ -370,12 +409,15 @@ def _settings(who: Who, given: Row, before: Row, new: bool = False) -> Row:
     check_states(merged['states'])
     _check_agents(merged['agents'])
     _check_workers(merged)
+    if follow:
+        merged['workers'] = _workers_now(merged['workers'])
+        merged['phases'] = _first_phases(merged)
     _check_phases(merged)
     if merged['permission_mode'] not in ('auto', 'acceptEdits', 'manual', 'plan', 'dontAsk'):
         raise Refused(
             'permission_mode is auto, acceptEdits, manual, plan or dontAsk. Kairos never skips them all.'
         )
-    _owners_rules(who, before, merged, new)
+    _owners_rules(who, before, {**merged, 'phases': before['phases']} if follow else merged, new)
     return merged
 
 
@@ -394,7 +436,14 @@ def create(
     if repo and (other := by_repo(store, repo)):
         raise Refused(f'That repository already belongs to the project {other["id"]}.', 409)
     prefix = re.sub(r'[^A-Z]', '', name.upper())[:4] or id[:3].upper()
-    chosen = _settings(who, settings or {}, {**DEFAULTS, 'prefix': prefix}, new=True)
+    given_settings = settings or {}
+    chosen = _settings(
+        who,
+        given_settings,
+        {**DEFAULTS, 'prefix': prefix},
+        new=True,
+        follow='phases' not in given_settings,
+    )
     with store.change():
         # A project that is added starts on phases of steps; only one that was there before is changed over.
         store.add(
@@ -441,7 +490,9 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         k: v for k, v in changes.items() if k in ('name', 'about', 'repo', 'archived') and v is not None
     }
     if changes.get('settings'):
-        fields['settings'] = _settings(who, changes['settings'], project['settings'])
+        fields['settings'] = _settings(
+            who, changes['settings'], project['settings'], follow=_follows(project, changes['settings'])
+        )
         _states_in_use(store, id, fields['settings']['states'])
         _agents_in_use(store, id, fields['settings'])
     if 'repo' in fields:
@@ -459,6 +510,16 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
             _note_main(store, who, id, project['settings'], fields.get('settings', project['settings']))
         store.tell('', 'projects')
     return get(store, id)
+
+
+def _follows(project: Row, given: Row) -> bool:
+    """Whether the phases of this project go along with a change of its states or workers: it is on phases of
+    steps, they are still those that matched, and the change says no others. The page sends them all."""
+    settings = project['settings']
+    phases = settings['phases']
+    if project['flow'] != STEPS_FLOW or given.get('phases', phases) != phases:
+        return False
+    return phases == _first_phases(settings)
 
 
 def _move_share(store: Store, id: str, project: Row, fields: Row) -> None:
@@ -507,10 +568,7 @@ def get(store: Store, id: str) -> Row:
     # The name before builder starts: the number a project has stays as it is.
     if 'sessions_per_ticket' in kept:
         kept.setdefault('builder_starts_per_ticket', kept['sessions_per_ticket'])
-    # An old project with no agent for the state after building gets the reviewer, as a new one has. Nobody on
-    # purpose is '' and stays so.
-    workers = dict(kept.get('workers', DEFAULTS['workers']))
-    workers.setdefault('built', DEFAULTS['workers']['built'])
+    workers = _workers_now(kept.get('workers', DEFAULTS['workers']))
     settings = {**DEFAULTS, **kept, 'workers': workers}
     settings['agents'] = _agents_now(settings['agents'])
     return {**row, 'settings': {name: settings[name] for name in DEFAULTS}}
@@ -543,6 +601,11 @@ def counted(n: int, what: str) -> str:
 def overview(store: Store, who: Who) -> list[Row]:
     """Every project this key may see, with how many tickets stand where and how many questions wait."""
     out = []
+    # The place of each project in the order they were made, from 0: the page gives it a colour by that, and
+    # keeps it, whatever is archived or renamed.
+    made = {
+        row['id']: n for n, row in enumerate(store.all('SELECT id FROM projects ORDER BY created, rowid'))
+    }
     for row in store.all('SELECT * FROM projects WHERE archived = 0 ORDER BY name'):
         if not who.sees(row['id']):
             continue
@@ -571,6 +634,7 @@ def overview(store: Store, who: Who) -> list[Row]:
         out.append(
             {
                 **project,
+                'number': made[row['id']],
                 'counts': counts,
                 'active': active,
                 'asks': (waiting or {})['n'],

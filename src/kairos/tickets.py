@@ -135,7 +135,8 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     settings = here.settings
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
-        ' assignee, unproven, position, version, updated, stopped, needs FROM tickets WHERE project = ?'
+        ' assignee, unproven, position, version, updated, stopped, needs, phase_steps FROM tickets'
+        ' WHERE project = ?'
         ' ORDER BY position, key',
         project,
     )
@@ -148,13 +149,21 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     }
     return [
         {
-            **row,
+            **{name: value for name, value in row.items() if name != 'phase_steps'},
+            'step': _step(row),
             'waits_for': open_blockers(store, project, row, here=here),
             'at_ceiling': full.get(row['key'], 0),
             'has': crew.has(store, settings, row, live.get(row['session'])),
         }
         for row in rows
     ]
+
+
+def _step(row: Row) -> int:
+    """Which step of its state's phase the ticket is at, from 0. What was kept for another state counts
+    for nothing."""
+    kept = row['phase_steps'] or {}
+    return int(kept.get('at', 0)) if kept.get('state') == row['state'] else 0
 
 
 def builder_roles(settings: Row) -> set[str]:
@@ -276,23 +285,28 @@ def enters(
     new: bool = False,
     history: bool = False,
     room: bool = True,
+    passes: bool = False,
 ) -> None:
     """The one check for a ticket that enters `state`: an add (`new`), a move, a start or a claim (`now_in`
     is where it stands). `who`: whoever it is for; when Kairos moves it for a session, that session.
 
     - Only the owner moves a ticket into a state that is the owner's, and only the owner passes over one.
     - Nobody adds a ticket in a closed state, and a state with a limit takes no more than that, for a move
-      or an add. A session Kairos started adds in the first state only.
+      or an add. Work in progress that goes back to an earlier state in progress is not new, so the limit
+      does not hold it: that state can be over its limit, and nothing new enters until it is under it again.
+      A session Kairos started adds in the first state only.
     `history`: the ticket comes from an earlier board, and a person brings it in as it stood: no closed-state
     or limit rule for that import.
-    `room`: off where the caller checks the limit itself, such as a start that says why not."""
+    `room`: off where the caller checks the limit itself, such as a start that says why not.
+    `passes`: Kairos gives up what nobody took up (`schedule.give_up`): that goes past every state without
+    being in one, so a state between that is the owner's does not hold it. The state it goes to still does."""
     settings = projects.get(store, project)['settings']
     states = settings['states']
     ids = [s['id'] for s in states]
     target = states[ids.index(state)]
     if target.get('owner') and not (history and who.by_hand):
         who.only_owner(f'add a ticket in {state}' if new else f'move a ticket to {target["title"]}')
-    if not new and not who.owner:
+    if not new and not who.owner and not passes:
         lo, hi = sorted((ids.index(now_in), ids.index(state)))
         for passed in states[lo + 1 : hi]:
             if passed.get('owner'):
@@ -305,8 +319,15 @@ def enters(
         raise Refused(f'Nobody adds a ticket in {target["title"]}, which is closed.', 403)
     if new and session and state != ids[0] and not _is_lead(store, who):
         raise Refused(f'A session adds a ticket in {states[0]["title"]} only.', 403)
-    if room and ((not new and target['column'] == 'active') or (new and not imported)):
+    comes_back = not new and _comes_back(states, now_in, state)
+    if room and not comes_back and ((not new and target['column'] == 'active') or (new and not imported)):
         _room(store, project, settings, state, key)
+
+
+def _comes_back(states: list[Row], now_in: str, state: str) -> bool:
+    """Whether this move takes work in progress back to an earlier state in progress."""
+    active = [s['id'] for s in states if s['column'] == 'active']
+    return now_in in active and state in active[: active.index(now_in)]
 
 
 def _next_key(store: Store, project: str, prefix: str) -> str:
@@ -367,9 +388,14 @@ def state_full(store: Store, project: str, settings: Row, state: str, key: str =
     if len(here) < most:
         return ''
     title = next(s['title'] for s in settings['states'] if s['id'] == state)
-    if not here:
+    if most < 1:
         return f'{title} takes no tickets: its limit in the project settings is {most}.'
     now_in = ', '.join(row['key'] for row in here)
+    if len(here) > most:  # work was sent back to it
+        return (
+            f'{title} is full: at most {most}, now {len(here)}: {now_in}. {len(here) - most + 1} of them have'
+            ' to move on before another one enters.'
+        )
     return f'{title} is full: at most {most}, now {now_in}. One of them has to move on first.'
 
 

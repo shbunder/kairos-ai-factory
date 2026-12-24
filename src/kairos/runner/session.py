@@ -5,8 +5,10 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
+import traceback
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -25,7 +27,16 @@ PROGRAM = 'program'  # in its notes while its program runs: the number of that
 COUNTED = 'counted'  # in its notes: the total the agent counted for the session at its last turn's end
 PENDING = 'given.json'  # in its notes: the messages given that are not over yet, and what was read of them
 
+UNREADABLE = 'What the program said could not be read any more, so the runner ended it.'
+
 type Tell = Callable[[str, Row], str]
+type Fault = Callable[[BaseException], None]
+
+
+def _to_log(problem: BaseException) -> None:
+    """The kind of a fault and where it was, not its words: these may hold a key."""
+    at = traceback.extract_tb(problem.__traceback__)[-1:]
+    print(f'kairos: {type(problem).__name__} at {at}', file=sys.stderr, flush=True)
 
 
 def turn_amount(counted: float, total: float) -> float:
@@ -55,13 +66,17 @@ class Given:
 
 
 class Running:
-    """`tell` reports to the hub and answers the state the session is in now."""
+    """`tell` reports to the hub and answers the state the session is in now. `fault` puts an error in this
+    code in the runner's log: what reads the agent's output goes on after one."""
 
-    def __init__(self, agent: CodingAgent, order: Order, tell: Tell) -> None:
+    def __init__(self, agent: CodingAgent, order: Order, tell: Tell, fault: Fault = _to_log) -> None:
         self.id = order.session
         self.agent = agent
         self.order = order
         self.tell = tell
+        self._fault = fault
+        self._full = False  # its last note could not be written
+        self._unreadable = False  # its output ended while it lived on: it was ended for that
         self.trouble: str | None = None  # '' after a good turn; None before any
         self._quiet: float | None = None
         self.away = False  # its work goes on outside this machine
@@ -91,6 +106,7 @@ class Running:
                 stdout=subprocess.PIPE,
                 stderr=errors,
                 text=True,
+                errors='replace',  # bytes that are no text do not end the reading
                 bufsize=1,
                 start_new_session=True,
             )
@@ -145,7 +161,7 @@ class Running:
 
     def why(self) -> str:
         """The last words of its program, for when it ended by itself."""
-        return self._errors.read_text()[-1500:].strip()
+        return self._errors.read_text(errors='replace')[-1500:].strip()
 
     def reason(self, words: str) -> str:
         """Why its program ended by itself with these words: the agent's reason, else a crash. The one rule
@@ -215,11 +231,23 @@ class Running:
             if one.read and not one.over
         ]
         text = json.dumps(kept)
-        if text != self._written:
-            fresh = self._pending.with_suffix('.new')
-            fresh.write_text(text)
-            fresh.replace(self._pending)
+        if text != self._written and self._keep(self._pending, text):
             self._written = text
+
+    def _keep(self, file: Path, text: str) -> bool:
+        """Writes a note by one rename. False when it cannot be written, such as on a full disk: the log says
+        so, and what the note was for goes on without it."""
+        fresh = file.with_suffix('.new')
+        try:
+            fresh.write_text(text)
+            fresh.replace(file)
+        except OSError as problem:
+            if not self._full:  # once, not at every line it says
+                self._fault(problem)
+            self._full = True
+            return False
+        self._full = False
+        return True
 
     def _jobs(self, which: str = '') -> list[str]:
         return [one.job for one in self._given if not which or getattr(one, which)]
@@ -267,17 +295,44 @@ class Running:
         return {'away': True, 'state': 'working'} if self.away else {'away': False}
 
     def _listen(self) -> None:
-        for line in self._process.stdout or ():
-            heard = self.agent.read(line)
-            if not heard.address:  # where its app shows it is no sign of a next turn
-                self._heard += 1
-            self._signs(heard)
-            with self._telling:
-                if news := self._news(heard):
-                    self._heed(self._send({**news, 'took': self._jobs('took')}))
-        code = self._process.wait()
-        self._hear_beside()
+        """Reads what the agent says until its program is gone. This is the only one who tells the hub that a
+        session is over, so one line that goes wrong does not end it."""
+        try:
+            for line in self._process.stdout or ():
+                try:
+                    self._hear(line)
+                except Exception as problem:
+                    self._fault(problem)
+        except Exception as problem:  # the reading itself
+            self._fault(problem)
+        code = self._gone_too()
+        try:
+            self._hear_beside()
+        except Exception as problem:
+            self._fault(problem)
         self._ended(code)
+
+    def _hear(self, line: str) -> None:
+        heard = self.agent.read(line)
+        if not heard.address:  # where its app shows it is no sign of a next turn
+            self._heard += 1
+        self._signs(heard)
+        with self._telling:
+            if news := self._news(heard):
+                self._heed(self._send({**news, 'took': self._jobs('took')}))
+
+    def _gone_too(self) -> int:
+        """The exit code of its program, once there is nothing more to read. One that lives on is ended:
+        nobody would hear it, and its session would keep its ticket."""
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            return self._process.wait(PATIENCE)
+        self._unreadable = True
+        for how in (signal.SIGTERM, signal.SIGKILL):
+            with contextlib.suppress(OSError):  # it ended just now
+                _signal_all(self._process, how)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                return self._process.wait(PATIENCE)
+        return self._process.wait()
 
     def _send(self, news: Row) -> str:
         """The runner keeps what the hub did not get, lines included, and tells it again: so nothing is sent
@@ -285,8 +340,15 @@ class Running:
         return self.tell(self.id, news)
 
     def _watch_beside(self) -> None:
+        failing = False  # logged when it begins, not at every look
         while self._process.poll() is None:
-            self._hear_beside()
+            try:
+                self._hear_beside()
+                failing = False
+            except Exception as problem:
+                if not failing:
+                    self._fault(problem)
+                failing = True
             time.sleep(BESIDE)
 
     def _hear_beside(self) -> None:
@@ -321,9 +383,7 @@ class Running:
             part = {'mark': uuid.uuid4().hex, 'amount': turn_amount(self._cost, heard.cost)}
             news |= {**self._turn_over(), 'costs': [part]}
             self._cost = heard.cost
-            kept = self._counted_file.with_suffix('.new')
-            kept.write_text(str(heard.cost))
-            kept.replace(self._counted_file)
+            self._keep(self._counted_file, str(heard.cost))
             self.trouble = heard.trouble
             self._quiet = time.monotonic()
         return news
@@ -338,7 +398,7 @@ class Running:
         if self._over and not self._stopped:
             self.tell(self.id, {'state': 'idle', 'given': given, 'took': took})
         elif not self._closing:
-            why = self.why() or f'The program stopped by itself ({code}).'
+            why = UNREADABLE if self._unreadable else self.why() or f'The program stopped by itself ({code}).'
             if self.order.lead and self.quiet_since is not None and not self._in_turn:
                 # Nothing is lost: it opens again with its conversation.
                 lines = [{'kind': 'trouble', 'text': f'It was quiet, and its program ended. {why}'}]
@@ -371,8 +431,17 @@ def unmark(program: Path, mine: str) -> None:
 
 
 def _signal_all(process: subprocess.Popen[str], how: signal.Signals) -> None:
-    """To every program of the session: its process group."""
-    os.killpg(process.pid, how)
+    """To every program of the session: its process group. ProcessLookupError when none is left."""
+    try:
+        os.killpg(process.pid, how)
+    except PermissionError:  # on a Mac, a group of which every program has ended already
+        raise ProcessLookupError(process.pid) from None
+
+
+def command_line(pid: int) -> str:
+    """The command line of the program with this number, by which it is known: a number alone may be of
+    another program by now. Empty when there is none, or when it cannot be read."""
+    return ask('ps', '-ww', '-o', 'args=', '-p', str(pid))
 
 
 def end_left_behind(notes: Path) -> bool:
@@ -385,7 +454,7 @@ def end_left_behind(notes: Path) -> bool:
     pid = int(text or 0)
 
     def there() -> bool:  # the number may be of another program by now
-        return pid > 0 and notes.name in ask('ps', '-ww', '-o', 'args=', '-p', str(pid))
+        return pid > 0 and notes.name in command_line(pid)
 
     for how in (signal.SIGTERM, signal.SIGKILL):
         with contextlib.suppress(OSError):  # it ended just now

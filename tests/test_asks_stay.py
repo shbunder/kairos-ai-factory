@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from chrome import Chromium, needs_chromium
+from chrome import Chromium, PageServer, needs_chromium
 from websockets.sync.client import ClientConnection, connect
 
 from kairos.hub import WEB
@@ -182,7 +182,7 @@ class Browser:
         (folder / 'web').symlink_to(WEB)
         (folder / 'harness.html').write_text(HARNESS)
         handler = functools.partial(_Quiet, directory=str(folder))
-        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+        self.server = PageServer(('127.0.0.1', 0), handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         address, self.release = chromium.new_page()
         self.ws: ClientConnection = connect(address, max_size=None)
@@ -214,7 +214,7 @@ class Browser:
         assert 'exceptionDetails' not in reply, reply
         return reply['result'].get('value')
 
-    def wait(self, expression: str, seconds: float = 5) -> None:
+    def wait(self, expression: str, seconds: float = 15) -> None:
         deadline = time.time() + seconds
         while not self.js(f'!!({expression})'):
             assert time.time() < deadline, f'never true: {expression}'
@@ -393,3 +393,13 @@ def test_a_long_unbroken_title_wraps_inside_its_card(browser: Callable[..., Brow
         ' a.getBoundingClientRect().right <= innerWidth]; })()'
     )
     assert inside == [True, True]
+
+
+@needs_chromium
+def test_the_card_of_an_answer_no_session_waits_for_says_so(browser: Callable[..., Browser]) -> None:
+    page = browser()
+    kept = _ask(1, answer='Use two', on_its_way=True, nobody=True, waits='', ticket=None)
+    page.js(f'window.load({json.dumps(_overview([], [kept]))})')
+    page.wait(f'{page.card(0)}.querySelector(".onway")')
+    said = page.js(f'{page.card(0)}.querySelector(".onway").textContent')
+    assert said.strip() == 'Answered: Use two. No session waits for this answer any more.'

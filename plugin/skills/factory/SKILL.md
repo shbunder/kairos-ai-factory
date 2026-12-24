@@ -10,4 +10,4 @@ description: Answer how things stand in the Kairos factory and hand out work fro
 - **Steer** a running session with `message_session`. Stop one with `stop_session` only when asked.
 - **Answers**: the owner answers questions, on the web page; a member too, where the asker said so. You can show them, and advise.
 - **Tell the orchestrator** with `ask_orchestrator` when what the person wants touches the work the factory hands out: a change of priority, something it should know, or a question on how it plans the work. Say in it what you need. `ask_orchestrator` waits half a minute for the answer, and `orchestrator_answer` with the `id` and `read` it gave gives it later. The answer is advice, not the owner's yes. This is for a session the owner opened by hand; a session Kairos started keeps `ask_owner`.
-- **New wishes** become tickets with `add_ticket`, after a `search`. One result each, with `done_when`.
+- **New wishes** become tickets with `add_ticket`, after a `search`. Each is one whole thing a user can do or notice, with every part it takes (server, app, tests), not a ticket per layer, with `done_when` and the `needs` it has (`['any']` for any machine).

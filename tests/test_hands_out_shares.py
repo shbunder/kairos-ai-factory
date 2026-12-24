@@ -114,7 +114,7 @@ def test_endless_work_in_two_projects_gets_its_share_of_the_places(
     box(store)
     add_project(store, 'thing')
     add_project(store, 'alpha')
-    shares.set_by(store, OWNER, 'thing', thing_share)
+    shares.divide(store, OWNER, {'thing': thing_share, 'alpha': 100 - thing_share})
     run(store, moment, 24 * 10)  # the first days, while the use settles
     since = moment[0]
     run(store, moment, 24 * 30)
@@ -154,7 +154,7 @@ def test_a_share_of_nothing_starts_nothing_by_itself(store: Store, project: str)
     box(store, room=9)
     add_project(store, 'thing', tickets=2)
     add_project(store, 'alpha', tickets=2)
-    shares.set_by(store, OWNER, 'alpha', 0)
+    shares.divide(store, OWNER, {'alpha': 0, 'thing': 100})
     assert handout.hand_out(store) == [
         'thing/TH-0'
     ]  # one ticket a project a round; alpha gets no place at all
@@ -166,7 +166,9 @@ def test_the_project_furthest_below_its_share_gets_the_place(store: Store, proje
     box(store, room=1)
     add_project(store, 'thing', tickets=1)
     add_project(store, 'alpha', tickets=1)
-    shares.set_by(store, OWNER, 'thing', 25)  # alpha has 75 of the pie, and has used nothing yet
+    shares.divide(
+        store, OWNER, {'thing': 25, 'alpha': 75}
+    )  # alpha has 75 of the pie, and has used nothing yet
     assert handout.hand_out(store) == ['alpha/AL-0']
 
 
@@ -211,7 +213,9 @@ def test_when_the_plan_runs_low_reviews_of_every_project_go_before_new_builds(
     box(store, room=1, plan=plan)
     add_project(store, 'thing', tickets=1)
     add_project(store, 'alpha', tickets=0)
-    shares.set_by(store, OWNER, 'thing', 75)  # thing is furthest below its share, so it would build first
+    shares.divide(
+        store, OWNER, {'thing': 75, 'alpha': 25}
+    )  # thing is furthest below its share, so it would build first
     tickets_write.add(store, OWNER, 'alpha', 'Built', key='AL-9', state='built')
     assert handout.hand_out(store) == ['alpha/AL-9']  # the review of the other project goes first
 
@@ -249,7 +253,7 @@ def test_a_project_with_no_work_is_told_so_once_it_gets_less_than_its_share(
 def test_the_report_shows_what_each_project_was_given_and_what_it_got(store: Store, project: str) -> None:
     add_project(store, 'thing', tickets=0)
     add_project(store, 'alpha', tickets=0)
-    shares.set_by(store, OWNER, 'alpha', 30)
+    shares.divide(store, OWNER, {'alpha': 30, 'thing': 70})
     cost_of(store, 'alpha', 0, 1.0)
     cost_of(store, 'thing', 0, 3.0)
     got = {row['id']: row for row in handout.report(store)}

@@ -1,8 +1,6 @@
-"""The owner's pie on the home page: one bar divided over the projects, with what each was given beside what
-it got.
-A part is dragged or moved with the keyboard, and that sends the owner's share. Each size and theme fits, and
-the
-bar is saved as a picture when KAIROS_SHOTS names a folder."""
+"""The division of the work on the home page: one bar over the projects, with a line between two parts to
+drag, and a number in the row of each. A project at 0 is paused, and there is always a way back. Each size and
+theme fits, and the page is saved as a picture when KAIROS_SHOTS names a folder."""
 
 import base64
 import json
@@ -46,25 +44,19 @@ window.load = () => {};
 
 PIE = """(() => {
   const bar = document.querySelector('.pie-bar');
-  if (!bar) return null;
-  const box = bar.getBoundingClientRect();
-  const inside = (el) => {
-    const r = el.getBoundingClientRect();
-    return r.left >= box.left - 1 && r.right <= box.right + 1;
-  };
+  const wide = (el) => el.getBoundingClientRect();
   return {
-    parts: [...bar.querySelectorAll(':scope > i')].map((i) => i.getBoundingClientRect().width),
-    handles: [...bar.querySelectorAll('.pie-handle')].map((h) => ({
-      label: h.getAttribute('aria-label'),
-      now: Number(h.getAttribute('aria-valuenow')),
-      inside: inside(h),
-      size: Math.min(h.getBoundingClientRect().width, h.getBoundingClientRect().height),
-    })),
-    legend: [...document.querySelectorAll('.pie-legend li')].map(
-      (li) => li.textContent.replace(/\\s+/g, ' ').trim(),
-    ),
-    fits: document.documentElement.scrollWidth <= window.innerWidth,
-    width: box.width,
+    parts: [...document.querySelectorAll('.pie-part')].map((i) => [i.title, wide(i).width]),
+    lines: [...document.querySelectorAll('.pie-line')].map((h) => {
+      const r = wide(h);
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, size: Math.min(r.width, r.height) };
+    }),
+    shares: [...document.querySelectorAll('.proj')].map((p) => [
+      p.querySelector('h3').textContent, p.querySelector('.share .field')?.value ?? 'paused',
+    ]),
+    fits: document.documentElement.scrollWidth <= window.innerWidth
+      && [...document.querySelectorAll('.page')].every((p) => p.scrollWidth <= p.clientWidth),
+    left: bar && wide(bar).left, width: bar && wide(bar).width,
   };
 })()"""
 
@@ -93,7 +85,7 @@ def _open(
     )
     monkeypatch.setattr(test_asks_stay, 'HARNESS', html)
     page = open_page(width, 900, theme)
-    page.wait('document.querySelector(".pie-bar")')
+    page.wait('document.querySelector(".proj")')
     return page
 
 
@@ -106,62 +98,187 @@ def _save(page: Browser, name: str) -> None:
     (Path(folder) / f'{name}.png').write_bytes(base64.b64decode(shot))
 
 
+def _given(overview: dict[str, Any], **given: float) -> dict[str, Any]:
+    for one in overview['shares']:
+        one['given'] = given[one['id']]
+    return overview
+
+
+def _shares(page: Browser) -> dict[str, str]:
+    return dict(page.js(PIE)['shares'])
+
+
+def _sent(page: Browser) -> list[dict[str, int]]:
+    """Every division the page sent, after the moment it waits for more presses."""
+    page.wait('window.sent.length > 0')
+    sent = page.js('window.sent')
+    assert all(method == 'PUT' and url.endswith('/api/shares') for url, method, _ in sent), sent
+    out = [json.loads(body)['shares'] for _, _, body in sent]
+    assert all(sum(one.values()) == 100 for one in out), out
+    return out
+
+
+def _drag(page: Browser, line: int, percent: float) -> None:
+    """The line is dragged with the mouse to this percent of the bar."""
+    pie = page.js(PIE)
+    at, to = pie['lines'][line], pie['left'] + pie['width'] * percent / 100
+    page.send(
+        'Input.dispatchMouseEvent', type='mousePressed', x=at['x'], y=at['y'], button='left', clickCount=1
+    )
+    for x in ((at['x'] + to) / 2, to):
+        page.send('Input.dispatchMouseEvent', type='mouseMoved', x=x, y=at['y'], button='left', buttons=1)
+    page.send('Input.dispatchMouseEvent', type='mouseReleased', x=to, y=at['y'], button='left', clickCount=1)
+
+
+def _press(page: Browser, label: str) -> None:
+    page.js(f"document.querySelector('[aria-label={json.dumps(label)}]').click()")
+
+
+Opens = Callable[..., Browser]
+
+
 @needs_chromium
 @pytest.mark.parametrize('theme', THEMES)
 @pytest.mark.parametrize('width,height', SIZES)
 @pytest.mark.parametrize('count', COUNTS)
-def test_the_bar_divides_the_pie_and_fits(
+def test_the_bar_divides_the_work_and_fits(
     monkeypatch: pytest.MonkeyPatch,
-    browser: Callable[..., Browser],  # noqa: F811
+    browser: Opens,  # noqa: F811
     hub: Hub,
     count: int,
     width: int,
     height: int,
     theme: str,
 ) -> None:
-    overview = _overview(hub, count)
-    page = _open(monkeypatch, browser, overview, width, theme)
+    page = _open(monkeypatch, browser, _overview(hub, count), width, theme)
     pie = page.js(PIE)
-    assert pie is not None and pie['fits'], pie
-    assert len(pie['legend']) == count, pie
-    assert len(pie['parts']) == count and abs(sum(pie['parts']) - pie['width']) < 2, pie
-    if count == 1:
-        assert pie['handles'] == []  # one project has the whole pie: nothing to divide
-    else:
-        assert len(pie['handles']) == count
-        assert all(h['size'] >= 28 for h in pie['handles']), pie  # the last one reaches past the bar's edge
+    assert pie['fits'], pie
     _save(page, f'pie-{count}-{width}-{theme}')
+    if count == 1:  # one project has all the work: nothing to divide, so nothing to see
+        assert pie['parts'] == [] and pie['shares'] == [['Thing', 'paused']]
+        assert page.js("document.querySelector('.share, .pie-bar')") is None
+        return
+    assert len(pie['parts']) == count and abs(sum(w for _, w in pie['parts']) - pie['width']) < 2, pie
+    assert len(pie['lines']) == count - 1  # between two parts, and never at the end
+    assert all(line['size'] >= (44 if width < 760 else 28) for line in pie['lines']), pie
+    assert sum(int(n) for _, n in pie['shares']) == 100, pie
 
 
 @needs_chromium
-def test_a_key_moves_the_part_and_sends_the_owners_share(
+def test_dragging_a_line_changes_only_the_two_beside_it(
     monkeypatch: pytest.MonkeyPatch,
-    browser: Callable[..., Browser],  # noqa: F811
+    browser: Opens,  # noqa: F811
     hub: Hub,
 ) -> None:
-    overview = _overview(hub, 2)
+    overview = _given(_overview(hub, 3), thing=40, alpha=40, beta=20)
     page = _open(monkeypatch, browser, overview, 1440, 'light')
-    before = {p['id']: p['given'] for p in overview['shares']}
+    _drag(page, 0, 61)  # between Thing and Alpha: it stops at each 5%
+    assert _sent(page) == [{'thing': 60, 'alpha': 20, 'beta': 20}]
+    assert _shares(page) == {'Thing': '60', 'Alpha': '20', 'Beta': '20'}
+
+
+@needs_chromium
+def test_dragging_to_the_end_leaves_a_part_that_can_be_dragged_back(
+    monkeypatch: pytest.MonkeyPatch,
+    browser: Opens,  # noqa: F811
+    hub: Hub,
+) -> None:
+    page = _open(monkeypatch, browser, _overview(hub, 2), 1440, 'light')
+    _drag(page, 0, 100)
+    assert _shares(page) == {'Thing': '95', 'Alpha': '5'}
+    _drag(page, 0, 50)
+    assert _shares(page) == {'Thing': '50', 'Alpha': '50'}
+
+
+@needs_chromium
+def test_a_project_at_0_is_paused_and_one_press_brings_it_back(
+    monkeypatch: pytest.MonkeyPatch,
+    browser: Opens,  # noqa: F811
+    hub: Hub,
+) -> None:
+    page = _open(monkeypatch, browser, _given(_overview(hub, 2), thing=100, alpha=0), 1440, 'dark')
+    _save(page, 'pie-paused-1440-dark')
+    assert _shares(page) == {'Thing': '100', 'Alpha': 'paused'}
+    _press(page, 'Resume Alpha')
+    assert _sent(page) == [{'thing': 50, 'alpha': 50}]
+
+
+@needs_chromium
+def test_presses_on_more_are_sent_as_one_and_the_others_give_way_in_proportion(
+    monkeypatch: pytest.MonkeyPatch,
+    browser: Opens,  # noqa: F811
+    hub: Hub,
+) -> None:
+    overview = _given(_overview(hub, 3), thing=20, alpha=60, beta=20)
+    page = _open(monkeypatch, browser, overview, 1440, 'light')
+    for _ in range(4):
+        _press(page, 'More for Thing')
+    assert _shares(page) == {'Thing': '40', 'Alpha': '45', 'Beta': '15'}
+    assert _sent(page) == [{'thing': 40, 'alpha': 45, 'beta': 15}]
+
+
+@needs_chromium
+@pytest.mark.parametrize(
+    'typed,held', [('70', '70'), ('100', '95'), ('2', '5'), ('-4', 'paused'), ('0', 'paused')]
+)
+def test_a_typed_number_holds_within_the_ends(
+    monkeypatch: pytest.MonkeyPatch,
+    browser: Opens,  # noqa: F811
+    hub: Hub,
+    typed: str,
+    held: str,
+) -> None:
+    """Typing 100 does not pause the others unseen: only 0, or Pause, pauses, and only that project."""
+    page = _open(monkeypatch, browser, _overview(hub, 2), 1440, 'light')
     page.js(
-        "document.querySelector('.pie-handle').dispatchEvent("
-        "new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true}))"
+        '(() => { const f = document.querySelector(\'[aria-label="Percent of the work for Alpha"]\');'
+        f" f.value = '{typed}'; f.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()"
     )
-    sent = page.js('window.sent')
-    assert len(sent) == 1, sent
-    url, method, body = sent[0]
-    assert method == 'PUT' and url.endswith('/share'), sent
-    project = url.split('/')[-2]
-    assert json.loads(body) == {'share': round(before[project]) + 1}, (sent, before)
+    _sent(page)
+    assert _shares(page)['Alpha'] == held
+
+
+@needs_chromium
+def test_the_arrow_keys_move_a_line(
+    monkeypatch: pytest.MonkeyPatch,
+    browser: Opens,  # noqa: F811
+    hub: Hub,
+) -> None:
+    page = _open(monkeypatch, browser, _overview(hub, 2), 1440, 'light')
+    for key, shift in (('ArrowRight', 'false'), ('ArrowRight', 'true')):
+        page.js(
+            "document.querySelector('.pie-line').dispatchEvent(new KeyboardEvent('keydown',"
+            f" {{key: '{key}', shiftKey: {shift}, bubbles: true}}))"
+        )
+    assert _sent(page)[-1] == {'thing': 56, 'alpha': 44}
+
+
+@needs_chromium
+def test_a_project_keeps_its_colour_when_another_is_renamed_or_archived(
+    monkeypatch: pytest.MonkeyPatch,
+    browser: Opens,  # noqa: F811
+    hub: Hub,
+) -> None:
+    _overview(hub, 4)
+    projects.update(hub.store, OWNER, 'alpha', archived=True)
+    projects.update(hub.store, OWNER, 'beta', name='Zeta')
+    page = _open(monkeypatch, browser, hub.web.get('/api/overview').json(), 1440, 'light')
+    colours = page.js(
+        "Object.fromEntries([...document.querySelectorAll('.proj h3')].map((h) =>"
+        " [h.textContent, h.querySelector('i').className]))"
+    )
+    assert colours == {'Thing': 'hue hue-0', 'Zeta': 'hue hue-2', 'Gamma': 'hue hue-3'}
 
 
 @needs_chromium
 def test_a_project_that_gets_clearly_less_says_why_in_one_sentence(
     monkeypatch: pytest.MonkeyPatch,
-    browser: Callable[..., Browser],  # noqa: F811
+    browser: Opens,  # noqa: F811
     hub: Hub,
 ) -> None:
     overview = _overview(hub, 2)
     overview['shares'][0]['why'] = 'Its other work waits for the Mac.'
     page = _open(monkeypatch, browser, overview, 1440, 'light')
-    assert page.js("document.querySelector('.pie-why')?.textContent") == 'Its other work waits for the Mac.'
-    assert page.js("document.querySelectorAll('.pie-why').length") == 1
+    assert page.js("[...document.querySelectorAll('.why-less')].map((x) => x.textContent)") == [
+        'Its other work waits for the Mac.'
+    ]

@@ -247,6 +247,7 @@ class Runner:
         self._state: Row = {}
         self._state_at = 0.0
         self._fetched: dict[str, float] = {}
+        self._said_kept: set[str] = set()  # the folders of finished branches that stay, once said
         self._setup: dict[str, Row] = {}  # per repository: can this machine fetch it, and push to it
         self._projects: list[Row] = []
         self._words: list[str] = []  # the needs the factory names, as its last answer gave them
@@ -399,24 +400,32 @@ class Runner:
         pause, failing = 1.0, False  # said once when it begins, and once when it is over
         while not self.over.is_set():
             try:
-                jobs = self.post('take', {'commands': self._commands_held()}, shaped=is_jobs)
+                self._take()
                 pause = 1.0
                 if failing:
                     say('the factory answers again.')
                     failing = False
-            except (httpx.HTTPError, Refused) as problem:
+            except Exception as problem:  # also a fault here, such as too many open files: it may pass
                 if not failing:
-                    say(plain(problem))
+                    known = isinstance(problem, (httpx.HTTPError, Refused))
+                    say(plain(problem) if known else f'could not take work: {plain(problem)}')
+                    self._fault(problem)
                 failing = True
                 self.over.wait(pause)
                 pause = min(pause * 2, 60)
+
+    def _take(self) -> None:
+        """Asks for work once, and begins each job in a thread of its own."""
+        for job in self.post('take', {'commands': self._commands_held()}, shaped=is_jobs):
+            if job['id'] in self._jobs:
+                self._finished(job['id'])
                 continue
-            for job in jobs:
-                if job['id'] in self._jobs:
-                    self._finished(job['id'])
-                    continue
-                self._jobs[job['id']] = None
+            self._jobs[job['id']] = None
+            try:
                 threading.Thread(target=self.do, args=(job,), daemon=True).start()
+            except BaseException:
+                del self._jobs[job['id']]  # not begun: the factory offers it again, and it is done then
+                raise
 
     def do(self, job: Row) -> None:
         """One job. Jobs for the same session wait for each other."""
@@ -472,11 +481,12 @@ class Runner:
             return True
         try:
             self.post(f'jobs/{id}', came)
-        except (httpx.HTTPError, Refused) as problem:
+            if came.get('result') is not None:  # handed in: a later runner does not hand it in again
+                command.reported(command.folder_of(self.config.root, id))
+        except Exception as problem:  # a fault here too: the thread that sends it again must not end by one
             say(f'could not report a job: {plain(problem)}')
+            self._fault(problem)
             return False
-        if came.get('result') is not None:  # handed in: a later runner does not hand it in again
-            command.reported(command.folder_of(self.config.root, id))
         return True
 
     def _report_again(self, id: str) -> None:
@@ -537,14 +547,33 @@ class Runner:
             threading.Thread(target=self._hand_in, args=(folder,), daemon=True).start()
 
     def _hand_in(self, folder: Path) -> None:
-        result = command.resume(folder)
+        pause = REPORT_PAUSE
+        while True:
+            try:
+                result = command.resume(folder)
+                break
+            except Exception as problem:  # such as a full disk: until it is handed in, the factory waits
+                self._fault(problem)
+                if self.over.wait(pause):
+                    return  # the next runner finds it
+                pause = min(pause * 2, 60)
+        self.spaces.throw_away_command(folder.name)  # the command is over, as in `_command`
         if result is None:
             return
         self._jobs[folder.name] = {'error': '', 'away': False, 'reason': '', 'result': result}
         self._finished(folder.name)
 
     def _start(self, job: Row) -> None:
-        self._give(self._open(job, first=job['prompt']), job['prompt'], job['id'])
+        running = self._open(job, first=job['prompt'])
+        try:
+            self._give(running, job['prompt'], job['id'])
+        except Refused as no:
+            # The hub may have heard `working` just before the words did not reach the program. It then takes
+            # the job's error for a late one, and the session would stay at work for ever: so it is said here.
+            if not self.over.is_set() and not self._still_away(running.id):
+                news = {'state': 'failed', 'waiting': no.said, 'away': False, 'reason': no.why}
+                self.tell(running.id, news)
+            raise
 
     def _say(self, job: Row) -> None:
         running = self.running.get(job['session'])
@@ -577,7 +606,7 @@ class Runner:
                 self.tell(id, {'state': 'ended', 'away': False})
                 return False
             # Only to say the farewell. A stop never opens a session: it only tells the work to end.
-            running = self._program(id, lambda: Running(*again, self.tell))
+            running = self._program(id, lambda: Running(*again, self.tell, self._fault))
         running.bid_farewell(bool(job.get('owner')))
         return True
 
@@ -589,7 +618,7 @@ class Runner:
         if not self._kept(id):
             raise Refused('This machine no longer has the notes of that session.', why='machine')
         if again := self._still_away(id):
-            self._program(id, lambda: Running(*again, self.tell))
+            self._program(id, lambda: Running(*again, self.tell, self._fault))
         else:
             self.tell(id, {'state': 'idle', 'away': False})
 
@@ -676,7 +705,7 @@ class Runner:
         # orchestrator is never two. Only then the new one, and what it is told of itself is written.
         self._ended_before(job['session'])
         self.tell(job['session'], {'state': 'starting', 'folder': str(folder)})
-        running = self._program(job['session'], lambda: Running(agent, order, self.tell))
+        running = self._program(job['session'], lambda: Running(agent, order, self.tell, self._fault))
         fresh = begun.with_suffix('.new')
         fresh.write_text(json.dumps({'agent': agent.id, 'folder': str(folder), 'first': order.first}))
         fresh.replace(begun)
@@ -707,7 +736,10 @@ class Runner:
         if scheduled:
             return self.spaces.for_once(space, job['repo'], job['base'], job['session'])
         if job['branch']:
-            return self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
+            folder = self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
+            # An older hub does not say who builds.
+            self.spaces.guard_main(folder, job['base'], job.get('builds', job['role'] == 'builder'))
+            return folder
         return self.spaces.for_reading(space, job['repo'], job['base'])
 
     def _same_settings(self, space: str, base: str, folder: Path) -> None:
@@ -860,6 +892,7 @@ class Runner:
                     }
                     for gone in self.spaces.tidy(project['id'], project['branch'], project['closed']):
                         say(f'{project["id"]}: removed the folder of the finished branch {gone}')
+                    self._say_kept(project['id'])
                 out[project['id']] = self.spaces.branches(project['id'], project['branch'])
             except Refused as no:
                 say(f'{project["id"]}: {no.said}')
@@ -869,6 +902,13 @@ class Runner:
             id: found for id, found in self._setup.items() if id in {p['id'] for p in self._projects}
         }
         return out
+
+    def _say_kept(self, project: str) -> None:
+        """Why the folder of a finished branch stays, once for each."""
+        for folder, why in self.spaces.kept.items():
+            if folder not in self._said_kept:
+                self._said_kept.add(folder)
+                say(f'{project}: {why}')
 
     def _let_sleep(self) -> None:
         for id, running in list(self.running.items()):
@@ -899,7 +939,7 @@ class Runner:
         one is there: it hands out anew what they were doing."""
         for notes in (self.config.root / 'sessions').glob('*'):
             end_left_behind(notes)
-        self.spaces.throw_all_away()
+        self.spaces.throw_all_away(self._commands_held())
 
     def run(self) -> None:
         """Until `over`. The agents stop with it; the hub lets them go on when the runner is back. The root is

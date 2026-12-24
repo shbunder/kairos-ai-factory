@@ -173,7 +173,8 @@ def _sentence(where: _Where, ticket: Row, why: Row | None, shown: list[Row]) -> 
         lead = (why['text'] if why else f'Nothing runs in {title[here]}').rstrip('.')
         return _end(f'Now: {lead}' + (f'. Next: {ahead[0]["title"]}' if ahead else ''))
     if where.progress['stuck']:
-        return _end('Now: the orchestrator chooses what comes next, after the third failure')
+        why_stuck = 'the third failure' if where.progress['how'] == phases.THIRD else 'it could not run'
+        return _end(f'Now: the orchestrator chooses what comes next, after {why_stuck}')
     steps = next(p['steps'] for p in shown if p['state'] == here)
     at = min(where.progress['at'], len(steps) - 1)
     if ticket['waits_for']:

@@ -16,6 +16,7 @@ from kairos.floor import handout as floor_handout
 from kairos.floor import machines as floor_machines
 from kairos.floor import sessions as floor_sessions
 from kairos.runner.agents.claude_code import ClaudeCode
+from kairos.runner.session import Running
 from kairos.store import Row
 from kairos.who import OWNER
 
@@ -53,6 +54,28 @@ def test_a_sign_in_failure_is_said_and_never_started_again(go: Callable[..., Flo
     with pytest.raises(Refused, match='Not tried again'):
         floor_sessions.retry(it.store, OWNER, id)
     assert len(on_ticket(it)) == 1
+
+
+def test_a_program_that_goes_as_it_gets_its_first_words_has_failed(
+    go: Callable[..., Floor], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub was told `working` just before the words, and they did not reach the program. The session has
+    failed: else it stays at work for the hub, for ever, and keeps its ticket."""
+    it = go()
+    # It takes no words from the moment it says why, and is still there when the runner looks.
+    program = '#!/bin/sh\nexec 0<&-\necho "Please run /login" >&2\nsleep 60\n'
+    (tmp_path / 'bin' / 'claude').write_text(program)
+    real_say = Running.say
+
+    def say(self: Running, text: str, job: str = '') -> bool:
+        until(self.why)
+        return real_say(self, text, job)
+
+    monkeypatch.setattr(Running, 'say', say)
+    one = it.reaches(begun(it), 'failed')
+    assert one['failed_for'] == 'sign_in'
+    assert 'Please run /login' in one['waiting']
+    assert board.ticket(it.store, OWNER, 'thing', 'T-1')['session'] is None  # the ticket is free again
 
 
 def test_a_sign_in_that_fails_a_job_is_named_as_one(
