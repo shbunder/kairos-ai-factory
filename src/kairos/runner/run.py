@@ -564,7 +564,16 @@ class Runner:
         self._finished(folder.name)
 
     def _start(self, job: Row) -> None:
-        self._give(self._open(job, first=job['prompt']), job['prompt'], job['id'])
+        running = self._open(job, first=job['prompt'])
+        try:
+            self._give(running, job['prompt'], job['id'])
+        except Refused as no:
+            # The hub may have heard `working` just before the words did not reach the program. It then takes
+            # the job's error for a late one, and the session would stay at work for ever: so it is said here.
+            if not self.over.is_set() and not self._still_away(running.id):
+                news = {'state': 'failed', 'waiting': no.said, 'away': False, 'reason': no.why}
+                self.tell(running.id, news)
+            raise
 
     def _say(self, job: Row) -> None:
         running = self.running.get(job['session'])
