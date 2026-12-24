@@ -48,8 +48,8 @@ def kind() -> str:
 
 
 def run_as() -> str:
-    """As whom its sessions run: `user` when this runner runs as a Linux system user (uid below 1000, not root),
-    as the install guide sets it up; otherwise `owner`, the user of the machine's owner."""
+    """As whom its sessions run: `user` when this runner runs as a Linux system user (uid below 1000, not
+    root), as the install guide sets it up; otherwise `owner`, the user of the machine's owner."""
     if platform.system() == 'Linux' and 0 < os.getuid() < 1000:
         return 'user'
     return 'owner'
