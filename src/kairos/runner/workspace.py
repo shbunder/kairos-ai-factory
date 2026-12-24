@@ -562,7 +562,7 @@ class Workspaces:
         home = os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config'
         lines = b''
         with contextlib.suppress(OSError):  # most users have none
-            lines = (folder / (own or Path(home, 'git', 'ignore'))).read_bytes() + b'\n'
+            lines = (folder / (own or Path(home, 'git/ignore'))).read_bytes() + b'\n'
         top = folder.resolve()
         for file in files:
             lines += os.fsencode(copies.pattern(str(file.relative_to(top)))) + b'\n'
