@@ -6,12 +6,13 @@ These start no runner. The second one writes and reads a runner file, but only a
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import SOCKET_ROOM, root_of_tests, run_folder, shelter, sheltered
+from conftest import COMMAND_NAMES, SOCKET_ROOM, root_of_tests, run_folder, shelter, sheltered
 
 from kairos.runner import config
 from kairos.runner.agents.claude_code import ClaudeCode
@@ -45,6 +46,43 @@ def test_a_test_starts_with_no_live_folder_and_no_hub_in_the_environment(tmp_pat
         not {'KAIROS_DATA', 'KAIROS_ADDRESS', 'KAIROS_KEY', 'CLAUDE_PLUGIN_OPTION_ADDRESS'}
         & os.environ.keys()
     )
+
+
+def test_a_test_sees_none_of_the_names_of_the_command_it_runs_in() -> None:
+    """`make check` run as a phase's command has the runner's names; no test sees them (KAI-358)."""
+    assert not set(COMMAND_NAMES) & os.environ.keys()
+
+
+def test_the_tests_run_by_a_command_neither_see_nor_write_its_result(tmp_path: Path) -> None:
+    """The tests run as the runner runs `make check`, with each name of the command set: the test above
+    passes, and the result file stays empty (KAI-358: a `retry` written there made a passing check
+    "could not run")."""
+    result = tmp_path / 'result'
+    result.write_text('')
+    told = {
+        **os.environ,
+        'KAIROS_RESULT': str(result),
+        'KAIROS_BRANCHES': 'story/a',
+        'KAIROS_TICKETS': 'KAI-1',
+        'KAIROS_COMMIT': 'abc123',
+        'KAIROS_TO': 'main',
+    }
+    test = f'{__file__}::test_a_test_sees_none_of_the_names_of_the_command_it_runs_in'
+    done = subprocess.run(
+        [sys.executable, '-m', 'pytest', '-o', 'addopts=', '-q', '-p', 'no:cacheprovider', test],
+        env=told, cwd=Path(__file__).parent.parent, capture_output=True, text=True, timeout=300,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert result.read_text() == ''
+
+
+def test_the_names_of_a_command_set_during_a_test_are_taken_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in COMMAND_NAMES:
+        monkeypatch.setenv(name, 'set by the command')
+    shelter(tmp_path / 'own', monkeypatch)
+    assert not set(COMMAND_NAMES) & os.environ.keys()
 
 
 def test_a_live_folder_and_a_live_hub_in_the_environment_are_taken_away(

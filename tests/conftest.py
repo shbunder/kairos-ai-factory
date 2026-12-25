@@ -49,6 +49,12 @@ REACHES = (
     'KAIROS_ACCESS_AUDIENCE', 'KAIROS_OWNER_EMAIL', 'CLAUDE_PLUGIN_OPTION_ADDRESS',
     'CLAUDE_PLUGIN_OPTION_KEY',
 )  # fmt: skip
+# What the runner hands a command (src/kairos/runner/command.py). `make check` as a phase's command has them,
+# and a test must not speak for it: a `retry` that a test's program wrote to KAIROS_RESULT made every passing
+# check "could not run" (KAI-358).
+COMMAND_NAMES = ('KAIROS_RESULT', 'KAIROS_BRANCHES', 'KAIROS_TICKETS', 'KAIROS_COMMIT', 'KAIROS_TO')
+for _name in COMMAND_NAMES:  # gone before any test, fixture or program of the tests runs
+    os.environ.pop(_name, None)
 
 
 def commit_led_by_zero(work: Path) -> str:
@@ -87,6 +93,7 @@ def shelter(folder: Path, env: pytest.MonkeyPatch) -> Path:
     env.setenv('KAIROS_RUNNER', str(folder / 'runner.toml'))
     for name in (
         *REACHES,
+        *COMMAND_NAMES,
         'CLAUDE_CONFIG_DIR',
         'TMUX',
     ):  # the data folder is then the home folder's; no agent may see a KAIROS name
