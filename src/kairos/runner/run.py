@@ -520,7 +520,9 @@ class Runner:
             if its is None:
                 raise Refused(f'This machine does not work on {job["project"]}.')
             ref = job.get('ref') or job['base']  # a phase's command may name the branch it runs in (KAI-321)
-            checkout = self.spaces.for_once(its['id'], its['repo'], ref, command.PREFIX + job['id'])
+            checkout = self.spaces.for_once(  # pushes only to the branch its step moves, if any (KAI-358)
+                its['id'], its['repo'], ref, command.PREFIX + job['id'], job.get('to') or ''
+            )
             if job.get('commit'):  # a step after another runs on the exact commit that one passed (KAI-316)
                 self.spaces.check_out(checkout, job['commit'])
             spec = {**job, 'job': job['id'], 'commit': self.spaces.commit_of(checkout)}
