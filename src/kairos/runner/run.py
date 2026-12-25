@@ -32,6 +32,7 @@ REPORT_PAUSE = 1.0  # a command's outcome the hub did not hear is sent again aft
 STARTS = ('start', 'say', 'command')  # a command runs a program of the project: an install holds it too
 # The pauses between the tries of one news for a session: about four minutes in all.
 TELLS = (1, 2, 5, 10, 30, 60, 60, 60)
+LISTED = 0.5  # how often a look that waits for the first list of projects sees whether the runner is over
 LOOK_AT_PLAN = 600.0
 FETCH = 180.0
 FULL_AGAIN = 1200.0  # a report too large is sent without its files; the full one is tried again this often
@@ -250,6 +251,7 @@ class Runner:
         self._said_kept: set[str] = set()  # the folders of finished branches that stay, once said
         self._setup: dict[str, Row] = {}  # per repository: can this machine fetch it, and push to it
         self._projects: list[Row] = []
+        self._listed = threading.Event()  # set once the factory gave the list of projects
         self._words: list[str] = []  # the needs the factory names, as its last answer gave them
         self._lean_since: float | None = None  # when the factory last refused the full report, if it did
         # What the factory counts at work here, from its last answer to a report; None when it gave none
@@ -645,7 +647,11 @@ class Runner:
         return (agent, order) if agent.away(order) else None
 
     def _see(self, job: Row) -> None:
-        """Looks at a repository's server now, not at the next round, and tells what is there."""
+        """Looks at a repository's server now, not at the next round, and tells what is there. Work is
+        taken from the first moment, so this may come before the first list of projects: it waits for that."""
+        while not self._listed.wait(LISTED):
+            if self.over.is_set():
+                raise Leave()
         its = next((one for one in self._projects if one['id'] == job['project']), None)
         if its is None:
             raise Refused(f'This machine does not work on {job["project"]}.')
@@ -824,6 +830,7 @@ class Runner:
             told = self._post_report(told)
             self._hub_busy = told.get('busy') if type(told.get('busy')) is list else None
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
+            self._listed.set()
             self._words = _words_of(told)
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
