@@ -617,7 +617,11 @@ def test_words_the_session_read_before_a_restart_are_heard_after_it(cloud: Floor
     id = begin(cloud, 'Paint')
     until(lambda: cloud.session(id)['address'] and cloud.session(id)['away'])
     orchestrator.say(cloud.store, OWNER, id, 'Paint it red')
-    until(lambda: any(one['read'] for one in pending(cloud, id)))  # the session has read it
+    # The session has read it. The first message may stand there as read too: its turn is not over yet.
+    red = next(
+        j['id'] for j in hearing.of_session(cloud.store, id) if j['payload'].get('text') == 'Paint it red'
+    )
+    until(lambda: any(one['job'] == red and one['read'] for one in pending(cloud, id)))
     cloud.runner.running[id]._process.kill()  # its program and runner are gone; the session is not
     cloud.reaches(id, 'waiting')
     busy.unlink()
