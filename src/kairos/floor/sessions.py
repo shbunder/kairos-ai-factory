@@ -15,7 +15,7 @@ from kairos import SILENT, asks, crew, hearing, needs, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.floor import commands, phases, results
 from kairos.floor.ceilings import _check_day, _check_room
-from kairos.floor.machines import BEFORE, _kept, _see_branches, machines, one_machine
+from kairos.floor.machines import BEFORE, _kept, _see_branches, machines, one_machine, seen_again
 from kairos.floor.place import _add_session, _check_agent, _place_at, _placed, let_on
 from kairos.floor.rules import FREE, _count_wake, _plan_holds, why_not
 from kairos.floor.runs import _note_run
@@ -85,6 +85,7 @@ def hello(store: Store, name: str, told: Row) -> None:
     finished is offered again; who was at work goes on."""
     kept = _kept(told)
     with store.change():
+        seen_again(store, name)
         # It knows no word when it starts, so what it says now answers none.
         store.put(
             'machines', ('id',), id=name, seen=now(), report=kept, words_asked=[], words_answered=[]
@@ -190,6 +191,7 @@ def report(store: Store, name: str, told: Row) -> None:
         raise Refused(f'What this machine says of its sessions is a list of at most {SEEN}, and it is not.')
     with store.change():
         answers = before['words_asked'] if before else []  # it looked for these before it told this
+        seen_again(store, name)
         store.put('machines', ('id',), id=name, seen=now(), report=kept, words_answered=answers)
         if 'sessions' in told:
             looked = told.get('looked')
@@ -273,9 +275,10 @@ def stuck(store: Store, one: Row, every: list[Row]) -> Row | None:
     """Why a session Kairos runs, at work, seems to hang, from what its runner last reported; None when it
     does not. `gone`: its machine went off with it on it (`since`: when the machine was last seen). `silent`:
     it said no line for SILENT seconds (`since`: its last line, its start, or when it came back to work after
-    a wait or a restart, whichever is latest). `last`: the step its last line shows, begun at `last_at`. It
-    may still run, as a long check does; no runner tells when a step is over. One that waits for a person, or
-    whose work goes on outside its machine, is never named. Being named changes nothing by itself."""
+    a wait, a restart, work outside its machine, or a time its machine was off, whichever is latest). `last`:
+    the step its last line shows, begun at `last_at`. It may still run, as a long check does; no runner tells
+    when a step is over. One that waits for a person, or whose work goes on outside its machine, is never
+    named. Being named changes nothing by itself."""
     if not one['ours'] or one['state'] != 'working' or one['away']:
         return None
     machine = next((m for m in every if m['id'] == one['machine']), None)
@@ -935,7 +938,8 @@ def _hear_away(store: Store, one: Row, news: Row) -> str:
     """Whether its work goes on outside its machine. While it does, no turn of it is over. Answers the state
     the news tells of."""
     away = bool(news.get('away', one['away'])) and one['state'] not in OVER
-    store.set('sessions', {'id': one['id']}, away=away)
+    back = {'at_work': now()} if one['away'] and not away else {}  # the time outside is no silence
+    store.set('sessions', {'id': one['id']}, away=away, **back)
     state = _named(news.get('state'), NAME)
     return 'working' if away and state in ('turn', 'idle') else state
 

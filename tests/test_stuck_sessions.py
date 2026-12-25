@@ -20,6 +20,7 @@ from test_started_programs import config
 
 from kairos import SILENT, asks, tickets
 from kairos.floor import board as floor_board
+from kairos.floor import jobs as floor_jobs
 from kairos.floor import orchestrator as floor_orchestrator
 from kairos.floor import sessions as floor_sessions
 from kairos.floor.place import let_on
@@ -193,6 +194,58 @@ def test_a_session_on_a_machine_that_went_off_is_named_as_gone(
     assert kinds(store, 'silent') == []  # gone, not silent: nothing can be heard of it
     store.run("UPDATE machines SET seen = ? WHERE id = 'box'", now())  # the orchestrator works there too
     assert floor_orchestrator.wake(store) == ['thing']
+
+
+@pytest.mark.parametrize('first', ['report', 'take', 'hello'])
+def test_the_time_its_machine_was_off_is_no_silence(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """A laptop that slept: its runner does not start anew, and its session was at work all the time."""
+    id = at_work(store, monkeypatch)
+    quiet_for(store, id, 3 * SILENT)
+    store.run("UPDATE machines SET seen = ? WHERE id = 'box'", now() - 2 * SILENT)
+    floor_board.tell_silent(store)
+    assert listed(store, id)['stuck']['how'] == 'gone' and len(kinds(store, 'gone')) == 1
+
+    back = now()
+    if first == 'report':
+        floor_sessions.report(store, 'box', {'name': 'Box'})
+    elif first == 'take':  # the call for work may come before the report
+        floor_jobs.take(store, 'box')
+    else:  # one that is being stopped stays at work over a new start of its runner
+        floor_sessions.stop(store, OWNER, id)
+        floor_sessions.hello(store, 'box', {'name': 'Box'})
+    assert listed(store, id)['state'] == 'working' and listed(store, id)['stuck'] is None
+    floor_board.tell_silent(store)
+    assert kinds(store, 'silent') == []
+
+    store.run('UPDATE sessions SET at_work = at_work - ? WHERE id = ?', SILENT + 60, id)
+    stuck = listed(store, id)['stuck']  # still no line: silent since its machine came back
+    assert stuck['how'] == 'silent' and stuck['since'] >= back - SILENT - 60
+
+
+def test_a_machine_that_stayed_on_does_not_hide_a_silence(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    id = at_work(store, monkeypatch)
+    quiet_for(store, id, SILENT + 60)
+    floor_sessions.report(store, 'box', {'name': 'Box'})
+    floor_jobs.take(store, 'box')
+    assert listed(store, id)['stuck']['how'] == 'silent'
+
+
+def test_the_time_its_work_was_outside_its_machine_is_no_silence(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    id = at_work(store, monkeypatch)
+    floor_sessions.heard(store, 'box', id, {'state': 'working', 'away': True})
+    quiet_for(store, id, 10 * SILENT)
+    assert listed(store, id)['stuck'] is None
+    floor_sessions.heard(store, 'box', id, {'away': False})
+    assert listed(store, id)['state'] == 'working' and listed(store, id)['stuck'] is None
+    quiet_for(store, id, SILENT + 60)
+    floor_sessions.heard(store, 'box', id, {'away': False})  # it was back already: nothing new
+    assert listed(store, id)['stuck']['how'] == 'silent'
 
 
 # The runner: a program that stays silent after its input was closed.

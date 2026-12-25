@@ -38,6 +38,15 @@ def machines(store: Store) -> list[Row]:
     ]
 
 
+def seen_again(store: Store, name: str) -> None:
+    """Just before `seen` of a machine is written, wherever that is. When the machine was off, as a laptop
+    that slept is, the silence of its sessions at work counts from now (`at_work`, for `stuck` in
+    floor/sessions.py): nothing could be heard of them meanwhile."""
+    row = store.one('SELECT seen FROM machines WHERE id = ?', name)
+    if row and now() - row['seen'] >= ON:
+        store.set('sessions', {'machine': name, 'ours': 1, 'state': 'working'}, at_work=now())
+
+
 def ask_words(store: Store, name: str) -> list[str]:
     """The needs in use, for the answer to a machine's report. The machine looks for them and says in its next
     report which it has. What it is asked is kept, so that this next report counts as its answer to them."""

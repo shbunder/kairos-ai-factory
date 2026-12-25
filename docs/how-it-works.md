@@ -238,8 +238,9 @@ Kairos (`src/kairos/floor/rules.py`).
 A session that hangs is named, from what its runner last reported (`stuck` in `src/kairos/floor/sessions.py`):
 *silent* when it is at work and said no line for 45 minutes (`SILENT` in `src/kairos/__init__.py`, not a setting),
 with the step its last line shows and when that began, since it may still run; *gone* when its machine went off with it at work. One
-that waits for a person is never named, and the time it waited, or was cut off by a restart, is no silence. Being named changes nothing by itself: the page puts Stop and Message
-beside it, and the orchestrator is told once. A program that says nothing for the same time after its input was
+that waits for a person is never named. The time it waited, was cut off by a restart, worked outside its machine, or
+its machine was off or asleep, is no silence: that counts from when it is back. Being named changes nothing by itself:
+the page puts Stop and Message beside it, and the orchestrator is told once. A program that says nothing for the same time after its input was
 closed is ended by its runner, and its ticket says so. One whose permission question is open is not ended, and its
 silence counts from the answer. The session is then over, or failed when it was in a turn.
 
