@@ -272,22 +272,30 @@ def _listed(one: Row) -> Row:
 def stuck(store: Store, one: Row, every: list[Row]) -> Row | None:
     """Why a session Kairos runs, at work, seems to hang, from what its runner last reported; None when it
     does not. `gone`: its machine went off with it on it (`since`: when the machine was last seen). `silent`:
-    it said no line for SILENT seconds (`since`: its last line, or its start). `runs`: the command its last
-    line shows, which still runs, as a long check does. One that waits for a person, or whose work goes on
-    outside its machine, is never named. Being named changes nothing by itself."""
+    it said no line for SILENT seconds (`since`: its last line, its start, or when it came back to work after
+    a wait or a restart, whichever is latest). `last`: the step its last line shows, begun at `last_at`. It
+    may still run, as a long check does; no runner tells when a step is over. One that waits for a person, or
+    whose work goes on outside its machine, is never named. Being named changes nothing by itself."""
     if not one['ours'] or one['state'] != 'working' or one['away']:
         return None
     machine = next((m for m in every if m['id'] == one['machine']), None)
     if machine is None or not machine['on']:
-        return {'how': 'gone', 'since': machine['seen'] if machine else one['updated'], 'runs': ''}
+        return {
+            'how': 'gone',
+            'since': machine['seen'] if machine else one['updated'],
+            'last': '',
+            'last_at': 0,
+        }
     last = store.one(
         'SELECT kind, text, at FROM session_log WHERE session = ? ORDER BY id DESC LIMIT 1', one['id']
     )
-    since = max(one['started'], last['at'] if last else 0.0)
+    since = max(one['started'], one['at_work'], last['at'] if last else 0.0)
     if now() - since < SILENT:
         return None
-    runs = _cut_short(last['text'], SAID_LINE) if last and last['kind'] == 'tool' else ''
-    return {'how': 'silent', 'since': since, 'runs': runs}
+    step = last if last and last['kind'] == 'tool' else {'text': '', 'at': 0}
+    return {
+        'how': 'silent', 'since': since, 'last': _cut_short(step['text'], SAID_LINE), 'last_at': step['at'],
+    }  # fmt: skip
 
 
 def _last_ended(store: Store, who: Who, base: str, project: str, since: float, ended: int) -> list[Row]:
@@ -824,6 +832,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
     closing = False
     with store.change():
         one = session(store, id)  # an answer may have come in just now
+        was = one['state']
         _hear_signs(store, id, news)
         _hear_address(store, id, news)
         _hear_lines(store, one, news)
@@ -839,11 +848,12 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             state = 'working' if closing else state
         elif state == 'idle':
             state, waiting = _after_turn(store, one, news.get('given') or [])
-        if news.get('settled') and one['state'] not in OVER:
+        if news.get('settled') and one['state'] not in OVER and state not in OVER:
             one['state'] = state  # also when it was held: it is at work already, place or not
         state, waiting = _may_go_on(store, one, state, waiting)
         if state and state not in OVER and one['state'] not in OVER:  # late news wakes nobody
-            store.set('sessions', {'id': id}, state=state, waiting=waiting)
+            back = {'at_work': now()} if state == 'working' and was != 'working' else {}
+            store.set('sessions', {'id': id}, state=state, waiting=waiting, **back)
         cost = one['cost'] + _hear_costs(store, one, news)
         at = one['updated'] if one['state'] == 'held' else now()  # it keeps its turn in the line
         folder = _named(news.get('folder'), FOLDER) or one['folder']

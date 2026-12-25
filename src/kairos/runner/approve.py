@@ -2,9 +2,11 @@
 the hub, and waits. Anything that goes wrong is a no, except a hub that is away for a moment: the question
 waits for it.
 
-In the file that is its argument it notes when the agent wants no answer any more: the agent ends this
-program then, and only this program knows the hub's name for the question."""
+In the file that is its argument it notes that it waits for an answer, so that the runner leaves the agent
+alone meanwhile, and when that is over. It also notes when the agent wants no answer any more: the agent ends
+this program then, and only this program knows the hub's name for the question."""
 
+import contextlib
 import json
 import os
 import signal
@@ -40,11 +42,16 @@ class Question:
             raise Gone
 
     def _withdrawn(self, id: str) -> None:
-        claude_window.keep(self.notes, {**self.told, 'hook_event_name': claude_window.WITHDRAWN, 'ask': id})
+        self._note(claude_window.WITHDRAWN, id)
+
+    def _note(self, what: str, id: str) -> None:
+        claude_window.keep(self.notes, {**self.told, 'hook_event_name': what, 'ask': id})
 
     def answer(self, hub: httpx.Client) -> str | None:
         """None when the hub says the question needs no answer any more: then this has no say in it."""
         id = str(hub.post('/api/hook/permission', json=self.told).raise_for_status().json()['id'])
+        with contextlib.suppress(OSError):  # a full disk does not keep the owner from being asked
+            self._note(claude_window.ASKED, id)
         try:
             self._waits = True
             if self._gone:
@@ -57,6 +64,8 @@ class Question:
         if heard is None:
             self._withdrawn(id)
             return 'No answer in time.'
+        with contextlib.suppress(OSError):
+            self._note(claude_window.ANSWERED, id)
         if heard.get('settled'):
             return None
         return str(heard['answer'])

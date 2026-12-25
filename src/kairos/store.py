@@ -292,6 +292,9 @@ GROWN = (
     # Of one on a schedule: when its line was due, and why it waited, when it started. NULL: not due.
     ('sessions', 'was_due', 'REAL'),
     ('sessions', 'waited', "TEXT NOT NULL DEFAULT ''"),
+    # When it last came to work, or back to it after a wait or a restart: silence counts from here at the
+    # earliest (`stuck` in floor/sessions.py). 0: not since this is kept.
+    ('sessions', 'at_work', 'REAL NOT NULL DEFAULT 0'),
     # Of a line of the schedule that is a command (KAI-282), not a role. `commands`: one a line, run from top
     # to
     # bottom on one commit. `branch`: the branch they run in; '' is the project's. `starts`: 'time' (at its

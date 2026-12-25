@@ -16,6 +16,7 @@ from pathlib import Path
 
 from kairos import SILENT
 from kairos.runner.agents import CodingAgent, Heard, Order
+from kairos.runner.approve import LONGEST
 from kairos.runner.machine import ask
 from kairos.store import Row
 
@@ -91,6 +92,7 @@ class Running:
         self._closing = False
         self._closed_at: float | None = None  # when its input was closed, by `close`
         self._said_at = time.monotonic()  # when it last said a line
+        self._asking: dict[str, float] = {}  # its open permission questions, and since when each is open
         self._silenced = False  # it was ended for its silence after its input was closed
         self._over = False  # the hub has nothing more for it: when the program ends, so does the session
         self._stopped = False
@@ -193,12 +195,15 @@ class Running:
     def end_if_silent(self) -> bool:
         """A program that said nothing for SILENT seconds after its input was closed hangs: nothing will come
         of it, and its session would stay at work for good. Not one whose work goes on outside this machine:
-        that one waits for it. It is ended, and the hub is told so, which puts it
-        on its ticket. When the hub had nothing more for it, its session is over then, as when it ends by
-        itself. Whether it was ended now; once."""
+        that one waits for it. Nor one that waits for the answer to a permission question: its silence counts
+        from the answer. It is ended, and the hub is told so, which puts it on its ticket. Whether it was
+        ended now; once."""
         with self._count:
             closed, said = self._closed_at, self._said_at
             if self._silenced or self._stopped or self.away or closed is None or self.gone:
+                return False
+            # A question is given up after LONGEST; one still here was asked by a program that was killed.
+            if any(time.monotonic() - since < LONGEST for since in self._asking.values()):
                 return False
             if time.monotonic() - max(closed, said) < SILENT:
                 return False
@@ -207,13 +212,22 @@ class Running:
         return True
 
     def _end_silent(self) -> None:
-        over = self._over
+        """The hub always hears a state, so no session works or waits there with no program. In a turn,
+        the work is not done, so the session failed; else it goes as when a program ends by itself: the hub
+        says whether the session is over, or sleeps until the owner answers or writes. Questions of the ended
+        program are taken back."""
+        with self._count:
+            failed, settled = self._in_turn and not self._over, list(self._asking)
         self.stop()
         with self._count:
             given, took = self._jobs(), self._jobs('took')
         words = SILENT_WORDS.format(minutes=round(SILENT / 60))
         news: Row = {'lines': [{'kind': SILENCED, 'text': words}], 'took': took}
-        if over:
+        if settled:
+            news['settled'] = settled
+        if failed:
+            news |= {'state': 'failed', 'waiting': words, 'reason': CRASH}
+        else:
             news |= {'state': 'idle', 'given': given}
         self.tell(self.id, news)
 
@@ -392,7 +406,9 @@ class Running:
         """Questions the agent took back, such as those of a part of it that it stopped. Its output does not
         tell that. When its turn was over already, this may be all it still waited for."""
         with self._telling:
-            settled = [id for line in self._beside() for id in self.agent.read(line).settled]
+            noted = [self.agent.read(line) for line in self._beside()]
+            self._note_questions(noted)
+            settled = [id for one in noted for id in one.settled]
             # A program that ended by itself failed, and is told as that.
             if not settled or self._stopped or (self._process.poll() is not None and not self._closing):
                 return
@@ -400,6 +416,17 @@ class Running:
                 at_work = self._in_turn or any(not one.over for one in self._given)
                 news: Row = {'state': 'working' if at_work else 'turn', 'given': self._jobs()}
             self._heed(self.tell(self.id, {**news, 'settled': settled}))
+
+    def _note_questions(self, noted: list[Heard]) -> None:
+        """Which permission questions are open. A question that came or went is a sign of life."""
+        with self._count:
+            for one in noted:
+                for id in one.asked:
+                    self._asking[id] = time.monotonic()
+                for id in (*one.answered, *one.settled):
+                    self._asking.pop(id, None)
+                if one.asked or one.answered or one.settled:
+                    self._said_at = time.monotonic()
 
     def _news(self, heard: Heard) -> Row:
         news: Row = {}

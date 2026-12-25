@@ -182,8 +182,9 @@ def _stuck_words(one: Row, found: Row, every: list[Row]) -> str:
             ' Nothing is heard of it until the machine is back. Stop it to free its ticket, or wait.'
         )
     text = f'The {one["role"]} on {machine} said nothing for {round(SILENT / 60)} minutes while at work.'
-    if found['runs']:
-        text += f' Its last line is a command that still runs, for {minutes} minutes: {found["runs"]}.'
+    if found['last']:
+        ago = round((now() - found['last_at']) / 60)
+        text += f' Its last line, {ago} minutes ago, is a step that may still run: {found["last"]}.'
     return text + ' Being named changes nothing by itself: stop it, or send it a message.'
 
 

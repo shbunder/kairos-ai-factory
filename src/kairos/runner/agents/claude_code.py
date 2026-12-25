@@ -132,6 +132,10 @@ class ClaudeCode:
             return Heard()
         if told.get('hook_event_name') == claude_window.WITHDRAWN:
             return Heard(settled=[told['ask']])
+        if told.get('hook_event_name') == claude_window.ASKED:
+            return Heard(asked=[told['ask']])
+        if told.get('hook_event_name') == claude_window.ANSWERED:
+            return Heard(answered=[told['ask']])
         if told.get('type') == 'assistant' and not told.get('parent_tool_use_id'):
             message = told.get('message', {})
             lines = [said for part in message.get('content') or [] if (said := _line(part))]

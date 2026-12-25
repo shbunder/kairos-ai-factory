@@ -480,7 +480,10 @@ def test_a_question_that_needs_no_answer_any_more_gives_claude_none(
     hook, ask = asking(id, tmp_path / 'notes')
     floor_sessions.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]})
     assert (hook.communicate(timeout=15)[0], hook.returncode) == ('', 0)
-    assert not (tmp_path / 'notes').exists()
+    assert noted(tmp_path / 'notes') == [
+        (claude_window.ASKED, ask['id']),
+        (claude_window.ANSWERED, ask['id']),
+    ]
 
 
 def test_each_question_tells_what_became_of_it(
@@ -492,12 +495,18 @@ def test_each_question_tells_what_became_of_it(
     allowed, second = asking(id, tmp_path / 'second')
     said_no.terminate()
     assert (said_no.communicate(timeout=15)[0], said_no.returncode) == ('', 0)
-    assert noted(tmp_path / 'first') == [(claude_window.WITHDRAWN, first['id'])]
+    assert noted(tmp_path / 'first') == [
+        (claude_window.ASKED, first['id']),
+        (claude_window.WITHDRAWN, first['id']),
+    ]
     asks.answer(store, OWNER, first['id'], 'Deny')
     asks.answer(store, OWNER, second['id'], 'Allow')
     jobs(store)
     assert '"allow"' in allowed.communicate(timeout=15)[0]
-    assert not (tmp_path / 'second').exists()
+    assert noted(tmp_path / 'second') == [
+        (claude_window.ASKED, second['id']),
+        (claude_window.ANSWERED, second['id']),
+    ]
 
 
 def test_a_question_taken_back_after_the_turn_ends_the_session(hub: Hub, project: str) -> None:

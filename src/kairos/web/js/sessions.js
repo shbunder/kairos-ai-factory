@@ -32,7 +32,7 @@ export function Run({ s, project, machines, named }) {
 // Why a session at work seems to hang, as the hub derives it, and the two things to do about it. Being named
 // changes nothing by itself.
 const STUCK = {
-  silent: (s) => (s.stuck.runs ? `A command still runs, for ${lasted(s.stuck.since)}: ${s.stuck.runs}` : `Silent: no line for ${lasted(s.stuck.since)}`),
+  silent: (s) => `Silent: no line for ${lasted(s.stuck.since)}${s.stuck.last ? `. Its last line, ${lasted(s.stuck.last_at)} ago, is a step that may still run: ${s.stuck.last}` : ''}`,
   gone: (s) => `Gone: its machine went off ${ago(s.stuck.since)}`,
 };
 function Stuck({ s, where, project }) {

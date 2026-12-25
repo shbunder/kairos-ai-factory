@@ -57,6 +57,8 @@ class Heard:
     away: bool | None = None  # its work goes on, or may go on, outside this machine; None: nothing new
     doubt: str = ''  # with `away`: why that cannot be known now, and what the owner can do
     settled: list[str] = field(default_factory=list)  # the hub's names of questions it needs no answer to
+    asked: list[str] = field(default_factory=list)  # the same names: it waits for the answers to these now
+    answered: list[str] = field(default_factory=list)  # and it has the answers to these
     ended: bool = False  # it was asked to stop, and it did
     result: dict[str, Any] = field(default_factory=dict)  # a cloud session's result, or why it has none
 

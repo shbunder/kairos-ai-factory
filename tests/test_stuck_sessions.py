@@ -18,17 +18,19 @@ from test_hands_out import add, box, on, working_session
 from test_page_repairs import MACHINES, OVERVIEW, PROJECT, SESSIONS, _fixtures, _text
 from test_started_programs import config
 
-from kairos import SILENT
+from kairos import SILENT, asks, tickets
 from kairos.floor import board as floor_board
 from kairos.floor import orchestrator as floor_orchestrator
 from kairos.floor import sessions as floor_sessions
+from kairos.floor.place import let_on
+from kairos.hub_runner import _permission_ask
 from kairos.runner import session as session_module
-from kairos.runner.agents import Order
+from kairos.runner.agents import Order, claude_window
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.run import Runner
 from kairos.runner.session import Running
 from kairos.store import Row, Store, now
-from kairos.who import OWNER
+from kairos.who import OWNER, Who
 
 
 def kinds(store: Store, kind: str) -> list[Row]:
@@ -40,8 +42,10 @@ def listed(store: Store, id: str) -> Row:
 
 
 def quiet_for(store: Store, id: str, seconds: float) -> None:
-    """As if the session started, and said its last line, this long ago."""
-    store.run('UPDATE sessions SET started = ? WHERE id = ?', now() - seconds, id)
+    """As if the session started, came to work, and said its last line, this long ago."""
+    store.run(
+        'UPDATE sessions SET started = ?, at_work = ? WHERE id = ?', now() - seconds, now() - seconds, id
+    )
     store.run('UPDATE session_log SET at = ? WHERE session = ?', now() - seconds, id)
 
 
@@ -73,7 +77,7 @@ def test_a_session_at_work_that_says_nothing_for_the_set_time_is_named_and_told_
 
     quiet_for(store, id, SILENT + 60)
     stuck = listed(store, id)['stuck']
-    assert stuck['how'] == 'silent' and stuck['runs'] == ''
+    assert stuck['how'] == 'silent' and stuck['last'] == ''
     assert floor_sessions.one_session(store, OWNER, id)['stuck']['how'] == 'silent'
     floor_board.tell_silent(store)
     floor_board.tell_silent(store)
@@ -82,7 +86,58 @@ def test_a_session_at_work_that_says_nothing_for_the_set_time_is_named_and_told_
     assert floor_orchestrator.wake(store) == ['thing']  # it is news that wakes the orchestrator
 
 
-def test_a_command_that_still_runs_is_said_with_how_long(
+def ask_permission(store: Store, id: str) -> str:
+    """Its program asks whether it may push: the session waits, and the question is open."""
+    who = Who('agent', 'builder T-1', 'thing', id)
+    return _permission_ask(store, who, {'tool_name': 'Bash', 'tool_input': {'command': 'git push'}})['id']
+
+
+def test_time_spent_waiting_for_an_answer_is_no_silence(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    id = at_work(store, monkeypatch)
+    line = {'kind': 'tool', 'text': 'Bash git push', 'mark': 'a'}
+    floor_sessions.heard(store, 'box', id, {'lines': [line]})
+    ask = ask_permission(store, id)
+    quiet_for(store, id, 10 * SILENT)
+    asks.answer(store, OWNER, ask, 'Allow')
+    let_on(store, 'box')
+    assert listed(store, id)['state'] == 'working' and listed(store, id)['stuck'] is None
+    floor_board.tell_silent(store)
+    assert kinds(store, 'silent') == []
+
+    later = now() + SILENT + 60
+    monkeypatch.setattr(floor_sessions, 'now', lambda: later)
+    floor_sessions.heard(store, 'box', id, {'took': []})  # news that is no line is no sign of work
+    stuck = listed(store, id)['stuck']  # silent since the answer, not since its last line
+    assert stuck['how'] == 'silent' and round((later - stuck['since']) / 60) == 46
+    assert round((later - stuck['last_at']) / 60) == 496
+
+
+def test_a_question_taken_back_brings_it_back_to_work(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    id = at_work(store, monkeypatch)
+    ask = ask_permission(store, id)
+    quiet_for(store, id, 10 * SILENT)
+    floor_sessions.heard(store, 'box', id, {'state': 'working', 'settled': [ask]})
+    assert listed(store, id)['state'] == 'working' and listed(store, id)['stuck'] is None
+
+
+def test_the_time_before_a_restart_is_no_silence(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    id = at_work(store, monkeypatch)
+    quiet_for(store, id, 10 * SILENT)
+    floor_sessions.hello(store, 'box', {'name': 'Box'})
+    floor_sessions.heard(store, 'box', id, {'state': 'working'})
+    assert listed(store, id)['state'] == 'working' and listed(store, id)['stuck'] is None
+    later = now() + SILENT + 60
+    monkeypatch.setattr(floor_sessions, 'now', lambda: later)
+    assert listed(store, id)['stuck']['how'] == 'silent'
+
+
+def test_the_step_of_its_last_line_is_said_with_when_it_began(
     store: Store, project: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     id = at_work(store, monkeypatch)
@@ -91,10 +146,10 @@ def test_a_command_that_still_runs_is_said_with_how_long(
     )
     quiet_for(store, id, SILENT + 600)
     stuck = listed(store, id)['stuck']
-    assert stuck['how'] == 'silent' and stuck['runs'] == 'Bash make check'
+    assert stuck['how'] == 'silent' and stuck['last'] == 'Bash make check'
     floor_board.tell_silent(store)
     (said,) = kinds(store, 'silent')
-    assert 'Bash make check' in said['text'] and 'still runs, for 55 minutes' in said['text']
+    assert 'Its last line, 55 minutes ago, is a step that may still run: Bash make check.' in said['text']
 
 
 def test_it_is_no_longer_named_once_it_says_something(
@@ -143,10 +198,14 @@ def test_a_session_on_a_machine_that_went_off_is_named_as_gone(
 # The runner: a program that stays silent after its input was closed.
 
 
-def hangs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Running, list[Row]]:
-    """A program that finishes its turn, and then stays, saying nothing, after its input was closed."""
+def hangs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str = 'closing', more: str = ''
+) -> tuple[Running, list[Row]]:
+    """A program that finishes its turn, and then stays, saying nothing, after its input was closed. `state`:
+    what the hub answers when the turn is over. `more`: a line it says after that."""
     turn = json.dumps({'type': 'result', 'total_cost_usd': 0})
-    program = f'import sys, time\nsys.stdin.readline()\nprint({turn!r}, flush=True)\ntime.sleep(600)'
+    says = f'print({turn!r}, flush=True)\nprint({more!r}, flush=True)'
+    program = f'import sys, time\nsys.stdin.readline()\n{says}\ntime.sleep(600)'
 
     class Hangs(ClaudeCode):
         def command(self, order: Order) -> list[str]:
@@ -159,7 +218,7 @@ def hangs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Running, lis
 
     def tell(_: str, news: Row) -> str:
         told.append(news)
-        return 'closing' if news.get('state') == 'turn' else 'working'  # the hub has nothing more for it
+        return state if news.get('state') == 'turn' else 'working'  # the hub has nothing more for it
 
     monkeypatch.setattr(session_module, 'SILENT', 0.5)
     order = Order('s', 'n', 'builder', 't', tmp_path, tmp_path, 'http://h', 'k', {}, {})
@@ -184,14 +243,82 @@ def test_a_program_silent_for_the_set_time_after_its_input_was_closed_is_ended(
     assert 'said nothing for' in next(line['text'] for line in lines if line['kind'] == 'silenced')
 
 
+def noted(one: Running, what: str) -> None:
+    """What the program that asks the owner notes in the session's notes (runner/approve.py)."""
+    with (one.order.notes / claude_window.NOTED).open('a') as out:
+        out.write(json.dumps({'hook_event_name': what, 'ask': 'q-1'}) + '\n')
+
+
+def test_one_whose_permission_question_is_open_is_not_ended_and_its_silence_counts_from_the_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one, told = hangs(tmp_path, monkeypatch, 'waiting')  # its turn is over, a part of it asks
+    try:
+        noted(one, claude_window.ASKED)
+        until(lambda: bool(one._asking))
+        one.close()  # it was quiet for long: see `_let_sleep`
+        time.sleep(0.6)
+        assert not one.end_if_silent()
+        noted(one, claude_window.ANSWERED)
+        until(lambda: not one._asking)
+        assert not one.end_if_silent()  # answered just now
+        time.sleep(0.6)
+        assert one.end_if_silent()
+        until(lambda: any(news.get('state') == 'idle' for news in told))
+    finally:
+        one.stop(1)
+
+
+def test_a_question_nobody_waits_for_any_more_does_not_keep_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The program that asked was killed, so it noted nothing. No question lives longer than LONGEST."""
+    one, told = hangs(tmp_path, monkeypatch, 'waiting')
+    noted(one, claude_window.ASKED)
+    until(lambda: bool(one._asking))
+    one.close()
+    time.sleep(0.6)
+    monkeypatch.setattr(session_module, 'LONGEST', 0.1)
+    assert one.end_if_silent()
+    until(lambda: any(news.get('state') == 'idle' and news.get('settled') == ['q-1'] for news in told))
+
+
+def test_one_ended_in_a_turn_the_hub_still_waits_for_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It began a turn by itself after its input was closed, and hangs in it: its work is not done."""
+    more = json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'On.'}]}})
+    one, told = hangs(tmp_path, monkeypatch, 'waiting', more)
+    until(lambda: one._in_turn)
+    one.close()
+    time.sleep(0.6)
+    assert one.end_if_silent()
+    until(lambda: any(news.get('state') == 'failed' for news in told))
+    failed = next(news for news in told if news.get('state') == 'failed')
+    assert failed['reason'] == 'crash' and 'said nothing for' in failed['waiting']
+
+
+def test_the_hub_is_not_left_with_a_session_whose_program_was_ended(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    id = at_work(store, monkeypatch)
+    ask = ask_permission(store, id)
+    assert floor_sessions.heard(store, 'box', id, {'state': 'turn', 'given': []}) == 'waiting'
+    line = {'kind': 'silenced', 'text': 'It said nothing.', 'mark': 'c'}
+    news = {'lines': [line], 'state': 'idle', 'given': [], 'settled': [ask]}
+    assert floor_sessions.heard(store, 'box', id, news) == 'ended'
+    assert asks.get(store, ask)['answered'] is not None
+    assert not tickets.get(store, 'thing', 'T-1')['session']  # its ticket is free
+
+
 def test_the_runner_ends_it_in_its_rounds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runner = Runner(config(root=tmp_path / 'kairos'), {'claude-code': ClaudeCode()})
     one, told = hangs(tmp_path, monkeypatch)
     runner.running['s'] = one
     time.sleep(0.6)
     runner._let_sleep()
-    until(lambda: one.gone)
-    assert any(line['kind'] == 'silenced' for news in told for line in news.get('lines') or [])
+    until(lambda: any(line['kind'] == 'silenced' for news in told for line in news.get('lines') or []))
+    assert one.gone
 
 
 def test_a_program_that_still_speaks_after_its_input_was_closed_is_not_ended(
@@ -233,14 +360,19 @@ def probe(tmp_path: Path, chromium: Chromium) -> Iterator[Callable[..., Probe]]:
 
 
 def stuck_sessions() -> list[dict[str, Any]]:
-    """Two sessions at work, silent: one with no line, one whose last line is a command that still runs. Made
+    """Two sessions at work, silent: one with no line, one whose last line is a step it began. Made
     when the test draws them, so that the minutes it reads are those it set."""
     return [
-        {**SESSIONS[0], 'stuck': {'how': 'silent', 'since': time.time() - 3000, 'runs': ''}},
+        {**SESSIONS[0], 'stuck': {'how': 'silent', 'since': time.time() - 3000, 'last': '', 'last_at': 0}},
         {
             **SESSIONS[1],
             'machine': 'box',
-            'stuck': {'how': 'silent', 'since': time.time() - 3300, 'runs': 'Bash make check'},
+            'stuck': {
+                'how': 'silent',
+                'since': time.time() - 3000,
+                'last': 'Bash make check',
+                'last_at': time.time() - 3300,
+            },
         },
     ]
 
@@ -254,7 +386,7 @@ def test_the_page_names_a_stuck_session_with_stop_and_message_beside_it(probe: C
     page.show('sessions', props, {**_fixtures(), 'overview': overview})
     text = _text(page)
     assert 'Silent: no line for 50 min' in text
-    assert 'A command still runs, for 55 min: Bash make check' in text
+    assert 'Its last line, 55 min ago, is a step that may still run: Bash make check' in text
     rows = page.js(
         '[...document.querySelectorAll(".stuck")].map((one) => [...one.querySelectorAll("button, a.btn")]'
         '.map((b) => b.textContent.trim()))'
