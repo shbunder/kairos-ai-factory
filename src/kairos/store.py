@@ -262,6 +262,9 @@ GROWN = (
     # What the last turn of a session holds as its result, as its machine told it (see floor/results.py): kept
     # until the session ends, which writes it as the result. Empty: nothing was told.
     ('sessions', 'handed', "TEXT NOT NULL DEFAULT ''"),
+    # The commit of the session's folder at the end of its last turn, as its machine told it then: the commit
+    # its result counts for (see floor/results.py, `at_end`). Empty: not told, as of one that works elsewhere.
+    ('sessions', 'last_commit', "TEXT NOT NULL DEFAULT ''"),
     # Of a failed session: why, as one word the hub acts on (see FAILED_FOR in floor/sessions.py).
     # Empty: it did not fail.
     ('sessions', 'failed_for', "TEXT NOT NULL DEFAULT ''"),

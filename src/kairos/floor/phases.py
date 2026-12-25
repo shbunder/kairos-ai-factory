@@ -181,7 +181,9 @@ def _progress(raw: Row, state: str) -> Row:
     the owner was asked about it; `why`: the failure's sentence; `failed_on`: the commit of the last failure;
     `how`: THIRD or UNABLE; `tried`: when somebody last chose for it: what could not run before that no longer
     counts; `person`: the owner's question about the landing's commit, and whether its answer was judged
-    (KAI-318).
+    (KAI-318). `seen`: the commit the machines named for the branch when the step's result came on another
+    one, as when they had not yet reported the push (KAI-357): the branch at it is no new commit. `void`: the
+    commit of the step's result and the newer commit that made it void, until a step passes again.
     """
     fresh = raw.get('state') == state
     return {
@@ -198,6 +200,8 @@ def _progress(raw: Row, state: str) -> Row:
         'tried': float(raw.get('tried') or 0.0),
         'failed_on': str(raw.get('failed_on') or ''),
         'person': dict(raw.get('person') or {}),
+        'seen': str(raw.get('seen') or '') if fresh else '',
+        'void': dict(raw.get('void') or {}) if fresh else {},
     }
 
 
@@ -208,13 +212,19 @@ def progress_of(store: Store, project: str, key: str, state: str) -> Row:
 
 def _progress_now(store: Store, project: str, key: str, state: str) -> Row:
     """The progress of the ticket in `state`, kept up to date: when the branch has a commit the step's result
-    did not come on, the results of the phase are void and it starts again at its first step."""
+    did not come on, the results of the phase are void and it starts again at its first step. The commit the
+    machines named when the result came (`seen`) is no new one: they may report a push later than its agent
+    hands its result in. Once they name the result's own commit, any other is new."""
     raw = _read(store, project, key)
     progress = _progress(raw, state)
     branch = store.one('SELECT branch FROM tickets WHERE project = ? AND key = ?', project, key)
     head = commands.head_of(store, project, branch['branch']) if branch and branch['branch'] else ''
-    if progress['at'] and progress['commit'] and head and head != progress['commit']:
-        progress['at'], progress['commit'] = 0, ''  # void: a new commit, its steps run again; the count stays
+    if progress['at'] and progress['commit'] and head == progress['commit']:
+        progress['seen'] = ''  # the machines see the result's commit: from now on any other is new
+    elif progress['at'] and progress['commit'] and head and head != progress['seen']:
+        # Void: a new commit, its steps run again; the count stays.
+        progress['void'] = {'commit': progress['commit'], 'head': head}
+        progress.update(at=0, commit='', seen='')
     if progress != _progress(raw, state) or raw.get('state') != state:
         store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
     return progress
@@ -409,38 +419,41 @@ def settle(store: Store) -> None:
         )
 
 
-def step_ended(store: Store, one: Row) -> None:
+def step_ended(store: Store, one: Row) -> bool:
     """An agent's session on a ticket is over: what it handed in is the result of the ticket's step, when
     that step is an agent (KAI-316). A result that could not run is tried again by the sessions instead.
-    A result counts once: a session that is woken up, answers and ends again has nothing new."""
+    A result counts once: a session that is woken up, answers and ends again has nothing new. True when its
+    result was taken as its step's success: then it handed the ticket on."""
     if not one['project'] or not one['ticket']:
-        return
+        return False
     kept = store.one('SELECT * FROM results WHERE session = ? AND counted = 0', one['id'])
     if kept is None:
-        return
+        return False
     store.set('results', {'session': one['id']}, counted=1)
-    if kept['outcome'] in ('success', 'failed'):
-        _step_handed(store, one['project'], one['ticket'], kept)
+    if kept['outcome'] not in ('success', 'failed'):
+        return False
+    return _step_handed(store, one['project'], one['ticket'], kept)
 
 
-def _step_handed(store: Store, project: str, key: str, kept: Row) -> None:
+def _step_handed(store: Store, project: str, key: str, kept: Row) -> bool:
     """An agent's result on a ticket: it is that of the step the ticket is at, when that step is an agent and
     the ticket still stands in the state the result was handed in for. A builder that is woken up during a
     review does not pass that review: its result is no result of another agent's phase."""
     row = store.one('SELECT state FROM tickets WHERE project = ? AND key = ?', project, key)
     if row is None or row['state'] != kept['state']:
-        return
+        return False
     settings = projects.get(store, project)['settings']
     spec = projects.phase_of(settings, row['state'])
     if spec is None:
-        return
+        return False
     builders = tickets.builder_roles(settings)
     if kept['role'] in builders and settings['workers'].get(row['state']) not in builders:
-        return
+        return False
     if projects.steps_of(spec)[_current(store, project, {'key': key, **row}, spec)]['kind'] != 'agent':
-        return
+        return False
     ok = kept['outcome'] == 'success'
     _step_done(store, project, key, row['state'], ok, kept['summary'], kept['report'], kept['commit_sha'])
+    return ok
 
 
 def _moved_on(store: Store, given: Row, ticket: Row, commit: str) -> bool:
@@ -505,7 +518,9 @@ def _step_done(
             progress['hold'] = {**progress['hold'], 'right': now()}
             store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
         if progress['at'] + 1 < len(steps):
-            progress.update(at=progress['at'] + 1, commit=commit)
+            head = _head(store, project, {'branch': raw['branch']})
+            seen = head if commit and head != commit else ''
+            progress.update(at=progress['at'] + 1, commit=commit, seen=seen, void={})
             store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
             store.tell(project, 'tickets')
             return
@@ -682,6 +697,12 @@ def _owner_said_no(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
     sentence = f'The owner did not say yes to the change of {_names(files or [])} in commit {head[:7]}.'
     _step_done(store, project, key, state, False, sentence, '', head)
+
+
+def void_of(store: Store, project: str, key: str, state: str) -> Row:
+    """The step's result that a newer commit made void in this state: its `commit` and that `head`. Empty
+    when none, or when a step passed since."""
+    return _progress_now(store, project, key, state)['void']
 
 
 def stuck_in(store: Store, project: str, key: str) -> Row | None:

@@ -176,6 +176,16 @@ def git_words(folder: Path) -> list[str]:
     return ['git', '--git-dir', str(git_dir_of(folder)), '--work-tree', str(folder)]
 
 
+def commit_of(folder: Path) -> str:
+    """The commit a session's folder stands on now, read through the runner's own git folder for it. Empty
+    for a folder the runner does not keep, or when git cannot say."""
+    try:
+        words = git_words(folder)
+    except Refused:
+        return ''
+    return machine.ask(*words, 'rev-parse', '--verify', '-q', 'HEAD^{commit}', folder=folder, env=git_env())
+
+
 # The variables by which git is given configuration in its environment: COUNT, and KEY_n and VALUE_n. The
 # runner's own come after those the starting environment carries (an owner's `environment` for sessions, in a
 # check of a push), so they win where a key is the same.

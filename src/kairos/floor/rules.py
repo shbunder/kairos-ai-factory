@@ -574,12 +574,27 @@ def _left_undone(here: Scene, wish: Wish) -> Reason | None:
     if not rows or rows[0]['failed_for'] == MISSING or _sent_back(here, wish.ticket, rows[0]):
         return None
     if rows[0]['role'] == _role_for(here.settings, wish.ticket):
+        return _same_role_again(here, wish, rows[0])
+    return None
+
+
+def _same_role_again(here: Scene, wish: Wish, last: Row) -> Reason:
+    """Why no second session of the role starts by itself, as it happened: its last one did not hand the
+    ticket on, or it did, and a newer commit made its result void (KAI-357)."""
+    void = phases.void_of(here.store, here.id, wish.ticket['key'], wish.ticket['state'])
+    if last['outcome'] == results.SUCCESS and void:
         return Reason(
             LEFT_UNDONE,
-            f'Its last session was a {wish.role} too, and did not hand it on. Kairos starts no second one by'
-            ' itself: the owner or the orchestrator starts it.',
+            f'Its last {wish.role} handed in success on commit {void["commit"][:7]}, and its step passed.'
+            f' Then the branch got commit {void["head"][:7]}: that result is void, as the steps run again on'
+            f' a new commit. Kairos starts no second {wish.role} by itself: the owner or the orchestrator'
+            ' starts it.',
         )
-    return None
+    return Reason(
+        LEFT_UNDONE,
+        f'Its last session was a {wish.role} too, and did not hand it on. Kairos starts no second one by'
+        ' itself: the owner or the orchestrator starts it.',
+    )
 
 
 def _retry_pause(here: Scene, wish: Wish) -> Reason | None:

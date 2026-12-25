@@ -73,7 +73,7 @@ class Running:
         self.id = order.session
         self.agent = agent
         self.order = order
-        self.tell = tell
+        self._tell = tell
         self._fault = fault
         self._full = False  # its last note could not be written
         self._unreadable = False  # its output ended while it lived on: it was ended for that
@@ -116,6 +116,18 @@ class Running:
         self._reader = threading.Thread(target=self._listen, daemon=True)
         self._reader.start()
         threading.Thread(target=self._watch_beside, daemon=True).start()
+
+    def tell(self, id: str, news: Row) -> str:
+        """Reports to the hub. A turn that ends says the commit its folder stands on then: the hub counts the
+        session's result for it, not for the commit the machine last reported of its branch, which can be
+        older than what the session pushed (KAI-357). Not of a session that works outside this machine: its
+        result names its own commit."""
+        if news.get('state') in ('turn', 'idle') and not getattr(self.agent, 'far', False):
+            from kairos.runner.workspace import commit_of  # here: workspace imports this module
+
+            if commit := commit_of(self.order.folder):
+                news = {**news, 'commit': commit}
+        return self._tell(id, news)
 
     @property
     def alive(self) -> bool:

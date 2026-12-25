@@ -710,7 +710,9 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
             _refused(store, one, why)
         if one['project'] and one['ticket']:
             results.settle(store, one, state, why, refused=bool(refused))  # a result, unless handed in
-            phases.step_ended(store, one)  # an agent's step of the ticket's phase is judged now (KAI-316)
+            results.at_end(store, id)  # on the commit its folder had at its end, as its machine told it
+            # An agent's step of the ticket's phase is judged now (KAI-316). One that passed it handed it on.
+            passed = phases.step_ended(store, one)
             tickets_claim.release(store, one['project'], one['ticket'], id)
             itself = Who('agent', one['name'], one['project'], id)
             if state == 'failed':
@@ -726,7 +728,7 @@ def end(store: Store, id: str, state: str, why: str = '', reason: str = '') -> N
                     )
             elif one['ours'] and one['state'] not in OVER and reason != MISSING:
                 last = f': {one["said"][:600]}' if one['said'] else ''
-                left = _left_its_ticket(store, one)
+                left = not passed and _left_its_ticket(store, one)
                 tickets.note(
                     store,
                     one['project'],
@@ -805,6 +807,8 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         _hear_lines(store, one, news)
         if 'result' in news and one['state'] not in OVER:
             results.hold(store, id, news['result'])  # the last turn's result: written when the session ends
+        if 'commit' in news and one['state'] not in OVER:
+            results.told_commit(store, id, news['commit'])  # what its result counts for, once it ends
         _hear_settled(store, one, news)
         state, waiting = _hear_away(store, one, news), _words(news.get('waiting'))
         if state == 'turn':
