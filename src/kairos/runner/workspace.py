@@ -92,6 +92,19 @@ READS = (
 # Where git is told to push from such a copy: no address, and it says why.
 NO_PUSH = '/a-session-on-a-schedule-does-not-push'
 NO_PUSH_HOOK = '#!/bin/sh\necho "A session on a schedule does not push." >&2\nexit 1\n'
+# The hook of a command whose step names the branch it moves (KAI-358): a push to that branch, and to no
+# other, nor its removal. MOVES is a branch name: letters, digits and ./_- only (`_branch`).
+ONLY_MOVES_HOOK = """\
+#!/bin/sh
+# Kairos: this command pushes to MOVES only.
+while read -r from _ to _; do
+  if [ "$to" != 'refs/heads/MOVES' ] || [ "$from" = '(delete)' ]; then
+    echo 'This command pushes to MOVES only, the branch its step moves: nothing was pushed.' >&2
+    exit 1
+  fi
+done
+exit 0
+"""
 # The hooks of a folder for a branch (`guard_main`). Git looks for them in one place, so each stands for the
 # project's own of that name, looked up when it runs: a project may name its place later.
 HOOKS = (
@@ -636,7 +649,7 @@ class Workspaces:
             named.update(self._git(folder, 'reflog', 'show', '--format=%H', ref).split())
         return sorted(named)
 
-    def for_once(self, project: str, repo: str, base: str, session: str) -> Path:
+    def for_once(self, project: str, repo: str, base: str, session: str, moves: str = '') -> Path:
         """A copy of its own for a session on a schedule, on the newest main branch and on no branch. Its
         commits and branches reach no other folder here. Its git folder is the runner's, in `once-git`, not in
         the copy, so a `.git` the session writes points nowhere the runner reads. Its configuration is in that
@@ -644,7 +657,13 @@ class Workspaces:
         runner's own calls. A push is refused twice: by a hook, and, for when
         hooks are skipped, because git rewrites every address it pushes to into none. That stops a mistake.
         It does not stop a session that means to: it works as the user of this machine, with that user's
-        git. What gets through stands in docs/how-it-works.md."""
+        git. What gets through stands in docs/how-it-works.md.
+
+        `moves`: the branch a command's step moves, which the owner named (KAI-358). Then `origin` pushes to
+        the project's repository, as the machine rewrites its address, and the hook lets a push to that
+        branch through and refuses any other. Every other address is still rewritten into none: an address
+        git is given for a push is rewritten, the one `origin` names for its pushes is not."""
+        moves = moves and _branch(moves)
         main = self.refresh(project, repo)
         folder = self.root / project / ONCE / session
         gitdir = self.root / project / ONCE_GIT / session
@@ -668,7 +687,7 @@ class Workspaces:
             for given, used in self.rewrite.items():
                 self._git(folder, 'config', f'url.{used}.insteadOf', given)
             self._git(folder, 'remote', 'set-url', 'origin', repo)
-            self._git(folder, 'remote', 'set-url', '--push', 'origin', NO_PUSH)
+            self._git(folder, 'remote', 'set-url', '--push', 'origin', repo if moves else NO_PUSH)
             # Every address begins with nothing. The longest beginning wins, so this repository is named too:
             # the machine's own git may rewrite a part of its address.
             for address in ('', repo.removesuffix('.git')):
@@ -676,7 +695,7 @@ class Workspaces:
             self._git(folder, 'update-ref', f'refs/remotes/origin/{base}', tip)
             hook = gitdir / 'hooks' / 'pre-push'
             hook.parent.mkdir(exist_ok=True)
-            hook.write_text(NO_PUSH_HOOK)
+            hook.write_text(ONLY_MOVES_HOOK.replace('MOVES', moves) if moves else NO_PUSH_HOOK)
             hook.chmod(0o755)
             # The machine's own git may look for hooks elsewhere.
             self._git(folder, 'config', 'core.hooksPath', str(hook.parent.resolve()))
