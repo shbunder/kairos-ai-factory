@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from collections.abc import Generator
 from pathlib import Path
 
 import conftest
@@ -18,6 +19,17 @@ from conftest import ROOT_NAME, run_folder, sheltered
 
 TESTS = Path(__file__).parent
 PRINT_RUN = 'import conftest; print(conftest.run_folder(), flush=True)'
+
+
+@pytest.fixture
+def temp() -> Generator[Path]:
+    """A temporary folder for the runs a test starts, of its own and closed to others. In /tmp: one in this
+    test's own folder is too long on a Mac, and the run started there would go to the shared one in /tmp."""
+    folder = Path(os.path.realpath(tempfile.mkdtemp(prefix='kt', dir='/tmp')))
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _start(code: str, temp: Path) -> subprocess.Popen[str]:
@@ -64,9 +76,7 @@ def test_a_shelter_leaves_nothing_behind_in_the_run_when_it_ends(
     assert sorted(os.listdir(run)) == before
 
 
-def test_a_run_is_gone_when_its_process_ends(tmp_path: Path) -> None:
-    temp = tmp_path / 'temp'
-    temp.mkdir()
+def test_a_run_is_gone_when_its_process_ends(temp: Path) -> None:
 
     run = _run_of(_start(PRINT_RUN, temp))
 
@@ -75,9 +85,7 @@ def test_a_run_is_gone_when_its_process_ends(tmp_path: Path) -> None:
     assert list((temp / ROOT_NAME).iterdir()) == []
 
 
-def test_a_run_cut_off_is_removed_by_the_next_run(tmp_path: Path) -> None:
-    temp = tmp_path / 'temp'
-    temp.mkdir()
+def test_a_run_cut_off_is_removed_by_the_next_run(temp: Path) -> None:
     killed = 'import conftest, os, signal; print(conftest.run_folder(), flush=True)'
     cut_off = _run_of(_start(killed + '; os.kill(os.getpid(), signal.SIGKILL)', temp))
     assert cut_off.is_dir()  # left behind by a process that was killed
@@ -87,9 +95,7 @@ def test_a_run_cut_off_is_removed_by_the_next_run(tmp_path: Path) -> None:
     assert not cut_off.exists()
 
 
-def test_a_run_still_going_is_kept_by_another_run(tmp_path: Path) -> None:
-    temp = tmp_path / 'temp'
-    temp.mkdir()
+def test_a_run_still_going_is_kept_by_another_run(temp: Path) -> None:
     going = _start('import conftest, time; print(conftest.run_folder(), flush=True); time.sleep(600)', temp)
     run = Path(going.stdout.readline().strip())  # it has made its run, and it is still going
     try:

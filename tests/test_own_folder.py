@@ -6,12 +6,13 @@ These start no runner. The second one writes and reads a runner file, but only a
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import run_folder, shelter, sheltered
+from conftest import COMMAND_NAMES, SOCKET_ROOM, root_of_tests, run_folder, shelter, sheltered
 
 from kairos.runner import config
 from kairos.runner.agents.claude_code import ClaudeCode
@@ -45,6 +46,43 @@ def test_a_test_starts_with_no_live_folder_and_no_hub_in_the_environment(tmp_pat
         not {'KAIROS_DATA', 'KAIROS_ADDRESS', 'KAIROS_KEY', 'CLAUDE_PLUGIN_OPTION_ADDRESS'}
         & os.environ.keys()
     )
+
+
+def test_a_test_sees_none_of_the_names_of_the_command_it_runs_in() -> None:
+    """`make check` run as a phase's command has the runner's names; no test sees them (KAI-358)."""
+    assert not set(COMMAND_NAMES) & os.environ.keys()
+
+
+def test_the_tests_run_by_a_command_neither_see_nor_write_its_result(tmp_path: Path) -> None:
+    """The tests run as the runner runs `make check`, with each name of the command set: the test above
+    passes, and the result file stays empty (KAI-358: a `retry` written there made a passing check
+    "could not run")."""
+    result = tmp_path / 'result'
+    result.write_text('')
+    told = {
+        **os.environ,
+        'KAIROS_RESULT': str(result),
+        'KAIROS_BRANCHES': 'story/a',
+        'KAIROS_TICKETS': 'KAI-1',
+        'KAIROS_COMMIT': 'abc123',
+        'KAIROS_TO': 'main',
+    }
+    test = f'{__file__}::test_a_test_sees_none_of_the_names_of_the_command_it_runs_in'
+    done = subprocess.run(
+        [sys.executable, '-m', 'pytest', '-o', 'addopts=', '-q', '-p', 'no:cacheprovider', test],
+        env=told, cwd=Path(__file__).parent.parent, capture_output=True, text=True, timeout=300,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert result.read_text() == ''
+
+
+def test_the_names_of_a_command_set_during_a_test_are_taken_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in COMMAND_NAMES:
+        monkeypatch.setenv(name, 'set by the command')
+    shelter(tmp_path / 'own', monkeypatch)
+    assert not set(COMMAND_NAMES) & os.environ.keys()
 
 
 def test_a_live_folder_and_a_live_hub_in_the_environment_are_taken_away(
@@ -86,7 +124,7 @@ def test_a_test_gets_a_tmux_folder_of_its_own_and_ends_its_server_there(tmp_path
     folder = Path(os.environ['TMUX_TMPDIR'])
     socket_path = folder / f'tmux-{os.getuid()}' / 'default'
     assert folder.parent == run_folder() and folder.name.startswith('t')  # short: a socket path has a limit
-    assert len(str(socket_path)) < 100
+    assert len(os.path.realpath(socket_path)) <= SOCKET_ROOM  # as tmux sees it: on a Mac /var is /private/var
     try:
         subprocess.run(
             ['tmux', 'new-session', '-d', '-s', 'probe', 'sleep 60'],
@@ -223,3 +261,25 @@ def test_ending_the_shelter_leaves_a_folder_a_test_set_and_its_server_alone(tmp_
     finally:
         change.undo()
         _stop(other)
+
+
+def test_the_tests_folder_is_short_enough_for_a_tmux_socket_and_closed_to_others(tmp_path: Path) -> None:
+    """A temporary folder as long as a Mac's still leaves a tmux socket within its limit: the tests' folder is
+    then made in /tmp instead. Either way it is this user's alone."""
+    long = tmp_path / ('x' * 80)
+    long.mkdir()
+    root = root_of_tests(str(long))
+    assert len(os.path.realpath(root)) + len('/r12345678/t12345678/tmux-501/default') <= SOCKET_ROOM
+    assert root_of_tests(str(run_folder().parent.parent)) == run_folder().parent  # a short one is kept
+    for made in (root, run_folder().parent):
+        state = os.lstat(made)
+        assert state.st_uid == os.getuid() and state.st_mode & 0o077 == 0 and not made.is_symlink()
+
+
+def test_a_tests_folder_somebody_else_could_reach_is_refused() -> None:
+    short = Path(tempfile.mkdtemp(prefix='s', dir=run_folder()))
+    open_one = short / 'k'
+    open_one.mkdir(mode=0o777)
+    open_one.chmod(0o777)
+    with pytest.raises(RuntimeError, match='others'):
+        root_of_tests(str(short), 'k')

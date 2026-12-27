@@ -236,7 +236,16 @@ Only this file on the machine sets the list: the hub and a project cannot.
 
 A session can do on a machine what its user can. The guide above gives the runner a user of its own, which can read neither your files nor the hub's.
 
-On a Mac, run `kairos runner` in a terminal, or from a launch agent.
+On a Mac, run `kairos runner` in a terminal, or from a launch agent. Let its output go to a file, so that what it says is still there when the window is closed:
+
+```sh
+mkdir -p ~/Library/Logs
+kairos runner >> ~/Library/Logs/kairos-runner.log 2>&1
+```
+
+The window then shows nothing; `tail -f ~/Library/Logs/kairos-runner.log` in another one shows what the runner says, and Ctrl-C in the first one stops it. The file is added to at every start and never made smaller: delete it now and then, while the runner is stopped. In a launch agent, name that file as both `StandardOutPath` and `StandardErrorPath`, with its whole path: `~` does not work there.
+
+A runner that does write to a window goes on when the window takes no more text. Lines that find no room are lost, and it says how many once the window takes text again.
 
 Kairos keeps no password or token with a repository's address. Of an `https` address everything before the `@` is taken off; of an address for SSH only a password, so the name in `git@example.com:me/thing.git` stays. So each machine has its own sign-in to a repository, in its own git: an SSH key, or a credential helper for `https`. An address that is not written plainly, such as one with a `/` in its password, is refused. A clone that a machine made with it keeps working there as it did; a new clone needs the machine's own sign-in, and the project's settings say so when it is missing.
 

@@ -16,7 +16,7 @@ from kairos import __version__
 from kairos.backup import copy_to
 from kairos.errors import Refused
 from kairos.hub import Server, make_hub
-from kairos.runner import config
+from kairos.runner import config, output
 from kairos.runner.agents import agents
 from kairos.runner.connect import connect as connect_agents
 from kairos.runner.run import Runner
@@ -104,6 +104,7 @@ def _connect(address: str) -> None:
 
 
 def runner(_: argparse.Namespace) -> None:
+    output.never_waits()  # first: also a refusal is said through it
     worker = Runner(config.read(config.config_path()))
     for how in (signal.SIGTERM, signal.SIGINT):
         signal.signal(how, lambda *_: worker.over.set())
