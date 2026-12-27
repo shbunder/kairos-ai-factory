@@ -28,7 +28,8 @@ MAKEFILE = (
 
 # Records the commit each check runs on. A branch with a file BROKEN fails. LAND_MOVE is a shell command that
 # moves main while the first check runs (or every check, with LAND_MOVE_EVERY): the merge must then be made
-# again on the new main.
+# again on the new main. The names of the runner's command the check sees are written to LAND_LOG.seen, and it
+# writes `retry` where KAIROS_RESULT points, as a test did in the real check (KAI-358).
 CHECK = """\
 import os
 import subprocess
@@ -36,6 +37,11 @@ import sys
 from pathlib import Path
 
 log = Path(os.environ['LAND_LOG'])
+seen = sorted(name for name in os.environ if name.startswith('KAIROS_'))
+if seen:
+    Path(str(log) + '.seen').write_text(' '.join(seen))
+if os.environ.get('KAIROS_RESULT'):
+    Path(os.environ['KAIROS_RESULT']).write_text('retry')
 head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
 with log.open('a') as handle:
     handle.write(head + '\\n')
@@ -193,6 +199,26 @@ def test_branches_come_from_kairos_branches_when_none_are_named(world: World) ->
     assert git(world.origin, 'show', 'main:a.txt') == 'a'
     assert git(world.origin, 'show', 'main:b.txt') == 'b'
     assert world.main() == world.checked()[-1]
+
+
+def test_the_check_sees_none_of_the_names_of_the_command_that_lands(world: World) -> None:
+    """Run as a phase's command, make land has the runner's names; the check it runs has none of them, so
+    a check never speaks for the landing (KAI-358)."""
+    world.branch('story/a', {'feature.txt': 'feature\n'})
+    world.result.write_text('')
+    names = {
+        'KAIROS_BRANCHES': 'story/a',
+        'KAIROS_TICKETS': 'KAI-1',
+        'KAIROS_COMMIT': 'abc',
+        'KAIROS_TO': 'main',
+    }
+
+    done = world.land(extra=names)
+
+    assert done.returncode == 0, done.stderr
+    assert world.checked() == [world.main()]
+    assert not Path(f'{world.log}.seen').exists(), Path(f'{world.log}.seen').read_text()
+    assert world.result.read_text() == ''
 
 
 def test_a_failing_check_lands_nothing_and_says_why(world: World) -> None:

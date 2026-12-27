@@ -384,6 +384,11 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
 - **A command that moves a branch** (`to`): after exit 0 Kairos checks that the ticket's work is on that branch, as
   the machines see it. If not, the command did not succeed, whatever its exit code. The machines get 90 seconds to
   see a push first. Until then the command counts as open: it is not started again, and it keeps its turn.
+- **Pushing**: a command that moves a branch may push to that branch of the project's repository, at the address
+  the machine uses for it, and to no other branch or address. A command that moves none pushes nowhere, as a session
+  on a schedule. That holds in the copy the runner makes for the command, and in a folder that the command makes
+  from it, as `make land` does (`for_once` in `src/kairos/runner/workspace.py`). It stops a mistake: a hook refuses
+  another branch, and `--no-verify` goes past that hook.
 - **One at a time** (the default): one command of the phase runs over all machines at once. A waiting ticket says
   which one it waits for. The hub holds the turn: when a machine goes away while its command runs, the turn is not
   given on by the clock. The hub knows the command ended only when its machine hands in the outcome, which the runner
