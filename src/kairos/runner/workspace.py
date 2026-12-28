@@ -724,10 +724,11 @@ class Workspaces:
             shutil.rmtree(folder, ignore_errors=True)
             shutil.rmtree(folder.parent.parent / ONCE_GIT / folder.name, ignore_errors=True)
 
-    def throw_all_away(self, held: Collection[str] = ()) -> None:
+    def throw_all_away(self, held: Collection[str] = (), away: Collection[str] = ()) -> None:
         """What a runner that is gone left. No program works there any more, but for the commands `held`: such
-        a command is found again, and its checkout goes when it is over (`throw_away_command`)."""
-        kept = {COMMAND_PREFIX + job for job in held}
+        a command is found again, and its checkout goes when it is over (`throw_away_command`). `away`: the
+        sessions whose work goes on outside this machine, which this runner follows from their folder."""
+        kept = {COMMAND_PREFIX + job for job in held} | set(away)
         for folder in self.root.glob(f'*/{ONCE}/*'):
             if folder.name not in kept:
                 self.throw_away(folder)
@@ -900,9 +901,9 @@ class Workspaces:
     def on_server(self, project: str, branch: str, to: str, started: str = '') -> Row:
         """Whether the work of `branch` is on `to`, as the server had both at the last fetch (`refresh`
         first): what a command that moves a branch is judged on (KAI-382). Where the server has no `branch`
-        (it may delete one once it is merged), `started` is judged: the commit the command was given. It
-        always says one or the other: work of which this clone has no commit, or that belongs on a branch
-        the server does not have, is not there."""
+        (it may delete one once it is merged), or where `branch` is '', as for a line of the schedule,
+        `started` is judged: the commit the command was given. It always says one or the other: work of which
+        this clone has no commit, or that belongs on a branch the server does not have, is not there."""
         main = self.clone(project)
         tips = self._tips.get(project, {})
         commit = tips.get(branch, '')

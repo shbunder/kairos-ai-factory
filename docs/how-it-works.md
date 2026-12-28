@@ -65,7 +65,7 @@ The states of a project are its own setting. A new project has these:
 | State | Column | What happens there |
 |---|---|---|
 | **Idea**, **Ready** | backlog | A ready ticket that waits for nothing can start. |
-| **Building** | active | A builder works on a branch of its own, runs the project's check, and pushes the branch. |
+| **Building** | active | A builder works on a branch of its own, checks it, and pushes the branch. |
 | **Built** | active | A reviewer judges the work fresh and reports its result. A problem sends the ticket back to Building with a comment; none lets it go on. Agents never move a ticket: Kairos moves it, by the steps of its phase (KAI-333). |
 | **Done** | closed | Reviewed. When its work is not on main, the ticket says so. |
 | **Dropped** | closed | Given up. |
@@ -147,17 +147,39 @@ Each time a place is free, Kairos goes through these steps in order, and the fir
 (`src/kairos/floor/place.py`):
 
 1. **Asked for.** A session the owner starts by hand on a named machine goes there, or does not start.
-2. **Fits.** The machine is on, takes the project's repository, has the agent, and has every need of the ticket.
-3. **Not kept.** A machine is kept for open work that only it can do, while Kairos would start that work there by
-   itself if a place were free (`_kept_for`, `src/kairos/floor/rules.py`). Work that waits for another ticket, for a
-   person, or for the owner or the orchestrator to start it keeps no machine.
-4. **Own before outside.** A machine that runs the agent itself comes before one that runs it outside, such as
-   Claude's cloud through that machine.
-5. **Most free.** Then the machine with the most free places. A tie keeps the machines in name order.
+2. **Only on a machine.** Commands of a phase, the orchestrator, a challenge and a session on the schedule run on a
+   machine, as does every worker the owner did not allow in a place outside the machines. The exception is a job of
+   the catalogue that does not read the board, when the owner allowed its worker outside: it goes by the steps below
+   as a ticket does (*A job in a place outside the machines*).
+3. **Where its work is.** For a worker allowed outside: work that stands on one machine only, in no commit or in
+   commits that are not pushed, goes to that machine (`held_on`). When that machine lacks a need of the ticket,
+   a machine that has it takes the ticket, if there is one.
+4. **What only a machine has.** A ticket that needs what the place outside lacks, such as `xcodebuild`, `macos` or
+   `docker`, goes to a machine that has it. So does a ticket of which two sessions there failed before
+   they began (`CLOUD_TRIES`, `failed_outside`).
+5. **Outside first.** Every other builder and reviewer goes to a place outside the machines, such as Claude's cloud,
+   while it has a free place.
+6. **Then a machine, at once.** When that place is full, or no machine that is on offers it, a machine with a free
+   place takes it. Nothing waits for the place outside while a machine is free.
 
-Each choice or wait is one sentence on the ticket: *Runs on the Mac: it needs xcodebuild.*, or *Waits for
-the Mac: it needs xcodebuild, and both places there are taken.*
-A session in a place outside its machine says so on the ticket: *Runs in Claude's cloud, through bunderserver.*
+Where steps 3, 4 and 6 send a worker to a machine, it runs the machine's own program, also when the program chosen
+for it is the one that works outside.
+
+So machines keep their places for commands and for what only they can do. A machine is then chosen thus:
+
+1. **Fits.** The machine is on, takes the project's repository, has the agent, and has every need of the ticket.
+2. **Not kept.** A machine is kept for open work that only it can do, while Kairos would start that work there by
+   itself if a place were free (`_kept_for`, `src/kairos/floor/rules.py`). Work that waits for another ticket, for a
+   person, or for the owner or the orchestrator to start it keeps no machine. Nor does work that goes to a place
+   outside the machines now.
+3. **Own before outside.** A machine that runs the agent itself comes before one that runs it outside, such as
+   Claude's cloud through that machine.
+4. **Most free.** Then the machine with the most free places. A tie keeps the machines in name order.
+
+Each choice or wait is one sentence on the ticket that says why: *Runs in Claude's cloud, through bunderserver: work
+goes there first.*, *Runs on the Mac: it needs xcodebuild, and Claude's cloud does not have all of it.*, *Runs on
+the Mac: it failed to start in Claude's cloud 2 times.*, or *Waits for the Mac: it needs xcodebuild, and both
+places there are taken.*
 
 **Needs** are plain words: a system (`linux`, `macos`) or a program on the path (`xcodebuild`). An area of the
 project can have needs, and its tickets take them over. A machine only looks for a program and never runs it
@@ -171,23 +193,27 @@ is any machine (`_check_says_where` in `src/kairos/tickets_move.py`).
 
 **A place outside a machine**, such as Claude's cloud, is a place an agent runs through a machine that offers it.
 The owner allows it per worker: *May also work in Claude's cloud*, `cloud` in the agent's settings, off by default.
-Only then, and only when no machine has a free place for the worker, does Kairos choose such a place: the one
-through the machine with the most free places there. The owner does not choose it otherwise. A session there
-takes no place of its machine. Each such place takes `OUTSIDE` sessions at once, in `src/kairos/floor/scene.py`.
-A ticket with needs never goes there, since such a place has none of the machine's programs, and the ticket says
-why. A session there has none of the factory's tools and cannot ask for permission, so the orchestrator, a challenge
-and a session on a schedule never go there. Its cost is not known: it shows as *cost not known*, and counts in the
-shares of the projects with the usual cost of its project. Its details are at the top of
-`src/kairos/runner/agents/claude_cloud.py`.
+Only then does Kairos choose such a place, and then first, by the steps above: through the first machine, in name
+order, that offers it. A session there takes no place of its machine. Such a place takes 8 sessions at once, through
+all machines together, unless the owner sets another number on the Settings page, under Machines (0 sends none
+there; `outside_room` in `src/kairos/floor/scene.py`). The machine's runner says what the place has, as it says what
+the machine has: Claude's cloud has `linux`, `node`, `uv` and `browser` (`far_has` in its report;
+`docs/another-agent.md`, *What Claude's cloud has*). A ticket whose needs are all among those may go there; one with
+another need runs on a machine, and the ticket says why. A session there has none of the factory's tools and cannot
+ask for permission, so the orchestrator, a challenge and a line of the schedule written by hand never go there, and a
+job of the catalogue only when it can do without them. Its cost is not
+known: it shows as *cost not known*, and counts in the shares of the projects with the usual cost of its project.
+Its details are at the top of `src/kairos/runner/agents/claude_cloud.py`.
 
-The orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
-runs its own program, never a place outside it.
+The orchestrator, a challenge and a session on the Horae that runs on a machine need the factory's tools, so there
+they run the machine's own program, never one that works outside it.
 On a project with phases of steps, a builder does not move its ticket, wherever it runs, so the ticket stays where it
 is after the builder hands in its result. Kairos moves it only by the steps of its phase (KAI-333). A project on its
 old rules, until its change-over, keeps the agents' own moves as they were: the agent moves its ticket, and its role
 text says so (`src/kairos/roles/old_rules/`, KAI-337). Kairos then starts no second builder on it by itself:
 the owner or the orchestrator does (`_left_undone`, `src/kairos/floor/rules.py`).
-The first page says how many sessions work in a place outside a machine now, beside the count of those at work.
+The first page says how many sessions work in a place outside a machine now, and how many may at once, beside the
+count of those at work.
 
 ## Yesterday, on the first page
 
@@ -303,7 +329,37 @@ project.
 - **What came of it** stands with every line that is a role or a job (`src/kairos/upkeep.py`): the findings of its last
   10 runs, and how many of them were taken up and dropped. That says which one to turn off.
 
-A new job is one more file there. It names no project and no coding agent (`tests/test_catalogue.py`).
+A new job is one more file there. It names no project and no coding agent (`tests/test_catalogue.py`). A job whose
+material is on the board, such as the rounds of a check, says `board: yes`.
+
+### A job in a place outside the machines
+
+A job of the catalogue can work in Claude's cloud, and goes there first, when the owner allows its worker there: the
+worker with the id `sweeper`, under *Agents* in the project's settings (add one named Sweeper when there is none).
+These stay on a machine (`_place_for` in `src/kairos/floor/place.py`):
+
+- a job that needs what that place lacks, such as `xcodebuild` or `chromium`;
+- a job that says `board: yes`, as a session there has none of the factory's tools (`may_go_outside` in
+  `src/kairos/catalogue.py`): Flaky tests, Tidy board, Mistakes that come back and What the review missed;
+- a job whose text was changed by hand, as that text may ask for those tools (`may_go_outside` too). With the text of
+  the job put back, it may go there again;
+- a job of which two starts there failed in the last 90 days, or for which that place is full.
+
+**No key goes with it.** Its first message holds what it looks for, what the session of that job before it said last,
+and the open tickets with their titles, the newest 150. It begins on the project's main branch as the repository's server has
+it, and is told to push nothing. Nothing forces that there: what the repository's server lets the cloud push is what
+holds.
+
+**Its findings stand at the end of its last message**, in a fixed form: `Findings:` and their number, then for each one
+`Finding:`, `Type:`, `Text:` and `Done when:` (`findings_of` in `src/kairos/runner/agents/claude_cloud.py`). The runner
+that follows it tells them to the hub, and when the session is over the hub adds them by the rules of any session on a
+schedule, with the name of the job: no more than its line says, and none whose title is that of a ticket that is open
+or was given up (`src/kairos/floor/found.py`). A last message in another form adds nothing, nor does one that says
+`Findings: 0` below its findings. What was left out, and why, stands with the job on the page *Schedule*. What it
+wrote is text from outside: it is kept as a finding at the start of the board, and nothing in it is done.
+
+Its limit in minutes holds: it is then asked to stop and to end with what it has. Its limit in dollars does not, as
+what a session there costs is not known.
 
 ## A line of the schedule that is a command
 
@@ -332,8 +388,10 @@ names a branch the line may move (`src/kairos/schedule.py`, `src/kairos/floor/co
   change the list.
 - **Pushing**: a line pushes nothing by itself. Its commands may push, but only to a branch the owner named as the
   line's `moves` (shown as an arrow, such as `make promote → main`). After a command of such a line exits with 0,
-  Kairos looks whether that branch is at the commit of the run, as the machines see it, within 90 seconds. If it is
-  not, the run failed, whatever the exit code said, and the board says so.
+  Kairos checks that the commit of the run is on that branch on the server. It judges as for a command of a phase
+  that moves a branch (below): only on what a machine saw of the server after the run ended, in one place for both
+  (`src/kairos/floor/looks.py`). Until a machine has looked, the run waits for its verdict and the line does not
+  start again. If the commit is not there, the run failed, whatever the exit code said, and the board says why.
 - **Where it runs**: only on a machine that takes the project's repository, has the factory's version, and is not
   under an install. The hub never runs code; the machine does.
 
@@ -424,6 +482,12 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   one of those is only behind. At any other commit somebody else pushed, and the result is void. This holds for
   an agent that is the last step of its phase too, as a review: its ticket does not go on with a commit that no
   step of the phase saw.
+- **The whole check runs twice for a ticket**: once in the flow, and once at landing on the merged code. A builder
+  whose phase has a command after it, in the ticket's branch, is told to run only the tests of what it changed and
+  the linter; without one it runs the whole check. A reviewer is given what the flow's commands said when they passed
+  on the commit it judges, and runs the whole check only when there is no such pass. From the second review on it is
+  given the last one and its commit, and looks at what changed since. After the third failed review none starts by
+  itself: that is the third failure of its phase (`src/kairos/floor/checks.py`).
 - **Each command step** runs on a machine of its own, with the exact commit the step before it passed on: the runner
   checks that commit out, so the next machine judges what the last one did.
 - **Could not run**: tried again after 1, 5 and 15 minutes, three times at most; then it is handed to the
@@ -435,7 +499,7 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   machine that ran the command fetches from the server as soon as it ends, and hands in with its result whether the
   ticket's branch there is all on the branch moved (`on_server` in `src/kairos/runner/workspace.py`). Kairos judges
   on that at once. When that machine could not look then, as when the server was away or its runner started again,
-  Kairos asks each machine that is on to look now (`_differs` in `src/kairos/floor/phases.py`). That question is made
+  Kairos asks each machine that is on to look now (`differs` in `src/kairos/floor/looks.py`). That question is made
   after the command ended, and the machine fetches for it, so its answer is never from before the push and no clock
   is compared. One machine that sees the work there is enough. When all that are on have answered and none sees it,
   the command failed. When none could look, they are asked again after a minute. A machine that is off or behind
@@ -526,7 +590,7 @@ Each open ticket is at work, waits for something named, is with the orchestrator
 
 A project with open tickets, and nothing at work or asked of the owner, says on its page why nothing moves, with the reason of its first open ticket. The line is written again only when that reason changes, and it wakes nobody (`tell_idle` in `src/kairos/floor/board.py`).
 
-**A standstill is said at once, and why.** A project with tickets that could be worked on, and no work on a ticket for half an hour, is named once on the home page and in one notice to the owner's phone, with the cause that frees the most tickets first, such as "6 tickets wait for KAI-358, which waits for your answer". Work is a session on a ticket at work on a machine that is on, or a command a machine that is on has in hand; the orchestrator talking is none. A machine that is off is named with the number of tickets that wait for it, also behind another ticket, and a step that failed or could not run on two tickets or more with the same cause is said as one fault of the flow, also once the owner was asked what should happen to each of them. A bare exit code is no cause: then the end of the output must be the same too, apart from what differs per run. A project the owner paused, at 0%, does not stand still. The line goes when work goes on, nothing is left to do or the owner pauses the project, and only then can the next standstill be told (`src/kairos/floor/standstill.py`). Typed words that only say the owner cannot answer now, such as "I can't now, maybe later", are no answer: the question stays open. An option the owner picks always counts, and so do words that may mean something else (`not_now` in `src/kairos/asks.py`).
+**A standstill is said at once, and why.** A project with tickets that could be worked on, and no work on a ticket for half an hour, is named once on the home page and in one notice to the owner's phone, with the cause that frees the most tickets first, such as "6 tickets wait for KAI-358, which waits for your answer". Work is a session on a ticket at work on a machine that is on, or a command a machine that is on has in hand; the orchestrator talking is none. A machine that is off is named with the number of tickets that wait for it, also behind another ticket, but not for a ticket that goes to Claude's cloud, and a step that failed or could not run on two tickets or more with the same cause is said as one fault of the flow, also once the owner was asked what should happen to each of them. A bare exit code is no cause: then the end of the output must be the same too, apart from what differs per run. A project the owner paused, at 0%, does not stand still. The line goes when work goes on, nothing is left to do or the owner pauses the project, and only then can the next standstill be told (`src/kairos/floor/standstill.py`). Typed words that only say the owner cannot answer now, such as "I can't now, maybe later", are no answer: the question stays open. An option the owner picks always counts, and so do words that may mean something else (`not_now` in `src/kairos/asks.py`).
 
 ## Where to read next
 

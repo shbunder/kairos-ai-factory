@@ -18,7 +18,7 @@ session is not at work. Its cause, the first that holds:
 3. its phase is stuck: a step failed, or could not run. Two tickets or more with the same step and the same
    cause are one fault of the flow, not a fault of each ticket. The cause is the failure's sentence; where
    that says no more than that the command failed, the end of its output must be the same too (`_trace`);
-4. every machine that has what it needs is off;
+4. every machine that has what it needs is off, and it does not go to a place outside the machines either;
 5. else the rule of its reason on the board.
 The rules are these, in plain code: no model.
 """
@@ -30,11 +30,13 @@ from kairos import needs, projects, shares, tickets
 from kairos.floor import board as floor_board
 from kairos.floor import phases
 from kairos.floor.machines import could_call, machines
-from kairos.floor.place import _has
-from kairos.floor.scene import Reason, Scene
+from kairos.floor.place import _has, goes_outside
+from kairos.floor.scene import Reason, Scene, Wish
 from kairos.floor.shared import AT_WORK, _short, apart
+from kairos.floor.words import _role_for
 from kairos.hearing import IN_HAND
 from kairos.store import Row, Store, new_id, now
+from kairos.who import KAIROS
 
 STANDS_FOR = 1800.0  # seconds without work before a project is said to stand still
 STILL = 'still'  # a mark: when a round first saw the project with work to do, and none at work
@@ -226,17 +228,19 @@ def _root(here: Scene, ticket: Row) -> str:
 
 def _machines_off(store: Store, here: Scene, every: list[Row], ticket: Row) -> Cause | None:
     """A ticket whose session is on a machine that is off, or for which every machine that has what it needs
-    is off: those machines by name, and what it needs. None when one of them is on, or there is none."""
+    is off: those machines by name, and what it needs. None when one of them is on, there is none,
+    or its session goes to a place outside the machines now: then no machine that is off holds it."""
     if ticket['session']:
         one = store.one('SELECT machine FROM sessions WHERE id = ?', ticket['session'])
         machine = next((m for m in every if one and m['id'] == one['machine']), None)
         return ('off', '', machine['name']) if machine and not machine['on'] else None
     words = list(needs.of(here.settings, ticket))
     spec = projects.phase_of(here.settings, ticket['state'])
-    if spec:
-        step = projects.steps_of(spec)[phases._current(store, here.id, ticket, spec)]
-        if step['kind'] != 'agent':
-            words += [word for word in step.get('needs') or [] if word not in words]
+    step = projects.steps_of(spec)[phases._current(store, here.id, ticket, spec)] if spec else None
+    if step and step['kind'] != 'agent':
+        words += [word for word in step.get('needs') or [] if word not in words]
+    elif goes_outside(here, Wish(ticket, KAIROS, _role_for(here.settings, ticket))):
+        return None
     fit = [m for m in every if _has(m, tuple(words))]
     if not fit or any(m['on'] for m in fit):
         return None

@@ -61,13 +61,14 @@ class Heard:
     asked: list[str] = field(default_factory=list)  # the same names: it waits for the answers to these now
     answered: list[str] = field(default_factory=list)  # and it has the answers to these
     ended: bool = False  # it was asked to stop, and it did
-    result: dict[str, Any] = field(default_factory=dict)  # a cloud session's result, or why it has none
+    result: dict[str, Any] = field(default_factory=dict)  # a cloud session's result or findings, or why none
 
 
 class CodingAgent(Protocol):
     id: str
     far: bool  # it works outside this machine, and goes on there when its program here ends
     place: str  # with `far`: what that place is called, for the owner; '' when it works on this machine
+    has: tuple[str, ...]  # with `far`: the needs that place has, as plain words (see kairos.needs)
     # What the owner can choose for it on the settings page: `models`, each with the `id` its program
     # takes and the `name` people know, and `efforts`, those of projects.EFFORTS it takes.
     offers: ClassVar[Row]

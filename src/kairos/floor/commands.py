@@ -14,9 +14,10 @@ import re
 import shlex
 from typing import Any
 
-from kairos import hearing, landed, projects, tickets, tickets_write
+from kairos import hearing, projects, tickets, tickets_write
 from kairos.errors import Refused
-from kairos.floor.machines import machines
+from kairos.floor import looks
+from kairos.floor.machines import machine_name, machines
 from kairos.floor.scene import Reason, Scene
 from kairos.floor.shared import ON, PAUSES, _job
 from kairos.store import Row, Store, now
@@ -57,10 +58,11 @@ def checked(told: Any) -> Row | None:
 
 def looked(told: Any) -> Row | None:
     """What a machine saw on the server after a command that moves a branch ended (KAI-382): the commit of the
-    ticket's branch (`commit`; where the server has no such branch, the one the command was given, or '' when
-    the machine does not have that), how many of its commits are not on the branch the command moves
-    (`ahead`), and whether its work is all there (`landed`). None when it says nothing that reads so: the
-    machines are then asked to look (`phases.settle`)."""
+    ticket's branch (`commit`; where the server has no such branch, or for a line of the schedule, whose
+    `branch` is '', the one the command was given, or '' when the machine does not have that), how many of
+    its commits are not on the branch the command moves (`ahead`), and whether its work is all there
+    (`landed`). None when it says nothing that reads so: the machines are then asked to look
+    (`looks.differs`)."""
     shape = {'branch': str, 'to': str, 'commit': str, 'ahead': int, 'landed': bool}
     if type(told) is not dict or set(told) != set(shape):
         return None
@@ -248,9 +250,6 @@ def listed(store: Store, project: str) -> list[Row]:
 LINE_STEPS = 5  # the most commands one line runs
 LINE_STEP = 500  # the most characters of one command
 LINE_SCRIPT = 3000  # the most characters of the commands of one line, the setup not counted
-GRACE = (
-    90.0  # seconds the machines have to see what a command that moves a branch pushed, before it is judged
-)
 FAILS = 3  # runs of one line that failed in a row: then it waits for somebody (as a session on a schedule)
 TAIL_LINES = 30  # the last lines of its output that a finding or the page shows
 TAIL = 2500  # and at most this many characters of them
@@ -324,10 +323,11 @@ def wants_run(store: Store, line: Row) -> bool:
 
 
 def _open_runs(store: Store, line: Row) -> list[Row]:
+    """The runs of this line that are not over: also one that ended and waits for its verdict."""
     marks = ', '.join('?' * len(hearing.OFFERED + hearing.IN_HAND))
     rows = store.all(
-        f"SELECT id, machine, state, payload FROM jobs WHERE kind = 'command' AND state IN ({marks})"  # noqa: S608
-        ' ORDER BY rowid',
+        f"SELECT id, machine, state, payload FROM jobs WHERE kind = 'command' AND (state IN ({marks})"  # noqa: S608
+        " OR (state = 'done' AND json_extract(payload, '$.verdict') = 'pending')) ORDER BY rowid",
         *hearing.OFFERED,
         *hearing.IN_HAND,
     )
@@ -363,8 +363,13 @@ def why_no_line(store: Store, line: Row) -> Reason | None:
     project = projects.get(store, line['project'])
     if project['archived']:
         return Reason('archived', 'This project is archived, so no line of the schedule runs in it.')
-    if _open_runs(store, line):
-        return Reason('before', 'The one before it is still at work: it can start when that one is over.')
+    if before := _open_runs(store, line):
+        return Reason(
+            'before',
+            'The one before it is not judged yet: it can start when a machine has looked at the server.'
+            if before[0]['state'] == 'done'
+            else 'The one before it is still at work: it can start when that one is over.',
+        )
     if (fails := fails_in_a_row(store, line)) >= FAILS:
         return Reason(
             'failing',
@@ -446,7 +451,7 @@ def _where_stopped(output: str) -> str:
 
 def _line_outcome(store: Store, job: str) -> None:
     """What came of a command of a line, once its machine handed it in. A success that moves a branch is
-    judged in `settle_moves`, once the machines have seen what it pushed."""
+    judged in `settle_moves`, once a machine has looked at the server after it ended."""
     row = store.one('SELECT * FROM jobs WHERE id = ?', job)
     given = row['payload']
     result = given.get('result') or {}
@@ -460,9 +465,9 @@ def _line_outcome(store: Store, job: str) -> None:
 
 def settle_moves(store: Store) -> None:
     """Judges the commands of lines that succeeded and move a branch: the commit of the run must be on that
-    branch as the machines see it. The machines get GRACE seconds to see it; then it did not succeed,
-    whatever the exit code said. A command of a phase is not judged here (`phases.settle`)."""
-    at = now()
+    branch on the server, as a machine saw it after the run ended (`looks.differs`, as for a phase). Until one
+    has looked, the run waits. When it is not there, the run did not succeed, whatever the exit code said. A
+    command of a phase is not judged here (`phases.settle`)."""
     for row in store.all(
         "SELECT * FROM jobs WHERE kind = 'command' AND state = 'done'"
         " AND json_extract(payload, '$.verdict') = 'pending' ORDER BY rowid"
@@ -470,30 +475,35 @@ def settle_moves(store: Store) -> None:
         given = row['payload']
         if not given.get('line'):
             continue
-        project, branch, commit = given['project'], given['to'], given['result'].get('commit', '')
-        seen = {c for report in landed.reports(store, project, branch) for c in report['commits']}
-        if commit and commit in seen:
+        result = given['result']
+        commit = result.get('commit', '')
+        differs = looks.differs(store, row, '', commit)
+        if differs is None:
+            continue
+        if not differs:
             store.set('jobs', {'id': row['id']}, payload={**given, 'verdict': 'judged'})
-            _line_judged(store, row, True, given['result']['sentence'], given['result'].get('output', ''))
+            _line_judged(store, row, True, result['sentence'], result.get('output', ''))
             continue
-        if at - (row['finished'] or 0) < GRACE:
-            continue
-        head = head_of(store, project, branch)
         sentence = (
-            f'The command exited with code 0, but {branch} is not at its commit {commit[:12] or "(none)"}:'
-            f' as the machines see it, it is at {head[:12] or "no commit a machine has seen"}.'
+            f'The command exited with code 0, but its commit {commit[:12] or "(none)"} is not on'
+            f' {given["to"]}: {" ".join(differs)}'
         )
-        tickets.note(store, project, None, 'run_trouble', sentence, KAIROS)  # the owner reads it on the board
-        result = {**given['result'], 'outcome': 'failed', 'sentence': sentence}
+        # The owner reads it on the board.
+        tickets.note(store, given['project'], None, 'run_trouble', sentence, KAIROS)
+        failed = {**result, 'outcome': 'failed', 'sentence': sentence}
         store.set(
             'jobs',
             {'id': row['id']},
             state='failed',
             error=sentence,
-            payload={**given, 'verdict': 'judged', 'result': result},
+            payload={**given, 'verdict': 'judged', 'result': failed},
         )
         _line_judged(
-            store, store.one('SELECT * FROM jobs WHERE id = ?', row['id']), False, sentence, result['output']
+            store,
+            store.one('SELECT * FROM jobs WHERE id = ?', row['id']),
+            False,
+            sentence,
+            result.get('output', ''),
         )
 
 
@@ -571,11 +581,6 @@ def _is_open(store: Store, project: str, key: str) -> bool:
         return False
     closed = {s['id'] for s in projects.get(store, project)['settings']['states'] if s['column'] == 'closed'}
     return row['state'] not in closed
-
-
-def machine_name(store: Store, id: str) -> str:
-    """The name of a machine; its id when it is gone."""
-    return next((m['name'] for m in machines(store) if m['id'] == id), id)
 
 
 def last_of(store: Store, line: Row) -> Row | None:

@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 from conftest import Floor, git, until
 
-from kairos import projects, tickets, tickets_write
-from kairos.floor import phases
+from kairos import projects, schedule, tickets, tickets_write
+from kairos.floor import commands, phases
 from kairos.runner import command
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
@@ -164,6 +164,33 @@ def test_a_landing_phase_pushes_the_work_to_its_branch_and_the_ticket_goes_on(
     }  # fmt: skip
     phases.settle(it.store)
     assert tickets.get(it.store, 'thing', 'T-1')['state'] == 'done'
+
+
+@pytest.mark.parametrize('pushes', [True, False])
+def test_a_line_of_the_schedule_is_judged_on_what_its_machine_saw_just_after_it(
+    go: Callable[..., Floor], repo: Path, tmp_path: Path, pushes: bool
+) -> None:
+    """Through hub, runner and git: a line runs on `story/T-1` and moves main to it, or only says so."""
+    work = _project(repo, tmp_path)
+    it = go(environment=WHO)
+    does = 'git push -q origin HEAD:refs/heads/main' if pushes else 'true'
+    given = {'name': 'Promote', 'commands': does, 'branch': 'story/T-1', 'minutes': 5, 'moves': 'main'}
+    line = schedule.add(it.store, OWNER, 'thing', given)
+    id = commands.start_line(it.store, schedule.get(it.store, 'thing', line['id']))
+
+    def over() -> Row | None:
+        one = it.store.one('SELECT * FROM jobs WHERE id = ?', id)
+        return one if one['state'] in ('done', 'failed') else None
+
+    told = until(over, 60)
+    assert told['state'] == 'done', told['payload'].get('result')
+    assert told['payload']['server'] == {
+        'branch': '', 'to': 'main', 'commit': work, 'ahead': 0 if pushes else 1, 'landed': pushes,
+    }  # fmt: skip
+    commands.settle_moves(it.store)
+    assert it.store.one('SELECT state FROM jobs WHERE id = ?', id)['state'] == (
+        'done' if pushes else 'failed'
+    )
 
 
 def test_a_command_that_moves_a_branch_pushes_to_no_other(

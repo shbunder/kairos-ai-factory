@@ -8,6 +8,7 @@ minutes: 45
 cost: 3
 findings: 2
 needs:
+board: yes
 ---
 Mistakes that a review catches again and again, and that a check could catch for good.
 

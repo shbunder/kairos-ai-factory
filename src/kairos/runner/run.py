@@ -23,7 +23,7 @@ from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
 from kairos.runner.session import Running, end_left_behind
-from kairos.runner.workspace import Workspaces, git_dir_of
+from kairos.runner.workspace import ONCE, Workspaces, git_dir_of
 from kairos.store import Row
 
 REPORT = 15.0
@@ -546,17 +546,19 @@ class Runner:
             self.spaces.throw_away(checkout)
         command.keep(folder, result)  # so that the next runner hands it in, if this one's report is lost
         self._results[job['id']] = result
-        if result['outcome'] == 'success' and job.get('to') and job.get('branches') and its is not None:
-            self._looked[job['id']] = self._look_at_server(its, job)
+        if result['outcome'] == 'success' and job.get('to') and its is not None:
+            # A line of the schedule names no ticket branch: its own commit must be there (KAI-384).
+            started = (job.get('head') or '') if job.get('branches') else result['commit']
+            self._looked[job['id']] = self._look_at_server(its, job, started)
 
-    def _look_at_server(self, its: Row, job: Row) -> Row | None:
+    def _look_at_server(self, its: Row, job: Row, started: str) -> Row | None:
         """What a command that moved a branch did, as the server has it now that the command is over: the hub
         judges it on this, not on a fetch from before the push (KAI-382). None when the server cannot be read
         now: the hub then asks the machines to look (`_see`)."""
         try:
             self.spaces.refresh(its['id'], its['repo'])
             self._fetched[its['id']] = time.monotonic()
-            return self.spaces.on_server(its['id'], job['branches'], job['to'], job.get('head') or '')
+            return self.spaces.on_server(its['id'], job.get('branches') or '', job['to'], started)
         except Exception as problem:  # such as a server that is away
             say(f'{its["id"]}: could not look at the server after a command: {plain(problem)}')
             return None
@@ -632,7 +634,7 @@ class Runner:
                 self.tell(id, {'state': 'ended', 'away': False})
                 return False
             # Only to say the farewell. A stop never opens a session: it only tells the work to end.
-            running = self._program(id, lambda: Running(*again, self.tell, self._fault))
+            running = self._follow(id, again)
         running.bid_farewell(bool(job.get('owner')))
         return True
 
@@ -644,9 +646,17 @@ class Runner:
         if not self._kept(id):
             raise Refused('This machine no longer has the notes of that session.', why='machine')
         if again := self._still_away(id):
-            self._program(id, lambda: Running(*again, self.tell, self._fault))
+            self._follow(id, again)
         else:
             self.tell(id, {'state': 'idle', 'away': False})
+
+    def _follow(self, id: str, again: tuple[CodingAgent, Order]) -> Running:
+        """A program for work that goes on outside this machine. The copy of a session on a schedule goes when
+        this program ended, as when it began here."""
+        running = self._program(id, lambda: Running(*again, self.tell, self._fault))
+        if again[1].folder.parent.name == ONCE:
+            self._thrown[id] = running
+        return running
 
     def _kept(self, session: str) -> Row:
         """How a session began here: its coding agent, its folder, and what it was asked first."""
@@ -709,12 +719,6 @@ class Runner:
                 why='setting',
             )
         scheduled = job.get('scheduled', False)
-        if scheduled and agent.far:
-            raise Refused(
-                f'{name} works outside this machine, where nothing keeps a session on a schedule from'
-                ' pushing. Give its role another coding agent.',
-                why='setting',
-            )
         space = job['project']
         folder = self._folder(job, scheduled)
         # Every start and wake-up: a session never runs the settings a branch wrote, unless main has them too.
@@ -841,6 +845,8 @@ class Runner:
             'agents': sorted(offered),
             # Each coding agent: whether it works outside this machine, and what that place is called.
             'where': {k: {'far': a.far, 'place': a.place} for k, a in offered.items()},
+            # Each one that works outside this machine: the needs that place has. A hub from before drops it.
+            'far_has': {k: list(getattr(a, 'has', ())) for k, a in offered.items() if a.far},
             'offers': {k: a.offers for k, a in offered.items()},  # what the owner can choose for each
             'repos': list(self.config.repos),  # so that the hub gives it nothing it would refuse
             # Which of the needs the factory names this machine has: its system, or a program on the path of
@@ -973,19 +979,22 @@ class Runner:
         ]
 
     def _throw_away(self) -> None:
-        """The folders of sessions on a schedule whose program ended. One that goes on gets a fresh one."""
+        """The folders of sessions on a schedule whose program ended. One that goes on gets a fresh one. While
+        its work goes on outside this machine its folder stays: whatever follows that work runs in it."""
         for id in list(self._thrown):
             with self._turns.setdefault(id, threading.Lock()):  # not while it is opened again
-                if self._thrown[id].gone:
+                if self._thrown[id].gone and not self._still_away(id):
                     self.spaces.throw_away(self._thrown.pop(id).order.folder)
 
     def _sweep(self) -> None:
         """A runner that was killed may have left programs at work. They end before the hub hears that this
         one is there: it hands out anew what they were doing."""
+        away = []
         for notes in (self.config.root / 'sessions').glob('*'):
             if notes.is_dir():  # Finder on a Mac leaves a file of its own in a folder that was opened
                 end_left_behind(notes)
-        self.spaces.throw_all_away(self._commands_held())
+                away += [notes.name] if self._still_away(notes.name) else []
+        self.spaces.throw_all_away(self._commands_held(), away)
 
     def run(self) -> None:
         """Until `over`. The agents stop with it; the hub lets them go on when the runner is back. The root is
