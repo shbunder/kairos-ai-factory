@@ -236,4 +236,4 @@ def test_a_command_that_waits_is_left_for_the_next_runner_when_the_runner_ends(t
     }
     runner.do(job)
     assert told == [{'left': 5.0}]
-    assert command.unreported(tmp_path) == []  # no folder of a command that never ran
+    assert command.unreported(runner.config.root) == []  # no folder of a command that never ran
