@@ -51,4 +51,6 @@ def test_a_page_test_without_chromium_fails_when_required(tmp_path: Path) -> Non
     )
     assert run.returncode == 1, run.stdout[-2000:]
     assert 'SKIPPED' not in run.stdout, run.stdout[-2000:]
-    assert 'no Chromium that starts here' in run.stdout, run.stdout[-2000:]
+    # and what make check then shows of it names the command that puts a browser there (KAI-398)
+    shown = runpy.run_path(str(ROOT / 'scripts' / 'check.py'))['_what_failed'](run.stdout)
+    assert any('no Chromium that starts here: run `make browser`' in line for line in shown), shown
