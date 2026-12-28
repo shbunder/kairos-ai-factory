@@ -6,7 +6,7 @@ sessions cost, halved for every three days; and when the plan runs low, reviews 
 
 import sys
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -261,3 +261,57 @@ def test_the_report_shows_what_each_project_was_given_and_what_it_got(store: Sto
     assert got['alpha']['got'] == pytest.approx(25.0)
     assert got['thing']['got'] == pytest.approx(75.0)
     assert got['thing']['why'] is None  # it got more than its share: nothing to say
+
+
+def lead_of(store: Store, project: str, started: float, cost: float, state: str = 'ended') -> None:
+    """An orchestrator of the project that began at `started`, and was last updated at NEW_YEAR."""
+    store.add(
+        'sessions', id=new_id(), ours=1, ticket=None, role='orchestrator', project=project, machine='box',
+        state=state, started=started, updated=NEW_YEAR, cost=cost,
+    )  # fmt: skip
+
+
+NEW_YEAR = datetime(2027, 1, 1, tzinfo=UTC).timestamp()
+BEFORE = handout.COUNTED_ONCE - DAY  # a session that began then had its cost added again at every turn
+SINCE = handout.COUNTED_ONCE  # and one that began then or later did not
+
+
+def test_a_cost_counted_too_often_no_longer_moves_the_use_of_its_project(store: Store, project: str) -> None:
+    lead_of(store, 'thing', BEFORE, 1911.0)
+    lead_of(store, 'thing', SINCE, 47.0)
+    lead_of(store, 'alpha', SINCE, 18.0)
+    cost_since = (47.0 + 18.0) / 2  # what an orchestrator usually costs since, over all projects
+    assert handout.use(store, NEW_YEAR) == pytest.approx({'thing': 47.0 + cost_since, 'alpha': 18.0})
+    store.run('UPDATE sessions SET cost = 99999 WHERE cost = 1911')
+    assert handout.use(store, NEW_YEAR) == pytest.approx({'thing': 47.0 + cost_since, 'alpha': 18.0})
+
+
+def test_a_cost_counted_too_often_is_not_the_usual_cost_of_its_project(store: Store, project: str) -> None:
+    lead_of(store, 'thing', BEFORE, 1911.0)
+    lead_of(store, 'thing', SINCE, 0.0, state='working')  # under way: it counts with the usual cost of thing
+    lead_of(store, 'alpha', SINCE, 20.0)
+    assert handout.use(store, NEW_YEAR) == pytest.approx({'thing': 20.0 + 20.0, 'alpha': 20.0})
+
+
+def test_a_session_from_before_the_repair_that_cost_less_counts_as_it_is(store: Store, project: str) -> None:
+    lead_of(
+        store, 'thing', BEFORE, 5.0
+    )  # it was counted too often at the worst, so it cost no more than this
+    lead_of(store, 'alpha', SINCE, 20.0)
+    assert handout.use(store, NEW_YEAR) == pytest.approx({'thing': 5.0, 'alpha': 20.0})
+
+
+def test_a_session_from_after_the_repair_counts_as_it_is_whatever_it_cost(store: Store, project: str) -> None:
+    lead_of(store, 'thing', SINCE, 500.0)
+    lead_of(store, 'alpha', SINCE, 20.0)
+    assert handout.use(store, NEW_YEAR) == pytest.approx({'thing': 500.0, 'alpha': 20.0})
+
+
+def test_only_sessions_of_the_same_role_say_what_one_from_before_cost(store: Store, project: str) -> None:
+    lead_of(store, 'thing', BEFORE, 1911.0)
+    lead_of(store, 'alpha', SINCE, 20.0)
+    store.add(
+        'sessions', id=new_id(), ours=1, ticket=None, role='builder', project='alpha', machine='box',
+        state='ended', started=SINCE, updated=NEW_YEAR, cost=2.0,
+    )  # fmt: skip
+    assert handout.use(store, NEW_YEAR) == pytest.approx({'thing': 20.0, 'alpha': 22.0})
