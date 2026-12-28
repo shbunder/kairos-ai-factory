@@ -141,6 +141,8 @@ def _environment(names: tuple[str, ...], key: str) -> dict[str, str]:
         if SECRET.search(name):
             raise Refused(f'{name} may be a secret, and the launch agent holds none. Put it in runner.toml.')
     found = {name: os.environ[name] for name in (*CARRIED, *names) if name in os.environ}
+    if 'KAIROS_RUNNER' in found:  # launchd starts the runner in another folder than this one
+        found['KAIROS_RUNNER'] = str(config.config_path().absolute())
     if 'PATH' not in found:
         raise Refused('This shell has no PATH, so the launch agent would find no program.')
     for name, value in found.items():

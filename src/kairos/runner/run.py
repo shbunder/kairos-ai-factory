@@ -953,7 +953,8 @@ class Runner:
         """A runner that was killed may have left programs at work. They end before the hub hears that this
         one is there: it hands out anew what they were doing."""
         for notes in (self.config.root / 'sessions').glob('*'):
-            end_left_behind(notes)
+            if notes.is_dir():  # Finder on a Mac leaves a file of its own in a folder that was opened
+                end_left_behind(notes)
         self.spaces.throw_all_away(self._commands_held())
 
     def run(self) -> None:

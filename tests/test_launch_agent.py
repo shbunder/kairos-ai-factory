@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,8 @@ import kairos.runner.launch_agent as launch
 from kairos.cli import main
 from kairos.runner import config, output
 from kairos.runner.hold import hold
+from kairos.runner.run import Runner
+from kairos.runner.session import PROGRAM
 
 KEY = 'kairos_machine_' + 'Ab3d' * 8
 ASKED = 'launchctl.txt'  # what the stand-in for launchctl was asked, one call a line
@@ -63,8 +66,10 @@ def asked(mac: Path) -> list[str]:
     return path.read_text().splitlines() if path.exists() else []
 
 
-def test_it_writes_a_launch_agent_that_starts_the_runner_at_log_in_and_after_a_fault(mac: Path) -> None:
-    os.environ['SSL_CERT_FILE'] = '/etc/certs.pem'
+def test_it_writes_a_launch_agent_that_starts_the_runner_at_log_in_and_after_a_fault(
+    mac: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('SSL_CERT_FILE', '/etc/certs.pem')
     main(['launch-agent'])
     told = plistlib.loads(agent_file(mac).read_bytes())
     log = str(mac / 'home' / 'Library' / 'Logs' / 'kairos-runner.log')
@@ -97,6 +102,17 @@ def test_one_from_before_has_ended_before_the_new_one_starts(mac: Path) -> None:
     ]
 
 
+def test_a_path_of_settings_that_is_not_whole_is_made_whole(
+    mac: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """launchd starts the runner in another folder than the terminal stood in."""
+    monkeypatch.chdir(mac / 'try')
+    monkeypatch.setenv('KAIROS_RUNNER', 'runner.toml')
+    main(['launch-agent'])
+    told = plistlib.loads(agent_file(mac).read_bytes())
+    assert told['EnvironmentVariables']['KAIROS_RUNNER'] == str(mac / 'try' / 'runner.toml')
+
+
 def test_the_launch_agent_holds_no_key(mac: Path) -> None:
     main(['launch-agent', '--awake'])
     text = agent_file(mac).read_text()
@@ -119,8 +135,8 @@ def test_another_name_is_another_launch_agent_with_a_log_of_its_own(mac: Path) -
     assert not agent_file(mac).exists()
 
 
-def test_a_name_that_looks_like_a_secret_is_not_carried(mac: Path) -> None:
-    os.environ['SECRET_TOKEN'] = 'x'
+def test_a_name_that_looks_like_a_secret_is_not_carried(mac: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('SECRET_TOKEN', 'x')
     with pytest.raises(SystemExit, match='SECRET_TOKEN'):
         main(['launch-agent', '--env', 'SECRET_TOKEN'])
     assert not agent_file(mac).exists() and not asked(mac)
@@ -132,30 +148,24 @@ def test_the_address_of_the_ssh_agent_is_not_carried(mac: Path) -> None:
     assert not agent_file(mac).exists()
 
 
-def test_a_value_that_holds_the_key_is_not_carried(mac: Path) -> None:
-    os.environ['LANG'] = KEY
+def test_a_value_that_holds_the_key_is_not_carried(mac: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('LANG', KEY)
     with pytest.raises(SystemExit) as no:
         main(['launch-agent'])
     assert 'LANG' in str(no.value) and KEY not in str(no.value)
     assert not agent_file(mac).exists()
 
 
-def test_a_value_with_a_sign_in_is_not_carried(mac: Path) -> None:
-    os.environ['HTTPS_PROXY'] = 'http://me:secret@proxy:8080'
-    try:
-        with pytest.raises(SystemExit, match='HTTPS_PROXY'):
-            main(['launch-agent', '--env', 'HTTPS_PROXY'])
-    finally:
-        del os.environ['HTTPS_PROXY']
+def test_a_value_with_a_sign_in_is_not_carried(mac: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('HTTPS_PROXY', 'http://me:secret@proxy:8080')
+    with pytest.raises(SystemExit, match='HTTPS_PROXY'):
+        main(['launch-agent', '--env', 'HTTPS_PROXY'])
     assert not agent_file(mac).exists()
 
 
-def test_a_name_asked_for_that_is_set_is_carried(mac: Path) -> None:
-    os.environ['GOPATH'] = '/tmp/go'
-    try:
-        main(['launch-agent', '--env', 'GOPATH'])
-    finally:
-        del os.environ['GOPATH']
+def test_a_name_asked_for_that_is_set_is_carried(mac: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('GOPATH', '/tmp/go')
+    main(['launch-agent', '--env', 'GOPATH'])
     assert plistlib.loads(agent_file(mac).read_bytes())['EnvironmentVariables']['GOPATH'] == '/tmp/go'
 
 
@@ -221,6 +231,31 @@ def test_a_log_that_is_full_at_the_start_is_moved_aside_first(tmp_path: Path) ->
     assert log.with_name('runner.log.1').read_text() == 'x' * 200
 
 
+def test_the_log_of_a_program_that_goes_on_is_moved_aside_whenever_it_is_full(tmp_path: Path) -> None:
+    """The way the runner does it, from `into_log` and `never_waits`, and for what goes out below Python."""
+    log = tmp_path / 'runner.log'
+    code = (
+        'import os, sys, time\n'
+        'from pathlib import Path\n'
+        'from kairos.runner import output\n'
+        'output.LOG_MOST = 100\n'
+        'log = Path(sys.argv[1])\n'
+        'output.into_log(log)\n'
+        'output.never_waits(log)\n'
+        'for number in range(40):\n'
+        "    print(f'line {number:02}')\n"
+        'while sys.stdout._waiting or sys.stdout._writing:\n'
+        '    time.sleep(0.02)\n'
+        "os.write(2, b'raw\\n')\n"
+    )
+    done = subprocess.run([sys.executable, '-c', code, str(log)], timeout=30, capture_output=True, text=True)
+    assert (done.returncode, done.stdout, done.stderr) == (0, '', '')
+    most = 100 + len('line 00\n')
+    assert log.stat().st_size <= most
+    assert 0 < log.with_name('runner.log.1').stat().st_size <= most
+    assert log.read_text().splitlines()[-2:] == ['line 39', 'raw']
+
+
 def runner(tmp_path: Path, *options: str) -> subprocess.Popen[str]:
     settings = tmp_path / 'runner.toml'
     root = tmp_path / 'root'
@@ -256,6 +291,47 @@ def test_a_runner_stopped_on_purpose_while_it_waits_ends_well(tmp_path: Path) ->
     second.send_signal(signal.SIGTERM)
     assert second.wait(30) == 0
     first.close()
+
+
+def test_a_runner_that_crashes_ends_as_a_fault_and_says_what_went_wrong(tmp_path: Path) -> None:
+    """launchd, and the service on Linux, start only one again whose exit code is not 0."""
+    notes = tmp_path / 'root' / 'sessions' / 's1'
+    notes.mkdir(parents=True)
+    (notes / PROGRAM).write_text('no number')  # nothing the runner reckons with
+    one = runner(tmp_path, '--wait')
+    said, _ = one.communicate(timeout=30)
+    assert one.returncode == 1
+    assert 'Traceback' in said and 'ValueError' in said
+
+
+def test_a_runner_that_crashes_while_it_is_stopped_on_purpose_stays_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ends: dict[int, Callable[[], None]] = {}
+
+    def run(self: Runner) -> None:
+        ends[signal.SIGTERM]()
+        assert self.over.is_set()
+        raise OSError('No space left on device')
+
+    config.write(tmp_path / 'runner.toml', 'http://127.0.0.1:9', KEY, [], {}, tmp_path / 'root')
+    monkeypatch.setenv('KAIROS_RUNNER', str(tmp_path / 'runner.toml'))
+    monkeypatch.setattr(output, 'never_waits', lambda log: None)
+    monkeypatch.setattr(signal, 'signal', ends.__setitem__)
+    monkeypatch.setattr(Runner, 'run', run)
+    main(['runner'])  # no exit code but 0
+    assert 'No space left on device' in capsys.readouterr().err  # and it is said
+
+
+def test_a_file_among_the_folders_of_the_sessions_stops_no_runner(tmp_path: Path) -> None:
+    """Finder leaves a `.DS_Store` in a folder that somebody opened."""
+    (tmp_path / 'root' / 'sessions').mkdir(parents=True)
+    (tmp_path / 'root' / 'sessions' / '.DS_Store').touch()
+    one = runner(tmp_path)
+    assert one.stdout is not None
+    assert 'factory' in one.stdout.readline()  # it got as far as calling the hub, which is not there
+    one.send_signal(signal.SIGTERM)
+    assert one.wait(30) == 0
 
 
 def test_a_runner_that_does_not_wait_still_refuses_after_its_minute(

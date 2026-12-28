@@ -7,6 +7,7 @@ import math
 import signal
 import sys
 import threading
+import traceback
 import warnings
 from pathlib import Path
 from typing import NoReturn
@@ -121,20 +122,29 @@ def runner(args: argparse.Namespace) -> None:
         signal.signal(how, end)
     if args.awake:
         launch_agent.keep_awake()
-    refused: list[Refused] = []
+    failed: list[BaseException] = []
 
     def work() -> None:
         try:
             worker.run()
-        except Refused as no:  # in a thread nothing would show it, and the exit would be 0
-            refused.append(no)
+        except BaseException as why:  # in a thread the exit would be 0, and no service starts that again
+            failed.append(why)
 
     main = threading.Thread(target=work)
     main.start()
     while main.is_alive():
         main.join(0.5)
-    if refused and not (asked.is_set() and refused[0].said == hold.REFUSED):
-        raise refused[0]
+    if failed:
+        _say_or_raise(failed[0], asked.is_set())
+
+
+def _say_or_raise(why: BaseException, asked: bool) -> None:
+    """What ended the runner. Its exit code is not 0 then, so that launchd, or the service on Linux, starts it
+    again. One that was asked to end stays stopped, also when a fault came while it did: that is only said."""
+    if not asked or (isinstance(why, Refused) and why.said != hold.REFUSED):
+        raise why
+    if not isinstance(why, Refused):
+        traceback.print_exception(why)
 
 
 def launch(args: argparse.Namespace) -> None:
