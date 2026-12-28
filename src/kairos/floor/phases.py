@@ -48,6 +48,7 @@ GRACE = 90.0
 LOOK_AGAIN = 60.0  # seconds before the machines are asked again, when none could look at the server
 OUTPUT = 2000  # the most characters of a command's output that go on the ticket
 SENT_BACK = 2  # failures of one phase that send the ticket back by itself; the next one is the orchestrator's
+ENDS, LINE = 20, 200  # lines of the failed step's output that the ticket keeps, and signs of each
 WHY = 300  # signs of the failure's sentence that the ticket keeps, for the question the owner is asked
 THIRD, UNABLE = 'failed the third time', 'could not run'  # why a ticket is handed to the orchestrator: `how`
 YES, NO = (
@@ -238,11 +239,13 @@ def _progress(raw: Row, state: str) -> Row:
     A step is counted in the state the progress was kept for; in another state it starts again at the first.
     `since`: when it was last handed to the orchestrator (stuck, or the owner's answer); `asked`: the question
     the owner was asked about it; `why`: the failure's sentence; `failed_on`: the commit of the last failure;
-    `how`: THIRD or UNABLE; `tried`: when somebody last chose for it: what could not run before that no longer
-    counts; `person`: the owner's question about the landing's commit, and whether its answer was judged
-    (KAI-318). `seen`: the commit the machines named for the branch when the step's result came on one that
-    builds on it, as when they had not yet reported the push (KAI-357): the branch at it is no new commit.
-    `void`: the commit of the step's result and the other commit that made it void, until a step passes again.
+    `failed_at`: the step that failed; `ends`: the last lines of its output, by which the same failure on two
+    tickets is known (floor/standstill.py); `how`: THIRD or UNABLE; `tried`: when somebody last chose for it:
+    what could not run before that no longer counts; `person`: the owner's question about the landing's
+    commit, and whether its answer was judged (KAI-318). `seen`: the commit the machines named for the branch
+    when the step's result came on one that builds on it, as when they had not yet reported the push
+    (KAI-357): the branch at it is no new commit. `void`: the commit of the step's result and the other commit
+    that made it void, until a step passes again.
     """
     fresh = raw.get('state') == state
     return {
@@ -256,6 +259,8 @@ def _progress(raw: Row, state: str) -> Row:
         'asked': str(raw.get('asked') or ''),
         'why': str(raw.get('why') or ''),
         'how': str(raw.get('how') or THIRD),
+        'failed_at': int(raw.get('failed_at') or 0),
+        'ends': str(raw.get('ends') or ''),
         'tried': float(raw.get('tried') or 0.0),
         'failed_on': str(raw.get('failed_on') or ''),
         'person': dict(raw.get('person') or {}),
@@ -292,7 +297,7 @@ def _progress_now(store: Store, project: str, key: str, state: str) -> Row:
 def _retry_wait(store: Store, project: str, ticket: Row) -> str:
     """Why a command that could not run is not tried again yet, or ''. As for a session that could not run:
     after 1, 5 and 15 minutes, three times at most (shared.PAUSES)."""
-    count, last, _ = _could_not_run_in_a_row(store, project, ticket)
+    count, last, _, _ = _could_not_run_in_a_row(store, project, ticket)
     if count > RETRIES:  # the first try and three again, as for a session
         return (
             f'Its command could not run {count} times in a row, so it is not run again: the orchestrator or'
@@ -309,10 +314,11 @@ def _unable(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     progress = _progress_now(store, one['id'], ticket['key'], ticket['state'])
     if progress['stuck'] == ticket['state'] or projects.steps_of(spec)[progress['at']]['kind'] == 'agent':
         return
-    count, _, sentence = _could_not_run_in_a_row(store, one['id'], ticket)
+    count, _, sentence, output = _could_not_run_in_a_row(store, one['id'], ticket)
     if count > RETRIES:
         said = f'Its command could not run {count} times in a row: {sentence}'
-        _hand_over(store, one['id'], ticket['key'], ticket['state'], progress, UNABLE, said)
+        progress['failed_at'] = progress['at']
+        _hand_over(store, one['id'], ticket['key'], ticket['state'], progress, UNABLE, said, output)
 
 
 def _no_machine(words: tuple[str, ...]) -> str:
@@ -374,12 +380,12 @@ def _pending(store: Store) -> list[Row]:
     ]
 
 
-def _could_not_run_in_a_row(store: Store, project: str, ticket: Row) -> tuple[int, float, str]:
+def _could_not_run_in_a_row(store: Store, project: str, ticket: Row) -> tuple[int, float, str, str]:
     """How many of the newest commands of this ticket in its phase could not run one after the other, since
-    somebody last chose for it; when the newest of them was handed in, and what it said."""
+    somebody last chose for it; when the newest of them was handed in, what it said, and its output."""
     key, state = ticket['key'], ticket['state']
     tried = _progress(_read(store, project, key), state)['tried']
-    count, last, said = 0, 0.0, ''
+    count, last, said, output = 0, 0.0, '', ''
     for row in store.all(
         "SELECT payload, created, finished FROM jobs WHERE kind = 'command' AND state IN ('done', 'failed')"
         ' ORDER BY rowid DESC LIMIT 200'
@@ -392,8 +398,9 @@ def _could_not_run_in_a_row(store: Store, project: str, ticket: Row) -> tuple[in
             break
         if not count:
             last, said = row['finished'] or 0.0, result.get('sentence', '')
+            output = str(result.get('output') or '')
         count += 1
-    return count, last, said
+    return count, last, said, output
 
 
 def _give_command(store: Store, one: Row, ticket: Row, spec: Row, machine: Row) -> str:
@@ -685,10 +692,12 @@ def _step_done(
         return
     fails = progress['fails'].get(state, 0) + 1
     progress['fails'][state] = fails
+    failed_at = progress['at']
     progress.update(at=0, commit='', failed_on=commit)
     text = f'The step of {state} failed: {sentence}'
     if fails > SENT_BACK:
-        _hand_over(store, project, key, state, progress, THIRD, sentence)
+        progress['failed_at'] = failed_at
+        _hand_over(store, project, key, state, progress, THIRD, sentence, output)
         return
     back = spec['back']
     # The phase that judged it waits for a new commit: its repair (in `back`) runs, and the same commit is not
@@ -699,11 +708,13 @@ def _step_done(
 
 
 def _hand_over(
-    store: Store, project: str, key: str, state: str, progress: Row, how: str, sentence: str
+    store: Store, project: str, key: str, state: str, progress: Row, how: str, sentence: str, output: str
 ) -> None:
     """The ticket stays where it is, and the orchestrator chooses what comes next
     (`orchestrator.choose_after_failure`). `how`: THIRD, or UNABLE for a command that could not run."""
-    progress.update(stuck=state, since=now(), asked='', why=sentence[:WHY], how=how)
+    lines = [line.strip()[:LINE] for line in output.splitlines() if line.strip()]
+    ends = '\n'.join(lines[-ENDS:])
+    progress.update(stuck=state, since=now(), asked='', why=sentence[:WHY], how=how, ends=ends)
     store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
     states = projects.get(store, project)['settings']['states']
     title = next(s['title'] for s in states if s['id'] == state)
@@ -878,7 +889,7 @@ def unstick(
     starts again at its first step. `reset`: the failures of the phase count again from zero. `hold`: the
     commit that failed is not judged again, as after a send-back, whose repair comes first."""
     progress = _progress_now(store, project, key, state)
-    progress.update(stuck='', since=0.0, asked='', why='', how=THIRD, tried=now(), at=0, commit='')
+    progress.update(stuck='', since=0.0, asked='', why='', ends='', how=THIRD, tried=now(), at=0, commit='')
     if reset:
         progress['fails'][state] = 0
     if hold:

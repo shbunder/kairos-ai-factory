@@ -23,7 +23,7 @@ from kairos import asks, bring, byhand, clock, page, proven, push, schedule, tic
 from kairos.door import Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
-from kairos.floor import ceilings, commands, handout, orchestrator, phases
+from kairos.floor import ceilings, commands, handout, orchestrator, phases, standstill
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
 from kairos.floor import place as floor_place
@@ -287,6 +287,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             floor_board.tell_silent,  # a session at work that says nothing, or whose machine went off
             floor_board.tell_held,  # a ticket that waits for the orchestrator says what holds it back
             floor_board.tell_idle,  # the page says why nothing stands at work, and nothing is asked
+            standstill.tell,  # half an hour without work: once on the home page and to the phone (KAI-362)
             orchestrator.wake,
             ceilings.tell_ceilings,
             floor_place.tell_needs,
