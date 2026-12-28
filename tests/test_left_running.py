@@ -95,12 +95,15 @@ def test_what_a_session_left_running_ends_with_it(go: Callable[..., Floor], left
     assert str(pid) in line and 'left_behind.py' in line and 'it did not end when asked' in line
 
 
-def test_a_session_that_waits_keeps_its_programs(go: Callable[..., Floor], left: Path) -> None:
+def test_a_session_that_waits_keeps_its_programs(
+    go: Callable[..., Floor], left: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(programs, 'AGENT_GONE', 0.2)  # its agent's program lives: that alone keeps nothing
     it = go()
     id = build(it, 'please leave a program please ask')
     pid = note_of(left, id)
     ask = until(lambda: asks.waiting(it.store, OWNER))[0]
-    assert it.session(id)['state'] == 'waiting'
+    assert it.runner.tell(id, {'lines': []}) == 'waiting'  # the runner hears it, as when it starts again
     time.sleep(10 * programs.LOOK)  # many looks of the runner: it keeps them
     assert alive(pid)
     asks.answer(it.store, OWNER, ask['id'], 'Deny')
@@ -248,6 +251,20 @@ def followed(tmp_path: Path) -> tuple[Follow, Path, list[str]]:
     notes.mkdir(parents=True)
     said: list[str] = []
     return Follow(tmp_path, lambda session, text: said.append(text)), notes, said
+
+
+def test_a_program_whose_group_lost_its_leader_is_still_of_the_session(left: Path, tmp_path: Path) -> None:
+    """Seen for the first time when the program that led its session (setsid) is gone: that number still says
+    whose it is. It carries no mark, as on a Mac."""
+    follow, notes, said = followed(tmp_path)
+    pid = leave(left / 'one', tmp_path)
+    leader = os.getsid(pid)
+    assert leader != pid and leader not in programs.table()
+    follow._kin['s-1'] = Kin(notes, tmp_path, time.time() - 60, groups={leader: time.time() - 30})
+    follow.look()
+    follow.over('s-1', notes)
+    follow.look()
+    assert not alive(pid) and any(str(pid) in one for one in said)
 
 
 def test_a_session_woken_while_its_programs_are_ended_is_followed_on(left: Path, tmp_path: Path) -> None:
