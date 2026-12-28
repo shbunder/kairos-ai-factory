@@ -239,7 +239,7 @@ class Follow:
     """Follows the programs of the sessions of one runner, and ends those of a session that is over.
     `log` puts a sentence in the log of a session."""
 
-    def __init__(self, root: Path, log: Log) -> None:  # noqa: D107 - the class says it
+    def __init__(self, root: Path, log: Log) -> None:
         self.root = root
         self._log = log
         self._lock = threading.Lock()
