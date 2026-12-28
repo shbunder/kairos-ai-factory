@@ -15,7 +15,7 @@ from test_hands_out import add, box
 from test_phase_steps import BOX, COMMAND, STATES, _finish, _flow, _head, _machine, _ticket
 from test_push import Pipe, subscribe
 
-from kairos import asks, projects, push
+from kairos import asks, projects, push, shares
 from kairos.errors import Refused
 from kairos.floor import phases, sessions, standstill
 from kairos.runner import command
@@ -121,6 +121,42 @@ def test_nothing_is_said_when_nothing_is_left_to_do(store: Store, project: str) 
     add(store, 'T-2', state='idea')  # an idea: nobody works on it until it is ready
     stands(store, now())
     assert told(store) == []
+
+
+def pause(store: Store) -> None:
+    """The owner puts the project at 0%: another one has the whole pie."""
+    if not store.one("SELECT 1 FROM projects WHERE id = 'other'"):
+        projects.create(store, OWNER, 'other', 'Other', 'OTH')
+    shares.divide(store, OWNER, {'thing': 0, 'other': 100})
+
+
+def test_a_project_the_owner_paused_does_not_stand_still(store: Store, project: str) -> None:
+    chain(store)
+    pause(store)
+    stands(store, now())
+    assert told(store) == []
+    subscribe(store)
+    assert push.send_due(store, Pipe()) == 0
+
+
+def test_a_pause_ends_a_standstill_and_the_half_hour_counts_afresh_after_resume(
+    store: Store, project: str
+) -> None:
+    chain(store)
+    begun = now()
+    stands(store, begun)
+    pause(store)
+    standstill.tell(store, at=begun + LATER + 60)
+    assert told(store)[0]['over'] is not None and standstill.current(store, 'thing') is None
+    subscribe(store)
+    assert push.send_due(store, Pipe()) == 0  # it was not sent yet, and is over
+    shares.divide(store, OWNER, {'thing': 50, 'other': 50})
+    resumed = begun + 5 * LATER
+    standstill.tell(store, at=resumed)
+    standstill.tell(store, at=resumed + standstill.STANDS_FOR - 60)
+    assert len(told(store)) == 1
+    standstill.tell(store, at=resumed + LATER)
+    assert len(told(store)) == 2
 
 
 def test_it_is_said_again_only_after_work_went_on_and_stopped_again(store: Store, project: str) -> None:

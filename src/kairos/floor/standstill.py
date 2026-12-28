@@ -5,6 +5,9 @@ tickets first. It is said again only after work went on and stopped again.
 Work is a session on a ticket at work on a machine that is on (or opened by hand), or a command of a phase
 that a machine that is on has in hand. The orchestrator talking is no work on a ticket.
 
+A project the owner paused, at a share of 0%, does not stand still: nothing starts there by itself, by the
+owner's own choice. A pause ends a standstill that was told, and after it the half hour counts afresh.
+
 A ticket that could be worked on is one the board gives a reason for (`board._why_nobody`), or one whose
 session is not at work. Its cause, the first that holds:
 1. a question to the owner about it is open: it waits for the owner's answer. The question what comes next
@@ -21,7 +24,7 @@ The rules are these, in plain code: no model.
 import re
 from datetime import datetime
 
-from kairos import needs, projects, tickets
+from kairos import needs, projects, shares, tickets
 from kairos.floor import board as floor_board
 from kairos.floor import phases
 from kairos.floor.machines import could_call, machines
@@ -49,8 +52,9 @@ type Cause = tuple[str, ...]
 
 def tell(store: Store, at: float = 0.0) -> None:
     """One round, for each project: a standstill that lasted STANDS_FOR is told once; one that is over, as
-    work goes on or nothing is left to do, ends, so that the next is told again. Its words follow its cause
-    while it lasts. Not while the hub is back so shortly that a machine may not have called in yet."""
+    work goes on, nothing is left to do or the owner paused the project, ends, so that the next is told
+    again. Its words follow its cause while it lasts. Not while the hub is back so
+    shortly that a machine may not have called in yet."""
     if not could_call(store):
         return
     at = at or now()
@@ -70,7 +74,8 @@ def current(store: Store, project: str) -> Row | None:
 def _tell_project(store: Store, here: Scene, every: list[Row], at: float) -> None:
     told = current(store, here.id)
     on = {m['id'] for m in every if m['on']}
-    stuck = [] if _at_work(store, here.id, on) else _stuck(store, here, every)
+    paused = shares.of(store).get(here.id, 0) <= 0
+    stuck = [] if paused or _at_work(store, here.id, on) else _stuck(store, here, every)
     if not stuck:
         if store.one('SELECT 1 FROM marks WHERE project = ? AND name = ?', here.id, STILL):
             with store.change():
