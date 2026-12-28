@@ -258,3 +258,21 @@ def test_when_all_are_off_the_plan_says_from_when_its_numbers_are(
     cards = _open(monkeypatch, browser, ALL_OFF, width, theme, '/settings')
     (plan,) = _plans_only(cards)
     assert '60%' in plan['text'] and 'from' in plan['text'].lower(), plan
+
+
+@needs_chromium
+def test_the_settings_say_how_many_work_outside_the_machines(
+    monkeypatch: pytest.MonkeyPatch,
+    browser: Callable[..., Browser],  # noqa: F811
+) -> None:
+    one = {'id': 's', 'project': None, 'state': 'working', 'ours': 0, 'machine': ''}
+    away = {**one, 'place': "Claude's cloud, through Server"}
+    given = SHARED | {'sessions': [away, {**one, 'place': ''}], 'outside_places': 4}
+    pages: list[Browser] = []
+
+    def keep(*size: Any) -> Browser:
+        pages.append(browser(*size))
+        return pages[-1]
+
+    _open(monkeypatch, keep, given, 1440, 'light', '/settings')
+    assert "1 session is in Claude's cloud, of 4 at once." in pages[0].js('document.body.innerText')
