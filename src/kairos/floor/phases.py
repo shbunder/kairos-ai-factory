@@ -74,15 +74,36 @@ def tick(store: Store) -> None:
             continue
         waiting = sorted(tickets.board(store, OWNER, project), key=lambda t: (t['priority'], t['position']))
         for ticket in waiting:
-            spec = projects.phase_of(settings, ticket['state'])
-            if spec is None or ticket['session']:
-                continue
-            _unable(store, one, ticket, spec)
-            _look_for_push(store, one, ticket, spec)
-            _ask_for_yes(store, one, ticket, spec)
-            why, machine = _turn(store, one, ticket, spec)
-            if not why and machine is not None:
-                _give_command(store, one, ticket, spec, machine)
+            if projects.phase_of(settings, ticket['state']) is not None and not ticket['session']:
+                _go_on(store, project, ticket['key'])
+
+
+def _go_on(store: Store, project: str, key: str) -> None:
+    """One waiting ticket's part of the round: its command is given, when its turn has come. Read again,
+    decided and given in one change: a result may have come in since the round read the board, and have sent
+    the ticket back (KAI-396)."""
+    with store.change():
+        if (here := _in_phase(store, project, key)) is None or not here[0]['settings']['coordinator']:
+            return
+        _unable(store, *here)
+        _look_for_push(store, *here)
+        _ask_for_yes(store, *here)
+        if (here := _in_phase(store, project, key)) is None:
+            return  # what was looked at just now sent it back
+        why, machine = _turn(store, *here)
+        if not why and machine is not None:
+            _give_command(store, *here, machine)
+
+
+def _in_phase(store: Store, project: str, key: str) -> tuple[Row, Row, Row] | None:
+    """The project, the ticket and its phase as they are now. None when the ticket is gone, stands in no
+    phase, or has a session. It is asked inside the change that acts on it."""
+    one = projects.get(store, project)
+    ticket = store.one('SELECT * FROM tickets WHERE project = ? AND key = ?', project, key)
+    if ticket is None or ticket['session']:
+        return None
+    spec = projects.phase_of(one['settings'], ticket['state'])
+    return None if spec is None else (one, ticket, spec)
 
 
 def reason(here: Scene, wish: Wish) -> Reason | None:
@@ -789,8 +810,11 @@ def owner_answers(store: Store) -> None:
             continue
         for ticket in tickets.board(store, OWNER, project):
             spec = projects.phase_of(one['settings'], ticket['state'])
-            if spec is not None and not ticket['session']:
-                _owner_said_no(store, one, ticket, spec)
+            if spec is None or ticket['session']:
+                continue
+            with store.change():  # on what the ticket says now, as in `_go_on`
+                if here := _in_phase(store, project, ticket['key']):
+                    _owner_said_no(store, *here)
 
 
 def _owner_said_no(store: Store, one: Row, ticket: Row, spec: Row) -> None:

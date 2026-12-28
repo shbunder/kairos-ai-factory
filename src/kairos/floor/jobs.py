@@ -189,8 +189,12 @@ def finished(
     if left is not None:  # nothing of it was said to any session: its session is as it was
         return _job_left(store, row, left)
     if row['kind'] == 'command':  # its own outcome, with the output: nothing else is said of a command
-        commands.finished(store, row, result, error, server)
-        return phases.outcome(store, row['id'])  # a command of a ticket's phase moves the ticket (KAI-321)
+        # In one change with the move of its ticket: else the clock sees no open command on a ticket that
+        # still waits for one, and gives it again (KAI-396). When it fails, the runner hands it in again.
+        with store.change():
+            commands.finished(store, row, result, error, server)
+            phases.outcome(store, row['id'])  # a command of a ticket's phase moves the ticket (KAI-321)
+        return
     if row['kind'] == 'see' and server:
         store.set('jobs', {'id': row['id']}, payload={**row['payload'], 'server': server})
     _settled(store, row, error, away, reason)
