@@ -40,7 +40,8 @@ A model never keeps the rules: it can only ask the hub, and the hub can say no.
 
 A project has named agents. The **orchestrator** works for the whole project, decides what goes first, and is the
 agent the owner talks to. The **workers** work on tickets; a new project has Builder and Reviewer. The owner sets
-them under *Agents* in the project's settings. A role text is the document `roles/<id>`, or the one Kairos brings
+them under *Agents* in the project's settings, each with its model and its effort, from what the machines say their
+coding agents offer. A role text is the document `roles/<id>`, or the one Kairos brings
 (`src/kairos/roles/`).
 
 - **A session** is one run of one agent on one ticket. The orchestrator has no ticket. A session holds its ticket
