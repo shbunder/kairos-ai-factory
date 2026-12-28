@@ -5,6 +5,7 @@ import asyncio
 import logging
 import random
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -678,7 +679,6 @@ class Run:
     looks at it again: a look is a tick, a write to the session, or a read of its ticket."""
 
     def __init__(self, folder: Path, rng: random.Random, monkeypatch: pytest.MonkeyPatch) -> None:
-        folder.mkdir(parents=True)
         self.store = Store(folder)
         self.rng = rng
         self.reading = T0
@@ -779,12 +779,14 @@ class Run:
 
 
 def test_random_runs_never_count_more_than_the_real_time(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, empty_database: Path
 ) -> None:
     """Many made-up runs, in random order with a fixed seed. Whatever comes, the parts of a ticket never add
     up to more than the real time of its sessions, and what is called working was in the state working.
     Where the hub cannot tell, the time is not measured."""
     for seed in range(60):
+        (tmp_path / f'run{seed}').mkdir()
+        shutil.copy(empty_database, tmp_path / f'run{seed}')
         run = Run(tmp_path / f'run{seed}', random.Random(seed), monkeypatch)  # noqa: S311 - seeded on purpose
         try:
             run.play(steps=80)

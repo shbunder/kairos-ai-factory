@@ -304,12 +304,12 @@ def test_a_malformed_address_still_shows_the_page(page: Callable[..., HubPage], 
     one.js('pause(200)')
     assert one.js("document.querySelector('#app .panel')?.innerText.length > 0"), 'the page is blank'
     one.reload()
-    one.wait("document.querySelector('#app .panel')?.innerText.length > 0", 10)
+    one.wait("document.querySelector('#app .panel')?.innerText.length > 0")
 
 
 def test_the_schedule_asks_each_thing_once(page: Callable[..., HubPage]) -> None:
     one = page()
-    one.open('/p/thing/settings/agents', '.form')
+    one.open('/p/thing/settings/schedule', '.form')
     one.wait("button('Put a session on the schedule')")  # the schedule comes in after the form
     one.do("button('Put a session on the schedule').click();")
     one.wait("document.querySelector('.dialog .lab')")

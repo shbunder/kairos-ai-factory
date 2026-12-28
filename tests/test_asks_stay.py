@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from chrome import Chromium, PageServer, needs_chromium
+from chrome import PATIENT, Chromium, PageServer, needs_chromium
 from websockets.sync.client import ClientConnection, connect
 
 from kairos.hub import WEB
@@ -214,7 +214,7 @@ class Browser:
         assert 'exceptionDetails' not in reply, reply
         return reply['result'].get('value')
 
-    def wait(self, expression: str, seconds: float = 15) -> None:
+    def wait(self, expression: str, seconds: float = PATIENT) -> None:
         deadline = time.time() + seconds
         while not self.js(f'!!({expression})'):
             assert time.time() < deadline, f'never true: {expression}'

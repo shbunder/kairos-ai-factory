@@ -198,7 +198,7 @@ def test_words_in_hand_are_offered_again_under_a_hold_so_a_lost_report_does_not_
     (first,) = floor_jobs.take(store, 'box')  # the runner leaves it, and that report gets lost
     hold_report(store)
     assert floor_jobs.take(store, 'box') == []
-    store.run('UPDATE jobs SET taken = ?', first['taken'] - 60)
+    store.run('UPDATE jobs SET taken = ?', first['taken'] - floor_jobs.AGAIN - 30)
     (again,) = floor_jobs.take(store, 'box')
     assert again['id'] == first['id']
     floor_jobs.finished(store, 'box', again['id'], left=again['taken'])

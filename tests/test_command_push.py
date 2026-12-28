@@ -164,7 +164,7 @@ def test_a_landing_phase_pushes_the_work_to_its_branch_and_the_ticket_goes_on(
         phases.settle(it.store)
         return tickets.get(it.store, 'thing', 'T-1')['state'] == 'done'
 
-    until(moved_on, 30)
+    until(moved_on)
 
 
 def test_a_command_that_moves_a_branch_pushes_to_no_other(

@@ -41,7 +41,7 @@ def test_a_hook_that_runs_past_its_wait_leaves_no_program_behind(tmp_path: Path)
     # The hook starts a program of its own, in the background, and then waits: the program is the hook's too.
     with pytest.raises(subprocess.TimeoutExpired):
         fake_claude.hook_says(f'sleep 300 & echo $! > {child}; sleep 300', '', wait=2)
-    assert until(lambda: child.exists() and not alive(int(child.read_text())), wait=5)
+    assert until(lambda: child.exists() and not alive(int(child.read_text())))
 
 
 def test_a_made_up_agent_ended_hard_leaves_its_hooks_to_the_test(fake: Path) -> None:

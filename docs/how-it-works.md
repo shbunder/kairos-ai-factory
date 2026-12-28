@@ -252,7 +252,9 @@ silence counts from the answer. The session is then over, or failed when it was 
 
 The orchestrator is a Claude Code session with its own role: one per project, with one log. Only the owner talks to
 it, in the chat beside the page. Its program is closed after half an hour of quiet, and a message wakes it again
-(`ASLEEP` in `src/kairos/runner/run.py`).
+(`ASLEEP` in `src/kairos/runner/run.py`). Claude Code shortens its talk
+well before it would for another agent, because every step reads the whole talk again (`LEAD_WINDOW` in
+`src/kairos/runner/agents/claude_code.py`).
 
 It never takes a ticket itself (`src/kairos/tickets_claim.py`). It never starts or wakes a session on a ticket that
 is for a person. It cannot change the project's settings, the roles or `how-we-work`, and it cannot be on the Horae
@@ -279,6 +281,28 @@ its limit in minutes and, when given, dollars. Findings it adds are tickets of t
 within the days of its line is given up, also past states the owner guards. Where the owner guards the state for
 what is given up, it stays and no longer holds its line. The rules are in `src/kairos/floor/runs.py` and
 `src/kairos/floor/rules.py`.
+
+## The jobs that come with Kairos
+
+Kairos brings a catalogue of upkeep jobs, one text file each (`src/kairos/jobs/`, read by `src/kairos/catalogue.py`).
+The page *Schedule*, in the project's settings, shows them by group, each with one sentence and a switch. Turning one
+on asks how often, when and the most it may use, filled in with a proposal, and what only holds for this project. An
+agent does the same with the tool `schedule` and `job`, within the owner's two numbers. A job can be on once in a
+project.
+
+- **A job that is on is an ordinary line of the schedule**, with the same clock and the same limits.
+- **Its role is `sweeper`**, which comes with Kairos too (`src/kairos/roles/sweeper.md`). The project's own document
+  `roles/sweeper` goes before it.
+- **Its text is that of the Kairos that runs**, so a better one in a later version reaches the line. A line whose text
+  was changed by hand keeps its own. The time and the limits are copied once, when it is turned on. When a later
+  version no longer brings the job, the line waits and says so.
+- **What it needs**, such as `chromium` or `xcodebuild`, is a program on the path of a machine, as for a ticket (see
+  *Where work runs*). Without a machine of the project that has it, the job cannot be turned on, and the page says why.
+  Its sessions go only to a machine that has it.
+- **What came of it** stands with every line that is a role or a job (`src/kairos/upkeep.py`): the findings of its last
+  10 runs, and how many of them were taken up and dropped. That says which one to turn off.
+
+A new job is one more file there. It names no project and no coding agent (`tests/test_catalogue.py`).
 
 ## A line of the schedule that is a command
 
@@ -489,6 +513,7 @@ A project with open tickets, and nothing at work or asked of the owner, says on 
 | To change | Read first |
 |---|---|
 | How a ticket moves, what must hold | `src/kairos/tickets_move.py`, `src/kairos/proven.py`, `src/kairos/landed.py` |
+| What a job of the catalogue looks for | `src/kairos/jobs/`, `src/kairos/roles/sweeper.md` |
 | Why a ticket does not start | `src/kairos/floor/rules.py` (`why_not`) |
 | Where a session goes | `src/kairos/floor/place.py`, `src/kairos/needs.py` |
 | What the orchestrator hears | `src/kairos/spoken.py`, `src/kairos/floor/orchestrator.py`, `src/kairos/hearing.py` |

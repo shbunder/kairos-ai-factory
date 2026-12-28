@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-from conftest import Hub, git
+from conftest import Hub, git, patient_plugin
 from test_agents_door import PLUGIN, use
 
 import kairos
@@ -81,7 +81,9 @@ def says_the_plugin(given: str, folder: Path) -> str:
     git(folder, 'config', 'remote.origin.url', given)
     ask = 'import sys; from origin import origin; print(origin(sys.argv[1]))'
     program = [sys.executable, '-c', ask, str(folder)]
-    return subprocess.run(program, cwd=PLUGIN / 'bin', capture_output=True, text=True, check=True).stdout
+    return subprocess.run(
+        program, cwd=patient_plugin(folder / 'plugin'), capture_output=True, text=True, check=True
+    ).stdout
 
 
 @pytest.mark.parametrize('given', KEPT)

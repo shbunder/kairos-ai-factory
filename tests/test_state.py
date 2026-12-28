@@ -4,7 +4,6 @@ Kairos started that somebody answers where the app shows it."""
 import contextlib
 import json
 import os
-import shutil
 import signal
 import socket
 import subprocess
@@ -18,7 +17,7 @@ from typing import Any
 from urllib.parse import unquote
 
 import pytest
-from conftest import AGENT, Floor, Hub, People, git, until
+from conftest import AGENT, Floor, Hub, People, git, patient_plugin, until
 from test_behind import bearer, theirs
 from test_places import BOX, answer, begin, jobs, may_it, state
 
@@ -181,8 +180,8 @@ class Hook:
 
     def __init__(self, folder: Path, address: str, key: str) -> None:
         self.folder, self.list = folder, folder.parent / 'list.json'
-        self.plugin = folder.parent / 'plugin'  # a copy, so that what this one starts is known by its path
-        shutil.copytree(PLUGIN / 'bin', self.plugin)
+        # a copy, so that what this one starts is known by its path
+        self.plugin = patient_plugin(folder.parent / 'plugin')
         bin = folder.parent / 'bin'
         bin.mkdir()
         (bin / 'claude').write_text(f'#!/bin/sh\ncat "{self.list}"\necho >> "{self.list}.looks"\n')
@@ -251,6 +250,9 @@ def test_the_plugin_tells_what_a_session_does(hook: Hook, store: Store) -> None:
     assert is_now(store, 'waiting')['waiting'] == 'permission prompt'
     hook.lists('busy')  # somebody said yes, and it still runs: no hook tells that
     is_now(store, 'working')
+    # The one that followed the prompt can have seen the question too. On a busy machine it says only after
+    # the Stop below that the work goes on, as this list still says so; the hub then takes no older news.
+    until(lambda: not hook.beside())
     hook('Stop', background_tasks=[{'id': 'b'}])
     time.sleep(0.3)
     assert state(store, 'mine') == 'working'
@@ -346,7 +348,9 @@ def test_no_key_in_the_address_of_a_repository_leaves_the_machine(
         subprocess.run([sys.executable, str(hook.plugin / 'start.py')], input=told, text=True, env=hook.env)
         until(lambda: len(got) == 2)
         hub.shutdown()
-    assert all(sent in one and 'KEN' not in one for one in got)
+    for one in got:
+        assert 'KEN' not in one, f'The key was sent: {got}'
+        assert sent in one, f'The address is not in it: {got}'
 
 
 def test_the_plugin_never_holds_a_session_up(hook: Hook, store: Store) -> None:

@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from kairos import PROTOCOL, __version__, clock, landed, needs, projects, tickets
+from kairos import PROTOCOL, __version__, catalogue, clock, landed, needs, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.floor.shared import MANY, NAME, ON, WHY, _fits, _job, _short, _sized
 from kairos.store import Row, Store, now
@@ -54,9 +54,11 @@ def seen_again(store: Store, name: str) -> None:
 
 
 def ask_words(store: Store, name: str) -> list[str]:
-    """The needs in use, for the answer to a machine's report. The machine looks for them and says in its next
-    report which it has. What it is asked is kept, so that this next report counts as its answer to them."""
-    words = needs.in_use(store)
+    """The needs in use and those of the catalogue of jobs, for the answer to a machine's report. The machine
+    looks for them and says in its next report which it has. What it is asked is kept, so that this next
+    report counts as its answer to them."""
+    own = catalogue.words()
+    words = sorted({*own, *needs.in_use(store)[: needs.TOTAL - len(own)]})
     row = store.one('SELECT words_asked FROM machines WHERE id = ?', name)
     if row and row['words_asked'] != words:
         store.set('machines', {'id': name}, words_asked=words)
