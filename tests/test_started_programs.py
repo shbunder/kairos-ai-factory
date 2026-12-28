@@ -296,6 +296,7 @@ def test_the_setup_check_of_a_push_has_none_of_the_leaks(stands: Stands, tmp_pat
     stands.wrap_git()
     runner = Runner(config(root=tmp_path / 'work'), {})
     runner._projects = [{'id': 'thing', 'repo': str(remote), 'branch': 'main', 'closed': []}]
+    runner._listed.set()  # as the first report would
 
     runner._branches()
 

@@ -516,6 +516,7 @@ class Runner:
         """A command of a project, run here with no session, in a fresh checkout of its branch. The job says
         the command's outcome (runner/command.py)."""
         folder, checkout = command.folder_of(self.config.root, job['id']), None
+        self._wait_for_list()  # before begin: a runner that ends while it waits leaves no folder of it
         command.begin(folder)  # first: a runner stopped from here on leaves it (command.resume)
         try:
             its = next((one for one in self._projects if one['id'] == job['project']), None)
@@ -648,12 +649,17 @@ class Runner:
         agent = self._known[kept['agent']]
         return (agent, order) if agent.away(order) else None
 
-    def _see(self, job: Row) -> None:
-        """Looks at a repository's server now, not at the next round, and tells what is there. Work is
-        taken from the first moment, so this may come before the first list of projects: it waits for that."""
+    def _wait_for_list(self) -> None:
+        """Work is taken from the first moment, so a job may come before the first list of projects: this
+        waits for that list. A runner that ends meanwhile leaves the job (`Leave`) for the next runner."""
         while not self._listed.wait(LISTED):
             if self.over.is_set():
                 raise Leave()
+
+    def _see(self, job: Row) -> None:
+        """Looks at a repository's server now, not at the next round, and tells what is there. Work is
+        taken from the first moment, so this may come before the first list of projects: it waits for that."""
+        self._wait_for_list()
         its = next((one for one in self._projects if one['id'] == job['project']), None)
         if its is None:
             raise Refused(f'This machine does not work on {job["project"]}.')
