@@ -509,7 +509,8 @@ def _step_done(
     """A step of the ticket's phase is over, on `commit`. A step that succeeded: the next one goes on, or
     after the last the ticket goes on. A step that failed: the ticket goes back to the state the phase names,
     with the report; the third failure of the phase is handed to the orchestrator, and the ticket stays where
-    it is. `older`: a commit the machines may still name for the branch, as `commit` builds on it.
+    it is. `older`: a commit the machines may still name for the branch, as `commit` builds on it. An agent's
+    success on a commit the branch has left is void, after the last step too: the phase runs again (KAI-380).
     """
     raw = store.one('SELECT state, branch FROM tickets WHERE project = ? AND key = ?', project, key)
     if raw is None or raw['state'] != state:
@@ -529,12 +530,26 @@ def _step_done(
             # failures still count, so it ends at the third.
             progress['hold'] = {**progress['hold'], 'right': now()}
             store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+        head = _head(store, project, {'branch': raw['branch']})
+        # Only a commit known to be older is no new one. Any other makes this result void at once.
+        older_ = bool(commit) and head != commit and head in (older, progress['seen'])
         if progress['at'] + 1 < len(steps):
-            head = _head(store, project, {'branch': raw['branch']})
-            # Only a commit known to be older is no new one. Any other makes this result void at once.
-            seen = head if commit and head != commit and head in (older, progress['seen']) else ''
+            seen = head if older_ else ''
             progress.update(at=progress['at'] + 1, commit=commit, seen=seen, void={})
             store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+            store.tell(project, 'tickets')
+            return
+        agent = steps[progress['at']]['kind'] == 'agent'  # a command's commit is judged in `_judged`
+        if agent and commit and head and head != commit and not older_:
+            # The last step, on a commit the branch has left: the ticket does not go on with a commit that no
+            # step of this phase saw (KAI-380). The phase runs again; the board says why (`void_of`).
+            progress.update(at=0, commit='', seen='', void={'commit': commit, 'head': head})
+            store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+            text = (
+                f'Its step passed on commit {commit[:7]}, but its branch is at commit {head[:7]}: that result'
+                f' is void, and the ticket stays in {state}. Its steps run again on the new commit.'
+            )
+            tickets.note(store, project, key, 'comment', text, KAIROS)
             store.tell(project, 'tickets')
             return
         _move(store, project, key, state, _next_state(store, project, state), sentence)

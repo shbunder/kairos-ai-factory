@@ -19,6 +19,7 @@ from test_odd_answers import runner_with
 
 from kairos import projects, tickets_write
 from kairos.floor import machines, sessions, shared
+from kairos.runner import command
 from kairos.runner.output import KEPT, Output
 from kairos.runner.run import Runner
 from kairos.store import Row, Store
@@ -193,3 +194,46 @@ def test_a_look_that_waits_is_left_when_the_runner_ends(tmp_path: Path) -> None:
     runner.over.set()
     runner.do({'id': 'j', 'kind': 'see', 'project': 'thing', 'taken': 5.0})
     assert told == [{'left': 5.0}]
+
+
+def test_a_command_taken_before_the_first_list_of_projects_waits_for_it_and_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    told: list[Row] = []
+    runner = see_runner(tmp_path, told)
+    its = {'id': 'thing', 'repo': 'https://github.com/someone/thing.git', 'branch': 'main', 'closed': []}
+    monkeypatch.setattr(runner, '_post_report', lambda _: {'repos': [its]})
+    monkeypatch.setattr(runner, '_branches', dict)
+    ran: list[str] = []
+
+    def for_once(project: str, *_: object) -> Path:
+        ran.append(project)
+        raise RuntimeError('checked out')  # far enough: the project was known
+
+    monkeypatch.setattr(runner.spaces, 'for_once', for_once)
+    job = {'id': 'j', 'kind': 'command', 'project': 'thing', 'base': 'main', 'command': 'exit 0'}
+    runs = threading.Thread(target=runner.do, args=(job,))
+    runs.start()
+    runs.join(0.3)
+    assert runs.is_alive() and not told  # it waits, and no outcome is handed in
+    runner.report()  # the first list
+    runs.join(15)
+    assert ran == ['thing']
+    assert 'does not work on' not in told[-1]['result']['sentence']
+
+
+def test_a_command_that_waits_is_left_for_the_next_runner_when_the_runner_ends(tmp_path: Path) -> None:
+    told: list[Row] = []
+    runner = see_runner(tmp_path, told)
+    runner.over.set()
+    job = {
+        'id': 'j',
+        'kind': 'command',
+        'project': 'thing',
+        'base': 'main',
+        'command': 'exit 0',
+        'taken': 5.0,
+    }
+    runner.do(job)
+    assert told == [{'left': 5.0}]
+    assert command.unreported(runner.config.root) == []  # no folder of a command that never ran
