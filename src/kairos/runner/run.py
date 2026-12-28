@@ -558,17 +558,19 @@ class Runner:
             self.spaces.throw_away(checkout)
         command.keep(folder, result)  # so that the next runner hands it in, if this one's report is lost
         self._results[job['id']] = result
-        if result['outcome'] == 'success' and job.get('to') and job.get('branches') and its is not None:
-            self._looked[job['id']] = self._look_at_server(its, job)
+        if result['outcome'] == 'success' and job.get('to') and its is not None:
+            # A line of the schedule names no ticket branch: its own commit must be there (KAI-384).
+            started = (job.get('head') or '') if job.get('branches') else result['commit']
+            self._looked[job['id']] = self._look_at_server(its, job, started)
 
-    def _look_at_server(self, its: Row, job: Row) -> Row | None:
+    def _look_at_server(self, its: Row, job: Row, started: str) -> Row | None:
         """What a command that moved a branch did, as the server has it now that the command is over: the hub
         judges it on this, not on a fetch from before the push (KAI-382). None when the server cannot be read
         now: the hub then asks the machines to look (`_see`)."""
         try:
             self.spaces.refresh(its['id'], its['repo'])
             self._fetched[its['id']] = time.monotonic()
-            return self.spaces.on_server(its['id'], job['branches'], job['to'], job.get('head') or '')
+            return self.spaces.on_server(its['id'], job.get('branches') or '', job['to'], started)
         except Exception as problem:  # such as a server that is away
             say(f'{its["id"]}: could not look at the server after a command: {plain(problem)}')
             return None
