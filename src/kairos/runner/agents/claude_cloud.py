@@ -5,12 +5,12 @@ What is different there: it has none of the factory's tools, since no key of the
 move its ticket or ask a question; it cannot ask for permission, so only the modes in MODES run; Stop is a
 request and the session hears it at its next step; when Kairos cannot tell whether it still works (nothing new
 for SILENT seconds, or SILENT_STOPPED once told to stop, a read that fails, a start cut off) it waits for the
-owner and keeps its ticket; a branch that tracks a `.claude/settings*.json` (SETTINGS) fails at its start,
-before anything is pushed; and a ticket whose words are longer than ARGUMENT bytes fails at its start, since
-they are one command argument. A job of the schedule works on the main branch as the server has it: nothing is
-pushed for it or fetched after it, it is told to push nothing, and its last message holds its findings
-(`findings_of`) where that of a ticket holds its result (`result_of`). The guide's section on it is
-docs/how-it-works.md, *Where work runs*.
+owner and keeps its ticket; a branch whose Claude settings, or a file their hooks use, are not as on main, or
+whose hooks cannot be followed, fails at its start, before anything is pushed (claude_settings.py); and a
+ticket whose words are longer than ARGUMENT bytes fails at its start, since they are one command argument. A
+job of the schedule works on the main branch as the server has it: nothing is pushed for it or fetched after
+it, it is told to push nothing, and its last message holds its findings (`findings_of`) where that of a ticket
+holds its result (`result_of`). The guide's section on it is docs/how-it-works.md, *Where work runs*.
 
 A small program stands here for each such session. It starts the session and sends it words with
 `claude --cloud`, reads what was said from a copy that `claude --teleport` makes, and fetches the branch
@@ -39,7 +39,7 @@ from types import TracebackType
 from typing import Any, ClassVar, Self
 
 from kairos.errors import Refused
-from kairos.runner.agents import Heard, Order
+from kairos.runner.agents import Heard, Order, claude_settings
 from kairos.runner.agents.claude_code import ClaudeCode, machine_model
 from kairos.runner.agents.claude_window import PLACE, plain, read, said, script, text_of, tmux, trust_step
 from kairos.runner.workspace import failure_said, git_env, git_words, submodules_in
@@ -55,7 +55,6 @@ SILENT = 7200.0  # nothing new for this long: nobody knows whether it still work
 SILENT_STOPPED = 600.0  # the same, once it was told to stop
 UNSEEN = 3  # looks that failed, one after the other, before the owner hears of it
 ARGUMENT = 120_000  # bytes: the start is one command, and Linux takes one argument of up to 128 KiB (KAI-94)
-SETTINGS = re.compile(r'\.claude/settings[^/]*\.json')  # what Claude Code reads from a repository (KAI-213)
 TRIES = 5  # for words to a session that is not at work
 KEYS = ('KAIROS_KEY', 'KAIROS_ADDRESS', 'KAIROS_HEADERS')
 STOP = (
@@ -146,9 +145,11 @@ class ClaudeCloud(ClaudeCode):
                 'role': order.role_text,
                 'mode': order.permission_mode,
                 'model': order.model or machine_model(order.environment),
+                'main': order.main_commit,
+                'base': order.main_ref.removeprefix('origin/'),
             }
             if order.scheduled:  # the branch it reads: that of the project
-                told['job'] = order.main_ref.removeprefix('origin/')
+                told['job'] = told['base']
             (order.notes / 'order.json').write_text(json.dumps({**told, 'first': order.first}))
         place = [str(order.folder), str(order.notes), str(self.look)]
         return [sys.executable, '-I', '-m', __name__, *place]
@@ -425,16 +426,13 @@ class Cloud:
                 f'This ticket is too long for the cloud: its words are {len(prompt)} characters, and the'
                 ' cloud takes a shorter start. Shorten the ticket, or give the role another coding agent.'
             )
-        # The cloud loads the settings a branch has (`.claude/settings.json`, with its hooks), and the start
-        # cannot stop that. So a branch that has one does not go there.
-        if any(SETTINGS.fullmatch(path) for path in self.git('ls-files', '.claude').splitlines()):
-            raise RuntimeError(
-                'This branch has a Claude settings file under .claude. The cloud would load it, hooks and'
-                ' all, so the ticket cannot go there. Take the file out of the branch, or give the role'
-                ' another coding agent.'
-            )
         if not self.job:  # what a job reads is on the server already
             self.fetch(branch)
+        # The cloud loads the settings a branch has, with its hooks, and the start cannot stop that. Looked at
+        # after the fetch: what it brought goes there too.
+        if why := claude_settings.why_not(self.git, order.get('main', ''), order.get('base') or 'main'):
+            raise RuntimeError(why)
+        if not self.job:
             self.git('push', '--quiet', '--set-upstream', 'origin', f'HEAD:refs/heads/{branch}')
         self.sent = [prompt]
         self.ids = {plain(prompt): [[id for times in self.ids.values() for ids in times for id in ids]]}

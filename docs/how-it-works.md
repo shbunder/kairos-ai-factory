@@ -205,6 +205,19 @@ job of the catalogue only when it can do without them. Its cost is not
 known: it shows as *cost not known*, and counts in the shares of the projects with the usual cost of its project.
 Its details are at the top of `src/kairos/runner/agents/claude_cloud.py`.
 
+**A project with its own Claude settings** (`.claude/settings*.json`) can work in Claude's cloud while those settings
+are the accepted ones. The cloud loads them and runs the commands they name as hooks, so a branch goes there only when
+its settings, and every file its hooks use, are the same as on the project's main branch now. A branch that changes,
+adds or removes a settings file, or changes a file a hook uses, is refused, and so is one that is behind such a change
+of main. Kairos follows a hook from file to file. It can do that only for shell scripts of the repository, named from
+`"$CLAUDE_PROJECT_DIR"/`, that use simple commands such as `echo`, `grep` and `jq`. Where it cannot tell which files a
+hook uses, the start is refused: a hook that runs `make`, `git`, `uv` or Python, that has `$(` between quotes, or
+settings with more that may start something, such as `env`, a status line or a plugin. Each refusal says why on the
+ticket, and before it nothing is pushed. It counts as a start that failed there: after two, the ticket goes to a machine,
+where no hook of the project runs. A machine too starts no branch that changed `.claude` in a way that could run
+something (see *What a session gets*, below), and says how to bring it back
+(`src/kairos/runner/agents/claude_settings.py`).
+
 The orchestrator, a challenge and a session on the Horae that runs on a machine need the factory's tools, so there
 they run the machine's own program, never one that works outside it.
 On a project with phases of steps, a builder does not move its ticket, wherever it runs, so the ticket stays where it
@@ -619,4 +632,4 @@ A project with open tickets, and nothing at work or asked of the owner, says on 
 | Limits on sessions | `src/kairos/floor/ceilings.py`, `src/kairos/floor/handout.py` |
 | Who may do what | `src/kairos/who.py`, `src/kairos/docs.py` |
 | What a session gets | `src/kairos/runner/config.py`, `src/kairos/runner/workspace.py` |
-| A session in Claude's cloud | `src/kairos/runner/agents/claude_cloud.py` |
+| A session in Claude's cloud | `src/kairos/runner/agents/claude_cloud.py`, `src/kairos/runner/agents/claude_settings.py` |

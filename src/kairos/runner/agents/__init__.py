@@ -39,6 +39,7 @@ class Order:
     most_cost: float = 0  # in dollars, as the agent counts it; it stops by itself there. 0: no such limit
     main: Path | None = None  # the runner's own clone of the project: the memory of main is read from it
     main_ref: str = ''  # what of that clone is main: `origin/<base>`, as the runner last fetched it
+    main_commit: str = ''  # the commit main was at then, by the runner's own record; '' when it has none
 
 
 @dataclass

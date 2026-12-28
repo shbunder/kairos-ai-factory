@@ -22,7 +22,7 @@ from kairos.runner import command, installing, machine, programs, reading
 from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
-from kairos.runner.session import Running, end_left_behind
+from kairos.runner.session import CRASH, Running, end_left_behind
 from kairos.runner.workspace import ONCE, Workspaces, git_dir_of
 from kairos.store import Row
 
@@ -754,7 +754,7 @@ class Runner:
         space = job['project']
         folder = self._folder(job, scheduled)
         # Every start and wake-up: a session never runs the settings a branch wrote, unless main has them too.
-        self._same_settings(space, job['base'], folder)
+        self._same_settings(space, job['base'], folder, agent)
         commit = ''
         if job.get(
             'reads_only', False
@@ -775,6 +775,7 @@ class Runner:
             reads_only=job.get('reads_only', False), commit=commit,
             scheduled=scheduled, most_cost=job.get('most_cost', 0),
             main=self.spaces.clone(space), main_ref=f'origin/{job["base"]}',
+            main_commit=self.spaces.main_commit(space, job['base']),
         )  # fmt: skip
         # The program of this session that is still closing ends first: two never run for one session, and the
         # orchestrator is never two. Only then the new one, and what it is told of itself is written.
@@ -825,11 +826,15 @@ class Runner:
             return folder
         return self.spaces.for_reading(space, job['repo'], job['base'])
 
-    def _same_settings(self, space: str, base: str, folder: Path) -> None:
-        """A refusal of the folder's settings is a wrong setting: not tried again by itself."""
+    def _same_settings(self, space: str, base: str, folder: Path, agent: CodingAgent) -> None:
+        """A refusal of the folder's settings is a wrong setting: not tried again by itself. Of a place
+        outside this machine it is a start that failed there, as any other: tried again, and then on a machine
+        (KAI-368)."""
         try:
             self.spaces.same_settings(space, base, folder)
         except Refused as no:
+            if agent.far:
+                raise Refused(f'It cannot go to {agent.place}. {no.said}', no.status, why=CRASH) from None
             raise Refused(no.said, no.status, why='setting') from None
 
     # Reports

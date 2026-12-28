@@ -470,6 +470,13 @@ class Workspaces:
             raise Refused(f'The branch {base} of the project could not be read: fetch it first.')
         return tip
 
+    def main_commit(self, project: str, base: str) -> str:
+        """The same, for a session: '' when it is not known, as of a repository with no commit yet."""
+        try:
+            return self._tip(project, base)
+        except Refused:
+            return ''
+
     def _is_empty(self, project: str) -> bool:
         """A repository with no commit yet: its server had no branch at the last fetch, and the clone never
         had a commit either. One that lost its branches is not such: its clone has files from before."""
