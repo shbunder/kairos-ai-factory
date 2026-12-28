@@ -250,6 +250,9 @@ def test_the_plugin_tells_what_a_session_does(hook: Hook, store: Store) -> None:
     assert is_now(store, 'waiting')['waiting'] == 'permission prompt'
     hook.lists('busy')  # somebody said yes, and it still runs: no hook tells that
     is_now(store, 'working')
+    # The one that followed the prompt can have seen the question too. On a busy machine it says only after
+    # the Stop below that the work goes on, as this list still says so; the hub then takes no older news.
+    until(lambda: not hook.beside())
     hook('Stop', background_tasks=[{'id': 'b'}])
     time.sleep(0.3)
     assert state(store, 'mine') == 'working'
