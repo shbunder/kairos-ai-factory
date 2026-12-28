@@ -369,7 +369,7 @@ def _check_command(state: str, spec: Row) -> None:
         raise Refused(f'The branch that the command of {state} moves is the name of a branch, or nothing.')
     if type(spec.get('one_at_a_time')) is not bool:
         raise Refused(f'Whether one {state} runs at a time is yes or no.')
-    # the machine must have these as well as the ticket's needs: the same words (see needs.py)
+    # the machine must have these, in place of the ticket's needs: the same words (see needs.py)
     if 'needs' in spec:
         needs.check(spec['needs'])
 
