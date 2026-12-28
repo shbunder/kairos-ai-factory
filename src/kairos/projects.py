@@ -47,8 +47,9 @@ DEFAULTS: Row = {
     # Who works here. The id is the role: its text is the document roles/<id>, or the factory's own.
     # `at_once`: 0 is as many as there is room for. `model`: which model it thinks with; none is what the
     # machine uses. `runs`: the coding agent it works with, if not the project's. `cloud`: it may also work
-    # in a place outside a machine, such as Claude's cloud, when no machine has a free place. Kairos picks
-    # the machine by itself (see floor/place.py). The orchestrator has no tickets; all others are workers.
+    # in a place outside a machine, such as Claude's cloud, and goes there first, while there is a place.
+    # Kairos picks the machine by itself (see floor/place.py). The orchestrator has no tickets; all others
+    # are workers.
     'agents': [
         {'id': ORCHESTRATOR, 'name': 'Orchestrator', 'at_once': 0},
         {'id': 'builder', 'name': 'Builder', 'at_once': 0},

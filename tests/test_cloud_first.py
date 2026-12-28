@@ -18,6 +18,7 @@ from kairos import PROTOCOL, __version__, projects, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import commands, machines, scene
 from kairos.floor import place as floor_place
+from kairos.floor import rules as floor_rules
 from kairos.floor import sessions as floor_sessions
 from kairos.floor.scene import OUTSIDE, Reason, Scene, Wish
 from kairos.store import Store
@@ -318,6 +319,19 @@ def test_a_machine_is_kept_for_a_ticket_of_a_worker_whose_program_is_the_clouds_
     _full(store, only_cloud, 'box')
     machine, _, reason, _ = _where(store, only_cloud, 'T-2')
     assert machine == '' and reason is not None and 'Mac is kept for work that only it can do' in reason.text
+
+
+def test_a_ticket_that_goes_to_the_cloud_holds_back_no_session_on_the_schedule_on_its_machine(
+    store: Store, floor: str
+) -> None:
+    _kairos_starts(store, floor)
+    _ticket(store, floor, 'T-1')
+    _full(store, floor, 'mac')
+    assert _where(store, floor, 'T-1')[:2] == ('box', 'claude-cloud')
+    assert floor_rules._ticket_that_wants(store, 'box', reviews_only=False) is None
+    # With the cloud full, T-1 takes a place of Box, so a session on the schedule there waits for it.
+    _in_cloud(store, floor, OUTSIDE)
+    assert floor_rules._ticket_that_wants(store, 'box', reviews_only=False) == ('T-1', floor, 'Box')
 
 
 # What the cloud has.
