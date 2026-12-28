@@ -9,7 +9,8 @@ repository, has the agent and every need of the ticket); a machine kept for open
 that Kairos would start there by itself, is left to that work (rules.py, `_kept_for`); a machine that runs the
 agent itself before one that runs it outside; then the most free places, a tie in name order. The
 orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
-runs its own program, never a place outside one.
+runs its own program, never a place outside one. Only a job of the catalogue that does not read the board goes
+outside as a ticket does: its findings are in its last message (found.py).
 Each choice and each wait is one sentence on the ticket. The guide says the same in docs/how-it-works.md,
 *Where work runs*. Tests: tests/test_place_choice.py, tests/test_where_runs.py, tests/test_cloud_first.py.
 """
@@ -60,9 +61,10 @@ def in_order(takes: list[str], kept: set[str], far: set[str], free: dict[str, in
 
 def _needs_tools(settings: Row, role: str, scheduled: bool = False) -> bool:
     """Whether a session needs the factory's tools, so that it runs on its machine with that machine's own
-    program and never in a place outside it: the orchestrator, a challenge, and a session on a schedule. Only
-    a worker on a ticket may work outside its machine. A place outside has none of the factory's tools, and a
-    challenger reads its files through a server that its runner starts on the machine."""
+    program and never in a place outside it: the orchestrator, a challenge, and a session on a schedule on a
+    machine. A place outside has none of the factory's tools, and a challenger reads its files through a
+    server that its runner starts on the machine. A job that may do without them went outside before this is
+    asked (`_place_for`)."""
     return scheduled or role == crew.CHALLENGER or crew.agent(settings, role)['lead']
 
 
@@ -276,7 +278,10 @@ def _place_at(here: Scene, wish: Wish) -> tuple[str, str, Reason | None, str]:
     scheduled = wish.line is not None
     key = '' if scheduled else wish.ticket.get('key') or ''
     branch = (wish.ticket.get('branch') or '') if key else ''
-    return here.once(_place_for, here, wish.machine, wish.role, scheduled, _needs_of(here, wish), key, branch)
+    line = wish.line['id'] if wish.line is not None and catalogue.may_go_outside(wish.line) else ''
+    return here.once(
+        _place_for, here, wish.machine, wish.role, scheduled, _needs_of(here, wish), key, branch, line
+    )
 
 
 def _needs_of(here: Scene, wish: Wish) -> tuple[str, ...]:
@@ -345,8 +350,9 @@ def _outside_sentence(place: Row, agent: str) -> str:
 
 def _may_outside(settings: Row, role: str, scheduled: bool, machine: str) -> bool:
     """Whether this session may work in a place outside a machine, which it then takes first: a worker
-    the owner allowed it (`cloud` in its settings), on a ticket, asked for no machine. The orchestrator, a
-    challenge and a session on a schedule need the factory's tools, which such a place does not have."""
+    the owner allowed it (`cloud` in its settings), on a ticket or a job of the catalogue, asked for no
+    machine. The orchestrator, a challenge and any other session on a schedule (`scheduled`) need the
+    factory's tools, which such a place does not have."""
     if machine or scheduled or role == crew.CHALLENGER or crew.agent(settings, role)['lead']:
         return False
     return bool(crew.agent(settings, role)['cloud'])
@@ -392,6 +398,7 @@ def _on_a_machine(
     words: tuple[str, ...],
     key: str,
     branch: str,
+    line: str = '',
 ) -> tuple[str, str]:
     """Why this work takes a machine and not a place outside the machines, in words for the ticket, with the
     one machine it must take, if any. ('', '') when it may go outside."""
@@ -409,7 +416,7 @@ def _on_a_machine(
         return '', _look_text(where)
     if offers and not fit:
         return '', f'it needs {_said_needs(words)}, and {where} does not have all of it'
-    if fit and failed_outside(here.store, here.id, key, {a for _, a in fit}) >= CLOUD_TRIES:
+    if fit and failed_outside(here.store, here.id, key, {a for _, a in fit}, line) >= CLOUD_TRIES:
         where = fit[0][0]['report']['where'][fit[0][1]]['place']
         return '', f'it failed to start in {where} {CLOUD_TRIES} times'
     return '', ''
@@ -424,22 +431,26 @@ def _look_text(where: str) -> str:
     return f'the owner will have to look at it, and a session in {where} cannot ask or hand in pictures'
 
 
-CLOUD_TRIES = 2  # starts outside the machines that fail for one ticket, before it goes to a machine
+CLOUD_TRIES = 2  # starts outside the machines that fail for one ticket or job, before it goes to a machine
+LINE_LOOKS = 90 * 86400.0  # seconds: a job comes back for ever, so its older failed starts count no more
 
 
-def failed_outside(store: Store, project: str, key: str, far: set[str]) -> int:
-    """How many starts of a session on this ticket failed in a place outside the machines. A session that
-    began there has an address, which its runner tells as soon as it knows it; one that failed without an
-    address never began. Its state before does not tell: its runner says that it works when it passes the
-    first words on, before the start itself."""
-    if not key or not far:
+def failed_outside(store: Store, project: str, key: str, far: set[str], line: str = '') -> int:
+    """How many starts of a session on this ticket, or of this line of the schedule, failed in a place outside
+    the machines. A session that began there has an address, which its runner tells as soon as it knows it;
+    one that failed without an address never began. Its state before does not tell: its runner says that it
+    works when it passes the first words on, before the start itself. A line comes back for ever, so of one
+    only the failures of the last LINE_LOOKS count."""
+    if not (key or line) or not far:
         return 0
     marks = ', '.join('?' * len(far))
     row = store.one(
-        'SELECT COUNT(*) AS n FROM sessions WHERE project = ? AND ticket = ? AND ours = 1'  # noqa: S608 - only marks
+        f'SELECT COUNT(*) AS n FROM sessions WHERE project = ? AND {"schedule" if line else "ticket"} = ?'  # noqa: S608
+        ' AND ours = 1 AND started > ?'
         f" AND state = 'failed' AND address = '' AND agent IN ({marks})",
         project,
-        key,
+        line or key,
+        now() - LINE_LOOKS if line else 0,
         *sorted(far),
     )
     return (row or {})['n']
@@ -469,6 +480,7 @@ def _place_for(
     words: tuple[str, ...],
     key: str = '',
     branch: str = '',
+    line: str = '',
 ) -> tuple[str, str, Reason | None, str]:
     """Where a session goes, and with which agent. The first that decides it stands (2 to 4: `_sorted`):
     1. A session that may not work outside the machines (`_may_outside`) takes a machine, as it always did.
@@ -480,14 +492,15 @@ def _place_for(
     4. Every other one goes to a place outside the machines, while it has a free place.
     5. When it has none, or no machine offers one, a machine with a free place, at once.
     On a machine, 2, 3 and 5 run the machine's own program.
-    The sentence on the ticket says why it runs where it runs, and a wait says why it waits."""
-    if not _may_outside(here.settings, role, scheduled, machine):
+    The sentence on the ticket says why it runs where it runs, and a wait says why it waits.
+    `line`: the id of a line of the schedule whose job may go outside as a ticket does; '' for any other."""
+    if not _may_outside(here.settings, role, scheduled and not line, machine):
         program = crew.program(here.settings, role)
         far = next((m['report']['where'][program]['place'] for m in here.machines if _far(m, program)), '')
         if far and _needs_look(here, key):  # its program works only outside: it runs the machine's own
             return _own_place(here, machine, role, scheduled, words, _look_text(far), True)
         return _own_place(here, machine, role, scheduled, words)
-    held, because, (out, agent, why, sentence) = _sorted(here, words, key, branch)
+    held, because, (out, agent, why, sentence) = _sorted(here, words, key, branch, line)
     if out:
         return out, agent, None, sentence
     place, agent, reason, text = _own_place(
@@ -502,13 +515,13 @@ NOT_OFFERED = 'No machine offers a place outside it: its runner.toml says which.
 
 
 def _sorted(
-    here: Scene, words: tuple[str, ...], key: str, branch: str
+    here: Scene, words: tuple[str, ...], key: str, branch: str, line: str = ''
 ) -> tuple[str, str, tuple[str, str, str, str]]:
     """Steps 2 to 4 of `_place_for`, for work that may go outside the machines: the one machine it must take,
     if any, why it takes a machine, and else what `_outside_place` says."""
     offers = _offers(here)
     fit = [(m, a) for m, a in offers if set(words) <= outside_has(m, a)]
-    held, because = _on_a_machine(here, offers, fit, words, key, branch)
+    held, because = _on_a_machine(here, offers, fit, words, key, branch, line)
     return held, because, ('', '', '', '') if because else _outside_place(here, fit)
 
 

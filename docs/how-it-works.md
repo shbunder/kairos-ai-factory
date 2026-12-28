@@ -163,7 +163,9 @@ Each time a place is free, Kairos goes through these steps in order, and the fir
 
 1. **Asked for.** A session the owner starts by hand on a named machine goes there, or does not start.
 2. **Only on a machine.** Commands of a phase, the orchestrator, a challenge and a session on the schedule run on a
-   machine, as does every worker the owner did not allow in a place outside the machines.
+   machine, as does every worker the owner did not allow in a place outside the machines. The exception is a job of
+   the catalogue that does not read the board, when the owner allowed its worker outside: it goes by the steps below
+   as a ticket does (*A job in a place outside the machines*).
 3. **Where its work is.** For a worker allowed outside: work that stands on one machine only, in no commit or in
    commits that are not pushed, goes to that machine (`held_on`). When that machine lacks a need of the ticket,
    a machine that has it takes the ticket, if there is one.
@@ -214,12 +216,13 @@ there; `outside_room` in `src/kairos/floor/scene.py`). The machine's runner says
 the machine has: Claude's cloud has `linux`, `node`, `uv` and `browser` (`far_has` in its report;
 `docs/another-agent.md`, *What Claude's cloud has*). A ticket whose needs are all among those may go there; one with
 another need runs on a machine, and the ticket says why. A session there has none of the factory's tools and cannot
-ask for permission, so the orchestrator, a challenge and a session on a schedule never go there. Its cost is not
+ask for permission, so the orchestrator, a challenge and a line of the schedule written by hand never go there, and a
+job of the catalogue only when it can do without them. Its cost is not
 known: it shows as *cost not known*, and counts in the shares of the projects with the usual cost of its project.
 Its details are at the top of `src/kairos/runner/agents/claude_cloud.py`.
 
-The orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
-runs its own program, never a place outside it.
+The orchestrator, a challenge and a session on the Horae that runs on a machine need the factory's tools, so there
+they run the machine's own program, never one that works outside it.
 On a project with phases of steps, a builder does not move its ticket, wherever it runs, so the ticket stays where it
 is after the builder hands in its result. Kairos moves it only by the steps of its phase (KAI-333). A project on its
 old rules, until its change-over, keeps the agents' own moves as they were: the agent moves its ticket, and its role
@@ -342,7 +345,37 @@ project.
 - **What came of it** stands with every line that is a role or a job (`src/kairos/upkeep.py`): the findings of its last
   10 runs, and how many of them were taken up and dropped. That says which one to turn off.
 
-A new job is one more file there. It names no project and no coding agent (`tests/test_catalogue.py`).
+A new job is one more file there. It names no project and no coding agent (`tests/test_catalogue.py`). A job whose
+material is on the board, such as the rounds of a check, says `board: yes`.
+
+### A job in a place outside the machines
+
+A job of the catalogue can work in Claude's cloud, and goes there first, when the owner allows its worker there: the
+worker with the id `sweeper`, under *Agents* in the project's settings (add one named Sweeper when there is none).
+These stay on a machine (`_place_for` in `src/kairos/floor/place.py`):
+
+- a job that needs what that place lacks, such as `xcodebuild` or `chromium`;
+- a job that says `board: yes`, as a session there has none of the factory's tools (`may_go_outside` in
+  `src/kairos/catalogue.py`): Flaky tests, Tidy board, Mistakes that come back and What the review missed;
+- a job whose text was changed by hand, as that text may ask for those tools (`may_go_outside` too). With the text of
+  the job put back, it may go there again;
+- a job of which two starts there failed in the last 90 days, or for which that place is full.
+
+**No key goes with it.** Its first message holds what it looks for, what the session of that job before it said last,
+and the open tickets with their titles, the newest 150. It begins on the project's main branch as the repository's server has
+it, and is told to push nothing. Nothing forces that there: what the repository's server lets the cloud push is what
+holds.
+
+**Its findings stand at the end of its last message**, in a fixed form: `Findings:` and their number, then for each one
+`Finding:`, `Type:`, `Text:` and `Done when:` (`findings_of` in `src/kairos/runner/agents/claude_cloud.py`). The runner
+that follows it tells them to the hub, and when the session is over the hub adds them by the rules of any session on a
+schedule, with the name of the job: no more than its line says, and none whose title is that of a ticket that is open
+or was given up (`src/kairos/floor/found.py`). A last message in another form adds nothing, nor does one that says
+`Findings: 0` below its findings. What was left out, and why, stands with the job on the page *Schedule*. What it
+wrote is text from outside: it is kept as a finding at the start of the board, and nothing in it is done.
+
+Its limit in minutes holds: it is then asked to stop and to end with what it has. Its limit in dollars does not, as
+what a session there costs is not known.
 
 ## A line of the schedule that is a command
 

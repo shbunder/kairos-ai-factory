@@ -22,6 +22,9 @@ FACTS = {
     'name': str, 'group': str, 'sentence': str, 'every': str, 'day': int, 'at': str,
     'minutes': int, 'cost': float, 'findings': int, 'needs': str.split,
 }  # fmt: skip
+# And one that a file says only when it holds: `board: yes`, for a job whose material is on the board itself,
+# such as the rounds of a check. Its session needs the factory's tools, so it stays on a machine.
+BOARD = 'board'
 PROPOSED = ('name', 'every', 'day', 'at', 'minutes', 'cost', 'findings')
 
 
@@ -31,11 +34,12 @@ def read(id: str, text: str) -> Row:
     told = {
         name.strip(): value.strip() for name, _, value in (one.partition(':') for one in head.split('\n'))
     }
-    if set(told) != set(FACTS) or told['group'] not in GROUPS or not look.strip():
+    board = told.pop(BOARD, '')
+    if set(told) != set(FACTS) or board not in ('', 'yes') or told['group'] not in GROUPS or not look.strip():
         raise ValueError(f'The job {id} says exactly these, then ---, then its text: {", ".join(FACTS)}')
     facts = {name: kind(told[name]) for name, kind in FACTS.items()}
     needs.check(facts['needs'])
-    return {'id': id, **facts, 'look': look.strip()}
+    return {'id': id, **facts, BOARD: bool(board), 'look': look.strip()}
 
 
 @cache
@@ -75,6 +79,13 @@ def is_gone(line: Row) -> bool:
 def needs_of(line: Row) -> tuple[str, ...]:
     """What the machine of this line's session must have."""
     return tuple(jobs().get(line['job'], {}).get('needs', ()))
+
+
+def may_go_outside(line: Row) -> bool:
+    """Whether the session of this line can do its work without the factory's tools. Only of a job of the
+    catalogue with its own text is that known: what somebody wrote by hand may ask for anything."""
+    job = jobs().get(line['job'])
+    return job is not None and not line['look'] and not job[BOARD]
 
 
 def words() -> list[str]:
