@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime
 
-from kairos import crew, projects, shares, tickets, tickets_write
+from kairos import catalogue, crew, projects, shares, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import phases, results
 from kairos.floor.machines import machines, one_machine
@@ -55,6 +55,17 @@ def _why_no_run(here: Scene, wish: Wish) -> Reason | None:
     """The same for a session on a schedule. It always starts by itself, so all that holds it stops it."""
     why = next((why for rule in RUN_STOPS if (why := rule(here, wish))), None)
     return why and replace(why, text=why.text.replace('the ticket can start', 'it can start'))
+
+
+def _job_gone(here: Scene, wish: Wish) -> Reason | None:
+    """A session with nothing to look for costs money and finds nothing."""
+    line = wish.line or {}
+    if not catalogue.is_gone(line):
+        return None
+    return Reason(
+        'job',
+        f'Kairos no longer brings the job {line["job"]}: write what it looks for, or take it off.',
+    )
 
 
 def _run_before(here: Scene, wish: Wish) -> Reason | None:
@@ -667,8 +678,8 @@ HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
 
 # The same for a session on a schedule, which has no ticket.
 RUN_STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _is_archived, _no_role, _run_before, _keeps_failing, _findings_wait, _no_machine, _one_at_a_time,
-    _ticket_wants_place, _day_is_full, _agent_is_busy, _plan_holds,
+    _is_archived, _no_role, _job_gone, _run_before, _keeps_failing, _findings_wait, _no_machine,
+    _one_at_a_time, _ticket_wants_place, _day_is_full, _agent_is_busy, _plan_holds,
 )  # fmt: skip
 
 

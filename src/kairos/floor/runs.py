@@ -3,7 +3,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from kairos import projects, spoken, tickets
+from kairos import catalogue, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.floor import commands
 from kairos.floor.ceilings import _minutes, used_up
@@ -56,6 +56,15 @@ KNOWN = 150  # tickets a session on a schedule is told of, so that it adds no do
 TITLE = 200  # signs of the title of each
 
 
+def _what_to_look_for(line: Row) -> str:
+    look = catalogue.look_of(line)
+    if not look.strip():
+        return ''
+    if line['look']:
+        return f'What to look for, as {line["by"] or "the owner"} wrote it on the schedule:\n{look}'
+    return f'What to look for, from the catalogue of jobs that comes with Kairos:\n{look}'
+
+
 def _run_prompt(here: Scene, line: Row) -> str:
     settings = here.settings
     open = [one for one in tickets.findable(here.store, here.id, settings) if one['open']]
@@ -81,8 +90,9 @@ def _run_prompt(here: Scene, line: Row) -> str:
     parts = [
         f'You are one of the Horae, the sessions that start at a set time: {line["name"]}. Nobody wrote a'
         ' ticket for this and nobody reads along. Do once what your role says, and stop.',
-        f'What to look for, as {line["by"] or "the owner"} wrote it on the schedule:\n{line["look"]}'
-        if line['look'].strip()
+        _what_to_look_for(line),
+        f'What only holds for this project, as {line["own_by"]} wrote it:\n{line["own_words"]}'
+        if line['own_words'].strip()
         else '',
         since,
         f'You work in a copy of the repository that is thrown away, on the newest {settings["branch"]}.',

@@ -221,7 +221,7 @@ export const Status = ({ state }) => html`<span class="dot ${state}" title=${sta
 export const STATE_WORDS = { queued: 'Waiting for the machine', starting: 'Starting', working: 'Working', waiting: 'Waits for you', held: 'Goes on when there is a place', idle: 'Quiet', ended: 'Finished', failed: 'Failed' };
 // What a session says of its state. One that is still live on a machine that is off says that the machine is off, and since when.
 export const stateWord = (s, machines = []) => { const off = dotOf(s, machines) === 'off' && offMachine(s, machines); return off ? `Machine off since ${moment(off.seen)}` : STATE_WORDS[s.state]; };
-export const Switch = ({ on, set, label }) => html`<button class="switch" type="button" role="switch" aria-checked=${String(!!on)} aria-label=${label} onClick=${() => set(!on)}></button>`;
+export const Switch = ({ on, set, label, disabled }) => html`<button class="switch" type="button" role="switch" disabled=${!!disabled} aria-checked=${String(!!on)} aria-label=${label} onClick=${() => set(!on)}></button>`;
 
 // What was typed at `where` and is not saved yet (typed.js), and what changes it; with null it is dropped.
 export function useTyped(where) {

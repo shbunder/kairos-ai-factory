@@ -318,6 +318,12 @@ GROWN = (
     ('schedule', 'moves', "TEXT NOT NULL DEFAULT ''"),
     ('schedule', 'ran', "TEXT NOT NULL DEFAULT ''"),
     ('schedule', 'finding', "TEXT NOT NULL DEFAULT ''"),
+    # Of a line of the schedule made from a job of the catalogue. `job`: its id (see catalogue.py); its `look`
+    # is empty while nobody changed the job's text by hand. `own_words`: what only holds for this project.
+    # `own_by`: who wrote those.
+    ('schedule', 'job', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'own_words', "TEXT NOT NULL DEFAULT ''"),
+    ('schedule', 'own_by', "TEXT NOT NULL DEFAULT ''"),
     # What a ticket needs of a machine, as plain words: its own, in place of its area's. Empty: none.
     ('tickets', 'needs', "TEXT NOT NULL DEFAULT '[]'"),
 )
