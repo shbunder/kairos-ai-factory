@@ -34,8 +34,8 @@ from typing import Any
 
 from kairos import asks, hearing, needs, projects, shares, tickets, tickets_move
 from kairos.errors import Refused
-from kairos.floor import commands
-from kairos.floor.machines import ask_to_look, machines, one_machine
+from kairos.floor import commands, looks
+from kairos.floor.machines import machine_name, one_machine
 from kairos.floor.scene import Reason, Scene, Wish
 from kairos.floor.shared import CHOOSE_FOR, PAUSES, RETRIES, _job, apart
 from kairos.store import Row, Store, now
@@ -45,7 +45,6 @@ PHASE = 'phase'  # the rule of a ticket whose phase has a command or an agent st
 # seconds the machines get to see what an agent pushed, before a commit sent back is judged again, where its
 # runner said no commit at its end (`_blocked`)
 GRACE = 90.0
-LOOK_AGAIN = 60.0  # seconds before the machines are asked again, when none could look at the server
 OUTPUT = 2000  # the most characters of a command's output that go on the ticket
 SENT_BACK = 2  # failures of one phase that send the ticket back by itself; the next one is the orchestrator's
 ENDS, LINE = 20, 200  # lines of the failed step's output that the ticket keeps, and signs of each
@@ -194,16 +193,16 @@ def _look_for_push(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     if not waits or progress['stuck'] == state or _head(store, project, ticket) not in ('', old):
         return
     branch, of = ticket['branch'], f'{project} {key} {hold["right"]}'
-    asked = _asked_to_look(store, of)
+    asked = looks.asked_about(store, of)
     # A machine that looked and said no commit is one of before KAI-382: it reported its branches after its
     # look, and those still name the old one.
-    looks = [(row['machine'], row['payload'].get('server')) for row in asked if row['state'] == 'done']
-    if not looks:
-        if not _still_looks(store, asked):
+    saw = [(row['machine'], row['payload'].get('server')) for row in asked if row['state'] == 'done']
+    if not saw:
+        if not looks.still_looks(store, asked):
             about = {'of': of, 'branches': branch, 'to': one['settings']['branch'], 'head': ''}
-            _ask_again(store, project, asked, about)
+            looks.ask_again(store, project, asked, about)
         return
-    machine, looked = looks[0]
+    machine, looked = saw[0]
     there = looked['commit'] if looked else old
     if there not in ('', old):
         progress['hold'] = {}
@@ -212,7 +211,7 @@ def _look_for_push(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     stands = f'{branch} is at commit {there[:7]} there' if there else f'{branch} is not there'
     sentence = (
         f'Its agent handed in success on commit {on[:7]}, but that is not what the server has: {stands}, as'
-        f' {commands.machine_name(store, machine)} saw it after that. The commit has to be pushed first.'
+        f' {machine_name(store, machine)} saw it after that. The commit has to be pushed first.'
     )
     _step_done(store, project, key, state, False, sentence, '', old)
 
@@ -457,7 +456,7 @@ def settle(store: Store) -> None:
     """Judges the commands that succeeded and moved a branch: the ticket's work must be on that branch on the
     server. Judged only on what a machine saw of the server after the command ended (KAI-382): first what its
     own machine looked at as soon as it ended, handed in with its result (`server`); without that, what the
-    machines that are on answer when they are asked to look now (`_differs`). Until one has, the command
+    machines that are on answer when they are asked to look now (`looks.differs`). Until one has, the command
     waits: a machine that is off, or looks only every few minutes, makes no landing fail."""
     for row in _pending(store):
         given = row['payload']
@@ -492,65 +491,13 @@ def settle(store: Store) -> None:
 
 def _differs(store: Store, row: Row, ticket: Row) -> list[str] | None:
     """Why the work of a command that moved a branch is not on it, as a machine saw the server after the
-    command ended; empty when it is all there; None while no machine has looked since. When its own machine
-    could not look, each machine that is on is asked, in a job made now: so its fetch is after the command,
-    and no clock is compared. One that sees the work there is enough. Else it waits for the answers of the
-    others that are on. When none of them could look, they are asked again."""
+    command ended (`looks.differs`); empty when it is all there; None while no machine has looked since."""
     given, branch = row['payload'], ticket['branch']
-    to = given['to']
     if not branch:
         return []  # nothing to compare, as `landed.differences` says
-    if branch == to:
+    if branch == given['to']:
         return [f'Its branch is {branch}, the branch it moves itself: that does not show what was done.']
-    asked = _asked_to_look(store, row['id'])
-    looks = [
-        (one['machine'], one['payload']['server'])
-        for one in (row, *asked)
-        if one['payload'].get('server') and _is_about(one['payload']['server'], branch, to)
-    ]
-    if any(looked['landed'] for _, looked in looks):
-        return []
-    if _still_looks(store, asked):
-        return None
-    if looks:
-        return [_not_there(looked, commands.machine_name(store, machine)) for machine, looked in looks]
-    head = given.get('head', '') if given.get('branches') == branch else ''
-    _ask_again(store, given['project'], asked, {'of': row['id'], 'branches': branch, 'to': to, 'head': head})
-    return None
-
-
-def _asked_to_look(store: Store, of: str) -> list[Row]:
-    """The looks at the server that the machines were asked for about `of`, in order."""
-    return store.all(
-        "SELECT * FROM jobs WHERE kind = 'see' AND json_extract(payload, '$.of') = ? ORDER BY rowid", of
-    )
-
-
-def _still_looks(store: Store, asked: list[Row]) -> bool:
-    """Whether a machine that is on has not answered yet."""
-    on = {one['id'] for one in machines(store) if one['on']}
-    return any(row['machine'] in on and row['state'] in (*hearing.OFFERED, *hearing.IN_HAND) for row in asked)
-
-
-def _ask_again(store: Store, project: str, asked: list[Row], about: Row) -> None:
-    """Asks the machines that are on to look now, at most once every LOOK_AGAIN seconds."""
-    if not asked or now() - asked[-1]['created'] >= LOOK_AGAIN:
-        ask_to_look(store, project, about)
-
-
-def _is_about(looked: Row, branch: str, to: str) -> bool:
-    return looked['branch'] == branch and looked['to'] == to
-
-
-def _not_there(looked: Row, name: str) -> str:
-    """Why the work is not on the branch, as the machine `name` saw the server (`commands.looked`)."""
-    branch, to = looked['branch'], looked['to']
-    saw = f'as {name} saw it after the command ended.'
-    if not looked['commit']:
-        return f'{branch} is not on the server, {saw}'
-    if not looked['ahead']:
-        return f'There is no branch {to} on the server, {saw}'
-    return f'{projects.counted(looked["ahead"], "commit")} of {branch} not on {to} on the server, {saw}'
+    return looks.differs(store, row, branch, given.get('head', '') if given.get('branches') == branch else '')
 
 
 def told_past(store: Store, one: Row, past: Any) -> None:
