@@ -435,8 +435,13 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   steps run again. So does a command that ends when the branch has moved on since it started: what it says is void, a
   pass and a failure alike. A ticket sent back by a failed command waits for a new commit before that command judges
   it again. Its agent repairs meanwhile. When there is nothing to repair, as after a check that failed by chance, the
-  agent hands in success on the same commit, and the command judges that commit once more, 90 seconds later, so
-  that a commit just pushed is seen first. The failures still count, so the third one goes to the orchestrator.
+  agent hands in success on the same commit, and the command judges that commit once more. Its runner says on which
+  commit the agent's folder stood when it ended: the same commit is judged again at once; another commit
+  is judged once the machines name it. Until they do, Kairos asks each machine that is on to look at the server now
+  (`_look_for_push` in `src/kairos/floor/phases.py`), and the first that looked decides. When the server does not have
+  a new commit, as after a push that was refused, the ticket goes back with that reason. When no machine could look,
+  they are asked again after a minute. Only where the runner said no commit do the machines get 90 seconds first. The
+  failures still count, so the third one goes to the orchestrator.
   An agent's result counts for the commit its folder had when its last turn ended, as its runner says it then, also
   when the machines have not reported that push yet. The runner names the commits it builds on too: the branch at
   one of those is only behind. At any other commit somebody else pushed, and the result is void. This holds for
@@ -448,9 +453,21 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   orchestrator as a third failure is, and the owner is asked after half an hour. A choice starts the count again.
 - **Where it runs**: in the ticket's branch, or in a fresh copy of the branch the phase names. In a fresh copy the
   script that runs is the one on that branch, not the one of the ticket's branch.
-- **A command that moves a branch** (`to`): after exit 0 Kairos checks that the ticket's work is on that branch, as
-  the machines see it. If not, the command did not succeed, whatever its exit code. The machines get 90 seconds to
-  see a push first. Until then the command counts as open: it is not started again, and it keeps its turn.
+- **A command that moves a branch** (`to`), such as a landing: after exit 0 Kairos checks that the ticket's work is
+  on that branch on the server. It judges only what a machine saw of the server after the command ended. The
+  machine that ran the command fetches from the server as soon as it ends, and hands in with its result whether the
+  ticket's branch there is all on the branch moved (`on_server` in `src/kairos/runner/workspace.py`). Kairos judges
+  on that at once. When that machine could not look then, as when the server was away or its runner started again,
+  Kairos asks each machine that is on to look now (`_differs` in `src/kairos/floor/phases.py`). That question is made
+  after the command ended, and the machine fetches for it, so its answer is never from before the push and no clock
+  is compared. One machine that sees the work there is enough. When all that are on have answered and none sees it,
+  the command failed. When none could look, they are asked again after a minute. A machine that is off or behind
+  makes no landing fail, and a machine's own folder does not count.
+  A server may delete the ticket's branch once it is merged. Then the commit that the command was given is judged: on
+  the branch moved, or not. So every machine that reached the server gives a verdict.
+  Until the verdict the command counts as open: it is not started again, and it keeps its turn. Work that is not on
+  the branch then, as after a command that exits 0 without pushing, fails the command, with what is missing and which
+  machine saw it (`settle`).
 - **Pushing**: a command that moves a branch may push to that branch of the project's repository, at the address
   the machine uses for it, and to no other branch or address. A command that moves none pushes nowhere, as a session
   on a schedule. That holds in the copy the runner makes for the command, and in a folder that the command makes
@@ -526,11 +543,13 @@ gets no command, and its page says that it must be upgraded.
 
 A ticket shows its time as working, checks, waiting for you, and held for a place or a machine that is away (`src/kairos/clock.py`). Time while the hub was off is shown as not measured, never guessed. Pages a project brings are made with the kairos-sdk (`docs/kairos-sdk.md`); the look is in `docs/page-design.md`.
 
-**Notices on the owner's devices.** A question or a permission that holds a session up, and every question of an orchestrator, is sent, once, by web push to each device whose owner switch is on (`src/kairos/push.py`). Nothing else is sent: not what an orchestrator says otherwise, not what Kairos itself tells or asks. The hub tries for a day, while the ask is still open: at every round in the first five minutes, then once a minute. The push service keeps it a day for a device that is off. An ask answered before its push went out is not sent. A tap on the notice opens that question. The message is a declarative one, with the whole address of the question (from `KAIROS_ADDRESS`), so the browser opens it by itself; a browser that does not know those leaves it to the page's script (`src/kairos/sw.js`). The hub calls the browser's push service, never a machine. On an iPhone the page must first be added to the Home Screen. The switch shows what the hub holds: the page asks the hub when it opens and when it is shown again, and a device the hub does not hold (never turned on, or dropped by its push service) is switched off there. A member has no switch, so a member's device gets the page's own notice. On a device where push is off, the open page gives its own notice of a new question while it is in the background, and gives none where push is on, so nothing is shown twice (`web/js/told.js`).
+**Notices on the owner's devices.** A question or a permission that holds a session up, every question of an orchestrator, and a project that stands still (below) are sent, once, by web push to each device whose owner switch is on (`src/kairos/push.py`). Nothing else is sent: not what an orchestrator says otherwise, not what else Kairos itself tells or asks. The hub tries for a day, while the ask is still open: at every round in the first five minutes, then once a minute. The push service keeps it a day for a device that is off. An ask answered before its push went out is not sent. A tap on the notice opens that question. The message is a declarative one, with the whole address of the question (from `KAIROS_ADDRESS`), so the browser opens it by itself; a browser that does not know those leaves it to the page's script (`src/kairos/sw.js`). The hub calls the browser's push service, never a machine. On an iPhone the page must first be added to the Home Screen. The switch shows what the hub holds: the page asks the hub when it opens and when it is shown again, and a device the hub does not hold (never turned on, or dropped by its push service) is switched off there. A member has no switch, so a member's device gets the page's own notice. On a device where push is off, the open page gives its own notice of a new question while it is in the background, and gives none where push is on, so nothing is shown twice (`web/js/told.js`).
 
 Each open ticket is at work, waits for something named, is with the orchestrator, or is with the owner, and its page line says which. A ticket with none of these is shown as a fault of Kairos (`_why_nobody`, `src/kairos/floor/board.py`).
 
 A project with open tickets, and nothing at work or asked of the owner, says on its page why nothing moves, with the reason of its first open ticket. The line is written again only when that reason changes, and it wakes nobody (`tell_idle` in `src/kairos/floor/board.py`).
+
+**A standstill is said at once, and why.** A project with tickets that could be worked on, and no work on a ticket for half an hour, is named once on the home page and in one notice to the owner's phone, with the cause that frees the most tickets first, such as "6 tickets wait for KAI-358, which waits for your answer". Work is a session on a ticket at work on a machine that is on, or a command a machine that is on has in hand; the orchestrator talking is none. A machine that is off is named with the number of tickets that wait for it, also behind another ticket, but not for a ticket that goes to Claude's cloud, and a step that failed or could not run on two tickets or more with the same cause is said as one fault of the flow, also once the owner was asked what should happen to each of them. A bare exit code is no cause: then the end of the output must be the same too, apart from what differs per run. A project the owner paused, at 0%, does not stand still. The line goes when work goes on, nothing is left to do or the owner pauses the project, and only then can the next standstill be told (`src/kairos/floor/standstill.py`). Typed words that only say the owner cannot answer now, such as "I can't now, maybe later", are no answer: the question stays open. An option the owner picks always counts, and so do words that may mean something else (`not_now` in `src/kairos/asks.py`).
 
 ## Where to read next
 

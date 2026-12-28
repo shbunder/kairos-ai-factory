@@ -16,7 +16,7 @@ import pytest
 
 from kairos import PROTOCOL, __version__, projects, tickets, tickets_write
 from kairos.errors import Refused
-from kairos.floor import commands, machines, scene
+from kairos.floor import commands, machines, scene, standstill
 from kairos.floor import place as floor_place
 from kairos.floor import rules as floor_rules
 from kairos.floor import sessions as floor_sessions
@@ -369,6 +369,26 @@ def test_a_runner_that_says_nothing_of_what_the_cloud_has_sends_no_ticket_with_n
     _ticket(store, floor, 'T-2')
     assert _where(store, floor, 'T-1')[:2] == ('box', 'claude-code')
     assert _where(store, floor, 'T-2')[:2] == ('box', 'claude-cloud')
+
+
+def test_a_standstill_blames_no_machine_that_is_off_for_a_ticket_that_goes_to_the_cloud(
+    store: Store, floor: str
+) -> None:
+    gpu = {**MAC, 'name': 'Gpu', 'has': ['linux', 'browser']}
+    floor_sessions.hello(store, 'gpu', gpu)
+    store.run("UPDATE machines SET seen = 0 WHERE id = 'gpu'")  # the one machine with a browser is off
+    _ticket(store, floor, 'T-1', needs=['browser'])
+    _ticket(store, floor, 'T-2', needs=['browser'])
+    begun = time.time()  # the project starts nothing by itself, so both wait for a hand
+
+    def said() -> str:
+        standstill.tell(store, at=begun)
+        standstill.tell(store, at=begun + standstill.STANDS_FOR + 1)
+        return standstill.current(store, floor)['text']
+
+    assert 'Gpu' not in said()  # the cloud has a browser: turning Gpu on changes nothing
+    _cloud_for(store, floor, on=False)
+    assert '2 tickets wait for a machine with browser, and Gpu is off.' in said()
 
 
 def test_a_machine_reports_what_the_cloud_through_it_has(store: Store, floor: str) -> None:

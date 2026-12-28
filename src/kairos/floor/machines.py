@@ -470,10 +470,11 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
     return sorted(out.values(), key=lambda b: -b['at'])
 
 
-def ask_to_look(store: Store, project: str) -> bool:
+def ask_to_look(store: Store, project: str, about: Row | None = None) -> bool:
     """Leaves a job for each machine that is on and works with this project: fetch now, and tell what you
-    see. Says whether there is one. A job that still waits there is enough."""
-    asked = False
+    see. Says whether there is one. A job that still waits there is enough. `about`: what else it is asked,
+    such as whether the work of a landing is on its branch (`phases._differs`)."""
+    asked, wanted = False, {'project': project, **(about or {})}
     for one in machines(store):
         if not one['on'] or project not in (one['report'].get('setup') or {}):
             continue
@@ -481,6 +482,6 @@ def ask_to_look(store: Store, project: str) -> bool:
         waiting = store.all(
             "SELECT payload FROM jobs WHERE machine = ? AND kind = 'see' AND state = 'waiting'", one['id']
         )
-        if {'project': project} not in [job['payload'] for job in waiting]:
-            _job(store, one['id'], 'see', '', {'project': project})
+        if wanted not in [job['payload'] for job in waiting]:
+            _job(store, one['id'], 'see', '', wanted)
     return asked

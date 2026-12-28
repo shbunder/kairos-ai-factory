@@ -55,6 +55,22 @@ def checked(told: Any) -> Row | None:
     }
 
 
+def looked(told: Any) -> Row | None:
+    """What a machine saw on the server after a command that moves a branch ended (KAI-382): the commit of the
+    ticket's branch (`commit`; where the server has no such branch, the one the command was given, or '' when
+    the machine does not have that), how many of its commits are not on the branch the command moves
+    (`ahead`), and whether its work is all there (`landed`). None when it says nothing that reads so: the
+    machines are then asked to look (`phases.settle`)."""
+    shape = {'branch': str, 'to': str, 'commit': str, 'ahead': int, 'landed': bool}
+    if type(told) is not dict or set(told) != set(shape):
+        return None
+    if any(type(told[name]) is not kind for name, kind in shape.items()):
+        return None
+    if any(len(told[name]) > TEXT for name in ('branch', 'to', 'commit')) or told['ahead'] < 0:
+        return None
+    return dict(told)
+
+
 def ask(
     store: Store,
     project: str,
@@ -146,9 +162,10 @@ def _could_not_run_in_a_row(store: Store, project: str, command: str) -> int:
     return count
 
 
-def finished(store: Store, row: Row, result: Row | None, error: str = '') -> None:
+def finished(store: Store, row: Row, result: Row | None, error: str = '', server: Row | None = None) -> None:
     """What the machine says came of its command. Only success is done; the rest is failed, with its sentence.
-    A machine that says no outcome, or fails before one, gives could not run, with what it said."""
+    A machine that says no outcome, or fails before one, gives could not run, with what it said. `server`:
+    what that machine saw on the server once the command ended (`looked`), kept with the job."""
     if result is None:
         result = {
             'outcome': 'could not run',
@@ -164,7 +181,7 @@ def finished(store: Store, row: Row, result: Row | None, error: str = '') -> Non
             state=done,
             finished=now(),
             error='' if done == 'done' else result['sentence'],
-            payload={**row['payload'], 'result': result},
+            payload={**row['payload'], 'result': result, **({'server': server} if server else {})},
         )
         if row['payload'].get(
             'line'
@@ -490,7 +507,7 @@ def _line_judged(store: Store, row: Row, ok: bool, sentence: str, output: str) -
     if line is None:
         return
     commit = (given.get('result') or {}).get('commit', '')
-    where = _machine_name(store, row['machine'])
+    where = machine_name(store, row['machine'])
     if ok:
         store.set('schedule', {'project': project, 'id': line['id']}, ran=commit)
         tickets.note(
@@ -556,7 +573,8 @@ def _is_open(store: Store, project: str, key: str) -> bool:
     return row['state'] not in closed
 
 
-def _machine_name(store: Store, id: str) -> str:
+def machine_name(store: Store, id: str) -> str:
+    """The name of a machine; its id when it is gone."""
     return next((m['name'] for m in machines(store) if m['id'] == id), id)
 
 
@@ -572,7 +590,7 @@ def last_of(store: Store, line: Row) -> Row | None:
         return {
             'id': row['id'],
             'command': True,
-            'machine': _machine_name(store, row['machine']),
+            'machine': machine_name(store, row['machine']),
             'started': started,
             'seconds': round((row['finished'] or now()) - started),
             'outcome': result.get('outcome', ''),
@@ -625,7 +643,7 @@ def _kept(store: Store, project: str | None) -> list[Row]:
         out.append(
             {
                 'machine_id': row['machine'],
-                'machine': _machine_name(store, row['machine']),
+                'machine': machine_name(store, row['machine']),
                 'project': given.get('project', ''),
                 'project_name': names.get(given.get('project', ''), ''),
                 'line': given.get('name', ''),
