@@ -3,7 +3,10 @@ counts for that commit only (KAI-318). The question names the files; a branch th
 Each rule is held by a test that fails without it.
 """
 
+import pytest
+
 from kairos import PROTOCOL, asks, projects, tickets, tickets_write
+from kairos.errors import Refused
 from kairos.floor import jobs, phases, sessions
 from kairos.runner.run import without_files
 from kairos.store import Store, now
@@ -179,10 +182,25 @@ def test_a_no_sends_the_ticket_back_once_and_the_landing_does_not_run(store: Sto
     _ticket(store)
     _head(store, 'c1', ['Makefile'])
     phases.tick(store)
-    _answer(store, 'No')
+    with pytest.raises(Refused, match='in a few words why'):  # whoever repairs it has nothing to go on with
+        _answer(store, 'No')
+    _answer(store, 'no: leave the gate\nas it is')
     phases.tick(store)
     assert _state(store) == 'building'  # sent back, as a failed step is
+    (moved,) = store.all("SELECT text FROM activity WHERE ticket = 'T-1' AND kind = 'move'")
+    assert 'They said: leave the gate\nas it is' in moved['text']  # with the owner's words
     assert _landings(store) == []
     phases.tick(store)  # the same commit is not judged again, and nothing is asked twice
     assert len(_asks(store)) == 1
+    assert _state(store) == 'building'
+
+
+def test_a_no_from_before_it_had_words_still_sends_the_ticket_back(store: Store, project: str) -> None:
+    _machine(store)
+    _flow(store, ['Makefile'])
+    _ticket(store)
+    _head(store, 'c1', ['Makefile'])
+    phases.tick(store)
+    store.run("UPDATE asks SET worded = '', answer = 'No', answered = 1 WHERE ticket = 'T-1'")
+    phases.tick(store)
     assert _state(store) == 'building'

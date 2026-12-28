@@ -55,10 +55,15 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 @media (prefers-reduced-motion: reduce) { .meander { animation: none; } * { transition: none !important; } }
 
 /* What waits for the owner */
-.asks { display: grid; gap: 10px; }
+.asks { flex: none; max-height: 72vh; overflow: auto; padding: 12px 16px; }
+.deck { display: grid; gap: 10px; min-width: 0; } .deck:empty { display: none; }
+.deckbar { height: 30px; gap: 4px; flex-wrap: nowrap; } .deckbar .count { white-space: nowrap; font-variant-numeric: tabular-nums; } .deckbar .tool:disabled { opacity: .35; }
+.every, .apart { display: grid; gap: 6px; min-width: 0; } .apart { margin-top: 10px; } .apart h2 { font-size: 13px; font-weight: 600; color: var(--dim); }
+.ask-line { display: flex; gap: 10px; align-items: baseline; text-align: left; padding: 9px 12px; border-radius: 8px; min-height: 44px; background: color-mix(in srgb, var(--bronze-deep) 40%, var(--low)); } .ask-line > span { min-width: 0; } .ask-line svg { flex: none; align-self: flex-start; margin-top: 2px; }
+.ask-line:hover, .ask-line[aria-current] { background: var(--bronze-deep); } .ask-line b { font-weight: 600; overflow-wrap: anywhere; } .ask-line small { display: block; color: var(--dim); margin-top: 1px; }
 .standstills { display: grid; gap: 8px; margin: -12px 0 20px; max-width: 80ch; } .standstill { gap: 8px; text-decoration: none; overflow-wrap: anywhere; } .standstill svg { flex: none; margin-top: 3px; }
 .ask { background: color-mix(in srgb, var(--bronze-deep) 40%, var(--low)); border-radius: 9px; padding: 12px 14px; display: grid; gap: 8px; }
-.ask h3 { font-size: 14px; font-weight: 600; text-wrap: pretty; overflow-wrap: anywhere; }
+.ask h3 { max-width: 78ch; font-size: 14px; font-weight: 600; text-wrap: pretty; overflow-wrap: anywhere; }
 .ask:focus-visible { outline: 2px solid var(--bronze); outline-offset: 2px; }
 .ask .advice { color: var(--dim); max-width: 78ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask pre { margin: 0; padding: 8px 10px; background: var(--lowest); border-radius: 6px; font: 12px/18px var(--mono); overflow: auto; max-height: 180px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -75,9 +80,19 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .ask .about { display: inline-flex; gap: 6px; align-items: center; justify-self: start; min-height: 32px; padding: 0 10px; margin-top: 4px; color: var(--dim); border-radius: 7px; } .ask .about:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
 .ask form.opt { align-items: center; } .ask form.opt input { flex: 1; min-width: 0; border: 0; background: none; outline: 0; padding: 0; }
 .ask .onway { display: flex; gap: 6px; align-items: baseline; color: var(--dim); }
-/* Answered: the answers keep their space, hidden and so not pressable; the line lies in that space (KAI-219). */
-.ask .answers.said { position: relative; } .ask .answers.said > :not(.onway) { visibility: hidden; }
-.ask .answers.said .onway { position: absolute; inset: 0; align-items: flex-start; padding: 10px 2px; }
+/* Over: the answers keep their space, hidden and so not pressable; what became of it lies in that space (KAI-219). */
+.ask .lap { display: grid; } .ask .lap > * { grid-area: 1 / 1; min-width: 0; } .ask .answers.said { visibility: hidden; }
+.ask .after { display: grid; gap: 12px; align-content: start; justify-items: start; padding: 10px 2px; } .ask .onway { overflow-wrap: anywhere; } .ask .onway svg { flex: none; }
+.ask .of-ticket { max-width: 78ch; display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; font-size: 13px; } .ask .of-ticket span { overflow-wrap: anywhere; min-width: 0; }
+.ask .why { display: grid; gap: 8px; justify-items: end; padding: 4px 0 6px 42px; } .ask .why textarea { width: 100%; resize: vertical; } .ask .seen { display: inline-flex; gap: 6px; align-items: center; min-height: 32px; } .ask.way .row { flex-wrap: wrap; } .ask.way .onway { flex: 1 1 240px; }
+/* The pictures of a question: small on its card at one fixed size, so that nothing moves when they come in. */
+.off { visibility: hidden; }
+.shots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; max-width: 78ch; } .shot { display: grid; gap: 5px; text-align: left; align-content: start; min-width: 0; border-radius: 7px; } .shot img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top left; border-radius: 7px; background: var(--lowest); border: 1px solid var(--line); font-size: 12px; } .shot:hover img { border-color: var(--bronze); } .shot span { font-size: 12.5px; font-weight: 500; overflow-wrap: anywhere; }
+.ask .of { display: grid; font-size: 12.5px; } .ask .of > span { grid-area: 1 / 1; display: flex; gap: 6px; align-items: baseline; } .ask .of svg { flex: none; align-self: flex-start; margin-top: 2px; }
+.large { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0; padding: 10px 16px 14px; background: var(--surface); color: var(--text); } .large[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; }
+.large .bar-of { align-items: flex-start; } .large .names { flex-wrap: wrap; gap: 4px; min-width: 0; } .large .names .btn { white-space: normal; text-align: left; overflow-wrap: anywhere; height: auto; }
+.large .stage { position: relative; min-height: 0; cursor: pointer; } .large .stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: top; }
+.large .said-of { align-items: flex-start; } .large .stack { display: grid; } .large .stack p { grid-area: 1 / 1; max-width: 78ch; overflow-wrap: anywhere; }
 .ask .refused { color: var(--trouble); display: flex; gap: 6px; align-items: baseline; }
 .askbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 7px 16px; width: 100%; background: var(--bronze-deep); color: var(--bronze); font-weight: 500; }
 .askbar:hover { filter: brightness(1.12); }
@@ -238,7 +253,7 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
   .frame, .frame.right { grid-template: 48px minmax(0, 1fr) auto calc(58px + env(safe-area-inset-bottom, 0px)) / minmax(0, 1fr); grid-template-areas: 'top' 'main' 'status' 'bar'; } .main { padding: 0 6px; }
   .status > :not(.offline) { display: none; }
   .top { grid-template-columns: minmax(0, 1fr) auto; } .who, .mark { height: 48px; }
-  .tool { height: 44px; min-width: 44px; } .btn, .field { min-height: 40px; } input.field, textarea, select.field, .ask .opt input { font-size: 16px; } .ask .opt, .ask .about { min-height: 44px; }
+  .tool { height: 44px; min-width: 44px; } .btn, .field { min-height: 40px; } input.field, textarea, select.field, .ask .opt input { font-size: 16px; } .ask .opt, .ask .about, .deckbar .btn, .ask .btn, .large .btn { min-height: 44px; } .shots { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ask .why { padding-left: 0; } .deckbar { height: 44px; }
   .bar, .right .bar { flex-direction: row; border: 0; padding: 0 4px env(safe-area-inset-bottom, 0px); }
   .menu a, .menu button { min-height: 44px; }
   .job { min-height: 44px; } .job .switch::before { content: ''; position: absolute; inset: -13px -6px; } .dialog details > summary { line-height: 44px; }

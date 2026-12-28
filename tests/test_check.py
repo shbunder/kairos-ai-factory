@@ -70,6 +70,13 @@ class Checkout:
     def does_in(self, program: str, script: str) -> None:
         (self.does / program).write_text(script + '\n')
 
+    def waits_at_most(self, seconds: int) -> None:
+        """The limit of a step's wait, made short in this copy of the script."""
+        script, limit = self.root / 'scripts' / 'check.py', 'LONGEST_WAIT = 35 * 60'
+        text = script.read_text()
+        assert limit in text
+        script.write_text(text.replace(limit, f'LONGEST_WAIT = {seconds}'))
+
     def start(self) -> subprocess.Popen[str]:
         one = subprocess.Popen(
             [sys.executable, 'scripts/check.py'],
@@ -224,6 +231,47 @@ def test_the_tests_of_a_check_that_was_killed_still_hold_the_next_one(checkout: 
     assert checkout.log.read_text().count('began') == 1
     gate.touch()
     assert second.communicate(timeout=60) and second.returncode == 0
+
+
+def test_a_step_gives_up_its_wait_before_its_time_limit(checkout: Checkout) -> None:
+    """A step that is broken off counts as failed, and its ticket is sent back for the checks of others."""
+    checkout.waits_at_most(1)
+    gate, result = checkout.does / 'go', checkout.root / 'result'
+    checkout.does_in(
+        'pytest', f'echo began >> "$CHECK_LOG"; until [ -f {gate} ]; do sleep 0.05; done; {PASSES}'
+    )
+    by_hand = checkout.start()
+    until(lambda: checkout.log.exists() and 'began' in checkout.log.read_text())
+    waits_on = checkout.start()  # nobody set it a limit
+    _first_line(waits_on)
+    result.write_text('')
+    checkout.env['KAIROS_RESULT'] = str(result)
+    status, said = checkout.check()
+    assert status == 1 and 'make check did not run: it waited 0 min 01 s for other checks.' in said
+    assert result.read_text() == 'retry'
+    assert waits_on.poll() is None
+    gate.touch()
+    for one in (by_hand, waits_on):
+        assert 'make check passed' in one.communicate(timeout=60)[0]
+
+
+def test_a_step_that_got_its_turn_is_not_ended_by_its_wait(checkout: Checkout) -> None:
+    checkout.waits_at_most(3)
+    gate, result = checkout.does / 'go', checkout.root / 'result'
+    checkout.env['KAIROS_RESULT'] = str(result)
+    # The first waits for the gate; the second, once it has its turn, takes longer than a wait may.
+    checkout.does_in(
+        'pytest',
+        f'echo began >> "$CHECK_LOG"; if [ -f {gate} ]; then sleep 4; fi; '
+        f'until [ -f {gate} ]; do sleep 0.05; done; {PASSES}',
+    )
+    first = checkout.start()
+    until(lambda: checkout.log.exists() and 'began' in checkout.log.read_text())
+    second = checkout.start()
+    _first_line(second)
+    gate.touch()
+    assert 'make check passed' in first.communicate(timeout=60)[0]
+    assert 'make check passed' in second.communicate(timeout=60)[0] and not result.exists()
 
 
 def test_a_real_run_has_the_workers_that_were_asked_for() -> None:

@@ -17,7 +17,7 @@ TYPES = ('story', 'bug', 'finding', 'task')
 
 EDITABLE: Shape = {
     'title': str, 'body': str, 'done_when': str, 'type': str, 'milestone': str, 'area': str, 'priority': int,
-    'blocked_by': [str], 'branch': str, 'assignee': str, 'needs': [str],
+    'blocked_by': [str], 'branch': str, 'assignee': str, 'needs': [str], 'look': bool,
 }  # fmt: skip
 
 
@@ -135,7 +135,7 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     settings = here.settings
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
-        ' assignee, unproven, position, version, updated, stopped, needs, phase_steps FROM tickets'
+        ' assignee, unproven, position, version, updated, stopped, needs, look, phase_steps FROM tickets'
         ' WHERE project = ?'
         ' ORDER BY position, key',
         project,

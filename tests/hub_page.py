@@ -4,9 +4,9 @@ hub are both real, as two people who change the same thing."""
 import json
 from typing import Any
 
-from chrome import Chromium
+from chrome import SETTLE, Chromium, devtools, settled
 from test_asks_stay import Browser
-from websockets.sync.client import ClientConnection, connect
+from websockets.sync.client import ClientConnection
 
 from kairos.store import Store
 from kairos.who import make_key
@@ -20,12 +20,9 @@ window.type = (el, text) => {
 window.button = (text) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === text);
 window.field = (text) => [...document.querySelectorAll('.lab')]
   .find((l) => l.firstElementChild.textContent.trim() === text)?.querySelector('input, textarea, select');
-// The page takes up what changed after its next frame, which on a busy machine may come later than `ms`:
-// so two frames as well, or two seconds where none is drawn.
-window.frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
-window.drawn = () => frame().then(frame);
-window.after = (ms) => new Promise((done) => setTimeout(done, ms));
-window.pause = async (ms = 60) => { await after(ms); await Promise.race([drawn(), after(2000)]); };
+// The page takes up what changed after its next frame, and what it asked the hub for after the answer,
+// which on a busy machine may both come later than `ms`: so it waits for them as well (chrome.SETTLE).
+window.pause = (ms = 60) => settled(ms);
 """
 
 
@@ -43,7 +40,7 @@ class HubPage(Browser):
     ) -> None:
         self.address = address
         target, self.release = chromium.new_page()
-        self.ws: ClientConnection = connect(target, max_size=None)
+        self.ws: ClientConnection = devtools(target)
         self.n = 0
         self.send('Page.enable')
         self.send(
@@ -57,7 +54,7 @@ class HubPage(Browser):
         # however large the page is drawn. The room above the page is for the window's own bar.
         window = self.send('Browser.getWindowForTarget')['windowId']
         self.send('Browser.setWindowBounds', windowId=window, bounds={'width': width, 'height': height + 200})
-        self.send('Page.addScriptToEvaluateOnNewDocument', source=HANDS)
+        self.send('Page.addScriptToEvaluateOnNewDocument', source=SETTLE + HANDS)
         self._load('/web/mark.svg')  # a page of the hub with none of the app in it, to sign in from
         key = json.dumps({'key': make_key(store, 'owner', 'owner')})
         look = json.dumps(json.dumps({'theme': theme, 'right': False, 'notify': False}))
@@ -89,10 +86,14 @@ class HubPage(Browser):
         self.wait(f'document.querySelector({json.dumps(shows)})')
 
     def do(self, script: str) -> Any:
-        """Runs these lines in the page, waits a moment so that it is drawn, and gives what they return."""
+        """Runs these lines in the page, waits until what they change is drawn, and gives what they return."""
         got = self.js(f'(async () => {{ {script} }})()')
-        self.js('pause()')
+        self.settle()
         return got
+
+    def settle(self, ms: int = 60) -> None:
+        """Waits `ms`, and then until what the page asked the hub for is in and drawn."""
+        settled(self.js(f'pause({ms})'))
 
     def close(self) -> None:
         self.ws.close()

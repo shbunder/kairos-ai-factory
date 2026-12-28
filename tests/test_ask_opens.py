@@ -43,7 +43,7 @@ def test_the_address_of_a_notice_opens_that_question(page: Callable[[], HubPage]
       const card = document.activeElement.getBoundingClientRect();
       const list = document.querySelector('.wants .asks').getBoundingClientRect();
       return [card.top, card.bottom, list.top, list.bottom]; })()""")
-    assert from_ - 1 <= top and min(bottom, 844) <= to + 1  # in view, though five stand above it
+    assert from_ - 1 <= top and min(bottom, 844) <= to + 1  # in view, though five go before it
     assert (
         one.js('document.querySelector(".frame").getBoundingClientRect().top') == 0
     )  # the page stands still

@@ -14,8 +14,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from chrome import PATIENT, Chromium, PageServer
-from websockets.sync.client import ClientConnection, connect
+from chrome import PATIENT, SETTLE, Chromium, PageServer, answer, devtools, settled
+from websockets.sync.client import ClientConnection
 
 from kairos.hub import WEB
 
@@ -73,7 +73,7 @@ class Probe:
         self.server = PageServer(('127.0.0.1', 0), handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         address, self.release = chromium.new_page()
-        self.ws: ClientConnection = connect(address, max_size=None)
+        self.ws: ClientConnection = devtools(address)
         self.n = 0
         self.send('Page.enable')
         self.send(
@@ -85,17 +85,14 @@ class Probe:
         )
         self.send('Page.navigate', url=f'http://127.0.0.1:{self.server.server_address[1]}/harness.html')
         self.wait('window.ready === true')
+        self.js(SETTLE + 'true')  # over the harness's own fetch, so that it knows of every request
         self.js(f'document.documentElement.dataset.theme = {json.dumps(theme)}')
 
     def send(self, method: str, **params: Any) -> dict[str, Any]:
         self.n += 1
         mine = self.n
         self.ws.send(json.dumps({'id': mine, 'method': method, 'params': params}))
-        while True:
-            reply = json.loads(self.ws.recv(timeout=30))
-            if reply.get('id') == mine:
-                assert 'error' not in reply, reply
-                return reply.get('result', {})
+        return answer(self.ws, mine, method)
 
     def js(self, expression: str) -> Any:
         reply = self.send('Runtime.evaluate', expression=expression, awaitPromise=True, returnByValue=True)
@@ -112,12 +109,17 @@ class Probe:
         """Draws `view` with `props`; `fixtures` answers the page's own fetches, by the path after /api/."""
         self.js(f'window.fixtures = {json.dumps(fixtures)}')
         self.js(f'window.mount({json.dumps(view)}, {json.dumps(props)})')
-        self.js('new Promise((done) => setTimeout(done, 400))')  # the fetches are answered and drawn
+        self.settle(400)  # the fetches are answered and drawn
 
     def act(self, expression: str) -> None:
         """Presses what `expression` finds, and lets the page draw what the press changes."""
         self.js(expression)
-        self.js('new Promise((done) => setTimeout(done, 50))')
+        self.settle(50)
+
+    def settle(self, ms: int) -> None:
+        """Waits `ms`, and as long as the page is not settled: its requests are in and drawn (chrome.SETTLE).
+        Both at once, so that a quiet machine waits no longer than `ms`."""
+        settled(self.js(f'Promise.all([after({ms}), settled(0)]).then(([, left]) => left)'))
 
     def picture(self, path: Path) -> None:
         shot = self.send('Page.captureScreenshot', format='png')

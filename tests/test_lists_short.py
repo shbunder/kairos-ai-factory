@@ -7,11 +7,10 @@ import time
 from pathlib import Path
 
 import pytest
-from chrome import Chromium, needs_chromium
+from chrome import Chromium, devtools, needs_chromium
 from conftest import Hub, listening, until
 from test_try_again_page import Page, owner_cookie
 from test_why_not import tool
-from websockets.sync.client import connect
 
 from kairos import docs, hearing, tickets_write
 from kairos.floor import jobs as floor_jobs
@@ -204,7 +203,7 @@ def test_a_page_asks_for_the_overview_once_when_it_opens(
     with listening(app) as url:
         address, release = chromium.new_page()
         try:
-            with connect(address, max_size=None) as ws:
+            with devtools(address) as ws:
                 page = Page(ws)
                 page.send('Page.enable')
                 page.send('Network.setCookie', name='kairos', value=cookie, url=url, httpOnly=True,

@@ -414,6 +414,22 @@ def test_an_own_decision_shows_the_answer_and_cannot_be_overturned(
 
 
 @needs_chromium
+def test_an_answer_with_words_behind_it_is_not_said_to_be_left_out(
+    page: Callable[..., HubPage], store: Store
+) -> None:
+    options = [asks.GOOD, asks.CHANGE]
+    made = asks.add(store, AGENT, 'thing', 'Is this look good?', '', options, worded=asks.CHANGE)
+    said = asks.answer(store, OWNER, made['id'], f'{asks.CHANGE}: the title is too small')
+    decisions.from_answer(store, OWNER, said)
+    one = page()
+    one.open('/p/thing/history/decisions', '.event')
+    _press(one, 'Is this look good?')
+    text = _text(one)
+    assert 'Change something: the title is too small' in text
+    assert f'You did not choose: {asks.GOOD}' in text and f'{asks.GOOD}; ' not in text
+
+
+@needs_chromium
 def test_a_day_opens_whole_and_what_went_wrong_is_red_with_what_is_next(
     page: Callable[..., HubPage], store: Store
 ) -> None:

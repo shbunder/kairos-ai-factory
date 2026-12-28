@@ -34,7 +34,8 @@ function Overturn({ d, close }) {
 
 // What a decision says once it is open. `you`: whether the owner reads it.
 function Decided({ d, you }) {
-  const others = d.options.filter((one) => one !== d.answer);
+  // An answer can have words behind the option that was picked: `Change something: the title is too small`.
+  const others = d.options.filter((one) => one !== d.answer && !d.answer?.startsWith(`${one}: `));
   const chose = you ? 'You' : 'The owner';
   return html`${d.answer && html`<b>${d.answer}</b>`}
     <p class="dim">${d.why}</p>
