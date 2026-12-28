@@ -20,7 +20,12 @@ window.type = (el, text) => {
 window.button = (text) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === text);
 window.field = (text) => [...document.querySelectorAll('.lab')]
   .find((l) => l.firstElementChild.textContent.trim() === text)?.querySelector('input, textarea, select');
-window.pause = (ms = 60) => new Promise((done) => setTimeout(done, ms));
+// The page takes up what changed after its next frame, which on a busy machine may come later than `ms`:
+// so two frames as well, or two seconds where none is drawn.
+window.frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+window.drawn = () => frame().then(frame);
+window.after = (ms) => new Promise((done) => setTimeout(done, ms));
+window.pause = async (ms = 60) => { await after(ms); await Promise.race([drawn(), after(2000)]); };
 """
 
 
