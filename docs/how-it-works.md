@@ -282,6 +282,28 @@ within the days of its line is given up, also past states the owner guards. Wher
 what is given up, it stays and no longer holds its line. The rules are in `src/kairos/floor/runs.py` and
 `src/kairos/floor/rules.py`.
 
+## The jobs that come with Kairos
+
+Kairos brings a catalogue of upkeep jobs, one text file each (`src/kairos/jobs/`, read by `src/kairos/catalogue.py`).
+The page *Schedule*, in the project's settings, shows them by group, each with one sentence and a switch. Turning one
+on asks how often, when and the most it may use, filled in with a proposal, and what only holds for this project. An
+agent does the same with the tool `schedule` and `job`, within the owner's two numbers. A job can be on once in a
+project.
+
+- **A job that is on is an ordinary line of the schedule**, with the same clock and the same limits.
+- **Its role is `sweeper`**, which comes with Kairos too (`src/kairos/roles/sweeper.md`). The project's own document
+  `roles/sweeper` goes before it.
+- **Its text is that of the Kairos that runs**, so a better one in a later version reaches the line. A line whose text
+  was changed by hand keeps its own. The time and the limits are copied once, when it is turned on. When a later
+  version no longer brings the job, the line waits and says so.
+- **What it needs**, such as `chromium` or `xcodebuild`, is a program on the path of a machine, as for a ticket (see
+  *Where work runs*). Without a machine of the project that has it, the job cannot be turned on, and the page says why.
+  Its sessions go only to a machine that has it.
+- **What came of it** stands with every line that is a role or a job (`src/kairos/upkeep.py`): the findings of its last
+  10 runs, and how many of them were taken up and dropped. That says which one to turn off.
+
+A new job is one more file there. It names no project and no coding agent (`tests/test_catalogue.py`).
+
 ## A line of the schedule that is a command
 
 A line of the Horae can be a list of commands instead of a role. Then no Claude session starts for it: a machine runs
@@ -489,6 +511,7 @@ A project with open tickets, and nothing at work or asked of the owner, says on 
 | To change | Read first |
 |---|---|
 | How a ticket moves, what must hold | `src/kairos/tickets_move.py`, `src/kairos/proven.py`, `src/kairos/landed.py` |
+| What a job of the catalogue looks for | `src/kairos/jobs/`, `src/kairos/roles/sweeper.md` |
 | Why a ticket does not start | `src/kairos/floor/rules.py` (`why_not`) |
 | Where a session goes | `src/kairos/floor/place.py`, `src/kairos/needs.py` |
 | What the orchestrator hears | `src/kairos/spoken.py`, `src/kairos/floor/orchestrator.py`, `src/kairos/hearing.py` |

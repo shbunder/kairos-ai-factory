@@ -651,6 +651,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         branch: str | None = None,
         starts: str | None = None,
         moves: str | None = None,
+        job: str | None = None,
+        own_words: str | None = None,
         remove: bool = False,
         project: str = '',
     ) -> Row:
@@ -659,7 +661,11 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         owner lets you keep on it. With `name`: puts that line on, or changes the one of that name; with
         `remove` takes it off.
 
-        `role`: an agent of the project that has a role text. `look`: what this one looks
+        `job`: a job of the `catalogue` that this gives, by its `id`, instead of a role and a look. Its name,
+        time and limits are filled in with its proposal; what you give goes before it. `own_words`: what only
+        holds for this project, beside the text of the job. A job with a `why` cannot be turned on here.
+
+        `role`: an agent of the project that has a role text, or `sweeper`. `look`: what this one looks
         for, in plain words. `every`: day, week or month; `day`: 0 (Monday) to 6, or 1 to 28 of the month;
         `at`: like 06:30, in the time zone `zone`. `minutes` and `cost` (dollars): the most one session of
         it uses; you must give a cost. `findings`: the most one session adds, 1 to 5. `days`: after so many
@@ -672,6 +678,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             'role': role, 'look': look, 'every': every, 'day': day, 'at': at, 'zone': zone,
             'minutes': minutes, 'cost': cost, 'findings': findings, 'days': days,
             'commands': commands, 'branch': branch, 'starts': starts, 'moves': moves,
+            'job': job, 'own_words': own_words,
         }  # fmt: skip
         given = {k: float(v) if k == 'cost' else v for k, v in chosen.items() if v is not None}
         return schedule.put(store, who(), here(project), name, given, remove)
