@@ -22,17 +22,20 @@ from typing import Any
 import jwt
 import pytest
 import uvicorn
-from chrome import Chromium
+from chrome import PATIENT, Chromium
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fake_claude import end_recorded
 from fastapi.testclient import TestClient
 
-from kairos import crew, projects
+from kairos import crew, hub_api, hub_runner, projects
+from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
 from kairos.floor import orchestrator as floor_orchestrator
 from kairos.floor import sessions
 from kairos.floor import shared as floor_shared
 from kairos.hub import Server, make_hub
+from kairos.runner import run as runner_run
+from kairos.runner import session as runner_session
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
 from kairos.settings import Settings
@@ -55,6 +58,28 @@ REACHES = (
 COMMAND_NAMES = ('KAIROS_RESULT', 'KAIROS_BRANCHES', 'KAIROS_TICKETS', 'KAIROS_COMMIT', 'KAIROS_TO')
 for _name in COMMAND_NAMES:  # gone before any test, fixture or program of the tests runs
     os.environ.pop(_name, None)
+
+
+# The tests that take longest, by a part of their id: they start first, so that no worker is left with them at
+# the end while the others have nothing to do (KAI-361). It changes no test, only when each one starts.
+SLOWEST = ('::test_real_uv_',)
+WORKERS_ENV = 'KAIROS_TEST_WORKERS'
+
+
+def pytest_xdist_auto_num_workers() -> int:
+    """On how many workers the tests run (`-n auto`): what KAIROS_TEST_WORKERS says, else two fewer than the
+    cores this process may use, which leaves room for the hub, the runner and the sessions of the machine."""
+    told = os.environ.get(WORKERS_ENV, '')
+    if told:
+        if not told.isdigit() or not int(told):
+            raise pytest.UsageError(f'{WORKERS_ENV} is a number of workers, 1 or more, and not {told!r}.')
+        return int(told)
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
+    return cores - 2 if cores > 4 else cores
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    items.sort(key=lambda item: not any(part in item.nodeid for part in SLOWEST))
 
 
 def commit_led_by_zero(work: Path) -> str:
@@ -224,6 +249,26 @@ def own_folder(tmp_path: Path) -> Generator[Path]:
         yield home
 
 
+# What Kairos does again by itself after a while, when the quick way did not work, each after 15 to 45
+# seconds. A module, and the name in it of that while.
+SECOND_WAYS = (
+    (runner_run, 'REPORT'),
+    (runner_session, 'NOTHING_FOLLOWS'),
+    (floor_jobs, 'AGAIN'),
+    (floor_orchestrator, 'QUIET'),
+    (hub_api, 'NEWS_WAIT'),
+    (hub_runner, 'ANSWER_WAIT'),
+)
+
+
+@pytest.fixture(autouse=True)
+def no_second_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test waits long, for a busy machine. Without this, one whose quick way is broken would wait for the
+    slow one, and pass. A test of a slow way sets its time itself (KAI-361)."""
+    for module, name in SECOND_WAYS:
+        monkeypatch.setattr(module, name, 3600.0)
+
+
 @pytest.fixture(scope='session', autouse=True)
 def chromium(tmp_path_factory: pytest.TempPathFactory) -> Generator[Chromium]:
     """The one Chromium of this test process. The first page test that needs it starts it; the tests end it.
@@ -233,9 +278,23 @@ def chromium(tmp_path_factory: pytest.TempPathFactory) -> Generator[Chromium]:
     one.close()
 
 
+@pytest.fixture(scope='session')
+def empty_database(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The database that Kairos itself makes in a new folder, made once for each test process: making it takes
+    longer than most tests, and it is the same each time (KAI-361)."""
+    folder = tmp_path_factory.mktemp('empty')
+    Store(folder).close()  # closed: all of it is in this one file
+    return folder / 'kairos.sqlite'
+
+
 @pytest.fixture
-def store(tmp_path: Path) -> Generator[Store]:
-    one = Store(tmp_path / 'data')
+def store(tmp_path: Path, empty_database: Path) -> Generator[Store]:
+    """The database of a hub that is new, opened as the hub opens it. How a new one is made is held by the
+    tests that open a `Store` on an empty folder themselves, as those of test_database_version.py."""
+    data = tmp_path / 'data'
+    data.mkdir(mode=0o700)
+    shutil.copy(empty_database, data)
+    one = Store(data)
     yield one
     one.close()
 
@@ -358,7 +417,21 @@ def address(store: Store, tmp_path: Path) -> Generator[str]:
         yield one
 
 
-def until(true: Callable[[], Any], wait: float = 15) -> Any:
+def patient_plugin(folder: Path) -> Path:
+    """The plugin's programs, copied into this new folder, with one difference: the 3 seconds that git, and
+    the hub at a session's start, have to answer are PATIENT here. In the plugin they stay: they keep a
+    person's session from being held up. On a busy machine git can take longer, and then the plugin sends no
+    address (KAI-361)."""
+    shutil.copytree(Path(__file__).parents[1] / 'plugin' / 'bin', folder)
+    for name in ('origin.py', 'start.py'):
+        text = (folder / name).read_text()
+        assert text.count('timeout=3)') == 1, f'{name} has another limit than the one that is lengthened here'
+        (folder / name).write_text(text.replace('timeout=3)', f'timeout={PATIENT})'))
+    return folder
+
+
+def until(true: Callable[[], Any], wait: float = PATIENT) -> Any:
+    """What `true` gives, as soon as it gives something. See PATIENT for how long."""
     end = time.monotonic() + wait
     while time.monotonic() < end:
         if found := true():
@@ -404,7 +477,9 @@ class Floor:
         return until(lambda: (one := self.session(id))['state'] == state and one)
 
     def started(self) -> list[Row]:
-        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        """What each made-up agent wrote as it began. A line without its end is not whole yet."""
+        lines = self.log.read_text().splitlines(keepends=True) if self.log.exists() else []
+        return [json.loads(line) for line in lines if line.endswith('\n')]
 
     def lines(self, id: str) -> list[str]:
         return [line['text'] for line in sessions.log(self.store, OWNER, id)]

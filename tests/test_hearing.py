@@ -194,7 +194,7 @@ def stop_then_job_fails(case: Case) -> None:
 
 def job_lost(case: Case) -> None:
     """The answer of the hub to the machine got lost, so it asks again."""
-    case.store.run('UPDATE jobs SET taken = taken - 60')
+    case.store.run('UPDATE jobs SET taken = taken - ?', floor_jobs.AGAIN + 30)
 
 
 def machine_leaves(case: Case) -> None:
@@ -822,7 +822,7 @@ class Stops:
                 floor_sessions.heard(self.store, 'box', id, {'state': 'idle'})
 
     def time_passes(self) -> None:
-        self.store.run('UPDATE jobs SET taken = taken - 60')
+        self.store.run('UPDATE jobs SET taken = taken - ?', floor_jobs.AGAIN + 30)
 
     def restart(self) -> None:
         self.open, self.hand, self.came = set(), [], {}
@@ -943,7 +943,7 @@ def test_a_runner_that_stops_while_it_hands_over_words_fails_nothing(
     it = go()
     # In one process the old runner's open question may still take it. Then it is offered after a while.
     until(lambda: hearing.of_session(it.store, id, [hearing.RETAKEN]) or it.session(id)['state'] == 'idle')
-    it.store.run('UPDATE jobs SET taken = taken - 60')
+    it.store.run('UPDATE jobs SET taken = taken - ?', floor_jobs.AGAIN + 30)
     it.store.tell('', 'jobs')
     it.reaches(id, 'idle')
     assert re_told(owners(it, id), WORDS)

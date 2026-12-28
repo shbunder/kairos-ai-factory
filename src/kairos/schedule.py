@@ -11,6 +11,10 @@ while a ticket that could start wants its place, and one late by half its rhythm
 not before a review or a landing. What one may do is said in who.py and tickets.py: it adds findings and
 comments, and no more findings than its line says. A finding of it that nobody took up is given up here, after
 the days of its line.
+
+A line may be made from a job of the catalogue that comes with Kairos (catalogue.py): `job` is its id. Its
+`look` is empty while it has the job's own text, so a better text in a later Kairos reaches it; once somebody
+changes that text by hand, the line keeps theirs. `own_words` is what only holds for this project.
 """
 
 import re
@@ -18,9 +22,9 @@ from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock
 from zoneinfo import ZoneInfo
 
-from kairos import crew, projects, shares, tickets, tickets_move
+from kairos import catalogue, crew, projects, shares, tickets, tickets_move, upkeep
 from kairos.errors import Refused, missing
-from kairos.floor import ceilings, commands, machines, rules, runs, shared
+from kairos.floor import ceilings, commands, machines, place, rules, runs, shared
 from kairos.floor import sessions as floor_sessions
 from kairos.floor import words as floor_words
 from kairos.given import Shape
@@ -35,7 +39,7 @@ from kairos.who import KAIROS, OWNER, Who
 SHAPE: Shape = {
     'name': str, 'role': str, 'look': str, 'every': str, 'day': int, 'at': str, 'zone': str,
     'minutes': int, 'cost': float, 'findings': int, 'days': int,
-    'commands': str, 'branch': str, 'starts': str, 'moves': str,
+    'commands': str, 'branch': str, 'starts': str, 'moves': str, 'job': str, 'own_words': str,
 }  # fmt: skip
 A_WEEK = {'day': 7.0, 'week': 1.0, 'month': 12 * 7 / 365.25}
 DAYS = {'day': range(1), 'week': range(7), 'month': range(1, 29)}  # every month has those
@@ -53,6 +57,8 @@ START: Row = {
     'branch': '',  # the branch its commands run in; '' is the project's
     'starts': 'time',  # 'time': at its time; 'new': when its branch has something new that passed
     'moves': '',  # a branch the owner lets it move, after its commands succeed; '' none
+    'job': '',  # of the catalogue: chosen once, when the line is put on
+    'own_words': '',
 }
 LONGEST = 24 * 60
 LATE_SAID = 60.0  # seconds after its time from which the page says that a session started late
@@ -71,17 +77,27 @@ def every(store: Store, who: Who, project: str) -> Row:
     sessions a week the list comes to."""
     who.may_use(project)
     projects.get(store, project)
-    lines = store.all('SELECT * FROM schedule WHERE project = ? ORDER BY made, rowid', project)
+    lines = _lines(store, project)
     settings = projects.get(store, project)['settings']
+    counts = upkeep.counts(store, project)
     return {
         'lines': [
-            {**line, 'why': _why(store, who, line), 'stuck': _stuck(store, line), 'last': _last(store, line)}
+            {
+                **line,
+                'look': catalogue.look_of(line),
+                'by_hand': bool(line['job'] and line['look']),  # it keeps its own text, not that of its job
+                'why': _why(store, who, line),
+                'stuck': _stuck(store, line),
+                'last': _last(store, line),
+                'found': counts.get(line['id']),  # None: it never ran, or it is a line of commands
+            }
             for line in lines
         ],
         'a_week': round(sum(A_WEEK[line['every']] for line in lines), 2),
         'a_day': round(_a_day(lines), 2),
         'agents': {'lines': settings['schedule_lines'], 'dollars': settings['schedule_dollars']},
         'kept': commands.kept(store, project),  # the hours the command lines keep on their machines
+        'catalogue': upkeep.offered(store, project),
     }
 
 
@@ -131,11 +147,15 @@ def get(store: Store, project: str, id: str) -> Row:
 
 def add(store: Store, who: Who, project: str, given: Row) -> Row:
     _may_change(store, who, project)
-    line = {'name': '', 'role': '', **START, **{k: v for k, v in given.items() if k in SHAPE}}
+    given = {k: v for k, v in given.items() if k in SHAPE}
+    proposed = catalogue.proposal(given['job']) if given.get('job') else {}
+    line = {'name': '', 'role': '', **START, **proposed, **given}
+    line['look'] = _own_look(line, line['look'])
     _check(store, project, line)
     _check_owner_moves(who, line, START)
     id = new_id()
     with store.change():
+        _check_job(store, project, line)
         _check_allowed(store, who, project, [*_lines(store, project), line], line)
         by = _by(who)
         # `machine`: the column of older lists; a line has none of its own now, so it stays empty.
@@ -146,6 +166,7 @@ def add(store: Store, who: Who, project: str, given: Row) -> Row:
             **line,
             machine='',
             by=by,
+            own_by=by,
             due=due_of(line, now()),
             made=now(),
         )
@@ -159,7 +180,11 @@ def change(store: Store, who: Who, project: str, id: str, given: Row) -> Row:
     _may_change(store, who, project)
     with store.change():
         before = get(store, project, id)
+        if 'look' in given:
+            given = {**given, 'look': _own_look(before, given['look'])}
         chosen = {k: v for k, v in given.items() if k in SHAPE and v != before[k]}
+        if 'job' in chosen:
+            raise Refused('A line keeps the job it was made from. Take it off, and turn on the other job.')
         if chosen:
             line = {**before, **chosen}
             _check(store, project, line)
@@ -173,10 +198,28 @@ def change(store: Store, who: Who, project: str, id: str, given: Row) -> Row:
                 chosen['due'] = due_of(line, now())
             if set(chosen) & {'look', 'role'}:  # what the session is told to do is now this one's words
                 chosen['by'] = _by(who)
+            if 'own_words' in chosen:
+                chosen['own_by'] = _by(who)
             store.set('schedule', {'project': project, 'id': id}, **chosen)
             tickets.note(store, project, None, 'project', f'Changed on the schedule: {_said(line)}', who)
     store.tell(project, 'schedule')
     return get(store, project, id)
+
+
+def _own_look(line: Row, look: str) -> str:
+    """The text a line keeps for itself: none while it is that of its job, so that a better one reaches it."""
+    return '' if line['job'] and look.strip() == catalogue.jobs().get(line['job'], {}).get('look') else look
+
+
+def _check_job(store: Store, project: str, line: Row) -> None:
+    """A new line made from a job of the catalogue: once in a project, and where a machine can do it."""
+    if not line['job']:
+        return
+    if on := next((one for one in _lines(store, project) if one['job'] == line['job']), None):
+        raise Refused(f'That job is on already, as {on["name"]}.', 409)
+    needs = catalogue.needs_of(line)
+    if why := place.lacking(store, projects.get(store, project), needs):
+        raise Refused(f'{line["name"]} cannot be turned on. {why}', 409)
 
 
 def _check_owner_moves(who: Who, line: Row, before: Row, chosen: Row | None = None) -> None:
@@ -222,10 +265,13 @@ def again(store: Store, who: Who, project: str, id: str) -> Row:
 
 
 def put(store: Store, who: Who, project: str, name: str, given: Row, off: bool = False) -> Row:
-    """For a tool: the line of that name is put on, changed, or taken off. Then the list as it is."""
+    """For a tool: the line of that name, or without a name the one of that job, is put on, changed, or taken
+    off. Then the list as it is; the catalogue without its long texts, which a line that is on shows."""
     who.may_change(project)  # a tool that changes: so not for a session on a schedule, also to read
-    if name.strip():
-        same = [one for one in _lines(store, project) if one['name'] == name]
+    job = given.get('job', '')
+    if name.strip() or job:
+        which, value = ('name', name) if name.strip() else ('job', job)
+        same = [one for one in _lines(store, project) if one[which] == value]
         if off and not same:
             raise missing('That line of the schedule')
         if off:
@@ -233,8 +279,10 @@ def put(store: Store, who: Who, project: str, name: str, given: Row, off: bool =
         elif same:
             change(store, who, project, same[0]['id'], given)
         else:
-            add(store, who, project, {**given, 'name': name})
-    return every(store, who, project)
+            add(store, who, project, {**given, **({'name': name} if name.strip() else {})})
+    listed = every(store, who, project)
+    short = [{k: v for k, v in one.items() if k != 'look'} for one in listed['catalogue']]
+    return {**listed, 'catalogue': short}
 
 
 def _lines(store: Store, project: str) -> list[Row]:
@@ -338,7 +386,7 @@ def _check_role_line(store: Store, project: str, line: Row) -> None:
 def _check_command_line(line: Row) -> None:
     """A line of commands: no session, so no role; its commands, the branch they run in and the branch they
     may move, which are plain names. It starts at its time, or when its branch has something new."""
-    if line['role']:
+    if line['role'] or line['job']:
         raise Refused('A line is either a role or commands, not both. Choose one.')
     if line['look']:
         raise Refused('What a session looks for is for a role. A line of commands says its commands instead.')
@@ -351,6 +399,13 @@ def _check_command_line(line: Row) -> None:
 
 
 def _check_findings(line: Row) -> None:
+    if line['own_words'] and not line['job']:
+        raise Refused(
+            'What only holds for this project goes with a job of the catalogue. Without a job, say it in what'
+            ' it looks for.'
+        )
+    if len(line['own_words']) > LOOK:
+        raise Refused(f'What only holds for this project is at most {LOOK} characters.')
     if len(line['look']) > LOOK:
         raise Refused(
             f'What it looks for is at most {LOOK} characters. More belongs in the text of its role.'

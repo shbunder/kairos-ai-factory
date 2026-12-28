@@ -156,7 +156,9 @@ def test_the_runners_route_asks_the_words_and_the_page_is_not_sent_them(
     told = {**PLAIN, 'protocol': PROTOCOL}
     key = hub.key('machine', 'plain')
     hub.web.post('/api/runner/hello', json=told, headers=key).raise_for_status()
-    assert hub.web.post('/api/runner/report', json=told, headers=key).json()['words'] == ['docker']
+    assert hub.web.post('/api/runner/report', json=told, headers=key).json()['words'] == [
+        'chromium', 'docker', 'xcodebuild',  # and those of the catalogue of jobs
+    ]  # fmt: skip
     assert asked(store, project) == []
     hub.web.post('/api/runner/report', json=told, headers=key).raise_for_status()
     assert asked(store, project) == ['T-1']

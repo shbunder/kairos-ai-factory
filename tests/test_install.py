@@ -688,7 +688,7 @@ def real_world(own_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     for name in ('XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME'):
         monkeypatch.setenv(name, str(tmp_path / name.lower()))  # the real ones are not written to
     monkeypatch.setenv('KAIROS_DATA', str(data))
-    monkeypatch.setenv('PYTHONDONTWRITEBYTECODE', '1')
+    monkeypatch.delenv('PYTHONDONTWRITEBYTECODE', raising=False)
     assert Path.home() == own_folder
     return {'work': work, 'tmp': tmp_path, 'data': data, 'home': own_folder, 'clean': clean}
 

@@ -46,6 +46,8 @@ from kairos.settings import Settings
 from kairos.store import Row, Store, now
 from kairos.who import Who, end_key, key_for, keys_of
 
+NEWS_WAIT = 15.0  # seconds without a change after which an open page is told that the hub is still here
+
 
 def _door_routes(hub: FastAPI, door: Door, settings: Settings) -> None:
     person = _person(door)
@@ -251,7 +253,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
             after = store.count
             yield f'event: open\ndata: {json.dumps({"version": hub.state.version})}\n\n'
             while not (store.over or await request.is_disconnected()):
-                after, topics = await asyncio.to_thread(store.news, after, 15.0)
+                after, topics = await asyncio.to_thread(store.news, after, NEWS_WAIT)
                 try:  # they may have been taken out of a project, or let go, while this page was open
                     now_is = await asyncio.to_thread(door.who, request)
                 except Refused:

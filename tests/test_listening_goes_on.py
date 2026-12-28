@@ -52,7 +52,7 @@ def begun(tmp_path: Path, program: str) -> tuple[Running, list[Row], list[BaseEx
 def test_a_line_of_an_odd_shape_is_logged_and_the_next_one_is_heard(tmp_path: Path, line: str) -> None:
     one, told, faults = begun(tmp_path, f'print({line!r}); print({DONE!r}, flush=True); sys.stdin.read()')
     try:
-        until(lambda: told[-1].get('state') == 'turn', 5)
+        until(lambda: told[-1].get('state') == 'turn')
         assert len(faults) == 1 and one.alive
     finally:
         one.stop(2)
@@ -62,7 +62,7 @@ def test_the_end_of_a_turn_with_an_odd_cost_still_ends_the_turn(tmp_path: Path) 
     odd = json.dumps({'type': 'result', 'total_cost_usd': {'much': 1}, 'is_error': True, 'errors': 5})
     one, told, _ = begun(tmp_path, f'print({odd!r}, flush=True); sys.stdin.read()')
     try:
-        until(lambda: told[-1].get('state') == 'turn', 5)
+        until(lambda: told[-1].get('state') == 'turn')
     finally:
         one.stop(2)
 
@@ -71,7 +71,7 @@ def test_bytes_that_are_no_text_do_not_end_the_reading(tmp_path: Path) -> None:
     program = f'os.write(1, b"\\xff\\xfe\\n"); print({DONE!r}, flush=True); sys.stdin.read()'
     one, told, _ = begun(tmp_path, program)
     try:
-        until(lambda: told[-1].get('state') == 'turn', 5)
+        until(lambda: told[-1].get('state') == 'turn')
     finally:
         one.stop(2)
 
@@ -98,7 +98,7 @@ def test_a_full_disk_does_not_cost_the_end_of_the_turn(
     )
     one, told, faults = begun(tmp_path, program)
     try:
-        until(lambda: told[-1].get('state') == 'turn', 5)
+        until(lambda: told[-1].get('state') == 'turn')
         assert told[-1]['costs'][0]['amount'] == 1 and one.quiet_since
         assert [str(fault) for fault in faults] == ['[Errno 28] No space left on device']
     finally:
@@ -111,7 +111,7 @@ def test_a_program_that_lives_on_with_its_output_closed_is_ended_and_the_session
     monkeypatch.setattr(session_module, 'PATIENCE', 0.3)
     one, told, _ = begun(tmp_path, 'os.close(1); time.sleep(60)')
     try:
-        until(lambda: told[-1].get('state') == 'failed', 5)
+        until(lambda: told[-1].get('state') == 'failed')
         assert one.gone and 'could not be read any more' in told[-1]['waiting']
     finally:
         one.stop(2)
