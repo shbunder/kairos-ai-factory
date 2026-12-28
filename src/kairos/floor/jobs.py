@@ -172,11 +172,14 @@ def finished(
     reason: str = '',
     left: float | None = None,
     result: Row | None = None,
+    server: Row | None = None,
 ) -> None:
     """What came of a job, as its machine tells it. `away`: a stop that only asked for it, as the work goes on
     outside the machine: that session is over when its machine says so. `reason`: why it failed, if it did.
     `left`: the stamp of a take the machine is over for, before any program of the job would start: it is not
-    started there. A stamp of another take, which a newer one has replaced, changes nothing."""
+    started there. A stamp of another take, which a newer one has replaced, changes nothing. `server`: what
+    the machine saw on the server once a command had ended (`commands.looked`): with the result of that
+    command, or with a look it was asked for since (`phases._differs`)."""
     error = _cut_to(error, JOB_ERROR)  # kept with the job, and told with its session
     row = store.one('SELECT * FROM jobs WHERE id = ? AND machine = ?', job, name)
     if row is None:
@@ -186,8 +189,10 @@ def finished(
     if left is not None:  # nothing of it was said to any session: its session is as it was
         return _job_left(store, row, left)
     if row['kind'] == 'command':  # its own outcome, with the output: nothing else is said of a command
-        commands.finished(store, row, result, error)
+        commands.finished(store, row, result, error, server)
         return phases.outcome(store, row['id'])  # a command of a ticket's phase moves the ticket (KAI-321)
+    if row['kind'] == 'see' and server:
+        store.set('jobs', {'id': row['id']}, payload={**row['payload'], 'server': server})
     _settled(store, row, error, away, reason)
 
 

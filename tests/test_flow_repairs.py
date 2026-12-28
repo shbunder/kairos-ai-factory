@@ -22,6 +22,7 @@ from test_phase_steps import (
     _take,
     _ticket,
 )
+from test_phases import _answers
 
 from kairos import projects, tickets, tickets_write
 from kairos.floor import commands, phases, results, sessions, shared
@@ -201,7 +202,7 @@ def test_no_second_landing_starts_before_the_first_is_confirmed(store: Store, pr
     said = {
         key: phases._turn(store, one, tickets.get(store, 'thing', key), spec)[0] for key in ('T-1', 'T-2')
     }
-    assert 'the machines' in said['T-1'] and 'T-1' in said['T-2']
+    assert 'looked at the server' in said['T-1'] and 'T-1' in said['T-2']
 
 
 # A result counts only for its commit.
@@ -243,8 +244,10 @@ def test_a_landing_of_an_older_commit_is_void_and_no_failure(store: Store, proje
     _head(store, 'box', 'story/T-1', 'c1')
     _run_check(store, 'success', 'c1')
     _head(store, 'box', 'story/T-1', 'c2')
-    (job,) = _command_jobs(store)
-    store.set('jobs', {'id': job['id']}, finished=now() - phases.GRACE - 1)
+    box = store.one("SELECT report FROM machines WHERE id = 'box'")['report']
+    store.set('machines', {'id': 'box'}, report={**box, 'setup': {'thing': {}}})  # it works on the project
+    phases.settle(store)
+    assert _answers(store, 'box', ahead=1, commit='c2')
     phases.tick(store)
     assert _state(store, 'T-1') == 'checking'
     assert len(_command_jobs(store)) == 2
