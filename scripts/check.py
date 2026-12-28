@@ -6,12 +6,18 @@ outside the checkout, as a landing removes its own. Here it prints what failed, 
 long it took. A check that starts while another of the same user runs waits for it: the tests take most of the
 machine's cores, so two at once would only slow each other down, and tests of the page would time out.
 
+A step of a phase has a time limit (60 minutes on the board of Kairos), and its wait counts in it. A check
+that is broken off counts as failed, and its ticket is sent back for nothing. So it gives up its wait in
+time, and writes `retry` to the file that KAIROS_RESULT names: the step could not run, and is tried again.
+Without that file nobody has set a limit, and it waits as long as it takes (KAI-383).
+
 KAIROS_TEST_WORKERS sets on how many workers the tests run; without it the number follows the machine
 (tests/conftest.py).
 """
 
 import fcntl
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -19,11 +25,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
+from typing import IO
 
 ROOT = Path(__file__).resolve().parent.parent
 FOLDER = Path.home() / '.cache' / 'kairos' / 'check'  # of this user: its lock, and what the last checks said
 KEEP = 20  # the files of the last checks that stay
 MOST = 40  # lines shown of a step that failed
+LONGEST_WAIT = 35 * 60  # seconds a step waits for its turn: 25 of its 60 minutes are left for the check
 PLACES = 'src tests plugin scripts'
 QUICK = {
     'format': f'uv run --no-sync ruff format --check {PLACES}',
@@ -43,8 +51,21 @@ TESTS = {'tests': 'KAIROS_CHROME_REQUIRED=1 uv run --no-sync pytest'}
 FLOOR = {'coverage': 'uv run --no-sync coverage report'}
 
 
+class Late(Exception):
+    """The wait for another check took too long for the time limit of the step."""
+
+
 def main() -> int:
     """Runs the check and returns its exit status."""
+    try:
+        return _check()
+    except Late:
+        Path(os.environ['KAIROS_RESULT']).write_text('retry')
+        print(f'make check did not run: it waited {_clock(LONGEST_WAIT)} for other checks. Try it again.')
+        return 1
+
+
+def _check() -> int:
     (FOLDER / 'said').mkdir(parents=True, exist_ok=True)
     asked = time.monotonic()
     with _alone() as lock:
@@ -67,11 +88,25 @@ def _alone() -> Iterator[int]:
         except BlockingIOError:
             lock.seek(0)
             print(f'Another check runs on this machine ({lock.read().strip()}): waiting for it.', flush=True)
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            _wait_for(lock)
         lock.truncate(0)
         lock.write(f'in {ROOT}, since {time.strftime("%H:%M")}')
         lock.flush()
         yield lock.fileno()
+
+
+def _wait_for(lock: IO[str]) -> None:
+    """Waits for the lock in one call. Asking for it again and again would let every check that waits in one
+    call go first. An alarm ends the wait of a step."""
+    if os.environ.get('KAIROS_RESULT'):
+        signal.signal(signal.SIGALRM, _late)
+        signal.alarm(LONGEST_WAIT)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    signal.alarm(0)
+
+
+def _late(number: int, frame: object) -> None:
+    raise Late
 
 
 def _file() -> Path:
