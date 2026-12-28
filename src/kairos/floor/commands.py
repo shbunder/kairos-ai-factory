@@ -18,7 +18,7 @@ from kairos import hearing, landed, projects, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor.machines import machines
 from kairos.floor.scene import Reason, Scene
-from kairos.floor.shared import PAUSES, _job
+from kairos.floor.shared import ON, PAUSES, _job
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, Who
 
@@ -273,18 +273,23 @@ def script_of(setup: str, steps: list[str]) -> str:
 
 
 def head_of(store: Store, project: str, branch: str) -> str:
-    """The commit of a branch as the machines last saw it: the server's, where a machine has it, else its own.
-    Empty when no machine has reported the branch."""
-    row = store.one(
-        'SELECT b.data FROM branches b JOIN machines m ON m.id = b.machine WHERE b.project = ? AND b.name = ?'
-        ' ORDER BY m.seen DESC LIMIT 1',
+    """The commit of a branch as the machines saw it: the server's, where a machine has it, else its own.
+    Of the machines that are on, the newest commit one names counts, by its commit time: a machine that has
+    not fetched the latest push yet names an older one, also when it reported last (KAI-357). When none is
+    on, the machine seen last counts. Empty when no machine has reported the branch."""
+    rows = store.all(
+        'SELECT b.data, m.seen FROM branches b JOIN machines m ON m.id = b.machine'
+        ' WHERE b.project = ? AND b.name = ? ORDER BY m.seen DESC',
         project,
         branch,
     )
-    if row is None:
+    if not rows:
         return ''
-    data = row['data']
-    return str((data.get('there') or {}).get('commit') or data.get('commit') or '')
+    on = [row for row in rows if now() - row['seen'] < ON] or rows[:1]
+    seen = [row['data'].get('there') or row['data'] for row in on]
+    # Of equal times, the first: the machine seen last.
+    newest = max(seen, key=lambda one: one.get('at') if type(one.get('at')) is int else 0)
+    return str(newest.get('commit') or '')
 
 
 def branch_of(project: Row, line: Row) -> str:
