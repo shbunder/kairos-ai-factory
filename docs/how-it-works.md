@@ -135,6 +135,7 @@ only wants *Seen* is no question and stands apart. *Later* puts a card aside on 
 again, and the question stays open. A card never changes while somebody looks at it: when its question ended meanwhile,
 it says so and waits for a tap. When no session waits for an answer any more, the card says that and stays until the
 owner presses *Put away*; the question and its answer stay in the project's history.
+Where another device still shows that card, it says that it was put away and waits for a tap, as every ended question does.
 
 **A question about a look** (`look` of `ask_owner`) has one to four pictures, each at most 1 MB, with a name and a sentence
 for who cannot see it; without one it is refused (`src/kairos/pictures.py`). A session puts a picture in with
