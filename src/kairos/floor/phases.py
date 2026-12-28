@@ -30,6 +30,7 @@ to the orchestrator as a third failure is (`_hand_over`).
 Nothing here runs anything: the machine runs the command, and this module decides from what it reports.
 """
 
+import re
 from typing import Any
 
 from kairos import asks, hearing, needs, projects, shares, tickets, tickets_move
@@ -54,6 +55,10 @@ YES, NO = (
     'Yes',
     'No',
 )  # the two answers the owner picks from for a landing that changes a file the owner named
+
+
+# How a move begins that sends a ticket back because a step of its phase failed. The page's History reads it.
+STEP_FAILED = re.compile(r'The step of \S+ failed: ')
 
 
 def tick(store: Store) -> None:
@@ -641,7 +646,7 @@ def _step_done(
     progress['fails'][state] = fails
     failed_at = progress['at']
     progress.update(at=0, commit='', failed_on=commit)
-    text = f'The step of {state} failed: {sentence}'
+    text = f'The step of {state} failed: {sentence}'  # as STEP_FAILED reads it
     if fails > SENT_BACK:
         progress['failed_at'] = failed_at
         _hand_over(store, project, key, state, progress, THIRD, sentence, output)

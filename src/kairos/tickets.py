@@ -409,6 +409,23 @@ def _is_away(store: Store, session: str | None) -> bool:
     return store.one('SELECT 1 FROM sessions WHERE id = ? AND away = 1', session) is not None
 
 
+def finished(store: Store, project: str, settings: Row, lo: float, hi: float) -> dict[str, int]:
+    """The tickets whose last move between two moments was to done, in the order of those moves, each with the
+    id of its line in what happened. One sent back before the end is not there."""
+    done = next(s['title'] for s in settings['states'] if s['id'] == passed_state(settings))
+    last: dict[str, tuple[str, int]] = {}
+    for line in store.all(
+        "SELECT id, ticket, json_extract(names, '$.state') AS state FROM activity WHERE project = ?"
+        " AND kind = 'move' AND ticket IS NOT NULL AND at >= ? AND at < ? ORDER BY id",
+        project,
+        lo,
+        hi,
+    ):
+        last.pop(line['ticket'], None)  # so that they stand in the order of their last move
+        last[line['ticket']] = (line['state'], line['id'])
+    return {key: id for key, (state, id) in last.items() if state == done}
+
+
 def passed_state(settings: Row) -> str:
     """The state of work that is done: the first closed one. Any later one is for what was given up."""
     return next(s['id'] for s in settings['states'] if s['column'] == 'closed')

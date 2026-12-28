@@ -267,7 +267,7 @@ function Outcome({ r }) {
     ${r.report && html`<${Markdown} text=${r.report} />`}</div>`;
 }
 
-export const Happened = ({ list, keys, base }) => html`<div style="display:grid;gap:9px">${list.map((a) => html`<div class="row" style="align-items:flex-start"><${Icon} name=${KIND[a.kind] || 'circle-dot'} size=${14} cls=${['trouble', 'run_trouble', 'refused', 'silent', 'gone', 'silenced'].includes(a.kind) ? 'c-trouble' : a.kind === 'ask' ? 'c-bronze' : 'faint'} /><div class="grow" style="margin-top:-2px;overflow-wrap:anywhere">${keys && a.ticket && html`<a class="mono c-bronze" href=${`${base}/board/${a.ticket}`}>${a.ticket}</a> `}<${Said} text=${a.text} /> <small title=${moment(a.at)}>${a.by}, ${ago(a.at)}</small></div></div>`)}</div>`;
+export const Happened = ({ list }) => html`<div style="display:grid;gap:9px">${list.map((a) => html`<div class="row" style="align-items:flex-start"><${Icon} name=${KIND[a.kind] || 'circle-dot'} size=${14} cls=${['trouble', 'run_trouble', 'refused', 'silent', 'gone', 'silenced'].includes(a.kind) ? 'c-trouble' : a.kind === 'ask' ? 'c-bronze' : 'faint'} /><div class="grow" style="margin-top:-2px;overflow-wrap:anywhere"><${Said} text=${a.text} /> <small title=${moment(a.at)}>${a.by}, ${ago(a.at)}</small></div></div>`)}</div>`;
 
 function Start({ ticket, project, machines, close }) {
   const agents = project.team.filter((one) => one.kind === 'agent' && !one.lead);

@@ -239,7 +239,7 @@ def test_the_page_shows_yesterday_for_each_project(
     assert 'Beta' in second and 'Nothing landed' in second
     assert 'seven days' not in page.js('document.body.innerText')
     links = page.js('[...document.querySelectorAll(".day a")].map((a) => a.getAttribute("href"))')
-    assert '/p/alpha/board/T-0' in links and '/p/alpha/activity' in links
+    assert '/p/alpha/board/T-0' in links and '/p/alpha/history/finished' in links
     assert page.js(
         'document.querySelector(".scroll").scrollWidth <= document.querySelector(".scroll").clientWidth'
     )

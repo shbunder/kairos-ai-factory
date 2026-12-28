@@ -19,6 +19,7 @@ from kairos import (
     crew,
     decisions,
     docs,
+    history,
     pace,
     projects,
     push,
@@ -380,6 +381,14 @@ def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:
         one = decisions.overturn(store, who, id, only(told, {'instead': str}).get('instead', ''))
         orchestrator.tell_overturned(store)
         return one
+
+    @hub.get('/api/projects/{project}/history')
+    def days(project: str, who: Who = person, show: str = history.ALL, before: str = '') -> Row:
+        return history.days(store, who, project, show, before)
+
+    @hub.get('/api/projects/{project}/history/{day}')
+    def one_day(project: str, day: str, who: Who = person, show: str = history.ALL) -> Row:
+        return history.one_day(store, who, project, day, show)
 
 
 def _document_routes(hub: FastAPI, store: Store, door: Door) -> None:

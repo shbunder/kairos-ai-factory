@@ -3,11 +3,12 @@ import { hue } from './pie.js';
 import { html, render, useState, useEffect, useMemo, useRef, Icon, Helmet, MACHINE, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Ask, Problem, mayRule, atWork } from './lib.js';
 import { Home } from './home.js';
 import { Talos } from './talos.js';
-import { Board, Happened } from './board.js';
+import { Board } from './board.js';
 import { Sessions } from './sessions.js';
 import { Branches } from './branches.js';
 import { Docs } from './docs.js';
-import { Decisions } from './decisions.js';
+import { History } from './history.js';
+import { moved } from './moved.js';
 import { Screen, KIND_ICON } from './screens.js';
 import { Chat } from './chat.js';
 import { orchestratorNow, withChat } from './orchestrator.js';
@@ -55,11 +56,6 @@ function Toast() {
   toast.show = set;
   useEffect(() => { if (!it) return; const timer = setTimeout(() => set(null), it.kind ? 7000 : 2500); return () => clearTimeout(timer); }, [it]);
   return it && html`<div class="toast" role=${it.kind ? 'alert' : 'status'}><${Icon} name=${it.kind ? 'triangle-alert' : 'check'} cls=${it.kind ? 'c-trouble' : 'c-alive'} />${it.text}</div>`;
-}
-
-function Activity({ project }) {
-  const { data, error } = useData(`projects/${project.id}/activity`, project.id, ['activity']);
-  return html`<div class="head"><h1>What happened</h1></div><div class="scroll"><div class="page" style="max-width:820px">${data ? html`<${Happened} list=${data} keys base=${`/p/${project.id}`} />` : html`<${Problem} error=${error} />`}</div></div>`;
 }
 
 // `asked`: the question the address names, as a notice on a phone does (push.py). It is opened and brought into view.
@@ -120,6 +116,8 @@ function App() {
     return () => removeEventListener('visibilitychange', ask);
   }, []);
   useEffect(() => listen(setLive, (version) => setNewer(isNewer(version))), []);
+  const instead = moved(here); // an address of a page that is part of another one now
+  useEffect(() => { if (instead) go(instead, true, true); }, [instead]);
   document.documentElement.dataset.theme = look.theme; // before what is drawn below, which reads it
   useEffect(() => { if (at[0] === 'p' && at[1] !== last) setLast(at[1]); }, [at[1]]);
   useEffect(() => { const key = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); setFinding((on) => !on); } if ((e.metaKey || e.ctrlKey) && e.key === 'j') { e.preventDefault(); toggle(); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [here, rules]);
@@ -145,8 +143,8 @@ function App() {
   const part = at.slice(3);
   const shared = { project, overview, part, sessions: mine, asks };
   const page = !inProject ? (at[0] === 'settings' ? html`<${Settings} overview=${overview} look=${look} setLook=${setLook} />` : html`<${Home} overview=${overview} />`)
-    : !project ? html`<${Problem} error=${new Error(`There is no project ${id}.`)} />`
-    : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, decisions: html`<${Decisions} key=${id} project=${project} />`, activity: html`<${Activity} project=${project} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} part=${part[0]} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
+    : instead ? null : !project ? html`<${Problem} error=${new Error(`There is no project ${id}.`)} />`
+    : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, history: html`<${History} key=${`${id}/${part[0]}`} project=${project} part=${part[0]} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} part=${part[0]} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
   const plan = overview.machines.filter((m) => m.on).flatMap((m) => m.report.plan || []).sort((a, b) => b.percent - a.percent)[0];
   const working = sessions.filter((s) => atWork(s, overview.machines)).length;
   const key = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl ';

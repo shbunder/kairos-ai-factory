@@ -16,9 +16,9 @@ function Day({ p }) {
   const quiet = !landed.n && !decided.n && !failed.n;
   return html`<article class="day"><h3>${p.name}</h3>
     ${quiet && html`<p class="dim">Nothing landed, nothing was decided without you, and nothing failed.</p>`}
-    <${Kind} title="Landed" of=${landed} rest=${`/p/${p.id}/activity`} line=${(r) => html`${ticket(r.ticket)} ${r.title}`} />
-    <${Kind} title="Decided without you" of=${decided} rest=${`/p/${p.id}/decisions`} line=${(r) => html`${r.ticket && html`${ticket(r.ticket)} `}${r.what} <span class="dim">by ${r.by}${r.overturned ? ', overturned since' : ''}</span>`} />
-    <${Kind} title="Failed" cls="c-trouble" of=${failed} rest=${`/p/${p.id}/activity`} line=${(r) => html`${r.ticket && html`${ticket(r.ticket)} `}${r.why}`} />
+    <${Kind} title="Landed" of=${landed} rest=${`/p/${p.id}/history/finished`} line=${(r) => html`${ticket(r.ticket)} ${r.title}`} />
+    <${Kind} title="Decided without you" of=${decided} rest=${`/p/${p.id}/history/decisions`} line=${(r) => html`${r.ticket && html`${ticket(r.ticket)} `}${r.what} <span class="dim">by ${r.by}${r.overturned ? ', overturned since' : ''}</span>`} />
+    <${Kind} title="Failed" cls="c-trouble" of=${failed} rest=${`/p/${p.id}/history/wrong`} line=${(r) => html`${r.ticket && html`${ticket(r.ticket)} `}${r.why}`} />
     <${Kind} title="Waits for you now" cls="c-bronze" of=${waits} rest=${`/p/${p.id}/board`} line=${(r) => html`${r.ticket && html`${ticket(r.ticket)} `}${r.what}`} />
   </article>`;
 }
