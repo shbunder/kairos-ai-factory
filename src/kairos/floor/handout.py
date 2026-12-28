@@ -2,6 +2,8 @@
 gets the place is the one furthest below its share of the pie (see `shares.py`), by what its sessions have
 cost."""
 
+from datetime import UTC, datetime
+
 from kairos import needs, projects, shares, tickets
 from kairos.errors import Refused
 from kairos.floor import rules
@@ -20,21 +22,44 @@ HALF_LIFE = 3 * DAY  # use is what sessions cost, and it halves for every three 
 LOOKBACK = 30 * DAY  # older use weighs less than a thousandth: it is not counted
 TURNS = 10  # a project's usual cost is the mean of its last sessions that cost something
 UNIT = 1.0  # what a session costs when nothing has cost anything yet: work under way still counts
+# Until KAI-288, of 22 December 2026, a session's whole cost was added again each time it was resumed. One
+# that began before this moment may stand far too high. It is the end of that day: the repair was installed
+# after it was made, and at which hour is not known here.
+COUNTED_ONCE = datetime(2026, 12, 23, tzinfo=UTC).timestamp()
 CLEARLY = 10  # points below its share from which a project is told why it gets less
 
 
-def _usual(store: Store) -> tuple[dict[str, float], float]:
+def _by_role(store: Store) -> dict[str, float]:
+    """What a session of each role usually cost since costs are counted once: the mean over all projects."""
+    rows = store.all(
+        'SELECT role, AVG(cost) AS mean FROM sessions WHERE project IS NOT NULL AND costed = 1 AND cost > 0'
+        ' AND started >= ? GROUP BY role',
+        COUNTED_ONCE,
+    )
+    return {row['role']: row['mean'] for row in rows}
+
+
+def _cost(row: Row, by_role: dict[str, float]) -> float:
+    """What a session counts for. One from before costs were counted once cost at most what is kept, so it
+    counts for no more than its role usually cost since. With no such session of its role yet, it counts as
+    kept."""
+    if row['started'] >= COUNTED_ONCE:
+        return row['cost']
+    return min(row['cost'], by_role.get(row['role'], row['cost']))
+
+
+def _usual(store: Store, by_role: dict[str, float]) -> tuple[dict[str, float], float]:
     """What a session of each project usually costs, and what it is when a project has no such sessions yet:
     the
     mean over all projects, or a unit when nothing has cost anything."""
     rows = store.all(
-        "SELECT project, cost FROM sessions WHERE project IS NOT NULL AND state IN ('ended', 'failed')"
-        ' AND cost > 0 ORDER BY updated DESC LIMIT 2000'
+        'SELECT project, role, cost, started FROM sessions WHERE project IS NOT NULL'
+        " AND state IN ('ended', 'failed') AND cost > 0 ORDER BY updated DESC LIMIT 2000"
     )
     by: dict[str, list[float]] = {}
     for row in rows:
         if len(by.setdefault(row['project'], [])) < TURNS:
-            by[row['project']].append(row['cost'])
+            by[row['project']].append(_cost(row, by_role))
     every = [cost for costs in by.values() for cost in costs]
     fallback = sum(every) / len(every) if every else UNIT
     return {p: sum(costs) / len(costs) for p, costs in by.items()}, fallback
@@ -45,10 +70,11 @@ def use(store: Store, at: float | None = None) -> dict[str, float]:
     days
     since it was last updated. A session under way counts with its project's usual cost."""
     at = now() if at is None else at
-    usual, fallback = _usual(store)
+    by_role = _by_role(store)
+    usual, fallback = _usual(store, by_role)
     marks = ', '.join('?' * len(AT_WORK))
     rows = store.all(
-        'SELECT project, cost, costed, updated, state FROM sessions WHERE project IS NOT NULL'  # noqa: S608 - only marks
+        'SELECT project, role, cost, costed, started, updated, state FROM sessions WHERE project IS NOT NULL'  # noqa: S608 - only marks
         f' AND (updated > ? OR state IN ({marks}))',
         at - LOOKBACK,
         *AT_WORK,
@@ -59,7 +85,7 @@ def use(store: Store, at: float | None = None) -> dict[str, float]:
         weight = 0.5 ** (max(0.0, at - row['updated']) / HALF_LIFE)
         out[project] = out.get(project, 0.0)
         if row['costed']:
-            out[project] += row['cost'] * weight
+            out[project] += _cost(row, by_role) * weight
         elif row['state'] not in AT_WORK:  # no cost known (a place outside a machine): its usual cost counts
             out[project] += usual.get(project, fallback) * weight
         if row['state'] in AT_WORK:

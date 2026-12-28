@@ -138,6 +138,9 @@ Kairos picks the machine of every session. Only the owner asks for one, and only
 on the bar changes the two projects beside it, and the number in a project's row moves the others in proportion. A
 free place goes to the project furthest below its share; one with no work that fits leaves it to the others. A
 project at 0% is paused: nothing starts there by itself until *Resume* gives it an equal part.
+What a project used is what its sessions cost, halved for every three days since. A session that began before 23
+December 2026 may have been counted too high, so there it counts for no more than sessions of its role usually cost
+since; the session itself still shows the cost that was kept (`_cost` in `src/kairos/floor/handout.py`).
 
 Each time a place is free, Kairos goes through these steps in order, and the first that decides it stands
 (`src/kairos/floor/place.py`):
