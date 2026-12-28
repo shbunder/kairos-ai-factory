@@ -193,7 +193,7 @@ Then open a project on the page, and start a ticket on it, to see that work goes
 | `agents` | Which coding agents may work for this machine: `["claude-code"]` unless you say otherwise. Add `"claude-cloud"` to offer Claude's cloud through this machine: Kairos picks the machine for a session that runs in Claude's cloud, through a machine with `claude-cloud` (see *Where work runs* in how-it-works.md). Nothing is switched on by default |
 | `room` | How many sessions at once. One that waits for you does not count, up to this same number of them |
 | `horae` | How many of those may be sessions on a schedule, the Horae. 1 when the line is not there |
-| `root` | Where the clones and folders go, `~/kairos` unless you say otherwise. Only one runner works on a root at a time: a second one on it says so, waits a minute for the first to end, then stops, and leaves the first one's sessions alone. Two roots on one machine are two runners |
+| `root` | Where the clones and folders go, `~/kairos` unless you say otherwise. Only one runner works on a root at a time: a second one on it says so, waits a minute for the first to end, then stops, and leaves the first one's sessions alone. `kairos runner --wait` waits for as long as it takes, as the launch agent on a Mac does. Two roots on one machine are two runners |
 | `name`, `kind` | Another name for the machine; `server`, `laptop` or `computer` |
 | `[headers]` | Sent with every call, for a door in front of the hub |
 | `[environment]` | Given to the coding agent, like `ANTHROPIC_API_KEY` to use an API key instead of a Claude plan |
@@ -236,14 +236,13 @@ Only this file on the machine sets the list: the hub and a project cannot.
 
 A session can do on a machine what its user can. The guide above gives the runner a user of its own, which can read neither your files nor the hub's.
 
-On a Mac, run `kairos runner` in a terminal, or from a launch agent. Let its output go to a file, so that what it says is still there when the window is closed:
+On a Mac the runner is started by a launch agent: see *On a Mac: the runner from a launch agent* below. To run it by hand instead, let its output go to a file, so that what it says is still there when the window is closed:
 
 ```sh
-mkdir -p ~/Library/Logs
-kairos runner >> ~/Library/Logs/kairos-runner.log 2>&1
+kairos runner --log ~/Library/Logs/kairos-runner.log
 ```
 
-The window then shows nothing; `tail -f ~/Library/Logs/kairos-runner.log` in another one shows what the runner says, and Ctrl-C in the first one stops it. The file is added to at every start and never made smaller: delete it now and then, while the runner is stopped. In a launch agent, name that file as both `StandardOutPath` and `StandardErrorPath`, with its whole path: `~` does not work there.
+The window then shows nothing; `tail -f ~/Library/Logs/kairos-runner.log` in another one shows what the runner says, and Ctrl-C in the first one stops it. At 5 MB the file is moved aside to `kairos-runner.log.1`, in place of the one before, and a new one is begun: the two together never hold much more than 10 MB.
 
 A runner that does write to a window goes on when the window takes no more text. Lines that find no room are lost, and it says how many once the window takes text again.
 
@@ -263,6 +262,56 @@ A machine that reaches GitHub with an SSH key, while the project gives an `https
 A project whose `https` address asks for a sign-in gets the credential helper that the owner's `~/.gitconfig` names for that address (`git config --global credential.helper ...`, or `gh auth setup-git` for GitHub). The runner hands that helper to git. Of the rest of the file it uses only the ignore file it names, and only for a folder it copies files into. Without a helper that works there, the project is refused, and its address must be an ssh one (`git@`) with an ssh key. A session can write `~/.gitconfig` too: it runs as the user of the runner.
 
 A machine that starts sessions in Claude's cloud needs `tmux` (`sudo apt install tmux`, `brew install tmux`). Nothing else does. Only a machine whose `runner.toml` lists `"claude-cloud"` under `agents` is offered there: the page does not show the cloud for any other, and only you, on that machine, decide to add it.
+
+## On a Mac: the runner from a launch agent
+
+A launch agent is how a Mac starts a program for one user: launchd starts the runner when you log in, and again when it ends by a fault. A runner that you stop on purpose stays stopped. **It starts at log-in, not before**: a Mac that was restarted and waits at its log-in screen has no runner, so no work is done on it until somebody logs in. Under *Users & Groups* in the System Settings you can let the Mac log in by itself after a restart (not while FileVault is on), if that suits you; that choice is yours.
+
+### Set it up
+
+In a terminal of the user that runs the runner, after `kairos join`, and where `claude`, `git` and `uv` work (`command -v claude git uv` shows all three):
+
+```sh
+kairos launch-agent
+```
+
+It writes `~/Library/LaunchAgents/kairos.runner.plist` and starts the runner at once. From then on:
+
+- **Its environment.** A launch agent does not read the shell's files, so it is given the `PATH` of the terminal you ran this in, and the names of that terminal that say where certificates and settings are, when they are set there: `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `KAIROS_RUNNER`, `LANG`, `LC_ALL`, `LC_CTYPE` and the `XDG_` folders. Another name goes along with `--env NAME`, once per name. It refuses when `git`, `kairos` or a coding agent the runner may use is not on that `PATH`. Install a program somewhere else later, and run `kairos launch-agent` again.
+- **Never a key.** The machine's key stays in `runner.toml`, where the runner reads it. A name that looks like a secret (with `KEY`, `TOKEN`, `SECRET`, `PASS`, `CREDENTIAL`, `AUTH` or `COOKIE` in it), a value that holds the machine's key, and an address with a name or password in it are refused. A key a project needs goes in `[environment]` of `runner.toml`.
+- **The SSH agent.** `SSH_AUTH_SOCK` is not written down: launchd gives the runner the SSH agent of each log-in itself. A runner whose push needs it names it in `pass_env`, as above.
+- **Its output** goes to `~/Library/Logs/kairos-runner.log`, never to a window. At 5 MB it is moved aside to `kairos-runner.log.1`, in place of the one before. `tail -f ~/Library/Logs/kairos-runner.log` shows what it says.
+- **Never two runners.** A runner that you started by hand keeps its folder. The one of the launch agent then says once, in its log, that another runner holds this folder, and waits; it starts when the other one ends. It is not started again and again.
+- **After a fault**, such as a crash, launchd starts it again, at most once every 30 seconds. A runner that cannot start at all, as when its key was refused, is started again at that pace too: its log says why.
+- **Awake.** A Mac that is idle goes to sleep, and its runner with it. `kairos launch-agent --awake` keeps the Mac from sleeping for being idle for as long as the runner runs, also when no session is at work (`caffeinate -i`). It is off unless you ask for it. Closing the lid of a laptop still puts it to sleep.
+
+To change any of this, run `kairos launch-agent` again with what you want: it replaces the agent, and starts the runner again.
+
+### Stop it, and start it again
+
+```sh
+launchctl kill TERM gui/$(id -u)/kairos.runner    # stops the runner; it stays stopped until you start it, or log in again
+launchctl kickstart gui/$(id -u)/kairos.runner    # starts it again
+```
+
+The runner closes its sessions first, which can take some seconds; launchd gives it 40. Sessions at work go on where they were when it is back.
+
+### Upgrade it
+
+```sh
+uv tool upgrade kairos
+launchctl kickstart -k gui/$(id -u)/kairos.runner    # ends the runner of before and starts the new one
+```
+
+### Take it away
+
+```sh
+kairos launch-agent --remove
+```
+
+It stops the runner, waits for it to end and removes `~/Library/LaunchAgents/kairos.runner.plist`. The log stays; delete `~/Library/Logs/kairos-runner.log*` yourself if you want it gone.
+
+`--label NAME` sets up, or takes away, a second launch agent beside it, with a log of its own name: for a try with another `runner.toml` (set `KAIROS_RUNNER` in the terminal before you run it), without touching the runner you have.
 
 ## Moving an install of today over, and the way back
 
@@ -499,10 +548,10 @@ A Kairos that plain `uv tool install` made has no folder of its own. The first i
 
 Do not run `uv tool upgrade kairos` or `uv tool install` for Kairos on the hub. uv writes `~/.local/bin/kairos` itself, and it would move the link to its own folder without the checks above. Use `make install`.
 
-Then, on every other machine, `uv tool upgrade kairos`, and start its runner again: `systemctl --user restart kairos-runner`, or on a Mac stop it with Ctrl-C and run `kairos runner`. A machine gets no work until it speaks the same protocol as the hub: the number `PROTOCOL` in `src/kairos/__init__.py`. A machine of another commit with the same number works. The first page shows which version each runner has, and shows a machine that is refused with the sentence that says which side is behind: the machine, with the command to run there, or the factory. The hub never updates a machine: you do. A runner that says no protocol number, from before the number was in it, works only with a hub of the same version, and a runner that says only the count of its version is the same as a hub with that count.
+Then, on every other machine, `uv tool upgrade kairos`, and start its runner again: `systemctl --user restart kairos-runner`, or on a Mac `launchctl kickstart -k gui/$(id -u)/kairos.runner` (see *On a Mac* above). A machine gets no work until it speaks the same protocol as the hub: the number `PROTOCOL` in `src/kairos/__init__.py`. A machine of another commit with the same number works. The first page shows which version each runner has, and shows a machine that is refused with the sentence that says which side is behind: the machine, with the command to run there, or the factory. The hub never updates a machine: you do. A runner that says no protocol number, from before the number was in it, works only with a hub of the same version, and a runner that says only the count of its version is the same as a hub with that count.
 
 
-At the step to the version that holds a root for its runner, see that the runner from before has ended (`systemctl --user status kairos-runner` shows it stopped, or on a Mac the terminal is back at its prompt) before you start a new one by hand: a runner from before keeps no hold on its root, so a new one cannot wait for it. A runner that finds its root held by another one says so and stops; under the service it tries again on its own, so it starts once the other one has ended.
+At the step to the version that holds a root for its runner, see that the runner from before has ended (`systemctl --user status kairos-runner` shows it stopped, or on a Mac `launchctl print gui/$(id -u)/kairos.runner` says `not running`) before you start a new one by hand: a runner from before keeps no hold on its root, so a new one cannot wait for it. A runner that finds its root held by another one says so and stops; under the service it tries again on its own, so it starts once the other one has ended.
 
 The plugin in Claude Code is apart from that, and does not renew itself. On each machine where you connected Claude Code, this line brings the newest one. It needs no key, and Kairos need not be installed there:
 

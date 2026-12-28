@@ -242,6 +242,7 @@ class Runner:
         self._results: dict[str, Row] = {}  # a command's outcome, from its run to its report
         self._resending: set[str] = set()  # the commands whose outcome is sent again until the hub hears it
         self.over = threading.Event()
+        self.wait: float | None = None  # how long it waits for a root another runner holds: None is hold.WAIT
         self._reports = threading.Lock()  # one at a time, so an older look never comes after a newer one
         self._turns: dict[str, threading.Lock] = {}
         self._thrown: dict[str, Running] = {}  # whose folder goes when their program ended
@@ -959,7 +960,7 @@ class Runner:
         """Until `over`. The agents stop with it; the hub lets them go on when the runner is back. The root is
         this runner's from before anything in it is touched, until this returns."""
         # a runner that is alive keeps the root: another one refuses, or waits for this one to end
-        lock = hold(self.config.root, stop=self.over)
+        lock = hold(self.config.root, self.wait, stop=self.over)
         try:
             self._run()
         finally:

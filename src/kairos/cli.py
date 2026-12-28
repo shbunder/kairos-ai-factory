@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import getpass
+import math
 import signal
 import sys
 import threading
@@ -16,7 +17,7 @@ from kairos import __version__
 from kairos.backup import copy_to
 from kairos.errors import Refused
 from kairos.hub import Server, make_hub
-from kairos.runner import config, output
+from kairos.runner import config, hold, launch_agent, output
 from kairos.runner.agents import agents
 from kairos.runner.connect import connect as connect_agents
 from kairos.runner.run import Runner
@@ -103,11 +104,23 @@ def _connect(address: str) -> None:
     print(f'Connected to {address}. Every session you open here from now on reaches the factory.')
 
 
-def runner(_: argparse.Namespace) -> None:
-    output.never_waits()  # first: also a refusal is said through it
+def runner(args: argparse.Namespace) -> None:
+    if args.log:
+        output.into_log(args.log)
+    output.never_waits(args.log)  # first: also a refusal is said through it
     worker = Runner(config.read(config.config_path()))
+    if args.wait:
+        worker.wait = math.inf
+    asked = threading.Event()  # it was asked to end: its end is no fault, also while it waits for its root
+
+    def end(*_: object) -> None:
+        asked.set()
+        worker.over.set()
+
     for how in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(how, lambda *_: worker.over.set())
+        signal.signal(how, end)
+    if args.awake:
+        launch_agent.keep_awake()
     refused: list[Refused] = []
 
     def work() -> None:
@@ -120,8 +133,15 @@ def runner(_: argparse.Namespace) -> None:
     main.start()
     while main.is_alive():
         main.join(0.5)
-    if refused:
+    if refused and not (asked.is_set() and refused[0].said == hold.REFUSED):
         raise refused[0]
+
+
+def launch(args: argparse.Namespace) -> None:
+    if args.remove:
+        print(launch_agent.remove(args.label))
+    else:
+        print(launch_agent.set_up(args.label, args.awake, tuple(args.env)))
 
 
 def backup(args: argparse.Namespace) -> None:
@@ -182,7 +202,30 @@ def build() -> argparse.ArgumentParser:
     one.set_defaults(do=connect)
 
     one = commands.add_parser('runner', help='do the work on this machine')
+    one.add_argument(
+        '--wait', action='store_true',
+        help='when another runner works on its folder, wait for that one to end instead of a minute',
+    )  # fmt: skip
+    one.add_argument(
+        '--log', type=Path, help='write to this file, never to a window; at 5 MB it is moved aside to FILE.1'
+    )
+    one.add_argument('--awake', action='store_true', help='on a Mac: keep it from sleeping while this runs')
     one.set_defaults(do=runner)
+
+    one = commands.add_parser(
+        'launch-agent',
+        help='on a Mac: start the runner at every log-in of this user, and again after a fault',
+    )
+    one.add_argument('--awake', action='store_true', help='keep the Mac from sleeping while the runner runs')
+    one.add_argument(
+        '--env', action='append', default=[], metavar='NAME',
+        help='a name of this environment the runner gets too, besides PATH and those of certificates',
+    )  # fmt: skip
+    one.add_argument(
+        '--label', default=launch_agent.LABEL, help='another launch agent, with a log of its own'
+    )
+    one.add_argument('--remove', action='store_true', help='stop it and take it away; its log stays')
+    one.set_defaults(do=launch)
     return top
 
 
