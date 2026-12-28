@@ -45,7 +45,7 @@ def _for_builder(settings: Row, ticket: Row) -> str:
 def _judges_branch(step: Row) -> bool:
     """A command that judges the ticket's own branch. One that moves a branch, or runs in a copy of another,
     is no check of it."""
-    return step['kind'] == 'command' and step['where'] == 'ticket' and not step['to']
+    return step['kind'] == 'command' and step['where'] == 'ticket' and not step.get('to')
 
 
 def _named(all_: list[str]) -> str:

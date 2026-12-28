@@ -84,6 +84,13 @@ def test_a_builder_leaves_the_whole_check_to_the_command_after_it(store: Store, 
     assert 'only the tests of what you changed, and the linter' in text
 
 
+def test_a_command_saved_without_a_branch_to_move_judges_the_ticket(store: Store, project: str) -> None:
+    """`to` may be left out in the settings, as `change_project` can save it."""
+    _set(store, {k: v for k, v in COMMAND.items() if k != 'to'})
+    _, text = _start(store)
+    assert LEAVES in text and OWN not in text
+
+
 @pytest.mark.parametrize(
     'after',
     [
