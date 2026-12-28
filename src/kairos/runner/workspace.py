@@ -169,6 +169,9 @@ _HELPERS: dict[
 SIGN_IN_WORDS = ('terminal prompts disabled', 'could not read Username', 'Authentication failed')
 
 
+PAST = 200  # the most commits a turn's end names of its folder: enough to know a push of this session by
+
+
 def git_dir_of(folder: Path) -> Path:
     """The git folder the runner owns for `folder`: never the `.git` in it, which a session can write. A
     clone's is its own `.git`; a worktree's is the folder its clone keeps for it, found by where the clone's
@@ -189,14 +192,17 @@ def git_words(folder: Path) -> list[str]:
     return ['git', '--git-dir', str(git_dir_of(folder)), '--work-tree', str(folder)]
 
 
-def commit_of(folder: Path) -> str:
-    """The commit a session's folder stands on now, read through the runner's own git folder for it. Empty
-    for a folder the runner does not keep, or when git cannot say."""
+def past_of(folder: Path) -> list[str]:
+    """The commit a session's folder stands on now, and after it the commits it builds on, the newest PAST at
+    most: read through the runner's own git folder for it. Empty for a folder the runner does not keep, or
+    when git cannot say."""
     try:
         words = git_words(folder)
     except Refused:
-        return ''
-    return machine.ask(*words, 'rev-parse', '--verify', '-q', 'HEAD^{commit}', folder=folder, env=git_env())
+        return []
+    return machine.ask(
+        *words, 'rev-list', f'--max-count={PAST}', 'HEAD', '--', folder=folder, env=git_env()
+    ).split()
 
 
 # The variables by which git is given configuration in its environment: COUNT, and KEY_n and VALUE_n. The

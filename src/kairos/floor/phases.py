@@ -181,9 +181,9 @@ def _progress(raw: Row, state: str) -> Row:
     the owner was asked about it; `why`: the failure's sentence; `failed_on`: the commit of the last failure;
     `how`: THIRD or UNABLE; `tried`: when somebody last chose for it: what could not run before that no longer
     counts; `person`: the owner's question about the landing's commit, and whether its answer was judged
-    (KAI-318). `seen`: the commit the machines named for the branch when the step's result came on another
-    one, as when they had not yet reported the push (KAI-357): the branch at it is no new commit. `void`: the
-    commit of the step's result and the newer commit that made it void, until a step passes again.
+    (KAI-318). `seen`: the commit the machines named for the branch when the step's result came on one that
+    builds on it, as when they had not yet reported the push (KAI-357): the branch at it is no new commit.
+    `void`: the commit of the step's result and the other commit that made it void, until a step passes again.
     """
     fresh = raw.get('state') == state
     return {
@@ -212,9 +212,9 @@ def progress_of(store: Store, project: str, key: str, state: str) -> Row:
 
 def _progress_now(store: Store, project: str, key: str, state: str) -> Row:
     """The progress of the ticket in `state`, kept up to date: when the branch has a commit the step's result
-    did not come on, the results of the phase are void and it starts again at its first step. The commit the
-    machines named when the result came (`seen`) is no new one: they may report a push later than its agent
-    hands its result in. Once they name the result's own commit, any other is new."""
+    did not come on, the results of the phase are void and it starts again at its first step. An older
+    commit the machines named when the result came (`seen`) is no new one: they may report a push later than
+    its agent hands its result in. Once they name the result's own commit, any other is new."""
     raw = _read(store, project, key)
     progress = _progress(raw, state)
     branch = store.one('SELECT branch FROM tickets WHERE project = ? AND key = ?', project, key)
@@ -419,6 +419,15 @@ def settle(store: Store) -> None:
         )
 
 
+def told_past(store: Store, one: Row, past: Any) -> None:
+    """The commits that the commit of a session's folder builds on, as its machine tells them at a turn's end.
+    Kept is the one the machines name for its branch now, when it is among them: then they have not reported
+    the session's push yet. Any other commit is somebody else's, and makes the result void (`_step_done`)."""
+    head = _head(store, one['project'], one)
+    builds_on = head if type(past) is list and head in past else ''
+    store.set('sessions', {'id': one['id']}, builds_on=builds_on)
+
+
 def step_ended(store: Store, one: Row) -> bool:
     """An agent's session on a ticket is over: what it handed in is the result of the ticket's step, when
     that step is an agent (KAI-316). A result that could not run is tried again by the sessions instead.
@@ -452,7 +461,9 @@ def _step_handed(store: Store, project: str, key: str, kept: Row) -> bool:
     if projects.steps_of(spec)[_current(store, project, {'key': key, **row}, spec)]['kind'] != 'agent':
         return False
     ok = kept['outcome'] == 'success'
-    _step_done(store, project, key, row['state'], ok, kept['summary'], kept['report'], kept['commit_sha'])
+    said = (kept['summary'], kept['report'], kept['commit_sha'])
+    one = store.one('SELECT builds_on FROM sessions WHERE id = ?', kept['session'])
+    _step_done(store, project, key, row['state'], ok, *said, older=one['builds_on'] if one else '')
     return ok
 
 
@@ -492,12 +503,13 @@ def _judged(store: Store, row: Row, ok: bool, sentence: str, output: str, *, lan
 
 
 def _step_done(
-    store: Store, project: str, key: str, state: str, ok: bool, sentence: str, output: str, commit: str
-) -> None:
+    store: Store, project: str, key: str, state: str, ok: bool, sentence: str, output: str, commit: str,
+    *, older: str = '',
+) -> None:  # fmt: skip
     """A step of the ticket's phase is over, on `commit`. A step that succeeded: the next one goes on, or
     after the last the ticket goes on. A step that failed: the ticket goes back to the state the phase names,
     with the report; the third failure of the phase is handed to the orchestrator, and the ticket stays where
-    it is.
+    it is. `older`: a commit the machines may still name for the branch, as `commit` builds on it.
     """
     raw = store.one('SELECT state, branch FROM tickets WHERE project = ? AND key = ?', project, key)
     if raw is None or raw['state'] != state:
@@ -519,7 +531,8 @@ def _step_done(
             store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
         if progress['at'] + 1 < len(steps):
             head = _head(store, project, {'branch': raw['branch']})
-            seen = head if commit and head != commit else ''
+            # Only a commit known to be older is no new one. Any other makes this result void at once.
+            seen = head if commit and head != commit and head in (older, progress['seen']) else ''
             progress.update(at=progress['at'] + 1, commit=commit, seen=seen, void={})
             store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
             store.tell(project, 'tickets')

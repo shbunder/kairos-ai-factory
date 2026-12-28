@@ -60,8 +60,12 @@ def _turn(tmp_path: Path, repo: Path, agent: ClaudeCode) -> tuple[Row, str]:
 def test_the_end_of_a_turn_says_the_commit_of_the_sessions_folder(tmp_path: Path, repo: Path) -> None:
     turn, commit = _turn(tmp_path, repo, Turns())
     assert turn['commit'] == commit
+    # And the commits it builds on: the hub knows by them an older commit of the branch from a newer one.
+    assert turn['past'] == git(tmp_path / 'A' / 'thing' / 'work' / 'story--T-1', 'rev-list', 'HEAD').split()
+    assert len(turn['past']) > 1 and turn['past'][0] == commit
 
 
 def test_a_session_that_works_elsewhere_says_no_commit_of_this_folder(tmp_path: Path, repo: Path) -> None:
     turn, _ = _turn(tmp_path, repo, Elsewhere())
     assert 'commit' not in turn
+    assert turn['past']  # its folder has the branch as it was fetched

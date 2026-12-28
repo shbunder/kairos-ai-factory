@@ -585,10 +585,9 @@ def _same_role_again(here: Scene, wish: Wish, last: Row) -> Reason:
     if last['outcome'] == results.SUCCESS and void:
         return Reason(
             LEFT_UNDONE,
-            f'Its last {wish.role} handed in success on commit {void["commit"][:7]}, and its step passed.'
-            f' Then the branch got commit {void["head"][:7]}: that result is void, as the steps run again on'
-            f' a new commit. Kairos starts no second {wish.role} by itself: the owner or the orchestrator'
-            ' starts it.',
+            f'Its last {wish.role} handed in success on commit {void["commit"][:7]}, but its branch is at'
+            f' commit {void["head"][:7]}: that result is void, as the steps run again on a new commit.'
+            f' Kairos starts no second {wish.role} by itself: the owner or the orchestrator starts it.',
         )
     return Reason(
         LEFT_UNDONE,

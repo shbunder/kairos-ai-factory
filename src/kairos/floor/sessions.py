@@ -809,6 +809,8 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             results.hold(store, id, news['result'])  # the last turn's result: written when the session ends
         if 'commit' in news and one['state'] not in OVER:
             results.told_commit(store, id, news['commit'])  # what its result counts for, once it ends
+        if news.get('state') in ('turn', 'idle') and one['state'] not in OVER:
+            phases.told_past(store, one, news.get('past'))  # whether its branch is only behind it
         _hear_settled(store, one, news)
         state, waiting = _hear_away(store, one, news), _words(news.get('waiting'))
         if state == 'turn':

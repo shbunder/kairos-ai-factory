@@ -4,6 +4,8 @@ the step is not made void by it. A commit that comes after the session is over s
 and a check runs on the commit the result names.
 """
 
+import pytest
+
 from kairos import PROTOCOL, projects, tickets, tickets_write
 from kairos.floor import jobs, phases, results, rules, sessions, shared
 from kairos.floor.scene import Scene, Wish
@@ -30,7 +32,7 @@ CHECK = {
 }
 # As on KAI-356: the builder, then the project's check, in one phase.
 FLOW = {'building': {'steps': [{'kind': 'agent'}, CHECK], 'back': 'building'}}
-OLD, NEW, LATER = 'b1e7bf4a' * 5, 'a0811ed7' * 5, 'c0ffee00' * 5
+OLD, NEW, LATER, FIRST = 'b1e7bf4a' * 5, 'a0811ed7' * 5, 'c0ffee00' * 5, 'f1257000' * 5
 
 
 def _project(store: Store) -> None:
@@ -51,7 +53,7 @@ def _project(store: Store) -> None:
     store.set('tickets', {'project': 'thing', 'key': 'T-1'}, branch='story/T-1')
 
 
-TIMES = {OLD: 1, NEW: 2, LATER: 3}  # when each was committed
+TIMES = {OLD: 1, FIRST: 2, NEW: 3, LATER: 4}  # when each was committed
 
 
 def _seen(store: Store, commit: str) -> None:
@@ -63,12 +65,15 @@ def _seen(store: Store, commit: str) -> None:
     )  # fmt: skip
 
 
-def _build(store: Store, commit: str) -> str:
-    """A builder hands in success, and its turn ends: its machine says the commit its folder has then."""
+def _build(store: Store, commit: str, *, meanwhile: str = '', past: tuple[str, ...] = (NEW, OLD)) -> str:
+    """A builder hands in success, and its turn ends: its machine says the commit its folder has then, and the
+    commits that one builds on (`past`). `meanwhile`: what the machine reports of the branch as it works."""
     id = sessions.start(store, OWNER, 'thing', 'T-1', machine='box')['id']
     sessions.heard(store, 'box', id, {'state': 'working'})
+    if meanwhile:
+        _seen(store, meanwhile)
     results.finish(store, Who('agent', shared.session(store, id)['name'], 'thing', id), 'success', 'Built.')
-    sessions.heard(store, 'box', id, {'state': 'idle', 'commit': commit})
+    sessions.heard(store, 'box', id, {'state': 'idle', 'commit': commit, 'past': list(past)})
     assert shared.session(store, id)['state'] == 'ended'
     return id
 
@@ -136,6 +141,54 @@ def test_a_commit_pushed_after_the_session_is_over_makes_the_result_void_and_the
     assert why is not None and why.rule == rules.LEFT_UNDONE
     assert 'did not hand it on' not in why.text
     assert NEW[:7] in why.text and LATER[:7] in why.text and 'void' in why.text
+
+
+def _void(store: Store) -> None:
+    phases.tick(store)
+    assert tickets.get(store, 'thing', 'T-1')['phase_steps']['at'] == 0
+    assert not _commands(store)  # no check on a commit that is not the branch's newest
+    assert tickets.get(store, 'thing', 'T-1')['state'] == 'building'
+
+
+def test_a_commit_somebody_else_pushed_before_the_session_is_over_makes_the_result_void(
+    store: Store, project: str
+) -> None:
+    _project(store)
+    _seen(store, OLD)
+    _build(store, NEW, meanwhile=LATER)  # the machine reports it while the builder still works
+    _void(store)
+    why = _builder_held(store)
+    assert why is not None and 'did not hand it on' not in why.text
+    assert NEW[:7] in why.text and LATER[:7] in why.text and 'void' in why.text
+
+
+def test_a_commit_somebody_else_made_earlier_and_pushed_meanwhile_makes_the_result_void_too(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(TIMES, LATER, 1)  # its time says older; the builder's commit does not build on it
+    _project(store)
+    _seen(store, OLD)
+    _build(store, NEW, meanwhile=LATER)
+    _void(store)
+
+
+def test_an_earlier_push_of_the_builder_itself_does_not_make_its_result_void(
+    store: Store, project: str
+) -> None:
+    _project(store)
+    _seen(store, OLD)
+    # Its first push is reported while it works, its second one is not yet.
+    _build(store, NEW, meanwhile=FIRST, past=(NEW, FIRST, OLD))
+    _check_runs_on(store, NEW)
+
+
+def test_a_machine_that_does_not_say_what_its_commit_builds_on_gets_no_benefit_of_the_doubt(
+    store: Store, project: str
+) -> None:
+    _project(store)
+    _seen(store, OLD)
+    _build(store, NEW, past=())
+    _void(store)
 
 
 def test_a_builder_that_passed_its_step_did_not_leave_its_ticket(store: Store, project: str) -> None:

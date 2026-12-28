@@ -121,12 +121,15 @@ class Running:
         """Reports to the hub. A turn that ends says the commit its folder stands on then: the hub counts the
         session's result for it, not for the commit the machine last reported of its branch, which can be
         older than what the session pushed (KAI-357). Not of a session that works outside this machine: its
-        result names its own commit."""
-        if news.get('state') in ('turn', 'idle') and not getattr(self.agent, 'far', False):
-            from kairos.runner.workspace import commit_of  # here: workspace imports this module
+        result names its own commit. `past`: that commit and those it builds on, by which the hub knows an
+        older commit of the branch from one that somebody else pushed."""
+        if news.get('state') in ('turn', 'idle'):
+            from kairos.runner.workspace import past_of  # here: workspace imports this module
 
-            if commit := commit_of(self.order.folder):
-                news = {**news, 'commit': commit}
+            if past := past_of(self.order.folder):
+                news = {**news, 'past': past}
+                if not getattr(self.agent, 'far', False):
+                    news['commit'] = past[0]
         return self._tell(id, news)
 
     @property
