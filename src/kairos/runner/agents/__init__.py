@@ -61,7 +61,7 @@ class Heard:
     asked: list[str] = field(default_factory=list)  # the same names: it waits for the answers to these now
     answered: list[str] = field(default_factory=list)  # and it has the answers to these
     ended: bool = False  # it was asked to stop, and it did
-    result: dict[str, Any] = field(default_factory=dict)  # a cloud session's result, or why it has none
+    result: dict[str, Any] = field(default_factory=dict)  # a cloud session's result or findings, or why none
 
 
 class CodingAgent(Protocol):

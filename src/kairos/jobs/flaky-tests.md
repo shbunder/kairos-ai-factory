@@ -8,6 +8,7 @@ minutes: 45
 cost: 2
 findings: 2
 needs:
+board: yes
 ---
 Tests that failed and then passed while the code stayed the same.
 
