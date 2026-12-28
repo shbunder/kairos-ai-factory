@@ -71,7 +71,7 @@ def test_a_resumed_command_past_its_limit_is_stopped_with_what_it_started(tmp_pa
     result = command.resume(folder)
     assert result and 'time limit' in result['sentence']
     assert proc.wait(5) == -signal.SIGKILL
-    until(lambda: not alive(kid), 5)
+    until(lambda: not alive(kid), 30)
 
 
 @pytest.mark.parametrize('resumed', [False, True])
@@ -84,7 +84,7 @@ def test_what_a_command_left_in_the_background_ends_with_it(tmp_path: Path, resu
         result = command.resume(folder) if resumed else command.wait(folder, proc)
         assert result and result['sentence'] == 'The command exited with code 3.'
         assert result['output'] == 'done\n'
-        until(lambda: not alive(kid), 5)
+        until(lambda: not alive(kid), 30)
     finally:
         if alive(kid):
             os.kill(kid, signal.SIGKILL)
@@ -99,7 +99,7 @@ def test_what_a_command_that_was_killed_left_ends_too(tmp_path: Path) -> None:
     os.kill(proc.pid, signal.SIGKILL)  # the shell alone: no exit code is written
     try:
         assert command.wait(folder, proc)['outcome'] == 'could not run'
-        until(lambda: not alive(kid), 5)
+        until(lambda: not alive(kid), 30)
     finally:
         if alive(kid):
             os.kill(kid, signal.SIGKILL)

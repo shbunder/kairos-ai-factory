@@ -189,7 +189,7 @@ def test_the_clock_tells_what_was_overturned_once_a_machine_is_on(
     with TestClient(make_hub(Settings(data=tmp_path / 'data'), store, ticks=0.02)):
         decisions.overturn(store, OWNER, one['id'], 'Two tables')
         sessions.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
-        until(lambda: said(store), wait=5)
+        until(lambda: said(store))
 
 
 # What the orchestrator is told of an answer

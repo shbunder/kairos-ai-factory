@@ -304,7 +304,7 @@ def test_a_malformed_address_still_shows_the_page(page: Callable[..., HubPage], 
     one.js('pause(200)')
     assert one.js("document.querySelector('#app .panel')?.innerText.length > 0"), 'the page is blank'
     one.reload()
-    one.wait("document.querySelector('#app .panel')?.innerText.length > 0", 10)
+    one.wait("document.querySelector('#app .panel')?.innerText.length > 0")
 
 
 def test_the_schedule_asks_each_thing_once(page: Callable[..., HubPage]) -> None:

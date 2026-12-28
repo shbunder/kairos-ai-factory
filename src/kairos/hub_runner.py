@@ -21,6 +21,8 @@ from kairos.hub_common import LONGEST_ASK, Json, _runner
 from kairos.store import Row, Store, now
 from kairos.who import Who
 
+ANSWER_WAIT = 20.0  # seconds one call for the owner's answer stays open; the session then asks again
+
 
 class Takes:
     """Per machine, the one call for work that counts. A runner that starts (hello) or asks again gives up the
@@ -153,8 +155,8 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/hook/permission/{id}')
     async def answer(id: str, request: Request) -> Row:
-        """Waits up to twenty seconds for the owner's answer. The session asks again until there is one."""
-        until = time.monotonic() + 20
+        """Waits a while (ANSWER_WAIT) for the owner's answer. The session asks again until there is one."""
+        until = time.monotonic() + ANSWER_WAIT
         while True:
             after = store.count
             who = await asyncio.to_thread(door.who, request)  # its key may have ended while it waited

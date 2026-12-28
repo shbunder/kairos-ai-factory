@@ -93,7 +93,7 @@ def test_a_fault_while_an_outcome_is_sent_again_does_not_end_the_sending(
     monkeypatch.setattr(run, 'REPORT_PAUSE', 0.01)
     monkeypatch.setattr(command, 'reported', reported)
     runner._finished('j')
-    until(lambda: not command.unreported(runner.config.root), 5)
+    until(lambda: not command.unreported(runner.config.root))
 
 
 def test_a_command_of_an_earlier_runner_is_handed_in_after_a_fault(

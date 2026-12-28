@@ -20,7 +20,12 @@ window.type = (el, text) => {
 window.button = (text) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === text);
 window.field = (text) => [...document.querySelectorAll('.lab')]
   .find((l) => l.firstElementChild.textContent.trim() === text)?.querySelector('input, textarea, select');
-window.pause = (ms = 60) => new Promise((done) => setTimeout(done, ms));
+// The page takes up what changed after its next frame, which on a busy machine may come later than `ms`:
+// so two frames as well, or two seconds where none is drawn.
+window.frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+window.drawn = () => frame().then(frame);
+window.after = (ms) => new Promise((done) => setTimeout(done, ms));
+window.pause = async (ms = 60) => { await after(ms); await Promise.race([drawn(), after(2000)]); };
 """
 
 
@@ -63,19 +68,19 @@ class HubPage(Browser):
     def _load(self, path: str) -> None:
         self.js('window.old = true')
         self.send('Page.navigate', url=self.address + path)
-        self.wait('!window.old && document.readyState === "complete"', 15)
+        self.wait('!window.old && document.readyState === "complete"')
 
     def reload(self) -> None:
         """Loads the page again where it stands. What the test asks next, the new page answers: a longer
         question to the old one would be cut off as it goes."""
         self.js('window.old = true')
         self.send('Page.reload')
-        self.wait('!window.old && document.readyState === "complete"', 15)
+        self.wait('!window.old && document.readyState === "complete"')
 
     def open(self, path: str, shows: str = '.frame') -> None:
         """Loads the page at `path` and waits for what it shows."""
         self._load(path)
-        self.wait(f'document.querySelector({json.dumps(shows)})', 15)
+        self.wait(f'document.querySelector({json.dumps(shows)})')
 
     def go(self, path: str, shows: str) -> None:
         """Goes on to `path` as a click on a link does: the page is not loaded again."""
