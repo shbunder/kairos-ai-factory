@@ -188,13 +188,13 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .now { display: flex; align-items: flex-start; gap: 32px; padding: 0 16px; margin-bottom: 40px; } .now .answer { flex: none; height: 36px; padding: 0 16px; margin-top: 6px; border-radius: 9px; }
 .home .asks, .home .first { margin: 0 0 40px; }
 .news { min-height: 28px; } .news svg { display: inline; vertical-align: -2px; margin-left: 4px; } .news:hover { color: var(--text); }
-.news-of { list-style: none; padding: 4px 0 0; } .news-of a { display: block; padding: 4px 0; overflow-wrap: anywhere; } .news-of a:hover .dim { color: var(--text); } .news-of b, .home .name { font-weight: 600; }
+.news-of { list-style: none; padding: 4px 0 0; } .asks > .news-of { padding: 4px 14px 0; } .news-of a { display: block; padding: 4px 0; overflow-wrap: anywhere; } .news-of a:hover .dim { color: var(--text); } .news-of b, .home .name { font-weight: 600; }
 .floor.divided { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 24px; align-items: start; }
 .rows { display: grid; gap: 8px; align-content: start; }
 .proj-heads, .cells { display: grid; grid-template-columns: 286px 176px minmax(0, 1fr) minmax(0, 1.1fr); column-gap: 12px; padding: 0 14px 0 16px; } .proj-heads { padding-bottom: 6px; }
 .proj { border-radius: 10px; padding: 12px 0; transition: background .15s; } .proj:hover, .proj.open { background: color-mix(in srgb, var(--text) 4%, transparent); }
 .who-is { display: flex; gap: 12px; align-self: start; } .who-is .hue { margin-top: 8px; } .who-is > span { display: grid; gap: 2px; } .who-is .name { font-size: 16px; line-height: 26px; overflow-wrap: anywhere; }
-.says { overflow-wrap: anywhere; } .proj:not(.open) .says { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.says { overflow-wrap: anywhere; } .proj:not(.open) .says:not(.still) { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .cell { display: grid; gap: 2px; align-content: start; width: 100%; } .figure { display: flex; align-items: center; gap: 14px; min-height: 28px; } .figure b { font-size: 24px; line-height: 28px; font-weight: 500; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 .figure .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } .cell { position: relative; }
 .cell .line { display: flex; gap: 5px; } .cell .line > :nth-child(2) { flex: none; } a.cell:hover .line, .add:hover, .work:hover .dim { color: var(--text); } .question:hover, .for-you:hover .line { text-decoration: underline; text-underline-offset: 2px; }

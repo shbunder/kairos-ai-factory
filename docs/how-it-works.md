@@ -221,8 +221,9 @@ once.
 It answers two questions: does everything move, and does something wait for you. Every word on it comes from plain code
 in the page and the hub's own records; no model writes any (`src/kairos/web/js/stands.js`).
 
-- **The headline** is the first of these that holds: what waits for your answer, what stands still, who is at work,
-  nothing. *Answer* opens the questions under it.
+- **The headline** is the first of these that holds: what waits for you (a question, or an open ticket given to you),
+  what stands still, who is at work, nothing. *Answer* opens the questions under it, and
+  names those tickets.
 - **A row for each project** has one sentence that says how it stands (a standstill with its cause, below), and then the
   open tickets, who is at work and what is for you. It opens in its place and shows the rest. A paused project is one
   line at the end.

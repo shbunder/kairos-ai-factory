@@ -20,8 +20,13 @@ def yesterday(store: Store, project: str) -> Row:
 
 def counted(store: Store, project: str) -> Row:
     """How many there were of each kind, for the one line on the home page."""
-    day = _day(store, project, projects.get(store, project)['settings'])
-    return {kind: len(rows) if isinstance(rows, list) else rows for kind, rows in day.items()}
+    whole = yesterday(store, project)
+    return {kind: len(rows) if isinstance(rows, list) else rows for kind, rows in whole.items()}
+
+
+def given(store: Store, project: str) -> list[Row]:
+    """The open tickets that are given to the owner: they wait for the owner as a question does."""
+    return _given(store, project, projects.get(store, project)['settings'])
 
 
 def _day(store: Store, project: str, settings: Row) -> Row:
@@ -138,12 +143,16 @@ def _waits(store: Store, project: str, settings: Row) -> list[Row]:
     asked = store.all(
         'SELECT ticket, question FROM asks WHERE project = ? AND answered IS NULL ORDER BY at', project
     )
+    return [{'ticket': row['ticket'], 'what': _line(row['question'])} for row in asked] + _given(
+        store, project, settings
+    )
+
+
+def _given(store: Store, project: str, settings: Row) -> list[Row]:
     closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
-    given = store.all(
+    rows = store.all(
         'SELECT key, title, state FROM tickets WHERE project = ? AND assignee = ? ORDER BY position, key',
         project,
         crew.OWNER['id'],
     )
-    return [{'ticket': row['ticket'], 'what': _line(row['question'])} for row in asked] + [
-        {'ticket': row['key'], 'what': _line(row['title'])} for row in given if row['state'] not in closed
-    ]
+    return [{'ticket': row['key'], 'what': _line(row['title'])} for row in rows if row['state'] not in closed]

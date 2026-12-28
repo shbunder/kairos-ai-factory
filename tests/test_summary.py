@@ -183,6 +183,7 @@ def test_a_member_gets_no_summary(people: People, project: str) -> None:
     web = people.invite('bob', thing='member')
     (one,) = web.get('/api/overview').json()['projects']
     assert one['yesterday'] is None
+    assert one['given'] == []
     assert web.get('/api/projects/thing/yesterday').status_code == 403
 
 
@@ -191,12 +192,34 @@ def test_the_overview_counts_what_the_owner_can_open(hub: Hub, project: str) -> 
     move(hub.store, 'T-1', 'done', NOON)
     decide(hub.store, 'Use one table', NOON)
     (one,) = hub.web.get('/api/overview').json()['projects']
-    assert one['yesterday'] == {'day': '2026-12-23', 'landed': 1, 'decided': 1, 'failed': 0}
+    assert one['yesterday'] == {'day': '2026-12-23', 'landed': 1, 'decided': 1, 'failed': 0, 'waits': 0}
     whole = hub.web.get('/api/projects/thing/yesterday').json()
     assert whole['landed'] == [{'ticket': 'T-1', 'title': 'Work T-1'}]
 
 
 # The page
+
+
+@needs_chromium
+def test_a_ticket_given_to_the_owner_is_told_on_a_quiet_day(
+    store: Store, project: str, address: str, chromium: Chromium
+) -> None:
+    """No question, and nothing happened the day before: the ticket still waits, and every way leads to it."""
+    ticket(store, 'T-1', assignee='@owner')
+    move(store, ticket(store, 'T-2', assignee='@owner'), 'done', BEFORE)  # closed: it waits no more
+    page = HubPage(chromium, address, store, 1440)
+    try:
+        page.open('/', '.news')
+        assert page.js('document.querySelector("h1").textContent') == 'One ticket waits for you'
+        assert page.js('document.querySelector("a.for-you").getAttribute("href")') == '/p/thing/board/T-1'
+        page.js('document.querySelector(".news").click()')
+        page.wait('document.querySelector(".news-of a")')
+        assert page.js('document.querySelector(".news-of a").textContent').endswith('1 for you now')
+        page.js('document.querySelector(".news-of a").click()')
+        page.wait('document.querySelector(".yesterday .c-bronze")')
+        assert 'Work T-1' in page.js('document.querySelector(".yesterday").innerText')
+    finally:
+        page.close()
 
 
 @needs_chromium
@@ -217,7 +240,7 @@ def test_all_of_yesterday_is_reached_from_the_home_page(
         page.js('document.querySelector(".news").click()')
         page.wait('document.querySelector(".news-of a")')
         assert page.js('document.querySelector(".news-of a").textContent').endswith(
-            '7 tickets finished, 1 failed, 1 decided without you'
+            '7 tickets finished, 1 failed, 1 decided without you, 1 for you now'
         )
         page.js('document.querySelector(".news-of a").click()')
         page.wait('document.querySelector(".yesterday")')

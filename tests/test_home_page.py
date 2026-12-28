@@ -61,6 +61,55 @@ def test_the_headline_is_what_matters_most(browser: Opens) -> None:  # noqa: F81
     assert head(page) == 'Nothing waits for you'
 
 
+def test_a_ticket_given_to_you_waits_as_a_question_does(browser: Opens) -> None:  # noqa: F811
+    page = browser(1440, 900)
+    given = [{'ticket': 'T-8', 'what': 'Buy the domain'}, {'ticket': 'T-9', 'what': 'Sign the contract'}]
+    bakery = project('Bakery', 0, {'ready': 3}, given=given)
+    show(page, overview([bakery], sessions=[session('bakery', 'Work')]))
+    assert head(page) == 'Two tickets wait for you'
+    assert page.js('document.querySelector(".answer")') is None  # there is no question to answer
+    assert cells(page, 'Bakery')[2] == '2 for youBuy the domainand 1 more'
+    show(page, overview([bakery], asks=[ask('bakery', 'May it?')]))
+    assert head(page) == 'Three things wait for you'
+    assert cells(page, 'Bakery')[2] == '3 for youMay it?and 2 more'
+    press(page, '.answer')  # all three are there, as the headline says
+    assert page.js("document.querySelectorAll('article.ask').length") == 1
+    assert page.js("[...document.querySelectorAll('.news-of a')].map((a) => a.textContent)") == [
+        'Bakery Buy the domain',
+        'Bakery Sign the contract',
+    ]
+    press(page, '.answer')
+    press(page, '.who-is')
+    told = page.js(
+        "[...document.querySelectorAll('.rest .question')]"
+        ".map((a) => [a.getAttribute('href'), a.textContent])"
+    )
+    assert told == [
+        [None, 'May it?'],
+        ['/p/bakery/board/T-8', 'Buy the domain'],
+        ['/p/bakery/board/T-9', 'Sign the contract'],
+    ]
+
+
+def test_the_line_under_the_headline_goes_with_it_during_the_first_steps(browser: Opens) -> None:  # noqa: F811
+    page = browser(1440, 900)
+    steps = 'Each one opens when the one before it is done'
+    show(page, overview([]))
+    assert head(page) == 'Three first steps' and steps in page.js(TEXT)
+    show(page, overview([], sessions=[session(None, 'Work')]))
+    assert head(page) == 'One session is at work' and steps not in page.js(TEXT)
+
+
+@pytest.mark.parametrize('width,height', SIZES)
+def test_the_cause_of_a_standstill_is_whole_in_a_closed_row(browser: Opens, width: int, height: int) -> None:  # noqa: F811
+    page = browser(width, height)
+    show(page, factory(5))
+    says = "document.querySelector('.proj[aria-label=Atlas] .says')"
+    assert page.js(
+        f'{says}.scrollHeight <= {says}.clientHeight + 1 || getComputedStyle({says}).display === "inline"'
+    )
+
+
 def test_a_question_that_is_not_for_this_person_is_not_counted(browser: Opens) -> None:  # noqa: F811
     page = browser(1440, 900)
     show(page, overview([project('Bakery', 0, {'ready': 1})], asks=[ask('bakery', 'Yes?', yours=False)]))

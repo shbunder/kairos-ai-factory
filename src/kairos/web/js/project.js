@@ -24,9 +24,12 @@ export function Project({ p, most, sessions, machines, asks, told, division, sho
   const busy = sessions.filter((s) => atWork(s, machines));
   const count = p.counts.backlog + p.counts.active;
   const week = p.glance?.finished_week || 0;
-  const more = asks.length - 1;
-  const forYou = asks.length > 0 && html`<button type="button" class="cell for-you" onClick=${() => show(asks[0].id)}><span class="figure"><b class="c-bronze">${asks.length}</b><span class="word c-bronze"> for you</span></span>
-    ${!open && html`<span class="line"><span class="cut">${asks[0].question}</span>${more > 0 && html`<span class="dim">and ${more} more</span>`}</span>`}</button>`;
+  const given = p.given || []; // the tickets that are given to you: they wait as a question does
+  const waits = asks.length + given.length;
+  const inYours = waits > 0 && html`<span class="figure"><b class="c-bronze">${waits}</b><span class="word c-bronze"> for you</span></span>
+    ${!open && html`<span class="line"><span class="cut">${asks.length ? asks[0].question : given[0].what}</span>${waits > 1 && html`<span class="dim">and ${waits - 1} more</span>`}</span>`}`;
+  const forYou = waits > 0 && (asks.length ? html`<button type="button" class="cell for-you" onClick=${() => show(asks[0].id)}>${inYours}</button>`
+    : html`<a class="cell for-you" href=${`/p/${p.id}/board/${given[0].ticket}`}>${inYours}</a>`);
   const rest = open && html`<${Rest} p=${p} sessions=${sessions} busy=${busy} machines=${machines} asks=${asks} show=${show} told=${told}>
     ${paused ? html`<button type="button" class="btn" aria-label=${`Resume ${p.name}`} onClick=${() => save(resume(shares, p.id))}>Resume</button>`
       : told && working(shares).length > 1 && html`<button type="button" class="btn quiet" aria-label=${`Pause ${p.name}`} title="It then starts nothing by itself" onClick=${() => save(give(shares, p.id, 0))}>Pause</button>`}<//>`;
@@ -36,7 +39,7 @@ export function Project({ p, most, sessions, machines, asks, told, division, sho
     <div class="cells"><button class="who-is" ...${toggle}><i class="hue"></i><span><b class="name dim">${p.name}</b><span class="says dim">Paused. It starts nothing by itself.</span></span></button>${forYou}</div>${rest}</section>`;
   return html`<section class="proj ${open ? 'open' : ''}" aria-label=${p.name} ...${row}>
     <div class="cells">
-      <button class="who-is" ...${toggle}><i class=${`hue ${hue(p)}`}></i><span><b class="name">${p.name}</b><span class="says dim"><${Stands} p=${p} busy=${busy.length > 0} /></span></span></button>
+      <button class="who-is" ...${toggle}><i class=${`hue ${hue(p)}`}></i><span><b class="name">${p.name}</b><span class=${`says dim ${p.standstill ? 'still' : ''}`}><${Stands} p=${p} busy=${busy.length > 0} /></span></span></button>
       ${count > 0 ? html`<a class="cell" href=${`/p/${p.id}/board`}><span class="figure"><b>${count}</b><span class="word dim"> open</span><${Days} days=${p.glance?.finished_days} most=${most} /></span>${week > 0 && html`<span class="line dim">${week} finished in 7 days</span>`}</a>` : html`<span></span>`}
       ${busy.length > 0 ? html`<a class="cell" href=${`/p/${p.id}/sessions`}><span class="figure"><b>${busy.length}</b><span class="word dim"> at work</span><i class="meander" aria-hidden="true" style=${`width:${12 * Math.min(WAVES, busy.length)}px`}></i></span>
         ${!open && html`<span class="line dim"><span class="cut">${about(busy[0])}</span>${busy.length > 1 && html`<span>and ${busy.length - 1} more</span>`}</span>`}</a>` : html`<span></span>`}
@@ -44,7 +47,7 @@ export function Project({ p, most, sessions, machines, asks, told, division, sho
     </div>${rest}</section>`;
 }
 
-// The rest of a row, under its cells: the tickets by state, everything at work, every question.
+// The rest of a row, under its cells: the tickets by state, everything at work, everything for you.
 function Rest({ p, sessions, busy, machines, asks, show, told, children }) {
   const states = (p.glance?.states || []).filter((s) => s.n > 0 && s.column !== 'closed').reverse();
   const { done = 0, dropped = 0 } = p.glance || {};
@@ -55,7 +58,7 @@ function Rest({ p, sessions, busy, machines, asks, show, told, children }) {
       <div class="acts"><a class="btn" href=${`/p/${p.id}/board`}>Open the board</a>${children}</div></div>
     <ul>${states.map((s) => html`<li key=${s.id}>${s.title} ${s.n}</li>`)}${done > 0 && html`<li class="dim">${done} finished in all</li>`}${dropped > 0 && html`<li class="dim">${dropped} dropped</li>`}</ul>
     <div class="part-of">${[...busy, ...quiet].map((s) => html`<${Work} key=${s.id} s=${s} machines=${machines} />`)}</div>
-    <div class="part-of">${asks.map((a) => html`<button type="button" class="question" key=${a.id} onClick=${() => show(a.id)}>${a.question}</button>`)}
+    <div class="part-of">${asks.map((a) => html`<button type="button" class="question" key=${a.id} onClick=${() => show(a.id)}>${a.question}</button>`)}${(p.given || []).map((g) => html`<a class="question" key=${g.ticket} href=${`/p/${p.id}/board/${g.ticket}`}>${g.what}</a>`)}
       ${alone > 0 && html`<a class="dim" href=${`/p/${p.id}/decisions`}>${alone} decided without ${p.role === 'owner' ? 'you' : 'the owner'} in 7 days</a>`}</div>
   </div>`;
 }

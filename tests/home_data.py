@@ -52,13 +52,14 @@ def project(name: str, number: int = 0, n: dict[str, int] | None = None, **more:
         'role': 'owner',
         'glance': glance,
         'yesterday': day(),
+        'given': [],
         'standstill': None,
         **more,
     }
 
 
-def day(landed: int = 0, decided: int = 0, failed: int = 0) -> dict[str, Any]:
-    return {'day': '2026-12-23', 'landed': landed, 'decided': decided, 'failed': failed}
+def day(landed: int = 0, decided: int = 0, failed: int = 0, waits: int = 0) -> dict[str, Any]:
+    return {'day': '2026-12-23', 'landed': landed, 'decided': decided, 'failed': failed, 'waits': waits}
 
 
 def session(project: str | None, about: str, n: int = 1, **more: Any) -> dict[str, Any]:

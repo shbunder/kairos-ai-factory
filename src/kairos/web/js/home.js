@@ -49,13 +49,17 @@ export function Home({ overview }) {
   const most = Math.max(1, ...projects.flatMap((p) => p.glance?.finished_days || []));
   const outside = live.filter((s) => !projects.some((p) => p.id === s.project));
   const still = listed.filter((p) => p.standstill);
+  const given = listed.flatMap((p) => p.given || []);
+  // The first steps have the headline only when nothing else does; the line under it goes with the headline.
+  const first = showSteps && !(asks.length || given.length || still.length || busy.length);
   const on = machines.filter((m) => m.on).length;
   const small = !machines.length ? 'No machine has joined yet.' : `${on} of ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'} on.`;
   return html`<div class="scroll home"><div class="page">
-    <header class="now"><div><h1>${headline({ asks, still, busy, first: showSteps })}</h1>
-        ${showSteps ? html`<p class="dim">Each one opens when the one before it is done. Kairos ticks each one by itself.</p>` : projects.some((p) => p.yesterday) ? html`<${News} projects=${listed} />` : html`<p class="dim">${small}</p>`}</div>
+    <header class="now"><div><h1>${headline({ asks, given, still, busy, first })}</h1>
+        ${first ? html`<p class="dim">Each one opens when the one before it is done. Kairos ticks each one by itself.</p>` : projects.some((p) => p.yesterday) ? html`<${News} projects=${listed} />` : html`<p class="dim">${small}</p>`}</div>
       ${cards.length > 0 && html`<button type="button" class="btn ${asks.length ? 'main-act' : 'quiet'} answer" aria-expanded=${String(answering)} onClick=${() => { setAnswering(!answering); setWanted(null); }}>${asks.length ? 'Answer' : 'Your last answers'}</button>`}</header>
-    ${answering && cards.length > 0 && html`<div class="asks" ref=${list}>${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} where=${projects.find((p) => p.id === a.project)?.name} />`)}</div>`}
+    ${answering && cards.length > 0 && html`<div class="asks" ref=${list}>${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} where=${projects.find((p) => p.id === a.project)?.name} />`)}
+      ${given.length > 0 && html`<ul class="news-of" aria-label="Tickets given to you">${listed.flatMap((p) => (p.given || []).map((g) => html`<li key=${`${p.id} ${g.ticket}`}><a href=${`/p/${p.id}/board/${g.ticket}`}><b>${p.name}</b> <span class="dim">${g.what}</span></a></li>`))}</ul>`}</div>`}
     ${showSteps && html`<${FirstSteps} steps=${steps} project=${projects[0]} />`}
     ${(!showSteps || projects.length > 0) && html`<div class="floor ${divides ? 'divided' : ''}">
       <section class="rows" aria-label="Projects">

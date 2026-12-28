@@ -7,10 +7,13 @@ const number = (n) => WORDS[n] || String(n);
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
 // The one headline. What waits for you comes first, then what stands still, then what moves: the first that holds.
-export function headline({ asks, still, busy, first }) {
-  if (asks.length) {
-    const what = asks.every((a) => a.kind !== 'permission') ? 'question' : 'thing';
-    return `${number(asks.length)} ${asks.length === 1 ? `${what} waits` : `${what}s wait`} for you`;
+// `given`: the open tickets that are given to you.
+export function headline({ asks, given, still, busy, first }) {
+  const waits = asks.length + given.length;
+  if (waits) {
+    const questions = asks.every((a) => a.kind !== 'permission');
+    const what = !asks.length ? 'ticket' : questions && !given.length ? 'question' : 'thing';
+    return `${number(waits)} ${waits === 1 ? `${what} waits` : `${what}s wait`} for you`;
   }
   if (still.length) return still.length === 1 ? `${still[0].name} stands still` : `${number(still.length)} projects stand still`;
   if (busy.length) return `${number(busy.length)} ${busy.length === 1 ? 'session is' : 'sessions are'} at work`;
@@ -41,10 +44,11 @@ function backlogWords(glance) {
 }
 
 // What the day before brought, in words, from how many of each there were. `quiet`: what is said when nothing was.
-export const dayWords = ({ landed, decided, failed }) => [
+export const dayWords = ({ landed, decided, failed, waits }) => [
   landed && `${many(landed, 'ticket')} finished`,
   failed && `${failed} failed`,
   decided && `${decided} decided without you`,
+  waits && `${waits} for you now`,
 ].filter(Boolean).join(', ');
 
 // The same of all projects together: what was finished, and what went wrong. The rest is one press away.
