@@ -135,6 +135,16 @@ def _sure(store: Store) -> float:
     return row['at'] if row is not None else _at(store)
 
 
+def up_for(store: Store) -> float:
+    """For how long the hub has been at work without a gap: since it started, or since its machine woke up.
+    0 when it woke up just now and no beat said so yet. What was heard before that says nothing of now. With
+    no beat kept at all, nothing says it was ever away."""
+    row = store.one('SELECT at, back FROM clock_beat WHERE id = 1')
+    if row is None:
+        return now()
+    return 0.0 if now() - row['at'] > GAP else now() - row['back']
+
+
 class _Lost(Exception):
     """The database rolled the whole change back under a failing statement (a full disk does that), so nothing
     of the change stands. `error` is the error of that statement: the true one."""
@@ -385,7 +395,7 @@ def beat(store: Store, first: bool = False) -> None:
             for id in sorted(ids):
                 one = states.get(id)
                 _lose(store, id, last, at, one, alive=_running(one))
-            store.run('UPDATE clock_beat SET at = ? WHERE id = 1', at)
+            store.run('UPDATE clock_beat SET at = ?, back = ? WHERE id = 1', at, at)
             return
         ids = _candidates(store)
         states = _states(store, ids)

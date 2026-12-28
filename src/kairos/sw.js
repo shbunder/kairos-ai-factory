@@ -4,20 +4,24 @@
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 
-// Every message shows a notice: a browser that gets a message without one stops sending.
+// Every message shows a notice: a browser that gets a message without one stops sending. A browser that knows
+// declarative push shows the message and opens its address by itself. Where it asks this script too, `navigate`
+// keeps it so: on an iPhone the tap below is not heard while the app is still open in the background.
 self.addEventListener('push', (event) => {
-  const news = event.data ? event.data.json() : {};
+  const news = (event.data && event.data.json().notification) || {};
+  const url = new URL(news.navigate || '/', self.location.origin).href;
   event.waitUntil(self.registration.showNotification(news.title || 'Kairos', {
     body: news.body || '',
     tag: news.tag || 'kairos',
-    data: { url: news.url || '/' },
+    navigate: url,
+    data: { url },
   }));
 });
 
-// A tap opens the page of the project, in the window that is open, or a new one.
+// A tap opens the question, in the window that is open, or a new one.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = new URL(event.notification.data.url, self.location.origin).href;
+  const { url } = event.notification.data;
   event.waitUntil((async () => {
     const open = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))[0];
     if (!open) return self.clients.openWindow(url);

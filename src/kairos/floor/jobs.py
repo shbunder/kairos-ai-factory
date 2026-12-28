@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable
 from kairos import crew, hearing, projects, screens, spoken, tickets
 from kairos.errors import missing
 from kairos.floor import commands, phases
-from kairos.floor.machines import is_installing, machines, refused_by
+from kairos.floor.machines import is_installing, machines, refused_by, seen_again
 from kairos.floor.place import _running_agent, let_on
 from kairos.floor.runs import RUN_RULE
 from kairos.floor.sessions import _over, _said_after, cleared, end
@@ -35,6 +35,7 @@ def take(
     with store.change():
         if not mine():
             return out
+        seen_again(store, name)
         store.set('machines', {'id': name}, seen=now())  # whoever asks for work is on
         let_on(store, name)
         held = is_installing(store, name)  # an install holds it: nothing new starts there until it is done

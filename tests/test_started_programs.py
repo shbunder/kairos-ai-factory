@@ -24,7 +24,7 @@ from test_git_folders import made_project
 
 import kairos.runner as runner_package
 from kairos.errors import Refused
-from kairos.runner import reading, workspace
+from kairos.runner import launch_agent, reading, workspace
 from kairos.runner.agents import Order
 from kairos.runner.agents.claude_cloud import ClaudeCloud, Screen, Shown
 from kairos.runner.agents.claude_code import ClaudeCode
@@ -374,6 +374,29 @@ def test_connect_runs_claude_in_the_persons_own_environment(stands: Stands) -> N
     assert all('SSH_AUTH_SOCK' in env for env in seen)
 
 
+def test_the_launch_agent_runs_launchctl_in_the_persons_own_environment(stands: Stands) -> None:
+    """`kairos launch-agent` is run by the person at the Mac, in their own environment: it hands their launch
+    agent to their launchd. This road proves the person's environment is the one."""
+    stands.add('launchctl')
+
+    launch_agent._launchctl('print', 'gui/501/kairos.made-up', quiet=True)
+
+    seen = stands.wait('launchctl')
+    assert all('SSH_AUTH_SOCK' in env for env in seen)
+
+
+def test_awake_runs_caffeinate_in_the_runners_own_environment(stands: Stands) -> None:
+    """`kairos runner --awake` keeps the Mac awake for as long as the runner lives: caffeinate gets the
+    runner's own environment, and runs no code of a session or a project."""
+    stands.add('caffeinate')
+
+    launch_agent.keep_awake()
+
+    seen = stands.wait('caffeinate')
+    assert all('SSH_AUTH_SOCK' in env for env in seen)
+    launch_agent._awake.pop().wait(10)
+
+
 # Every place under src/kairos/runner that starts a program, by file and function: how it is chosen, the road
 # test that starts it, and the reason for the runner's own. The road tests above are the proof of each.
 PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
@@ -417,6 +440,16 @@ PLACES: dict[tuple[str, str], tuple[str, str, str]] = {
         'test_the_runners_own_git_in_a_session_folder_keeps_the_runners_environment',
         'Facts of the machine and of its clones. The two looks at Claude pass the list at their call sites, '
         'and test_the_runner_looks_at_claude_with_what_a_session_is_given proves it.',
+    ),
+    ('launch_agent.py', '_launchctl'): (
+        OWN,
+        'test_the_launch_agent_runs_launchctl_in_the_persons_own_environment',
+        'Run by the person at the Mac (`kairos launch-agent`), for the launch agent of that user.',
+    ),
+    ('launch_agent.py', 'keep_awake'): (
+        OWN,
+        'test_awake_runs_caffeinate_in_the_runners_own_environment',
+        'Keeps the Mac awake while the runner lives; it runs nothing of a session or a project.',
     ),
     ('agents/claude_code.py', '_plugin'): (
         OWN,

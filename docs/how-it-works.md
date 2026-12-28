@@ -235,6 +235,16 @@ three times at most in one phase of the ticket; then the orchestrator is woken w
 itself. A sign-in, a used-up plan, a wrong setting or a failure the session reported itself is never tried again by
 Kairos (`src/kairos/floor/rules.py`).
 
+A session that hangs is named, from what its runner last reported (`stuck` in `src/kairos/floor/sessions.py`):
+*silent* when it is at work and said no line for 45 minutes (`SILENT` in `src/kairos/__init__.py`, not a setting),
+with the step its last line shows and when that began, since it may still run; *gone* when its machine went off with it at work. One
+that waits for a person is never named. The time it waited, was cut off by a restart, worked outside its machine, or
+its machine was off or asleep, is no silence: that counts from when it is back. When the hub itself was away, as
+after a restart, no session is named gone in its first minute: each machine first gets the time to call in. Being named changes nothing by itself:
+the page puts Stop and Message beside it, and the orchestrator is told once. A program that says nothing for the same time after its input was
+closed is ended by its runner, and its ticket says so. One whose permission question is open is not ended, and its
+silence counts from the answer. The session is then over, or failed when it was in a turn.
+
 ## The orchestrator
 
 The orchestrator is a Claude Code session with its own role: one per project, with one log. Only the owner talks to
@@ -247,7 +257,8 @@ list.
 
 It is woken only when the owner turned `coordinator` on. Then a new ticket, a session that failed or stopped
 without handing its ticket on, a close the hub refused, a ticket that only it or the owner starts again (*stuck*),
-a built ticket whose work is already on the main branch as the machines see it (told to close it), and what a
+a built ticket whose work is already on the main branch as the machines see it (told to close it), a session
+that is silent or gone (see above), and what a
 person did or said wake it. Each of these is named once for each time its reason comes. The
 ordinary course of the work does not: a session that moves a ticket, starts, ends, comments or asks you does not
 wake the orchestrator. With `coordinator` off nothing starts by itself. Nobody is woken by a builder that stops or by a reviewer whose result sends a ticket back to Building: the ticket and its comment wait on the board for the owner or for the orchestrator the owner starts. What it hears is built in `src/kairos/spoken.py`, with the owner's words last, whole
@@ -460,7 +471,7 @@ gets no command, and its page says that it must be upgraded.
 
 A ticket shows its time as working, checks, waiting for you, and held for a place or a machine that is away (`src/kairos/clock.py`). Time while the hub was off is shown as not measured, never guessed. Pages a project brings are made with the kairos-sdk (`docs/kairos-sdk.md`); the look is in `docs/page-design.md`.
 
-**Notices on the owner's devices.** A question or a permission that holds a worker's session up is sent, once, by web push to each device whose owner switch is on, while it is still open (`src/kairos/push.py`). Nothing else is sent: not a question of the orchestrator, not one Kairos asks itself. An ask answered before its push went out is not sent. The hub calls the browser's push service, never a machine. On an iPhone the page must first be added to the Home Screen. The switch shows what the hub holds: the page asks the hub when it opens and when it is shown again, and a device the hub does not hold (never turned on, or dropped by its push service) is switched off there. A member has no switch, so a member's device gets the page's own notice. On a device where push is off, the open page gives its own notice of a new question while it is in the background, and gives none where push is on, so nothing is shown twice (`web/js/told.js`).
+**Notices on the owner's devices.** A question or a permission that holds a session up, and every question of an orchestrator, is sent, once, by web push to each device whose owner switch is on (`src/kairos/push.py`). Nothing else is sent: not what an orchestrator says otherwise, not what Kairos itself tells or asks. The hub tries for a day, while the ask is still open: at every round in the first five minutes, then once a minute. The push service keeps it a day for a device that is off. An ask answered before its push went out is not sent. A tap on the notice opens that question. The message is a declarative one, with the whole address of the question (from `KAIROS_ADDRESS`), so the browser opens it by itself; a browser that does not know those leaves it to the page's script (`src/kairos/sw.js`). The hub calls the browser's push service, never a machine. On an iPhone the page must first be added to the Home Screen. The switch shows what the hub holds: the page asks the hub when it opens and when it is shown again, and a device the hub does not hold (never turned on, or dropped by its push service) is switched off there. A member has no switch, so a member's device gets the page's own notice. On a device where push is off, the open page gives its own notice of a new question while it is in the background, and gives none where push is on, so nothing is shown twice (`web/js/told.js`).
 
 Each open ticket is at work, waits for something named, is with the orchestrator, or is with the owner, and its page line says which. A ticket with none of these is shown as a fault of Kairos (`_why_nobody`, `src/kairos/floor/board.py`).
 

@@ -147,6 +147,8 @@ CREATE TABLE IF NOT EXISTS push_devices (
   made REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS push_sent (
   ask TEXT NOT NULL, device TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (ask, device));
+CREATE TABLE IF NOT EXISTS push_tried (  -- the last try of one that its push service has not taken yet
+  ask TEXT NOT NULL, device TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (ask, device));
 CREATE TABLE IF NOT EXISTS push_key (
   id INTEGER PRIMARY KEY CHECK (id = 1), private TEXT NOT NULL, public TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS search
@@ -299,6 +301,11 @@ GROWN = (
     # Of one on a schedule: when its line was due, and why it waited, when it started. NULL: not due.
     ('sessions', 'was_due', 'REAL'),
     ('sessions', 'waited', "TEXT NOT NULL DEFAULT ''"),
+    # When it last came to work, or back to it, as after a wait, a restart or a time its machine was off:
+    # silence counts from here at the earliest (`stuck` in floor/sessions.py). 0: not since this is kept.
+    ('sessions', 'at_work', 'REAL NOT NULL DEFAULT 0'),
+    # Since when the hub is at work without a gap (`clock.up_for`). 0: not since this is kept.
+    ('clock_beat', 'back', 'REAL NOT NULL DEFAULT 0'),
     # Of a line of the schedule that is a command (KAI-282), not a role. `commands`: one a line, run from top
     # to
     # bottom on one commit. `branch`: the branch they run in; '' is the project's. `starts`: 'time' (at its

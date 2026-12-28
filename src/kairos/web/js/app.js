@@ -62,15 +62,19 @@ function Activity({ project }) {
   return html`<div class="head"><h1>What happened</h1></div><div class="scroll"><div class="page" style="max-width:820px">${data ? html`<${Happened} list=${data} keys base=${`/p/${project.id}`} />` : html`<${Problem} error=${error} />`}</div></div>`;
 }
 
-function Asks({ asks, answered }) {
+// `asked`: the question the address names, as a notice on a phone does (push.py). It is opened and brought into view.
+function Asks({ asks, answered, asked }) {
   const [open, set] = useState(false);
   const shown = useRef([]); // a card answered here keeps its place until the project is left (see stays.js)
   const cards = stays(shown.current, asks, answered);
   shown.current = cards;
+  const list = useRef(null);
+  useEffect(() => { if (!asked) return; if (cards.some((a) => a.id === asked)) set(true); else toast.say('That question no longer waits for you.'); }, [asked]);
+  useEffect(() => { const card = open && asked && [...list.current.children].find((one) => one.dataset.ask === asked); if (card) { card.scrollIntoView({ block: 'start' }); card.focus({ preventScroll: true }); } }, [open, asked]);
   if (!cards.length) return null;
   const line = asks.length === 0 ? 'Your answer is in' : asks.length === 1 ? asks[0].question : `${asks.length} things wait for you: ${asks[0].question}`;
   return html`<div class="panel wants"><button class="askbar" aria-expanded=${String(open)} onClick=${() => set(!open)}><${Icon} name="hand" size=${15} width=${1.9} /><span class="cut grow">${line}</span><${Icon} name=${open ? 'chevron-down' : 'chevron-right'} size=${15} /></button>
-    ${open && html`<div class="asks" style="flex:none;max-height:56vh;overflow:auto;padding:12px 16px">${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} />`)}</div>`}</div>`;
+    ${open && html`<div class="asks" ref=${list} style="flex:none;max-height:56vh;overflow:auto;padding:12px 16px">${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} />`)}</div>`}</div>`;
 }
 
 const Newer = () => html`<div class="newer" role="status"><${Icon} name="refresh-cw" size=${15} /><span class="grow">There is a newer version of this page.</span><button class="btn" onClick=${() => location.reload()}>Load it</button></div>`;
@@ -84,7 +88,7 @@ function Sash({ width, set, right }) {
 }
 
 function App() {
-  const { at, here, talking } = useAddress();
+  const { at, here, talking, asked } = useAddress();
   const [live, setLive] = useState(true);
   const [newer, setNewer] = useState(false);
   const [look, setLook] = remembered('look', { theme: 'dark', right: false, notify: false });
@@ -128,7 +132,7 @@ function App() {
     const permission = typeof Notification === 'undefined' ? 'none' : Notification.permission;
     if (!noticeHere({ pushing: pushOn(look), hidden: document.hidden, permission })) return;
     const n = new Notification(a.question, { body: a.advice.slice(0, 160), tag: a.id, icon: new URL('../mark.svg', import.meta.url).href });
-    n.onclick = () => { focus(); go('/'); };
+    n.onclick = () => { focus(); go(`/p/${a.project}/board?ask=${a.id}`); };
   });
 
   if (error && !overview) return html`<div class="door"><div class="empty broken"><h2>Kairos cannot be reached</h2><p>${error.message}</p><button class="btn" onClick=${again}>Try again</button></div></div>`;
@@ -153,7 +157,7 @@ function App() {
       <button class="find wide-only" onClick=${() => setFinding(true)}><${Icon} name="search" size=${14} /><span class="grow cut">Search tickets, documents and pages</span><kbd>${key}K</kbd></button>
       <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button>${rules && html`<button class="tool" style="position:relative" aria-pressed=${String(!!talking)} title=${`${talking ? 'Close' : 'Open'} the chat with the orchestrator (${key}J)`} aria-label="Chat with the orchestrator" onClick=${toggle}><${Icon} name="panel-right" size=${17} />${!talking && wanted && html`<span class="dot waiting" style="position:absolute;top:4px;right:3px"></span>`}</button>`}</div></header>
     <${Bar} project=${project} at=${at} screens=${brought} asks=${waiting} sessions=${mine} machines=${overview.machines} tip=${(text, el) => setTip(text && matchMedia('(min-width: 761px)').matches ? { text, box: el.getBoundingClientRect() } : null)} />
-    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asks=${asks} answered=${(overview.on_its_way || []).filter((a) => a.project === project.id)} />`}<div class="panel grow">${page}</div></main>
+    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asked=${asked} asks=${asks} answered=${(overview.on_its_way || []).filter((a) => a.project === project.id)} />`}<div class="panel grow">${page}</div></main>
     ${talking && rules && html`<${Sash} width=${width} set=${setWidth} right=${look.right} /><${Chat} key=${project.id} project=${project} overview=${overview} sessions=${mine} asks=${asks} width=${width} close=${stopTalking} />`}
     <footer class="status">${!live && html`<span class="c-trouble offline"><${Icon} name="wifi-off" size=${13} />Not connected, trying again</span>`}
       ${overview.machines.map((m) => html`<a key=${m.id} href="/settings" title=${m.on ? 'On' : 'Off'}><${Icon} name=${MACHINE[m.kind] || 'server'} size=${13} />${m.name}<span class="dot ${m.on ? 'on' : 'off'}"></span></a>`)}<span class="grow"></span>

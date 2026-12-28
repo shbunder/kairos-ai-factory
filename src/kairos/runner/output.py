@@ -11,9 +11,13 @@ import sys
 import threading
 import time
 from collections import deque
+from pathlib import Path
 
 KEPT = 200  # the most pieces (a line, or one traceback) that wait to be written; what comes after is lost
 LAST = 1.0  # seconds at the end of the program for what still waits
+# A log the runner writes itself (`kairos runner --log`) is moved aside at this size, so that it and the one
+# before it hold at most about twice this.
+LOG_MOST = 5_000_000
 
 
 class Output(io.TextIOBase):
@@ -29,6 +33,8 @@ class Output(io.TextIOBase):
         self._lost = 0
         self._writing = False
         self._over = False
+        # A log of its own: its path, the size at which it is moved aside, and the open files that write to it
+        self.log: tuple[Path, int, tuple[int, ...]] | None = None
         threading.Thread(target=self._write_out, daemon=True).start()
 
     def writable(self) -> bool:
@@ -69,6 +75,8 @@ class Output(io.TextIOBase):
                 text, lines = self._waiting.popleft()
                 self._writing = True
             written = self._put(text)
+            if written and self.log is not None:
+                self._turn(*self.log)
             with self._change:
                 if not written:
                     self._lost += lines
@@ -88,6 +96,18 @@ class Output(io.TextIOBase):
                 return False
         return True
 
+    def _turn(self, path: Path, most: int, files: tuple[int, ...]) -> None:
+        """A log that is full is moved aside, and the same open files write to a new one from here on."""
+        try:
+            if os.fstat(self._file).st_size < most:
+                return
+            new = to_log(path, most)
+        except OSError:  # it writes on where it was
+            return
+        for file in files:
+            os.dup2(new, file)
+        os.close(new)
+
     def finish(self, until: float) -> None:
         """The last lines get until then to go out. After it nothing is written, and nothing waits."""
         with self._change:
@@ -97,8 +117,28 @@ class Output(io.TextIOBase):
         self._over = True
 
 
-def never_waits() -> None:
-    """From here to the end of this program, nothing it prints can hold it up."""
+def to_log(path: Path, most: int = LOG_MOST) -> int:
+    """The log at `path`, opened to add to. One of `most` bytes or more is first moved aside to `<name>.1`,
+    in place of the one that was there, so no log grows for ever."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileNotFoundError):
+        if path.stat().st_size >= most:
+            os.replace(path, path.with_name(path.name + '.1'))
+    return os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+
+
+def into_log(path: Path) -> None:
+    """From here on, what this program prints, and what goes to its output and errors below Python, goes to
+    the log at `path`, never to a window. Call `never_waits` after it, with the same path."""
+    file = to_log(path)
+    for one in (1, 2):
+        os.dup2(file, one)
+    os.close(file)
+
+
+def never_waits(log: Path | None = None) -> None:
+    """From here to the end of this program, nothing it prints can hold it up. With `log`, the path that
+    `into_log` opened: that log is moved aside whenever it is full."""
     files: list[int] = []
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -109,6 +149,8 @@ def never_waits() -> None:
     # One terminal or one log for both: one writer, so that the lines keep their order.
     same = os.path.samestat(os.fstat(files[0]), os.fstat(files[1]))
     err = out if same else Output(files[1])
+    if log is not None:
+        out.log = (log, LOG_MOST, (1, 2))
     with contextlib.suppress(OSError, ValueError):
         sys.stdout.flush()
     sys.stdout, sys.stderr = out, err

@@ -102,7 +102,7 @@ def make_hub(settings: Settings, store: Store | None = None, ticks: float = 5.0)
         worker = threading.Thread(target=_tick, args=(store, over, ticks), daemon=True)
         worker.start()
         # Its own thread: a push service that is slow must not hold up the steps of the clock.
-        pusher = threading.Thread(target=_push, args=(store, over, ticks), daemon=True)
+        pusher = threading.Thread(target=_push, args=(store, over, ticks, settings.address), daemon=True)
         pusher.start()
         # Each open page, runner and waiting question holds a thread for a while. Python's own few run out.
         asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(WAITING, 'waits'))
@@ -255,11 +255,11 @@ class _Headers:
         await self.app(scope, receive, with_headers)
 
 
-def _push(store: Store, over: threading.Event, every: float) -> None:
-    """Every few seconds: sends the questions that block work to the devices that want them (push.py)."""
+def _push(store: Store, over: threading.Event, every: float, address: str) -> None:
+    """Every few seconds: sends what waits for the owner to the devices that want it (push.py)."""
     while not over.wait(every):
         try:
-            push.send_due(store)
+            push.send_due(store, address=address)
         except Exception as problem:  # one bad round is tried again at the next, and the thread goes on
             print(f'kairos: push failed: {problem!r}', flush=True)
 
@@ -284,6 +284,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             commands.settle_moves,  # a line's command that moves a branch: judged once machines have seen it
             schedule.start,  # again: a line that waited for a review or a build that has just started
             floor_board.tell_stuck,  # before the news of the round: what only the orchestrator starts wakes
+            floor_board.tell_silent,  # a session at work that says nothing, or whose machine went off
             floor_board.tell_held,  # a ticket that waits for the orchestrator says what holds it back
             floor_board.tell_idle,  # the page says why nothing stands at work, and nothing is asked
             orchestrator.wake,

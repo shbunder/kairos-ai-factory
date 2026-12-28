@@ -566,6 +566,7 @@ USER_FILE = (
 CLONE = (
     "makes a clone in the runner's own folder for the project, before the clone has a git folder of its own"
 )
+LOOKS_UP = 'only looks for git on the PATH, with shutil.which: it starts no git'
 TEMP_REPO = (
     "an empty repository of its own in a temporary folder, with only main's .gitignore in it: "
     'no folder of the runner or of a session is named'
@@ -583,6 +584,11 @@ GIT_PLACES: dict[tuple[str, str], tuple[str, int, str]] = {
         GIT_DIR,
         1,
         "the challenger reads the commit in the runner's git folder",
+    ),
+    ('launch_agent.py', '_finds'): (
+        LOOKS_UP,
+        1,
+        'the launch agent is refused when its PATH has no git: nothing is run for it',
     ),
     ('reading.py', 'tip'): (GIT_DIR, 1, "the newest commit of the runner's git folder of the clone"),
     ('agents/claude_cloud.py', '_own_copy'): (
@@ -660,6 +666,8 @@ def test_every_git_call_names_the_git_folder_it_owns() -> None:
             assert '--git-dir' in text and not dash_c, f'{key}: a git call with no git folder of its own'
         elif kind == TEMP_REPO:
             assert '--git-dir' in text and not dash_c, f'{key}: a git call outside the repository it is for'
+        elif kind == LOOKS_UP:
+            assert 'shutil.which' in text and 'subprocess' not in text and not dash_c, f'{key}: it starts git'
         elif kind == USER_FILE:
             assert '--file' in text and '--no-includes' in text and not dash_c, (
                 f'{key}: reads more than a file'

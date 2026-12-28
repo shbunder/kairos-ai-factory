@@ -19,6 +19,8 @@ TRUST = 'Yes, I trust this folder'
 PLACE = 'kairos-place'  # a line of our own: where Claude's cloud shows this session
 NOTHING = 'No response requested.'  # Claude Code puts this below words it was cut off from; Claude did not
 WITHDRAWN = 'kairos-withdrawn'  # approve.py notes this: the agent no longer wants an answer to a question
+ASKED = 'kairos-asked'  # and this: a question of the agent's is with the hub, and it waits for the answer
+ANSWERED = 'kairos-answered'  # and this: that wait is over, whatever the answer
 PASTED = re.compile(
     r'<(?:\\?/)?pasted_content\b[^>]*>'
 )  # Claude Code puts this around most of what is pasted

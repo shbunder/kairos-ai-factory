@@ -242,6 +242,7 @@ class Runner:
         self._results: dict[str, Row] = {}  # a command's outcome, from its run to its report
         self._resending: set[str] = set()  # the commands whose outcome is sent again until the hub hears it
         self.over = threading.Event()
+        self.wait: float | None = None  # how long it waits for a root another runner holds: None is hold.WAIT
         self._reports = threading.Lock()  # one at a time, so an older look never comes after a newer one
         self._turns: dict[str, threading.Lock] = {}
         self._thrown: dict[str, Running] = {}  # whose folder goes when their program ended
@@ -932,6 +933,8 @@ class Runner:
                 self.running.pop(id, None)
         for running in self._to_put_away():
             running.close()
+        for running in list(self.running.values()):
+            running.end_if_silent()  # it hangs after its input was closed: its runner ends it, once
 
     def _to_put_away(self) -> list[Running]:
         """All that were quiet for long."""
@@ -952,14 +955,15 @@ class Runner:
         """A runner that was killed may have left programs at work. They end before the hub hears that this
         one is there: it hands out anew what they were doing."""
         for notes in (self.config.root / 'sessions').glob('*'):
-            end_left_behind(notes)
+            if notes.is_dir():  # Finder on a Mac leaves a file of its own in a folder that was opened
+                end_left_behind(notes)
         self.spaces.throw_all_away(self._commands_held())
 
     def run(self) -> None:
         """Until `over`. The agents stop with it; the hub lets them go on when the runner is back. The root is
         this runner's from before anything in it is touched, until this returns."""
         # a runner that is alive keeps the root: another one refuses, or waits for this one to end
-        lock = hold(self.config.root, stop=self.over)
+        lock = hold(self.config.root, self.wait, stop=self.over)
         try:
             self._run()
         finally:
