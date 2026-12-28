@@ -27,6 +27,7 @@ LANDING = {
     'to': 'main',
     'back': 'building',
     'one_at_a_time': True,
+    'together': 1,  # each ticket has its own run; several in one: test_together.py
 }
 STATES = [
     {'id': 'idea', 'title': 'Idea', 'column': 'backlog'},
