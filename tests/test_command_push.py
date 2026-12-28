@@ -107,6 +107,7 @@ def _runner(
     )
     runner = Runner(told, {})
     runner._projects = [{'id': 'thing', 'repo': repo}]
+    runner._listed.set()  # as the first report would
     return runner
 
 

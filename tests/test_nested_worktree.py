@@ -24,6 +24,7 @@ def test_a_folder_with_a_worktree_in_it_is_kept_and_the_reason_is_said_once(
     git(folder, 'worktree', 'add', '-q', '-b', 'sub', str(nested))
     (nested / 'precious').write_text('never committed')
     runner._projects = [{'id': 'thing', 'repo': str(repo), 'branch': 'main', 'closed': ['story/T-1']}]
+    runner._listed.set()  # as the first report would
 
     for _ in range(2):
         runner._fetched.clear()  # each round looks at the server again

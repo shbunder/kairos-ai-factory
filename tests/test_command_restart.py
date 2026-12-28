@@ -19,6 +19,7 @@ def _runner(store: Store, address: str, root: Path) -> Runner:
     told = config.Config(address, key, (), name='Box', kind='server', root=root, room='3')  # type: ignore[arg-type]
     runner = Runner(told, {})
     runner._projects = [{'id': 'thing', 'repo': 'https://github.com/server.git'}]
+    runner._listed.set()  # as the first report would
     return runner
 
 
