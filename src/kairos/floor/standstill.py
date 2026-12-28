@@ -7,15 +7,18 @@ that a machine that is on has in hand. The orchestrator talking is no work on a 
 
 A ticket that could be worked on is one the board gives a reason for (`board._why_nobody`), or one whose
 session is not at work. Its cause, the first that holds:
-1. a question to the owner about it is open: it waits for the owner's answer;
+1. a question to the owner about it is open: it waits for the owner's answer. The question what comes next
+   for a phase that is stuck (`phases.ask_owner`) is not meant here: that ticket has cause 3;
 2. it waits for other tickets: its cause is the first ticket of that chain that waits for none;
-3. its phase is stuck: the same step failed, or could not run, with the same sentence. Two tickets or more
-   with that are one fault of the flow, not a fault of each ticket;
+3. its phase is stuck: a step failed, or could not run. Two tickets or more with the same step and the same
+   cause are one fault of the flow, not a fault of each ticket. The cause is the failure's sentence; where
+   that says no more than that the command failed, the end of its output must be the same too (`_trace`);
 4. every machine that has what it needs is off;
 5. else the rule of its reason on the board.
 The rules are these, in plain code: no model.
 """
 
+import re
 from datetime import datetime
 
 from kairos import needs, projects, tickets
@@ -24,13 +27,22 @@ from kairos.floor import phases
 from kairos.floor.machines import could_call, machines
 from kairos.floor.place import _has
 from kairos.floor.scene import Reason, Scene
-from kairos.floor.shared import AT_WORK, apart
+from kairos.floor.shared import AT_WORK, _short, apart
 from kairos.hearing import IN_HAND
 from kairos.store import Row, Store, new_id, now
 
 STANDS_FOR = 1800.0  # seconds without work before a project is said to stand still
 STILL = 'still'  # a mark: when a round first saw the project with work to do, and none at work
 SHOWN = 3  # causes the words name at the most, the one that frees the most tickets first
+
+# A sentence of the runner (runner/command.py) that says a command failed, and not why.
+NO_CAUSE = re.compile(r'The command (?:exited with code \d+|asked to be tried again, so it could not run)\.$')
+# What differs in the output from run to run of the same failure: an id or a commit, a time, and a number that
+# stands alone, such as how many tests passed. The number of a line in a file stays: it says where.
+PER_RUN = re.compile(
+    r'\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b|\b\d+(?::\d\d)+(?:\.\d+)?\b|\b\d+(?:\.\d+)?m?s\b'
+    r'|(?<!line )(?<![\w.:/\[-])\d+(?:\.\d+)?%?(?![\w:/-])'
+)
 
 type Cause = tuple[str, ...]
 
@@ -139,26 +151,49 @@ def _stuck(store: Store, here: Scene, every: list[Row]) -> list[tuple[Row, Reaso
 
 def _cause(store: Store, here: Scene, every: list[Row], ticket: Row, why: Reason | None) -> Cause:
     """The cause of one ticket, as the module's text says: the first that holds."""
-    if _asks_owner(store, here.id, ticket['key']):
+    stuck = phases.stuck_in(store, here.id, ticket['key'])
+    if _asks_owner(store, here.id, ticket['key'], but=stuck['asked'] if stuck else ''):
         return ('owner',)
     if why is not None and why.rule == 'waits':
         root = _root(here, ticket)
         if root:
             return ('ticket', root)
-    if stuck := phases.stuck_in(store, here.id, ticket['key']):
-        return ('flow', ticket['state'], str(stuck['at']), stuck['how'], stuck['why'])
+    if stuck:
+        return (
+            'flow',
+            ticket['state'],
+            str(stuck['failed_at']),
+            stuck['how'],
+            stuck['why'],
+            _trace(ticket, stuck),
+        )
     if off := _machines_off(store, here, every, ticket):
         return off
-    return ('rule', why.rule if why else 'session')
+    if why is None:
+        return ('session', _session_of(store, ticket)['state'])
+    return ('rule', why.rule)
 
 
-def _asks_owner(store: Store, project: str, key: str) -> bool:
+def _trace(ticket: Row, stuck: Row) -> str:
+    """What two failures must share beside their sentence to have the same cause. '' when the sentence says
+    the cause itself. Else the end of the output, without what differs per run; with no output nothing says
+    that it is the same, so it is the ticket's own."""
+    if not NO_CAUSE.search(stuck['why']):
+        return ''
+    if not stuck['ends']:
+        return str(ticket['key'])
+    own = [word for word in (ticket['branch'], ticket['key']) if word]
+    text = re.sub('|'.join(rf'(?<!\w){re.escape(word)}(?!\w)' for word in own), '#', stuck['ends'])
+    return PER_RUN.sub('#', text)
+
+
+def _asks_owner(store: Store, project: str, key: str, but: str = '') -> bool:
     """Whether a question or a permission about this ticket waits for the owner. News that is only to be seen
-    asks nothing."""
+    asks nothing. `but`: a question that is not counted."""
     return any(
-        row['options'] != ['Seen']
+        row['options'] != ['Seen'] and row['id'] != but
         for row in store.all(
-            'SELECT options FROM asks WHERE project = ? AND ticket = ? AND answered IS NULL'
+            'SELECT id, options FROM asks WHERE project = ? AND ticket = ? AND answered IS NULL'
             " AND kind IN ('question', 'permission')",
             project,
             key,
@@ -228,28 +263,58 @@ def _cause_words(
         root = cause[1]
         return f'{many} {wait} for {root}, {_root_words(store, here, every, root)}'
     if kind == 'flow':
-        return _flow_words(here, cause, first, count)
+        return _flow_words(store, here, cause, [ticket for ticket, _ in list_])
     if kind == 'off':
         return f'{many} {wait} for {_need_words(cause[1], count)}, and {_off_words(list(cause[2:]))}.'
-    text = first_why.text if first_why else 'its session is not at work.'
-    if count == 1:
-        return f'{first}: {text}'
-    return f'{many} wait, the first of them {first}: {text}'
+    said = f'its session {_session_words(store, first_ticket)}' if first_why is None else first_why.text
+    return f'{first}: {said}' if count == 1 else f'{many} wait, the first of them {first}: {said}'
 
 
-def _flow_words(here: Scene, cause: Cause, first: str, count: int) -> str:
+def _flow_words(store: Store, here: Scene, cause: Cause, stuck: list[Row]) -> str:
     """A phase stuck: on one ticket, the fault of that ticket; on more, with the same cause, of the flow."""
-    _, state, at, how, sentence = cause
+    _, state, at, how, sentence, trace = cause
+    count = len(stuck)
     many = projects.counted(count, 'ticket')
     step = f'the step {_step_name(here, state, int(at))} of {here.title.get(state, state)}'
     what = 'could not run' if how == phases.UNABLE else 'failed three times'
     said = sentence.strip() if sentence.strip().endswith(('.', '!', '?')) else f'{sentence.strip()}.'
+    progress = [phases.stuck_in(store, here.id, ticket['key']) or {} for ticket in stuck]
+    asked = any(phases.open_ask(store, one.get('asked', '')) for one in progress)
     if count == 1:
-        return f'{first} is stuck: {step} {what}: {said}'
+        ask = ' You were asked what should happen to it.' if asked else ''
+        return f'{stuck[0]["key"]} is stuck: {step} {what}: {said}{ask}'
+    if trace:
+        said += f' Its output ends the same each time: {_last_line(progress[0].get("ends", ""))}'
+    ask = ' You were asked what should happen to them.' if asked else ''
     return (
         f'{step[0].upper()}{step[1:]} {what} for {many}, each with the same cause: {said}'
-        ' This is a fault of the flow, not of each ticket.'
+        f' This is a fault of the flow, not of each ticket.{ask}'
     )
+
+
+def _last_line(ends: str) -> str:
+    """The last line of an output that says something: not that of `make`, which only says that it stopped."""
+    lines = ends.splitlines()
+    line = next((one for one in reversed(lines) if not one.startswith('make')), lines[-1] if lines else '')
+    return line if line.endswith(('.', '!', '?')) else f'{line}.'
+
+
+def _session_of(store: Store, ticket: Row) -> Row:
+    one = store.one('SELECT state, waiting FROM sessions WHERE id = ?', ticket['session'])
+    return one or {'state': '', 'waiting': ''}
+
+
+def _session_words(store: Store, ticket: Row) -> str:
+    """What a session that is not at work waits for, after `its session` or `whose session`."""
+    one = _session_of(store, ticket)
+    if one['state'] == 'waiting':
+        said = _short(' '.join((one['waiting'] or '').split()))
+        if not said:
+            return 'waits for you.'
+        return f'waits for you: {said}' if said.endswith(('.', '!', '?')) else f'waits for you: {said}.'
+    if one['state'] == 'held':
+        return 'is held, and goes on when its machine has a free place.'
+    return 'is quiet.' if one['state'] == 'idle' else 'is not at work.'
 
 
 def _root_words(store: Store, here: Scene, every: list[Row], key: str) -> str:
@@ -259,7 +324,8 @@ def _root_words(store: Store, here: Scene, every: list[Row], key: str) -> str:
         return 'which waits for your answer.'
     if root['session']:
         off = _machines_off(store, here, every, root)
-        return f'whose session is on {off[2]}, and that machine is off.' if off else 'which is at work.'
+        on = f'is on {off[2]}, and that machine is off.' if off else _session_words(store, root)
+        return f'whose session {on}'
     why = floor_board._why_nobody(here, root)
     if why is None:
         return f'which stands in {here.title.get(root["state"], root["state"])}, where nobody starts it.'
@@ -283,7 +349,7 @@ def _step_name(here: Scene, state: str, at: int) -> str:
     spec = projects.phase_of(here.settings, state) or {}
     steps = projects.steps_of(spec) if spec else []
     step = steps[min(at, len(steps) - 1)] if steps else {}
-    return str(step.get('label') or step.get('command') or 'of its command')
+    return str(step.get('command') or 'of its agent')
 
 
 def _moment(at: float) -> str:

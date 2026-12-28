@@ -6,17 +6,19 @@ same failure on two tickets is one fault of the flow. "I can't now" is no answer
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 from conftest import Hub
 from test_asks_stay import Browser, _overview, browser, needs_chromium  # noqa: F401 (browser is a fixture)
 from test_hands_out import add, box
-from test_phase_steps import COMMAND, STATES
+from test_phase_steps import BOX, COMMAND, STATES, _finish, _flow, _head, _machine, _ticket
 from test_push import Pipe, subscribe
 
 from kairos import asks, projects, push
 from kairos.errors import Refused
 from kairos.floor import phases, sessions, standstill
+from kairos.runner import command
 from kairos.store import Store, new_id, now
 from kairos.who import OWNER, Who
 
@@ -194,7 +196,148 @@ def test_one_failure_is_the_fault_of_its_ticket(store: Store, project: str) -> N
     assert 'fault of the flow' not in one['text']
 
 
-@pytest.mark.parametrize('words', ["I can't now", 'Sorry, I cannot answer this now', 'ik kan nu niet'])
+def failed_thrice(store: Store, outputs: dict[str, str]) -> None:
+    """The command of Checking fails the third time on each ticket, with the output of that ticket."""
+    _machine(store, 'box', BOX)
+    _flow(store)
+    for key, output in outputs.items():
+        _ticket(store, key, state='checking')
+        _head(store, 'box', f'story/{key}', f'c-{key}')
+        store.set('tickets', {'project': 'thing', 'key': key}, phase_steps={'fails': {'checking': 2}})
+        phases.tick(store)
+        _finish(store, 'box', 'failed', f'c-{key}', 'The command exited with code 1.', output)
+        assert phases.stuck_in(store, 'thing', key)
+
+
+def test_the_flow_stays_the_cause_when_the_owner_was_asked_about_each_ticket(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flow_stuck(store, ['T-1', 'T-2'])
+    begun = now()
+    stands(store, begun)
+    before = told(store)[0]['text']
+    for key in ('T-1', 'T-2'):  # nobody chose for it in half an hour
+        raw = store.one('SELECT phase_steps FROM tickets WHERE key = ?', key)['phase_steps']
+        store.set('tickets', {'project': 'thing', 'key': key}, phase_steps={**raw, 'since': begun - LATER})
+    phases.ask_if_unchosen(store)
+    assert len(asks.waiting(store, OWNER, 'thing')) == 2
+    standstill.tell(store, at=begun + LATER + 60)
+    (one,) = told(store)
+    assert one['text'] == f'{before} You were asked what should happen to them.'
+    assert 'fault of the flow' in one['text']
+    owner_asked(store, 'T-1')  # another question about it: that one is the owner's
+    standstill.tell(store, at=begun + LATER + 120)
+    assert 'T-1 waits for your answer.' in told(store)[0]['text']
+
+
+def test_two_failures_with_only_the_exit_code_in_common_are_no_fault_of_the_flow(
+    store: Store, project: str
+) -> None:
+    end = '\n1 failed, 30 passed in 2.10s\nmake: *** [Makefile:3: check] Error 1'
+    failed_thrice(
+        store,
+        {'T-1': f'FAILED tests/test_a.py::test_one{end}', 'T-2': f'FAILED tests/test_b.py::test_two{end}'},
+    )
+    stands(store, now())
+    (one,) = told(store)
+    assert 'fault of the flow' not in one['text']
+    for key in ('T-1', 'T-2'):
+        assert (
+            f'{key} is stuck: the step make check of Checking failed three times:'
+            ' The command exited with code 1.'
+        ) in one['text']
+
+
+def test_two_failures_without_any_output_are_no_fault_of_the_flow(store: Store, project: str) -> None:
+    failed_thrice(store, {'T-1': '', 'T-2': ''})
+    stands(store, now())
+    assert 'fault of the flow' not in told(store)[0]['text']
+
+
+def test_two_failures_with_the_same_end_of_the_output_are_one_fault_of_the_flow(
+    store: Store, project: str
+) -> None:
+    line = 'on {} at 12:0{}:07: 3{} passed in 2.{}s\nOSError: no space left on device\nmake: *** Error 1'
+    failed_thrice(store, {'T-1': line.format('story/T-1', 1, 1, 1), 'T-2': line.format('story/T-2', 2, 2, 2)})
+    stands(store, now())
+    (one,) = told(store)
+    assert 'failed three times for 2 tickets, each with the same cause: The command exited' in one['text']
+    assert 'ends the same each time: OSError: no space left on device.' in one['text']
+    assert 'This is a fault of the flow, not of each ticket.' in one['text']
+
+
+def test_a_line_number_is_no_difference_per_run() -> None:
+    at = [
+        standstill._trace({'key': 'T-1', 'branch': ''}, {'why': 'The command exited with code 1.', 'ends': e})
+        for e in ('src/a.py:12: error', 'src/a.py:13: error', 'File "a.py", line 12', 'File "a.py", line 13')
+    ]
+    assert len(set(at)) == 4
+
+
+def test_the_runner_says_a_bare_exit_code_as_the_hub_knows_it(tmp_path: Path) -> None:
+    for how in ('exit 3', 'echo retry > "$KAIROS_RESULT"'):
+        folder = tmp_path / str(len(how))
+        spec = {'command': how, 'job': folder.name, 'commit': 'c', 'minutes': 1}
+        said = command.wait(folder, command.start(folder, tmp_path, spec, {'PATH': '/usr/bin:/bin'}))
+        assert standstill.NO_CAUSE.search(said['sentence'])
+
+
+def test_the_step_that_failed_is_named_not_the_first(store: Store, project: str) -> None:
+    _machine(store, 'box', BOX)
+    second = {**COMMAND, 'command': 'make lint'}
+    _flow(store, {'checking': {'steps': [COMMAND, second], 'back': 'building'}})
+    _ticket(store, 'T-1', state='checking')
+    _head(store, 'box', 'story/T-1', 'c1')
+    store.set('tickets', {'project': 'thing', 'key': 'T-1'}, phase_steps={'fails': {'checking': 2}})
+    phases.tick(store)
+    _finish(store, 'box', 'success', 'c1')
+    phases.tick(store)
+    _finish(store, 'box', 'failed', 'c1', 'The command exited with code 1.')
+    stands(store, now())
+    assert 'the step make lint of Checking failed' in told(store)[0]['text']
+
+
+@pytest.mark.parametrize(
+    ('state', 'waiting', 'words'),
+    [
+        ('waiting', 'May it use the network?', 'waits for you: May it use the network?'),
+        ('held', '', 'is held, and goes on when its machine has a free place.'),
+    ],
+)
+def test_a_session_that_is_not_at_work_is_never_said_to_be(
+    store: Store, project: str, state: str, waiting: str, words: str
+) -> None:
+    box(store)
+    add(store, 'T-1')
+    id = working(store, 'T-1')
+    store.set('sessions', {'id': id}, state=state, waiting=waiting)
+    for key in ('T-2', 'T-3'):
+        add(store, key, blocked_by=['T-1'])
+    stands(store, now())
+    (one,) = told(store)
+    assert f'2 tickets wait for T-1, whose session {words}' in one['text']
+    assert f'T-1: its session {words}' in one['text']
+    assert 'at work' not in one['text']
+
+
+@pytest.mark.parametrize(
+    'words',
+    [
+        'Can\u2019t access that session now',  # what the owner wrote on KAI-358
+        "I can't now",
+        "I can't now, maybe later",
+        "I can't right now, ask me tomorrow",
+        "I can't do it now, I am on holiday",
+        "I can't look at this now because I'm in a meeting. I'll do it tonight",
+        'Sorry, I cannot answer this now',
+        'Right now I can\u2019t',
+        'I have no time now',
+        'Not now',
+        'ik kan nu niet',
+        'Ik kan er nu niet bij, morgen',
+        'ik heb nu geen tijd',
+    ],
+)
 def test_an_answer_that_says_the_owner_cannot_now_leaves_the_question_open(
     store: Store, project: str, words: str
 ) -> None:
@@ -203,5 +346,38 @@ def test_an_answer_that_says_the_owner_cannot_now_leaves_the_question_open(
         asks.answer(store, OWNER, id, words)
     assert asks.get(store, id)['answered'] is None
     assert [a['id'] for a in asks.waiting(store, OWNER, 'thing')] == [id]
-    asks.answer(store, OWNER, id, 'Not now: first the tests')  # an answer that chooses is one
-    assert asks.get(store, id)['answered'] is not None
+
+
+@pytest.mark.parametrize(
+    'words',
+    [
+        'Not now: first the tests',
+        'Not now, tomorrow',
+        "OK. I can't do it now",
+        "I can't do it now, take the second one",
+        "I can't test it now, go ahead without me",
+        "I can't look now but yes",
+        "I can't now. Yes",
+        "We can't go live now",
+        "I can't approve this now",
+        "Can't you do it now?",
+        "I can't do it now, I am in favour of the first",
+        'I will never do that',
+        "I can't",
+        'tomorrow',
+        'No',
+    ],
+)
+def test_words_that_may_mean_something_else_are_an_answer(store: Store, project: str, words: str) -> None:
+    id = owner_asked(store, '')
+    asks.answer(store, OWNER, id, words)
+    assert asks.get(store, id)['answer'] == words
+
+
+@pytest.mark.parametrize('option', ['Not now', "I can't now", 'Later'])
+def test_an_option_the_owner_picks_always_counts(store: Store, project: str, option: str) -> None:
+    who = Who('agent', 's1', 'thing', 's1')
+    for words in (option, option.lower()):
+        id = asks.add(store, who, 'thing', 'May it go live?', '', ['Yes', option], '')['id']
+        asks.answer(store, OWNER, id, words)
+        assert asks.get(store, id)['answered'] is not None

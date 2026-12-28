@@ -27,70 +27,49 @@ STEPS = 1500  # of what the owner does by hand for one answer: the machine, and 
 # Names from the code say nothing to whoever has not opened it: a_name, a call(), a file.py, `anything`.
 # Looked for only in text that passed its limits, so it is short.
 CODE = re.compile(r'`[^`]*`?|\b[A-Za-z]+_[A-Za-z]\w*|\b\w+\(\)|\b\w+\.(?:py|toml)\b')
-# An answer that only says the owner cannot do it now (KAI-362): it is no answer, and the question stays open.
-# Every word of it is one of these, a word of time is in it, and so is a way to say one cannot.
-NOW_WORDS = {'now', 'today', 'tonight', 'moment', 'nu', 'vandaag', 'vanavond'}
-FILLER = {
-    'i',
-    'sorry',
-    'do',
-    'it',
-    'this',
-    'that',
-    'answer',
-    'look',
-    'decide',
-    'at',
-    'the',
-    'right',
-    'a',
-    'have',
-    'am',
-    'to',
-    'just',
-    'oh',
-    'ok',
-    'okay',
-    'for',
-    'me',
-    'ik',
-    'het',
-    'dit',
-    'dat',
-    'op',
-    'even',
-    'nog',
-    'er',
-    'naar',
-    'kijken',
-    'beantwoorden',
-    'beslissen',
-    'helaas',
-    'can',
-    'not',
-    'no',
-    'time',
-    'kan',
-    'niet',
-    'geen',
-    'tijd',
-    'unable',
-    'cannot',
-    "can't",
-    'cant',
-    'heb',
-    'momenteel',
-}
-CANNOT = (
-    {"can't"},
-    {'cant'},
-    {'cannot'},
-    {'unable'},
-    {'can', 'not'},
-    {'no', 'time'},
-    {'kan', 'niet'},
-    {'geen', 'tijd'},
+# Words the owner types that only say they cannot do it now (KAI-362) are no answer: the question stays open.
+# They are read clause by clause, and every clause must say only that: that they cannot now, why, or when they
+# will. One clause that says anything else makes it an answer, as a lost answer is worse than a question that
+# closes too early.
+_NOW = (
+    r'(?:right now|just now|now|at the moment|today|tonight'
+    r'|nu even|nu|op dit moment|vandaag|vanavond|momenteel)'
 )
+_CANNOT = r"(?:can't|cant|cannot|can not|am unable to|am not able to|won't be able to)"
+_IT = r'(?:it|this|that|these|those)'
+# What somebody does to give an answer. "I can't approve this now" or "We can't go live now" may well be one.
+_LOOK = r'(?:access|answer|check|decide|judge|look|reach|read|reply|respond|test|think|log in|sign in|get to)'
+_WHEN = (
+    r'(?:later(?: today| tonight| this week)?|tomorrow|tonight|next week|this (?:evening|afternoon|weekend)'
+    r'|(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|in an? (?:minute|hour|few hours|day|few days)'
+    r'|straks|morgen|vanavond|volgende week)'
+)
+NOT_NOW = tuple(
+    re.compile(one)
+    for one in (
+        rf'(?:{_NOW} )?(?:i )?{_CANNOT}(?: really| just)?(?: (?:do|see|say|help|open|{_LOOK})(?: {_IT})?'
+        rf'| {_LOOK}(?: [\w\']+){{1,8}}?)?(?: {_NOW})?',
+        rf'(?:i have |i\'ve )?(?:got )?no time(?: for {_IT})?(?: {_NOW})?',
+        rf'(?:{_NOW} )?(?:ik )?kan(?: (?:er|het|dit|dat|hier|daar|even))*(?: {_NOW})?(?: (?:er|het|dit|dat))?'
+        r' niet(?: (?:bij|naar|op))?(?: (?:kijken|antwoorden|beantwoorden|beslissen|doen|testen|openen))?',
+        rf'(?:ik )?heb(?: (?:er|hier))?(?: {_NOW})?(?: even)? geen tijd(?: {_NOW})?',
+    )
+)
+PUT_OFF = tuple(
+    re.compile(one)
+    for one in (
+        rf'(?:maybe |perhaps |misschien )?(?:(?:ask|try|remind|tell)(?: me)?(?: again)? )?{_WHEN}',
+        rf"(?:i'll|i will|ik zal)(?: (?:do|look|answer|check|decide|test|read))(?: at)?(?: {_IT})? {_WHEN}",
+        r"(?:i'm|i am|ik ben|ik zit)(?: still| nog)?"
+        r' (?:away|out|busy|abroad|travelling|traveling|driving|ill|sick'
+        r'|weg|bezig|onderweg|ziek|op vakantie|niet thuis|not (?:at )?home'
+        r'|(?:on|in|at)(?: an?| the| my)?'
+        r' (?:holiday|vacation|leave|road|train|plane|car|phone|meeting|work|bed))'
+        rf'(?: {_NOW}| {_WHEN}| (?:until|till|tot) {_WHEN})?',
+    )
+)
+POLITE = re.compile(r'(?:(?:oh|sorry|helaas|unfortunately|please)\b ?)+')
+CLAUSES = re.compile(r'[.,;:!?()\n\u2013\u2014]+| - |\b(?:but|so|and|because|since|maar|dus|en|want)\b')
 HOW = (
     ' Write for somebody who has not opened the ticket or the code: what happens now, and what each answer'
     ' changes for them.'
@@ -281,7 +260,9 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         raise Refused('An answer needs words.')
     with store.change():
         ask = get(store, id)
-        if ask['kind'] == 'question' and text not in ask['options'] and not_now(text):
+        # An option counts always, whatever it is called, also when its words are typed.
+        picked = text.strip().lower() in [one.strip().lower() for one in ask['options']]
+        if ask['kind'] == 'question' and not picked and not_now(text):
             raise Refused(
                 'That says you cannot answer now, which is no answer: the question stays open and waits for'
                 ' you. Answer it when you can.'
@@ -319,15 +300,24 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
 
 
 def not_now(text: str) -> bool:
-    """Whether an answer only says that the owner cannot do it now, such as "I can't now" or "ik kan nu
-    niet": every word is one of a short list, one of them is a word of time, and one says that one cannot."""
-    words = re.findall(r"[a-z']+", text.lower().replace('\u2019', "'"))
-    return (
-        bool(words)
-        and set(words) <= FILLER | NOW_WORDS
-        and bool(NOW_WORDS & set(words))
-        and any(cannot <= set(words) for cannot in CANNOT)
-    )
+    """Whether typed words only say that the owner cannot answer now, such as "Can't access that session now"
+    or "I can't now, maybe later". One clause at least says so with a word of time, and no clause says
+    anything else. "Not now" says so only when it is all there is: "Not now, tomorrow" may well be a choice.
+    Where it is not clear it is an answer."""
+    if re.fullmatch(r'\W*(?:not now|niet nu)\W*', text.lower()):
+        return True
+    said = False
+    for part in CLAUSES.split(text.lower().replace('\u2019', "'")):
+        clause = ' '.join(part.split())
+        if polite := POLITE.match(clause):
+            clause = clause[polite.end() :]
+        clause = re.sub(r' (?:sorry|please|helaas)$', '', clause)
+        if not clause or any(one.fullmatch(clause) for one in PUT_OFF):
+            continue
+        if not any(one.fullmatch(clause) for one in NOT_NOW) or not re.search(rf'\b{_NOW}\b', clause):
+            return False
+        said = True
+    return said
 
 
 def unheard(store: Store, id: str) -> list[Row]:
