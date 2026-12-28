@@ -1,7 +1,7 @@
-"""A worker the owner allowed may also work in a place outside its machine, such as Claude's cloud, when no
-machine has a free place (KAI-324). Such a session takes no place of a machine, has a number of its own, never
-has needs, and its cost is not known. The orchestrator, a challenge and a session on a schedule never go
-there.
+"""A worker the owner allowed may also work in a place outside its machine, such as Claude's cloud (KAI-324),
+and goes there first (KAI-366, tests/test_cloud_first.py). Such a session takes no place of a machine, has a
+number of its own, has only the needs that place has, and its cost is not known. The orchestrator, a
+challenge and a session on a schedule never go there.
 No real cloud session starts here: the places are reports of a stand-in runner."""
 
 import time
@@ -12,7 +12,7 @@ from kairos.floor import handout, machines, shared
 from kairos.floor import place as floor_place
 from kairos.floor import results as floor_results
 from kairos.floor import sessions as floor_sessions
-from kairos.floor.scene import OUTSIDE, Reason, Scene, Wish
+from kairos.floor.scene import OUTSIDE, Reason, Scene, Wish, _outside_used
 from kairos.store import Store
 from kairos.who import OWNER
 
@@ -61,14 +61,14 @@ def test_with_every_place_taken_an_allowed_worker_starts_outside_and_another_wai
     store: Store, project: str
 ) -> None:
     floor_sessions.hello(store, 'box', ONE)
-    _cloud_for(store, project, 'builder', True)
     _ticket(store, project, 'T-1')
     _ticket(store, project, 'T-2')
-    assert _fill(store, project, 'T-1') == 'box'  # the machine's one place
+    assert _fill(store, project, 'T-1') == 'box'  # the machine's one place, before the worker was allowed out
+    _cloud_for(store, project, 'builder', True)
 
     machine, agent, reason, sentence = _where(store, project, 'T-2')
     assert (machine, agent, reason) == ('box', 'claude-cloud', None)
-    assert sentence == f'Runs in {PLACE}, through Box.'
+    assert sentence == f'Runs in {PLACE}, through Box: work goes there first.'
 
     # The same worker, not allowed: it waits, and the ticket says that the machine is full.
     _cloud_for(store, project, 'builder', False)
@@ -77,27 +77,29 @@ def test_with_every_place_taken_an_allowed_worker_starts_outside_and_another_wai
     assert reason.text.startswith('Box is full')
 
 
-def test_with_a_free_place_the_machine_takes_the_worker_and_no_place_outside(
+def test_with_a_free_place_on_the_machine_an_allowed_worker_still_goes_outside_first(
     store: Store, project: str
 ) -> None:
     floor_sessions.hello(store, 'box', {**ONE, 'room': 2})
     _cloud_for(store, project, 'builder', True)
     _ticket(store, project, 'T-1')
-    machine, agent, reason, sentence = _where(store, project, 'T-1')
-    assert (machine, agent, reason) == ('box', 'claude-code', None)
-    assert 'through' not in sentence and sentence.startswith('Runs on Box')
+    machine, agent, reason, _ = _where(store, project, 'T-1')
+    assert (machine, agent, reason) == ('box', 'claude-cloud', None)
 
 
-def test_a_ticket_with_needs_never_goes_outside_and_says_why(store: Store, project: str) -> None:
-    floor_sessions.hello(store, 'box', ONE)
-    _cloud_for(store, project, 'builder', True)
+def test_a_ticket_with_a_need_the_place_outside_lacks_never_goes_there_and_says_why(
+    store: Store, project: str
+) -> None:
+    floor_sessions.hello(store, 'box', {**ONE, 'has': ['docker']})
     _ticket(store, project, 'T-1', needs=['docker'])
     _ticket(store, project, 'T-2')
     assert _fill(store, project, 'T-2') == 'box'  # the one place is taken by a ticket with no needs
+    _cloud_for(store, project, 'builder', True)
 
     machine, agent, reason, _ = _where(store, project, 'T-1')
     assert machine == '' and agent == ''
-    assert reason is not None and 'Not outside the machine: it needs docker' in reason.text
+    assert reason is not None
+    assert f'Not outside the machines: it needs docker, and {PLACE} does not have all of it.' in reason.text
 
 
 def test_a_cloud_session_takes_no_place_of_its_machine(store: Store, project: str) -> None:
@@ -125,13 +127,13 @@ def test_a_place_outside_has_a_number_of_its_own(store: Store, project: str) -> 
         'sessions', id='own-now', project=project, machine='box', role='builder', name='builder T-0',
         state='working', ours=1, branch='', agent='', started=now, updated=now,
     )  # fmt: skip
-    assert floor_place._outside_used(store, 'box', 'claude-cloud') == OUTSIDE
+    assert _outside_used(store, 'claude-cloud') == OUTSIDE
     _cloud_for(store, project, 'builder', True)
     _ticket(store, project, 'T-1')
     # The machine's one place is taken by its own session, and the place outside has its number taken.
     machine, agent, reason, _ = _where(store, project, 'T-1')
     assert machine == '' and agent == ''
-    assert reason is not None and f'{PLACE} is full too' in reason.text
+    assert reason is not None and f'{PLACE} is full: all {OUTSIDE} places there are taken.' in reason.text
 
 
 def test_the_orchestrator_a_challenge_and_a_schedule_never_go_outside(store: Store, project: str) -> None:

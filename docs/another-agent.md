@@ -25,6 +25,9 @@ Add the class in a module beside `claude_code.py` and name it in `agents()`. A m
 ## What Claude's cloud has
 
 Seen in one session, on 2026-12-22, a cloud session on the branch `story/KAI-325`. Not a promise for other sessions.
+The runner says so to the hub as the needs that place has: `has` in `src/kairos/runner/agents/claude_cloud.py`,
+`linux`, `node`, `uv` and `browser`. A ticket with only those needs may go there (docs/how-it-works.md, *Where work
+runs*).
 
 - System: Ubuntu 24.04, 4 processors, about 16 GB of memory, Python 3.13.
 - Tools: `uv` 0.11, Node 22, Google Chrome for Testing 159. `tmux` is not there.

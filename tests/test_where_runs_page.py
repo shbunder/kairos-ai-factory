@@ -59,3 +59,14 @@ def test_the_first_page_says_how_many_work_in_a_place_outside_a_machine_and_name
     assert page(f'outsideWords([{json.dumps(cloud)}])') == "1 session is in Claude's cloud. "
     two = [cloud, {**cloud, 'id': 'x2'}, {'id': 'x3', 'place': 'Elsewhere, through Mac'}]
     assert page(f'outsideWords({json.dumps(two)})') == "3 sessions are in Claude's cloud, Elsewhere. "
+
+
+def test_the_first_page_says_how_many_work_outside_of_how_many_at_once() -> None:
+    cloud = {'id': 'x1', 'place': "Claude's cloud, through Box"}
+    assert page(f'outsideWords([{json.dumps(cloud)}], 8)') == "1 session is in Claude's cloud, of 8 at once. "
+    assert page('outsideWords([], 8)') == ''
+
+
+def test_the_places_outside_are_those_a_machine_that_is_on_offers() -> None:
+    assert page('outsidePlaces(machines)') == ["Claude's cloud"]
+    assert page(f'outsidePlaces({json.dumps([{**BOX, "on": False}, MAC])})') == []
