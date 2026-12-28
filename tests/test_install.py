@@ -372,7 +372,7 @@ def test_no_chromium_stops_the_install_with_its_sentence_and_changes_nothing(
     work = Path(world['work'])
     real = (work / 'Makefile').read_text()
     sentence = (
-        'E   Failed: no Chromium that starts here: set KAIROS_CHROME, or LD_LIBRARY_PATH for its libraries'
+        'FAILED tests/test_a.py::test_b - Failed: no Chromium that starts here: run...'  # as pytest cuts it
     )
     stand_in = f'check:\n\techo "{sentence}" >&2\n\texit 1\n\n'
     (work / 'Makefile').write_text(stand_in + real[real.index('install: ##') :])
@@ -386,6 +386,7 @@ def test_no_chromium_stops_the_install_with_its_sentence_and_changes_nothing(
     done = _make(world, 'install')
     out = _out(done)
     assert done.returncode != 0 and 'no Chromium that starts here' in out, out
+    assert 'Run `make browser`' in out, out
     assert 'Nothing was installed' in out
     assert folder.exists() and marker.exists() and 'did not finish' not in out
     assert _uv_calls(world) == [] and _in_use(world) is None and _restarts(world) == 0

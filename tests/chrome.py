@@ -9,6 +9,7 @@ import glob
 import http.server
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import time
@@ -29,19 +30,23 @@ def _runs(path: str) -> bool:
 
 
 def _chromium() -> str | None:
-    found = [os.environ.get('KAIROS_CHROME'), shutil.which('chromium'), shutil.which('google-chrome')]
+    # Kairos's own, which `make browser` puts there, stands before the places others change (KAI-398).
+    own = runpy.run_path(str(Path(__file__).resolve().parent.parent / 'scripts' / 'browser.py'))['programs']()
+    found = [os.environ.get('KAIROS_CHROME'), *own, shutil.which('chromium'), shutil.which('google-chrome')]
     cached = Path.home() / '.cache' / 'ms-playwright'
     found += sorted(glob.glob(str(cached / 'chromium-*' / 'chrome-linux*' / 'chrome')))
     return next((one for one in found if one and Path(one).is_file() and _runs(one)), None)
 
 
 CHROME = _chromium()
+NONE = (
+    'no Chromium that starts here: run `make browser`, or set KAIROS_CHROME, '
+    'or LD_LIBRARY_PATH for its libraries'
+)
 # make check sets KAIROS_CHROME_REQUIRED=1: there a page test that cannot start Chromium fails, never skips.
 # (KAI-247: skipped, so the landing's check passed with a page that threw on every project.)
 REQUIRED = os.environ.get('KAIROS_CHROME_REQUIRED') == '1'
-needs_chromium = pytest.mark.skipif(
-    CHROME is None and not REQUIRED, reason='no Chromium that starts here (set KAIROS_CHROME)'
-)
+needs_chromium = pytest.mark.skipif(CHROME is None and not REQUIRED, reason=NONE)
 
 
 class PageServer(http.server.ThreadingHTTPServer):
@@ -94,9 +99,7 @@ class Chromium:
 
     def _start(self) -> None:
         if self.program is None:
-            pytest.fail(
-                'no Chromium that starts here: set KAIROS_CHROME, or LD_LIBRARY_PATH for its libraries'
-            )
+            pytest.fail(NONE)
         for _ in range(STARTS):
             port = self._launch()
             if port is not None:
