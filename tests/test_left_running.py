@@ -28,6 +28,12 @@ LEFT_BEHIND = Path(__file__).with_name('left_behind.py')
 
 
 def alive(pid: int) -> bool:
+    """Asked of the system itself. The programs these tests leave have lost their parent, so none of them
+    stays a zombie for long."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
     return pid in programs.table()
 
 
@@ -107,7 +113,9 @@ def test_only_what_the_session_started_ends(go: Callable[..., Floor], left: Path
     it.reaches(id, 'ended')
     until(lambda: not alive(mine))
     assert alive(owner) and alive(theirs)
-    line = next(one for one in it.lines(id) if 'asked what it left running to end' in one)
+    line = until(
+        lambda: next((one for one in it.lines(id) if 'asked what it left running to end' in one), None)
+    )
     assert str(owner) not in line and str(theirs) not in line
 
 
@@ -199,7 +207,30 @@ def test_the_runner_and_what_it_runs_in_are_never_ended(
         follow = Follow(tmp_path, lambda session, text: None)
         follow.me = runner.pid
         follow.left_over()
+        follow.look()
         assert runner.poll() is None
     finally:
         runner.kill()
         runner.wait()
+
+
+def test_a_group_an_earlier_runner_kept_whose_number_is_another_s_now_says_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A runner kept a group of the session; by the time the next one starts, that number may lead another
+    program's group. Nothing of that group is taken for the session's, nor ended."""
+    monkeypatch.setattr(programs, 'PATIENCE', 1.0)
+    stranger = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)
+    try:
+        start = until(lambda: programs.table().get(stranger.pid)).start
+        notes = tmp_path / 'sessions' / 's-1'
+        notes.mkdir(parents=True)
+        Kin(notes, tmp_path, start - 600, groups={stranger.pid: start - 300}).write()
+        (notes / programs.OVER).write_text('')
+        follow = Follow(tmp_path, lambda session, text: None)
+        follow.left_over()
+        follow.look()
+        assert stranger.poll() is None
+    finally:
+        stranger.kill()
+        stranger.wait()

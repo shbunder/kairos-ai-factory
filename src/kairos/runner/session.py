@@ -501,7 +501,7 @@ def _marked(agent: CodingAgent, order: Order) -> dict[str, str]:
     """What the agent is given, and the session's id that every program it starts inherits (programs.MARK).
     Not for an agent whose work goes on elsewhere: nothing of it is ended here."""
     given = agent.environment(order)
-    return given if agent.far else {**given, MARK: order.session}
+    return given if getattr(agent, 'far', False) else {**given, MARK: order.session}
 
 
 def _pending_of(file: Path) -> list[Given]:

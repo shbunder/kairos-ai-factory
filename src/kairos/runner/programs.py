@@ -33,7 +33,6 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
 from functools import cache
 from pathlib import Path
 
@@ -46,7 +45,7 @@ OVER = 'over'  # in its notes: the hub said the session is over, so what it left
 LOOK = 1.0  # seconds between two looks at the programs of this machine
 PATIENCE = 10.0  # for programs that were asked to end, before they are ended
 AGENT_GONE = 30.0  # the longest the end of an agent's own program is waited for, before the rest is ended
-GRACE = 2  # seconds: the start of a program is read to the second, so a little before `since` counts too
+GRACE = 1  # seconds: a program that began a little before `since` may still be of the session
 MAC = platform.system() == 'Darwin'
 
 type Log = Callable[[str, str], None]  # a sentence for the log of this session
@@ -60,24 +59,68 @@ class Program:
     ppid: int
     group: int
     session: int
-    start: int  # when it began, in seconds: with its number, it is known again
+    start: float  # when it began: with its number, it is known again
 
 
 def table() -> dict[int, Program]:
-    """Every living program of this machine that this user may see. A zombie is gone."""
-    listed = ask('ps', '-A', '-o', 'pid=,ppid=,pgid=,stat=,lstart=', env={**os.environ, 'LC_ALL': 'C'})
-    found: dict[int, Program] = {}
-    for line in listed.splitlines():
-        parts = line.split()
-        if len(parts) < 9 or parts[3].startswith('Z'):
+    """Every living program of this machine that this user may see, read in this process: no program is
+    started for it, so it is quick also on a machine under load. A zombie is gone. Empty where it cannot be
+    read, which is no sign that any program is gone."""
+    try:
+        found = _mac_table() if MAC else _linux_table()
+    except OSError:
+        return {}
+    out: dict[int, Program] = {}
+    for pid, (ppid, group, start) in found.items():
+        with contextlib.suppress(OSError):  # it ended just now
+            out[pid] = Program(pid, ppid, group, os.getsid(pid), start)
+    return out
+
+
+_BSDINFO = 136  # struct proc_bsdinfo: pbi_status at 4, pbi_ppid at 16, pbi_pgid at 100, its start at 120
+
+
+def _mac_table() -> dict[int, tuple[int, int, float]]:
+    lib = _libproc()
+    if lib is None:
+        return {}
+    count = lib.proc_listallpids(None, 0)
+    pids = (ctypes.c_int * (count + 256))()
+    count = lib.proc_listallpids(pids, ctypes.sizeof(pids))
+    info = ctypes.create_string_buffer(_BSDINFO)
+    found = {}
+    for pid in pids[: max(count, 0)]:
+        if pid <= 0 or lib.proc_pidinfo(pid, 3, ctypes.c_uint64(0), info, _BSDINFO) != _BSDINFO:
+            continue  # PROC_PIDTBSDINFO: gone, or not this user's to see
+        raw = info.raw
+
+        def number(at: int, size: int = 4, raw: bytes = raw) -> int:
+            return int.from_bytes(raw[at : at + size], 'little')
+
+        if number(4) == 5:  # SZOMB
+            continue
+        found[pid] = (number(16), number(100), number(120, 8) + number(128, 8) / 1e6)
+    return found
+
+
+def _linux_table() -> dict[int, tuple[int, int, float]]:
+    ticks = os.sysconf('SC_CLK_TCK')
+    booted = next(
+        float(line.split()[1])
+        for line in Path('/proc/stat').read_text().splitlines()
+        if line.startswith('btime')
+    )
+    found = {}
+    for entry in os.scandir('/proc'):
+        if not entry.name.isdigit():
             continue
         try:
-            pid, ppid, group = int(parts[0]), int(parts[1]), int(parts[2])
-            start = int(datetime.strptime(' '.join(parts[4:9]), '%a %b %d %H:%M:%S %Y').timestamp())
-            session = os.getsid(pid)
-        except (ValueError, OSError):  # it ended just now
+            fields = Path(entry.path, 'stat').read_text().rsplit(')', 1)[1].split()
+        except (OSError, IndexError):
             continue
-        found[pid] = Program(pid, ppid, group, session, start)
+        if fields[0] in ('Z', 'X'):
+            continue
+        found[int(entry.name)] = (int(fields[1]), int(fields[2]), booted + int(fields[19]) / ticks)
     return found
 
 
@@ -151,8 +194,10 @@ class Kin:
     notes: Path
     folder: Path
     since: float
-    known: dict[int, int] = field(default_factory=dict)  # number: start
-    groups: set[int] = field(default_factory=set)  # groups and sessions that one of `known` leads or led
+    known: dict[int, float] = field(default_factory=dict)  # number: start
+    # Groups and sessions that one of `known`, or its agent, leads or led: the leader's number, and its start.
+    groups: dict[int, float] = field(default_factory=dict)
+    checked: bool = True  # False when read from the notes: its groups are then checked once, more strictly
 
     @classmethod
     def read(cls, notes: Path) -> 'Kin | None':
@@ -161,8 +206,8 @@ class Kin:
             told = json.loads((notes / RECORD).read_text())
             return cls(
                 notes, Path(told['folder']), float(told['since']),
-                {int(pid): int(start) for pid, start in told['known'].items()},
-                {int(one) for one in told['groups']},
+                {int(pid): float(start) for pid, start in told['known'].items()},
+                {int(pid): float(start) for pid, start in told['groups'].items()}, checked=False,
             )  # fmt: skip
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
@@ -171,14 +216,15 @@ class Kin:
         """Into its notes, by one rename."""
         told = {
             'folder': str(self.folder), 'since': self.since,
-            'known': {str(pid): start for pid, start in self.known.items()}, 'groups': sorted(self.groups),
+            'known': {str(pid): start for pid, start in self.known.items()},
+            'groups': {str(pid): start for pid, start in self.groups.items()},
         }  # fmt: skip
         fresh = self.notes / f'{RECORD}.new'
         with contextlib.suppress(OSError):  # a full disk: the next look tries again
             fresh.write_text(json.dumps(told))
             fresh.replace(self.notes / RECORD)
 
-    def living(self, now: dict[int, Program]) -> dict[int, int]:
+    def living(self, now: dict[int, Program]) -> dict[int, float]:
         """What of it is alive now: the same number, begun at the same time."""
         return {pid: start for pid, start in self.known.items() if pid in now and now[pid].start == start}
 
@@ -214,7 +260,6 @@ class Follow:
             self._agents[session] = _Agent(pid, gone)
             self._due.pop(session, None)  # woken again: it is open
             (notes / OVER).unlink(missing_ok=True)
-            kin.groups.add(pid)  # its program leads a group and a session of its own
             kin.write()
 
     def over(self, session: str, notes: Path) -> None:
@@ -233,7 +278,7 @@ class Follow:
 
     def left_over(self) -> None:
         """At the start of a runner: the sessions an earlier one was told were over, and the open ones it
-        followed. What is left of the first is ended now; the rest is followed on."""
+        followed. What is left of the first is ended at the first look; the rest is followed on."""
         for notes in sorted((self.root / 'sessions').glob('*')):
             kin = Kin.read(notes) if notes.is_dir() else None
             if kin is None:
@@ -242,15 +287,15 @@ class Follow:
                 self._kin[notes.name] = kin
                 if (notes / OVER).exists():  # its agent's program went with that runner
                     self._due[notes.name] = time.monotonic() - AGENT_GONE
-        self.look()
 
     # The work
 
     def loop(self, over: threading.Event) -> None:
-        """Looks every LOOK seconds until the runner is over."""
-        while not over.wait(LOOK):
+        """Looks at once, and then every LOOK seconds until the runner is over."""
+        while not over.is_set():
             with contextlib.suppress(Exception):  # a look that fails is tried again at the next
                 self.look()
+            over.wait(LOOK)
 
     def look(self) -> None:
         """Finds what came from each open session since the last look, and ends what is left of each over."""
@@ -287,31 +332,46 @@ class Follow:
     def _follow(
         self, kin: Kin, agent: _Agent | None, now: dict[int, Program], agents: dict[str, _Agent]
     ) -> None:
-        others = {a.pid for a in agents.values()}
+        roots = {agent.pid} if agent and agent.pid in now else set()
+        others = {a.pid for a in agents.values()} - roots
         living = kin.living(now)
-        roots = {agent.pid} if agent else set()
-        others -= roots
+        groups = self._groups(kin, roots, living, now)
         floor = kin.since - GRACE
-        changed = living != kin.known
         found = True
         while found:
             found = False
             for one in now.values():
                 if one.pid in living or one.pid in roots or one.pid in others or one.start < floor:
                     continue
-                parent = one.ppid in living or one.ppid in roots
-                if parent or one.group in kin.groups or one.session in kin.groups:
+                if one.ppid in living or one.ppid in roots or one.group in groups or one.session in groups:
                     living[one.pid] = one.start
-                    found = changed = True
-        # A group or session is followed while one of it lives: only then may its number be another's.
-        groups = {
-            g for g in kin.groups if g in roots or any(p.group == g or p.session == g for p in now.values())
-        }
-        groups |= {one.group for pid in living if (one := now[pid]).group == pid}
-        groups |= {one.session for pid in living if (one := now[pid]).session == pid}
-        if changed or groups != kin.groups:
+                    found = True
+                    for led in (one.group, one.session):
+                        if led == one.pid:
+                            groups[led] = one.start
+        kin.checked = True
+        if living != kin.known or groups != kin.groups:
             kin.known, kin.groups = living, groups
             kin.write()
+
+    @staticmethod
+    def _groups(
+        kin: Kin, roots: set[int], living: dict[int, float], now: dict[int, Program]
+    ) -> dict[int, float]:
+        """The groups and sessions that still say a program is of this session. One whose leader lives is so
+        while that is the same program. One whose leader is gone, while a program is still in it: no other
+        program gets its number meanwhile. Read from the notes of an earlier runner, that may have been long
+        enough for the number to be another's: then only while one of it is known to be the session's."""
+        held = {g for pid in living for g in (now[pid].group, now[pid].session)}
+        carried = {g for one in now.values() for g in (one.group, one.session)}
+        groups = {pid: now[pid].start for pid in roots}
+        for leader, start in kin.groups.items():
+            if leader in now:
+                if now[leader].start == start:
+                    groups[leader] = start
+            elif leader in (held if not kin.checked else carried):
+                groups[leader] = start
+        return groups
 
     def _end(self, session: str, kin: Kin, now: dict[int, Program], agents: dict[str, _Agent]) -> None:
         """Ends what is left of a session that is over, and says so in its log."""
@@ -327,6 +387,8 @@ class Follow:
                     targets[one.pid] = one.start
         names = {pid: command_of(pid) or '?' for pid in targets}
         stubborn = end(targets)
+        if stubborn is None:  # the programs could not be looked at: the next look tries again
+            return
         unsure = self._unsure(kin, now, spared | set(targets))
         with self._lock:
             self._due.pop(session, None)
@@ -365,26 +427,38 @@ class Follow:
         ]
 
 
-def end(targets: dict[int, int]) -> set[int]:
+def end(targets: dict[int, float]) -> set[int] | None:
     """Asks these programs to end (TERM), each only while its number is still of the program that began then;
-    after PATIENCE seconds ends what is left of them (KILL). Answers those that had to be ended."""
+    after PATIENCE seconds ends what is left of them (KILL). Answers those that had to be ended, or None when
+    the programs could not be looked at, as on a machine under load: that is no sign that they are gone, and
+    nothing is sent to what cannot be looked at."""
 
-    def alive() -> set[int]:
-        now = table()
-        return {pid for pid, start in targets.items() if pid in now and now[pid].start == start}
+    def alive() -> set[int] | None:
+        for _ in range(4):
+            if now := table():
+                return {pid for pid, start in targets.items() if pid in now and now[pid].start == start}
+            time.sleep(1)
+        return None
 
     def send(pids: set[int], how: signal.Signals) -> None:
         for pid in pids:
             with contextlib.suppress(OSError):  # it ended just now
                 os.kill(pid, how)
 
-    send(alive(), signal.SIGTERM)
+    asked = alive()
+    if asked is None:
+        return None
+    send(asked, signal.SIGTERM)
     until = time.monotonic() + PATIENCE
-    while alive() and time.monotonic() < until:
+    left: set[int] | None = asked
+    while left != set() and time.monotonic() < until:
         time.sleep(0.2)
+        left = alive()
     stubborn = alive()
+    if not stubborn:
+        return set()
     send(stubborn, signal.SIGKILL)
     until = time.monotonic() + PATIENCE
-    while alive() and time.monotonic() < until:
+    while alive() != set() and time.monotonic() < until:
         time.sleep(0.1)
     return stubborn

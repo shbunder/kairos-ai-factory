@@ -759,7 +759,8 @@ class Runner:
             if self.over.is_set():
                 raise Leave()
             running = self.running[id] = start()
-        if not running.agent.far:  # a session in Claude's cloud goes on there: nothing of it is followed
+        # A session in Claude's cloud goes on there: nothing of it is followed.
+        if (agent := getattr(running, 'agent', None)) is not None and not getattr(agent, 'far', False):
             self.follow.begin(
                 id, running.pid, lambda: running.gone, running.order.notes, running.order.folder
             )
