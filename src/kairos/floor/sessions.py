@@ -14,6 +14,7 @@ from typing import Any
 from kairos import SILENT, asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
 from kairos.errors import Refused
 from kairos.floor import commands, phases, results
+from kairos.floor import found as floor_found
 from kairos.floor.ceilings import _check_day, _check_room
 from kairos.floor.machines import BEFORE, _kept, _see_branches, could_call, machines, one_machine, seen_again
 from kairos.floor.place import _add_session, _check_agent, _place_at, _placed, let_on
@@ -845,7 +846,8 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         _hear_address(store, id, news)
         _hear_lines(store, one, news)
         if 'result' in news and one['state'] not in OVER:
-            results.hold(store, id, news['result'])  # the last turn's result: written when the session ends
+            # What the last turn holds, of a session with no tools: written when the session ends.
+            (results if one['schedule'] is None else floor_found).hold(store, id, news['result'])
         if 'commit' in news and one['state'] not in OVER:
             results.told_commit(store, id, news['commit'])  # what its result counts for, once it ends
         if news.get('state') in ('turn', 'idle') and one['state'] not in OVER:

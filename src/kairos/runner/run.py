@@ -23,7 +23,7 @@ from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
 from kairos.runner.session import Running, end_left_behind
-from kairos.runner.workspace import Workspaces, git_dir_of
+from kairos.runner.workspace import ONCE, Workspaces, git_dir_of
 from kairos.store import Row
 
 REPORT = 15.0
@@ -632,7 +632,7 @@ class Runner:
                 self.tell(id, {'state': 'ended', 'away': False})
                 return False
             # Only to say the farewell. A stop never opens a session: it only tells the work to end.
-            running = self._program(id, lambda: Running(*again, self.tell, self._fault))
+            running = self._follow(id, again)
         running.bid_farewell(bool(job.get('owner')))
         return True
 
@@ -644,9 +644,17 @@ class Runner:
         if not self._kept(id):
             raise Refused('This machine no longer has the notes of that session.', why='machine')
         if again := self._still_away(id):
-            self._program(id, lambda: Running(*again, self.tell, self._fault))
+            self._follow(id, again)
         else:
             self.tell(id, {'state': 'idle', 'away': False})
+
+    def _follow(self, id: str, again: tuple[CodingAgent, Order]) -> Running:
+        """A program for work that goes on outside this machine. The copy of a session on a schedule goes when
+        this program ended, as when it began here."""
+        running = self._program(id, lambda: Running(*again, self.tell, self._fault))
+        if again[1].folder.parent.name == ONCE:
+            self._thrown[id] = running
+        return running
 
     def _kept(self, session: str) -> Row:
         """How a session began here: its coding agent, its folder, and what it was asked first."""
@@ -709,12 +717,6 @@ class Runner:
                 why='setting',
             )
         scheduled = job.get('scheduled', False)
-        if scheduled and agent.far:
-            raise Refused(
-                f'{name} works outside this machine, where nothing keeps a session on a schedule from'
-                ' pushing. Give its role another coding agent.',
-                why='setting',
-            )
         space = job['project']
         folder = self._folder(job, scheduled)
         # Every start and wake-up: a session never runs the settings a branch wrote, unless main has them too.
@@ -975,19 +977,22 @@ class Runner:
         ]
 
     def _throw_away(self) -> None:
-        """The folders of sessions on a schedule whose program ended. One that goes on gets a fresh one."""
+        """The folders of sessions on a schedule whose program ended. One that goes on gets a fresh one. While
+        its work goes on outside this machine its folder stays: whatever follows that work runs in it."""
         for id in list(self._thrown):
             with self._turns.setdefault(id, threading.Lock()):  # not while it is opened again
-                if self._thrown[id].gone:
+                if self._thrown[id].gone and not self._still_away(id):
                     self.spaces.throw_away(self._thrown.pop(id).order.folder)
 
     def _sweep(self) -> None:
         """A runner that was killed may have left programs at work. They end before the hub hears that this
         one is there: it hands out anew what they were doing."""
+        away = []
         for notes in (self.config.root / 'sessions').glob('*'):
             if notes.is_dir():  # Finder on a Mac leaves a file of its own in a folder that was opened
                 end_left_behind(notes)
-        self.spaces.throw_all_away(self._commands_held())
+                away += [notes.name] if self._still_away(notes.name) else []
+        self.spaces.throw_all_away(self._commands_held(), away)
 
     def run(self) -> None:
         """Until `over`. The agents stop with it; the hub lets them go on when the runner is back. The root is

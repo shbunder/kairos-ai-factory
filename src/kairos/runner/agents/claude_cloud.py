@@ -7,7 +7,10 @@ request and the session hears it at its next step; when Kairos cannot tell wheth
 for SILENT seconds, or SILENT_STOPPED once told to stop, a read that fails, a start cut off) it waits for the
 owner and keeps its ticket; a branch that tracks a `.claude/settings*.json` (SETTINGS) fails at its start,
 before anything is pushed; and a ticket whose words are longer than ARGUMENT bytes fails at its start, since
-they are one command argument. The guide's section on it is docs/how-it-works.md, *Where work runs*.
+they are one command argument. A job of the schedule works on the main branch as the server has it: nothing is
+pushed for it or fetched after it, it is told to push nothing, and its last message holds its findings
+(`findings_of`) where that of a ticket holds its result (`result_of`). The guide's section on it is
+docs/how-it-works.md, *Where work runs*.
 
 A small program stands here for each such session. It starts the session and sends it words with
 `claude --cloud`, reads what was said from a copy that `claude --teleport` makes, and fetches the branch
@@ -46,7 +49,7 @@ MODES = ('auto', 'acceptEdits', 'plan')  # the cloud has no way to ask the owner
 NOTE = 'kairos-note'  # a line of our own: what this program itself did or saw
 COPIED = 'This session is being continued from another machine.'
 STAND = 'kairos-stand'  # and one: whether work may go on there, and whether that can be known
-RESULT = 'kairos-result'  # and one: the result its last message holds, or why it holds none, with the commit
+RESULT = 'kairos-result'  # and one: the result or the findings its last message holds, or why it holds none
 PROBLEMS = (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError)
 SILENT = 7200.0  # nothing new for this long: nobody knows whether it still works
 SILENT_STOPPED = 600.0  # the same, once it was told to stop
@@ -58,6 +61,10 @@ KEYS = ('KAIROS_KEY', 'KAIROS_ADDRESS', 'KAIROS_HEADERS')
 STOP = (
     'Stop now. End what is running, commit nothing more and push nothing more.'
     ' Say in one sentence how far you were.'
+)
+STOP_JOB = (
+    'Stop now. End what is running and look at nothing more. Say in one sentence how far you were, and end'
+    ' that message with the findings you have shown, in the form you were given.'
 )
 TOLD_TO_STOP = 'The session in the cloud was told to stop. Nothing can force it: see {address}'
 TOLD = (
@@ -73,12 +80,42 @@ TOLD = (
     ' then `Summary:` and one sentence, then `Report:` and what was done and how it was shown. Kairos reads'
     ' only that form; a message without it is a result of could not run.'
 )
+FORM = (
+    'Findings: 1\n'
+    'Finding: the title, on this one line\n'
+    'Type: finding\n'
+    'Text: what is wrong, where, the steps that show it and what they printed, on as many lines as it needs\n'
+    'Done when: how somebody can see that it is repaired'
+)
+TOLD_JOB = (
+    "You run in Claude's cloud, not on a machine of the factory, so you do not have the `kairos` tools that"
+    ' the text above may name. What there is to know stands below. You cannot add a finding, search or'
+    ' comment: what you would add goes at the end of your last message, and Kairos adds it from there.\n\n'
+    'You are on the newest {branch}. Commit nothing, push nothing, make no branch and open no pull request,'
+    ' also when a branch was made for you, and plan no later check. That goes before any other rule about'
+    ' branches and pull requests.\n\n'
+    'End your last message with your findings, in exactly this form, each name at the start of a line, with'
+    ' no other signs around it and nothing after it:\n\n'
+    f'{FORM}\n\n'
+    'The number is how many findings follow, and each begins with its own `Finding:` line. `Type:` is'
+    ' `finding`, or `bug` for something that goes wrong for a user. When you found nothing, the last line is'
+    ' `Findings: 0`. Kairos reads only that form: of a message without it nothing is added.'
+)
+NO_FINDINGS = (
+    'its last message does not end with its findings in the form: a line `Findings:` with their number, then'
+    ' for each `Finding:`, `Type:`, `Text:` and `Done when:`.'
+)
 NO_FORM = (
     'its last message holds no result in the form: a line `Result: success` or `Result: failed`, then'
     ' `Summary:` with one sentence, then `Report:`.'
 )
 NO_SUMMARY = 'its result has no `Summary:` line with a sentence in it.'
 RESULT_LINE = re.compile(r'Result: (success|failed)\s*')
+FINDINGS_LINE = re.compile(r'Findings: (\d+)\s*')
+FINDING = re.compile(
+    r'Finding:(?P<title>[^\n]*)\n\s*Type:(?P<type>[^\n]*)\n\s*Text:(?P<body>.*)\nDone when:(?P<done_when>.*)',
+    re.DOTALL,
+)
 
 
 class ClaudeCloud(ClaudeCode):
@@ -109,6 +146,8 @@ class ClaudeCloud(ClaudeCode):
                 'mode': order.permission_mode,
                 'model': order.model or machine_model(order.environment),
             }
+            if order.scheduled:  # the branch it reads: that of the project
+                told['job'] = order.main_ref.removeprefix('origin/')
             (order.notes / 'order.json').write_text(json.dumps({**told, 'first': order.first}))
         place = [str(order.folder), str(order.notes), str(self.look)]
         return [sys.executable, '-I', '-m', __name__, *place]
@@ -186,6 +225,32 @@ def result_of(text: str, commit: str) -> Row:
             report = '\n'.join([line[len('Report:') :].strip(), *after[at + 1 :]]).strip()
             break
     return {'outcome': marks[-1][1], 'summary': summary, 'report': report, 'commit': commit}
+
+
+def findings_of(text: str) -> Row:
+    """The findings a last message ends with, in the form TOLD_JOB asks for. Else what is missing. All or
+    none: a message that is not whole says nothing sure of any of them. The text of a finding may quote a
+    line that looks like the first, so the last one from which the rest reads whole is the one that counts."""
+    lines = text.rstrip().splitlines()
+    for at in reversed(range(len(lines))):
+        if (mark := FINDINGS_LINE.fullmatch(lines[at])) is None:
+            continue
+        parts: list[list[str]] = []
+        for line in '\n'.join(lines[at + 1 :]).strip().splitlines():
+            if line.startswith('Finding:') or not parts:
+                parts.append([])
+            parts[-1].append(line)
+        found = [one for part in parts if (one := _finding('\n'.join(part)))]
+        if len(found) == len(parts) == int(mark[1]):
+            return {'findings': found}
+    return {'missing': NO_FINDINGS}
+
+
+def _finding(part: str) -> Row | None:
+    if (read := FINDING.fullmatch(part)) is None:
+        return None
+    one = {name: value.strip() for name, value in read.groupdict().items()}
+    return one if all(one.values()) and one['type'] in ('finding', 'bug') else None
 
 
 def _made_up(one: Row) -> bool:
@@ -297,6 +362,12 @@ class Cloud:
     def address(self) -> str:
         return f'https://claude.ai/code/{self.id}'.rstrip('/')
 
+    @property
+    def job(self) -> str:
+        """For a session on a schedule, the branch it reads; '' for one on a ticket."""
+        file = self.notes / 'order.json'
+        return json.loads(file.read_text()).get('job', '') if file.exists() else ''
+
     def keep(self) -> None:
         names = ('id', 'name', 'sent', 'told', 'more', 'unsent', 'starting', 'working', 'stopping', 'doubt')
         names = (*names, 'ids')
@@ -332,12 +403,15 @@ class Cloud:
         if text != order['first'] and text not in self.more:
             self.more.append(text)
             self.keep()
+        if self.job:  # its folder is on no branch, and the cloud begins on the one its folder is on
+            self.git('checkout', '--quiet', '-B', self.job)
         branch = self.git('branch', '--show-current')
         if self._has_submodules() or self.git('status', '--porcelain', '--ignore-submodules=all'):
             raise RuntimeError(
                 f'{self.folder} has changes that are in no commit. The cloud would not see them.'
             )
-        prompt = '\n\n'.join([order['role'], TOLD.format(branch=branch), order['first'], *self.more])
+        told = (TOLD_JOB if self.job else TOLD).format(branch=branch)
+        prompt = '\n\n'.join([order['role'], told, order['first'], *self.more])
         command = ['claude', '--cloud', prompt, '--permission-mode', order['mode'], *NO_SETTINGS]
         command += ['--model', order['model']] if order['model'] else []
         # Before anything goes to the server: a start that cannot happen leaves the branch as it was.
@@ -354,8 +428,9 @@ class Cloud:
                 ' all, so the ticket cannot go there. Take the file out of the branch, or give the role'
                 ' another coding agent.'
             )
-        self.fetch(branch)
-        self.git('push', '--quiet', '--set-upstream', 'origin', f'HEAD:refs/heads/{branch}')
+        if not self.job:  # what a job reads is on the server already
+            self.fetch(branch)
+            self.git('push', '--quiet', '--set-upstream', 'origin', f'HEAD:refs/heads/{branch}')
         self.sent = [prompt]
         self.ids = {plain(prompt): [[id for times in self.ids.values() for ids in times for id in ids]]}
         return command
@@ -475,6 +550,8 @@ class Cloud:
 
     def result(self, final: str) -> Row:
         """What the last message of a turn holds, with the commit the branch has here now, as fetched."""
+        if self.job:
+            return findings_of(final)
         try:
             commit = self.git('rev-parse', 'HEAD')
         except PROBLEMS:
@@ -678,7 +755,7 @@ class Post:
             tell(note('trouble', 'It was told to stop already, and was not seen to be over yet.'))
             self.stand()
         else:
-            cloud.stopping, cloud.unsent = True, [STOP]
+            cloud.stopping, cloud.unsent = True, [STOP_JOB if cloud.job else STOP]
             self._tries = 0
             cloud.keep()
             if cloud.starting:
@@ -721,7 +798,8 @@ class Post:
             self.send()
 
     def over(self, final: str) -> None:
-        tell(self.cloud.arrived())
+        if not self.cloud.job:  # nothing of a job comes back but its words
+            tell(self.cloud.arrived())
         tell(json.dumps({'type': RESULT, **self.cloud.result(final)}))  # before the turn is said to be over
         if self.cloud.stopping:
             self.ended()
