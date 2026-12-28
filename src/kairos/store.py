@@ -118,7 +118,8 @@ CREATE TABLE IF NOT EXISTS lead_questions (
   read_hash TEXT NOT NULL, woke INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL,
   told REAL, answer TEXT, answered REAL);  -- told: when it was put to the orchestrator; NULL while it waits
 -- What a session on a ticket ends with: handed in with `finish`, or written by Kairos as could not run. One a
--- session, kept with its ticket. `commit_sha`: the commit of its branch on its machine, as last reported.
+-- session, kept with its ticket. `commit_sha`: the commit it counts for: that of the session's folder at the
+-- end of its last turn, or, where its machine told none, that of its branch as last reported.
 CREATE TABLE IF NOT EXISTS results (
   session TEXT PRIMARY KEY, project TEXT NOT NULL, ticket TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
   machine TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
@@ -262,6 +263,12 @@ GROWN = (
     # What the last turn of a session holds as its result, as its machine told it (see floor/results.py): kept
     # until the session ends, which writes it as the result. Empty: nothing was told.
     ('sessions', 'handed', "TEXT NOT NULL DEFAULT ''"),
+    # The commit of the session's folder at the end of its last turn, as its machine told it then: the commit
+    # its result counts for (see floor/results.py, `at_end`). Empty: not told, as of one that works elsewhere.
+    ('sessions', 'last_commit', "TEXT NOT NULL DEFAULT ''"),
+    # The commit the machines named for the session's branch at that moment, when the folder's commit builds
+    # on it: the push was not reported yet. Empty: it does not, or the machine did not say what it builds on.
+    ('sessions', 'builds_on', "TEXT NOT NULL DEFAULT ''"),
     # Of a failed session: why, as one word the hub acts on (see FAILED_FOR in floor/sessions.py).
     # Empty: it did not fail.
     ('sessions', 'failed_for', "TEXT NOT NULL DEFAULT ''"),

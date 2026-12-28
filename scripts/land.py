@@ -13,7 +13,8 @@ For each branch, in a folder of its own that git makes at the newest origin/main
 
 Nothing else changes: the folder that runs this keeps its branch, its files and its commit, and no install is
 run. Where KAIROS_RESULT names a file, `retry` is written there when the cause lies outside the branch (origin
-out of reach, or main moving at every try), so whoever started this can start it again.
+out of reach, or main moving at every try), so whoever started this can start it again. The check runs without
+KAIROS_RESULT and the other names the runner hands a command, so only this script speaks for the landing.
 
 Standard library only, as scripts/install.py. Nothing here reads a key or a sign-in.
 """
@@ -29,6 +30,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MAIN = 'refs/remotes/origin/main'
 ATTEMPTS = 3  # the merge and the check are made again when main moved, at most this many times
+# What the runner hands the command that runs this. The check does not get them: it never speaks for the
+# landing, as by a `retry` in KAIROS_RESULT (KAI-358).
+COMMAND_NAMES = ('KAIROS_RESULT', 'KAIROS_BRANCHES', 'KAIROS_TICKETS', 'KAIROS_COMMIT', 'KAIROS_TO')
 
 
 class Stop(Exception):
@@ -90,7 +94,8 @@ def _merge_and_check(branch: str, ref: str, base: str) -> str:
         if added.returncode:
             raise Stop(f'Could not make a folder for the check, so nothing landed: {added.stderr.strip()}')
         _merge(branch, ref, folder)
-        if subprocess.run(['make', 'check'], cwd=folder, check=False).returncode:
+        without = {name: value for name, value in os.environ.items() if name not in COMMAND_NAMES}
+        if subprocess.run(['make', 'check'], cwd=folder, env=without, check=False).returncode:
             raise Stop(
                 f'make check fails on {branch} merged onto main, so nothing landed. Fix it on {branch}, '
                 'then land it again.'

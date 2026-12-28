@@ -140,6 +140,24 @@ def settle(store: Store, one: Row, state: str, why: str, refused: bool) -> None:
     could_not_run(store, one, state, kept.get('missing') or why, refused)
 
 
+def told_commit(store: Store, id: str, commit: Any) -> None:
+    """The commit of the session's folder, as its machine tells it at the end of a turn. The last one told
+    before the session ends is the commit its result counts for (`at_end`)."""
+    if type(commit) is str and COMMIT.fullmatch(commit):
+        store.set('sessions', {'id': id}, last_commit=commit)
+
+
+def at_end(store: Store, id: str) -> None:
+    """The session is over: its result counts for the commit its machine told at its last turn's end, not for
+    the one the machine last reported of its branch, which can be older than the push (KAI-357). A session
+    whose machine told none keeps the commit its result was written with."""
+    row = store.one('SELECT last_commit FROM sessions WHERE id = ?', id)
+    if row and row['last_commit']:
+        store.run(
+            'UPDATE results SET commit_sha = ? WHERE session = ? AND counted = 0', row['last_commit'], id
+        )
+
+
 def could_not_run(store: Store, one: Row, state: str, why: str, refused: bool) -> None:
     """Kairos's own result for a session on a ticket that ends without one: its start was refused, it failed
     (a crash), or it ended some other way. The reason is written in, so the ticket says why. Written once."""
