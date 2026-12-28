@@ -149,20 +149,26 @@ Each time a place is free, Kairos goes through these steps in order, and the fir
 2. **Only on a machine.** Commands of a phase, the orchestrator, a challenge and a session on the schedule run on a
    machine, as does every worker the owner did not allow in a place outside the machines.
 3. **Where its work is.** For a worker allowed outside: work that stands on one machine only, in no commit or in
-   commits that are not pushed, goes to that machine (`held_on`).
+   commits that are not pushed, goes to that machine (`held_on`). When that machine lacks a need of the ticket,
+   a machine that has it takes the ticket, if there is one.
 4. **What only a machine has.** A ticket that needs what the place outside lacks, such as `xcodebuild`, `macos` or
-   `docker`, goes to a machine that has it. So does a ticket whose start failed twice there (`CLOUD_TRIES`).
+   `docker`, goes to a machine that has it. So does a ticket of which two sessions there failed before
+   they began (`CLOUD_TRIES`, `failed_outside`).
 5. **Outside first.** Every other builder and reviewer goes to a place outside the machines, such as Claude's cloud,
    while it has a free place.
 6. **Then a machine, at once.** When that place is full, or no machine that is on offers it, a machine with a free
    place takes it. Nothing waits for the place outside while a machine is free.
+
+Where steps 3, 4 and 6 send a worker to a machine, it runs the machine's own program, also when the program chosen
+for it is the one that works outside.
 
 So machines keep their places for commands and for what only they can do. A machine is then chosen thus:
 
 1. **Fits.** The machine is on, takes the project's repository, has the agent, and has every need of the ticket.
 2. **Not kept.** A machine is kept for open work that only it can do, while Kairos would start that work there by
    itself if a place were free (`_kept_for`, `src/kairos/floor/rules.py`). Work that waits for another ticket, for a
-   person, or for the owner or the orchestrator to start it keeps no machine.
+   person, or for the owner or the orchestrator to start it keeps no machine. Nor does work that goes to a place
+   outside the machines now.
 3. **Own before outside.** A machine that runs the agent itself comes before one that runs it outside, such as
    Claude's cloud through that machine.
 4. **Most free.** Then the machine with the most free places. A tie keeps the machines in name order.

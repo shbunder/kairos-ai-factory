@@ -12,7 +12,7 @@ from conftest import AGENT, Floor, Hub, People, git, until
 
 from kairos import __version__, hearing, projects, spoken, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
-from kairos.floor import handout, orchestrator, shared
+from kairos.floor import handout, orchestrator, place, shared
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import sessions as floor_sessions
 from kairos.runner import session as session_module
@@ -544,18 +544,46 @@ def test_a_ticket_too_long_for_the_cloud_fails_and_frees_its_ticket(cloud: Floor
     assert begins(cloud) == []
 
 
-@tmux
-def test_a_branch_with_a_claude_settings_file_does_not_go_to_the_cloud(cloud: Floor, repo: Path) -> None:
+def settings_file(repo: Path) -> None:
+    """The main branch gets a settings file of Claude Code, so each new branch has it."""
     work = repo.parent / 'first'
     (work / '.claude').mkdir()
     (work / '.claude' / 'settings.json').write_text('{"hooks": {}}\n')
     git(work, 'add', '.claude')
     git(work, 'commit', '-q', '-m', 'Settings')
     git(work, 'push', '-q', str(repo), 'main')
+
+
+@tmux
+def test_a_branch_with_a_claude_settings_file_does_not_go_to_the_cloud(cloud: Floor, repo: Path) -> None:
+    settings_file(repo)
     id = begin(cloud, 'Make it blue')
     assert 'settings file' in cloud.reaches(id, 'failed')['waiting']
     assert tickets.get(cloud.store, 'thing', 'T-1')['session'] is None
     assert begins(cloud) == []
+
+
+@tmux
+@pytest.mark.parametrize('why', ['no access to this repository', 'settings file'])
+def test_a_ticket_whose_start_in_the_cloud_really_failed_twice_goes_to_a_machine(
+    cloud: Floor, repo: Path, why: str
+) -> None:
+    store = cloud.store
+    agents = projects.get(store, 'thing')['settings']['agents']
+    agents = [{**one, 'runs': '', 'cloud': True} if one['id'] == 'builder' else one for one in agents]
+    projects.update(store, OWNER, 'thing', settings={'agents': agents})
+    if why == 'settings file':
+        settings_file(repo)
+    else:
+        cloud.log.with_name('refuses').touch()
+    tickets_write.add(store, OWNER, 'thing', 'Paint', key='T-1')
+    for _ in range(place.CLOUD_TRIES):
+        one = floor_sessions.start(store, OWNER, 'thing', 'T-1')
+        assert one['agent'] == 'claude-cloud'
+        assert why in cloud.reaches(one['id'], 'failed')['waiting']
+    assert floor_sessions.start(store, OWNER, 'thing', 'T-1')['agent'] == 'claude-code'
+    started = [r['text'] for r in store.all("SELECT text FROM activity WHERE kind = 'start'")]
+    assert any("it failed to start in Claude's cloud 2 times" in text for text in started)
 
 
 @tmux

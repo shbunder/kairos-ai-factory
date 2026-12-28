@@ -16,7 +16,7 @@ import pytest
 
 from kairos import PROTOCOL, __version__, projects, tickets, tickets_write
 from kairos.errors import Refused
-from kairos.floor import commands, scene
+from kairos.floor import commands, machines, scene
 from kairos.floor import place as floor_place
 from kairos.floor import sessions as floor_sessions
 from kairos.floor.scene import OUTSIDE, Reason, Scene, Wish
@@ -71,12 +71,13 @@ def _in_cloud(store: Store, project: str, n: int, key: str = 'X') -> None:
         )  # fmt: skip
 
 
-def _failed_in_cloud(store: Store, project: str, key: str, number: int) -> None:
-    """A start of a builder on `key` in the cloud that failed before it said anything."""
+def _failed_in_cloud(store: Store, project: str, key: str, number: int, address: str = '') -> None:
+    """A builder on `key` in the cloud that failed, as the hub keeps it: with no address, nothing began there.
+    A real one, through the runner, is in tests/test_cloud.py."""
     store.add(
         'sessions', id=f'failed-{key}-{number}', project=project, machine='box', role='builder',
         name=f'builder {key}', state='failed', ours=1, branch='', agent='claude-cloud', started=time.time(),
-        updated=time.time(), costed=0, ticket=key, refused=1, failed_for='other',
+        updated=time.time(), costed=0, ticket=key, failed_for='crash', address=address,
     )  # fmt: skip
 
 
@@ -196,6 +197,129 @@ def test_a_ticket_that_failed_to_start_in_the_cloud_twice_goes_to_a_machine_and_
     assert any(f'it failed to start in {PLACE} 2 times' in text for text in said)
 
 
+def test_a_session_that_began_in_the_cloud_and_failed_later_is_no_failed_start(
+    store: Store, floor: str
+) -> None:
+    _ticket(store, floor, 'T-1')
+    for number in (1, 2):
+        _failed_in_cloud(store, floor, 'T-1', number, address='https://claude.ai/code/session_1')
+    assert _where(store, floor, 'T-1')[:2] == ('box', 'claude-cloud')
+
+
+# Work on one machine that lacks a need.
+
+
+def _held_on_mac(store: Store, project: str, needs: list[str]) -> None:
+    _ticket(store, project, 'T-1', needs=needs)
+    store.run("UPDATE tickets SET branch = 'story/T-1' WHERE project = ? AND key = 'T-1'", project)
+    _branch_on_mac(store, project, {'ahead': 1, 'pushed': True, 'dirty': True})
+
+
+def test_work_on_a_machine_that_lacks_a_need_goes_to_a_machine_that_has_it(store: Store, floor: str) -> None:
+    _held_on_mac(store, floor, ['docker'])
+    machine, agent, reason, sentence = _where(store, floor, 'T-1')
+    assert (machine, agent, reason) == ('box', 'claude-code', None)
+    assert sentence == (
+        'Runs on Box: it needs docker, and Mac, where its work that is in no commit or not pushed stands,'
+        ' does not have all of it.'
+    )
+
+
+def test_work_on_a_machine_that_lacks_a_need_no_machine_has_goes_to_the_cloud_that_has_it(
+    store: Store, floor: str
+) -> None:
+    _held_on_mac(store, floor, ['node'])
+    assert _where(store, floor, 'T-1')[:3] == ('box', 'claude-cloud', None)
+
+
+def test_work_on_a_machine_that_left_holds_no_ticket(store: Store, floor: str) -> None:
+    _held_on_mac(store, floor, [])
+    store.run("UPDATE branches SET machine = 'gone' WHERE machine = 'mac'")
+    assert _where(store, floor, 'T-1')[:3] == ('box', 'claude-cloud', None)
+
+
+# A worker whose own program is the one in the cloud.
+
+
+@pytest.fixture
+def only_cloud(store: Store, floor: str) -> str:
+    projects.update(store, OWNER, floor, settings={'agent': 'claude-cloud'})
+    return floor
+
+
+def test_a_worker_whose_program_is_the_clouds_runs_the_machines_own_where_a_rule_says_a_machine(
+    store: Store, only_cloud: str
+) -> None:
+    _ticket(store, only_cloud, 'T-1', needs=['docker'])
+    _ticket(store, only_cloud, 'T-2')
+    _ticket(store, only_cloud, 'T-3')
+    _ticket(store, only_cloud, 'T-4', needs=['xcodebuild'])  # Mac does not offer the cloud at all
+    assert _where(store, only_cloud, 'T-4')[:3] == ('mac', 'claude-code', None)
+    machine, agent, _, sentence = _where(store, only_cloud, 'T-1')
+    assert (machine, agent) == ('box', 'claude-code') and sentence.startswith('Runs on Box: it needs docker')
+    for number in (1, 2):
+        _failed_in_cloud(store, only_cloud, 'T-2', number)
+    machine, agent, reason, sentence = _where(store, only_cloud, 'T-2')
+    assert agent == 'claude-code' and machine and reason is None and 'failed to start' in sentence
+    # The cloud is full: a machine with a free place, at once.
+    assert _where(store, only_cloud, 'T-3')[1] == 'claude-cloud'
+    _in_cloud(store, only_cloud, OUTSIDE)
+    machine, agent, reason, sentence = _where(store, only_cloud, 'T-3')
+    assert agent == 'claude-code' and machine and reason is None and f'{PLACE} is full' in sentence
+
+
+def test_a_machine_with_no_program_of_its_own_says_so(store: Store, only_cloud: str) -> None:
+    floor_sessions.leave(store, 'mac')
+    floor_sessions.hello(store, 'box', {**BOX, 'agents': ['claude-cloud']})
+    _ticket(store, only_cloud, 'T-1', needs=['docker'])
+    machine, agent, reason, _ = _where(store, only_cloud, 'T-1')
+    assert (machine, agent) == ('', '') and reason is not None
+    assert 'No machine that is on and fits has a program that works on it' in reason.text
+
+
+# No machine is kept for work that goes to the cloud.
+
+
+def _full(store: Store, project: str, machine: str) -> None:
+    for number in range(3):
+        store.add(
+            'sessions', id=f'{machine}-{number}', project=project, machine=machine, role='builder', name='b',
+            state='working', ours=1, branch='', agent='claude-code', started=time.time(), updated=time.time(),
+        )  # fmt: skip
+
+
+def _kairos_starts(store: Store, project: str) -> None:
+    """Kairos starts work here by itself, with no number on how many each worker does at once."""
+    agents = [{**one, 'at_once': 0} for one in projects.get(store, project)['settings']['agents']]
+    projects.update(store, OWNER, project, settings={'agents': agents, 'coordinator': True})
+
+
+def test_no_machine_is_kept_for_a_ticket_that_goes_to_the_cloud(store: Store, floor: str) -> None:
+    _kairos_starts(store, floor)
+    _cloud_for(store, floor, on=False, roles=('reviewer',))
+    _ticket(store, floor, 'T-1', needs=['linux'])  # among the machines only Box has it, and the cloud has it
+    _ticket(store, floor, 'T-2', state='built')
+    _full(store, floor, 'mac')
+    assert _where(store, floor, 'T-1')[:2] == ('box', 'claude-cloud')
+    assert _where(store, floor, 'T-2', 'reviewer')[:3] == ('box', 'claude-code', None)
+    # With the cloud full, T-1 takes a place of Box, so Box is kept for it again.
+    _in_cloud(store, floor, OUTSIDE)
+    machine, _, reason, _ = _where(store, floor, 'T-2', 'reviewer')
+    assert machine == '' and reason is not None and 'Box is kept for work that only it can do' in reason.text
+
+
+def test_a_machine_is_kept_for_a_ticket_of_a_worker_whose_program_is_the_clouds_that_only_it_can_do(
+    store: Store, only_cloud: str
+) -> None:
+    _kairos_starts(store, only_cloud)
+    _ticket(store, only_cloud, 'T-1', needs=['xcodebuild'])
+    _ticket(store, only_cloud, 'T-2')
+    _in_cloud(store, only_cloud, OUTSIDE)
+    _full(store, only_cloud, 'box')
+    machine, _, reason, _ = _where(store, only_cloud, 'T-2')
+    assert machine == '' and reason is not None and 'Mac is kept for work that only it can do' in reason.text
+
+
 # What the cloud has.
 
 
@@ -206,6 +330,21 @@ def test_a_ticket_whose_needs_the_cloud_has_may_go_there_and_one_with_another_ne
     _ticket(store, floor, 'T-2', needs=['linux', 'docker'])
     assert _where(store, floor, 'T-1')[:2] == ('box', 'claude-cloud')
     assert _where(store, floor, 'T-2')[:2] == ('box', 'claude-code')
+
+
+def test_the_owner_is_not_asked_about_a_need_that_only_the_cloud_has(store: Store, floor: str) -> None:
+    def asked() -> list[str]:
+        for _ in range(2):  # a machine hears a new word in the answer to one report, and answers in the next
+            for name, told in (('box', BOX), ('mac', MAC)):
+                floor_sessions.report(store, name, told)
+                machines.ask_words(store, name)
+        floor_place.tell_needs(store)
+        return [r['ticket'] for r in store.all("SELECT ticket FROM asks WHERE says = 'needs'")]
+
+    _ticket(store, floor, 'T-1', needs=['node'])  # no machine has it, and the cloud has: it starts there
+    assert asked() == []
+    _cloud_for(store, floor, on=False)
+    assert asked() == ['T-1']
 
 
 def test_a_runner_that_says_nothing_of_what_the_cloud_has_sends_no_ticket_with_needs_there(
@@ -272,11 +411,6 @@ def test_with_the_switch_off_nothing_goes_to_the_cloud(store: Store, floor: str)
     assert _where(store, floor, 'T-2', 'reviewer')[1] == 'claude-code'
     # Not even with every machine full: it waits.
     for name in ('box', 'mac'):
-        for number in range(3):
-            store.add(
-                'sessions', id=f'{name}-{number}', project=floor, machine=name, role='builder', name='b',
-                state='working', ours=1, branch='', agent='claude-code', started=time.time(),
-                updated=time.time(),
-            )  # fmt: skip
+        _full(store, floor, name)
     machine, agent, reason, _ = _where(store, floor, 'T-1')
     assert (machine, agent) == ('', '') and reason is not None and reason.rule == 'room'
