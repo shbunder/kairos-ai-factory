@@ -1,8 +1,9 @@
 """Needs: the words a ticket needs of a machine, and the words a machine answers to.
 
 A need is one plain word: a system (`macos`, `linux`) or the name of a program (`xcodebuild`, `docker`).
-Work starts only on a machine that has every need of its ticket. The hub knows no list of needs: the words in
-use are those that the projects and tickets name. Only the error type is shared, so the runner may import it.
+A session starts only on a machine that has every need of its ticket. A command step that names its own needs
+goes by those instead (`of_command`). The hub knows no list of needs: the words in use are those that the
+projects and tickets name. Only the error type is shared, so the runner may import it.
 The one word that names nothing is `any`: a ticket with it runs on any machine, whatever its area needs.
 """
 
@@ -49,6 +50,12 @@ def of(settings: Mapping[str, Any], ticket: Mapping[str, Any]) -> list[str]:
     take the place of its area's, they do not add to them. `any` is no need: nothing is left of it here."""
     words = ticket.get('needs') or (settings.get('areas') or {}).get(ticket.get('area') or '', [])
     return [word for word in words if word != ANY]
+
+
+def of_command(settings: Mapping[str, Any], ticket: Mapping[str, Any], step: Mapping[str, Any]) -> list[str]:
+    """What a command step needs: its own needs, when it names any, whatever its ticket needs; else those of
+    the ticket. A ticket that only a Mac can build may have its check run on Linux."""
+    return [word for word in step.get('needs') or of(settings, ticket) if word != ANY]
 
 
 def said(settings: Mapping[str, Any], ticket: Mapping[str, Any]) -> bool:

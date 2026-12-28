@@ -18,7 +18,7 @@ def _settings(text: str) -> None:
     file.write_text(text)
 
 
-def _order(folder: Path, model: str = '') -> Order:
+def _order(folder: Path, model: str = '', effort: str = '') -> Order:
     main = folder / 'main'  # the runner's clone, which the memory is read from
     git = ['git', '-C', str(main), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
     main.mkdir()
@@ -26,7 +26,7 @@ def _order(folder: Path, model: str = '') -> Order:
     subprocess.run([*git, 'commit', '-q', '--allow-empty', '-m', 'main'], check=True)
     return Order(
         's', 'n', 'builder', 'Role text.', folder, folder, 'http://127.0.0.1:9', 'k', {}, {},
-        model=model, main=main, main_ref='HEAD',
+        model=model, effort=effort, main=main, main_ref='HEAD',
     )  # fmt: skip
 
 

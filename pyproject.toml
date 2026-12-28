@@ -103,6 +103,7 @@ forbidden_modules = [
     "kairos.crew", "kairos.decisions", "kairos.docs", "kairos.door", "kairos.floor", "kairos.floor.machines",
     "kairos.floor.scene", "kairos.floor.place", "kairos.floor.rules", "kairos.floor.ceilings", "kairos.floor.runs",
     "kairos.floor.sessions", "kairos.floor.words", "kairos.floor.jobs", "kairos.floor.orchestrator", "kairos.floor.handout",
+    "kairos.floor.standstill",
     "kairos.floor.board", "kairos.floor.flow", "kairos.floor.results", "kairos.floor.shared",
     "kairos.front", "kairos.hearing", "kairos.hub", "kairos.hub_api", "kairos.hub_common", "kairos.hub_runner",
     "kairos.landed", "kairos.pace",
@@ -134,6 +135,7 @@ source_modules = [
     "kairos.crew", "kairos.decisions", "kairos.docs", "kairos.door", "kairos.floor", "kairos.floor.machines",
     "kairos.floor.scene", "kairos.floor.place", "kairos.floor.rules", "kairos.floor.ceilings", "kairos.floor.runs",
     "kairos.floor.sessions", "kairos.floor.words", "kairos.floor.jobs", "kairos.floor.orchestrator", "kairos.floor.handout",
+    "kairos.floor.standstill",
     "kairos.floor.board", "kairos.floor.flow", "kairos.floor.results", "kairos.floor.shared",
     "kairos.front", "kairos.hearing", "kairos.hub", "kairos.hub_api", "kairos.hub_common", "kairos.hub_runner",
     "kairos.landed", "kairos.pace",
@@ -147,7 +149,7 @@ forbidden_modules = ["kairos.runner"]
 name = "The parts of the floor stand in one order, and no part imports one above it"
 type = "layers"
 layers = [
-    "kairos.floor.handout",
+    "kairos.floor.handout | kairos.floor.standstill",
     "kairos.floor.board | kairos.floor.orchestrator",
     "kairos.floor.jobs",
     "kairos.floor.sessions",

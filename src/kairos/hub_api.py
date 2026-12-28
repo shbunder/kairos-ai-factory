@@ -39,6 +39,7 @@ from kairos.floor import handout as floor_handout
 from kairos.floor import machines as floor_machines
 from kairos.floor import place as floor_place
 from kairos.floor import sessions as floor_sessions
+from kairos.floor import standstill as floor_standstill
 from kairos.floor import words as floor_words
 from kairos.given import only
 from kairos.hub_common import TEXT, Json, _may_hear, _owner, _person
@@ -192,6 +193,8 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'glance': pace.glance(store, p['id']),
                     'yesterday': summary.yesterday(store, p['id']) if who.owner else None,
                     'reserve_gap': rules.reserve_gap(store, p['settings']) if who.owner else '',
+                    # Told once when it stands still for half an hour, and why (KAI-362): for the owner.
+                    'standstill': floor_standstill.current(store, p['id']) if who.owner else None,
                 }
                 for p in projects.overview(store, who)
             ],

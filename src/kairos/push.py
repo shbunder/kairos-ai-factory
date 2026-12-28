@@ -2,8 +2,9 @@
 other.
 
 Sent, once to each device, while it is open, for a day: a question or a permission that holds a session up,
-and every question of an orchestrator. Nothing else is sent: not what an orchestrator says otherwise, not what
-Kairos itself tells or asks. An ask answered before its push went out is not sent.
+every question of an orchestrator, and a project that stands still (floor/standstill.py), once for each time
+it stands still. Nothing else is sent: not what an orchestrator says otherwise, not what else Kairos itself
+tells or asks. An ask answered, or a standstill over, before its push went out is not sent.
 
 The message is a declarative one: the browser itself shows it and opens its address at a tap. A browser that
 does not know those gives it to the page's script (sw.js), which does the same.
@@ -169,23 +170,40 @@ def _waiting(store: Store, at: float) -> list[Row]:
     return [one for one in rows if not asks.is_kairos(one)]
 
 
-def _open(store: Store, id: str) -> bool:
-    return store.one('SELECT 1 FROM asks WHERE id = ? AND answered IS NULL', id) is not None
+STANDSTILL = 'standstill'  # the kind of a notice that a project stands still; it is no ask
+
+
+def _standing(store: Store, at: float) -> list[Row]:
+    """The standstills that are told and not over, for a day, in the shape of an ask: what is sent of them."""
+    rows = store.all(
+        'SELECT id, project, text AS question, at FROM standstills WHERE over IS NULL AND at > ? ORDER BY at',
+        at - WINDOW,
+    )
+    return [{**row, 'kind': STANDSTILL} for row in rows]
+
+
+def _open(store: Store, ask: Row) -> bool:
+    if ask['kind'] == STANDSTILL:
+        return store.one('SELECT 1 FROM standstills WHERE id = ? AND over IS NULL', ask['id']) is not None
+    return store.one('SELECT 1 FROM asks WHERE id = ? AND answered IS NULL', ask['id']) is not None
 
 
 def _payload(store: Store, ask: Row, address: str) -> bytes:
     """What the notice says, and what a tap opens. Plain words: the project, the number of a question (a
     permission has none), and the ask itself. The name and a long ask are cut short, so that the words fit in
     one record of the encryption. A hub that was told no address of its own cannot give a whole one, which a
-    declarative message needs: the script then opens the question where the page came from."""
+    declarative message needs: the script then opens the question where the page came from. A standstill
+    opens the home page, which says it too."""
     name = projects.get(store, ask['project'])['name'][:60]
-    title = f'{name}: permission' if ask['kind'] == 'permission' else f'{name}: question {ask["number"]}'
+    titles = {'permission': f'{name}: permission', STANDSTILL: f'{name}: stands still'}
+    title = titles.get(ask['kind'], f'{name}: question {ask.get("number")}')
     body = ask['question']
+    where = '/' if ask['kind'] == STANDSTILL else f'/p/{ask["project"]}/board?ask={ask["id"]}'
     notice = {
         'title': title,
         'body': body if len(body) <= LONGEST_BODY else f'{body[:LONGEST_BODY]}…',
         'tag': ask['id'],
-        'navigate': f'{address}/p/{ask["project"]}/board?ask={ask["id"]}',
+        'navigate': f'{address}{where}',
     }
     mark = {'web_push': DECLARATIVE} if address else {}
     return json.dumps({**mark, 'notification': notice}, ensure_ascii=False).encode()
@@ -203,7 +221,7 @@ def _send_to(store: Store, send: Sender, ask: Row, device: Row, address: str) ->
     """One question to one device, if it is still open. True when the push service took it. Once it is taken,
     or the device is gone for good, it is done for that device. Any other failure is tried again later
     (see _tried)."""
-    if not _open(store, ask['id']):
+    if not _open(store, ask):
         return False
     signing = keys(store)
     body = encrypt(_payload(store, ask, address), _unb64(device['p256dh']), _unb64(device['auth']))
@@ -236,11 +254,12 @@ def _send_to(store: Store, send: Sender, ask: Row, device: Row, address: str) ->
 
 
 def send_due(store: Store, send: Sender = post, at: float = 0.0, address: str = '') -> int:
-    """Sends each ask that waits for the owner to each device with the switch on, once. Returns how many were
-    sent. `at`: the moment to judge by; 0 is now. `address`: where the page is, as the hub was told."""
+    """Sends each ask that waits for the owner, and each standstill, to each device with the switch on, once.
+    Returns how many were sent. `at`: the moment to judge by; 0 is now. `address`: where the page is, as the
+    hub was told."""
     at = at or now()
     sent = 0
-    for ask in _waiting(store, at):
+    for ask in [*_waiting(store, at), *_standing(store, at)]:
         devices = store.all(
             'SELECT * FROM push_devices WHERE id NOT IN (SELECT device FROM push_sent WHERE ask = ?)',
             ask['id'],

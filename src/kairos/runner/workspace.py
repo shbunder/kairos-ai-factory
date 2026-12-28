@@ -897,6 +897,36 @@ class Workspaces:
             }  # fmt: skip
         return list(found.values())
 
+    def on_server(self, project: str, branch: str, to: str, started: str = '') -> Row:
+        """Whether the work of `branch` is on `to`, as the server had both at the last fetch (`refresh`
+        first): what a command that moves a branch is judged on (KAI-382). Where the server has no `branch`
+        (it may delete one once it is merged), `started` is judged: the commit the command was given. It
+        always says one or the other: work of which this clone has no commit, or that belongs on a branch
+        the server does not have, is not there."""
+        main = self.clone(project)
+        tips = self._tips.get(project, {})
+        commit = tips.get(branch, '')
+        if not commit and started and self._has(main, started):
+            commit = started
+        if not commit or _branch(to) not in tips:
+            return {'branch': branch, 'to': to, 'commit': commit, 'ahead': 0, 'landed': False}
+        tip = self._tip(project, to)
+        state = self._state(main, tip, commit, 0)
+        return {
+            'branch': branch,
+            'to': to,
+            'commit': commit,
+            'ahead': state['ahead'],
+            'landed': state['landed'],
+        }
+
+    def _has(self, main: Path, commit: str) -> bool:
+        try:
+            self._git(main, 'cat-file', '-e', f'{commit}^{{commit}}')
+        except Refused:
+            return False
+        return True
+
     def _state(self, main: Path, tip: str, commit: str, at: int) -> Row:
         ahead, _ = self._distance(main, tip, commit)
         return {

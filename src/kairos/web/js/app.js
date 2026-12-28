@@ -97,7 +97,7 @@ function App() {
   const [width, setWidth] = remembered('chat-width', 380);
   const [finding, setFinding] = useState(false);
   const [tip, setTip] = useState(null);
-  const { data: overview, error, again } = useData('overview', '', ['projects', 'people', 'tickets', 'asks', 'machines', 'sessions', 'decisions']);
+  const { data: overview, error, again } = useData('overview', '', ['projects', 'people', 'tickets', 'asks', 'machines', 'sessions', 'decisions', 'standstill']);
   const id = at[0] === 'p' ? at[1] : at.length ? last : null;
   const project = overview?.projects.find((p) => p.id === id);
   const inProject = at[0] === 'p';
