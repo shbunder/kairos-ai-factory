@@ -61,6 +61,71 @@ STARTS = (
 )
 
 
+def devtools(address: str) -> ClientConnection:
+    """A connection to Chromium's DevTools at `address`, without the keepalive of the websockets client. That
+    closes a connection whose pong comes after 20 seconds, and a Chromium starved on a busy machine pongs that
+    late while it is well; a closed control connection then failed every page test after it (KAI-394). A
+    Chromium that is gone fails the test by the answer it does not give."""
+    return connect(address, max_size=None, ping_interval=None)
+
+
+def answer(ws: ClientConnection, mine: int, method: str, seconds: float = PATIENT) -> dict[str, Any]:
+    """Chromium's answer to the command numbered `mine`, which is `method`, on `ws`. On a busy machine one
+    answer can take many seconds while the page is well (12 seconds were seen, KAI-394): so as long as a test
+    waits for what it expects. A Chromium that gives none in that time fails the test, and says to what."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            reply = json.loads(ws.recv(timeout=max(deadline - time.monotonic(), 0)))
+        except TimeoutError:
+            raise AssertionError(f'Chromium gave no answer to {method} in {seconds:g} seconds') from None
+        if reply.get('id') == mine:
+            assert 'error' not in reply, reply
+            return reply.get('result', {})
+
+
+# What a page test runs in the page before the page's own scripts: it knows which of the page's requests are
+# still on their way, and `settled(ms)` waits `ms`, and then until none is on its way and the page has drawn
+# what they brought. It gives the requests still on their way after `seconds`, and nothing when all came.
+# A fixed moment alone was too short on a busy machine: the test then read a page half drawn (KAI-394).
+SETTLE = """
+window.asking = new Map();
+{
+  const sent = window.fetch;
+  let n = 0;
+  window.fetch = (url, how) => {
+    const one = ++n;
+    asking.set(one, String(url));
+    return sent(url, how)
+      .then(async (answer) => { await answer.clone().arrayBuffer().catch(() => {}); return answer; })
+      .finally(() => asking.delete(one));
+  };
+}
+window.after = (ms) => new Promise((done) => setTimeout(done, ms));
+window.frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+// Two frames, or two seconds where none is drawn.
+window.drawn = () => Promise.race([frame().then(frame), after(2000)]);
+window.settled = async (ms = 0, seconds = 30) => {
+  const end = Date.now() + seconds * 1000;
+  await after(ms);
+  for (;;) {
+    while (asking.size) {
+      if (Date.now() > end) return [...asking.values()];
+      await after(10);
+    }
+    await drawn();
+    if (!asking.size) return [];
+  }
+};
+"""
+SETTLES = 30  # seconds a page has to bring in what it asked for: within PATIENT, which its answer has
+
+
+def settled(left: list[str], seconds: float = SETTLES) -> None:
+    """What `settled()` in the page gave: a page that still waits for a request fails the test, with it."""
+    assert not left, f'the page still waited for {", ".join(left)} after {seconds:g} seconds'
+
+
 def _one_line(text: str) -> str:
     """What Chromium wrote, in one line: its last words, so that a long log does not bury the reason."""
     return ' '.join(text.split())[-400:] or 'nothing'
@@ -101,7 +166,7 @@ class Chromium:
             port = self._launch()
             if port is not None:
                 self.port, path = port
-                self.control = connect(f'ws://127.0.0.1:{self.port}{path}', max_size=None)
+                self.control = devtools(f'ws://127.0.0.1:{self.port}{path}')
                 return
         pytest.fail(
             f'Chromium did not start: in {STARTS} starts of {self.wait:g} seconds each none wrote its '
@@ -154,11 +219,7 @@ class Chromium:
         self.n += 1
         mine = self.n
         self.control.send(json.dumps({'id': mine, 'method': method, 'params': params}))
-        while True:
-            reply = json.loads(self.control.recv(timeout=30))
-            if reply.get('id') == mine:
-                assert 'error' not in reply, reply
-                return reply.get('result', {})
+        return answer(self.control, mine, method)
 
     def _target_address(self, target: str) -> str:
         listing = f'http://127.0.0.1:{self.port}/json/list'

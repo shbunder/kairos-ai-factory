@@ -28,7 +28,7 @@ FITS = 'document.documentElement.scrollWidth <= innerWidth'
 def _save(page: HubPage, name: str) -> None:
     if folder := os.environ.get('KAIROS_SHOTS'):
         Path(folder).mkdir(parents=True, exist_ok=True)
-        page.js('pause(250)')  # after a scroll the picture still held lines of what stood there before
+        page.settle(250)  # after a scroll the picture still held lines of what stood there before
         shot = page.send('Page.captureScreenshot', format='png')['data']
         (Path(folder) / f'{name}.png').write_bytes(base64.b64decode(shot))
 

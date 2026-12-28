@@ -7,10 +7,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from chrome import Chromium, needs_chromium
+from chrome import Chromium, devtools, needs_chromium
 from conftest import listening, until
 from test_try_again_page import Page, owner_cookie
-from websockets.sync.client import connect
 
 from kairos.hub import make_hub
 from kairos.settings import Settings
@@ -43,7 +42,7 @@ def settings_page(
     with listening(app) as url:
         address, release = chromium.new_page()
         try:
-            with connect(address, max_size=None) as ws:
+            with devtools(address) as ws:
                 page = Page(ws)
                 page.send('Page.enable')
                 page.send(
