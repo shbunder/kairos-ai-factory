@@ -1,6 +1,6 @@
 // The frame: the bar with pages, the conversation, the palette, and which page shows.
 import { hue } from './pie.js';
-import { html, render, useState, useEffect, useMemo, useRef, Icon, Helmet, MACHINE, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Ask, Problem, mayRule, atWork } from './lib.js';
+import { html, render, useState, useEffect, useMemo, useRef, Icon, Helmet, MACHINE, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Problem, mayRule, atWork } from './lib.js';
 import { Home } from './home.js';
 import { Talos } from './talos.js';
 import { Board, Happened } from './board.js';
@@ -16,7 +16,7 @@ import { isNewer } from './version.js';
 import { useNew, noticeHere } from './told.js';
 import { pushOn, held } from './push.js';
 import { Bar, PAGES } from './bar.js';
-import { stays } from './stays.js';
+import { Cards, useDeck } from './asks.js';
 
 
 function Door({ enter, why }) {
@@ -63,18 +63,15 @@ function Activity({ project }) {
 }
 
 // `asked`: the question the address names, as a notice on a phone does (push.py). It is opened and brought into view.
-function Asks({ asks, answered, asked }) {
+function Asks({ asks, news, answered, asked, owner }) {
   const [open, set] = useState(false);
-  const shown = useRef([]); // a card answered here keeps its place until the project is left (see stays.js)
-  const cards = stays(shown.current, asks, answered);
-  shown.current = cards;
-  const list = useRef(null);
-  useEffect(() => { if (!asked) return; if (cards.some((a) => a.id === asked)) set(true); else toast.say('That question no longer waits for you.'); }, [asked]);
-  useEffect(() => { const card = open && asked && [...list.current.children].find((one) => one.dataset.ask === asked); if (card) { card.scrollIntoView({ block: 'start' }); card.focus({ preventScroll: true }); } }, [open, asked]);
-  if (!cards.length) return null;
-  const line = asks.length === 0 ? 'Your answer is in' : asks.length === 1 ? asks[0].question : `${asks.length} things wait for you: ${asks[0].question}`;
+  const hold = useDeck(asks, answered, open);
+  const known = [...asks, ...news, ...answered];
+  useEffect(() => { if (!asked) return; if (known.some((a) => a.id === asked)) set(true); else toast.say('That question no longer waits for you.'); }, [asked]);
+  if (!known.length && !hold.shown) return null;
+  const line = asks.length > 1 ? `${asks.length} things wait for you: ${asks[0].question}` : asks[0]?.question || news[0]?.question || 'Your answer is in';
   return html`<div class="panel wants"><button class="askbar" aria-expanded=${String(open)} onClick=${() => set(!open)}><${Icon} name="hand" size=${15} width=${1.9} /><span class="cut grow">${line}</span><${Icon} name=${open ? 'chevron-down' : 'chevron-right'} size=${15} /></button>
-    ${open && html`<div class="asks" ref=${list} style="flex:none;max-height:56vh;overflow:auto;padding:12px 16px">${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} />`)}</div>`}</div>`;
+    ${open && html`<div class="asks"><${Cards} hold=${hold} news=${news} answered=${answered} owner=${owner} asked=${asked} /></div>`}</div>`;
 }
 
 const Newer = () => html`<div class="newer" role="status"><${Icon} name="refresh-cw" size=${15} /><span class="grow">There is a newer version of this page.</span><button class="btn" onClick=${() => location.reload()}>Load it</button></div>`;
@@ -126,7 +123,8 @@ function App() {
   // The address says that the chat is open. A wide page opens it again, in each project you come to.
   useEffect(() => { if (rules && chat && !talking && innerWidth > 1180) go(withChat(here, true), true); }, [rules && project.id]);
   useEffect(() => { if (rules && talking) setChat(true); }, [rules, talking]);
-  const waiting = (overview?.asks || []).filter((a) => a.yours);
+  const yours = (overview?.asks || []).filter((a) => a.yours);
+  const waiting = yours.filter((a) => !a.news); // news that is only to be seen is no question
   useEffect(() => { document.title = `${waiting.length ? `(${waiting.length}) ` : ''}${project?.name ? `${project.name} · ` : ''}Kairos`; }, [waiting.length, project?.name]);
   useNew(overview ? waiting : null, (a) => {
     const permission = typeof Notification === 'undefined' ? 'none' : Notification.permission;
@@ -140,6 +138,7 @@ function App() {
   const sessions = overview.sessions;
   const mine = project ? sessions.filter((s) => s.project === project.id) : [];
   const asks = project ? waiting.filter((a) => a.project === project.id) : [];
+  const news = project ? yours.filter((a) => a.news && a.project === project.id) : [];
   const open = project ? overview.asks.filter((a) => a.project === project.id) : [];
   const off = overview.machines.some((m) => !m.on);
   const part = at.slice(3);
@@ -157,8 +156,8 @@ function App() {
       <button class="find wide-only" onClick=${() => setFinding(true)}><${Icon} name="search" size=${14} /><span class="grow cut">Search tickets, documents and pages</span><kbd>${key}K</kbd></button>
       <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button>${rules && html`<button class="tool" style="position:relative" aria-pressed=${String(!!talking)} title=${`${talking ? 'Close' : 'Open'} the chat with the orchestrator (${key}J)`} aria-label="Chat with the orchestrator" onClick=${toggle}><${Icon} name="panel-right" size=${17} />${!talking && wanted && html`<span class="dot waiting" style="position:absolute;top:4px;right:3px"></span>`}</button>`}</div></header>
     <${Bar} project=${project} at=${at} screens=${brought} asks=${waiting} sessions=${mine} machines=${overview.machines} tip=${(text, el) => setTip(text && matchMedia('(min-width: 761px)').matches ? { text, box: el.getBoundingClientRect() } : null)} />
-    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asked=${asked} asks=${asks} answered=${(overview.on_its_way || []).filter((a) => a.project === project.id)} />`}<div class="panel grow">${page}</div></main>
-    ${talking && rules && html`<${Sash} width=${width} set=${setWidth} right=${look.right} /><${Chat} key=${project.id} project=${project} overview=${overview} sessions=${mine} asks=${asks} width=${width} close=${stopTalking} />`}
+    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asked=${asked} asks=${asks} news=${news} owner=${rules} answered=${(overview.on_its_way || []).filter((a) => a.project === project.id)} />`}<div class="panel grow">${page}</div></main>
+    ${talking && rules && html`<${Sash} width=${width} set=${setWidth} right=${look.right} /><${Chat} key=${project.id} project=${project} overview=${overview} sessions=${mine} asks=${[...asks, ...news]} width=${width} close=${stopTalking} />`}
     <footer class="status">${!live && html`<span class="c-trouble offline"><${Icon} name="wifi-off" size=${13} />Not connected, trying again</span>`}
       ${overview.machines.map((m) => html`<a key=${m.id} href="/settings" title=${m.on ? 'On' : 'Off'}><${Icon} name=${MACHINE[m.kind] || 'server'} size=${13} />${m.name}<span class="dot ${m.on ? 'on' : 'off'}"></span></a>`)}<span class="grow"></span>
       ${working > 0 && html`<span class="c-alive">${working} at work<i class="meander" style="width:36px"></i></span>`}${plan && html`<span class=${plan.percent >= 90 ? 'c-trouble' : plan.percent >= 75 ? 'c-bronze' : ''} title=${`${plan.title}${plan.resets ? `, starts again ${plan.resets}` : ''}`}><${Icon} name="gauge" size=${13} />Plan ${plan.percent}% used</span>`}</footer>
