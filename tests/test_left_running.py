@@ -8,17 +8,23 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Generator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
+import httpx
 import pytest
 from conftest import Floor, until
 
 from kairos import asks, tickets_write
+from kairos.errors import Refused
+from kairos.floor import orchestrator as floor_orchestrator
 from kairos.floor import sessions as floor_sessions
 from kairos.runner import command, config, programs
+from kairos.runner import run as run_module
 from kairos.runner.programs import Follow, Kin
 from kairos.runner.run import Runner
 from kairos.store import Store
@@ -234,3 +240,151 @@ def test_a_group_an_earlier_runner_kept_whose_number_is_another_s_now_says_nothi
     finally:
         stranger.kill()
         stranger.wait()
+
+
+def followed(tmp_path: Path) -> tuple[Follow, Path, list[str]]:
+    """What follows the programs of one session, `s-1`, its notes, and what its log is told."""
+    notes = tmp_path / 'sessions' / 's-1'
+    notes.mkdir(parents=True)
+    said: list[str] = []
+    return Follow(tmp_path, lambda session, text: said.append(text)), notes, said
+
+
+def test_a_session_woken_while_its_programs_are_ended_is_followed_on(left: Path, tmp_path: Path) -> None:
+    """What it left running does not end when asked, and the session is woken in that time. The new round is
+    kept, also for a next runner, and what it leaves running ends when the session is over again."""
+    follow, notes, said = followed(tmp_path)
+    old, new = leave(left / 'old', tmp_path), leave(left / 'new', tmp_path)
+    Kin(notes, tmp_path, time.time() - 60, {old: programs.table()[old].start}).write()
+    follow.over('s-1', notes)
+    ending = threading.Thread(target=follow.look)
+    ending.start()
+    until(lambda: (left / 'old.asked').exists())
+    follow.woken('s-1')
+    follow.begin('s-1', new, lambda: False, notes, tmp_path)
+    ending.join(30)
+    assert not alive(old) and alive(new)
+    kept = Kin.read(notes)
+    assert kept is not None and not (notes / programs.OVER).exists()
+
+    follow.look()
+    assert alive(new)  # it is open: nothing of the new round is ended
+    follow._agents['s-1'].gone = lambda: True
+    follow._kin['s-1'].known[new] = programs.table()[new].start  # as what its agent started
+    follow.over('s-1', notes)
+    follow.look()
+    assert not alive(new) and (left / 'new.asked').exists()
+    assert any(str(new) in one for one in said)
+
+
+def test_a_session_woken_before_its_turn_to_be_ended_is_left_alone(left: Path, tmp_path: Path) -> None:
+    """Sessions that are over are ended one after another. One that is woken while another is waited for is
+    open again when its turn comes."""
+    follow, notes, said = followed(tmp_path)
+    pid = leave(left / 'one', tmp_path)
+    kin = Kin(notes, tmp_path, time.time() - 60, {pid: programs.table()[pid].start})
+    kin.write()
+    follow.over('s-1', notes)
+    follow.woken('s-1')
+    follow._end('s-1', kin, programs.table(), {})
+    assert alive(pid) and not (left / 'one.asked').exists() and said == []
+    assert Kin.read(notes) is not None
+
+
+def test_a_program_that_starts_for_a_woken_session_is_not_taken_for_a_leftover(
+    go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From before its program starts, the session is open again: a look between that start and the moment the
+    runner follows it would else find the session's mark on the new program, and end it."""
+    it = go()
+    id = build(it, 'please ask')
+    until(lambda: asks.waiting(it.store, OWNER))
+    running = it.runner.running[id]
+    with it.runner.follow._lock:
+        it.runner.follow._due[id] = time.monotonic()
+    seen: list[bool] = []
+
+    def start() -> object:
+        seen.append(id in it.runner.follow._due)
+        return SimpleNamespace(order=running.order, pid=running.pid, gone=False, stop=lambda: None)
+
+    monkeypatch.setattr(it.runner, '_ended_before', lambda _: None)
+    monkeypatch.setattr(it.runner.follow, '_ready', lambda _: [])
+    it.runner._program(id, start)  # type: ignore[arg-type]
+    it.runner.running[id] = running
+    assert seen == [False]
+
+
+def asleep_with_a_program(it: Floor, left: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, int]:
+    """A lead that waits for its next words, whose own program is closed, and whose folder is refused from
+    now on. A program it started runs on."""
+    floor_orchestrator.talk(it.store, OWNER, 'thing', 'please leave a program')
+    one = until(lambda: floor_orchestrator.orchestrator(it.store, 'thing'))
+    pid = note_of(left, one['id'])
+    it.reaches(one['id'], 'idle')
+    running = it.runner.running[one['id']]
+    running.close()
+    until(lambda: running.gone)
+    time.sleep(5 * programs.LOOK)
+    assert alive(pid)  # a session that only waits for its next words keeps its programs
+
+    def refuse(*_: object) -> None:
+        raise Refused('This folder has Claude settings that differ from main.')
+
+    monkeypatch.setattr(it.runner.spaces, 'same_settings', refuse)
+    return one['id'], pid
+
+
+def test_what_a_session_left_ends_when_its_wake_up_fails(
+    go: Callable[..., Floor], left: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    it = go()
+    id, pid = asleep_with_a_program(it, left, monkeypatch)
+    floor_orchestrator.talk(it.store, OWNER, 'thing', 'go on')
+    it.reaches(id, 'failed')
+    until(lambda: not alive(pid))
+    until(lambda: any(str(pid) in one for one in it.lines(id)))
+
+
+def test_a_runner_that_starts_asks_whether_what_it_follows_is_over(
+    go: Callable[..., Floor], left: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one before it was cut off before it heard that the session is over, so no note says so."""
+    first = go()
+    id, pid = asleep_with_a_program(first, left, monkeypatch)
+    monkeypatch.setattr(first.runner.follow, 'over', lambda *_: None)
+    floor_orchestrator.talk(first.store, OWNER, 'thing', 'go on')
+    first.reaches(id, 'failed')
+    first.runner.over.set()
+    assert first.thread is not None
+    first.thread.join(30)
+    assert alive(pid) and not (first.root / 'sessions' / id / programs.OVER).exists()
+
+    go()
+    until(lambda: not alive(pid))
+
+
+def test_an_end_the_hub_hears_late_ends_what_was_left(
+    go: Callable[..., Floor], left: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub was away when the session ended, and hears it with a later report: its answer counts too."""
+    it = go()
+    id = build(it, 'please leave a program please ask')
+    pid = note_of(left, id)
+    until(lambda: asks.waiting(it.store, OWNER))
+    real, away = it.runner.post, [True]
+
+    def post(path: str, body: Any, **more: Any) -> Any:
+        if away[0] and path.startswith('sessions/'):
+            raise httpx.ConnectError('the factory is away')
+        return real(path, body, **more)
+
+    monkeypatch.setattr(it.runner, 'post', post)
+    monkeypatch.setattr(run_module, 'TELLS', (0, 0))
+    it.runner.running[id].stop()
+    it.runner.tell(id, {'state': 'ended', 'away': False})
+    assert alive(pid)
+    away[0] = False
+    it.runner.report()
+    assert it.session(id)['state'] == 'ended'
+    until(lambda: not alive(pid))

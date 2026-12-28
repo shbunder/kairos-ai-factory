@@ -27,6 +27,7 @@ from kairos.runner.workspace import Workspaces, git_dir_of
 from kairos.store import Row
 
 OVER = ('ended', 'failed')  # what the hub answers for a session that is over
+NOTHING_NEW: Row = {'lines': []}  # news with nothing in it: only to hear the state the session is in
 REPORT = 15.0
 REPORT_PAUSE = 1.0  # a command's outcome the hub did not hear is sent again after this, doubling to a minute
 # The kinds of work that start a program or words to one: none starts while an install holds the machine.
@@ -262,6 +263,9 @@ class Runner:
         # What the factory counts at work here, from its last answer to a report; None when it gave none
         self._hub_busy: list[str] | None = None
         self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
+        self._failed: dict[
+            str, str
+        ] = {}  # its session, of each that failed and that the hub did not hear of yet
         self._keys: set[str] = {config.key}  # every key this runner was given: none may reach its log
         self._held = threading.Lock()  # one thread at a time reads or adds to the keys
         self._standing: dict[str, Row] = {}  # news of a session that the hub did not get yet
@@ -321,10 +325,7 @@ class Runner:
         news = _merged(self._take_standing(session), news)
         for pause in TELLS:
             try:
-                state = self.post(f'sessions/{session}', news, shaped=has_state)['state']
-                if state in OVER:  # what it left running ends now
-                    self.follow.over(session, self.config.root / 'sessions' / session)
-                return state
+                return self._told(session, news)
             except (httpx.TransportError, httpx.HTTPStatusError, Refused) as problem:
                 if not self._tried_again(problem):
                     return ''
@@ -332,6 +333,20 @@ class Runner:
                     break
         self._keep_standing(session, news)
         return ''
+
+    def _told(self, session: str, news: Row) -> str:
+        """Tells the hub once, and hears the session's state. Once it is over, what it left running ends."""
+        state = self.post(f'sessions/{session}', news, shaped=has_state)['state']
+        if state in OVER:
+            self.follow.over(session, self.config.root / 'sessions' / session)
+        return state
+
+    def _ask_followed(self) -> None:
+        """A session may have ended with no runner here to hear it: the hub is asked, once, of each one that
+        an earlier runner followed and left no word of."""
+        for session in self.follow.open():
+            with self._turns.setdefault(session, threading.Lock()):  # not while a job opens it
+                self.tell(session, NOTHING_NEW)
 
     def _log_line(self, session: str, text: str) -> None:
         """A sentence in the log of a session, and in the runner's own. In a thread: the hub may be away."""
@@ -383,7 +398,7 @@ class Runner:
             if not news:
                 continue
             try:
-                self.post(f'sessions/{session}', news, shaped=has_state)
+                self._told(session, news)
             except (httpx.TransportError, httpx.HTTPStatusError, Refused) as problem:
                 if self._tried_again(problem):
                     self._keep_standing(session, news)
@@ -480,6 +495,7 @@ class Runner:
             if (looked := self._looked.pop(job['id'], None)) is not None:
                 came['server'] = looked  # what the server had once it ended: the hub judges a landing on it
             self._jobs[job['id']] = came
+            self._failed[job['id']] = job.get('session', '') if error else ''
             self._finished(job['id'])  # before the next job, such as a stop: else the hub hears that first
 
     def _reason_of(self, job: Row, text: str) -> str:
@@ -497,7 +513,13 @@ class Runner:
     def _tell(self, id: str) -> bool:
         """Sends what came of a job once. True when the hub heard it, or there is nothing to tell."""
         came = self._jobs[id]
-        return came is None or self._send_outcome(id, came)
+        if came is None:
+            return True
+        if not self._send_outcome(id, came):
+            return False
+        if session := self._failed.pop(id, ''):  # the hub may have made it `failed` for this error
+            self.tell(session, NOTHING_NEW)
+        return True
 
     def _send_outcome(self, id: str, came: Row) -> bool:
         try:
@@ -781,6 +803,7 @@ class Runner:
         with self._ending:
             if self.over.is_set():
                 raise Leave()
+            self.follow.woken(id)
             running = self.running[id] = start()
         # A session in Claude's cloud goes on there: nothing of it is followed.
         if (agent := getattr(running, 'agent', None)) is not None and not getattr(agent, 'far', False):
@@ -1043,7 +1066,7 @@ class Runner:
                 self.over.wait(pause)
                 pause = min(pause * 2, 60)
         say(f'{self.about()["name"]} is at work for {self.config.address}')
-        for loop in (self.watch, self.work):
+        for loop in (self.watch, self.work, self._ask_followed):
             threading.Thread(target=loop, daemon=True).start()
         threading.Thread(target=self.follow.loop, args=(self.over,), daemon=True).start()
         self.over.wait()

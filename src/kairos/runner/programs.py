@@ -251,6 +251,13 @@ class Follow:
 
     # What the runner tells it
 
+    def woken(self, session: str) -> None:
+        """A program is about to start for this session, so it is open. Said before the program is there: its
+        environment holds the session's mark, and an ending that began now would take it for a leftover."""
+        with self._lock:
+            self._due.pop(session, None)
+            (self.root / 'sessions' / session / OVER).unlink(missing_ok=True)
+
     def begin(self, session: str, pid: int, gone: Callable[[], bool], notes: Path, folder: Path) -> None:
         """The program of a session started here: what comes from it is followed from now on."""
         with self._lock:
@@ -258,8 +265,6 @@ class Follow:
             kin.folder = folder
             self._kin[session] = kin
             self._agents[session] = _Agent(pid, gone)
-            self._due.pop(session, None)  # woken again: it is open
-            (notes / OVER).unlink(missing_ok=True)
             kin.write()
 
     def over(self, session: str, notes: Path) -> None:
@@ -273,8 +278,13 @@ class Follow:
                 return
             self._kin[session] = kin
             self._due[session] = time.monotonic()
-        with contextlib.suppress(OSError):
-            (notes / OVER).write_text('')
+            with contextlib.suppress(OSError):
+                (notes / OVER).write_text('')
+
+    def open(self) -> list[str]:
+        """The sessions followed that nobody said are over."""
+        with self._lock:
+            return [session for session in self._kin if session not in self._due]
 
     def left_over(self) -> None:
         """At the start of a runner: the sessions an earlier one was told were over, and the open ones it
@@ -377,34 +387,26 @@ class Follow:
         """Ends what is left of a session that is over, and says so in its log."""
         spared = _ancestors(self.me, now) | {a.pid for s, a in agents.items() if s != session}
         with self._lock:
+            due = self._due.get(session)
+            if due is None:  # woken since, while another session's programs were ended
+                return
             for other, theirs in self._kin.items():
                 if other != session and other not in self._due:
                     spared |= set(theirs.living(now))
-        targets = {pid: start for pid, start in kin.living(now).items() if pid not in spared}
-        if not MAC:  # its mark, also on what was not seen in time
-            for one in now.values():
-                if one.pid not in spared and one.start >= kin.since - GRACE and marked(one.pid) == session:
-                    targets[one.pid] = one.start
+        targets = self._targets(session, kin, now, spared)
         names = {pid: command_of(pid) or '?' for pid in targets}
         stubborn = end(targets)
         if stubborn is None:  # the programs could not be looked at: the next look tries again
             return
         unsure = self._unsure(kin, now, spared | set(targets))
         with self._lock:
-            self._due.pop(session, None)
-            self._kin.pop(session, None)
-            self._agents.pop(session, None)
-        (kin.notes / RECORD).unlink(missing_ok=True)
+            if self._due.get(session) == due:  # else it was woken meanwhile: what is kept is of its new round
+                self._due.pop(session, None)
+                self._kin.pop(session, None)
+                self._agents.pop(session, None)
+                (kin.notes / RECORD).unlink(missing_ok=True)
         if targets:
-            parts = [
-                f'{pid} `{names[pid]}`'
-                + (' (it did not end when asked, so it was ended)' if pid in stubborn else '')
-                for pid in sorted(targets)
-            ]
-            self._log(
-                session,
-                'The session is over, so Kairos asked what it left running to end: ' + '; '.join(parts) + '.',
-            )
+            self._say_ended(session, names, stubborn)
         if unsure:
             parts = [f'{pid} `{command_of(pid) or "?"}`' for pid in sorted(unsure)]
             self._log(
@@ -412,6 +414,27 @@ class Follow:
                 'These programs work in the folder of this session and began while it was open, but nothing '
                 'shows they are its own, so they go on: ' + '; '.join(parts) + '.',
             )
+
+    @staticmethod
+    def _targets(session: str, kin: Kin, now: dict[int, Program], spared: set[int]) -> dict[int, float]:
+        """What is surely of this session and alive, by number and start."""
+        targets = {pid: start for pid, start in kin.living(now).items() if pid not in spared}
+        if not MAC:  # its mark, also on what was not seen in time
+            for one in now.values():
+                if one.pid not in spared and one.start >= kin.since - GRACE and marked(one.pid) == session:
+                    targets[one.pid] = one.start
+        return targets
+
+    def _say_ended(self, session: str, names: dict[int, str], stubborn: set[int]) -> None:
+        parts = [
+            f'{pid} `{names[pid]}`'
+            + (' (it did not end when asked, so it was ended)' if pid in stubborn else '')
+            for pid in sorted(names)
+        ]
+        self._log(
+            session,
+            'The session is over, so Kairos asked what it left running to end: ' + '; '.join(parts) + '.',
+        )
 
     def _unsure(self, kin: Kin, now: dict[int, Program], spared: set[int]) -> list[int]:
         """Programs in the session's folder that began while it was open, and that are not known to be its

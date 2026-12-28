@@ -283,7 +283,9 @@ program in the session's folder that began while the session was open, but that 
 and the log names it. Nothing else is ended: not the runner, not a program of the owner or of another session, not a
 command of a project (a landing), and not a session in Claude's cloud. While an install holds the machine, nothing is
 ended. The programs followed and the hub's word that the session is over are kept in its notes, so a runner that
-starts ends what the one before it did not get to.
+starts ends what the one before it did not get to. Of each session it finds there with no such word, it asks the hub
+once whether it is over. After a job of a session that failed, such as a wake-up that was refused, the runner asks the
+hub that too. A session that is woken while its earlier programs are still being ended is followed anew from there.
 
 ## The orchestrator
 
