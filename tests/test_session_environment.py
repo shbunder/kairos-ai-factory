@@ -83,7 +83,11 @@ def test_a_session_started_by_the_runner_has_none_of_them(tmp_path: Path, runner
 
     class Lists(ClaudeCode):
         def command(self, order: Order) -> list[str]:
-            dump = 'import json, os, sys; json.dump(dict(os.environ), open(sys.argv[1], "w"))'
+            # under another name first: `seen` is there only once it is whole
+            dump = (
+                'import json, os, sys; from pathlib import Path; part = Path(sys.argv[1] + ".part"); '
+                'part.write_text(json.dumps(dict(os.environ))); part.replace(sys.argv[1])'
+            )
             return [sys.executable, '-c', dump, str(seen)]
 
     order = order_for(tmp_path, config().session_environment())
