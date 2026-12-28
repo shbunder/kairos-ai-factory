@@ -318,3 +318,62 @@ def test_a_new_commit_of_its_agent_waits_until_the_machines_see_it_however_long(
     assert 'until the machines see commit c200000' in why
     steps._head(store, 'box', 'story/T-1', new)
     assert _checks_started(store) == 2
+
+
+def _hand_in_unseen(store: Store) -> str:
+    """The builder of a ticket sent back on c1 hands in success on c2, which the machines do not name."""
+    _sent_back(store)
+    sessions.report(store, 'box', {**BOX, 'setup': {'thing': {'fetch': '', 'push': ''}}, 'repos': ALLOWS,
+                                   'protocol': PROTOCOL, 'branches': {}})  # fmt: skip
+    steps._head(store, 'box', 'story/T-1', C1)
+    new = 'c2' + '0' * 38
+    _builder_says(store, new)
+    assert _checks_started(store) == 1 and _asked(store) == ['box']  # asked to look now, after the hand-in
+    assert _checks_started(store) == 1 and _asked(store) == ['box']  # once
+    return new
+
+
+@pytest.mark.parametrize('commit', [C1, ''])
+def test_a_commit_its_agent_never_pushed_goes_back_with_the_reason_once_a_machine_looked(
+    store: Store, project: str, commit: str
+) -> None:
+    """`commit`: what the server has of the branch: the commit sent back, or no such branch."""
+    _hand_in_unseen(store)
+    _answers(store, 'box', ahead=1, commit=commit)
+    assert _checks_started(store) == 1
+    assert _state(store, 'T-1') == 'building'
+    said = [row['text'] for row in store.all("SELECT text FROM activity WHERE ticket = 'T-1'")]
+    assert any('handed in success on commit c200000, but' in text and 'as Box saw' in text for text in said)
+    assert _progress(store, 'T-1')['fails'] == {'checking': 2}  # it counts: the third is the orchestrator's
+
+
+def test_a_commit_never_pushed_ends_at_the_orchestrator_at_the_third_failure(
+    store: Store, project: str
+) -> None:
+    _hand_in_unseen(store)
+    _answers(store, 'box', ahead=1, commit=C1)
+    phases.tick(store)
+    _builder_says(store, 'c3' + '0' * 38)
+    phases.tick(store)
+    _answers(store, 'box', ahead=1, commit=C1)
+    phases.tick(store)
+    assert _progress(store, 'T-1')['stuck'] == 'checking'
+    phases.tick(store)
+    assert _asked(store) == []  # nobody is asked for a ticket the orchestrator has
+
+
+def test_a_look_that_failed_sends_nothing_back_and_is_asked_again(store: Store, project: str) -> None:
+    _hand_in_unseen(store)
+    _answers(store, 'box', ahead=None)
+    assert _checks_started(store) == 1 and _asked(store) == []  # not at once
+    assert _state(store, 'T-1') == 'checking'
+    store.run("UPDATE jobs SET created = created - ? WHERE kind = 'see'", phases.LOOK_AGAIN)
+    assert _checks_started(store) == 1 and _asked(store) == ['box']
+
+
+def test_a_new_commit_a_machine_saw_on_the_server_is_judged_though_another_still_names_the_old_one(
+    store: Store, project: str
+) -> None:
+    new = _hand_in_unseen(store)
+    _answers(store, 'box', ahead=1, commit=new)  # the reports still name c1 for the branch
+    assert _checks_started(store) == 2 and _state(store, 'T-1') == 'checking'

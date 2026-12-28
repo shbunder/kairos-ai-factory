@@ -412,9 +412,12 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   pass and a failure alike. A ticket sent back by a failed command waits for a new commit before that command judges
   it again. Its agent repairs meanwhile. When there is nothing to repair, as after a check that failed by chance, the
   agent hands in success on the same commit, and the command judges that commit once more. Its runner says on which
-  commit the agent's folder stood when it ended: the same commit is judged again at once; a commit it pushed is
-  judged once the machines name it, however long their next look at the server takes. Only where the runner said no
-  commit do the machines get 90 seconds first. The failures still count, so the third one goes to the orchestrator.
+  commit the agent's folder stood when it ended: the same commit is judged again at once; another commit
+  is judged once the machines name it. Until they do, Kairos asks each machine that is on to look at the server now
+  (`_look_for_push` in `src/kairos/floor/phases.py`), and the first that looked decides. When the server does not have
+  a new commit, as after a push that was refused, the ticket goes back with that reason. When no machine could look,
+  they are asked again after a minute. Only where the runner said no commit do the machines get 90 seconds first. The
+  failures still count, so the third one goes to the orchestrator.
   An agent's result counts for the commit its folder had when its last turn ended, as its runner says it then, also
   when the machines have not reported that push yet. The runner names the commits it builds on too: the branch at
   one of those is only behind. At any other commit somebody else pushed, and the result is void. This holds for

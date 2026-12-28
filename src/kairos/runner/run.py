@@ -682,7 +682,7 @@ class Runner:
         if its is None:
             raise Refused(f'This machine does not work on {job["project"]}.')
         self.spaces.refresh(its['id'], its['repo'])
-        if job.get('to'):  # about a command that was over before this fetch began (KAI-382)
+        if job.get('to'):  # about a push from before this fetch began (KAI-382)
             looked = self.spaces.on_server(its['id'], job['branches'], job['to'], job.get('head') or '')
             self._looked[job['id']] = looked
         self.report()

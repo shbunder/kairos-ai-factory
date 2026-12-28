@@ -78,6 +78,7 @@ def tick(store: Store) -> None:
             if spec is None or ticket['session']:
                 continue
             _unable(store, one, ticket, spec)
+            _look_for_push(store, one, ticket, spec)
             _ask_for_yes(store, one, ticket, spec)
             why, machine = _turn(store, one, ticket, spec)
             if not why and machine is not None:
@@ -140,10 +141,10 @@ def _blocked(store: Store, project: str, ticket: Row, state: str, kind: str) -> 
     orchestrator (`stuck`), it waits for every step. A command that judged the commit it has, and sent the
     ticket back, waits for a new commit, or for its agent to say that this one is right (`right`, see
     `_step_done`). That agent's runner says on which commit its folder stood when it ended (`on`): the same
-    commit is judged again at once; another one first waits until the machines name it, however long that
-    takes, as they look at the server only every few minutes (KAI-382). Only where its runner said no commit,
-    as one from before, do the machines get GRACE seconds. Its agent repairs meanwhile. '' when nothing holds
-    it."""
+    commit is judged again at once; another one first waits until the machines name it, or until one that was
+    asked to look says that the server does not have it (`_look_for_push`, KAI-382). Only where its runner
+    said no commit, as one from before, do the machines get GRACE seconds. Its agent repairs meanwhile. ''
+    when nothing holds it."""
     progress = _progress_now(store, project, ticket['key'], state)
     if progress['stuck'] == state:
         how = 'its command could not run' if progress['how'] == UNABLE else f'{state} failed three times'
@@ -167,7 +168,7 @@ def _sent_back(hold: Row) -> str:
     if hold.get('right') and on:
         return (
             f'It waits until the machines see commit {on[:7]} on the server: its agent handed in success on'
-            ' it. That commit is judged then.'
+            ' it. That commit is judged then. When the server does not have it, the ticket goes back.'
         )
     if hold.get('right') and now() - hold['right'] >= GRACE:
         return ''
@@ -175,6 +176,45 @@ def _sent_back(hold: Row) -> str:
         'It waits for a new commit: it was sent back on the commit it has. That one is judged again once'
         ' its agent has handed in success on it.'
     )
+
+
+def _look_for_push(store: Store, one: Row, ticket: Row, spec: Row) -> None:
+    """Ends the wait for a commit that an agent handed in on after its ticket was sent back, and that the
+    machines do not name (`_sent_back`). It may never have reached the server, as when its push was refused.
+    So the machines that are on are asked to look, in a job made after that hand-in, and the first that did
+    decides (KAI-382): the server still has the commit that was sent back, or no such branch, and the ticket
+    goes back with that reason, a failure that counts; or it has a new commit, and that one is judged."""
+    project, key, state = one['id'], ticket['key'], ticket['state']
+    if projects.steps_of(spec)[_current(store, project, ticket, spec)]['kind'] != 'command':
+        return
+    progress = _progress_now(store, project, key, state)
+    hold = progress['hold']
+    on, old = str(hold.get('on') or ''), hold.get('commit')
+    waits = hold.get('state') == state and hold.get('right') and old and on not in ('', old)
+    if not waits or progress['stuck'] == state or _head(store, project, ticket) not in ('', old):
+        return
+    branch, of = ticket['branch'], f'{project} {key} {hold["right"]}'
+    asked = _asked_to_look(store, of)
+    # A machine that looked and said no commit is one of before KAI-382: it reported its branches after its
+    # look, and those still name the old one.
+    looks = [(row['machine'], row['payload'].get('server')) for row in asked if row['state'] == 'done']
+    if not looks:
+        if not _still_looks(store, asked):
+            about = {'of': of, 'branches': branch, 'to': one['settings']['branch'], 'head': ''}
+            _ask_again(store, project, asked, about)
+        return
+    machine, looked = looks[0]
+    there = looked['commit'] if looked else old
+    if there not in ('', old):
+        progress['hold'] = {}
+        store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+        return
+    stands = f'{branch} is at commit {there[:7]} there' if there else f'{branch} is not there'
+    sentence = (
+        f'Its agent handed in success on commit {on[:7]}, but that is not what the server has: {stands}, as'
+        f' {commands.machine_name(store, machine)} saw it after that. The commit has to be pushed first.'
+    )
+    _step_done(store, project, key, state, False, sentence, '', old)
 
 
 def _current(store: Store, project: str, ticket: Row, spec: Row) -> int:
@@ -456,10 +496,7 @@ def _differs(store: Store, row: Row, ticket: Row) -> list[str] | None:
         return []  # nothing to compare, as `landed.differences` says
     if branch == to:
         return [f'Its branch is {branch}, the branch it moves itself: that does not show what was done.']
-    asked = store.all(
-        "SELECT * FROM jobs WHERE kind = 'see' AND json_extract(payload, '$.of') = ? ORDER BY rowid",
-        row['id'],
-    )
+    asked = _asked_to_look(store, row['id'])
     looks = [
         (one['machine'], one['payload']['server'])
         for one in (row, *asked)
@@ -467,15 +504,32 @@ def _differs(store: Store, row: Row, ticket: Row) -> list[str] | None:
     ]
     if any(looked['landed'] for _, looked in looks):
         return []
-    on = {one['id'] for one in machines(store) if one['on']}
-    if any(one['machine'] in on and one['state'] in (*hearing.OFFERED, *hearing.IN_HAND) for one in asked):
+    if _still_looks(store, asked):
         return None
     if looks:
         return [_not_there(looked, commands.machine_name(store, machine)) for machine, looked in looks]
-    if not asked or now() - asked[-1]['created'] >= LOOK_AGAIN:
-        head = given.get('head', '') if given.get('branches') == branch else ''
-        ask_to_look(store, given['project'], {'of': row['id'], 'branches': branch, 'to': to, 'head': head})
+    head = given.get('head', '') if given.get('branches') == branch else ''
+    _ask_again(store, given['project'], asked, {'of': row['id'], 'branches': branch, 'to': to, 'head': head})
     return None
+
+
+def _asked_to_look(store: Store, of: str) -> list[Row]:
+    """The looks at the server that the machines were asked for about `of`, in order."""
+    return store.all(
+        "SELECT * FROM jobs WHERE kind = 'see' AND json_extract(payload, '$.of') = ? ORDER BY rowid", of
+    )
+
+
+def _still_looks(store: Store, asked: list[Row]) -> bool:
+    """Whether a machine that is on has not answered yet."""
+    on = {one['id'] for one in machines(store) if one['on']}
+    return any(row['machine'] in on and row['state'] in (*hearing.OFFERED, *hearing.IN_HAND) for row in asked)
+
+
+def _ask_again(store: Store, project: str, asked: list[Row], about: Row) -> None:
+    """Asks the machines that are on to look now, at most once every LOOK_AGAIN seconds."""
+    if not asked or now() - asked[-1]['created'] >= LOOK_AGAIN:
+        ask_to_look(store, project, about)
 
 
 def _is_about(looked: Row, branch: str, to: str) -> bool:
