@@ -23,7 +23,7 @@ from kairos.hub import WEB
 STAYS = WEB / 'js' / 'stays.js'
 HARNESS = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="web/app.css"></head>
+<link rel="stylesheet" href="web/sdk.css"><link rel="stylesheet" href="web/app.css"></head>
 <body><div id="app"></div><div id="probe"></div>
 <script type="module">
 import { render, html } from './web/js/lib.js';
@@ -220,6 +220,12 @@ class Browser:
             assert time.time() < deadline, f'never true: {expression}'
             time.sleep(0.05)
 
+    def questions(self, overview: dict[str, Any]) -> None:
+        """Draws the home page with this overview, and opens the questions on it."""
+        self.js(f'window.load({json.dumps(overview)})')
+        self.wait('document.querySelector(".answer")')
+        self.js('document.querySelector(".answer").click()')
+
     def card(self, n: int) -> str:
         return f'document.querySelectorAll(".asks > article.ask")[{n}]'
 
@@ -284,7 +290,7 @@ def test_tapping_an_answer_keeps_the_card_in_place(
     browser: Callable[..., Browser], width: int, height: int, theme: str
 ) -> None:
     page = browser(width, height, theme)
-    page.js(f'window.load({json.dumps(_overview(_five()))})')
+    page.questions(_overview(_five()))
     page.wait(f'{page.card(0)}')
     box = f'{page.card(0)}.getBoundingClientRect()'
     before = page.js(f'[{box}.top, {box}.height, {page.card(1)}.getBoundingClientRect().top]')
@@ -312,7 +318,7 @@ def test_tapping_an_answer_keeps_the_card_in_place(
 @needs_chromium
 def test_a_heard_answer_keeps_its_height_and_says_so(browser: Callable[..., Browser]) -> None:
     page = browser(390, 844)
-    page.js(f'window.load({json.dumps(_overview(_five()))})')
+    page.questions(_overview(_five()))
     page.wait(page.card(0))
     page.js('window.moveToWay("ask-1", "Use two")')
     page.wait(f'{page.card(0)}.querySelector(".onway")')
@@ -326,7 +332,7 @@ def test_a_heard_answer_keeps_its_height_and_says_so(browser: Callable[..., Brow
 @needs_chromium
 def test_a_refused_answer_is_not_shown_as_given(browser: Callable[..., Browser]) -> None:
     page = browser(390, 844)
-    page.js(f'window.load({json.dumps(_overview(_five()))})')
+    page.questions(_overview(_five()))
     page.wait(page.card(0))
     page.js('window.refuse = true')
     page.js(f'{page.card(0)}.querySelectorAll("button.opt")[1].click()')
@@ -347,7 +353,7 @@ def test_the_keyboard_keeps_its_place_on_the_answer(
     browser: Callable[..., Browser], width: int, height: int
 ) -> None:
     page = browser(width, height)
-    page.js(f'window.load({json.dumps(_overview(_five()))})')
+    page.questions(_overview(_five()))
     page.wait(page.card(0))
     page.js(f'{page.card(0)}.querySelectorAll("button.opt")[0].focus()')
     page.press_enter()
@@ -362,7 +368,7 @@ def test_the_keyboard_keeps_its_place_on_the_answer(
 @needs_chromium
 def test_an_answer_elsewhere_and_a_new_question_do_not_reorder(browser: Callable[..., Browser]) -> None:
     page = browser(390, 844)
-    page.js(f'window.load({json.dumps(_overview(_five()[:3]))})')
+    page.questions(_overview(_five()[:3]))
     page.wait(page.card(2))
     page.js('window.moveToWay("ask-2", "Use one")')
     page.wait(f'{page.card(1)}.querySelector(".onway")')
@@ -385,7 +391,7 @@ def test_the_question_title_wraps_in_the_css() -> None:
 def test_a_long_unbroken_title_wraps_inside_its_card(browser: Callable[..., Browser], theme: str) -> None:
     page = browser(390, 844, theme)
     long = 'Q' * 115 + ' Is the longest question that the card allows, one line, read well enough on a phone?'
-    page.js(f'window.load({json.dumps(_overview([_ask(1, question=long), _ask(2)]))})')
+    page.questions(_overview([_ask(1, question=long), _ask(2)]))
     page.wait(page.card(0))
     inside = page.js(
         f'(() => {{ const a = {page.card(0)};'
@@ -399,7 +405,7 @@ def test_a_long_unbroken_title_wraps_inside_its_card(browser: Callable[..., Brow
 def test_the_card_of_an_answer_no_session_waits_for_says_so(browser: Callable[..., Browser]) -> None:
     page = browser()
     kept = _ask(1, answer='Use two', on_its_way=True, nobody=True, waits='', ticket=None)
-    page.js(f'window.load({json.dumps(_overview([], [kept]))})')
+    page.questions(_overview([], [kept]))
     page.wait(f'{page.card(0)}.querySelector(".onway")')
     said = page.js(f'{page.card(0)}.querySelector(".onway").textContent')
     assert said.strip() == 'Answered: Use two. No session waits for this answer any more.'

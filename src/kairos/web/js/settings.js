@@ -1,11 +1,11 @@
 // Settings: of the factory (look, machines, keys) and of one project (states, limits, who works).
-import { html, Strip, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast } from './lib.js';
+import { html, Strip, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast, atWork } from './lib.js';
 import { newest, changed } from './mine.js';
-import { Machines } from './home.js';
+import { Machines } from './machines.js';
 import { Schedule } from './schedule.js';
 import { Pages } from './screens.js';
 import { NewKey } from './connect.js';
-import { programs, outsidePlaces, offersOf, noEffortIn } from './places.js';
+import { programs, outsidePlaces, offersOf, noEffortIn, outsideWords } from './places.js';
 import { SUPPORTED, turnOn, turnOff } from './push.js';
 import { FlowSetup } from './flow.js';
 
@@ -66,6 +66,7 @@ const ending = (k) => k.kind !== 'owner' ? `End the key for ${k.name}? Whatever 
 
 export function Settings({ overview, look, setLook }) {
   const { owner, name } = overview.me;
+  const outside = outsideWords(overview.sessions.filter((s) => atWork(s, overview.machines)), overview.outside_places).trim();
   const { data: keys, again } = useData('keys', '', ['machines', 'keys', 'people']);
   const makes = owner || overview.projects.some((p) => p.role === 'member');
   const [making, setMaking] = useState(false);
@@ -83,12 +84,12 @@ export function Settings({ overview, look, setLook }) {
       <div class="row"><span class="grow">Pages on the right, conversation on the left</span><${Switch} label="Pages on the right" on=${look.right} set=${(right) => setLook({ ...look, right })} /></div>
       ${owner && html`<div class="row"><span class="grow">Tell me on this device when a question or a permission holds up work, of every question of an orchestrator, and once when a project has stood still for half an hour. Nothing else is sent.<br /><small>${NOTICE[note]}</small></span>${note !== 'none' && html`<${Switch} label="Notices" on=${look.notify && note === 'granted'} set=${switchOn} />`}</div>`}</div></section>
     ${!owner && html`<section class="sec"><h2>You</h2><p class="dim">You are here as ${name}. That name stands under what you do.</p><p style="margin-top:12px"><a class="btn" href="/cdn-cgi/access/logout" target="_self"><${Icon} name="log-out" size=${14} />Sign out</a></p></section>`}
-    ${owner && html`<${People} projects=${overview.projects} />
-    <section class="sec"><h2>Machines</h2>
-      ${overview.machines.length ? html`<${Machines} machines=${overview.machines} plans=${overview.plans} kairos=${overview.version} />` : html`<p class="dim">Work happens on your own machines, under your own Claude sign-in. Each one calls the factory; the factory never calls a machine.</p>`}
-      <${OutsidePlaces} machines=${overview.machines} places=${overview.outside_places} />
-      ${overview.version && html`<p class="faint" style="font-size:12px;margin-top:12px">The factory runs Kairos ${overview.version}. A machine gets work only with that same version.</p>`}</section>
-`}
+    ${owner && html`<${People} projects=${overview.projects} />`}
+    ${(owner || overview.machines.length > 0) && html`<section class="sec"><h2>Machines</h2>
+      ${overview.machines.length ? html`<${Machines} machines=${overview.machines} plans=${overview.plans} kairos=${owner && overview.version} />` : html`<p class="dim">Work happens on your own machines, under your own Claude sign-in. Each one calls the factory; the factory never calls a machine.</p>`}
+      ${outside && html`<p class="dim" style="margin-top:12px">${outside}</p>`}
+      ${owner && html`<${OutsidePlaces} machines=${overview.machines} places=${overview.outside_places} />`}
+      ${owner && overview.version && html`<p class="faint" style="font-size:12px;margin-top:12px">The factory runs Kairos ${overview.version}. A machine gets work only with that same version.</p>`}</section>`}
     ${makes && html`<section class="sec"><h2>Claude Code</h2><p class="dim" style="max-width:70ch">With the Kairos plugin, every Claude session you open yourself can read and change tickets and documents too${owner ? ', and can bring a new project in' : ', in the projects you are a member of. It shows here under your name'}.</p>
       <p class="dim" style="max-width:70ch;margin-top:8px">The plugin does not renew itself. To bring the newest to a machine that has it, run this there, and then open its Claude sessions again. It needs no key.</p><${Copy} text="claude plugin marketplace update kairos && claude plugin update kairos@kairos" /></section>`}
     ${(makes || keys?.length > 0) && html`<section class="sec"><h2>Keys</h2>${!keys?.length ? html`<p class="dim">You have no keys.</p>` : html`<div class="wide"><table class="table mid"><thead><tr><th>For</th>${owner && html`<th>Whose</th>`}<th>Kind</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody>${keys.map((k) => html`<tr key=${k.id}><td>${k.name}${k.here && html` <span class="chip">This browser</span>`}</td>${owner && html`<td>${k.whose || 'Yours'}</td>`}<td class="dim">${{ owner: 'You', machine: 'Machine', agent: 'Claude Code' }[k.kind]}${k.project ? `, ${k.project} only` : ''}</td><td class="dim">${ago(k.created)}</td><td class="dim">${k.used ? ago(k.used) : 'Never'}</td><td style="text-align:right">${k.kind === 'owner' && keys.filter((one) => one.kind === 'owner').length < 2 ? html`<span class="dim">Your only key to sign in</span>` : html`<button class="btn quiet stop" onClick=${async () => { if (confirm(ending(k))) { await act('DELETE', `keys/${k.id}`); again(); } }}>End</button>`}</td></tr>`)}</tbody></table></div>`}

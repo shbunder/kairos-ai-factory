@@ -1,5 +1,5 @@
-"""Yesterday in one project, for the owner's first page: what landed, what was decided without the owner and
-by whom, what failed and why, and what waits for the owner.
+"""Yesterday in one project, for the owner: what landed, what was decided without the owner and by whom, what
+failed and why, and what waits for the owner. The home page says how many of each; What happened shows them.
 
 It is read from the hub's own records each time, and no model writes a word of it. Yesterday is the day before
 this one, from midnight to midnight by the clock of the hub. What waits is what waits now: something answered
@@ -9,25 +9,29 @@ since would only mislead.
 from kairos import clock, crew, projects, tickets
 from kairos.store import Row, Store
 
-MOST = 5  # lines of one kind the page shows: beside them stands how many there were
 LONG = 240  # signs of one line
 
 
 def yesterday(store: Store, project: str) -> Row:
-    """Each kind of news as how many there were, and the first few of them."""
-    day, lo, hi = clock.yesterday(clock.now())
+    """Each kind of news, all of it."""
     settings = projects.get(store, project)['settings']
+    return {**_day(store, project, settings), 'waits': _waits(store, project, settings)}
+
+
+def counted(store: Store, project: str) -> Row:
+    """How many there were of each kind, for the one line on the home page."""
+    day = _day(store, project, projects.get(store, project)['settings'])
+    return {kind: len(rows) if isinstance(rows, list) else rows for kind, rows in day.items()}
+
+
+def _day(store: Store, project: str, settings: Row) -> Row:
+    day, lo, hi = clock.yesterday(clock.now())
     return {
         'day': day,
-        'landed': _first(_landed(store, project, settings, lo, hi)),
-        'decided': _first(_decided(store, project, lo, hi)),
-        'failed': _first(_failed(store, project, lo, hi)),
-        'waits': _first(_waits(store, project, settings)),
+        'landed': _landed(store, project, settings, lo, hi),
+        'decided': _decided(store, project, lo, hi),
+        'failed': _failed(store, project, lo, hi),
     }
-
-
-def _first(rows: list[Row]) -> Row:
-    return {'n': len(rows), 'rows': rows[:MOST]}
 
 
 def _line(text: str) -> str:

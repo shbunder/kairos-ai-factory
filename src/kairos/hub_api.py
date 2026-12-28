@@ -196,7 +196,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'role': who.roles.get(p['id'], 'owner'),
                     'week': decisions.week(store, p['id']),
                     'glance': pace.glance(store, p['id']),
-                    'yesterday': summary.yesterday(store, p['id']) if who.owner else None,
+                    'yesterday': summary.counted(store, p['id']) if who.owner else None,
                     'reserve_gap': rules.reserve_gap(store, p['settings']) if who.owner else '',
                     # Told once when it stands still for half an hour, and why (KAI-362): for the owner.
                     'standstill': floor_standstill.current(store, p['id']) if who.owner else None,
@@ -380,6 +380,11 @@ def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:
         one = decisions.overturn(store, who, id, only(told, {'instead': str}).get('instead', ''))
         orchestrator.tell_overturned(store)
         return one
+
+    @hub.get('/api/projects/{project}/yesterday')
+    def yesterday(project: str, who: Who = owner) -> Row:
+        """What the day before brought, whole (summary.py). For the owner, as the line on the home page is."""
+        return summary.yesterday(store, project)
 
 
 def _document_routes(hub: FastAPI, store: Store, door: Door) -> None:

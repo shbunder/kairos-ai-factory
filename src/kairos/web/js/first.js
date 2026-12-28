@@ -24,8 +24,8 @@ export function FirstSteps({ steps, project }) {
     const state = s.done ? 'done' : i === open ? 'open' : 'later';
     return html`<li class="step ${state}" key=${s.title}>
       <div class="row" style="gap:12px"><span class="tick" aria-hidden="true">${s.done ? html`<${Icon} name="check" size=${14} width=${2} />` : i + 1}</span>
-        <div class="grow"><h3>${s.title}</h3>${s.done && html`<div class="dim cut" style="font-size:12px">${s.fact}</div>`}</div>
-        ${s.done && html`<span class="c-alive" style="font-size:12px">Done</span>`}</div>
+        <div class="grow"><h3>${s.title}</h3>${s.done && html`<div class="dim cut">${s.fact}</div>`}</div>
+        ${s.done && html`<span class="c-alive">Done</span>`}</div>
       ${state === 'open' && html`<div class="body">${BODY[i]({ project, press: setDialog })}</div>`}
     </li>`;
   })}</ol>
