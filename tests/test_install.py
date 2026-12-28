@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -147,6 +148,22 @@ def _copy_repo(dest: Path, files: list[str] | None) -> None:
         shutil.copy(TOP / name, dest / name)
 
 
+def _check_stub(tmp: Path) -> str:
+    """The stand-in for make check: it notes the folder it runs in, runs `move` when a test put one there (a
+    pull in the owner's folder while the check runs), and fails when a test put `failing` there."""
+    return (
+        'check:\n'
+        f'\tpwd >> {tmp}/checks.log\n'
+        f'\tif [ -f {tmp}/move ]; then sh {tmp}/move; fi\n'
+        f'\ttest ! -f {tmp}/failing\n\n'
+    )
+
+
+def _checked_in(world: dict[str, Path | str]) -> list[Path]:
+    """The folders make check ran in, one line for each run."""
+    return [Path(line) for line in (Path(world['tmp']) / 'checks.log').read_text().splitlines()]
+
+
 def _restart_command(tmp: Path) -> str:
     """The command the copy's install runs in place of the restart of the services: a stand-in that logs."""
     stand_in = tmp / 'restart.py'
@@ -181,7 +198,7 @@ def world(own_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     work.mkdir()
     _copy_repo(work, None)
     real = (TOP / 'Makefile').read_text()
-    stub = 'check:\n\techo checked >> ../checks.log\n\ttest ! -f ../failing\n\n'
+    stub = _check_stub(tmp_path)
     (work / 'Makefile').write_text(stub + real[real.index('install: ##') :])
     (work / '.gitignore').write_text('__pycache__/\n')
     clean = _with_restart(work, _restart_command(tmp_path))
@@ -301,6 +318,15 @@ def _before_recorded(world: dict[str, Path | str]) -> Path | None:
     return Path(text) if text else None
 
 
+def _installed_files(world: dict[str, Path | str]) -> list[str]:
+    """The files in the wheel of the version in use: what was built for it."""
+    program = _in_use(world)
+    assert program is not None
+    (wheel,) = (program.parents[3] / 'wheel').glob('*.whl')
+    with zipfile.ZipFile(wheel) as zipped:
+        return zipped.namelist()
+
+
 def _commit_and_install(world: dict[str, Path | str], name: str) -> str:
     """Commits and installs; returns what the link starts says afterwards."""
     _commit(Path(world['work']), name)
@@ -363,6 +389,44 @@ def test_the_check_runs_first_and_its_failure_installs_nothing(world: dict[str, 
     assert _in_use(world) is None and _restarts(world) == 0
 
 
+def test_the_check_runs_in_a_folder_of_its_own_that_goes_also_after_a_failure(
+    world: dict[str, Path | str],
+) -> None:
+    work = Path(world['work'])
+    (Path(world['tmp']) / 'failing').write_text('')
+    assert _make(world, 'install').returncode != 0
+    (folder,) = _checked_in(world)
+    assert folder.resolve() != work.resolve() and not folder.exists(), 'the folder of the check must go'
+    assert _git(work, 'worktree', 'list', '--porcelain').count('worktree ') == 1
+    (Path(world['tmp']) / 'failing').unlink()
+    assert _make(world, 'install').returncode == 0
+    second = _checked_in(world)[1]
+    assert second.resolve() != work.resolve() and not second.exists()
+    assert _git(work, 'worktree', 'list', '--porcelain').count('worktree ') == 1
+
+
+def test_a_pull_in_the_folder_during_the_check_does_not_change_what_is_installed(
+    world: dict[str, Path | str],
+) -> None:
+    """The owner's folder moves to a newer commit while the check runs, as a pull from an editor does. The
+    install goes on, and installs the commit it began with: in the name of the version and in its files."""
+    work, tmp = Path(world['work']), Path(world['tmp'])
+    began = _expected(work)
+    (tmp / 'move').write_text(
+        f'echo \'"""newer"""\' > {work}/src/kairos/__init__.py\n'
+        f'git -C {work} -c user.name=t -c user.email=t@example.com commit -qam "KAI-403 newer"\n'
+    )
+    done = _make(world, 'install')
+    assert done.returncode == 0, _out(done)
+    assert _expected(work) != began, 'the folder moved during the check'
+    assert _running(world) == began
+    (wheel,) = (_in_use(world).parents[3] / 'wheel').glob('*.whl')  # type: ignore[union-attr]
+    with zipfile.ZipFile(wheel) as zipped:
+        assert zipped.read('kairos/__init__.py').decode() == '"""the copy"""\n', (
+            'the files of the newer commit'
+        )
+
+
 def test_no_chromium_stops_the_install_with_its_sentence_and_changes_nothing(
     world: dict[str, Path | str],
 ) -> None:
@@ -393,13 +457,16 @@ def test_no_chromium_stops_the_install_with_its_sentence_and_changes_nothing(
 
 
 def test_files_git_does_not_track_are_not_installed(world: dict[str, Path | str]) -> None:
+    """The build is made in a checkout of the commit, so a file the owner's folder holds and git does not
+    track never reaches it."""
     work = Path(world['work'])
     (work / 'src' / 'kairos' / 'stray.py').write_text('x = 1\n')
     with (work / '.git' / 'info' / 'exclude').open('a') as exclude:
         exclude.write('src/kairos/stray.py\n')  # excluded only here: not in the tree, so the tree is clean
     done = _make(world, 'install')
-    assert done.returncode != 0 and 'does not track' in _out(done) and 'stray.py' in _out(done)
-    assert not _tool_installs(world) and _in_use(world) is None
+    assert done.returncode == 0, _out(done)
+    assert 'kairos/__init__.py' in _installed_files(world)
+    assert 'kairos/stray.py' not in _installed_files(world)
 
 
 def test_install_starts_a_version_folder_of_its_own_and_moves_the_link(world: dict[str, Path | str]) -> None:
@@ -677,7 +744,7 @@ def real_world(own_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     for folder in ('src', 'scripts'):
         shutil.copytree(TOP / folder, work / folder, ignore=shutil.ignore_patterns('__pycache__'))
     real = (TOP / 'Makefile').read_text()
-    stub = 'check:\n\techo checked >> ../checks.log\n\ttest ! -f ../failing\n\n'
+    stub = _check_stub(tmp_path)
     (work / 'Makefile').write_text(stub + real[real.index('install: ##') :])
     (work / '.gitignore').write_text('__pycache__/\n.venv/\n')
     clean = _with_restart(work, _restart_command(tmp_path))
@@ -765,14 +832,15 @@ def test_real_uv_back_cut_off_leaves_the_version_in_use_running(real_world: dict
     assert _running(real_world) == first
 
 
-def test_real_uv_refuses_a_file_git_does_not_track(real_world: dict[str, Path | str]) -> None:
+def test_real_uv_leaves_out_a_file_git_does_not_track(real_world: dict[str, Path | str]) -> None:
     work = Path(real_world['work'])
     (work / 'src' / 'kairos' / 'stray.py').write_text('x = 1\n')
     with (work / '.git' / 'info' / 'exclude').open('a') as exclude:
         exclude.write('src/kairos/stray.py\n')
     done = _make(real_world, 'install')
-    assert done.returncode != 0 and 'does not track' in _out(done)
-    assert _in_use(real_world) is None
+    assert done.returncode == 0, _out(done)
+    assert 'kairos/stray.py' not in _installed_files(real_world)
+    assert not list(_real_env(real_world).glob('kairos/lib/python*/site-packages/kairos/stray.py'))
 
 
 def test_real_uv_a_commit_of_digits_alone_starting_with_zero_is_installed_and_put_back(
