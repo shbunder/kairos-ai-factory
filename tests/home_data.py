@@ -126,7 +126,7 @@ STILL = (
 
 def factory(count: int, quiet: bool = False, long: bool = False) -> dict[str, Any]:
     """A factory with so many projects, as full as it gets. `quiet`: nothing waits and nothing went wrong."""
-    names = ['Marcel', 'Kairos', 'Atlas', 'Orchard', 'Ledger', 'Harbour', 'Lantern', 'Compass']
+    names = ['Bakery', 'Kairos', 'Atlas', 'Orchard', 'Ledger', 'Harbour', 'Lantern', 'Compass']
     names += ['Meadow', 'Quarry', 'Willow', 'Beacon']
     given = {1: [100], 2: [65, 35], 5: [35, 25, 20, 20, 0], 12: [17, 13, 5, 10, 0, 9, 8, 8, 8, 8, 7, 7]}[
         count
@@ -164,7 +164,7 @@ def factory(count: int, quiet: bool = False, long: bool = False) -> dict[str, An
         )
     ]
     asks = [
-        ask(ids[0], 'May the card with which Marcel asks for your yes look like this?', 1),
+        ask(ids[0], 'May the card with which Bakery asks for your yes look like this?', 1),
         ask(ids[0], 'May the drawing wait when you leave the app?', 2),
         *([ask(ids[3], 'May people sign in with a passkey only?', 3)] if count > 3 else []),
     ]

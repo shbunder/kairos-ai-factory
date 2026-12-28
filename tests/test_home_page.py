@@ -42,42 +42,42 @@ def test_the_headline_is_what_matters_most(browser: Opens) -> None:  # noqa: F81
     """What waits for the owner, then what stands still, then what moves: the first that holds."""
     page = browser(1440, 900)
     atlas = project('Atlas', 0, {'ready': 3}, standstill={'since': 1, 'text': STILL})
-    marcel = project('Marcel', 1, {'ready': 3})
-    busy, waits = [session('marcel', 'Work')], [ask('marcel', 'Yes?')]
-    show(page, overview([atlas, marcel], sessions=busy, asks=waits))
+    bakery = project('Bakery', 1, {'ready': 3})
+    busy, waits = [session('bakery', 'Work')], [ask('bakery', 'Yes?')]
+    show(page, overview([atlas, bakery], sessions=busy, asks=waits))
     assert head(page) == 'One question waits for you'
     assert page.js('document.querySelector(".answer").textContent') == 'Answer'
     show(
         page,
-        overview([atlas, marcel], sessions=busy, asks=[*waits, ask('marcel', 'ls', 2, kind='permission')]),
+        overview([atlas, bakery], sessions=busy, asks=[*waits, ask('bakery', 'ls', 2, kind='permission')]),
     )
     assert head(page) == 'Two things wait for you'
-    show(page, overview([atlas, marcel], sessions=busy))
+    show(page, overview([atlas, bakery], sessions=busy))
     assert head(page) == 'Atlas stands still'
     assert page.js('document.querySelector(".answer")') is None
-    show(page, overview([{**atlas, 'standstill': None}, marcel], sessions=busy))
+    show(page, overview([{**atlas, 'standstill': None}, bakery], sessions=busy))
     assert head(page) == 'One session is at work'
-    show(page, overview([{**atlas, 'standstill': None}, marcel]))
+    show(page, overview([{**atlas, 'standstill': None}, bakery]))
     assert head(page) == 'Nothing waits for you'
 
 
 def test_a_question_that_is_not_for_this_person_is_not_counted(browser: Opens) -> None:  # noqa: F811
     page = browser(1440, 900)
-    show(page, overview([project('Marcel', 0, {'ready': 1})], asks=[ask('marcel', 'Yes?', yours=False)]))
+    show(page, overview([project('Bakery', 0, {'ready': 1})], asks=[ask('bakery', 'Yes?', yours=False)]))
     assert head(page) == 'Nothing waits for you'
-    assert cells(page, 'Marcel')[2] == ''
+    assert cells(page, 'Bakery')[2] == ''
 
 
 def test_a_row_says_why_it_moves_or_stands_still(browser: Opens) -> None:  # noqa: F811
     page = browser(1440, 900)
     rows = [
         project('Atlas', 0, {'ready': 3}, standstill={'since': 1, 'text': STILL}),
-        project('Marcel', 1, {'ready': 3}, change=-6),
+        project('Bakery', 1, {'ready': 3}, change=-6),
         project('Kairos', 2, {'ready': 3}),
         project('Ledger', 3, {'done': 3}),
         project('Orchard', 4),
     ]
-    show(page, overview(rows, sessions=[session('marcel', 'Work')]))
+    show(page, overview(rows, sessions=[session('bakery', 'Work')]))
     said = page.js('[...document.querySelectorAll(".says")].map((one) => one.textContent)')
     assert said == [
         STILL.replace('Atlas has stood still', 'Stands still'),
@@ -90,14 +90,14 @@ def test_a_row_says_why_it_moves_or_stands_still(browser: Opens) -> None:  # noq
 
 def test_a_cell_is_one_number_one_drawing_and_one_line_or_empty(browser: Opens) -> None:  # noqa: F811
     page = browser(1440, 900)
-    marcel = project('Marcel', 0, {'ready': 4, 'building': 1, 'done': 9}, days=[0, 0, 2, 0, 0, 0, 4])
+    bakery = project('Bakery', 0, {'ready': 4, 'building': 1, 'done': 9}, days=[0, 0, 2, 0, 0, 0, 4])
     given = overview(
-        [marcel, project('Atlas', 1, {'done': 2})],
-        sessions=[session('marcel', 'One paste', 1), session('marcel', 'A report', 2)],
-        asks=[ask('marcel', 'May it?', 1), ask('marcel', 'And this?', 2)],
+        [bakery, project('Atlas', 1, {'done': 2})],
+        sessions=[session('bakery', 'One paste', 1), session('bakery', 'A report', 2)],
+        asks=[ask('bakery', 'May it?', 1), ask('bakery', 'And this?', 2)],
     )
     show(page, given)
-    assert cells(page, 'Marcel') == [
+    assert cells(page, 'Bakery') == [
         '5 open6 finished in 7 days', '2 at workOne pasteand 1 more', '2 for youMay it?and 1 more'
     ]  # fmt: skip
     assert cells(page, 'Atlas') == ['', '', '']  # no 0 and no dash
@@ -108,10 +108,10 @@ def test_a_cell_is_one_number_one_drawing_and_one_line_or_empty(browser: Opens) 
 
 def test_a_machine_that_is_off_has_nobody_at_work(browser: Opens) -> None:  # noqa: F811
     page = browser(1440, 900)
-    given = overview([project('Marcel', 0, {'building': 1})], sessions=[session('marcel', 'Work')])
+    given = overview([project('Bakery', 0, {'building': 1})], sessions=[session('bakery', 'Work')])
     given['machines'] = [{**given['machines'][0], 'on': False}]
     show(page, given)
-    assert head(page) == 'Nothing waits for you' and cells(page, 'Marcel')[1] == ''
+    assert head(page) == 'Nothing waits for you' and cells(page, 'Bakery')[1] == ''
     press(page, '.who-is')
     assert 'Machine off since' in page.js("document.querySelector('.rest .work').textContent")
 
@@ -120,14 +120,14 @@ def test_a_row_opens_in_its_place_and_shows_the_rest(browser: Opens) -> None:  #
     page = browser(1440, 900)
     show(page, factory(5))
     assert page.js("document.querySelector('.rest')") is None
-    press(page, '.proj[aria-label=Marcel] .who-is')
-    rest = page.js("document.querySelector('.proj[aria-label=Marcel] .rest').innerText")
+    press(page, '.proj[aria-label=Bakery] .who-is')
+    rest = page.js("document.querySelector('.proj[aria-label=Bakery] .rest').innerText")
     for words in (
         'What it is, in one sentence', 'Idea 48', 'Ready 45', 'Building 3', 'Built 2', '90 finished in all',
         '7 dropped', 'A harvest report', 'May the drawing wait', '4 decided without you', 'Got 20%',
     ):  # fmt: skip
         assert words in rest, rest
-    press(page, '.proj[aria-label=Marcel] .who-is')
+    press(page, '.proj[aria-label=Bakery] .who-is')
     assert page.js("document.querySelector('.rest')") is None
 
 
@@ -151,7 +151,7 @@ def test_answer_and_for_you_open_the_questions(browser: Opens, width: int, heigh
 def test_yesterday_is_one_line_that_opens_to_each_project(browser: Opens) -> None:  # noqa: F811
     page = browser(1440, 900)
     rows = [
-        project('Marcel', 0, yesterday=day(9, 4, 1)),
+        project('Bakery', 0, yesterday=day(9, 4, 1)),
         project('Kairos', 1, yesterday=day(1)),
         project('Atlas', 2),
     ]
@@ -165,16 +165,16 @@ def test_yesterday_is_one_line_that_opens_to_each_project(browser: Opens) -> Non
         "[...document.querySelectorAll('.news-of a')].map((a) => [a.getAttribute('href'), a.textContent])"
     )
     assert told == [
-        ['/p/marcel/activity', 'Marcel 9 tickets finished, 1 failed, 4 decided without you'],
+        ['/p/bakery/activity', 'Bakery 9 tickets finished, 1 failed, 4 decided without you'],
         ['/p/kairos/activity', 'Kairos 1 ticket finished'],
     ]
 
 
 def test_a_day_with_only_a_decision_still_opens(browser: Opens) -> None:  # noqa: F811
     page = browser(1440, 900)
-    show(page, overview([project('Marcel', 0, yesterday=day(decided=1))]))
+    show(page, overview([project('Bakery', 0, yesterday=day(decided=1))]))
     assert page.js("document.querySelector('.news').textContent") == 'Nothing finished yesterday.'
-    show(page, overview([project('Marcel', 0)]))
+    show(page, overview([project('Bakery', 0)]))
     assert page.js("document.querySelector('.news')") is None  # nothing to open
     assert 'Nothing finished yesterday.' in page.js(TEXT)
 
