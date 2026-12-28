@@ -9,10 +9,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from chrome import Chromium, needs_chromium
+from chrome import Chromium, answer, devtools, needs_chromium
 from conftest import Floor, listening, until
 from fastapi.testclient import TestClient
-from websockets.sync.client import ClientConnection, connect
+from websockets.sync.client import ClientConnection
 
 from kairos import projects, tickets_write
 from kairos.errors import Refused
@@ -36,11 +36,7 @@ class Page:
         self.n += 1
         mine = self.n
         self.ws.send(json.dumps({'id': mine, 'method': method, 'params': params}))
-        while True:
-            reply = json.loads(self.ws.recv(timeout=30))
-            if reply.get('id') == mine:
-                assert 'error' not in reply, reply
-                return reply.get('result', {})
+        return answer(self.ws, mine, method)
 
     def js(self, expression: str) -> Any:
         out = self.send('Runtime.evaluate', expression=expression, returnByValue=True, awaitPromise=True)
@@ -64,7 +60,7 @@ def browser(chromium: Chromium, store: Store, tmp_path: Path, cookie: str) -> It
     with listening(app) as url:
         address, release = chromium.new_page()
         try:
-            with connect(address, max_size=None) as ws:
+            with devtools(address) as ws:
                 page = Page(ws)
                 page.send('Page.enable')
                 page.send('Emulation.setDeviceMetricsOverride', width=1440, height=900,
