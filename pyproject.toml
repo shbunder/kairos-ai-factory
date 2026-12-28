@@ -186,6 +186,7 @@ layers = [
     "kairos.floor.phases",
     "kairos.floor.place",
     "kairos.floor.scene",
+    "kairos.floor.looks",
     "kairos.floor.machines | kairos.floor.words",
     "kairos.floor.results",
     "kairos.floor.shared",

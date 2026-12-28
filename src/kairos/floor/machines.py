@@ -191,6 +191,11 @@ def one_machine(store: Store, name: str) -> Row:
     return found
 
 
+def machine_name(store: Store, id: str) -> str:
+    """The name of a machine; its id when it is gone."""
+    return next((m['name'] for m in machines(store) if m['id'] == id), id)
+
+
 def _same_version(has: str, want: str) -> bool:
     """Whether a runner has the version of the factory. Both say their commit: then it must be the same
     commit. A runner from before the commit was in the version says only the count, which is then all
@@ -455,7 +460,7 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
 def ask_to_look(store: Store, project: str, about: Row | None = None) -> bool:
     """Leaves a job for each machine that is on and works with this project: fetch now, and tell what you
     see. Says whether there is one. A job that still waits there is enough. `about`: what else it is asked,
-    such as whether the work of a landing is on its branch (`phases._differs`)."""
+    such as whether the work of a landing is on its branch (`looks.differs`)."""
     asked, wanted = False, {'project': project, **(about or {})}
     for one in machines(store):
         if not one['on'] or project not in (one['report'].get('setup') or {}):
