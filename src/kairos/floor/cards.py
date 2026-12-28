@@ -48,14 +48,16 @@ def _held_by(key: str | None, every: dict[str, Row], closed: set[str]) -> set[st
     return held
 
 
-def are_old(store: Store, ask: Row, branch: str) -> bool:
+def are_old(store: Store, ask: Row, branch: str) -> bool | None:
     """Whether the ticket's branch has left the commit the pictures show, as the machines see it. The machines
     may name a push later than the question comes: for SETTLES seconds the commit they named then is no new
-    one."""
+    one. None when there is nothing to compare: no commit, no branch, or no machine that names it."""
     commit = ask['pictures_of']
     if not ask['pictures'] or not commit or not branch:
-        return False
+        return None
     head = head_of(store, ask['project'], branch)
-    if not head or head.startswith(commit):
+    if not head:
+        return None
+    if head.startswith(commit):
         return False
     return head != ask['pictures_seen'] or now() - ask['at'] > SETTLES

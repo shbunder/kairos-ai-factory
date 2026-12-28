@@ -116,6 +116,16 @@ def test_a_push_the_machines_have_not_named_yet_does_not_make_new_pictures_old(
     assert [one['pictures_old'] for one in cards.waiting(store, OWNER)] == [True]
 
 
+def test_pictures_that_cannot_be_compared_are_neither_new_nor_old(store: Store, project: str) -> None:
+    who = builder(store, project)
+    asked = look(store, who, project, [shot(store, project)])
+    assert [one['pictures_old'] for one in cards.waiting(store, OWNER)] == [None]  # no machine names it
+    branch_at(store, project, ONE)
+    assert [one['pictures_old'] for one in cards.waiting(store, OWNER)] == [False]
+    store.set('asks', {'id': asked['id']}, ticket=None)
+    assert [one['pictures_old'] for one in cards.waiting(store, OWNER)] == [None]
+
+
 def test_pictures_go_thirty_days_after_the_ticket_closed(store: Store, project: str) -> None:
     who = builder(store, project)
     asked = look(store, who, project, [shot(store, project)])

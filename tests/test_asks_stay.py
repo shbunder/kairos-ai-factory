@@ -166,6 +166,15 @@ def test_an_answer_keeps_what_the_open_card_had() -> None:
     assert _deck(shown, [_ask(2)])['shown']['heard'] is True  # no session is told of it any more
 
 
+def test_an_answer_that_was_put_away_elsewhere_says_so_and_not_that_it_was_heard() -> None:
+    way = _ask(1, answer='Use two', on_its_way=True, nobody=True, waits='')
+    held = _deck(_ask(1), [_ask(2)], [way])['shown']
+    assert (held['nobody'], held['away']) == (True, False)
+    for _ in range(2):  # it still says so when the page hears of something else
+        held = _deck(held, [_ask(2)])['shown']
+        assert (held['id'], held['away'], held['heard'], held['nobody']) == ('ask-1', True, False, False)
+
+
 def test_an_answer_that_was_taken_back_opens_its_card_again() -> None:
     held = _ask(1, ended=True, on_its_way=True)
     shown = _deck(held, [_ask(1, refused='Nobody hears it.')])['shown']

@@ -230,6 +230,54 @@ def test_put_away_takes_the_card_away_on_every_device(
     assert 'The owner answered: Yes' in here.js('document.body.innerText')
 
 
+def test_a_card_put_away_elsewhere_says_so_where_the_answer_was_given(
+    page: Callable[..., HubPage], store: Store, project: str
+) -> None:
+    from test_question_looks import _kept_for_nobody
+
+    _kept_for_nobody(store, project)
+    here, there = page(), page(1440, 900)
+    here.open('/', '.deck > article.ask')
+    here.do(f'{CARD}.querySelector("button.opt").click();')
+    here.wait(f'{CARD}.querySelector(".onway")?.textContent.includes("No session waits")')
+    assert here.js('!!button("Put away")')
+    there.open('/', '.way')
+    there.do('button("Put away").click();')
+    there.wait('!document.querySelector(".way")')
+    here.wait(f'{CARD}.querySelector(".onway").textContent.includes("It was put away.")')
+    assert 'heard it' not in here.js(f'{CARD}.innerText')
+    assert here.js('!button("Put away")')  # the hub would refuse it
+    keep(here, 'put-away-elsewhere-390-light')
+    here.js(CALM)
+    here.do('button("Close").click();')
+    here.wait(f'!{CARD}')
+    here.reload()
+    here.wait('document.querySelector(".hero")')
+    assert here.js('document.querySelector("article.ask")') is None
+
+
+def test_pictures_that_cannot_be_compared_are_not_called_the_work_as_it_is_now(
+    page: Callable[..., HubPage], store: Store, project: str
+) -> None:
+    one = page()
+    asked = longest(store, one)
+    store.run('DELETE FROM branches')  # no machine names the branch
+    one.open('/', '.deck > article.ask .shot img')
+    told = """[...document.querySelectorAll('.ask .of > span')]
+      .filter((s) => getComputedStyle(s).visibility === 'visible').map((s) => s.textContent)"""
+    assert one.js(told) == []
+    top = f'{CARD}.querySelector("button.opt").getBoundingClientRect().top'
+    before = one.js(top)
+    branch_at(store, project, ONE)
+    store.tell(project, 'asks')
+    one.wait(f'{told}[0] === "These show the work as it is now."')
+    assert one.js(top) == before
+    store.set('asks', {'id': asked['id']}, ticket=None)  # one that belongs to no ticket never can be
+    one.reload()
+    one.wait('document.querySelector(".deck > article.ask .shot img")')
+    assert one.js('document.querySelector(".ask .of")') is None
+
+
 def test_the_ticket_says_that_the_owner_will_look_at_it(
     page: Callable[..., HubPage], store: Store, project: str
 ) -> None:

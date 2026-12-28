@@ -10,14 +10,15 @@ const waits = (n) => (n === 1 ? '1 ticket waits for it' : `${n} tickets wait for
 const from = (a, where) => `${where ? `${where} · ` : ''}${a.number ? `Question ${a.number} · ` : ''}${a.by}`;
 
 // What became of an answer, in one sentence.
-const became = (a) => (a.heard ? 'A session heard it.' : a.nobody ? 'No session waits for this answer any more.' : a.on_its_way ? `On its way: ${a.waits || 'it waits for its session to take it'}.` : '');
+const became = (a) => (a.away ? 'It was put away.' : a.heard ? 'A session heard it.' : a.nobody ? 'No session waits for this answer any more.' : a.on_its_way ? `On its way: ${a.waits || 'it waits for its session to take it'}.` : '');
 
-// The pictures of a question, small, each with its name. A tap opens them large.
+// The pictures of a question, small, each with its name. A tap opens them large. Whether they are old is said
+// only when it is known; until then its line is empty, so that nothing moves when it comes.
 function Pictures({ ask }) {
   const [open, setOpen] = useState(-1);
   const tapped = useRef(null); // the picture that was tapped: the keyboard goes back to it
   return html`<div class="shots">${ask.pictures.map((one, i) => html`<button type="button" key=${one.file} class="shot" onClick=${(e) => { tapped.current = e.currentTarget; setOpen(i); }}><img src=${`/api/files/${one.file}`} alt=${one.words} /><span>${one.name}</span></button>`)}</div>
-    ${ask.pictures_of && html`<p class="of dim" role="status"><span class=${ask.pictures_old ? 'off' : ''}>These show the work as it is now.</span><span class=${ask.pictures_old ? 'c-trouble' : 'off'}><${Icon} name="triangle-alert" size=${14} />These pictures are old: the work went on after they were made.</span></p>`}
+    ${ask.pictures_of && ask.ticket && html`<p class="of dim" role="status"><span class=${ask.pictures_old === false ? '' : 'off'}>These show the work as it is now.</span><span class=${ask.pictures_old ? 'c-trouble' : 'off'}><${Icon} name="triangle-alert" size=${14} />These pictures are old: the work went on after they were made.</span></p>`}
     ${open >= 0 && html`<${Large} pictures=${ask.pictures} start=${open} close=${() => { setOpen(-1); tapped.current?.focus({ preventScroll: true }); }} />`}`;
 }
 

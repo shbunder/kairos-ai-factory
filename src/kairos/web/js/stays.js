@@ -14,13 +14,15 @@ export function deck(held, open, answered, later) {
   }
   const at = list.findIndex((a) => a.id === held.id);
   if (at >= 0) {
-    const { ended, on_its_way, heard, ...card } = held; // an answer that was taken back opens it again
+    const { ended, on_its_way, heard, nobody, away, ...card } = held; // an answer that was taken back opens it again
     return { list, at, shown: { ...card, pictures_old: list[at].pictures_old, refused: list[at].refused } };
   }
   const way = answered.find((a) => a.id === held.id);
-  // Its answer was on its way and no session is told of it any more: it is heard.
-  if (!way) return { list, at, shown: { ...held, ended: true, heard: !!held.on_its_way } };
-  return { list, at, shown: { ...held, ended: true, heard: false, on_its_way: true, answer: way.answer, waits: way.waits, nobody: way.nobody } };
+  // Its answer is no longer on its way. One that no session waited for was put away, here or on another device;
+  // any other was heard.
+  const away = !!(held.away || held.nobody);
+  if (!way) return { list, at, shown: { ...held, ended: true, away, nobody: false, heard: !away && !!held.on_its_way } };
+  return { list, at, shown: { ...held, ended: true, heard: false, away: false, on_its_way: true, answer: way.answer, waits: way.waits, nobody: way.nobody } };
 }
 
 // A list of cards that each go by a tap, such as news. One that is gone keeps its place, marked `gone`, until
