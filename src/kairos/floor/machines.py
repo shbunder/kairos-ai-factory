@@ -372,6 +372,8 @@ def _kept(told: Row) -> Row:
     out = _fitting(told)
     if out.get('run_as') not in RUN_AS:
         out.pop('run_as', None)
+    if 'setup' in out:
+        out['setup'] = _fetch_times(out['setup'])
     left = [name for name in _REPORT if told.get(name) is not None and name not in out and name != 'run_as']
     wrong = [name for name in left if not _SHAPE[name](told[name])]
     large = [name for name in left if name not in wrong]
@@ -382,6 +384,20 @@ def _kept(told: Row) -> Row:
         problems.append(f'is too large: {", ".join(large)}.')
     if problems:
         raise Refused(f'What this machine says about itself {" and ".join(problems)}')
+    return out
+
+
+def _fetch_times(setup: Row) -> Row:
+    """The time of each project's last good fetch, by the hub's clock (`fetched`): the runner says how many
+    seconds ago it was (`ago`), so that a clock of the machine that is off counts for nothing. A landing is
+    judged on what a machine fetched after it ended (`landed.on_server_since`)."""
+    out = {}
+    for project, said in setup.items():
+        if type(said) is dict and type(said.get('ago')) in (int, float) and said['ago'] >= 0:
+            said = {**{k: v for k, v in said.items() if k != 'ago'}, 'fetched': now() - said['ago']}
+        elif type(said) is dict:
+            said = {k: v for k, v in said.items() if k != 'fetched'}  # only the hub says when
+        out[project] = said
     return out
 
 

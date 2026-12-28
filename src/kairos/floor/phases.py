@@ -23,9 +23,9 @@ once no other command of that phase is open on any machine. A machine that goes 
 its turn: the hub does not give it on by the clock, as the command may still be running. The turn ends when
 the machine hands in the outcome, which a runner does when it is back (`runner/command.py`, `resume`), or when
 the machine is removed from the factory (`sessions.leave`). A command that moves a branch keeps its turn until
-the machines have seen that branch (`settle`). A command that could not run is tried again by the rules of a
-session that could not run: after 1, 5 and 15 minutes, three times at most; then it is handed to the
-orchestrator as a third failure is (`_hand_over`).
+a machine has looked at the server after it ended (`settle`). A command that could not run is tried again by
+the rules of a session that could not run: after 1, 5 and 15 minutes, three times at most; then it is handed
+to the orchestrator as a third failure is (`_hand_over`).
 
 Nothing here runs anything: the machine runs the command, and this module decides from what it reports.
 """
@@ -35,16 +35,16 @@ from typing import Any
 from kairos import asks, hearing, landed, needs, projects, shares, tickets, tickets_move
 from kairos.errors import Refused
 from kairos.floor import commands
-from kairos.floor.machines import one_machine
+from kairos.floor.machines import ask_to_look, one_machine
 from kairos.floor.scene import Reason, Scene, Wish
 from kairos.floor.shared import CHOOSE_FOR, PAUSES, RETRIES, _job, apart
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, OWNER, Who
 
 PHASE = 'phase'  # the rule of a ticket whose phase has a command or an agent step: see `reason`
-GRACE = (
-    90.0  # seconds the machines have to see what a command that moves a branch pushed, before it is judged
-)
+# seconds the machines get to see what an agent pushed, before a commit sent back is judged again, where its
+# runner said no commit at its end (`_blocked`)
+GRACE = 90.0
 OUTPUT = 2000  # the most characters of a command's output that go on the ticket
 SENT_BACK = 2  # failures of one phase that send the ticket back by itself; the next one is the orchestrator's
 WHY = 300  # signs of the failure's sentence that the ticket keeps, for the question the owner is asked
@@ -138,8 +138,11 @@ def _blocked(store: Store, project: str, ticket: Row, state: str, kind: str) -> 
     """Why the ticket's phase waits now for a step of this kind ('agent' or 'command'). Handed to the
     orchestrator (`stuck`), it waits for every step. A command that judged the commit it has, and sent the
     ticket back, waits for a new commit, or for its agent to say that this one is right (`right`, see
-    `_step_done`). Then the machines get GRACE seconds first, as they may not have seen yet what that agent
-    pushed. Its agent repairs meanwhile. '' when nothing holds it."""
+    `_step_done`). That agent's runner says on which commit its folder stood when it ended (`on`): the same
+    commit is judged again at once; another one first waits until the machines name it, however long that
+    takes, as they look at the server only every few minutes (KAI-382). Only where its runner said no commit,
+    as one from before, do the machines get GRACE seconds. Its agent repairs meanwhile. '' when nothing holds
+    it."""
     progress = _progress_now(store, project, ticket['key'], state)
     if progress['stuck'] == state:
         how = 'its command could not run' if progress['how'] == UNABLE else f'{state} failed three times'
@@ -147,14 +150,30 @@ def _blocked(store: Store, project: str, ticket: Row, state: str, kind: str) -> 
             return f'It waits for the owner: {how}, and the owner was asked what next.'
         return f'It waits for the orchestrator: {how}, and the orchestrator chooses what comes next.'
     hold = progress['hold']
-    held = kind == 'command' and hold.get('state') == state and hold.get('commit')
-    agreed = hold.get('right') and now() - hold['right'] >= GRACE
-    if held and not agreed and _head(store, project, ticket) in ('', hold['commit']):
+    if kind != 'command' or hold.get('state') != state or not hold.get('commit'):
+        return ''
+    if _head(store, project, ticket) not in ('', hold['commit']):
+        return ''  # a new commit: it is judged
+    return _sent_back(hold)
+
+
+def _sent_back(hold: Row) -> str:
+    """Why a commit that was sent back is not judged again yet, while the machines still name it (`_blocked`);
+    '' when it is judged now."""
+    on = str(hold.get('on') or '')
+    if hold.get('right') and on == hold['commit']:
+        return ''  # its agent changed nothing: the same commit is judged again
+    if hold.get('right') and on:
         return (
-            'It waits for a new commit: it was sent back on the commit it has. That one is judged again once'
-            f' its agent has handed in success on it, {GRACE:.0f} seconds later.'
+            f'It waits until the machines see commit {on[:7]} on the server: its agent handed in success on'
+            ' it. That commit is judged then.'
         )
-    return ''
+    if hold.get('right') and now() - hold['right'] >= GRACE:
+        return ''
+    return (
+        'It waits for a new commit: it was sent back on the commit it has. That one is judged again once'
+        ' its agent has handed in success on it.'
+    )
 
 
 def _current(store: Store, project: str, ticket: Row, spec: Row) -> int:
@@ -267,7 +286,10 @@ def _no_machine(words: tuple[str, ...]) -> str:
 def _doing(store: Store, row: Row) -> str:
     """What an open command does now: it runs, or it is over and waits to be judged (`settle`)."""
     if row['payload'].get('verdict') == 'pending':
-        return f'is over, and waits until the machines have seen its work on {row["payload"]["to"]}'
+        return (
+            f'is over, and waits until a machine has looked at the server since, to see its work on'
+            f' {row["payload"]["to"]}'
+        )
     return f'runs on {_named(store, row)} now'
 
 
@@ -281,7 +303,7 @@ def _named(store: Store, row: Row) -> str:
 
 def _open(store: Store, project: str, state: str) -> list[Row]:
     """The commands of this phase that are not over, in order: waiting for their machine, taken by it, or
-    handed in and waiting until the machines have seen the branch they moved (`settle`)."""
+    handed in and waiting until a machine has looked at the server since (`settle`)."""
     rows = [
         row
         for job_state in (*hearing.OFFERED, *hearing.IN_HAND)
@@ -369,7 +391,7 @@ def _give_command(store: Store, one: Row, ticket: Row, spec: Row, machine: Row) 
 def outcome(store: Store, job: str) -> None:
     """What came of a command of a ticket's phase, once its machine handed it in (`jobs.finished`). A command
     that could not run moves nothing: `_turn` decides when it is tried again. A command that succeeded and
-    moves a branch is judged in `settle`, once the machines have seen what it pushed."""
+    moves a branch is judged in `settle`, once a machine has looked at the server after it ended."""
     row = store.one('SELECT * FROM jobs WHERE id = ?', job)
     if row is None or not row['payload'].get('ticket') or row['state'] not in ('done', 'failed'):
         return
@@ -385,9 +407,12 @@ def outcome(store: Store, job: str) -> None:
 
 
 def settle(store: Store) -> None:
-    """Judges the commands that succeeded and moved a branch: the work must be on that branch as the machines
-    see it. Until they have seen it the command waits, GRACE seconds at most; then it did not succeed."""
-    at = now()
+    """Judges the commands that succeeded and moved a branch: the ticket's work must be on that branch on the
+    server. Judged only on what a machine saw of the server after the command ended (KAI-382): first what its
+    own machine looked at as soon as it ended, handed in with its result (`server`); without that, what any
+    machine fetched after the command was handed in, and those are asked once to fetch now. Until one has,
+    the command waits, however long: a machine that is off, or looks only every few minutes, makes no
+    landing fail."""
     for row in _pending(store):
         given = row['payload']
         try:
@@ -395,8 +420,11 @@ def settle(store: Store) -> None:
         except Refused:  # the ticket is gone: nothing to move, and the other commands are judged all the same
             store.set('jobs', {'id': row['id']}, payload={**given, 'verdict': 'judged'})
             continue
-        differs = landed.differences(store, given['project'], ticket, onto=given['to'])
-        if differs and at - (row['finished'] or 0) < GRACE:
+        differs = _differs(store, row, ticket)
+        if differs is None:
+            if not given.get('asked'):  # the machines fetch now, not at their next round: once
+                ask_to_look(store, given['project'])
+                store.set('jobs', {'id': row['id']}, payload={**given, 'asked': True})
             continue
         result = given['result']
         if not differs:
@@ -417,6 +445,27 @@ def settle(store: Store) -> None:
         _judged(
             store, store.one('SELECT * FROM jobs WHERE id = ?', row['id']), False, sentence, result['output']
         )
+
+
+def _differs(store: Store, row: Row, ticket: Row) -> list[str] | None:
+    """Why the work of a command that moved a branch is not on it, as a machine saw the server after the
+    command ended; empty when it is all there; None while no machine has looked since."""
+    given, branch = row['payload'], ticket['branch']
+    to = given['to']
+    if not branch:
+        return []  # nothing to compare, as `landed.differences` says
+    if branch == to:
+        return [f'Its branch is {branch}, the branch it moves itself: that does not show what was done.']
+    looked = given.get('server')
+    if looked and looked['branch'] == branch and looked['to'] == to:
+        if looked['landed']:
+            return []
+        name = commands.machine_name(store, row['machine'])
+        if not looked['commit']:
+            return [f'{branch} is not on the server, as {name} saw it as soon as the command ended.']
+        n = projects.counted(looked['ahead'], 'commit')
+        return [f'{n} of {branch} on the server not on {to}, as {name} saw it as soon as the command ended.']
+    return landed.on_server_since(store, given['project'], branch, to, row['finished'] or 0.0)
 
 
 def told_past(store: Store, one: Row, past: Any) -> None:
@@ -462,8 +511,9 @@ def _step_handed(store: Store, project: str, key: str, kept: Row) -> bool:
         return False
     ok = kept['outcome'] == 'success'
     said = (kept['summary'], kept['report'], kept['commit_sha'])
-    one = store.one('SELECT builds_on FROM sessions WHERE id = ?', kept['session'])
-    _step_done(store, project, key, row['state'], ok, *said, older=one['builds_on'] if one else '')
+    one = store.one('SELECT builds_on, last_commit FROM sessions WHERE id = ?', kept['session'])
+    older, told = (one['builds_on'], one['last_commit']) if one else ('', '')
+    _step_done(store, project, key, row['state'], ok, *said, older=older, told=told)
     return ok
 
 
@@ -504,13 +554,14 @@ def _judged(store: Store, row: Row, ok: bool, sentence: str, output: str, *, lan
 
 def _step_done(
     store: Store, project: str, key: str, state: str, ok: bool, sentence: str, output: str, commit: str,
-    *, older: str = '',
+    *, older: str = '', told: str = '',
 ) -> None:  # fmt: skip
     """A step of the ticket's phase is over, on `commit`. A step that succeeded: the next one goes on, or
     after the last the ticket goes on. A step that failed: the ticket goes back to the state the phase names,
     with the report; the third failure of the phase is handed to the orchestrator, and the ticket stays where
     it is. `older`: a commit the machines may still name for the branch, as `commit` builds on it. An agent's
     success on a commit the branch has left is void, after the last step too: the phase runs again (KAI-380).
+    `told`: the commit an agent's runner said its folder stood on at its end, '' when it said none.
     """
     raw = store.one('SELECT state, branch FROM tickets WHERE project = ? AND key = ?', project, key)
     if raw is None or raw['state'] != state:
@@ -528,7 +579,7 @@ def _step_done(
         if steps[progress['at']]['kind'] == 'agent' and progress['hold']:
             # Its agent says that the work is right: a commit that was sent back is judged once more. The
             # failures still count, so it ends at the third.
-            progress['hold'] = {**progress['hold'], 'right': now()}
+            progress['hold'] = {**progress['hold'], 'right': now(), 'on': told}
             store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
         head = _head(store, project, {'branch': raw['branch']})
         # Only a commit known to be older is no new one. Any other makes this result void at once.

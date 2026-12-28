@@ -387,8 +387,10 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   steps run again. So does a command that ends when the branch has moved on since it started: what it says is void, a
   pass and a failure alike. A ticket sent back by a failed command waits for a new commit before that command judges
   it again. Its agent repairs meanwhile. When there is nothing to repair, as after a check that failed by chance, the
-  agent hands in success on the same commit, and the command judges that commit once more, 90 seconds later, so
-  that a commit just pushed is seen first. The failures still count, so the third one goes to the orchestrator.
+  agent hands in success on the same commit, and the command judges that commit once more. Its runner says on which
+  commit the agent's folder stood when it ended: the same commit is judged again at once; a commit it pushed is
+  judged once the machines name it, however long their next look at the server takes. Only where the runner said no
+  commit do the machines get 90 seconds first. The failures still count, so the third one goes to the orchestrator.
   An agent's result counts for the commit its folder had when its last turn ended, as its runner says it then, also
   when the machines have not reported that push yet. The runner names the commits it builds on too: the branch at
   one of those is only behind. At any other commit somebody else pushed, and the result is void. This holds for
@@ -400,9 +402,17 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   orchestrator as a third failure is, and the owner is asked after half an hour. A choice starts the count again.
 - **Where it runs**: in the ticket's branch, or in a fresh copy of the branch the phase names. In a fresh copy the
   script that runs is the one on that branch, not the one of the ticket's branch.
-- **A command that moves a branch** (`to`): after exit 0 Kairos checks that the ticket's work is on that branch, as
-  the machines see it. If not, the command did not succeed, whatever its exit code. The machines get 90 seconds to
-  see a push first. Until then the command counts as open: it is not started again, and it keeps its turn.
+- **A command that moves a branch** (`to`), such as a landing: after exit 0 Kairos checks that the ticket's work is
+  on that branch on the server. It judges only what a machine saw of the server after the command ended. The
+  machine that ran the command fetches from the server as soon as it ends, and hands in with its result whether the
+  ticket's branch there is all on the branch moved (`on_server` in `src/kairos/runner/workspace.py`). Kairos judges
+  on that at once. When that machine could not reach the server then, Kairos asks the machines once to fetch now,
+  and waits for the first machine whose fetch comes after the command was handed in: each machine says how long ago
+  it last fetched, and the hub keeps when that was by its own clock (`landed.on_server_since`). A machine that is off, or has not fetched since, says
+  nothing of it, and a machine's own folder does not count either. Until then the command counts as open: it is
+  not started again, and it keeps its turn, however long that takes. Work that is not on the branch then, as a
+  command that exits 0 without pushing, fails the command, with the commits that are missing and which machine saw
+  it (`settle` in `src/kairos/floor/phases.py`).
 - **Pushing**: a command that moves a branch may push to that branch of the project's repository, at the address
   the machine uses for it, and to no other branch or address. A command that moves none pushes nowhere, as a session
   on a schedule. That holds in the copy the runner makes for the command, and in a folder that the command makes

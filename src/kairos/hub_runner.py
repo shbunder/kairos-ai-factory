@@ -130,6 +130,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
             reason,
             left,
             result=result,
+            server=commands.looked(told.get('server')),  # a runner before KAI-382 says none
         )
         return {'ok': True}
 

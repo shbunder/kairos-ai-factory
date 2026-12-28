@@ -240,6 +240,8 @@ class Runner:
             'command': self._command,
         }
         self._results: dict[str, Row] = {}  # a command's outcome, from its run to its report
+        self._looked: dict[str, Row | None] = {}  # what the server had once a command ended (KAI-382)
+        self._good: dict[str, float] = {}  # per project: when its last fetch went well (monotonic)
         self._resending: set[str] = set()  # the commands whose outcome is sent again until the hub hears it
         self.over = threading.Event()
         self.wait: float | None = None  # how long it waits for a root another runner holds: None is hold.WAIT
@@ -464,6 +466,8 @@ class Runner:
             came = {'error': error, 'away': away, 'reason': reason}
             if (result := self._results.pop(job['id'], None)) is not None:
                 came['result'] = result  # a command: its outcome is the job's, not the error of the runner
+            if (looked := self._looked.pop(job['id'], None)) is not None:
+                came['server'] = looked  # what the server had once it ended: the hub judges a landing on it
             self._jobs[job['id']] = came
             self._finished(job['id'])  # before the next job, such as a stop: else the hub hears that first
 
@@ -516,7 +520,7 @@ class Runner:
     def _command(self, job: Row) -> None:
         """A command of a project, run here with no session, in a fresh checkout of its branch. The job says
         the command's outcome (runner/command.py)."""
-        folder, checkout = command.folder_of(self.config.root, job['id']), None
+        folder, checkout, its = command.folder_of(self.config.root, job['id']), None, None
         self._wait_for_list()  # before begin: a runner that ends while it waits leaves no folder of it
         command.begin(folder)  # first: a runner stopped from here on leaves it (command.resume)
         try:
@@ -543,6 +547,20 @@ class Runner:
             self.spaces.throw_away(checkout)
         command.keep(folder, result)  # so that the next runner hands it in, if this one's report is lost
         self._results[job['id']] = result
+        if result['outcome'] == 'success' and job.get('to') and job.get('branches') and its is not None:
+            self._looked[job['id']] = self._look_at_server(its, job)
+
+    def _look_at_server(self, its: Row, job: Row) -> Row | None:
+        """What a command that moved a branch did, as the server has it now that the command is over: the hub
+        judges it on this, not on a fetch from before the push (KAI-382). None when the server cannot be read
+        now: the hub then waits for a machine's next fetch."""
+        try:
+            self.spaces.refresh(its['id'], its['repo'])
+            self._fetched[its['id']] = self._good[its['id']] = time.monotonic()
+            return self.spaces.on_server(its['id'], job['branches'], job['to'], job.get('head') or '')
+        except Exception as problem:  # such as a server that is away: the next fetch shows it
+            say(f'{its["id"]}: could not look at the server after a command: {plain(problem)}')
+            return None
 
     def _commands_held(self) -> list[str]:
         """The commands this runner holds: a folder of one that is not yet handed in. The hub does not offer
@@ -665,6 +683,7 @@ class Runner:
         if its is None:
             raise Refused(f'This machine does not work on {job["project"]}.')
         self.spaces.refresh(its['id'], its['repo'])
+        self._good[its['id']] = time.monotonic()  # the hub judges a landing on a fetch after it (KAI-382)
         self.report()
 
     def _open(self, job: Row, first: str = '') -> Running:
@@ -905,6 +924,7 @@ class Runner:
                     self._fetched[project['id']] = time.monotonic()
                     self._setup[project['id']] = {'fetch': 'not tried yet', 'push': ''}
                     self.spaces.refresh(project['id'], project['repo'])
+                    self._good[project['id']] = time.monotonic()
                     self._setup[project['id']] = {
                         'fetch': '',
                         'push': self.spaces.cannot_push(
@@ -914,7 +934,14 @@ class Runner:
                     for gone in self.spaces.tidy(project['id'], project['branch'], project['closed']):
                         say(f'{project["id"]}: removed the folder of the finished branch {gone}')
                     self._say_kept(project['id'])
+                # Taken before the branches are read: a fetch that ends meanwhile makes them newer, not older.
+                good = self._good.get(project['id'])
+                said = {k: v for k, v in self._setup.get(project['id'], {}).items() if k != 'ago'}
+                self._setup[project['id']] = said
                 out[project['id']] = self.spaces.branches(project['id'], project['branch'])
+                if good is not None and not said.get('fetch'):
+                    # how long ago the server was fetched: the hub judges a landing only on a fetch after it
+                    self._setup[project['id']] = {**said, 'ago': time.monotonic() - good}
             except Refused as no:
                 say(f'{project["id"]}: {no.said}')
                 if self._setup.get(project['id'], {}).get('fetch'):

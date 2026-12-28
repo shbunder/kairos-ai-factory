@@ -47,6 +47,46 @@ def differences(store: Store, project: str, ticket: Row, onto: str = '') -> list
     return out
 
 
+def on_server_since(store: Store, project: str, branch: str, onto: str, since: float) -> list[str] | None:
+    """Whether the work of `branch` is on `onto` on the server, as the machines that fetched from it after
+    `since` saw it (KAI-382). None when no machine has fetched since then: a machine that is off, or has not
+    looked yet, says nothing of what was pushed after its last look. Empty when one of them saw all of it on
+    `onto`; else why not, in words for people. Only the server counts: a machine's own folder does not."""
+    rows = store.all(
+        "SELECT b.data, m.report, COALESCE(json_extract(m.report, '$.name'), b.machine) AS called"
+        ' FROM branches b JOIN machines m ON m.id = b.machine WHERE b.project = ? AND b.name = ?',
+        project,
+        branch,
+    )
+    fresh = [row for row in rows if fetched(row, project) > since]
+    if not fresh:
+        return None
+    out = []
+    for row in fresh:
+        data = row['data']
+        there = data.get('there') or (data if _on_server(data) else None)
+        if there is None:
+            out.append(f'{branch} is not on the server, as {row["called"]} sees it.')
+        elif _is_in(there):
+            return []
+        else:
+            n = there.get('ahead', 0)
+            out.append(
+                f'{projects.counted(n, "commit")} of {branch} on the server not on {onto},'
+                f' as {row["called"]} sees it.'
+            )
+    return out
+
+
+def fetched(row: Row, project: str) -> float:
+    """When the machine last fetched the project from its server, by the hub's clock (`fetched`, which the
+    hub writes in from what its report says, `floor/machines.py`). 0 when it does not say: a runner before
+    KAI-382, or one whose fetches fail."""
+    setup = ((row['report'] or {}).get('setup') or {}).get(project) or {}
+    at = setup.get('fetched')
+    return float(at) if type(at) in (int, float) else 0.0
+
+
 def reports(store: Store, project: str, branch: str) -> list[Row]:
     """Per machine that has this branch: the commits it sees of it, and when it last reported. Where it has
     none of its own, `seen` is 0: it has not reported at all."""

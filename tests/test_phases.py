@@ -13,7 +13,7 @@ from kairos.errors import Refused
 from kairos.floor import jobs, phases, sessions
 from kairos.floor.scene import Scene, Wish
 from kairos.runner import command
-from kairos.store import Store
+from kairos.store import Store, now
 from kairos.who import KAIROS, OWNER
 
 ALLOWS = ['github.com/someone/*']
@@ -91,12 +91,13 @@ def _state(store: Store, key: str) -> str:
 
 
 def _sees(store: Store, machine: str, branch: str, ahead: int) -> None:
-    """What a machine tells of a branch: `ahead` is how many commits of it are not on main."""
+    """What a machine tells of a branch, fetched from the server just now: `ahead` is how many commits of it
+    are not on main."""
     told = {
         'name': 'Box',
         'agents': ['claude-code'],
         'room': 9,
-        'setup': {'thing': {}},
+        'setup': {'thing': {'ago': 0}},
         'branches': {'thing': [{'name': branch, 'at': 1, 'ahead': ahead, 'behind': 0, 'files': [],
                                  'remote': True, 'dirty': False}]},
     }  # fmt: skip
@@ -154,7 +155,7 @@ def test_a_failure_moves_the_ticket_back_with_the_output(store: Store, project: 
 
 
 def test_a_command_that_names_a_branch_did_not_succeed_when_the_work_is_not_on_it(
-    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+    store: Store, project: str
 ) -> None:
     _machine(store, 'box', BOX)
     _flow(store)
@@ -164,10 +165,10 @@ def test_a_command_that_names_a_branch_did_not_succeed_when_the_work_is_not_on_i
     _run(store, 'box', 'success')
     assert (
         _state(store, 'T-1') == 'landing'
-    )  # its exit code says success; the branch is judged once it is seen
+    )  # its exit code says success; the branch is judged once a machine has looked at the server since
     phases.settle(store)
-    assert _state(store, 'T-1') == 'landing'  # the machines have a moment to see the push first
-    monkeypatch.setattr(phases, 'GRACE', -1.0)
+    assert _state(store, 'T-1') == 'landing'  # box looked before the command ended
+    _sees(store, 'box', 'story/T-1', ahead=2)
     phases.settle(store)
     assert _state(store, 'T-1') == 'building'
     (job,) = _command_jobs(store)
@@ -178,25 +179,25 @@ def test_a_command_that_names_a_branch_succeeds_when_the_work_is_on_it(store: St
     _machine(store, 'box', BOX)
     _flow(store)
     _ticket(store, 'T-1')
-    _sees(store, 'box', 'story/T-1', ahead=0)  # on main, as the machine sees it
     phases.tick(store)
     _run(store, 'box', 'success')
+    _sees(store, 'box', 'story/T-1', ahead=0)  # on main, as the machine sees it after the command
     phases.settle(store)
     assert _state(store, 'T-1') == 'done'
 
 
-def test_the_machines_get_a_moment_to_see_a_push_before_the_branch_is_judged(
-    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+def test_a_branch_moved_is_not_judged_before_a_machine_has_looked_however_long_that_takes(
+    store: Store, project: str
 ) -> None:
     _machine(store, 'box', BOX)
     _flow(store)
     _ticket(store, 'T-1')
     phases.tick(store)
     _run(store, 'box', 'success')
-    assert _state(store, 'T-1') == 'landing'  # not judged yet: nothing has been seen
-    monkeypatch.setattr(phases, 'GRACE', -1.0)  # the moment has passed: it did not land
+    (job,) = _command_jobs(store)
+    store.set('jobs', {'id': job['id']}, finished=now() - 3600)
     phases.settle(store)
-    assert _state(store, 'T-1') == 'building'
+    assert _state(store, 'T-1') == 'landing'  # nothing has been seen since: no verdict yet'
 
 
 def test_a_flow_without_landing_gets_its_ticket_to_done_and_says_its_work_is_not_on_main(

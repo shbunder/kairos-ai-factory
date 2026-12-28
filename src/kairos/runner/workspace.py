@@ -897,6 +897,24 @@ class Workspaces:
             }  # fmt: skip
         return list(found.values())
 
+    def on_server(self, project: str, branch: str, to: str, started: str = '') -> Row:
+        """Whether the work of `branch` is on `to`, as the server had both at the last fetch (`refresh`
+        first): what a command that moves a branch is judged on (KAI-382). Where the server has no `branch`
+        (it may delete one once it is merged), `started` is judged: the commit the command was given."""
+        main = self.clone(project)
+        tip = self._tip(project, to)
+        commit = self._tips.get(project, {}).get(branch, '') or started
+        if not commit:
+            return {'branch': branch, 'to': to, 'commit': '', 'ahead': 0, 'landed': False}
+        state = self._state(main, tip, commit, 0)
+        return {
+            'branch': branch,
+            'to': to,
+            'commit': commit,
+            'ahead': state['ahead'],
+            'landed': state['landed'],
+        }
+
     def _state(self, main: Path, tip: str, commit: str, at: int) -> Row:
         ahead, _ = self._distance(main, tip, commit)
         return {
