@@ -388,7 +388,9 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   that a commit just pushed is seen first. The failures still count, so the third one goes to the orchestrator.
   An agent's result counts for the commit its folder had when its last turn ended, as its runner says it then, also
   when the machines have not reported that push yet. The runner names the commits it builds on too: the branch at
-  one of those is only behind. At any other commit somebody else pushed, and the result is void.
+  one of those is only behind. At any other commit somebody else pushed, and the result is void. This holds for
+  an agent that is the last step of its phase too, as a review: its ticket does not go on with a commit that no
+  step of the phase saw.
 - **Each command step** runs on a machine of its own, with the exact commit the step before it passed on: the runner
   checks that commit out, so the next machine judges what the last one did.
 - **Could not run**: tried again after 1, 5 and 15 minutes, three times at most; then it is handed to the
