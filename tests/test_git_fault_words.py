@@ -177,6 +177,22 @@ def test_the_cloud_says_the_runners_words_when_its_git_fails(server: str, tmp_pa
     assert_only_kairos_words(str(problem.value))
 
 
+@pytest.mark.parametrize('name', ['GIT_ASKPASS', 'SSH_ASKPASS'])
+def test_the_runners_git_never_asks_for_a_password_through_a_program(
+    name: str, server: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The terminal of an editor sets such a program, which opens a window and waits for somebody. The runner
+    says that the sign-in fails instead, and the program is not started."""
+    asked = tmp_path / 'asked'
+    monkeypatch.setenv(name, str(helper(tmp_path, 'asks', f'touch {asked}')))
+    write_gitconfig('')
+
+    with pytest.raises(Refused):
+        spaces(tmp_path).for_branch(PROJECT, server, 'main', 'story/T-51')
+
+    assert not asked.exists()
+
+
 # A sign-in written oddly, with a space, a "/", an "@" and a "%". Git reads an address only when the sign-in
 # is percent-encoded (a raw "/" ends its host part), so both written forms are tried: the decoded pieces and
 # the encoded ones must be in none of the runner's words.

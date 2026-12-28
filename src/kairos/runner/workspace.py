@@ -52,6 +52,7 @@ ENVIRONMENT = {  # what every git call of the runner is given: its own configura
     'GIT_CONFIG_GLOBAL': os.devnull,
     'GIT_OPTIONAL_LOCKS': '0',
     'GIT_TERMINAL_PROMPT': '0',
+    'GIT_ASKPASS': '',  # no program that asks for a password either: empty also passes over SSH_ASKPASS
     'GIT_ALLOW_PROTOCOL': PROTOCOLS,
 }
 
