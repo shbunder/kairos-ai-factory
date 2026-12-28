@@ -33,7 +33,7 @@ from kairos import (
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
-from kairos.floor import ceilings, groups, orchestrator, rules, scene, shared
+from kairos.floor import cards, ceilings, groups, orchestrator, rules, scene, shared
 from kairos.floor import commands as floor_commands
 from kairos.floor import handout as floor_handout
 from kairos.floor import machines as floor_machines
@@ -215,7 +215,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'owners': asks.owners_alone(a),
                     'chat': who.owner,
                 }
-                for a in asks.waiting(store, who)
+                for a in cards.waiting(store, who)
             ],
             'on_its_way': [{**a, 'on_its_way': True} for a in orchestrator.on_its_way(store, who)],
             'shares': floor_handout.report(store) if who.owner else [],  # the owner's pie, with what each got
@@ -335,6 +335,11 @@ def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
         if ask['kind'] == 'permission':
             floor_place.let_on(store, shared.session(store, ask['session'])['machine'])
         return ask
+
+    @hub.post('/api/asks/{id}/away')
+    def put_away(id: str, who: Who = person) -> Row:
+        orchestrator.put_away(store, who, id)
+        return {'ok': True}
 
 
 def _push_routes(hub: FastAPI, store: Store, door: Door) -> None:

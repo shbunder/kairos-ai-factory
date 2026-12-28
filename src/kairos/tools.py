@@ -17,6 +17,7 @@ from kairos import (
     docs,
     needs,
     pace,
+    pictures,
     projects,
     proven,
     schedule,
@@ -29,14 +30,15 @@ from kairos import (
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.floor import board as floor_board
+from kairos.floor import commands, results
 from kairos.floor import machines as floor_machines
 from kairos.floor import orchestrator as floor_orchestrator
-from kairos.floor import results
 from kairos.floor import sessions as floor_sessions
 from kairos.given import only
 from kairos.store import Row, Store
 from kairos.who import Who
 
+SHOWN = pictures.SHAPE  # what `ask_owner` takes for one picture; its own field has the module's name
 INSTRUCTIONS = """Kairos holds everything about a software project except its code: tickets, documents, \
 screens, questions for the owner, and which session works on what. Nothing of it belongs in the repository.
 
@@ -76,6 +78,7 @@ def _brief(ticket: Row) -> Row:
         'at_ceiling',
         'unproven',
         'assignee',
+        'look',
         'has',
     )
     why = {'why': ticket['why']['text']} if ticket.get('why') else {}
@@ -219,13 +222,15 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         blocked_by: list[str] | None = None,
         assignee: str = '',
         needs: list[str] | None = None,
+        look: bool = False,
         project: str = '',
     ) -> Row:
         """Adds a ticket: one whole thing a user can do or notice, with every part it takes (server, app,
         tests), not a ticket per layer. `type`: story, bug, finding or task; `priority`: 1 (first) to 5. `key`
         only when it already had one. Without a state it starts in the backlog. `search` first: no doubles.
         `needs`: the systems and programs it needs, such as `linux` or `docker`: it starts only where all are.
-        ['any'] is any machine; left out, its area's needs count.
+        ['any'] is any machine; left out, its area's needs count. `look`: true when the owner will have to
+        look at how it came out: it then runs on a machine, as a session outside one cannot ask with pictures.
 
         A session Kairos started adds in the first state only. Nobody adds in a closed state, or past a
         state's limit.
@@ -235,7 +240,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         fields = {
             'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone, 'area': area,
             'priority': priority, 'blocked_by': blocked_by or [], 'assignee': assignee,
-            'needs': needs or [],
+            'needs': needs or [], 'look': look,
         }  # fmt: skip
         made = tickets_write.add(store, me, id, title, key, state, **fields)
         return _brief(made)
@@ -268,15 +273,17 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         branch: str | None = None,
         assignee: str | None = None,
         needs: list[str] | None = None,
+        look: bool | None = None,
         project: str = '',
     ) -> Row:
         """Changes what a ticket says. Only what you give changes. `assignee`: who it is for: an agent's
         id, a person's such as `@owner`, or '' for whoever is next where it stands. `needs`: the systems and
-        programs it needs, instead of its area's; ['any'] for any machine, [] for none of its own."""
+        programs it needs, instead of its area's; ['any'] for any machine, [] for none of its own. `look`: see
+        `add_ticket`."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
             'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch,
-            'assignee': assignee, 'needs': needs,
+            'assignee': assignee, 'needs': needs, 'look': look,
         }  # fmt: skip
         return _brief(tickets_write.edit(store, who(), here(project), key, **fields))
 
@@ -405,6 +412,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         project: str = '',
         advised: str = '',
         members: bool = False,
+        look: bool = False,
+        pictures: list[dict[str, str]] | None = None,
+        commit: str = '',
     ) -> Row:
         """Asks the owner to decide something. They read it on a phone, between other things, and have not
         opened the ticket or the code. Ask only what you may not or cannot decide yourself.
@@ -435,6 +445,14 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         above the board until the tests pass; no ticket is made."}` and `{"label": "Add a ticket anyway",
         "description": "Kairos adds one ticket for the failing tests, although only you add tickets."}`.
 
+        `look`: true when you ask how something looks. Then give at least one picture and no `options`: the
+        owner answers "Looks good", or "Change something" with words, which come back to you.
+        `pictures`: at most four, for any question they help with, each `{"file": ..., "name": ..., "words":
+        ...}`. `file`: the id that comes back when you put it in with `upload_address`; at most 1 MB. `name`:
+        a few words, such as "Now", "New" or "New, dark". `words`: one sentence that says what it shows, for
+        who cannot see it. Show what is now beside what is new, at the same size. `commit`: the commit of the
+        ticket's branch that they show; when the branch moves on, the card says that they are old.
+
         `members`: true only for a question about the work itself that a member of the project may answer
         as well as the owner, such as how something is shown to be done. Never for what is the owner's: what
         users notice, what cannot be undone, what "done" means, putting a version live, spending money,
@@ -447,10 +465,13 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         given = [only(one, asks.OPTION) for one in options or []]
         if any(set(one) != set(asks.OPTION) for one in given):
             raise Refused(f'Each of `options` has a `label` and a `description`.{asks.HOW}')
+        me, id = who(), here(project)
+        key = ticket or tickets.of_session(store, id, me.session or session)
+        branch = tickets.get(store, id, key)['branch'] if key else ''
         ask = asks.ask(
             store,
-            who(),
-            here(project),
+            me,
+            id,
             question,
             advice,
             [one.get('label', '') for one in given],
@@ -460,8 +481,12 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
             explains=[one.get('description', '') for one in given],
             members=members,
             steps=steps,
+            look=look,
+            shown=[only(one, SHOWN) for one in pictures or []],
+            commit=commit.strip(),
+            seen=commands.head_of(store, id, branch) if branch else '',
         )
-        floor_orchestrator.in_the_chat(store, who(), ask)
+        floor_orchestrator.in_the_chat(store, me, ask)
         told = (
             f'The owner sees it as question {ask["number"]}, and may ask the orchestrator about it by that'
             ' number. Stop here if you cannot go on without the answer.'

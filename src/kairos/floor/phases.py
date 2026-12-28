@@ -803,12 +803,14 @@ def _names(files: list[str]) -> str:
     return ', '.join(files[:3]) + more
 
 
-def _answer_of(store: Store, person: Row) -> str:
-    """The owner's answer to the question about a landing's commit; '' while it stands unanswered."""
-    if not person.get('ask'):
-        return ''
-    row = store.one('SELECT answer FROM asks WHERE id = ?', person['ask'])
-    return str((row or {}).get('answer') or '')
+def _answer_of(store: Store, person: Row) -> tuple[str, str]:
+    """The owner's answer to the question about a landing's commit, YES or NO, with the words of a no;
+    empty while it stands unanswered. A question from before a no had words gives none."""
+    row = store.one('SELECT * FROM asks WHERE id = ?', person['ask']) if person.get('ask') else None
+    if row is None or not row['answer']:
+        return '', ''
+    words = asks.words_of(row)
+    return (NO if words else str(row['answer'])), words
 
 
 def _owner_waits(store: Store, project: str, ticket: Row, step: Row, settings: Row) -> str:
@@ -825,7 +827,7 @@ def _owner_waits(store: Store, project: str, ticket: Row, step: Row, settings: R
         return ''
     person = _progress_now(store, project, ticket['key'], ticket['state'])['person']
     if person.get('commit') == head and person.get('ask'):
-        said = _answer_of(store, person)
+        said, _ = _answer_of(store, person)
         if said == YES:
             return ''
         if said == NO:
@@ -853,7 +855,7 @@ def _ask_for_yes(store: Store, one: Row, ticket: Row, spec: Row) -> None:
         ' A yes counts for this commit only: a new commit is asked again.'
     )
     question = f'May {key} land its change of {_names(files)} on {step["to"]}?'
-    row = asks.add(store, KAIROS, project, question, advice, [YES, NO], ticket=key)
+    row = asks.add(store, KAIROS, project, question, advice, [YES, NO], ticket=key, worded=NO)
     progress['person'] = {'commit': head, 'ask': row['id'], 'judged': False}
     store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
 
@@ -889,11 +891,14 @@ def _owner_said_no(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     head, files, _ = seen
     progress = _progress_now(store, project, key, state)
     person = progress['person']
-    if person.get('commit') != head or person.get('judged') or _answer_of(store, person) != NO:
+    said, words = _answer_of(store, person)
+    if person.get('commit') != head or person.get('judged') or said != NO:
         return
     progress['person'] = {**person, 'judged': True}
     store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
     sentence = f'The owner did not say yes to the change of {_names(files or [])} in commit {head[:7]}.'
+    if words:
+        sentence += f' They said: {words}'
     _step_done(store, project, key, state, False, sentence, '', head)
 
 

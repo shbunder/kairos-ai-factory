@@ -660,7 +660,10 @@ def overview(store: Store, who: Who) -> list[Row]:
             if s['column'] == 'active' and stands.get(s['id'])
         ]
         waiting = store.one(
-            'SELECT COUNT(*) AS n FROM asks WHERE project = ? AND answered IS NULL', row['id']
+            # News that is only to be seen is no question.
+            'SELECT COUNT(*) AS n FROM asks WHERE project = ? AND answered IS NULL AND options != ?',
+            row['id'],
+            '["Seen"]',
         )
         busy = store.one(
             'SELECT COUNT(*) AS n FROM sessions WHERE project = ?'
