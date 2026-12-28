@@ -7,11 +7,12 @@ An agent is one class with the methods of `CodingAgent` in [`src/kairos/runner/a
 | Method | Answers |
 |---|---|
 | `there` | Is it installed here? |
-| `command`, `environment` | How to start it, from an `Order`: role, folder, key, model, go on or begin, and whether it is the orchestrator (`lead`), which only reads: no shell and no editor. `most_cost`: the amount at which the agent stops by itself, for a session on a schedule. `order.environment` is the session's list (see *What a session gets* in `how-it-works.md`), not the runner's environment |
+| `command`, `environment` | How to start it, from an `Order`: role, folder, key, model, effort, go on or begin, and whether it is the orchestrator (`lead`), which only reads: no shell and no editor. `most_cost`: the amount at which the agent stops by itself, for a session on a schedule. `order.environment` is the session's list (see *What a session gets* in `how-it-works.md`), not the runner's environment |
 | `message` | How a person's words go to its input, with an id for them |
 | `read` | What a line of its output means: words, a tool, the end of a turn, which messages the agent read (by their ids), whether the agent itself did this, whether the turn was one it began by itself, the cost, and the address and name its own app shows the session under |
 | `beside` | What its helpers note beside its output, such as that it took a question back: lines for `read` |
 | `far`, `place`, `away` | Does it work outside this machine, and what is that place called (`place`, shown to the owner as *<place>, through <machine>*)? And for one session: may that work still go on, also when its program here has ended? Kairos keeps such a session and its ticket until its program says that the work is over. A program that works outside the machine never runs the orchestrator, a challenge or a session on the Horae, which need the factory's tools (see *Where work runs* in `how-it-works.md`) |
+| `offers` | What the owner can choose for it in the menus of the settings page: its models, and which of Kairos's words for effort it takes (`EFFORTS` in `projects.py`) |
 | `farewell` | A line for its input while its work goes on elsewhere: that is to stop, and the program ends once it sees that it did |
 | `state` | The machine's sign-in and how full the plan is |
 | `connect` | Gives the sessions a person opens here the factory's tools, with a key they made. The key goes where the agent keeps its secrets, never on a command line |

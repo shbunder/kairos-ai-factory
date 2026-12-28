@@ -87,6 +87,23 @@ def test_the_owner_sets_the_places_in_the_cloud_on_the_settings_page_and_it_is_k
         page.send('Page.captureScreenshot')  # the field draws, at 1440 pixels wide
 
 
+def test_an_emptied_number_of_places_in_the_cloud_saves_nothing_and_shows_the_kept_number_again(
+    store: Store, tmp_path: Path, chromium: Chromium
+) -> None:
+    """Empty is no number: read as 0 it would send no work there at all."""
+    floor_sessions.hello(store, 'box', BOX)
+    with settings_page(store, tmp_path, chromium, path='/settings', ready='#outside-places') as page:
+        page.js(
+            'const field = document.querySelector("#outside-places"); field.value = "";'
+            ' field.dispatchEvent(new Event("input", { bubbles: true }));'
+        )
+        page.js(
+            'document.querySelector("#outside-places").dispatchEvent(new Event("change", { bubbles: true }))'
+        )
+        until(lambda: page.js('document.querySelector("#outside-places").value') == '8', 10)
+        assert scene.outside_room(store) == 8
+
+
 def test_without_a_place_outside_the_settings_page_shows_no_number_for_it(
     store: Store, tmp_path: Path, chromium: Chromium
 ) -> None:

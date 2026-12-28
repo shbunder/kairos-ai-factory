@@ -6,6 +6,16 @@
 // The coding agents that some machine offers: the programs a project or a worker may name.
 export const programs = (machines) => [...new Set(machines.flatMap((m) => m.report?.agents || []))];
 
+// What the machines say this coding agent offers to choose: its models, as [id, name], and its efforts.
+export const offersOf = (machines, agent) => {
+  const told = machines.map((m) => m.report?.offers?.[agent]).filter(Boolean);
+  return { models: [...new Map(told.flatMap((o) => o.models.map((m) => [m.id, m.name])))], efforts: [...new Set(told.flatMap((o) => o.efforts))] };
+};
+
+// The places outside a machine whose coding agent takes no effort, by the name the machines give them.
+export const noEffortIn = (machines) => [...new Set(machines.flatMap((m) => Object.entries(m.report?.where || {})
+  .filter(([agent, w]) => w.far && m.report.offers?.[agent]?.efforts.length === 0).map(([, w]) => w.place)))];
+
 // The place outside the machine where this agent works, on that machine, or on any when the machine is ''.
 const placeOf = (machines, machine, agent) => {
   const among = machine ? machines.filter((m) => m.id === machine) : machines;

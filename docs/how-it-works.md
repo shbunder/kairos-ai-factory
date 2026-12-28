@@ -40,7 +40,8 @@ A model never keeps the rules: it can only ask the hub, and the hub can say no.
 
 A project has named agents. The **orchestrator** works for the whole project, decides what goes first, and is the
 agent the owner talks to. The **workers** work on tickets; a new project has Builder and Reviewer. The owner sets
-them under *Agents* in the project's settings. A role text is the document `roles/<id>`, or the one Kairos brings
+them under *Agents* in the project's settings, each with its model and its effort, from what the machines say their
+coding agents offer. A role text is the document `roles/<id>`, or the one Kairos brings
 (`src/kairos/roles/`).
 
 - **A session** is one run of one agent on one ticket. The orchestrator has no ticket. A session holds its ticket
@@ -462,11 +463,13 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   machine, which is away. Nothing else starts in that phase. When the machine is removed from the factory, its open
   commands could not run, and the turn goes on.
 - **Where it may run**: only on a machine that takes the project's repository, has the version of the factory, and
-  has the ticket's needs. Never in Claude's cloud, even when the project's agents work there.
+  has the needs of the command: its own when it names any, else the ticket's. Never in Claude's cloud,
+  even when the project's agents work there.
 - **Its own needs**: a command may name `needs` too, plain words such as `linux` or `docker`, set by the owner like the
-  rest of `phases`. Its machine must have them together with the ticket's needs. They count for that command only:
-  an agent step beside it is not held by them. When no machine has them all, the ticket's reason names the words the
-  command needs.
+  rest of `phases`. They take the place of the ticket's needs for that command, so a ticket that needs `macos` can be
+  checked and landed on a machine with `linux`; `any` is any machine. They count for that command only: the sessions
+  of the ticket, such as its builder and its reviewer, still go by the ticket's needs. When no machine has them all,
+  the ticket's reason names only the words the command needs.
 - **Started by itself** only when the project's `coordinator` is on, and the project has a share of the work.
 - **Started twice**: a command that moves a branch must do no harm when it is started twice. A machine that loses its
   answer may be offered the command again, so its script checks what is already done first (for `make land`: a branch

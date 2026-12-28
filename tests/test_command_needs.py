@@ -1,4 +1,5 @@
-"""A command of a phase names the needs its machine must have (KAI-338), on top of the ticket's own needs.
+"""A command of a phase names the needs its machine must have (KAI-338), in place of the
+ticket's needs (KAI-381).
 
 Each rule is held by a test that fails without it. Machines are stand-ins: `abe` has no `linux`, `box` has it.
 Machines are taken in order of their id, so `abe` is the first a command goes to if `needs` are ignored.
@@ -8,18 +9,20 @@ import pytest
 
 from kairos import PROTOCOL, needs, projects, tickets, tickets_write
 from kairos.errors import Refused
-from kairos.floor import phases, sessions
+from kairos.floor import jobs, phases, results, sessions, shared
 from kairos.floor.scene import Scene, Wish
-from kairos.store import Store
-from kairos.who import KAIROS, OWNER
+from kairos.store import Store, now
+from kairos.who import KAIROS, OWNER, Who
 
 ALLOWS = ['github.com/someone/*']
 ABE = {'name': 'Abe', 'agents': ['claude-code'], 'room': 9, 'has': []}
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 9, 'has': ['linux']}
+MAC = {'name': 'Mac', 'agents': ['claude-code'], 'room': 2, 'has': ['macos']}
 STATES = [
     {'id': 'idea', 'title': 'Idea', 'column': 'backlog'},
     {'id': 'ready', 'title': 'Ready', 'column': 'backlog'},
     {'id': 'building', 'title': 'Building', 'column': 'active'},
+    {'id': 'built', 'title': 'Built', 'column': 'active'},
     {'id': 'landing', 'title': 'Landing', 'column': 'active'},
     {'id': 'done', 'title': 'Done', 'column': 'closed'},
     {'id': 'dropped', 'title': 'Dropped', 'column': 'closed'},
@@ -93,14 +96,88 @@ def test_with_no_machine_that_has_linux_the_command_does_not_start_and_the_reaso
     assert 'linux' in _why(store, 'T-1')
 
 
-def test_the_command_needs_add_to_the_ticket_needs_for_that_command(store: Store, project: str) -> None:
-    _machine(store, 'abe', ABE)
-    _machine(store, 'box', BOX)
-    _flow(store, {'landing': {**DEPLOY, 'needs': ['docker']}})
-    _ticket(store, 'T-1', 'landing', needs_=['linux'])  # the ticket needs linux, the command docker
+def _hand_in(store: Store, id: str) -> None:
+    """The session hands in success, and ends."""
+    results.finish(store, Who('agent', shared.session(store, id)['name'], 'thing', id), 'success', 'Done.')
+    sessions.end(store, id, 'ended')
+
+
+def test_a_ticket_that_needs_a_mac_runs_its_linux_command_on_linux_and_its_sessions_on_the_mac(
+    store: Store, project: str
+) -> None:
+    _machine(store, 'box', BOX)  # more free places than the Mac: a session goes here unless its needs hold
+    _machine(store, 'mac', MAC)
+    projects.update(
+        store,
+        OWNER,
+        'thing',
+        settings={
+            'states': STATES,
+            'coordinator': True,
+            'phases': {
+                'building': {
+                    'steps': [AGENT, {'kind': 'command', **STEP, 'needs': ['linux']}],
+                    'back': 'building',
+                },
+                'built': {'steps': [AGENT], 'back': 'building'},
+            },
+            'workers': {'building': 'builder', 'built': 'reviewer'},
+            'lands': False,
+        },
+    )
+    _ticket(store, 'T-1', 'building', needs_=['macos'])
+    for machine in ('box', 'mac'):
+        store.put(
+            'branches', ('project', 'machine', 'name'), project='thing', machine=machine, name='story/T-1',
+            data={'commit': 'c1', 'at': 1}, seen=now(),
+        )  # fmt: skip
+    builder = sessions.start(store, OWNER, 'thing', 'T-1')
+    assert (builder['role'], builder['machine']) == ('builder', 'mac')
+    _hand_in(store, builder['id'])
     phases.tick(store)
-    assert _command_jobs(store) == []  # no machine has both: box has linux, abe has neither
-    assert 'docker' in _why(store, 'T-1') and 'linux' in _why(store, 'T-1')
+    (job,) = _command_jobs(store)
+    assert job['machine'] == 'box'
+    (taken,) = [one for one in jobs.take(store, 'box') if one['kind'] == 'command']
+    passed = {'outcome': 'success', 'sentence': 'It passed.', 'output': '', 'commit': 'c1'}
+    jobs.finished(store, 'box', taken['id'], result=passed)
+    assert tickets.get(store, 'thing', 'T-1')['state'] == 'built'
+    reviewer = sessions.start(store, OWNER, 'thing', 'T-1')
+    assert (reviewer['role'], reviewer['machine']) == ('reviewer', 'mac')
+
+
+@pytest.mark.parametrize('own', [{}, {'needs': []}])
+def test_a_command_without_needs_goes_to_a_machine_that_has_the_needs_of_the_ticket(
+    store: Store, project: str, own: dict[str, object]
+) -> None:
+    _machine(store, 'abe', ABE)
+    _machine(store, 'mac', MAC)
+    _flow(store, {'landing': {**DEPLOY, **own}})
+    _ticket(store, 'T-1', 'landing', needs_=['macos'])
+    phases.tick(store)
+    (job,) = _command_jobs(store)
+    assert job['machine'] == 'mac'
+
+
+def test_a_command_that_needs_any_runs_on_any_machine_whatever_the_ticket_needs(
+    store: Store, project: str
+) -> None:
+    _machine(store, 'abe', ABE)
+    _flow(store, {'landing': {**DEPLOY, 'needs': ['any']}})
+    _ticket(store, 'T-1', 'landing', needs_=['macos'])
+    phases.tick(store)
+    (job,) = _command_jobs(store)
+    assert job['machine'] == 'abe'
+
+
+def test_when_no_machine_has_the_needs_of_a_command_the_reason_names_only_those(
+    store: Store, project: str
+) -> None:
+    _machine(store, 'mac', MAC)
+    _flow(store, {'landing': {**DEPLOY, 'needs': ['docker']}})
+    _ticket(store, 'T-1', 'landing', needs_=['macos'])
+    phases.tick(store)
+    assert _command_jobs(store) == []
+    assert 'docker' in _why(store, 'T-1') and 'macos' not in _why(store, 'T-1')
 
 
 def test_an_agent_step_in_the_same_phase_is_not_held_by_the_command_needs(store: Store, project: str) -> None:

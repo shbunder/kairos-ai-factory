@@ -124,6 +124,7 @@ def _details(store: Store, one: Row) -> Row:
         'ticket': one['ticket'],
         'branch': one['branch'],
         'model': crew.agent(settings, one['role'])['model'],
+        'effort': crew.agent(settings, one['role'])['effort'],
         'agent': _running_agent(store, one, settings),
         'permission_mode': settings['permission_mode'],
     }

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from kairos.errors import Refused
@@ -54,6 +54,16 @@ class ClaudeCode:
     far = False
     place = ''
     has: tuple[str, ...] = ()  # on this machine, its runner looks for each need itself
+    offers: ClassVar[Row] = {
+        # Names that stand for the newest of each, so that they do not grow old here.
+        'models': [
+            {'id': 'fable', 'name': 'Fable'},
+            {'id': 'opus', 'name': 'Opus'},
+            {'id': 'sonnet', 'name': 'Sonnet'},
+            {'id': 'haiku', 'name': 'Haiku'},
+        ],
+        'efforts': ['low', 'medium', 'high', 'xhigh', 'max'],
+    }
 
     def there(self) -> bool:
         return shutil.which('claude') is not None
@@ -96,6 +106,8 @@ class ClaudeCode:
             command += ['--tools', CHALLENGER_TOOLS]
         if model := order.model or machine_model(order.environment):
             command += ['--model', model]
+        if order.effort:
+            command += ['--effort', order.effort]
         return command
 
     def _settings(self, notes: Path, reads: bool = False) -> Row:
