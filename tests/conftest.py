@@ -22,17 +22,20 @@ from typing import Any
 import jwt
 import pytest
 import uvicorn
-from chrome import Chromium
+from chrome import PATIENT, Chromium
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fake_claude import end_recorded
 from fastapi.testclient import TestClient
 
-from kairos import crew, projects
+from kairos import crew, hub_api, hub_runner, projects
+from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
 from kairos.floor import orchestrator as floor_orchestrator
 from kairos.floor import sessions
 from kairos.floor import shared as floor_shared
 from kairos.hub import Server, make_hub
+from kairos.runner import run as runner_run
+from kairos.runner import session as runner_session
 from kairos.runner.config import Config
 from kairos.runner.run import Runner
 from kairos.settings import Settings
@@ -246,6 +249,26 @@ def own_folder(tmp_path: Path) -> Generator[Path]:
         yield home
 
 
+# What Kairos does again by itself after a while, when the quick way did not work, each after 15 to 45
+# seconds. A module, and the name in it of that while.
+SECOND_WAYS = (
+    (runner_run, 'REPORT'),
+    (runner_session, 'NOTHING_FOLLOWS'),
+    (floor_jobs, 'AGAIN'),
+    (floor_orchestrator, 'QUIET'),
+    (hub_api, 'NEWS_WAIT'),
+    (hub_runner, 'ANSWER_WAIT'),
+)
+
+
+@pytest.fixture(autouse=True)
+def no_second_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test waits long, for a busy machine. Without this, one whose quick way is broken would wait for the
+    slow one, and pass. A test of a slow way sets its time itself (KAI-361)."""
+    for module, name in SECOND_WAYS:
+        monkeypatch.setattr(module, name, 3600.0)
+
+
 @pytest.fixture(scope='session', autouse=True)
 def chromium(tmp_path_factory: pytest.TempPathFactory) -> Generator[Chromium]:
     """The one Chromium of this test process. The first page test that needs it starts it; the tests end it.
@@ -394,9 +417,8 @@ def address(store: Store, tmp_path: Path) -> Generator[str]:
         yield one
 
 
-def until(true: Callable[[], Any], wait: float = 45) -> Any:
-    """What `true` gives, as soon as it gives something. The wait is long, as a busy machine is slow,
-    and under a minute, as programs that a test starts and Kairos must end would end by themselves then."""
+def until(true: Callable[[], Any], wait: float = PATIENT) -> Any:
+    """What `true` gives, as soon as it gives something. See PATIENT for how long."""
     end = time.monotonic() + wait
     while time.monotonic() < end:
         if found := true():

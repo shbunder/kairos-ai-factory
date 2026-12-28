@@ -4,19 +4,23 @@ Each test runs the real scripts/check.py in a folder of its own, with a stand-in
 linter and no test of Kairos runs in it. The home folder is the test's, and so is the lock.
 """
 
+import contextlib
 import os
 import runpy
+import select
 import shutil
 import signal
 import subprocess
 import sys
 import time
 import tomllib
+from collections.abc import Generator
 from pathlib import Path
 
 import conftest
 import pytest
-from conftest import until
+from chrome import PATIENT
+from conftest import SECOND_WAYS, until
 
 TOP = Path(__file__).resolve().parent.parent
 # What each step does is in a file named after its program; without one it passes and says nothing.
@@ -32,6 +36,11 @@ PASSES = (
 )
 
 
+NODE = """#!/bin/sh
+if [ -f "$CHECK_DOES/node" ]; then . "$CHECK_DOES/node"; fi
+"""
+
+
 class Checkout:
     """A folder with the real script, and stand-ins for what it calls."""
 
@@ -45,7 +54,7 @@ class Checkout:
         self.does.mkdir()
         programs = folder / 'programs'
         programs.mkdir()
-        for name, text in (('uv', UV), ('node', '#!/bin/sh\n')):
+        for name, text in (('uv', UV), ('node', NODE)):
             (programs / name).write_text(text)
             (programs / name).chmod(0o755)
         self.env = {
@@ -54,6 +63,7 @@ class Checkout:
             'CHECK_LOG': str(self.log),
             'CHECK_DOES': str(self.does),
         }
+        self.started: list[subprocess.Popen[str]] = []
         self.does_in('pytest', PASSES)
         self.does_in('coverage', 'echo "TOTAL   100   7   93%"')
 
@@ -61,7 +71,7 @@ class Checkout:
         (self.does / program).write_text(script + '\n')
 
     def start(self) -> subprocess.Popen[str]:
-        return subprocess.Popen(
+        one = subprocess.Popen(
             [sys.executable, 'scripts/check.py'],
             cwd=self.root,
             env=self.env,
@@ -70,6 +80,17 @@ class Checkout:
             text=True,
             start_new_session=True,
         )
+        self.started.append(one)
+        return one
+
+    def end(self) -> None:
+        """Ends every check that was started, with its steps: none is left when a test fails."""
+        for one in self.started:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(one.pid, signal.SIGKILL)
+            one.wait(timeout=30)
+            if one.stdout is not None:
+                one.stdout.close()
 
     def check(self) -> tuple[int, str]:
         going = self.start()
@@ -78,8 +99,17 @@ class Checkout:
 
 
 @pytest.fixture
-def checkout(tmp_path: Path) -> Checkout:
-    return Checkout(tmp_path)
+def checkout(tmp_path: Path) -> Generator[Checkout]:
+    one = Checkout(tmp_path)
+    yield one
+    one.end()
+
+
+def _first_line(check: subprocess.Popen[str]) -> str:
+    """The first line it says. One that says nothing fails the test: it would wait for ever."""
+    assert check.stdout is not None
+    assert select.select([check.stdout], [], [], PATIENT)[0], 'It says nothing: not that it waits, either.'
+    return check.stdout.readline()
 
 
 def _whole(said: str) -> str:
@@ -143,6 +173,12 @@ def test_a_quick_step_that_fails_stops_before_the_tests(checkout: Checkout) -> N
     assert 'pytest' not in checkout.log.read_text()
 
 
+def test_a_mistake_in_a_file_of_the_page_fails(checkout: Checkout) -> None:
+    checkout.does_in('node', 'echo "SyntaxError: Unexpected token"; exit 1')
+    status, said = checkout.check()
+    assert status == 1 and 'the page failed:' in said and 'SyntaxError: Unexpected token' in said
+
+
 def test_a_merge_mark_in_the_page_fails(checkout: Checkout) -> None:
     (checkout.root / 'src' / 'kairos' / 'web' / 'js' / 'a.js').write_text('<<<<<<< HEAD\n')
     status, said = checkout.check()
@@ -163,8 +199,7 @@ def test_a_second_check_waits_for_the_first(checkout: Checkout) -> None:
     first = checkout.start()
     until(lambda: checkout.log.exists() and 'began' in checkout.log.read_text())
     second = checkout.start()
-    assert second.stdout is not None
-    waits = second.stdout.readline()
+    waits = _first_line(second)
     assert waits.startswith(f'Another check runs on this machine (in {checkout.root}, since ')
     assert checkout.log.read_text().count('began') == 1
     gate.touch()
@@ -184,12 +219,25 @@ def test_the_tests_of_a_check_that_was_killed_still_hold_the_next_one(checkout: 
     os.kill(first.pid, signal.SIGKILL)  # the script alone: its tests go on
     first.wait(timeout=30)
     second = checkout.start()
-    assert second.stdout is not None
-    assert second.stdout.readline().startswith('Another check runs on this machine')
+    assert _first_line(second).startswith('Another check runs on this machine')
     time.sleep(0.2)
     assert checkout.log.read_text().count('began') == 1
     gate.touch()
     assert second.communicate(timeout=60) and second.returncode == 0
+
+
+def test_a_real_run_has_the_workers_that_were_asked_for() -> None:
+    """With the options of pyproject.toml and nothing beside them: a fixed number there would leave the
+    function below without a use."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('PYTEST_', 'COV_'))}
+    one = 'tests/test_check.py::test_the_workers_follow_the_machine'
+    for workers in ('2', '3'):
+        done = subprocess.run(
+            [sys.executable, '-m', 'pytest', '-vv', '--no-cov', '-p', 'no:cacheprovider', one],
+            cwd=TOP, env={**env, 'KAIROS_TEST_WORKERS': workers}, capture_output=True, text=True, timeout=300,
+        )  # fmt: skip
+        assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+        assert f'{workers} workers [' in done.stdout, done.stdout[-2000:]
 
 
 def test_the_workers_are_what_is_said_from_outside(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -206,3 +254,10 @@ def test_the_workers_follow_the_machine(monkeypatch: pytest.MonkeyPatch, cores: 
     monkeypatch.delenv('KAIROS_TEST_WORKERS', raising=False)
     monkeypatch.setattr(os, 'sched_getaffinity', lambda _: set(range(cores)), raising=False)
     assert conftest.pytest_xdist_auto_num_workers() == workers
+
+
+def test_no_slow_second_way_helps_a_test_that_waits() -> None:
+    """The waits of the tests are long, for a busy machine. What Kairos does again by itself after a while
+    must come later than that, or a test passes whose quick way is broken."""
+    for module, name in SECOND_WAYS:
+        assert getattr(module, name) > 10 * PATIENT, name
