@@ -30,6 +30,7 @@ QUICK = {
     'lint': f'uv run --no-sync ruff check {PLACES}',
     'types': 'uv run --no-sync pyrefly check src',
     'imports': 'uv run --no-sync lint-imports',
+    'rules': 'uv run --no-sync python scripts/rules.py',
     'the page': 'ls src/kairos/web/js/*.js | '
     "xargs -P 8 -I FILE sh -c 'node --check --input-type=module < FILE'",
     'clash marks': "! grep -rnE '^(<{7}|\\|{7}|={7}|>{7})( |$)' --include='*.js' --include='*.css' "

@@ -142,8 +142,8 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         lands; only the owner changes it), lands (false: its tickets
         need not be on main when done; only the owner changes it),
         agents (a list of {id, name, at_once, model, effort, runs, cloud}; effort is low, medium,
-        high, xhigh or max; cloud says whether a worker may also
-        work in a place outside its machine, when no machine has a free place; the id
+        high, xhigh or max; cloud says whether a worker may also work in a place outside its
+        machine, and then goes there first, while there is a place; the id
         is the role, with its text in the document roles/<id>; the orchestrator is always one of them, and
         gets no tickets; only the owner changes them; left out, a new project has the standard ones).
 

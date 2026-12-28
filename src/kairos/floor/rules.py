@@ -8,7 +8,7 @@ from kairos import catalogue, crew, projects, shares, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import phases, results
 from kairos.floor.machines import machines, one_machine
-from kairos.floor.place import _needs_of, _place, keep_by, only_place
+from kairos.floor.place import _far, _needs_of, _place, _place_at, goes_outside, keep_by, only_place
 from kairos.floor.scene import Reason, Scene, Wish, _ticket_full
 from kairos.floor.shared import AT_WORK, DAY, MISSING, OVER, PAUSES, RAISE, RETRIES, RETRY_PASSES
 from kairos.floor.words import _role_for, _worker, role_text
@@ -125,7 +125,9 @@ def _ticket_that_wants(store: Store, place: str, reviews_only: bool) -> tuple[st
             role = _role_for(here.settings, ticket)
             if (reviews_only and role in builders) or not _could_start(here, ticket):
                 continue
-            if _place(here, Wish(ticket, KAIROS, role))[0] == place:
+            there, agent, _, _ = _place_at(here, Wish(ticket, KAIROS, role))
+            # A ticket that goes to a place outside the machine takes no place of it.
+            if there == place and not _far(one_machine(store, place), agent):
                 return ticket['key'], project, one_machine(store, place)['name']
     return None
 
@@ -148,7 +150,8 @@ def _handed_out(store: Store) -> Iterator[Scene]:
 def _kept_for(here: Scene) -> set[str]:
     """The machines that open work of any project keeps: it fits only that one, and Kairos would start it
     there by itself if a place were free. That is asked of the rules themselves, all but the one on places,
-    which asks this. Only of work that fits one machine, and no more once that machine is kept."""
+    which asks this. Only of work that fits one machine, and no more once that machine is kept. Work that goes
+    to a place outside the machines now keeps none."""
     kept: set[str] = set()
     if len(here.machines) < 2:
         return kept  # there is no other place to leave it for
@@ -157,9 +160,9 @@ def _kept_for(here: Scene) -> set[str]:
             role = _worker(there.settings, ticket)
             if not role:
                 continue
-            words = _needs_of(there, Wish(ticket, KAIROS, role))
-            only = there.once(only_place, there, role, words)
-            if only - kept and _could_start(there, ticket, place=False):
+            wish = Wish(ticket, KAIROS, role)
+            only = there.once(only_place, there, role, _needs_of(there, wish))
+            if only - kept and _could_start(there, ticket, place=False) and not goes_outside(there, wish):
                 kept |= only
     return kept
 

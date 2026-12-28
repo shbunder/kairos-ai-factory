@@ -33,7 +33,7 @@ from kairos import (
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
-from kairos.floor import ceilings, orchestrator, rules, shared
+from kairos.floor import ceilings, orchestrator, rules, scene, shared
 from kairos.floor import commands as floor_commands
 from kairos.floor import handout as floor_handout
 from kairos.floor import machines as floor_machines
@@ -130,6 +130,11 @@ def _share_routes(hub: FastAPI, store: Store, door: Door) -> None:
         shares.divide(store, who, only(told, {'shares': dict}).get('shares'))
         return {'shares': floor_handout.report(store)}
 
+    @hub.put('/api/outside-places')
+    def outside_places(told: Json, who: Who = owner) -> Row:
+        """How many sessions a place outside the machines takes at once."""
+        return {'places': scene.set_outside_room(store, who, only(told, {'places': int}).get('places'))}
+
 
 def _changeover_routes(hub: FastAPI, store: Store, door: Door) -> None:
     """The change-over of a project to phases of steps: the table the owner sees, the switch on it, and its
@@ -210,6 +215,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
             'on_its_way': [{**a, 'on_its_way': True} for a in orchestrator.on_its_way(store, who)],
             'shares': floor_handout.report(store) if who.owner else [],  # the owner's pie, with what each got
             'machines': machines,
+            'outside_places': scene.outside_room(store),  # sessions at once outside the machines (scene.py)
             'plans': floor_machines.plans_of(
                 machines
             ),  # the Claude plans, each once, with the machines that use it
