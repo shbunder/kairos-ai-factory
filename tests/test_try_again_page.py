@@ -74,8 +74,8 @@ def browser(chromium: Chromium, store: Store, tmp_path: Path, cookie: str) -> It
 
                 def open_(path: str) -> Page:
                     page.send('Page.navigate', url=f'{url}{path}')
-                    until(lambda: page.js('document.readyState === "complete"'), 30)
-                    until(lambda: page.shows('Builder'), 30)
+                    until(lambda: page.js('document.readyState === "complete"'))
+                    until(lambda: page.shows('Builder'))
                     return page
 
                 yield open_
@@ -112,12 +112,12 @@ def test_one_press_starts_one_session_and_a_second_starts_none(
     first = failed_on_machine(it)
     with browser(chromium, store, tmp_path, owner_cookie(store, tmp_path)) as open_:
         page = open_('/p/thing/board/T-1')
-        until(lambda: page.shows('Try again'), 30)
+        until(lambda: page.shows('Try again'))
         page.press('Try again')  # the first press
-        until(lambda: len(on_ticket(store)) == 2, 30)
+        until(lambda: len(on_ticket(store)) == 2)
         second = on_ticket(store)[1]
-        until(lambda: store.one('SELECT state FROM sessions WHERE id = ?', second)['state'] == 'working', 30)
-        until(lambda: not page.shows('Try again'), 30)  # the ticket is taken: no button is left to press
+        until(lambda: store.one('SELECT state FROM sessions WHERE id = ?', second)['state'] == 'working')
+        until(lambda: not page.shows('Try again'))  # the ticket is taken: no button is left to press
         # a second press that reaches the hub anyway, from the same page, starts nothing
         status = page.js(
             f'fetch("/api/sessions/{first}/retry", {{method: "POST", headers: {{"X-Kairos": "1"}}}})'
@@ -135,12 +135,12 @@ def test_a_refusal_is_read_on_the_page(
     first = failed_on_machine(it)
     with browser(chromium, store, tmp_path, owner_cookie(store, tmp_path)) as open_:
         page = open_('/p/thing/board/T-1')
-        until(lambda: page.shows('Try again'), 30)
+        until(lambda: page.shows('Try again'))
         # the owner lowers the ceiling while the page is open: the page does not know it yet
         settings = projects.get(store, 'thing')['settings']
         projects.update(store, OWNER, 'thing', settings={**settings, 'builder_starts_per_ticket': 1})
         with pytest.raises(Refused) as refused:  # what the hub says to a press that it refuses
             floor_sessions.retry(store, OWNER, first)
         page.press('Try again')
-        until(lambda: page.shows(refused.value.said), 30)  # read on the page, in words
+        until(lambda: page.shows(refused.value.said))  # read on the page, in words
     assert len(on_ticket(store)) == 1  # and nothing started

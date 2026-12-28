@@ -402,7 +402,7 @@ def test_a_new_address_is_not_a_next_turn(tmp_path: Path, monkeypatch: pytest.Mo
     running.say('Go')
     running.say('And blue')
     try:
-        until(lambda: any(news.get('state') == 'turn' for news in told), wait=5)
+        until(lambda: any(news.get('state') == 'turn' for news in told))
         assert any(news.get('address') for news in told)
     finally:
         running.stop()

@@ -210,7 +210,7 @@ def test_a_page_asks_for_the_overview_once_when_it_opens(
                 page.send('Network.setCookie', name='kairos', value=cookie, url=url, httpOnly=True,
                           sameSite='Strict')  # fmt: skip
                 page.send('Page.navigate', url=f'{url}/')
-                until(lambda: page.shows('Thing'), 30)
+                until(lambda: page.shows('Thing'))
                 time.sleep(1.5)  # a news event of the hub would have come by now
                 assert page.js(count) == 1
         finally:

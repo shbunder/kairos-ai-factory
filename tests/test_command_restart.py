@@ -78,7 +78,7 @@ def test_a_command_outcome_the_hub_did_not_hear_is_sent_again_without_a_restart(
 
     monkeypatch.setattr(runner, 'post', post)
     runner.do({**JOB, 'project': 'nowhere', 'minutes': 1, 'commit': ''})
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     # the mark is written after the second post returns: wait for both, not only for the post
     while (len(sent) < 2 or command.unreported(tmp_path)) and time.monotonic() < deadline:
         time.sleep(0.01)

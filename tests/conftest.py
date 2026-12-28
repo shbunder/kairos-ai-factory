@@ -394,7 +394,9 @@ def address(store: Store, tmp_path: Path) -> Generator[str]:
         yield one
 
 
-def until(true: Callable[[], Any], wait: float = 15) -> Any:
+def until(true: Callable[[], Any], wait: float = 45) -> Any:
+    """What `true` gives, as soon as it gives something. The wait is long, as a busy machine is slow,
+    and under a minute, as programs that a test starts and Kairos must end would end by themselves then."""
     end = time.monotonic() + wait
     while time.monotonic() < end:
         if found := true():

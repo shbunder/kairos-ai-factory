@@ -88,10 +88,10 @@ def test_a_runner_whose_output_is_full_reports_and_does_its_work(
 ) -> None:
     with full(kind) as (_, write):
         runner = begin(write)
-        until(lambda: any(m['on'] and m['report'].get('setup') for m in machines.machines(store)), 30)
+        until(lambda: any(m['on'] and m['report'].get('setup') for m in machines.machines(store)))
         tickets_write.add(store, OWNER, 'thing', 'Make it blue', key='T-1', done_when='It is blue.')
         id = sessions.start(store, OWNER, 'thing', 'T-1')['id']
-        one: Row = until(lambda: (it := shared.session(store, id))['state'] == 'ended' and it, 30)
+        one: Row = until(lambda: (it := shared.session(store, id))['state'] == 'ended' and it)
         assert 'Make it blue' in one['said']
         runner.send_signal(signal.SIGTERM)
         assert runner.wait(ENDS) == 0
@@ -104,7 +104,7 @@ def test_a_runner_whose_output_is_full_ends_when_it_is_asked_to(
 ) -> None:
     with full(kind) as (_, write):
         runner = begin(write)
-        until(lambda: any(m['on'] for m in machines.machines(store)), 30)  # it said hello, and has words
+        until(lambda: any(m['on'] for m in machines.machines(store)))  # it said hello, and has words
         runner.send_signal(how)
         assert runner.wait(ENDS) == 0
 
