@@ -84,7 +84,7 @@ def _phase(where: _Where, state: Row) -> Row:
                 'status': _status(where, at, n, rounds),
                 'rounds': rounds,
                 # the tickets its command runs for now, beside this one (KAI-364)
-                'with': _with(where, state['id'], step) if at == 'now' else [],
+                'with': _with(where, state['id'], n, step) if at == 'now' else [],
             }
         )
     return {
@@ -96,10 +96,10 @@ def _phase(where: _Where, state: Row) -> Row:
     }
 
 
-def _with(where: _Where, state: str, step: Row) -> list[str]:
+def _with(where: _Where, state: str, n: int, step: Row) -> list[str]:
     if step['kind'] == 'agent':
         return []
-    return phases.with_now(where.store, where.project, where.key, state)
+    return phases.with_now(where.store, where.project, where.key, state, n)
 
 
 def _status(where: _Where, at: str, n: int, rounds: list[Row]) -> str:

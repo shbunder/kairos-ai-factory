@@ -902,10 +902,11 @@ def _owner_said_no(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     _step_done(store, project, key, state, False, sentence, '', head)
 
 
-def with_now(store: Store, project: str, key: str, state: str) -> list[str]:
-    """The tickets that the open command of this ticket runs for too, for the page (floor/flow.py)."""
+def with_now(store: Store, project: str, key: str, state: str, step: int) -> list[str]:
+    """The tickets that the open command of this ticket runs for too, for the page (floor/flow.py). Empty for
+    every step but the one it runs: the tickets of another step are chosen when that step starts."""
     for row in _open(store, project, state):
-        if key in groups.keys_of(row['payload']):
+        if row['payload'].get('step') == step and key in groups.keys_of(row['payload']):
             return groups.others(row['payload'], key)
     return []
 

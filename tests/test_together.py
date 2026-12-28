@@ -10,6 +10,7 @@ from test_phases import (
     ALLOWS,
     BOX,
     SHED,
+    STATES,
     _answers,
     _command_jobs,
     _finish,
@@ -56,10 +57,14 @@ def _run(store: Store, outcome: str, sentence: str = '', output: str = '') -> No
     _finish(store, 'box', _take(store, 'box'), outcome, sentence, output)
 
 
-def _step(store: Store, key: str, state: str = 'landing') -> Row:
+def _steps(store: Store, key: str, state: str = 'landing') -> list[Row]:
     flow = board.ticket(store, OWNER, 'thing', key)['flow']
     (phase,) = [one for one in flow['phases'] if one['state'] == state]
-    return phase['steps'][0]
+    return phase['steps']
+
+
+def _step(store: Store, key: str) -> Row:
+    return _steps(store, key)[0]
 
 
 def test_three_tickets_land_with_one_run(store: Store, project: str) -> None:
@@ -266,6 +271,38 @@ def test_a_ticket_says_with_which_it_is_landed_now_and_was_before(store: Store, 
         (round_,) = step['rounds']
         assert round_['with'] == others and round_['outcome'] == 'failed' and round_['report'] == 'boom'
         assert 'alone' in round_['summary']
+
+
+def test_only_the_step_whose_command_runs_says_with_which(store: Store, project: str) -> None:
+    """Which tickets go together at a step is chosen when it starts, so no other step may name them."""
+    step = {
+        'kind': 'command',
+        'minutes': 30,
+        'where': 'fresh',
+        'branch': 'main',
+        'one_at_a_time': True,
+        'together': 5,
+    }
+    one, two = ({**step, 'command': f'make {name}'} for name in ('one', 'two'))
+    _machine(store, 'box', BOX)
+    projects.update(
+        store,
+        OWNER,
+        'thing',
+        settings={
+            'states': STATES,
+            'coordinator': True,
+            'phases': {'landing': {'steps': [one, two], 'back': 'building'}},
+            'lands': True,
+        },
+    )
+    _ticket(store, 'T-1')
+    _ticket(store, 'T-2')
+    phases.tick(store)
+    assert [step['with'] for step in _steps(store, 'T-1')] == [['T-2'], []]
+    _run(store, 'success')
+    phases.tick(store)
+    assert [step['with'] for step in _steps(store, 'T-1')] == [[], ['T-2']]
 
 
 def test_the_owner_sees_how_many_waited_and_how_many_runs_failed(store: Store, project: str) -> None:
