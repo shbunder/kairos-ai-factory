@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from kairos import PROTOCOL, __version__, landed, needs, projects, tickets
+from kairos import PROTOCOL, __version__, clock, landed, needs, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.floor.shared import MANY, NAME, ON, WHY, _fits, _job, _short, _sized
 from kairos.store import Row, Store, now
@@ -36,6 +36,21 @@ def machines(store: Store) -> list[Row]:
         }
         for row in rows
     ]
+
+
+def could_call(store: Store) -> bool:
+    """Whether the hub has been at work long enough for each machine that is on to have called in. Before
+    that, a machine not seen for long may be on: it was the hub that was away."""
+    return clock.up_for(store) >= ON
+
+
+def seen_again(store: Store, name: str) -> None:
+    """Just before `seen` of a machine is written, wherever that is. When the machine was off, as a laptop
+    that slept is, the silence of its sessions at work counts from now (`at_work`, for `stuck` in
+    floor/sessions.py): nothing could be heard of them meanwhile."""
+    row = store.one('SELECT seen FROM machines WHERE id = ?', name)
+    if row and now() - row['seen'] >= ON:
+        store.set('sessions', {'machine': name, 'ours': 1, 'state': 'working'}, at_work=now())
 
 
 def ask_words(store: Store, name: str) -> list[str]:

@@ -231,7 +231,8 @@ def let_on(store: Store, name: str) -> None:
             # Without a message, or with an answer its program still waits for, it is in the middle of its
             # turn, and hears that it may go on.
             hears = hearing.waits(store, one['id']) and not asks.unheard(store, one['id'])
-            store.set('sessions', {'id': one['id']}, state='starting' if hears else 'working', updated=now())
+            back = {'state': 'starting'} if hears else {'state': 'working', 'at_work': now()}
+            store.set('sessions', {'id': one['id']}, **back, updated=now())
             store.tell(one['project'], 'sessions')
 
 
