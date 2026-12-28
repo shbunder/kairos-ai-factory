@@ -128,6 +128,7 @@ def test_a_cloud_session_that_works_again_has_its_new_result_and_not_the_old_one
     store: Store, project: str
 ) -> None:
     _reviewed(store)
+    _head(store, 'box', 'story/T-1', 'a' * 40)  # the branch stands on the commit the session hands in
     id = sessions.start(store, OWNER, 'thing', 'T-1', machine='box')['id']
     told = {'outcome': 'failed', 'summary': 'Not yet.', 'report': '', 'commit': 'a' * 40}
     results.hold(store, id, told)
