@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from kairos import PROTOCOL, __version__, landed, needs, projects, tickets
+from kairos import PROTOCOL, __version__, clock, landed, needs, projects, tickets
 from kairos.errors import Refused, missing
 from kairos.floor.shared import MANY, NAME, ON, WHY, _fits, _job, _short, _sized
 from kairos.store import Row, Store, now
@@ -36,6 +36,12 @@ def machines(store: Store) -> list[Row]:
         }
         for row in rows
     ]
+
+
+def could_call(store: Store) -> bool:
+    """Whether the hub has been at work long enough for each machine that is on to have called in. Before
+    that, a machine not seen for long may be on: it was the hub that was away."""
+    return clock.up_for(store) >= ON
 
 
 def seen_again(store: Store, name: str) -> None:

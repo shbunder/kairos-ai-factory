@@ -16,14 +16,17 @@ from conftest import until
 from page_probe import Probe
 from test_hands_out import add, box, on, working_session
 from test_page_repairs import MACHINES, OVERVIEW, PROJECT, SESSIONS, _fixtures, _text
+from test_schedule import Once
 from test_started_programs import config
 
-from kairos import SILENT, asks, tickets
+from kairos import SILENT, asks, clock, tickets
 from kairos.floor import board as floor_board
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import orchestrator as floor_orchestrator
 from kairos.floor import sessions as floor_sessions
 from kairos.floor.place import let_on
+from kairos.floor.shared import ON
+from kairos.hub import _tick
 from kairos.hub_runner import _permission_ask
 from kairos.runner import session as session_module
 from kairos.runner.agents import Order, claude_window
@@ -232,6 +235,51 @@ def test_a_machine_that_stayed_on_does_not_hide_a_silence(
     floor_sessions.report(store, 'box', {'name': 'Box'})
     floor_jobs.take(store, 'box')
     assert listed(store, id)['stuck']['how'] == 'silent'
+
+
+def hub_was_away(store: Store, seconds: float) -> None:
+    """As if the hub stood still this long: its last beat and the last call of the machine are as old."""
+    clock.beat(store)
+    store.run('UPDATE clock_beat SET at = ?', now() - seconds)
+    store.run("UPDATE machines SET seen = ? WHERE id = 'box'", now() - seconds)
+
+
+def up_since(store: Store, seconds: float) -> None:
+    store.run('UPDATE clock_beat SET back = ?', now() - seconds)
+
+
+@pytest.mark.parametrize('how', ['started', 'woke up'])
+def test_none_is_gone_until_its_machine_could_call_a_hub_that_was_away(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    id = at_work(store, monkeypatch)
+    hub_was_away(store, 300)
+    if how == 'started':
+        clock.beat(store, first=True)  # as make_hub does
+    assert listed(store, id)['stuck'] is None  # also before the first round
+    _tick(store, Once(), 0)
+    assert listed(store, id)['stuck'] is None and kinds(store, 'gone') == []
+
+    up_since(store, ON - 5)
+    floor_board.tell_silent(store)
+    assert listed(store, id)['stuck'] is None and kinds(store, 'gone') == []
+    up_since(store, ON + 1)  # it had the time to call in, and did not
+    floor_board.tell_silent(store)
+    floor_board.tell_silent(store)
+    assert listed(store, id)['stuck']['how'] == 'gone' and len(kinds(store, 'gone')) == 1
+
+
+def test_one_told_as_gone_is_not_told_again_after_a_restart_of_the_hub(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at_work(store, monkeypatch)
+    store.run("UPDATE machines SET seen = ? WHERE id = 'box'", now() - 3600)
+    floor_board.tell_silent(store)
+    clock.beat(store, first=True)
+    floor_board.tell_silent(store)
+    up_since(store, ON + 1)
+    floor_board.tell_silent(store)
+    assert len(kinds(store, 'gone')) == 1
 
 
 def test_the_time_its_work_was_outside_its_machine_is_no_silence(

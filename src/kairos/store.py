@@ -295,6 +295,8 @@ GROWN = (
     # When it last came to work, or back to it, as after a wait, a restart or a time its machine was off:
     # silence counts from here at the earliest (`stuck` in floor/sessions.py). 0: not since this is kept.
     ('sessions', 'at_work', 'REAL NOT NULL DEFAULT 0'),
+    # Since when the hub is at work without a gap (`clock.up_for`). 0: not since this is kept.
+    ('clock_beat', 'back', 'REAL NOT NULL DEFAULT 0'),
     # Of a line of the schedule that is a command (KAI-282), not a role. `commands`: one a line, run from top
     # to
     # bottom on one commit. `branch`: the branch they run in; '' is the project's. `starts`: 'time' (at its

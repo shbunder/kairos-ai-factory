@@ -15,7 +15,7 @@ from kairos import SILENT, asks, crew, hearing, needs, projects, spoken, tickets
 from kairos.errors import Refused
 from kairos.floor import commands, phases, results
 from kairos.floor.ceilings import _check_day, _check_room
-from kairos.floor.machines import BEFORE, _kept, _see_branches, machines, one_machine, seen_again
+from kairos.floor.machines import BEFORE, _kept, _see_branches, could_call, machines, one_machine, seen_again
 from kairos.floor.place import _add_session, _check_agent, _place_at, _placed, let_on
 from kairos.floor.rules import FREE, _count_wake, _plan_holds, why_not
 from kairos.floor.runs import _note_run
@@ -273,7 +273,8 @@ def _listed(one: Row) -> Row:
 
 def stuck(store: Store, one: Row, every: list[Row]) -> Row | None:
     """Why a session Kairos runs, at work, seems to hang, from what its runner last reported; None when it
-    does not. `gone`: its machine went off with it on it (`since`: when the machine was last seen). `silent`:
+    does not. `gone`: its machine went off with it on it (`since`: when the machine was last seen); not while
+    the hub itself is back so shortly that the machine may not have called in yet. `silent`:
     it said no line for SILENT seconds (`since`: its last line, its start, or when it came back to work after
     a wait, a restart, work outside its machine, or a time its machine was off, whichever is latest). `last`:
     the step its last line shows, begun at `last_at`. It may still run, as a long check does; no runner tells
@@ -283,6 +284,8 @@ def stuck(store: Store, one: Row, every: list[Row]) -> Row | None:
         return None
     machine = next((m for m in every if m['id'] == one['machine']), None)
     if machine is None or not machine['on']:
+        if not could_call(store):
+            return None
         return {
             'how': 'gone',
             'since': machine['seen'] if machine else one['updated'],

@@ -6,7 +6,7 @@ from typing import Any
 from kairos import SILENT, asks, landed, projects, tickets
 from kairos.errors import Refused
 from kairos.floor import flow
-from kairos.floor.machines import machines
+from kairos.floor.machines import could_call, machines
 from kairos.floor.place import _placed
 from kairos.floor.rules import LEFT_UNDONE, NOBODY, _plan_holds, nobody_text, why_not
 from kairos.floor.scene import Reason, Scene, Wish, _day_full
@@ -150,7 +150,10 @@ def tell_silent(store: Store) -> None:
     """One round: a session at work that is silent, or gone with its machine (see `sessions.stuck`), is news
     once, on its ticket. That news wakes the orchestrator, which stops it or sends it a message; it changes
     nothing by itself. A mark per session: once it is no longer so, as when it says something, the mark goes,
-    and the next time is told again. The orchestrator is not told of itself."""
+    and the next time is told again. The orchestrator is not told of itself. Not while the hub is back so
+    shortly that a machine may not have called in yet: what was told before stays told."""
+    if not could_call(store):
+        return
     every = machines(store)
     for row in store.all('SELECT id FROM projects WHERE archived = 0'):
         with apart(project := row['id']):
