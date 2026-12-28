@@ -106,7 +106,7 @@ def test_the_orchestrator_a_challenge_and_a_session_on_the_schedule_run_on_a_mac
     for role in ('orchestrator', 'challenger'):
         machine, agent, _, _ = _where(store, floor, 'T-1', role)
         assert agent == 'claude-code' and machine in {'box', 'mac'}, role
-    machine, agent, _, _ = _where(store, floor, '', 'builder', line={'id': 1})
+    machine, agent, _, _ = _where(store, floor, '', 'builder', line={'id': 1, 'job': ''})
     assert agent == 'claude-code' and machine in {'box', 'mac'}
 
 
