@@ -46,9 +46,10 @@ DEFAULTS: Row = {
     'agent': 'claude-code',
     # Who works here. The id is the role: its text is the document roles/<id>, or the factory's own.
     # `at_once`: 0 is as many as there is room for. `model`: which model it thinks with; none is what the
-    # machine uses. `runs`: the coding agent it works with, if not the project's. `cloud`: it may also work
-    # in a place outside a machine, such as Claude's cloud, when no machine has a free place. Kairos picks
-    # the machine by itself (see floor/place.py). The orchestrator has no tickets; all others are workers.
+    # machine uses. `effort`: how hard it thinks, one of EFFORTS; none is the coding agent's own default.
+    # `runs`: the coding agent it works with, if not the project's. `cloud`: it may also work in a place
+    # outside a machine, such as Claude's cloud, when no machine has a free place. Kairos picks the machine by
+    # itself (see floor/place.py). The orchestrator has no tickets; all others are workers.
     'agents': [
         {'id': ORCHESTRATOR, 'name': 'Orchestrator', 'at_once': 0},
         {'id': 'builder', 'name': 'Builder', 'at_once': 0},
@@ -159,16 +160,25 @@ def _check_kinds(given: Row) -> None:
         raise Refused('The setting workers holds names.')
 
 
+# Kairos's own words for how hard an agent thinks. Each coding agent says which of them it takes, and gives
+# them to its program in its own way.
+EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
+
+
 def _check_how_it_works(one: Row) -> None:
     if not isinstance(one.get('model', ''), str) or not re.fullmatch(
         r'[\w.:\[\]-]{0,60}', one.get('model', '')
     ):
         raise Refused('The model of an agent is one word, or nothing for what the machine uses.')
+    if one.get('effort', '') not in ('', *EFFORTS):
+        raise Refused(
+            f"The effort of an agent is {', '.join(EFFORTS)}, or nothing for the agent's own default."
+        )
     if not isinstance(one.get('runs', ''), str) or not re.fullmatch(r'[a-z0-9-]{0,40}', one.get('runs', '')):
         raise Refused("What an agent runs is the name of a coding agent, or nothing for the project's.")
 
 
-KNOWN = {'id', 'name', 'at_once', 'model', 'runs', 'cloud'}
+KNOWN = {'id', 'name', 'at_once', 'model', 'effort', 'runs', 'cloud'}
 GONE = {'shown', 'lead', 'about', 'colour', 'machine'}  # what an earlier version kept with an agent
 
 
@@ -183,7 +193,9 @@ def _check_agents(agents: list[Row]) -> None:
         raise Refused('Each agent has an id of its own, and one of them is the orchestrator.')
     for one in agents:
         if set(one) - KNOWN:
-            raise Refused('An agent has an id, a name, how many it does at_once, a model, runs and cloud.')
+            raise Refused(
+                'An agent has an id, a name, how many it does at_once, a model, an effort, runs and cloud.'
+            )
         _check_how_it_works(one)
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,29}', one.get('id', '')):
             raise Refused('The id of an agent is small letters, digits and dashes, and starts with a letter.')

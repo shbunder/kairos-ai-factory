@@ -12,7 +12,7 @@ from kairos.who import Who
 BEFORE = 30.0  # a runner that does not say when it looked did so at most this many seconds ago
 
 
-LINES = 8000  # signs of the plan and the windows of the Claude plan, as JSON
+LINES = 8000  # signs of the plan, of the windows of the Claude plan and of what the agents offer, as JSON
 
 
 ACCOUNT = 64  # signs of the mark of a Claude account a machine gives: a hash, in hex
@@ -303,6 +303,23 @@ def _is_where(value: Any) -> bool:
     )
 
 
+def _is_offers(value: Any) -> bool:
+    """Per coding agent, what the owner can choose for it: the models, each as its program takes it (`id`)
+    and as people call it (`name`), and which of the words of projects.EFFORTS it takes."""
+    return type(value) is dict and all(
+        type(agent) is str
+        and type(one) is dict
+        and set(one) == {'models', 'efforts'}
+        and _shape_names(one['efforts'])
+        and type(one['models']) is list
+        and all(
+            type(model) is dict and set(model) == {'id', 'name'} and _shape_names([*model.values()])
+            for model in one['models']
+        )
+        for agent, one in value.items()
+    )
+
+
 # As whom a machine's sessions run. Any other word is no answer: it is left out, and the page says
 # that it is not known. The owner is told the word the runner said. Anybody else is told the word of their own
 # (`person`), so that "you" is never said to someone who is not the owner.
@@ -327,6 +344,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'agents': _is_names,
     'has': lambda v: _shape_names(v) and len(v) <= needs.TOTAL and all(_fits(w, NAME) for w in v),
     'where': _is_where,
+    'offers': _sized(_is_offers, LINES),
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,
     'plan': _sized(_is_plan, LINES),
@@ -353,6 +371,7 @@ _SHAPE: dict[str, Callable[[Any], bool]] = {
     'agents': _shape_names,
     'has': _shape_names,
     'where': _shape_where,
+    'offers': _is_offers,
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,
     'plan': _is_plan,

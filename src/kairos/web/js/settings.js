@@ -5,7 +5,7 @@ import { Machines } from './home.js';
 import { Schedule } from './schedule.js';
 import { Pages } from './screens.js';
 import { NewKey } from './connect.js';
-import { programs } from './places.js';
+import { programs, offersOf, noEffortIn } from './places.js';
 import { SUPPORTED, turnOn, turnOff } from './push.js';
 import { FlowSetup } from './flow.js';
 
@@ -125,6 +125,9 @@ function Program({ s, set, machines }) {
   </section>`;
 }
 
+// A menu of one agent: nothing chosen, what is offered, and a value set already that is not offered, as it is.
+const Choice = ({ label, none, offered, kept, value, set }) => html`<select class="field" style="width:200px" aria-label=${label} value=${value || ''} onChange=${(e) => set(e.target.value)}><option value="">${none}</option>${offered.map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}${[...new Set([kept, value])].filter((x) => x && !offered.some(([id]) => id === x)).map((x) => html`<option key=${x} value=${x}>${x}</option>`)}</select>`;
+
 function Workers({ project, s, set, machines }) {
   const [reading, setReading] = useState(null);
   const [name, setName] = useState('');
@@ -136,13 +139,18 @@ function Workers({ project, s, set, machines }) {
   const outside = machines.flatMap((m) => Object.values(m.report?.where || {}).filter((w) => w.far).map((w) => w.place))[0] || 'a place outside the machine';
   // What an empty Model comes to, per machine that says so.
   const models = machines.filter((m) => m.report?.agents).map((m) => `${m.report.model === '' ? 'none chosen, so Claude Code decides' : m.report.model || 'not reported'} on ${m.name}`).join(', ');
-  return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">The orchestrator hands the tickets to the others and takes none itself. Every other session is one run of one agent on one ticket. Model: a name Claude Code knows, such as sonnet or opus; empty is the model chosen in Claude Code on the machine it runs on${models ? `: ${models}` : ''}.</p>
-    <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Works with</th><th>At once</th><th>Model</th><th>Outside the machine</th><th></th><th></th></tr></thead><tbody>${s.agents.map((one) => html`<tr key=${one.id}>
+  const flat = noEffortIn(machines);
+  // As the hub has it: what was set stays in its menu until another choice is saved.
+  const before = (one) => project.settings.agents.find((x) => x.id === one.id) || {};
+  return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">The orchestrator hands the tickets to the others and takes none itself. Every other session is one run of one agent on one ticket.</p>
+    <p class="dim" style="margin-bottom:6px;max-width:70ch">The machine's own choice is the model chosen in Claude Code on the machine it runs on${models ? `: ${models}` : ''}. Effort is how hard an agent thinks.${flat.length > 0 && ` ${flat.join(' and ')} takes no effort from here: a session there works with its own default.`} A change counts for the next session that starts.</p>
+    <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Works with</th><th>At once</th><th>Model and effort</th><th>Outside the machine</th><th></th><th></th></tr></thead><tbody>${s.agents.map((one) => html`<tr key=${one.id}>
       <td><input class="field" style="width:150px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
       <td>${worksOffered(machines, one.runs) && html`<select class="field" style="width:130px" aria-label=${`Coding agent of ${one.name}`} value=${one.runs || ''} onChange=${(e) => change(one, { runs: e.target.value })}><option value="">As the project</option>${[...new Set([...programs(machines), one.runs].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select>`}</td>
       <td>${hasTickets(one) && html`<input class="field" type="number" min="0" style="width:76px" placeholder="Any" aria-label=${`How many ${one.name} does at once`} value=${one.at_once || ''} onInput=${(e) => change(one, { at_once: Number(e.target.value) })} />`}</td>
-      <td><input class="field mono" style="width:120px" placeholder="The machine's" aria-label=${`Model of ${one.name}`} value=${one.model || ''} onInput=${(e) => change(one, { model: e.target.value.trim() })} /></td>
-      <td>${hasTickets(one) && html`<label class="row" style="gap:6px"><input type="checkbox" aria-label=${`${one.name} may also work outside its machine`} checked=${!!one.cloud} onChange=${(e) => change(one, { cloud: e.target.checked })} /><span>May also work in ${outside}, when no machine has a free place</span></label>`}</td>
+      <td><div style="display:grid;gap:6px"><${Choice} label=${`Model of ${one.name}`} none="The machine's own choice" offered=${offersOf(machines, one.runs || s.agent).models} kept=${before(one).model} value=${one.model} set=${(model) => change(one, { model })} />
+        <${Choice} label=${`Effort of ${one.name}`} none="The agent's own default" offered=${offersOf(machines, one.runs || s.agent).efforts.map((x) => [x, x])} kept=${before(one).effort} value=${one.effort} set=${(effort) => change(one, { effort })} /></div></td>
+      <td>${hasTickets(one) && html`<label class="row" style="gap:6px"><input type="checkbox" style="flex:none" aria-label=${`${one.name} may also work outside its machine`} checked=${!!one.cloud} onChange=${(e) => change(one, { cloud: e.target.checked })} /><span>May also work in ${outside}, when no machine has a free place</span></label>`}</td>
       <td><button type="button" class="btn quiet" onClick=${() => setReading(one)}>Role text</button></td>
       <td>${hasTickets(one) && html`<button type="button" class="tool" aria-label=${`Remove ${one.name}`} title="Remove" onClick=${() => set({ ...s, agents: s.agents.filter((x) => x !== one) })}><${Icon} name="x" size=${14} /></button>`}</td></tr>`)}</tbody></table></div>
     <div class="row" style="margin-top:8px"><input class="field" style="width:220px" aria-label="Name of a new worker" placeholder="Another worker, such as Translator" value=${name} onInput=${(e) => setName(e.target.value)} /><button type="button" class="btn" disabled=${!free} onClick=${add}><${Icon} name="plus" size=${14} />Add a worker</button></div>

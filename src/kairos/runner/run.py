@@ -713,6 +713,7 @@ class Runner:
             session=job['session'], name=job.get('called') or job['name'], role=job['role'],
             role_text=job['role_text'], folder=folder, notes=notes, hub=self.config.address, key=key['key'],
             headers=self.config.headers, environment=self.config.session_environment(), model=job['model'],
+            effort=job.get('effort', ''),  # a hub from before does not say it
             permission_mode=job['permission_mode'], resume=begun.exists(),
             first=first or kept.get('first', ''), lead=job.get('lead', job['role'] == 'orchestrator'),
             reads_only=job.get('reads_only', False), commit=commit,
@@ -820,6 +821,7 @@ class Runner:
             'agents': sorted(offered),
             # Each coding agent: whether it works outside this machine, and what that place is called.
             'where': {k: {'far': a.far, 'place': a.place} for k, a in offered.items()},
+            'offers': {k: a.offers for k, a in offered.items()},  # what the owner can choose for each
             'repos': list(self.config.repos),  # so that the hub gives it nothing it would refuse
             # Which of the needs the factory names this machine has: its system, or a program on the path of
             # its sessions. Only looked for, never run.

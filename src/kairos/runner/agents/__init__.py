@@ -8,7 +8,7 @@ class that has these methods, and one line in `AGENTS`.
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, ClassVar, Protocol
 
 from kairos.store import Row
 
@@ -28,6 +28,7 @@ class Order:
     headers: dict[str, str] = field(repr=False)
     environment: dict[str, str] = field(repr=False)  # all the session is given: Config.session_environment
     model: str = ''
+    effort: str = ''  # one of projects.EFFORTS; '' is the agent's own default
     permission_mode: str = 'auto'
     resume: bool = False
     first: str = ''  # what it was asked when it began
@@ -67,6 +68,9 @@ class CodingAgent(Protocol):
     id: str
     far: bool  # it works outside this machine, and goes on there when its program here ends
     place: str  # with `far`: what that place is called, for the owner; '' when it works on this machine
+    # What the owner can choose for it on the settings page: `models`, each with the `id` its program
+    # takes and the `name` people know, and `efforts`, those of projects.EFFORTS it takes.
+    offers: ClassVar[Row]
 
     def there(self) -> bool:
         """Is it installed on this machine?"""
