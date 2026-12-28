@@ -1,4 +1,4 @@
-// The switch that tells this device of a question that blocks work. The page subscribes with the push service of
+// The switch that tells this device of what waits for the owner's answer. The page subscribes with the push service of
 // the browser and gives the subscription to the hub, which sends to it (src/kairos/push.py). Nothing else is kept.
 import { call } from './lib.js';
 

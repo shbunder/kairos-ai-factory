@@ -1,9 +1,12 @@
-"""Web push: a question or a permission that blocks work reaches the owner's devices that turned the switch
-on, and no other.
+"""Web push: what waits for the owner's answer reaches the owner's devices that turned the switch on, and no
+other.
 
-A session that asked the owner a question or a permission stops until it is answered, so that ask is sent,
-once to each device, while it is still open and new. Nothing else is sent: not a question of the orchestrator,
-not one Kairos asks itself. An ask answered before its push went out is not sent.
+Sent, once to each device, while it is open, for a day: a question or a permission that holds a session up,
+and every question of an orchestrator. Nothing else is sent: not what an orchestrator says otherwise, not what
+Kairos itself tells or asks. An ask answered before its push went out is not sent.
+
+The message is a declarative one: the browser itself shows it and opens its address at a tap. A browser that
+does not know those gives it to the page's script (sw.js), which does the same.
 
 The push goes through the browser's own push service. That service sees the address it is sent to and the
 words only as encrypted bytes (RFC 8291); the words are the question and where it is. The hub calls that
@@ -30,8 +33,12 @@ from kairos.errors import Refused
 from kairos.store import Row, Store, new_id, now
 
 # A question is sent for this long after it was asked. A push that failed is tried again in that time only.
-WINDOW = 300.0
-TTL = 300  # seconds the push service keeps a message its device has not taken
+WINDOW = 24 * 3600
+TTL = WINDOW  # seconds the push service keeps a message its device has not taken, as when the phone is off
+# A push that failed is tried again at each round while the question is this new, and after that this seldom.
+NEW, AGAIN = 300, 60
+DECLARATIVE = 8030  # what marks a message as a declarative one
+LONGEST_BODY = 500  # characters of a question in a notice: with four bytes each it still fits in one record
 RECORD = 4096  # the record size of the encryption: the words, and the tag, fit in one
 # Who sends it, for the push service: the public repository of Kairos, no person.
 SUBJECT = 'https://github.com/shbunder/kairos-ai-factory'
@@ -147,12 +154,14 @@ def _vapid(endpoint: str, private: str, public: str) -> str:
 
 
 def _waiting(store: Store, at: float) -> list[Row]:
-    """The asks that block work and are still open: a worker's session asked them (a question or a
-    permission), and it is not over. Those of the orchestrator and of Kairos itself are no such ask."""
+    """The open asks the owner is told of: a question or a permission of a session that is not over, and every
+    question of an orchestrator, also when its session is over, since the next one hears the answer. Not those
+    of Kairos itself."""
     rows = store.all(
         'SELECT a.* FROM asks a JOIN sessions s ON s.id = a.session'
         " WHERE a.kind IN ('question', 'permission')"
-        " AND a.answered IS NULL AND a.at > ? AND s.role != ? AND s.state NOT IN ('ended', 'failed')"
+        ' AND a.answered IS NULL AND a.at > ?'
+        " AND (s.state NOT IN ('ended', 'failed') OR (s.role = ? AND a.kind = 'question'))"
         ' ORDER BY a.at',
         at - WINDOW,
         crew.ORCHESTRATOR,
@@ -164,30 +173,40 @@ def _open(store: Store, id: str) -> bool:
     return store.one('SELECT 1 FROM asks WHERE id = ? AND answered IS NULL', id) is not None
 
 
-def _payload(store: Store, ask: Row) -> bytes:
-    """What the notice says. Plain words: the project, the number of a question (a permission has none), and
-    the ask itself. The name is cut short, so that the words fit in one record of the encryption."""
+def _payload(store: Store, ask: Row, address: str) -> bytes:
+    """What the notice says, and what a tap opens. Plain words: the project, the number of a question (a
+    permission has none), and the ask itself. The name and a long ask are cut short, so that the words fit in
+    one record of the encryption. A hub that was told no address of its own cannot give a whole one, which a
+    declarative message needs: the script then opens the question where the page came from."""
     name = projects.get(store, ask['project'])['name'][:60]
     title = f'{name}: permission' if ask['kind'] == 'permission' else f'{name}: question {ask["number"]}'
-    return json.dumps(
-        {
-            'title': title,
-            'body': ask['question'],
-            'tag': ask['id'],
-            'url': f'/p/{ask["project"]}',
-        },
-        ensure_ascii=False,
-    ).encode()
+    body = ask['question']
+    notice = {
+        'title': title,
+        'body': body if len(body) <= LONGEST_BODY else f'{body[:LONGEST_BODY]}…',
+        'tag': ask['id'],
+        'navigate': f'{address}/p/{ask["project"]}/board?ask={ask["id"]}',
+    }
+    mark = {'web_push': DECLARATIVE} if address else {}
+    return json.dumps({**mark, 'notification': notice}, ensure_ascii=False).encode()
 
 
-def _send_to(store: Store, send: Sender, ask: Row, device: Row) -> bool:
+def _tried(store: Store, ask: Row, device: Row, at: float) -> bool:
+    """Whether a push of this ask to this device failed a moment ago, so that it is too soon to try again."""
+    if at - ask['at'] < NEW:
+        return False
+    last = store.one('SELECT at FROM push_tried WHERE ask = ? AND device = ?', ask['id'], device['id'])
+    return last is not None and at - last['at'] < AGAIN
+
+
+def _send_to(store: Store, send: Sender, ask: Row, device: Row, address: str) -> bool:
     """One question to one device, if it is still open. True when the push service took it. Once it is taken,
-    or the device is gone for good, it is done for that device. Any other failure is tried again at the next
-    round, while the question is new."""
+    or the device is gone for good, it is done for that device. Any other failure is tried again later
+    (see _tried)."""
     if not _open(store, ask['id']):
         return False
     signing = keys(store)
-    body = encrypt(_payload(store, ask), _unb64(device['p256dh']), _unb64(device['auth']))
+    body = encrypt(_payload(store, ask, address), _unb64(device['p256dh']), _unb64(device['auth']))
     headers = {
         'Content-Encoding': 'aes128gcm',
         'Content-Type': 'application/octet-stream',
@@ -212,12 +231,13 @@ def _send_to(store: Store, send: Sender, ask: Row, device: Row) -> bool:
             device['id'],
             now(),
         )
+        store.run('DELETE FROM push_tried WHERE ask = ? AND device = ?', ask['id'], device['id'])
     return True
 
 
-def send_due(store: Store, send: Sender = post, at: float = 0.0) -> int:
-    """Sends each ask that blocks work to each device with the switch on, once. Returns how many were
-    sent. `at`: the moment to judge by; 0 is now."""
+def send_due(store: Store, send: Sender = post, at: float = 0.0, address: str = '') -> int:
+    """Sends each ask that waits for the owner to each device with the switch on, once. Returns how many were
+    sent. `at`: the moment to judge by; 0 is now. `address`: where the page is, as the hub was told."""
     at = at or now()
     sent = 0
     for ask in _waiting(store, at):
@@ -225,5 +245,10 @@ def send_due(store: Store, send: Sender = post, at: float = 0.0) -> int:
             'SELECT * FROM push_devices WHERE id NOT IN (SELECT device FROM push_sent WHERE ask = ?)',
             ask['id'],
         )
-        sent += sum(_send_to(store, send, ask, device) for device in devices)
+        for device in devices:
+            if _tried(store, ask, device, at):
+                continue
+            with store.change():
+                store.put('push_tried', ('ask', 'device'), ask=ask['id'], device=device['id'], at=at)
+            sent += _send_to(store, send, ask, device, address)
     return sent
