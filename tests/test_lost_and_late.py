@@ -64,10 +64,10 @@ def test_a_job_that_got_lost_is_offered_again(store: Store, project: str) -> Non
     work(store)
     first = floor_jobs.take(store, 'box')
     assert floor_jobs.take(store, 'box') == []
-    store.run('UPDATE jobs SET taken = ?', now() - 60)
+    store.run('UPDATE jobs SET taken = ?', now() - floor_jobs.AGAIN - 30)
     assert [job['id'] for job in floor_jobs.take(store, 'box')] == [first[0]['id']]
     floor_jobs.finished(store, 'box', first[0]['id'])
-    store.run('UPDATE jobs SET taken = ?', now() - 60)
+    store.run('UPDATE jobs SET taken = ?', now() - floor_jobs.AGAIN - 30)
     assert floor_jobs.take(store, 'box') == []
 
 
