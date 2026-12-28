@@ -1,7 +1,10 @@
-.PHONY: check fmt test install back land deploy-dev deploy-prod
+.PHONY: check browser fmt test install back land deploy-dev deploy-prod
 
 check: ## everything that must pass, one check at a time on a machine; KAIROS_TEST_WORKERS sets the workers
 	python3 scripts/check.py
+
+browser: ## puts the Chromium of the page tests in a folder of Kairos's own, without sudo; does nothing when it is there
+	python3 scripts/browser.py
 
 fmt:
 	uv run ruff format src tests plugin scripts
