@@ -1,6 +1,7 @@
-"""The questions on the page keep their order. An answered card stays where it was, folded to its line,
-so that nothing moves under a finger that is about to tap the next card (KAI-219). The browser tests run
-the real page in headless Chromium, with made-up questions; they are skipped where no Chromium starts."""
+"""The page shows one question at a time, and never changes it under a finger that is about to tap (KAI-219,
+KAI-373). What is new waits in the list, and a question that ended says so and waits for a tap. The browser
+tests run the real page in headless Chromium, with made-up questions; they are skipped where no Chromium
+starts."""
 
 import base64
 import functools
@@ -41,6 +42,8 @@ window.moveToWay = (id, text) => {
   show();
 };
 window.addAsk = (a) => { state.asks = [...state.asks, a]; show(); };
+window.takeAway = (id) => { state.asks = state.asks.filter((a) => a.id !== id); show(); };
+window.addFirst = (a) => { state.asks = [a, ...state.asks]; show(); };
 window.moveOut = (id) => { state.on_its_way = state.on_its_way.filter((a) => a.id !== id); show(); };
 window.refuse = false;
 const sent = window.fetch;
@@ -104,15 +107,12 @@ def _overview(asks: list[dict[str, Any]], on_its_way: list[dict[str, Any]] | Non
     }
 
 
-def _stays(
-    seen: list[dict[str, Any]], open_: list[dict[str, Any]], answered: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+def _run(call: str) -> Any:
     # Node reads a .js file here as CommonJS, so the module is loaded from a data address.
     source = base64.b64encode(STAYS.read_bytes()).decode()
     script = (
-        f"const {{ stays }} = await import('data:text/javascript;base64,{source}');\n"
-        'console.log(JSON.stringify(stays('
-        f'{json.dumps(seen)}, {json.dumps(open_)}, {json.dumps(answered)})));'
+        f"const {{ deck, keeps }} = await import('data:text/javascript;base64,{source}');\n"
+        f'console.log(JSON.stringify({call}));'
     )
     out = subprocess.run(
         ['node', '--input-type=module', '-e', script], capture_output=True, text=True, check=True, timeout=60
@@ -120,54 +120,72 @@ def _stays(
     return json.loads(out)
 
 
+def _deck(
+    held: dict[str, Any] | None,
+    open_: list[dict[str, Any]],
+    answered: list[dict[str, Any]] | None = None,
+    later: list[str] | None = None,
+) -> dict[str, Any]:
+    given = ', '.join(json.dumps(one) for one in (held, open_, answered or []))
+    return _run(f'deck({given}, new Set({json.dumps(later or [])}))')
+
+
 def _ids(rows: list[dict[str, Any]]) -> list[str]:
     return [one['id'] for one in rows]
 
 
-def test_an_answered_card_keeps_its_place_folded() -> None:
-    one, two, three = _ask(1), _ask(2), _ask(3)
-    folded = {**one, 'answer': 'Use two', 'on_its_way': True}
-    rows = _stays([one, two, three], [two, three], [folded])
-    assert _ids(rows) == ['ask-1', 'ask-2', 'ask-3']
-    assert rows[0]['on_its_way'] is True and rows[0]['answer'] == 'Use two'
+def test_the_first_question_of_the_hub_is_shown() -> None:
+    now = _deck(None, [_ask(2), _ask(1)])
+    assert (now['shown']['id'], now['at'], _ids(now['list'])) == ('ask-2', 0, ['ask-2', 'ask-1'])
+    assert _deck(None, [])['shown'] is None
+
+
+def test_a_question_that_goes_first_does_not_take_the_place_of_the_one_that_is_shown() -> None:
+    held = _ask(1)
+    now = _deck(held, [_ask(3, kind='permission'), _ask(1, holds=5, advice='Other words.'), _ask(2)])
+    assert (now['shown']['id'], now['at']) == ('ask-1', 1)
+    assert now['shown'] == {**held, 'refused': None}  # as it came up: nothing on it moves
+
+
+def test_the_card_hears_that_its_pictures_are_old_and_why_an_answer_did_not_go() -> None:
+    now = _deck(_ask(1), [_ask(1, pictures_old=True, refused='The session is gone.')])
+    assert (now['shown']['pictures_old'], now['shown']['refused']) == (True, 'The session is gone.')
+
+
+def test_a_question_that_ended_stays_and_says_so() -> None:
+    now = _deck(_ask(1), [_ask(2)])
+    assert (now['shown']['id'], now['shown']['ended'], now['at']) == ('ask-1', True, -1)
 
 
 def test_an_answer_keeps_what_the_open_card_had() -> None:
-    one, two = _ask(1), _ask(2)
-    on_its_way = {k: v for k, v in one.items() if k != 'yours'} | {'answer': 'Use two', 'on_its_way': True}
-    rows = _stays([one, two], [two], [on_its_way])
-    assert _ids(rows) == ['ask-1', 'ask-2']
-    assert rows[0]['yours'] is True and rows[0]['options'] == ['Use one', 'Use two']
+    held = _ask(1)
+    way = {k: v for k, v in held.items() if k != 'yours'} | {'answer': 'Use two', 'on_its_way': True}
+    shown = _deck(held, [_ask(2)], [way])['shown']
+    assert (shown['yours'], shown['options']) == (True, ['Use one', 'Use two'])
+    assert (shown['answer'], shown['on_its_way'], shown['heard']) == ('Use two', True, False)
+    assert _deck(shown, [_ask(2)])['shown']['heard'] is True  # no session is told of it any more
 
 
-def test_a_new_question_goes_to_the_end() -> None:
-    one, two, three = _ask(1), _ask(2), _ask(3)
-    assert _ids(_stays([one, two], [one, two, three], [])) == ['ask-1', 'ask-2', 'ask-3']
+def test_an_answer_that_was_taken_back_opens_its_card_again() -> None:
+    held = _ask(1, ended=True, on_its_way=True)
+    shown = _deck(held, [_ask(1, refused='Nobody hears it.')])['shown']
+    assert 'ended' not in shown and 'on_its_way' not in shown and shown['refused'] == 'Nobody hears it.'
 
 
-def test_a_question_answered_elsewhere_keeps_its_place() -> None:
-    one, two, three = _ask(1), _ask(2), _ask(3)
-    folded = {**two, 'answer': 'Use one', 'on_its_way': True}
-    assert _ids(_stays([one, two, three], [one, three], [folded])) == ['ask-1', 'ask-2', 'ask-3']
+def test_what_is_put_off_comes_last_and_does_not_come_up_by_itself() -> None:
+    both = [_ask(1), _ask(2)]
+    now = _deck(None, both, later=['ask-1'])
+    assert (now['shown']['id'], _ids(now['list'])) == ('ask-2', ['ask-2', 'ask-1'])
+    now = _deck(None, both, later=['ask-1', 'ask-2'])
+    assert now['shown'] is None and len(now['list']) == 2
 
 
-def test_an_answer_that_is_heard_stays_folded_and_says_so() -> None:
-    one, two = _ask(1), _ask(2)
-    folded = {**one, 'answer': 'Use two', 'on_its_way': True}
-    rows = _stays([folded, two], [two], [])
-    assert _ids(rows) == ['ask-1', 'ask-2']
-    assert rows[0].get('heard') is True
-
-
-def test_after_a_reload_an_answered_card_goes_to_the_end() -> None:
-    one, two = _ask(1), _ask(2)
-    folded = {**one, 'answer': 'Use two', 'on_its_way': True}
-    assert _ids(_stays([], [two], [folded])) == ['ask-2', 'ask-1']
-
-
-def test_an_open_question_that_is_gone_is_dropped() -> None:
-    one, two = _ask(1), _ask(2)
-    assert _ids(_stays([one, two], [two], [])) == ['ask-2']
+def test_news_that_was_seen_keeps_its_place() -> None:
+    given = ', '.join(json.dumps(one) for one in ([_ask(1), _ask(2)], [_ask(2), _ask(3)]))
+    rows = _run(f'keeps({given})')
+    assert [(one['id'], one.get('gone')) for one in rows] == [
+        ('ask-1', True), ('ask-2', None), ('ask-3', None),
+    ]  # fmt: skip
 
 
 # --- the page itself, in headless Chromium ---
@@ -220,8 +238,14 @@ class Browser:
             assert time.time() < deadline, f'never true: {expression}'
             time.sleep(0.05)
 
-    def card(self, n: int) -> str:
-        return f'document.querySelectorAll(".asks > article.ask")[{n}]'
+    def card(self) -> str:
+        """The one question that is shown."""
+        return 'document.querySelector(".deck > article.ask")'
+
+    def button(self, words: str) -> str:
+        """A button of the questions, by its words."""
+        found = f'(b) => b.textContent.trim() === {json.dumps(words)}'
+        return f'[...document.querySelectorAll(".deck button")].find({found})'
 
     def tap(self, selector: str) -> None:
         x, y, shown = self.js(
@@ -277,6 +301,9 @@ def _five() -> list[dict[str, Any]]:
     return [_ask(n) for n in range(1, 6)]
 
 
+LATER = 'new Promise((done) => setTimeout(done, 450))'  # a tap just after a change counts for nothing
+
+
 @needs_chromium
 @pytest.mark.parametrize('width,height', SIZES)
 @pytest.mark.parametrize('theme', THEMES)
@@ -285,60 +312,112 @@ def test_tapping_an_answer_keeps_the_card_in_place(
 ) -> None:
     page = browser(width, height, theme)
     page.js(f'window.load({json.dumps(_overview(_five()))})')
-    page.wait(f'{page.card(0)}')
-    box = f'{page.card(0)}.getBoundingClientRect()'
-    before = page.js(f'[{box}.top, {box}.height, {page.card(1)}.getBoundingClientRect().top]')
-    page.tap(f'{page.card(0)}.querySelectorAll("button.opt")[1]')
-    page.wait(f'{page.card(0)}.querySelector(".onway")')
-    time.sleep(0.4)
-    assert page.js(f'{page.card(0)}.querySelector(".onway").textContent').startswith(
+    page.wait(page.card())
+    box = f'{page.card()}.getBoundingClientRect()'
+    before = page.js(f'[{box}.top, {box}.height]')
+    page.tap(f'{page.card()}.querySelectorAll("button.opt")[1]')
+    page.wait(f'{page.card()}.querySelector(".onway")?.textContent.includes("On its way")')
+    page.js(LATER)
+    assert page.js(f'{page.card()}.querySelector(".onway").textContent').startswith(
         ' Answered: Use two. On its way'
     )
-    assert page.js(f'{page.card(0)}.querySelector("h3").textContent') == 'Which way for question 1?'
-    after = page.js(f'[{box}.top, {box}.height, {page.card(1)}.getBoundingClientRect().top]')
+    assert page.js(f'{page.card()}.querySelector("h3").textContent') == 'Which way for question 1?'
+    after = page.js(f'[{box}.top, {box}.height]')
     assert all(abs(a - b) < 2 for a, b in zip(before, after, strict=True)), (before, after)
     assert (
         page.js(
-            f'[...{page.card(0)}.querySelectorAll("button.opt")].every('
+            f'[...{page.card()}.querySelectorAll("button.opt")].every('
             '(b) => getComputedStyle(b).visibility === "hidden")'
         )
         is True
     )
-    assert page.js('document.querySelectorAll(".asks > article.ask").length') == 5
-    assert page.js(f'{page.card(1)}.getBoundingClientRect().top') < height
-    assert page.js(f'{page.card(1)}.querySelector("h3").textContent') == 'Which way for question 2?'
+    assert page.js('document.querySelectorAll(".deck > article.ask").length') == 1
+    page.tap(page.button('Next question'))
+    page.wait(f'{page.card()}.querySelector("h3").textContent === "Which way for question 2?"')
 
 
 @needs_chromium
 def test_a_heard_answer_keeps_its_height_and_says_so(browser: Callable[..., Browser]) -> None:
     page = browser(390, 844)
     page.js(f'window.load({json.dumps(_overview(_five()))})')
-    page.wait(page.card(0))
+    page.wait(page.card())
     page.js('window.moveToWay("ask-1", "Use two")')
-    page.wait(f'{page.card(0)}.querySelector(".onway")')
-    height = page.js(f'{page.card(0)}.getBoundingClientRect().height')
+    page.wait(f'{page.card()}.querySelector(".onway")')
+    height = page.js(f'{page.card()}.getBoundingClientRect().height')
     page.js('window.moveOut("ask-1")')
-    page.wait(f'{page.card(0)}.querySelector(".onway").textContent.includes("A session heard it.")')
-    assert abs(page.js(f'{page.card(0)}.getBoundingClientRect().height') - height) < 2
-    assert page.js(f'{page.card(1)}.querySelector("h3").textContent') == 'Which way for question 2?'
+    page.wait(f'{page.card()}.querySelector(".onway").textContent.includes("A session heard it.")')
+    assert abs(page.js(f'{page.card()}.getBoundingClientRect().height') - height) < 2
+    assert page.js(f'{page.card()}.querySelector("h3").textContent') == 'Which way for question 1?'
+
+
+@needs_chromium
+def test_a_question_that_ended_says_so_and_waits_for_a_tap(browser: Callable[..., Browser]) -> None:
+    page = browser(390, 844)
+    page.js(f'window.load({json.dumps(_overview(_five()[:2]))})')
+    page.wait(page.card())
+    page.js('window.takeAway("ask-1")')
+    page.wait(f'{page.card()}.querySelector(".onway")?.textContent.includes("This question has ended")')
+    page.js(LATER)
+    assert page.js(f'{page.card()}.dataset.ask') == 'ask-1'  # it does not go by itself
+    page.tap(page.button('Next question'))
+    page.wait(f'{page.card()}.dataset.ask === "ask-2"')
+    page.js('window.takeAway("ask-2")')
+    page.wait(page.button('Close'))
+    page.js(LATER)
+    page.tap(page.button('Close'))
+    page.wait(f'!{page.card()}')
+
+
+@needs_chromium
+def test_a_tap_just_after_the_card_changed_is_not_for_the_new_one(browser: Callable[..., Browser]) -> None:
+    page = browser(390, 844)
+    page.js(f'window.load({json.dumps(_overview(_five()[:2]))})')
+    page.wait(page.card())
+    # Later, and at once a tap on an answer of the card that came up: it was still on its way.
+    page.js(f"""(async () => {{ {page.button('Later')}.click();
+      while ({page.card()}.dataset.ask !== 'ask-2') await new Promise(requestAnimationFrame);
+      {page.card()}.querySelector('button.opt').click(); }})()""")
+    page.js(LATER)
+    assert page.js(f'{page.card()}.querySelector(".onway")') is None
+    page.js(f'{page.card()}.querySelector("button.opt").click()')
+    page.wait(f'{page.card()}.querySelector(".onway")')
+
+
+@needs_chromium
+def test_later_leaves_the_question_open_and_all_of_them_are_in_a_list(
+    browser: Callable[..., Browser],
+) -> None:
+    page = browser(390, 844)
+    page.js(f'window.load({json.dumps(_overview(_five()[:2]))})')
+    page.wait(page.card())
+    page.tap(page.button('Later'))
+    page.wait(f'{page.card()}.dataset.ask === "ask-2"')
+    page.tap(page.button('Later'))
+    page.wait(f'!{page.card()}')
+    assert 'You put 2 questions off for later.' in page.js('document.querySelector(".deck").innerText')
+    page.tap(page.button('Show all'))
+    page.wait('document.querySelectorAll(".ask-line").length === 2')
+    page.tap('document.querySelectorAll(".ask-line")[1]')
+    page.wait(f'{page.card()}?.dataset.ask === "ask-2"')
+    page.wait(f'document.activeElement === {page.card()}')
 
 
 @needs_chromium
 def test_a_refused_answer_is_not_shown_as_given(browser: Callable[..., Browser]) -> None:
     page = browser(390, 844)
     page.js(f'window.load({json.dumps(_overview(_five()))})')
-    page.wait(page.card(0))
+    page.wait(page.card())
     page.js('window.refuse = true')
-    page.js(f'{page.card(0)}.querySelectorAll("button.opt")[1].click()')
+    page.js(f'{page.card()}.querySelectorAll("button.opt")[1].click()')
     time.sleep(0.6)
-    assert page.js(f'{page.card(0)}.querySelector(".onway")') is None
-    assert page.js(f'{page.card(0)}.querySelectorAll("button.opt").length') == 2
-    assert page.js(f'document.activeElement === {page.card(0)}') is False
+    assert page.js(f'{page.card()}.querySelector(".onway")') is None
+    assert page.js(f'{page.card()}.querySelectorAll("button.opt").length') == 2
+    assert page.js(f'document.activeElement === {page.card()}') is False
     # the same question answered elsewhere must not pull the focus to its card either
     page.js('window.moveToWay("ask-1", "Use one")')
-    page.wait(f'{page.card(0)}.querySelector(".onway")')
+    page.wait(f'{page.card()}.querySelector(".onway")')
     time.sleep(0.3)
-    assert page.js(f'document.activeElement === {page.card(0)}') is False
+    assert page.js(f'document.activeElement === {page.card()}') is False
 
 
 @needs_chromium
@@ -348,29 +427,28 @@ def test_the_keyboard_keeps_its_place_on_the_answer(
 ) -> None:
     page = browser(width, height)
     page.js(f'window.load({json.dumps(_overview(_five()))})')
-    page.wait(page.card(0))
-    page.js(f'{page.card(0)}.querySelectorAll("button.opt")[0].focus()')
+    page.wait(page.card())
+    page.js(f'{page.card()}.querySelectorAll("button.opt")[0].focus()')
     page.press_enter()
-    page.wait(f'{page.card(0)}.querySelector(".onway")')
+    page.wait(f'{page.card()}.querySelector(".onway")')
     time.sleep(0.4)
-    assert page.js(f'document.activeElement === {page.card(0)}') is True
+    assert page.js(f'document.activeElement === {page.card()}') is True
     assert (
-        page.js(f'{page.card(0)}.querySelector(".onway").textContent').strip().startswith('Answered: Use one')
+        page.js(f'{page.card()}.querySelector(".onway").textContent').strip().startswith('Answered: Use one')
     )
 
 
 @needs_chromium
-def test_an_answer_elsewhere_and_a_new_question_do_not_reorder(browser: Callable[..., Browser]) -> None:
+def test_new_questions_move_nothing_on_the_card_that_is_shown(browser: Callable[..., Browser]) -> None:
     page = browser(390, 844)
-    page.js(f'window.load({json.dumps(_overview(_five()[:3]))})')
-    page.wait(page.card(2))
-    page.js('window.moveToWay("ask-2", "Use one")')
-    page.wait(f'{page.card(1)}.querySelector(".onway")')
+    page.js(f'window.load({json.dumps(_overview(_five()[:1]))})')
+    page.wait(page.card())
+    top = f'{page.card()}.querySelector("button.opt").getBoundingClientRect().top'
+    before = page.js(top)
     page.js(f'window.addAsk({json.dumps(_ask(6))})')
-    page.wait('document.querySelectorAll(".asks > article.ask").length === 4')
-    titles = page.js('[...document.querySelectorAll(".asks > article.ask h3")].map((h) => h.textContent)')
-    assert titles == [f'Which way for question {n}?' for n in (1, 2, 3, 6)]
-    assert page.js(f'{page.card(1)}.querySelector(".onway")') is not None
+    page.js(f'window.addFirst({json.dumps(_ask(7, kind="permission"))})')
+    page.wait('document.querySelector(".deckbar .count")?.textContent === "2 of 3"')
+    assert page.js(f'{page.card()}.dataset.ask') == 'ask-1' and abs(page.js(top) - before) < 1
 
 
 def test_the_question_title_wraps_in_the_css() -> None:
@@ -386,9 +464,9 @@ def test_a_long_unbroken_title_wraps_inside_its_card(browser: Callable[..., Brow
     page = browser(390, 844, theme)
     long = 'Q' * 115 + ' Is the longest question that the card allows, one line, read well enough on a phone?'
     page.js(f'window.load({json.dumps(_overview([_ask(1, question=long), _ask(2)]))})')
-    page.wait(page.card(0))
+    page.wait(page.card())
     inside = page.js(
-        f'(() => {{ const a = {page.card(0)};'
+        f'(() => {{ const a = {page.card()};'
         ' return [document.documentElement.scrollWidth <= innerWidth,'
         ' a.getBoundingClientRect().right <= innerWidth]; })()'
     )
@@ -396,10 +474,16 @@ def test_a_long_unbroken_title_wraps_inside_its_card(browser: Callable[..., Brow
 
 
 @needs_chromium
-def test_the_card_of_an_answer_no_session_waits_for_says_so(browser: Callable[..., Browser]) -> None:
+def test_only_an_answer_no_session_waits_for_can_be_put_away(browser: Callable[..., Browser]) -> None:
     page = browser()
     kept = _ask(1, answer='Use two', on_its_way=True, nobody=True, waits='', ticket=None)
-    page.js(f'window.load({json.dumps(_overview([], [kept]))})')
-    page.wait(f'{page.card(0)}.querySelector(".onway")')
-    said = page.js(f'{page.card(0)}.querySelector(".onway").textContent')
-    assert said.strip() == 'Answered: Use two. No session waits for this answer any more.'
+    going = _ask(2, answer='Use one', on_its_way=True, nobody=False, waits='it waits for its machine')
+    page.js(f'window.load({json.dumps(_overview([_ask(3)], [kept, going]))})')
+    page.wait('document.querySelectorAll(".way").length === 2')
+    said = page.js("""[...document.querySelectorAll('.way')].map((one) => [
+      one.querySelector('.onway').textContent.trim(), one.querySelector('button')?.textContent ?? null])""")
+    assert said == [
+        ['Answered: Use two. No session waits for this answer any more.', 'Put away'],
+        ['Answered: Use one. On its way: it waits for its machine.', None],
+    ]
+    assert 'Put away' not in page.js(f'{page.card()}.textContent')  # nor has one with no answer yet
