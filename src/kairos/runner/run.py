@@ -263,9 +263,7 @@ class Runner:
         # What the factory counts at work here, from its last answer to a report; None when it gave none
         self._hub_busy: list[str] | None = None
         self._jobs: dict[str, Row | None] = {}  # what came of each; None while it is being done
-        self._failed: dict[
-            str, str
-        ] = {}  # its session, of each that failed and that the hub did not hear of yet
+        self._failed: dict[str, str] = {}  # the session of each that failed, until the hub heard of it
         self._keys: set[str] = {config.key}  # every key this runner was given: none may reach its log
         self._held = threading.Lock()  # one thread at a time reads or adds to the keys
         self._standing: dict[str, Row] = {}  # news of a session that the hub did not get yet
