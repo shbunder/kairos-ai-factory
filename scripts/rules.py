@@ -6,6 +6,7 @@ runner/: what runs on the machines may call out and run programs, the hub may no
 """
 
 import ast
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -23,12 +24,23 @@ CALLS_OUT = {
     'smtplib': 'calls another machine',
     'socket': 'calls another machine',
     'urllib.request': 'calls another machine',
+    'urllib3': 'calls another machine',
     'websockets': 'calls another machine',
     'asyncio.subprocess': 'runs a program',
     'multiprocessing': 'runs a program',
     'subprocess': 'runs a program',
 }
-RUNS = {'system', 'popen', 'spawnl', 'spawnv', 'execv', 'execl', 'execvp', 'execlp', 'posix_spawn'}
+# What does the same in a module the hub may import: all that os has for it, by its families of names.
+OS_RUNS = re.compile(r'system|popen|exec[lv]\w*|spawn[lv]\w*|posix_spawnp?|fork(pty)?')
+# Of asyncio and its loop. The loop goes by any name, so these are found on whatever they are called.
+ASYNC = {
+    'create_connection': 'calls another machine',
+    'open_connection': 'calls another machine',
+    'create_subprocess_exec': 'runs a program',
+    'create_subprocess_shell': 'runs a program',
+    'subprocess_exec': 'runs a program',
+    'subprocess_shell': 'runs a program',
+}
 NO_CALLS = (
     'The hub never calls a machine and never runs code: runners call in. Make it a job a runner takes '
     '(floor/jobs.py) and let the runner report what it found, or move the code to src/kairos/runner/.'
@@ -68,20 +80,47 @@ def hub_files() -> Iterator[Path]:
 def calls_out(tree: ast.AST, name: str) -> list[str]:
     """Each line of a hub file that calls another machine or runs a program."""
     let = CALLS_LET.get(name, set())
-    found = []
-    for node in ast.walk(tree):
-        modules: list[str] = []
-        if isinstance(node, ast.Import):
-            modules = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            modules = [node.module] + [f'{node.module}.{alias.name}' for alias in node.names]
-        elif isinstance(node, ast.Attribute) and node.attr in RUNS and getattr(node.value, 'id', '') == 'os':
-            found.append(f'{name}:{node.lineno}: os.{node.attr} runs a program. {NO_CALLS}')
-        for module in modules:
-            hit = next((m for m in CALLS_OUT if module == m or module.startswith(f'{m}.')), None)
-            if hit and hit not in let:
-                found.append(f'{name}:{node.lineno}: {module} {CALLS_OUT[hit]}. {NO_CALLS}')
-    return found
+    os_names = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == 'os'
+    }
+    return [
+        f'{name}:{node.lineno}: {what} {does}. {NO_CALLS}'
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom | ast.Attribute)
+        for what, does in _reaches(node, os_names, let)
+    ]
+
+
+def _reaches(
+    node: ast.Import | ast.ImportFrom | ast.Attribute, os_names: set[str], let: set[str]
+) -> Iterator[tuple[str, str]]:
+    """What this node takes to call another machine or run a program, and which of the two."""
+    if isinstance(node, ast.Attribute):
+        owner = 'os' if getattr(node.value, 'id', '') in os_names else ''
+        if does := _function(owner, node.attr):
+            yield node.attr, does
+        return
+    names = [alias.name for alias in node.names]
+    if isinstance(node, ast.ImportFrom):
+        if node.level or not node.module:
+            return
+        yield from ((n, does) for n in names if (does := _function(node.module, n)))
+        names = [node.module, *(f'{node.module}.{n}' for n in names)]
+    for module in names:
+        hit = next((m for m in CALLS_OUT if module == m or module.startswith(f'{m}.')), None)
+        if hit and hit not in let:
+            yield module, CALLS_OUT[hit]
+
+
+def _function(module: str, name: str) -> str:
+    """What this function does that the hub may not, or nothing."""
+    if module == 'os':
+        return 'runs a program' if OS_RUNS.fullmatch(name) else ''
+    return ASYNC.get(name, '')
 
 
 def _docstrings(tree: ast.AST) -> set[int]:

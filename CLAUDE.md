@@ -4,7 +4,7 @@ An AI factory for software projects: a hub with tickets and documents, runners t
 
 ## Rules
 
-- **The hub knows no project and no agent.**
+- **The hub knows no project and no agent.** Nothing about one project anywhere. In the runner and the page, Claude Code belongs only in `runner/agents/claude_code.py`, `plugin/` and the text on the settings page.
 - **The hub keeps the rules, in plain code.** A model may only ask. New rule: in `tickets*.py` or a part of `floor/`, with a test that fails without it.
 - **Never** start an agent with its permission checks off, and never read or copy its sign-in.
 - **This repository is public.** No addresses, names, keys or project material in it.

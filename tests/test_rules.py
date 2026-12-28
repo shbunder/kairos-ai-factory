@@ -21,7 +21,23 @@ check = RULES['check']
         'from urllib.request import urlopen',
         'from urllib import request',
         'import socket',
+        'import urllib3',
         'import os\nos.system("make")',
+        'import os as o\no.system("make")',
+        'from os import system',
+        'from os import path, execvpe as go',
+        'import os\nos.execve("/bin/sh", [], {})',
+        'import os\nos.spawnvp(os.P_WAIT, "make", ["make"])',
+        'import os\nos.posix_spawnp("make", ["make"], {})',
+        'import os\nos.fork()',
+        'import os\nos.forkpty()',
+        'import asyncio\nasyncio.create_subprocess_exec("ssh", "box", "make")',
+        'import asyncio\nasyncio.create_subprocess_shell("make")',
+        'import asyncio\nasyncio.open_connection("box", 8000)',
+        'from asyncio import open_connection',
+        'import asyncio\nasyncio.get_running_loop().create_connection(object, "box", 8000)',
+        'def f(loop): loop.subprocess_exec(object, "make")',
+        'def f(loop): loop.subprocess_shell(object, "make")',
     ],
 )
 def test_the_hub_that_calls_a_machine_or_runs_a_program_is_told_to_make_it_a_job(code: str) -> None:
@@ -34,6 +50,8 @@ def test_the_hub_that_calls_a_machine_or_runs_a_program_is_told_to_make_it_a_job
 
 def test_the_hub_may_read_an_address_and_a_file_lets_off_only_what_it_names() -> None:
     assert check('from urllib.parse import urlsplit\nimport os\nos.path.join("a")', 'src/kairos/new.py') == []
+    assert check('import asyncio, os\nasyncio.sleep(1)\nos.fspath("a")', 'src/kairos/new.py') == []
+    assert check('from os import path, environ', 'src/kairos/new.py') == []
     assert check('import httpx', 'src/kairos/push.py') == []
     assert check('import subprocess', 'src/kairos/push.py')
 
