@@ -101,7 +101,7 @@ quote-style = "single"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # -n auto: the workers follow the machine (tests/conftest.py); one test at a time to each, the slowest first
-addopts = "-q -rs --strict-markers -n auto --maxschedchunk=1 --cov --cov-report=term-missing"  # -rs: every skip is printed with its reason; --cov: the floor below
+addopts = "-q -rfEs --strict-markers -n auto --maxschedchunk=1 --cov --cov-report=term-missing"  # -rfEs: every failure and skip is listed with its reason; --cov: the floor below
 # A test that runs longer than this writes the stacks of its process to the output, and goes on.
 faulthandler_timeout = 300
 

@@ -52,6 +52,9 @@ class PageServer(http.server.ThreadingHTTPServer):
 
 
 WAIT = 30  # seconds for Chromium to write its DevToolsActivePort, which it does once it has started
+DRAWS = (
+    60  # seconds for a page to draw what a test waits for: a second or two, and many more on a busy machine
+)
 STARTS = (
     2  # a start that writes no port in time is ended, and started again with a fresh profile, this many times
 )

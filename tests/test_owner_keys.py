@@ -64,7 +64,7 @@ def test_the_owner_ends_the_lost_key_on_the_page(
         new.do('window.confirm = () => true;' + press % name)
         new.wait(f'!({ROW % name})')
     assert len(_owner_keys(store)) == 1
-    lost.wait("!document.querySelector('.frame') && document.querySelector('input')", 15)  # out by itself
+    lost.wait("!document.querySelector('.frame') && document.querySelector('input')")  # out by itself
     told = httpx.post(f'{address}/api/sign-in', json={'key': leaked}, headers={'X-Kairos': '1'})
     assert told.status_code == 401
 

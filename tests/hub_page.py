@@ -63,19 +63,19 @@ class HubPage(Browser):
     def _load(self, path: str) -> None:
         self.js('window.old = true')
         self.send('Page.navigate', url=self.address + path)
-        self.wait('!window.old && document.readyState === "complete"', 15)
+        self.wait('!window.old && document.readyState === "complete"')
 
     def reload(self) -> None:
         """Loads the page again where it stands. What the test asks next, the new page answers: a longer
         question to the old one would be cut off as it goes."""
         self.js('window.old = true')
         self.send('Page.reload')
-        self.wait('!window.old && document.readyState === "complete"', 15)
+        self.wait('!window.old && document.readyState === "complete"')
 
     def open(self, path: str, shows: str = '.frame') -> None:
         """Loads the page at `path` and waits for what it shows."""
         self._load(path)
-        self.wait(f'document.querySelector({json.dumps(shows)})', 15)
+        self.wait(f'document.querySelector({json.dumps(shows)})')
 
     def go(self, path: str, shows: str) -> None:
         """Goes on to `path` as a click on a link does: the page is not loaded again."""

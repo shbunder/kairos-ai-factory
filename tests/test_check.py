@@ -5,11 +5,13 @@ linter and no test of Kairos runs in it. The home folder is the test's, and so i
 """
 
 import os
+import runpy
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 import conftest
@@ -120,6 +122,18 @@ def test_a_failed_test_is_named_with_its_whole_reason(checkout: Checkout) -> Non
     assert 'tests failed:\n  FAILED tests/test_a.py::test_b' in said and reason in said
     assert '1 failed, 6 passed in 3s' in said and 'make check FAILED in' in said
     assert 'a lot of text' not in said and 'a lot of text' in _whole(said)
+
+
+def test_the_real_pytest_names_what_failed_the_way_the_check_reads_it(tmp_path: Path) -> None:
+    """With the options of pyproject.toml: without them pytest lists no failure, nor can the check."""
+    options = tomllib.loads((TOP / 'pyproject.toml').read_text())['tool']['pytest']['ini_options']['addopts']
+    shown = next(word for word in options.split() if word.startswith('-r'))
+    (tmp_path / 'test_one.py').write_text("def test_it():\n    raise ValueError('it is blue')\n")
+    pytest_ = [sys.executable, '-m', 'pytest', '-q', shown, '-p', 'no:cacheprovider', 'test_one.py']
+    done = subprocess.run(pytest_, cwd=tmp_path, capture_output=True, text=True)
+    lines = runpy.run_path(str(TOP / 'scripts' / 'check.py'))['_what_failed'](done.stdout)
+    assert lines[0].startswith('FAILED test_one.py::test_it')
+    assert 'E       ValueError: it is blue' in lines and '1 failed in' in lines[-1]
 
 
 def test_a_quick_step_that_fails_stops_before_the_tests(checkout: Checkout) -> None:

@@ -17,6 +17,7 @@ import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from itertools import pairwise
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -120,8 +121,9 @@ def _what_failed(text: str) -> list[str]:
     named = [line for line in lines if line.startswith(('FAILED ', 'ERROR '))]
     if not named:
         return lines[-MOST:]
-    # pytest cuts a reason to the width of the screen, so the reasons are shown whole as well, each once
-    reasons = dict.fromkeys(line for line in lines if line.startswith('E   ') and line[4:5].strip())
+    # pytest cuts a reason to the width of the screen, so the first line of each is shown whole as well, once
+    starts = (line for before, line in pairwise(lines) if line[:2] == 'E ' and before[:2] != 'E ')
+    reasons = dict.fromkeys(starts)
     skipped = [f'... and {len(named) - MOST} more'] if len(named) > MOST else []
     return [*named[:MOST], *skipped, *list(reasons)[:MOST], lines[-1]]
 
