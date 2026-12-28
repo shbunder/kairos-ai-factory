@@ -135,8 +135,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         branch, setup (makes a fresh copy ready to work in),
         check (the command), land (how finished work reaches the main branch, in words), agent
         (the coding agent; only the owner changes it), permission_mode, workers ({state: agent}),
-        phases ({state: {command, minutes, where: ticket|fresh, branch, to, back, one_at_a_time}}: a state in
-        progress with a command instead of an agent; only the owner changes it; left out, each state in
+        phases ({state: {command, minutes, where: ticket|fresh, branch, to, back, one_at_a_time,
+        together}}: a state in progress with a command instead of an agent; together is how many tickets one
+        run takes, 5 when left out of a fresh one; only the owner changes it; left out, each state in
         progress is a phase of its agent),
         owner_files (paths the owner names: a branch that changes one waits for the owner's yes before it
         lands; only the owner changes it), lands (false: its tickets

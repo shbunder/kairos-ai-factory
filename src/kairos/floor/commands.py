@@ -16,7 +16,7 @@ from typing import Any
 
 from kairos import hearing, projects, tickets, tickets_write
 from kairos.errors import Refused
-from kairos.floor import looks
+from kairos.floor import groups, looks
 from kairos.floor.machines import machine_name, machines
 from kairos.floor.scene import Reason, Scene
 from kairos.floor.shared import ON, PAUSES, _job
@@ -158,6 +158,8 @@ def _could_not_run_in_a_row(store: Store, project: str, command: str) -> int:
         given = row['payload']
         if given.get('project') != project or given.get('command') != command:
             continue
+        if given.get('of'):  # the record of a run for one ticket of its group: the run itself is counted
+            continue
         if (given.get('result') or {}).get('outcome') != 'could not run':
             break
         count += 1
@@ -189,6 +191,8 @@ def finished(store: Store, row: Row, result: Row | None, error: str = '', server
             'line'
         ):  # a command of a line of the schedule: what came of it is kept on the line
             _line_outcome(store, row['id'])
+        if row['payload'].get('group'):
+            groups.split(store, row, result)
     store.tell(row['payload'].get('project', ''), 'jobs')
 
 
@@ -224,7 +228,7 @@ def listed(store: Store, project: str) -> list[Row]:
     out = []
     for row in rows:
         given = row['payload']
-        if given.get('project') != project:
+        if given.get('project') != project or given.get('of'):
             continue
         out.append(
             {

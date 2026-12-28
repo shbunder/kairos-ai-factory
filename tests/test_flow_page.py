@@ -230,6 +230,7 @@ OVERVIEW = {
     'plans': [],
     'version': 'test',
 }
+COUNTS = [{'state': 'landing', 'command': 'make land', 'runs': 14, 'waited': 4, 'failed': 2}]
 # The whole app, with the hub's answers fixed. A write is kept in `window.sent` and answered with the project.
 APP = """<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -247,6 +248,7 @@ window.fetch = async (url, opts = {}) => {
     window.sent.push({ method: opts.method, url: u, body: opts.body ? JSON.parse(opts.body) : null });
     return reply(__PROJECT__);
   }
+  if (u.includes('/commands/waited')) return reply(__COUNTS__);
   if (u.includes('/commands')) return reply([]);
   if (u.includes('/thread')) return reply({ messages: [], asks: [], lead: null });
   if (u.includes('/tickets/')) return reply(tickets.find((t) => u.endsWith(t.key)) || tickets[0]);
@@ -267,6 +269,7 @@ def page(path: str, tickets: list[dict[str, object]]) -> str:
         .replace('__TICKETS__', json.dumps(tickets))
         .replace('__PROJECT__', json.dumps(PROJECT))
         .replace('__OVERVIEW__', json.dumps(OVERVIEW))
+        .replace('__COUNTS__', json.dumps(COUNTS))
     )
 
 
@@ -435,3 +438,64 @@ def test_the_board_shows_the_steps_of_each_phase_and_why_its_tickets_wait(
     assert 'Building' in columns[0] and 'T-2' in columns[0] and 'Waits for KAI-316.' in columns[0], columns
     assert 'Checking' in columns[1] and 'T-1' in columns[1], columns
     assert json.dumps(columns)  # the columns are text
+
+
+LANDING = {
+    'kind': 'command', 'command': 'make land', 'minutes': 180, 'where': 'fresh', 'branch': 'main',
+    'to': 'main', 'one_at_a_time': True, 'together': 5,
+}  # fmt: skip
+
+
+@needs_chromium
+@pytest.mark.parametrize('width,height', SIZES)
+@pytest.mark.parametrize('theme', THEMES)
+def test_the_number_of_tickets_together_stands_with_how_many_waited_and_failed_and_is_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
+) -> None:
+    settings = json.loads(json.dumps(SETTINGS))
+    settings['states'].insert(4, {'id': 'landing', 'title': 'Landing', 'column': 'active'})
+    settings['phases']['landing'] = {'steps': [LANDING], 'back': 'building'}
+    monkeypatch.setitem(PROJECT, 'settings', settings)
+    one = _open(tmp_path, monkeypatch, chromium, '/p/thing/settings/flow', [T1], width, height, theme)
+    try:
+        one.wait('document.body.innerText.includes("14 runs failed")')
+        text = one.js('document.querySelector(\'[aria-label="Phase Landing"]\').innerText')
+        checking = one.js('document.querySelector(\'[aria-label="Phase Checking"]\').innerText')
+        _type(one, 'Tickets together in Landing', '3')
+        one.js('document.querySelector(\'[aria-label="Tickets together in Landing"]\').scrollIntoView()')
+        _press(one, f'{SAVE}.click()')
+        one.wait('window.sent.length === 1')
+        sent = one.js('window.sent[0]')
+        _picture(one, tmp_path / f'together-{width}-{theme}.png')
+        _fits(one)
+    finally:
+        one.close()
+    assert 'at most 4 waited at once, and 2 of 14 runs failed' in text, text
+    assert 'together' not in checking, checking  # a command in the ticket's own branch takes one
+    assert sent['body']['settings']['phases']['landing']['steps'][0]['together'] == 3
+
+
+@needs_chromium
+@pytest.mark.parametrize('width,height', SIZES)
+@pytest.mark.parametrize('theme', THEMES)
+def test_a_ticket_shows_with_which_it_is_landed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
+) -> None:
+    flow = json.loads(json.dumps(FLOW))
+    flow['sentence'] = 'Now: Its command, together with T-3 and T-4, runs on Box now. Next: Done.'
+    before = {**ROUNDS[0], 'role': 'command', 'with': ['T-5']}
+    flow['phases'][1]['steps'][0] |= {'with': ['T-3', 'T-4'], 'rounds': [before]}
+    ticket = _ticket('T-1', 'checking', flow, None, [])
+    one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board/T-1', [ticket], width, height, theme)
+    try:
+        one.wait("!!document.querySelector('.phases')")
+        text = one.js("document.querySelector('.flow').innerText")
+        _picture(one, tmp_path / f'ticket-together-{width}-{theme}.png')
+        _fits(one)
+        _press(one, "[...document.querySelectorAll('.round')].at(-1).click()")
+        one.wait("!!document.querySelector('[role=dialog]')")
+        report = one.js("document.querySelector('[role=dialog]').innerText")
+    finally:
+        one.close()
+    assert 'Together with T-3, T-4' in text and 'with T-5' in text, text
+    assert 'together with T-5' in report, report

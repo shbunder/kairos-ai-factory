@@ -583,13 +583,13 @@ A branch that a reviewer has read goes onto the main branch with one command, ru
 make land BRANCHES="story/KAI-323"
 ```
 
-Several names separated by spaces or commas land one after another. With no `BRANCHES`, the names come from `KAIROS_BRANCHES`. Each branch goes through the same steps, in a folder of its own that git makes at the newest `origin/main` and removes after:
+Several names separated by spaces or commas land together, with one check: all of them, or none. With no `BRANCHES`, the names come from `KAIROS_BRANCHES`. It works in a folder of its own that git makes at the newest `origin/main` and removes after:
 
-- it is merged onto that main, with a merge commit, and `make check` runs on the result;
-- when main moved meanwhile, the merge and the check are made again, three tries at most;
+- each branch is merged onto that main, one after the other, with a merge commit each, and `make check` runs once on the result;
+- when main moved meanwhile, the merges and the check are made again, three tries at most;
 - the commit that was checked is pushed to main as it is, and only as a fast-forward, so nothing already on main is overwritten.
 
-A branch that main holds already is skipped, and named, so starting the same command twice does no harm. A clash, a failed check, or a push that origin refuses lands nothing, and one sentence says why; the run then ends with a failure, and the branches named after it are not tried. When the cause lies outside the branch (origin cannot be reached, or main moved at every try), a file named by `KAIROS_RESULT` is written with `retry`, so whoever started it can start it again.
+A branch that main holds already is skipped, and named, so starting the same command twice does no harm. A clash, a failed check, or a push that origin refuses lands nothing, and one sentence says why; the run then ends with a failure. It does not look for the branch to blame among several: Kairos runs each alone after a group that failed (*Together* in [how it works](how-it-works.md)), and by hand you land each on its own. When the cause lies outside the branches (origin cannot be reached, or main moved at every try), a file named by `KAIROS_RESULT` is written with `retry`, so whoever started it can start it again.
 
 The folder you run it in keeps its branch, its files and its commit, and no other folder changes. It never installs Kairos: `make install` stays a step of its own, for the owner. The project's landing setting `land` can say `make land`. The code is `scripts/land.py`, and the tests are in `tests/test_land.py`.
 

@@ -454,8 +454,8 @@ already keep running.
 A state in progress can be a phase of steps: `steps`, in order, each an agent (the state's agent, a session) or a
 command (a machine runs it, with no session). Only the owner sets them, in the project's settings (`phases`,
 `src/kairos/projects.py`). A phase with one command and no `steps` is one command step. For a command: its time
-limit, where it runs, the branch it moves, the state a failure goes back to, and whether one ticket at a time runs
-(`src/kairos/floor/phases.py`).
+limit, where it runs, the branch it moves, the state a failure goes back to, whether one runs at a time, and how many
+tickets one run takes together (`src/kairos/floor/phases.py`).
 
 - **Steps**: they run from top to bottom and stop at the first that does not succeed. All succeeded: the ticket goes on
   to the next state, and nobody moves it. A step that did not succeed is a failure of the phase.
@@ -520,6 +520,26 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   does when it is back and finds the command's folder. Until then the ticket says that its command runs on that
   machine, which is away. Nothing else starts in that phase. When the machine is removed from the factory, its open
   commands could not run, and the turn goes on.
+- **Together** (`together`, 5 when the owner sets no number, at most 20): a command in a fresh copy takes several tickets
+  in one run, such as a landing with one check. When it is free, Kairos takes the first tickets that wait there, up to
+  that number, and never waits for more: one ticket alone starts at once. With 1 each ticket has a run of its own. A
+  command in the ticket's own branch always takes one.
+  - **One machine** must have what all of them need. A ticket for which there is none is left out and has a run of its
+    own, so tickets that need different machines are never in one group. So does a ticket without a branch, and one
+    whose command runs on the exact commit that a step before it passed.
+  - **The command gets** all the tickets in `KAIROS_TICKETS` and all the branches in `KAIROS_BRANCHES`, separated by
+    spaces, and skips a branch that landed already. `KAIROS_COMMIT` is the commit of its fresh copy.
+  - **It succeeded**: each ticket is judged by itself, on its own branch, and goes on.
+  - **It failed**: that is a failure of none of them. Each then runs alone: what passes goes on, what fails goes back. The
+    same holds for a ticket whose work is not on the branch moved after a run that ended with 0. A ticket stays alone
+    until its branch has a new commit. **It could not run**: all are tried again after the pause, together.
+  - **Who splits a group that failed**: Kairos or the project's script, never both, as each ticket would be checked
+    twice. To leave it to Kairos, as Kairos does for itself, the script checks all branches together, once, and fails
+    without splitting them. A script that splits by itself keeps the number at 1, and Kairos hands it one ticket at a
+    time; to land several together, take the splitting out of the script first.
+  - **The number**: beside it on the page Flow stand the most tickets that waited at once and how many runs failed, over
+    the last 30 days (`counted` in `src/kairos/floor/groups.py`). A ticket shows with which others its command runs now,
+    and ran before. The group is chosen in `_together`, `src/kairos/floor/phases.py`.
 - **Where it may run**: only on a machine that takes the project's repository, has the version of the factory, and
   has the needs of the command: its own when it names any, else the ticket's. Never in Claude's cloud,
   even when the project's agents work there.
@@ -540,7 +560,7 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   for the owner's yes when the branch's commit changes one of them. The owner is asked with the files and the commit's
   subject; a yes counts for that commit only, a no sends the ticket back, once. A branch that changes none of them
   lands with no question (`src/kairos/floor/phases.py`, `_owner_waits`, `_ask_for_yes`).
-- A step that is a person, and groups of tickets, come later. A phase with an agent step needs the state's agent.
+- A step that is a person, and tickets that are built together, come later. A phase with an agent step needs the state's agent.
 - **The page Flow** (project settings, *Flow*): the owner adds, orders and removes phases and their steps, and says where
   a failure goes back to; *Try it* runs a command once, with nothing moved. A ticket shows its phases with each step, every
   round (result, time, and the report on a click) and one sentence: what runs now and what comes next. The board

@@ -20,10 +20,11 @@ export function TicketFlow({ flow }) {
       ${phase.steps.map((step) => html`<div class="step" key=${step.index}>
         <div class="row" style="min-width:0"><${Icon} name=${KIND[step.kind][0]} size=${13} cls="faint" /><span class=${step.kind === 'command' ? 'mono cut grow' : 'cut grow'} title=${step.label}>${step.label}</span>
           <span class="row ${STEP[step.status][2]}" style="gap:4px;font-size:12px"><${Icon} name=${STEP[step.status][1]} size=${12} />${STEP[step.status][0]}</span></div>
+        ${step.with?.length > 0 && html`<span class="dim round-none">Together with ${step.with.join(', ')}</span>`}
         ${step.rounds.length === 0 && html`<span class="faint round-none">Not run yet</span>`}
         ${step.rounds.map((r, n) => html`<button class="round" key=${n} onClick=${() => setReport({ r, n: n + 1, step, phase })} aria-label=${`Round ${n + 1} of ${step.label}: ${OUTCOME[r.outcome]?.[0] || r.outcome}. Open the report`}>
           <span class="faint">Round ${n + 1}</span><span class="row ${(OUTCOME[r.outcome] || [, , 'faint'])[2]}" style="gap:4px"><${Icon} name=${(OUTCOME[r.outcome] || [, 'circle-dot'])[1]} size=${12} />${OUTCOME[r.outcome]?.[0] || r.outcome}</span>
-          <span class="faint">${spent(Math.round(r.seconds))}, ${ago(r.at)}</span></button>`)}
+          <span class="faint">${spent(Math.round(r.seconds))}, ${ago(r.at)}${r.with?.length ? `, with ${r.with.join(', ')}` : ''}</span></button>`)}
       </div>`)}
     </section>`)}</div>
     ${report && html`<${Report} ...${report} close=${() => setReport(null)} />`}
@@ -34,7 +35,7 @@ export function TicketFlow({ flow }) {
 function Report({ r, n, step, phase, close }) {
   const [word] = OUTCOME[r.outcome] || [r.outcome];
   return html`<${Dialog} title=${`${phase.title}: ${step.label}, round ${n}`} close=${close} onSubmit=${close}>
-    <p class="row" style="gap:6px"><strong class=${(OUTCOME[r.outcome] || [, , 'faint'])[2]}>${word}</strong><span class="faint">${spent(Math.round(r.seconds))} long, ${ago(r.at)}${r.machine ? `, on ${r.machine}` : ''}</span></p>
+    <p class="row" style="gap:6px"><strong class=${(OUTCOME[r.outcome] || [, , 'faint'])[2]}>${word}</strong><span class="faint">${spent(Math.round(r.seconds))} long, ${ago(r.at)}${r.machine ? `, on ${r.machine}` : ''}${r.with?.length ? `, together with ${r.with.join(', ')}` : ''}</span></p>
     <p style="overflow-wrap:anywhere">${r.summary}</p>
     ${r.commit && html`<p class="faint mono" style="font-size:12px">Commit ${r.commit.slice(0, 7)}</p>`}
     ${r.report && (r.role === 'command' ? html`<pre class="mono report" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:50vh;overflow:auto">${r.report}</pre>` : html`<${Markdown} text=${r.report} />`)}
@@ -53,6 +54,7 @@ const steps = (spec) => spec.steps || [{ kind: 'command', ...spec, back: undefin
 
 // The phases of the project, set up by the owner: added, ordered, removed, their steps and where a failure goes back.
 const SLUG = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 30).replace(/-+$/, '');
+const TOGETHER = 5; // as the hub takes it where no number is set (projects.TOGETHER)
 const COMMAND = { kind: 'command', command: '', minutes: 30, where: 'ticket', branch: '', to: '', one_at_a_time: false };
 
 // Each change makes a new settings draft; the page saves it with the rest of the project's settings.
@@ -141,7 +143,7 @@ function Phase({ project, s, state, first, last, agents, change }) {
         <button type="button" class="tool" aria-label=${`Move step ${n + 1} down`} disabled=${n === list.length - 1} onClick=${() => put(swap(list, n, n + 1))}><${Icon} name="chevron-down" size=${14} /></button>
         <button type="button" class="tool" aria-label=${`Remove step ${n + 1} of ${state.title}`} disabled=${list.length === 1} onClick=${() => put(list.filter((_, i) => i !== n))}><${Icon} name="x" size=${14} /></button></div>
       ${step.kind === 'agent' ? html`<label class="lab"><span>Agent</span><select class="field" style="width:220px" value=${s.workers[state.id] || ''} onChange=${(e) => change(flowOps.agent(s, state.id, e.target.value))}>${!s.workers[state.id] && html`<option value="">Choose one</option>`}${agents.map((one) => html`<option value=${one.id}>${one.name}</option>`)}</select></label>`
-      : html`<${Command} key=${n} project=${project} step=${step} state=${state.title} set=${(fields) => put(list.map((x, i) => (i === n ? { ...x, ...fields } : x)))} />`}
+      : html`<${Command} key=${n} project=${project} step=${step} state=${state.title} id=${state.id} set=${(fields) => put(list.map((x, i) => (i === n ? { ...x, ...fields } : x)))} />`}
     </li>`)}</ol>
     <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
       ${list.length < 10 && html`<button type="button" class="btn" onClick=${() => put([...list, { kind: 'agent' }])}><${Icon} name="bot" size=${14} />Agent step</button>`}
@@ -155,7 +157,9 @@ function Phase({ project, s, state, first, last, agents, change }) {
 const swap = (list, a, b) => list.map((x, i) => (i === a ? list[b] : i === b ? list[a] : x));
 
 // A command step: its command, its time limit, where it runs, the branch it moves, and a try that runs it once.
-function Command({ project, step, state, set }) {
+function Command({ project, step, state, id, set }) {
+  const { data: counts } = useData(`projects/${project.id}/commands/waited`, project.id, ['jobs']);
+  const count = (counts || []).find((one) => one.state === id && one.command === step.command);
   const { data: runs, again } = useData(`projects/${project.id}/commands`, project.id, ['jobs']);
   const [trying, setTrying] = useState(false);
   const last = (runs || []).find((run) => run.command === step.command.trim() && run.finished);
@@ -163,8 +167,10 @@ function Command({ project, step, state, set }) {
   return html`<div class="pair">
     <label class="lab"><span>The command</span><input class="field mono" aria-label=${`Command of ${state}`} placeholder="make check" value=${step.command} onInput=${(e) => set({ command: e.target.value })} /></label>
     <label class="lab"><span>At most this many minutes</span><input class="field" type="number" min="1" max="720" aria-label=${`Minutes of ${state}`} value=${step.minutes} onInput=${(e) => set({ minutes: Number(e.target.value) })} /></label>
-    <label class="lab"><span>Runs in</span><select class="field" aria-label=${`Where the command of ${state} runs`} value=${step.where} onChange=${(e) => set({ where: e.target.value, branch: '' })}><option value="ticket">The ticket's branch</option><option value="fresh">A fresh copy of a branch</option></select></label>
+    <label class="lab"><span>Runs in</span><select class="field" aria-label=${`Where the command of ${state} runs`} value=${step.where} onChange=${(e) => set({ where: e.target.value, branch: '', together: e.target.value === 'fresh' ? TOGETHER : undefined })}><option value="ticket">The ticket's branch</option><option value="fresh">A fresh copy of a branch</option></select></label>
     ${step.where === 'fresh' && html`<label class="lab"><span>That branch</span><input class="field mono" aria-label=${`Branch of ${state}`} value=${step.branch} onInput=${(e) => set({ branch: e.target.value.trim() })} /></label>`}
+    ${step.where === 'fresh' && html`<label class="lab"><span>Tickets together in one run, at most</span><input class="field" type="number" min="1" max="20" aria-label=${`Tickets together in ${state}`} value=${step.together ?? TOGETHER} onInput=${(e) => set({ together: Number(e.target.value) })} />
+      <span class="faint">${count ? `Last 30 days: at most ${count.waited} waited at once, and ${count.failed} of ${count.runs} runs failed.` : 'It never waits for more. When a run of several fails, each runs alone.'}</span></label>`}
     <label class="lab"><span>Branch it may move, after it succeeds. Empty: none</span><input class="field mono" aria-label=${`Branch that the command of ${state} moves`} value=${step.to} onInput=${(e) => set({ to: e.target.value.trim() })} /></label>
     <label class="row" style="gap:6px"><input type="checkbox" aria-label=${`One at a time for ${state}`} checked=${step.one_at_a_time} onChange=${(e) => set({ one_at_a_time: e.target.checked })} /><span>Only one runs at a time</span></label>
     <div class="row" style="gap:8px;flex-wrap:wrap;grid-column:1/-1">
