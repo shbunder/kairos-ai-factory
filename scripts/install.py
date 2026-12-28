@@ -125,7 +125,7 @@ NO_CHROMIUM = 'no Chromium that starts here'  # what make check says when the pa
 
 def _run_check() -> None:
     """Runs make check and shows what it prints. When it fails because no Chromium starts, the refusal says
-    that sentence, so the owner sees why nothing was installed."""
+    so, and names the command that puts one there."""
     run = subprocess.Popen(
         ['make', 'check'], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
     )
@@ -135,13 +135,12 @@ def _run_check() -> None:
         said.append(line)
     if run.wait() == 0:
         return
-    for line in said:
-        if NO_CHROMIUM in line:
-            sentence = line[line.index(NO_CHROMIUM) :].strip()
-            raise Stop(
-                f'make check stopped: {sentence}. Nothing was installed. Set KAIROS_CHROME or '
-                'LD_LIBRARY_PATH for the browser, then run make install again.'
-            )
+    # its own words, not the line: pytest cuts a line to the width of the screen, and the command with it
+    if any(NO_CHROMIUM in line for line in said):
+        raise Stop(
+            f'make check stopped: {NO_CHROMIUM}. Nothing was installed. Run `make browser`, or set '
+            'KAIROS_CHROME or LD_LIBRARY_PATH for the browser, then run make install again.'
+        )
     raise Stop(
         '`make check` failed, so nothing was installed. Fix what it says, then run make install again.'
     )

@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from chrome import PATIENT, Chromium, PageServer, needs_chromium
-from websockets.sync.client import ClientConnection, connect
+from chrome import PATIENT, Chromium, PageServer, answer, devtools, needs_chromium
+from websockets.sync.client import ClientConnection
 
 from kairos.hub import WEB
 
@@ -185,7 +185,7 @@ class Browser:
         self.server = PageServer(('127.0.0.1', 0), handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         address, self.release = chromium.new_page()
-        self.ws: ClientConnection = connect(address, max_size=None)
+        self.ws: ClientConnection = devtools(address)
         self.n = 0
         self.send('Page.enable')
         self.send(
@@ -203,11 +203,7 @@ class Browser:
         self.n += 1
         mine = self.n
         self.ws.send(json.dumps({'id': mine, 'method': method, 'params': params}))
-        while True:
-            reply = json.loads(self.ws.recv(timeout=30))
-            if reply.get('id') == mine:
-                assert 'error' not in reply, reply
-                return reply.get('result', {})
+        return answer(self.ws, mine, method)
 
     def js(self, expression: str) -> Any:
         reply = self.send('Runtime.evaluate', expression=expression, awaitPromise=True, returnByValue=True)
