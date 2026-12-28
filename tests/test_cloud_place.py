@@ -162,6 +162,8 @@ def test_the_runner_reports_where_each_program_works_and_its_place(
     about = Runner(told, known=known).about()
     assert about['agents'] == ['claude-cloud', 'claude-code']
     assert about['where'] == WHERE
+    # What the cloud has, as seen there (docs/another-agent.md): only for the program that works outside.
+    assert about['far_has'] == {'claude-cloud': ['linux', 'node', 'uv', 'browser']}
 
 
 @pytest.fixture

@@ -33,7 +33,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, ClassVar, Self
 
 from kairos.errors import Refused
 from kairos.runner.agents import Heard, Order
@@ -85,6 +85,12 @@ class ClaudeCloud(ClaudeCode):
     id = 'claude-cloud'
     far = True
     place = "Claude's cloud"
+    # What a session there has, as seen in one (docs/another-agent.md, "What Claude's cloud has"). A ticket
+    # whose needs are all here may go there; one with another need runs on a machine that has it.
+    has = ('linux', 'node', 'uv', 'browser')
+    # Whether a start with `--cloud` hands `--effort` on is not documented (2.1.354), and a start would not
+    # say so. So none is offered or given here, and the page says that.
+    offers: ClassVar[Row] = {**ClaudeCode.offers, 'efforts': []}
     look = 45.0  # seconds between two looks at a session that is at work
 
     def there(self) -> bool:

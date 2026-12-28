@@ -207,8 +207,11 @@ def change(store: Store, who: Who, project: str, id: str, given: Row) -> Row:
 
 
 def _own_look(line: Row, look: str) -> str:
-    """The text a line keeps for itself: none while it is that of its job, so that a better one reaches it."""
-    return '' if line['job'] and look.strip() == catalogue.jobs().get(line['job'], {}).get('look') else look
+    """The text a line keeps for itself: none while it is that of its job or only blanks, so that a better
+    one reaches it."""
+    if line['job'] and look.strip() in ('', catalogue.jobs().get(line['job'], {}).get('look')):
+        return ''
+    return look
 
 
 def _check_job(store: Store, project: str, line: Row) -> None:

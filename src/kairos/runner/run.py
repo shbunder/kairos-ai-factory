@@ -243,6 +243,7 @@ class Runner:
             'command': self._command,
         }
         self._results: dict[str, Row] = {}  # a command's outcome, from its run to its report
+        self._looked: dict[str, Row | None] = {}  # what the server had once a command ended (KAI-382)
         self._resending: set[str] = set()  # the commands whose outcome is sent again until the hub hears it
         self.over = threading.Event()
         self.wait: float | None = None  # how long it waits for a root another runner holds: None is hold.WAIT
@@ -476,6 +477,8 @@ class Runner:
             came = {'error': error, 'away': away, 'reason': reason}
             if (result := self._results.pop(job['id'], None)) is not None:
                 came['result'] = result  # a command: its outcome is the job's, not the error of the runner
+            if (looked := self._looked.pop(job['id'], None)) is not None:
+                came['server'] = looked  # what the server had once it ended: the hub judges a landing on it
             self._jobs[job['id']] = came
             self._finished(job['id'])  # before the next job, such as a stop: else the hub hears that first
 
@@ -528,7 +531,7 @@ class Runner:
     def _command(self, job: Row) -> None:
         """A command of a project, run here with no session, in a fresh checkout of its branch. The job says
         the command's outcome (runner/command.py)."""
-        folder, checkout = command.folder_of(self.config.root, job['id']), None
+        folder, checkout, its = command.folder_of(self.config.root, job['id']), None, None
         self._wait_for_list()  # before begin: a runner that ends while it waits leaves no folder of it
         command.begin(folder)  # first: a runner stopped from here on leaves it (command.resume)
         try:
@@ -555,6 +558,20 @@ class Runner:
             self.spaces.throw_away(checkout)
         command.keep(folder, result)  # so that the next runner hands it in, if this one's report is lost
         self._results[job['id']] = result
+        if result['outcome'] == 'success' and job.get('to') and job.get('branches') and its is not None:
+            self._looked[job['id']] = self._look_at_server(its, job)
+
+    def _look_at_server(self, its: Row, job: Row) -> Row | None:
+        """What a command that moved a branch did, as the server has it now that the command is over: the hub
+        judges it on this, not on a fetch from before the push (KAI-382). None when the server cannot be read
+        now: the hub then asks the machines to look (`_see`)."""
+        try:
+            self.spaces.refresh(its['id'], its['repo'])
+            self._fetched[its['id']] = time.monotonic()
+            return self.spaces.on_server(its['id'], job['branches'], job['to'], job.get('head') or '')
+        except Exception as problem:  # such as a server that is away
+            say(f'{its["id"]}: could not look at the server after a command: {plain(problem)}')
+            return None
 
     def _commands_held(self) -> list[str]:
         """The commands this runner holds: a folder of one that is not yet handed in. The hub does not offer
@@ -677,6 +694,9 @@ class Runner:
         if its is None:
             raise Refused(f'This machine does not work on {job["project"]}.')
         self.spaces.refresh(its['id'], its['repo'])
+        if job.get('to'):  # about a push from before this fetch began (KAI-382)
+            looked = self.spaces.on_server(its['id'], job['branches'], job['to'], job.get('head') or '')
+            self._looked[job['id']] = looked
         self.report()
 
     def _open(self, job: Row, first: str = '') -> Running:
@@ -725,6 +745,7 @@ class Runner:
             session=job['session'], name=job.get('called') or job['name'], role=job['role'],
             role_text=job['role_text'], folder=folder, notes=notes, hub=self.config.address, key=key['key'],
             headers=self.config.headers, environment=self.config.session_environment(), model=job['model'],
+            effort=job.get('effort', ''),  # a hub from before does not say it
             permission_mode=job['permission_mode'], resume=begun.exists(),
             first=first or kept.get('first', ''), lead=job.get('lead', job['role'] == 'orchestrator'),
             reads_only=job.get('reads_only', False), commit=commit,
@@ -837,6 +858,9 @@ class Runner:
             'agents': sorted(offered),
             # Each coding agent: whether it works outside this machine, and what that place is called.
             'where': {k: {'far': a.far, 'place': a.place} for k, a in offered.items()},
+            # Each one that works outside this machine: the needs that place has. A hub from before drops it.
+            'far_has': {k: list(getattr(a, 'has', ())) for k, a in offered.items() if a.far},
+            'offers': {k: a.offers for k, a in offered.items()},  # what the owner can choose for each
             'repos': list(self.config.repos),  # so that the hub gives it nothing it would refuse
             # Which of the needs the factory names this machine has: its system, or a program on the path of
             # its sessions. Only looked for, never run.

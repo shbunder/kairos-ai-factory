@@ -157,14 +157,13 @@ def test_a_landing_phase_pushes_the_work_to_its_branch_and_the_ticket_goes_on(
     )
     assert told['state'] == 'done', told['payload'].get('result')
     assert _holds(repo, 'main', work)
-
-    def moved_on() -> bool:
-        it.runner._fetched.clear()  # the machine fetches now, not at its own time
-        it.runner.report()  # and says what it sees of the branch
-        phases.settle(it.store)
-        return tickets.get(it.store, 'thing', 'T-1')['state'] == 'done'
-
-    until(moved_on)
+    # Its machine looked at the server as soon as the command ended, and said so with its result (KAI-382):
+    # it is judged on that, with no report of a later fetch.
+    assert told['payload']['server'] == {
+        'branch': 'story/T-1', 'to': 'main', 'commit': work, 'ahead': 0, 'landed': True,
+    }  # fmt: skip
+    phases.settle(it.store)
+    assert tickets.get(it.store, 'thing', 'T-1')['state'] == 'done'
 
 
 def test_a_command_that_moves_a_branch_pushes_to_no_other(
