@@ -149,6 +149,10 @@ CREATE TABLE IF NOT EXISTS push_sent (
   ask TEXT NOT NULL, device TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (ask, device));
 CREATE TABLE IF NOT EXISTS push_tried (  -- the last try of one that its push service has not taken yet
   ask TEXT NOT NULL, device TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (ask, device));
+-- A project that stood still, from when it was told until work went on again (floor/standstill.py).
+CREATE TABLE IF NOT EXISTS standstills (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, since REAL NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
+  over REAL);
 CREATE TABLE IF NOT EXISTS push_key (
   id INTEGER PRIMARY KEY CHECK (id = 1), private TEXT NOT NULL, public TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS search

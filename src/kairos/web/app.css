@@ -56,6 +56,7 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 
 /* What waits for the owner */
 .asks { display: grid; gap: 10px; }
+.standstills { display: grid; gap: 8px; margin: -12px 0 20px; max-width: 80ch; } .standstill { gap: 8px; text-decoration: none; overflow-wrap: anywhere; } .standstill svg { flex: none; margin-top: 3px; }
 .ask { background: color-mix(in srgb, var(--bronze-deep) 40%, var(--low)); border-radius: 9px; padding: 12px 14px; display: grid; gap: 8px; }
 .ask h3 { font-size: 14px; font-weight: 600; text-wrap: pretty; overflow-wrap: anywhere; }
 .ask:focus-visible { outline: 2px solid var(--bronze); outline-offset: 2px; }

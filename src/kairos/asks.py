@@ -27,6 +27,70 @@ STEPS = 1500  # of what the owner does by hand for one answer: the machine, and 
 # Names from the code say nothing to whoever has not opened it: a_name, a call(), a file.py, `anything`.
 # Looked for only in text that passed its limits, so it is short.
 CODE = re.compile(r'`[^`]*`?|\b[A-Za-z]+_[A-Za-z]\w*|\b\w+\(\)|\b\w+\.(?:py|toml)\b')
+# An answer that only says the owner cannot do it now (KAI-362): it is no answer, and the question stays open.
+# Every word of it is one of these, a word of time is in it, and so is a way to say one cannot.
+NOW_WORDS = {'now', 'today', 'tonight', 'moment', 'nu', 'vandaag', 'vanavond'}
+FILLER = {
+    'i',
+    'sorry',
+    'do',
+    'it',
+    'this',
+    'that',
+    'answer',
+    'look',
+    'decide',
+    'at',
+    'the',
+    'right',
+    'a',
+    'have',
+    'am',
+    'to',
+    'just',
+    'oh',
+    'ok',
+    'okay',
+    'for',
+    'me',
+    'ik',
+    'het',
+    'dit',
+    'dat',
+    'op',
+    'even',
+    'nog',
+    'er',
+    'naar',
+    'kijken',
+    'beantwoorden',
+    'beslissen',
+    'helaas',
+    'can',
+    'not',
+    'no',
+    'time',
+    'kan',
+    'niet',
+    'geen',
+    'tijd',
+    'unable',
+    'cannot',
+    "can't",
+    'cant',
+    'heb',
+    'momenteel',
+}
+CANNOT = (
+    {"can't"},
+    {'cant'},
+    {'cannot'},
+    {'unable'},
+    {'can', 'not'},
+    {'no', 'time'},
+    {'kan', 'niet'},
+    {'geen', 'tijd'},
+)
 HOW = (
     ' Write for somebody who has not opened the ticket or the code: what happens now, and what each answer'
     ' changes for them.'
@@ -217,6 +281,11 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
         raise Refused('An answer needs words.')
     with store.change():
         ask = get(store, id)
+        if ask['kind'] == 'question' and text not in ask['options'] and not_now(text):
+            raise Refused(
+                'That says you cannot answer now, which is no answer: the question stays open and waits for'
+                ' you. Answer it when you can.'
+            )
         if ask['kind'] == 'permission' and text == 'Allow' and 'Allow' not in ask['options']:
             raise Refused('This cannot be allowed: there was too much to show you.', 409)
         if not store.run(
@@ -247,6 +316,18 @@ def answer(store: Store, who: Who, id: str, text: str) -> Row:
             store.tell(ask['project'], 'sessions')
     store.tell(ask['project'], 'asks')
     return get(store, id)
+
+
+def not_now(text: str) -> bool:
+    """Whether an answer only says that the owner cannot do it now, such as "I can't now" or "ik kan nu
+    niet": every word is one of a short list, one of them is a word of time, and one says that one cannot."""
+    words = re.findall(r"[a-z']+", text.lower().replace('\u2019', "'"))
+    return (
+        bool(words)
+        and set(words) <= FILLER | NOW_WORDS
+        and bool(NOW_WORDS & set(words))
+        and any(cannot <= set(words) for cannot in CANNOT)
+    )
 
 
 def unheard(store: Store, id: str) -> list[Row]:
