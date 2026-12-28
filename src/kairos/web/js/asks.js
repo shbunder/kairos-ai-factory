@@ -113,16 +113,17 @@ export function Cards({ hold, news, answered, names = {}, owner, asked }) {
   const box = useRef(null);
   const { list, at, shown, came } = hold;
   const waiting = list.filter((a) => !later.has(a.id));
-  const moved = useRef(false);
-  // A card that a tap brought up is seen from its top, and the keyboard goes along.
-  useEffect(() => { if (!moved.current) return; moved.current = false; focusOn(box.current, 'article.ask'); });
+  const [taps, setTaps] = useState(0);
+  // A card that a tap brought up is seen from its top, and the keyboard goes along. It hangs on the tap's own
+  // draw: an effect of the draw before may run only now, while the card is not there yet.
+  useEffect(() => { if (taps) focusOn(box.current, 'article.ask'); }, [taps]);
   useEffect(() => {
     if (!asked) return;
     const one = list.find((a) => a.id === asked);
     if (one && shown?.id !== asked) { hold.choose(one); return; }
     focusOn(box.current, `[data-ask="${CSS.escape(asked)}"]`);
   }, [asked, shown?.id === asked]);
-  const by = (then) => (...given) => { moved.current = true; setAll(false); then(...given); };
+  const by = (then) => (...given) => { setTaps((n) => n + 1); setAll(false); then(...given); };
   const ways = answered.filter((a) => a.id !== shown?.id);
   return html`<div class="deck" ref=${box}>
     ${(shown || list.length > 0) && html`<div class="row deckbar">

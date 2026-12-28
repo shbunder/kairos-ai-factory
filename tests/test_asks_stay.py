@@ -412,6 +412,20 @@ def test_later_leaves_the_question_open_and_all_of_them_are_in_a_list(
 
 
 @needs_chromium
+def test_a_tap_before_the_list_is_painted_still_takes_the_keyboard_to_the_card(
+    browser: Callable[..., Browser],
+) -> None:
+    page = browser(390, 844)
+    page.js(f'window.load({json.dumps(_overview(_five()[:2]))})')
+    page.wait(page.card())
+    page.js(f"""(async () => {{ {page.button('Show all')}.click();
+      for (let i = 0; i < 50 && !document.querySelector('.ask-line'); i++) await Promise.resolve();
+      document.querySelectorAll('.ask-line')[1].click(); }})()""")
+    page.wait(f'{page.card()}?.dataset.ask === "ask-2"')
+    page.wait(f'document.activeElement === {page.card()}')
+
+
+@needs_chromium
 def test_a_refused_answer_is_not_shown_as_given(browser: Callable[..., Browser]) -> None:
     page = browser(390, 844)
     page.js(f'window.load({json.dumps(_overview(_five()))})')
