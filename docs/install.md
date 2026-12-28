@@ -540,7 +540,7 @@ A folder that is removed as an old version is marked unfinished before its first
 
 Only one of `make install` and `make back` runs at a time; a second one is refused until the first has finished. A run that is cut off, by a power cut or a kill, leaves the link where it was, so the version in use keeps running. The next command removes a marked folder and says so.
 
-`make check` runs one at a time for each user of a machine: a second one says that it waits, and starts when the first is over, so two started together take twice as long as one. The tests run on two workers fewer than the machine has cores (on all of them with four or fewer); `KAIROS_TEST_WORKERS=6 make check` sets another number. It prints what failed and how long it took, and names the file with all it said, in `~/.cache/kairos/check/said`, where the last twenty stay.
+`make check` runs one at a time for each user of a machine: a second one says that it waits, and starts when the first is over, so two started together take twice as long as one. As a step of a phase it waits for at most 35 minutes, as the wait counts in the time limit of the step: then it writes `retry` to the file that `KAIROS_RESULT` names, and the ticket is not sent back for it. The tests run on two workers fewer than the machine has cores (on all of them with four or fewer); `KAIROS_TEST_WORKERS=6 make check` sets another number. It prints what failed and how long it took, and names the file with all it said, in `~/.cache/kairos/check/said`, where the last twenty stay.
 
 The tests of the page need a Chromium, and `make check` fails without one. Put it there once, for each user that runs the checks on a machine:
 
