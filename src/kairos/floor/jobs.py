@@ -179,7 +179,7 @@ def finished(
     `left`: the stamp of a take the machine is over for, before any program of the job would start: it is not
     started there. A stamp of another take, which a newer one has replaced, changes nothing. `server`: what
     the machine saw on the server once a command had ended (`commands.looked`): with the result of that
-    command, or with a look it was asked for since (`phases._differs`)."""
+    command, or with a look it was asked for since (`looks.differs`)."""
     error = _cut_to(error, JOB_ERROR)  # kept with the job, and told with its session
     row = store.one('SELECT * FROM jobs WHERE id = ? AND machine = ?', job, name)
     if row is None:
