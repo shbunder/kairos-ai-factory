@@ -11,11 +11,11 @@ import re
 import uuid
 from typing import Any
 
-from kairos import asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
+from kairos import SILENT, asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
 from kairos.errors import Refused
 from kairos.floor import commands, phases, results
 from kairos.floor.ceilings import _check_day, _check_room
-from kairos.floor.machines import BEFORE, _kept, _see_branches, machines, one_machine
+from kairos.floor.machines import BEFORE, _kept, _see_branches, could_call, machines, one_machine, seen_again
 from kairos.floor.place import _add_session, _check_agent, _place_at, _placed, let_on
 from kairos.floor.rules import FREE, _count_wake, _plan_holds, why_not
 from kairos.floor.runs import _note_run
@@ -85,6 +85,7 @@ def hello(store: Store, name: str, told: Row) -> None:
     finished is offered again; who was at work goes on."""
     kept = _kept(told)
     with store.change():
+        seen_again(store, name)
         # It knows no word when it starts, so what it says now answers none.
         store.put(
             'machines', ('id',), id=name, seen=now(), report=kept, words_asked=[], words_answered=[]
@@ -190,6 +191,7 @@ def report(store: Store, name: str, told: Row) -> None:
         raise Refused(f'What this machine says of its sessions is a list of at most {SEEN}, and it is not.')
     with store.change():
         answers = before['words_asked'] if before else []  # it looked for these before it told this
+        seen_again(store, name)
         store.put('machines', ('id',), id=name, seen=now(), report=kept, words_answered=answers)
         if 'sessions' in told:
             looked = told.get('looked')
@@ -246,6 +248,8 @@ def _see_sessions(store: Store, name: str, seen: list[Row], looked: float) -> No
         store.tell(project, 'sessions')
 
 
+# The kind of the line a runner tells when it ended a program that stayed silent after its input was closed.
+SILENCED = 'silenced'
 SAID_LINE = 300  # signs of the last line of what a session said, in a list: its own page has the rest
 WAITING_SHOWN = 600  # signs of why a session waits or failed, in a list
 LISTED_ENDED = 20  # the last sessions that ended, a list shows as many as this ...
@@ -265,6 +269,39 @@ def _listed(one: Row) -> Row:
         'said': _cut_short(last[-1] if last else '', SAID_LINE),
         'waiting': _cut_short(one['waiting'], WAITING_SHOWN),
     }
+
+
+def stuck(store: Store, one: Row, every: list[Row]) -> Row | None:
+    """Why a session Kairos runs, at work, seems to hang, from what its runner last reported; None when it
+    does not. `gone`: its machine went off with it on it (`since`: when the machine was last seen); not while
+    the hub itself is back so shortly that the machine may not have called in yet. `silent`:
+    it said no line for SILENT seconds (`since`: its last line, its start, or when it came back to work after
+    a wait, a restart, work outside its machine, or a time its machine was off, whichever is latest). `last`:
+    the step its last line shows, begun at `last_at`. It may still run, as a long check does; no runner tells
+    when a step is over. One that waits for a person, or whose work goes on outside its machine, is never
+    named. Being named changes nothing by itself."""
+    if not one['ours'] or one['state'] != 'working' or one['away']:
+        return None
+    machine = next((m for m in every if m['id'] == one['machine']), None)
+    if machine is None or not machine['on']:
+        if not could_call(store):
+            return None
+        return {
+            'how': 'gone',
+            'since': machine['seen'] if machine else one['updated'],
+            'last': '',
+            'last_at': 0,
+        }
+    last = store.one(
+        'SELECT kind, text, at FROM session_log WHERE session = ? ORDER BY id DESC LIMIT 1', one['id']
+    )
+    since = max(one['started'], one['at_work'], last['at'] if last else 0.0)
+    if now() - since < SILENT:
+        return None
+    step = last if last and last['kind'] == 'tool' else {'text': '', 'at': 0}
+    return {
+        'how': 'silent', 'since': since, 'last': _cut_short(step['text'], SAID_LINE), 'last_at': step['at'],
+    }  # fmt: skip
 
 
 def _last_ended(store: Store, who: Who, base: str, project: str, since: float, ended: int) -> list[Row]:
@@ -305,7 +342,7 @@ def sessions(store: Store, who: Who, project: str = '', ended: int = 0, since: f
     ]
     if who.reads_only:  # a challenger sees its own session, and no words of any session, its own included
         return [{**_listed(one), 'said': ''} for one in shown if one['id'] == who.session]
-    return [_offer(_listed(one)) for one in shown]
+    return [{**_offer(_listed(one)), 'stuck': stuck(store, one, every)} for one in shown]
 
 
 def log(store: Store, who: Who, id: str) -> list[Row]:
@@ -320,8 +357,9 @@ def log(store: Store, who: Who, id: str) -> list[Row]:
 
 def one_session(store: Store, who: Who, id: str) -> Row:
     said = log(store, who, id)  # first: it says no to whoever may not see this session
-    one = _placed(store, crew.shown(store, crew.as_seen(who, session(store, id))), machines(store))
-    return {**_offer(one), 'log': said}
+    every = machines(store)
+    one = _placed(store, crew.shown(store, crew.as_seen(who, session(store, id))), every)
+    return {**_offer(one), 'log': said, 'stuck': stuck(store, one, every)}
 
 
 def _check_may_start(who: Who) -> None:
@@ -802,6 +840,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
     closing = False
     with store.change():
         one = session(store, id)  # an answer may have come in just now
+        was = one['state']
         _hear_signs(store, id, news)
         _hear_address(store, id, news)
         _hear_lines(store, one, news)
@@ -821,11 +860,12 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             state = 'working' if closing else state
         elif state == 'idle':
             state, waiting = _after_turn(store, one, news.get('given') or [])
-        if news.get('settled') and one['state'] not in OVER:
+        if news.get('settled') and one['state'] not in OVER and state not in OVER:
             one['state'] = state  # also when it was held: it is at work already, place or not
         state, waiting = _may_go_on(store, one, state, waiting)
         if state and state not in OVER and one['state'] not in OVER:  # late news wakes nobody
-            store.set('sessions', {'id': id}, state=state, waiting=waiting)
+            back = {'at_work': now()} if state == 'working' and was != 'working' else {}
+            store.set('sessions', {'id': id}, state=state, waiting=waiting, **back)
         cost = one['cost'] + _hear_costs(store, one, news)
         at = one['updated'] if one['state'] == 'held' else now()  # it keeps its turn in the line
         folder = _named(news.get('folder'), FOLDER) or one['folder']
@@ -872,6 +912,9 @@ def _hear_lines(store: Store, one: Row, news: Row) -> None:
 
 def _hear_line(store: Store, one: Row, kind: str, text: str, mark: str = '') -> None:
     _log(store, one['id'], kind, text, mark=mark)  # cut to LOG there, and it says so
+    # Its runner ended its program, silent after its input was closed: its ticket says so.
+    if kind == SILENCED and one['project'] and one['ticket']:
+        tickets.note(store, one['project'], one['ticket'], SILENCED, _cut_to(text, LOG), _itself(one))
     if kind == 'said':
         if one['role'] == crew.CHALLENGER:  # its findings are all its words, not only the last line
             so_far = store.one('SELECT said FROM sessions WHERE id = ?', one['id'])['said']
@@ -904,7 +947,8 @@ def _hear_away(store: Store, one: Row, news: Row) -> str:
     """Whether its work goes on outside its machine. While it does, no turn of it is over. Answers the state
     the news tells of."""
     away = bool(news.get('away', one['away'])) and one['state'] not in OVER
-    store.set('sessions', {'id': one['id']}, away=away)
+    back = {'at_work': now()} if one['away'] and not away else {}  # the time outside is no silence
+    store.set('sessions', {'id': one['id']}, away=away, **back)
     state = _named(news.get('state'), NAME)
     return 'working' if away and state in ('turn', 'idle') else state
 
