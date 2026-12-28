@@ -85,6 +85,9 @@ class ClaudeCloud(ClaudeCode):
     id = 'claude-cloud'
     far = True
     place = "Claude's cloud"
+    # What a session there has, as seen in one (docs/another-agent.md, "What Claude's cloud has"). A ticket
+    # whose needs are all here may go there; one with another need runs on a machine that has it.
+    has = ('linux', 'node', 'uv', 'browser')
     # Whether a start with `--cloud` hands `--effort` on is not documented (2.1.354), and a start would not
     # say so. So none is offered or given here, and the page says that.
     offers: ClassVar[Row] = {**ClaudeCode.offers, 'efforts': []}
