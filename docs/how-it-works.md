@@ -138,6 +138,9 @@ Kairos picks the machine of every session. Only the owner asks for one, and only
 on the bar changes the two projects beside it, and the number in a project's row moves the others in proportion. A
 free place goes to the project furthest below its share; one with no work that fits leaves it to the others. A
 project at 0% is paused: nothing starts there by itself until *Resume* gives it an equal part.
+What a project used is what its sessions cost, halved for every three days since. A session that began before 23
+December 2026 may have been counted too high, so there it counts for no more than sessions of its role usually cost
+since; the session itself still shows the cost that was kept (`_cost` in `src/kairos/floor/handout.py`).
 
 Each time a place is free, Kairos goes through these steps in order, and the first that decides it stands
 (`src/kairos/floor/place.py`):
@@ -266,7 +269,9 @@ silence counts from the answer. The session is then over, or failed when it was 
 
 The orchestrator is a Claude Code session with its own role: one per project, with one log. Only the owner talks to
 it, in the chat beside the page. Its program is closed after half an hour of quiet, and a message wakes it again
-(`ASLEEP` in `src/kairos/runner/run.py`).
+(`ASLEEP` in `src/kairos/runner/run.py`). Claude Code shortens its talk
+well before it would for another agent, because every step reads the whole talk again (`LEAD_WINDOW` in
+`src/kairos/runner/agents/claude_code.py`).
 
 It never takes a ticket itself (`src/kairos/tickets_claim.py`). It never starts or wakes a session on a ticket that
 is for a person. It cannot change the project's settings, the roles or `how-we-work`, and it cannot be on the Horae
@@ -405,7 +410,9 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   that a commit just pushed is seen first. The failures still count, so the third one goes to the orchestrator.
   An agent's result counts for the commit its folder had when its last turn ended, as its runner says it then, also
   when the machines have not reported that push yet. The runner names the commits it builds on too: the branch at
-  one of those is only behind. At any other commit somebody else pushed, and the result is void.
+  one of those is only behind. At any other commit somebody else pushed, and the result is void. This holds for
+  an agent that is the last step of its phase too, as a review: its ticket does not go on with a commit that no
+  step of the phase saw.
 - **Each command step** runs on a machine of its own, with the exact commit the step before it passed on: the runner
   checks that commit out, so the next machine judges what the last one did.
 - **Could not run**: tried again after 1, 5 and 15 minutes, three times at most; then it is handed to the

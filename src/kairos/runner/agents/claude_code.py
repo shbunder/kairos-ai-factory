@@ -31,6 +31,9 @@ from kairos.store import Row
 # needs it, so it is imported where a challenger is set up, not here: the cloud's program imports this module
 # and starts once for each words, and must not pay for it each time.
 READ_ONLY = 'Read,Glob,Grep,WebSearch,WebFetch,ToolSearch'
+# How much of its talk a lead holds, in tokens: it runs for days, and reads all of it again at each step. What
+# must last is in tickets and documents. Claude Code shortens the talk about 33,000 before this (2.1.354).
+LEAD_WINDOW = '150000'
 # A challenger has no tool of Claude Code's own: no file, shell or web tool. Its files come from one MCP
 # server, which serves one commit of the repository and nothing else (see reading.py). "" is none.
 CHALLENGER_TOOLS = ''
@@ -88,7 +91,7 @@ class ClaudeCode:
         if order.most_cost:
             command += ['--max-budget-usd', f'{order.most_cost:.2f}']
         if order.lead:
-            command += ['--tools', READ_ONLY]
+            command += ['--tools', READ_ONLY, '--autocompact', LEAD_WINDOW]
         if order.reads_only:
             command += ['--tools', CHALLENGER_TOOLS]
         if model := order.model or machine_model(order.environment):

@@ -35,7 +35,7 @@ FLOW = {'building': {'steps': [{'kind': 'agent'}, CHECK], 'back': 'building'}}
 OLD, NEW, LATER, FIRST = 'b1e7bf4a' * 5, 'a0811ed7' * 5, 'c0ffee00' * 5, 'f1257000' * 5
 
 
-def _project(store: Store) -> None:
+def _project(store: Store, workers: dict[str, str] | None = None) -> None:
     sessions.hello(store, 'box', {**BOX, 'protocol': PROTOCOL, 'repos': ALLOWS})
     projects.update(
         store,
@@ -45,7 +45,7 @@ def _project(store: Store) -> None:
             'states': STATES,
             'coordinator': True,
             'phases': FLOW,
-            'workers': {'building': 'builder'},
+            'workers': workers or {'building': 'builder'},
             'lands': False,
         },
     )
@@ -225,3 +225,71 @@ def test_a_second_machine_that_has_not_fetched_the_push_yet_does_not_make_the_st
     )  # fmt: skip
     store.set('machines', {'id': 'shed'}, seen=now() + 1)
     assert phases.progress_of(store, 'thing', 'T-1', 'building')['at'] == 1
+
+
+# KAI-380: an agent that is the last step of its phase. Its result moves the ticket on at once, so a newer
+# commit it did not see must hold it there.
+ALONE = {
+    'building': {'steps': [{'kind': 'agent'}], 'back': 'building'},
+    'built': {'steps': [{'kind': 'agent'}], 'back': 'building'},
+}
+
+
+def _alone(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(FLOW, 'building', ALONE['building'])
+    monkeypatch.setitem(FLOW, 'built', ALONE['built'])
+    _project(store, {'building': 'builder', 'built': 'reviewer'})
+
+
+def _state(store: Store) -> str:
+    return str(tickets.get(store, 'thing', 'T-1')['state'])
+
+
+def _held_by(store: Store, role: str, commit: str, newer: str) -> None:
+    """The ticket stays, and the board says which newer commit holds it and what happens next."""
+    phases.tick(store)
+    wish = Wish(tickets.get(store, 'thing', 'T-1'), KAIROS, role)
+    why = rules.why_not(Scene(store, 'thing'), wish)
+    assert why is not None and why.rule == rules.LEFT_UNDONE
+    assert commit[:7] in why.text and newer[:7] in why.text and 'void' in why.text
+    assert 'owner or the orchestrator starts' in why.text
+
+
+def test_an_agent_that_is_the_last_step_does_not_move_its_ticket_past_a_newer_commit(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _alone(store, monkeypatch)
+    _seen(store, OLD)
+    _build(store, NEW, meanwhile=LATER)  # somebody else pushes while the builder works on NEW
+    assert _state(store) == 'building'
+    _held_by(store, 'builder', NEW, LATER)
+
+
+def test_a_commit_pushed_during_the_review_does_not_reach_the_landing_unreviewed(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _alone(store, monkeypatch)
+    _seen(store, NEW)
+    store.set('tickets', {'project': 'thing', 'key': 'T-1'}, state='built')
+    # The reviewer reviews NEW; meanwhile somebody pushes LATER to the branch.
+    _build(store, NEW, meanwhile=LATER, past=(NEW, OLD))
+    assert _state(store) == 'built'
+    _held_by(store, 'reviewer', NEW, LATER)
+
+
+def test_an_agent_that_is_the_last_step_and_whose_push_is_not_reported_yet_still_passes(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _alone(store, monkeypatch)
+    _seen(store, OLD)
+    _build(store, NEW)  # the machine still names OLD, which NEW builds on
+    assert _state(store) == 'built'
+
+
+def test_an_agent_that_is_the_last_step_on_the_commit_the_machines_see_passes(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _alone(store, monkeypatch)
+    _seen(store, OLD)
+    _build(store, NEW, meanwhile=NEW)
+    assert _state(store) == 'built'
