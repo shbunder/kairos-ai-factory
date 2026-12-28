@@ -255,9 +255,23 @@ def chromium(tmp_path_factory: pytest.TempPathFactory) -> Generator[Chromium]:
     one.close()
 
 
+@pytest.fixture(scope='session')
+def empty_database(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The database that Kairos itself makes in a new folder, made once for each test process: making it takes
+    longer than most tests, and it is the same each time (KAI-361)."""
+    folder = tmp_path_factory.mktemp('empty')
+    Store(folder).close()  # closed: all of it is in this one file
+    return folder / 'kairos.sqlite'
+
+
 @pytest.fixture
-def store(tmp_path: Path) -> Generator[Store]:
-    one = Store(tmp_path / 'data')
+def store(tmp_path: Path, empty_database: Path) -> Generator[Store]:
+    """The database of a hub that is new, opened as the hub opens it. How a new one is made is held by the
+    tests that open a `Store` on an empty folder themselves, as those of test_database_version.py."""
+    data = tmp_path / 'data'
+    data.mkdir(mode=0o700)
+    shutil.copy(empty_database, data)
+    one = Store(data)
     yield one
     one.close()
 
