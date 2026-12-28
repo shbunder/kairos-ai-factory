@@ -5,7 +5,7 @@ import { Machines } from './home.js';
 import { Schedule } from './schedule.js';
 import { Pages } from './screens.js';
 import { NewKey } from './connect.js';
-import { programs } from './places.js';
+import { programs, outsidePlaces } from './places.js';
 import { SUPPORTED, turnOn, turnOff } from './push.js';
 import { FlowSetup } from './flow.js';
 
@@ -47,6 +47,17 @@ function Invite({ close }) {
     <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!p.address.trim() || !p.name.trim()}>Invite</button></div><//>`;
 }
 
+// How many sessions work at once in a place outside the machines, through all machines
+// together. Shown once a machine that is on offers such a place. Saved when the number is changed.
+function OutsidePlaces({ machines, places }) {
+  const where = outsidePlaces(machines);
+  const [n, setN] = useState(places);
+  useEffect(() => setN(places), [places]);
+  if (!where.length) return null;
+  const save = async (value) => { if (Number.isInteger(value) && value !== places && await act('PUT', 'outside-places', { places: value })) toast.say('Saved'); };
+  return html`<div class="row outside-places" style="margin-top:12px;max-width:70ch"><label class="grow" for="outside-places">Sessions at once in ${where.join(', ')}<br /><small class="dim">A worker you let work there goes there first. A machine takes what needs it, and what does not fit there.</small></label><input id="outside-places" class="field" type="number" min="0" max="100" step="1" style="width:80px" value=${n} onInput=${(e) => setN(Number(e.target.value))} onChange=${(e) => save(Number(e.target.value))} /></div>`;
+}
+
 // What ending a key does, asked before it ends.
 const ending = (k) => k.kind !== 'owner' ? `End the key for ${k.name}? Whatever uses it stops working at once.`
   : k.here ? `End the key ${k.name}? This browser is signed in with it. To sign in again you need another key of yours.`
@@ -74,6 +85,7 @@ export function Settings({ overview, look, setLook }) {
     ${owner && html`<${People} projects=${overview.projects} />
     <section class="sec"><h2>Machines</h2>
       ${overview.machines.length ? html`<${Machines} machines=${overview.machines} plans=${overview.plans} kairos=${overview.version} />` : html`<p class="dim">Work happens on your own machines, under your own Claude sign-in. Each one calls the factory; the factory never calls a machine.</p>`}
+      <${OutsidePlaces} machines=${overview.machines} places=${overview.outside_places} />
       ${overview.version && html`<p class="faint" style="font-size:12px;margin-top:12px">The factory runs Kairos ${overview.version}. A machine gets work only with that same version.</p>`}</section>
 `}
     ${makes && html`<section class="sec"><h2>Claude Code</h2><p class="dim" style="max-width:70ch">With the Kairos plugin, every Claude session you open yourself can read and change tickets and documents too${owner ? ', and can bring a new project in' : ', in the projects you are a member of. It shows here under your name'}.</p>

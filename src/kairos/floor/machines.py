@@ -301,6 +301,22 @@ def _is_where(value: Any) -> bool:
     )
 
 
+def _shape_far_has(value: Any) -> bool:
+    """Per coding agent that works outside the machine: the needs that place has, as plain words."""
+    return type(value) is dict and all(type(k) is str and _shape_names(v) for k, v in value.items())
+
+
+def _is_far_has(value: Any) -> bool:
+    return (
+        _shape_far_has(value)
+        and len(value) <= MANY
+        and all(
+            _fits(k, NAME) and len(v) <= needs.MOST and all(_fits(w, NAME) for w in v)
+            for k, v in value.items()
+        )
+    )
+
+
 # As whom a machine's sessions run. Any other word is no answer: it is left out, and the page says
 # that it is not known. The owner is told the word the runner said. Anybody else is told the word of their own
 # (`person`), so that "you" is never said to someone who is not the owner.
@@ -325,6 +341,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'agents': _is_names,
     'has': lambda v: _shape_names(v) and len(v) <= needs.TOTAL and all(_fits(w, NAME) for w in v),
     'where': _is_where,
+    'far_has': _is_far_has,
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,
     'plan': _sized(_is_plan, LINES),
@@ -351,6 +368,7 @@ _SHAPE: dict[str, Callable[[Any], bool]] = {
     'agents': _shape_names,
     'has': _shape_names,
     'where': _shape_where,
+    'far_has': _shape_far_has,
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,
     'plan': _is_plan,

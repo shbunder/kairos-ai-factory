@@ -30,10 +30,15 @@ export const labelOf = (machines, machine, agent) => {
 export const HORAE_DEFAULT = 'Kairos picks one that is on and takes the project';
 
 // The first page's words for the sessions at work in a place outside their machine, now: '' when none is. Each
-// place is named once, as the session shows it, without the machine it goes through.
-export const outsideWords = (sessions) => {
+// place is named once, as the session shows it, without the machine it goes through. `room`: how many the owner
+// lets work there at once, said beside the count when it is known.
+export const outsideWords = (sessions, room) => {
   const outside = sessions.filter((s) => s.place);
   if (!outside.length) return '';
   const where = [...new Set(outside.map((s) => s.place.replace(/, through .*$/, '')))].join(', ');
-  return `${outside.length} ${outside.length === 1 ? 'session is' : 'sessions are'} in ${where}. `;
+  const most = Number.isInteger(room) ? `, of ${room} at once` : '';
+  return `${outside.length} ${outside.length === 1 ? 'session is' : 'sessions are'} in ${where}${most}. `;
 };
+
+// The places outside the machines that some machine that is on offers, each named once.
+export const outsidePlaces = (machines) => [...new Set(machines.filter((m) => m.on).flatMap((m) => Object.values(m.report?.where || {}).filter((w) => w.far).map((w) => w.place)))];

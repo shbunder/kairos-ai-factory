@@ -67,6 +67,7 @@ class CodingAgent(Protocol):
     id: str
     far: bool  # it works outside this machine, and goes on there when its program here ends
     place: str  # with `far`: what that place is called, for the owner; '' when it works on this machine
+    has: tuple[str, ...]  # with `far`: the needs that place has, as plain words (see kairos.needs)
 
     def there(self) -> bool:
         """Is it installed on this machine?"""

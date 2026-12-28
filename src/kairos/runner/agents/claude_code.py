@@ -50,6 +50,7 @@ class ClaudeCode:
     id = 'claude-code'
     far = False
     place = ''
+    has: tuple[str, ...] = ()  # on this machine, its runner looks for each need itself
 
     def there(self) -> bool:
         return shutil.which('claude') is not None

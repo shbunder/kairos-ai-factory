@@ -85,6 +85,9 @@ class ClaudeCloud(ClaudeCode):
     id = 'claude-cloud'
     far = True
     place = "Claude's cloud"
+    # What a session there has, as seen in one (docs/another-agent.md, "What Claude's cloud has"). A ticket
+    # whose needs are all here may go there; one with another need runs on a machine that has it.
+    has = ('linux', 'node', 'uv', 'browser')
     look = 45.0  # seconds between two looks at a session that is at work
 
     def there(self) -> bool:

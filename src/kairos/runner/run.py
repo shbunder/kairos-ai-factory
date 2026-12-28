@@ -814,6 +814,8 @@ class Runner:
             'agents': sorted(offered),
             # Each coding agent: whether it works outside this machine, and what that place is called.
             'where': {k: {'far': a.far, 'place': a.place} for k, a in offered.items()},
+            # Each one that works outside this machine: the needs that place has. A hub from before drops it.
+            'far_has': {k: list(getattr(a, 'has', ())) for k, a in offered.items() if a.far},
             'repos': list(self.config.repos),  # so that the hub gives it nothing it would refuse
             # Which of the needs the factory names this machine has: its system, or a program on the path of
             # its sessions. Only looked for, never run.

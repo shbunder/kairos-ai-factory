@@ -8,7 +8,7 @@ from kairos import crew, projects, shares, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import phases, results
 from kairos.floor.machines import machines, one_machine
-from kairos.floor.place import _needs_of, _place, keep_by, only_place
+from kairos.floor.place import _far, _needs_of, _place, _place_at, keep_by, only_place
 from kairos.floor.scene import Reason, Scene, Wish, _ticket_full
 from kairos.floor.shared import AT_WORK, DAY, MISSING, OVER, PAUSES, RAISE, RETRIES, RETRY_PASSES
 from kairos.floor.words import _role_for, _worker, role_text
@@ -114,7 +114,9 @@ def _ticket_that_wants(store: Store, place: str, reviews_only: bool) -> tuple[st
             role = _role_for(here.settings, ticket)
             if (reviews_only and role in builders) or not _could_start(here, ticket):
                 continue
-            if _place(here, Wish(ticket, KAIROS, role))[0] == place:
+            there, agent, _, _ = _place_at(here, Wish(ticket, KAIROS, role))
+            # A ticket that goes to a place outside the machine takes no place of it.
+            if there == place and not _far(one_machine(store, place), agent):
                 return ticket['key'], project, one_machine(store, place)['name']
     return None
 

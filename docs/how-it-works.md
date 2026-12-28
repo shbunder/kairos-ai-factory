@@ -143,17 +143,31 @@ Each time a place is free, Kairos goes through these steps in order, and the fir
 (`src/kairos/floor/place.py`):
 
 1. **Asked for.** A session the owner starts by hand on a named machine goes there, or does not start.
-2. **Fits.** The machine is on, takes the project's repository, has the agent, and has every need of the ticket.
-3. **Not kept.** A machine is kept for open work that only it can do, while Kairos would start that work there by
+2. **Only on a machine.** Commands of a phase, the orchestrator, a challenge and a session on the schedule run on a
+   machine, as does every worker the owner did not allow in a place outside the machines.
+3. **Where its work is.** For a worker allowed outside: work that stands on one machine only, in no commit or in
+   commits that are not pushed, goes to that machine (`held_on`).
+4. **What only a machine has.** A ticket that needs what the place outside lacks, such as `xcodebuild`, `macos` or
+   `docker`, goes to a machine that has it. So does a ticket whose start failed twice there (`CLOUD_TRIES`).
+5. **Outside first.** Every other builder and reviewer goes to a place outside the machines, such as Claude's cloud,
+   while it has a free place.
+6. **Then a machine, at once.** When that place is full, or no machine that is on offers it, a machine with a free
+   place takes it. Nothing waits for the place outside while a machine is free.
+
+So machines keep their places for commands and for what only they can do. A machine is then chosen thus:
+
+1. **Fits.** The machine is on, takes the project's repository, has the agent, and has every need of the ticket.
+2. **Not kept.** A machine is kept for open work that only it can do, while Kairos would start that work there by
    itself if a place were free (`_kept_for`, `src/kairos/floor/rules.py`). Work that waits for another ticket, for a
    person, or for the owner or the orchestrator to start it keeps no machine.
-4. **Own before outside.** A machine that runs the agent itself comes before one that runs it outside, such as
+3. **Own before outside.** A machine that runs the agent itself comes before one that runs it outside, such as
    Claude's cloud through that machine.
-5. **Most free.** Then the machine with the most free places. A tie keeps the machines in name order.
+4. **Most free.** Then the machine with the most free places. A tie keeps the machines in name order.
 
-Each choice or wait is one sentence on the ticket: *Runs on the Mac: it needs xcodebuild.*, or *Waits for
-the Mac: it needs xcodebuild, and both places there are taken.*
-A session in a place outside its machine says so on the ticket: *Runs in Claude's cloud, through bunderserver.*
+Each choice or wait is one sentence on the ticket that says why: *Runs in Claude's cloud, through bunderserver: work
+goes there first.*, *Runs on the Mac: it needs xcodebuild, and Claude's cloud does not have all of it.*, *Runs on
+the Mac: it failed to start in Claude's cloud 2 times.*, or *Waits for the Mac: it needs xcodebuild, and both
+places there are taken.*
 
 **Needs** are plain words: a system (`linux`, `macos`) or a program on the path (`xcodebuild`). An area of the
 project can have needs, and its tickets take them over. A machine only looks for a program and never runs it
@@ -167,14 +181,16 @@ is any machine (`_check_says_where` in `src/kairos/tickets_move.py`).
 
 **A place outside a machine**, such as Claude's cloud, is a place an agent runs through a machine that offers it.
 The owner allows it per worker: *May also work in Claude's cloud*, `cloud` in the agent's settings, off by default.
-Only then, and only when no machine has a free place for the worker, does Kairos choose such a place: the one
-through the machine with the most free places there. The owner does not choose it otherwise. A session there
-takes no place of its machine. Each such place takes `OUTSIDE` sessions at once, in `src/kairos/floor/scene.py`.
-A ticket with needs never goes there, since such a place has none of the machine's programs, and the ticket says
-why. A session there has none of the factory's tools and cannot ask for permission, so the orchestrator, a challenge
-and a session on a schedule never go there. Its cost is not known: it shows as *cost not known*, and counts in the
-shares of the projects with the usual cost of its project. Its details are at the top of
-`src/kairos/runner/agents/claude_cloud.py`.
+Only then does Kairos choose such a place, and then first, by the steps above: through the first machine, in name
+order, that offers it. A session there takes no place of its machine. Such a place takes 8 sessions at once, through
+all machines together, unless the owner sets another number on the Settings page, under Machines (0 sends none
+there; `outside_room` in `src/kairos/floor/scene.py`). The machine's runner says what the place has, as it says what
+the machine has: Claude's cloud has `linux`, `node`, `uv` and `browser` (`far_has` in its report;
+`docs/another-agent.md`, *What Claude's cloud has*). A ticket whose needs are all among those may go there; one with
+another need runs on a machine, and the ticket says why. A session there has none of the factory's tools and cannot
+ask for permission, so the orchestrator, a challenge and a session on a schedule never go there. Its cost is not
+known: it shows as *cost not known*, and counts in the shares of the projects with the usual cost of its project.
+Its details are at the top of `src/kairos/runner/agents/claude_cloud.py`.
 
 The orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
 runs its own program, never a place outside it.
@@ -183,7 +199,8 @@ is after the builder hands in its result. Kairos moves it only by the steps of i
 old rules, until its change-over, keeps the agents' own moves as they were: the agent moves its ticket, and its role
 text says so (`src/kairos/roles/old_rules/`, KAI-337). Kairos then starts no second builder on it by itself:
 the owner or the orchestrator does (`_left_undone`, `src/kairos/floor/rules.py`).
-The first page says how many sessions work in a place outside a machine now, beside the count of those at work.
+The first page says how many sessions work in a place outside a machine now, and how many may at once, beside the
+count of those at work.
 
 ## Yesterday, on the first page
 
