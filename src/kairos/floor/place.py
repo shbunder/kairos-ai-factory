@@ -14,7 +14,7 @@ tests/test_where_runs.py.
 from collections.abc import Callable
 from dataclasses import replace
 
-from kairos import asks, crew, hearing, needs, projects
+from kairos import asks, catalogue, crew, hearing, needs, projects
 from kairos.errors import Refused
 from kairos.floor.machines import has_answered, machines, one_machine
 from kairos.floor.scene import OUTSIDE, Reason, Scene, Wish, _agent_full, _outside_used, _room, _takes
@@ -256,8 +256,10 @@ def _place_at(here: Scene, wish: Wish) -> tuple[str, str, Reason | None, str]:
 
 
 def _needs_of(here: Scene, wish: Wish) -> tuple[str, ...]:
-    """What the machine of a session must have: the needs of its ticket. A session on a schedule has none."""
-    if wish.line is not None or not wish.ticket.get('key'):
+    """What the machine of a session must have: the needs of its ticket, or of the job of its line."""
+    if wish.line is not None:
+        return catalogue.needs_of(wish.line)
+    if not wish.ticket.get('key'):
         return ()
     return tuple(needs.of(here.settings, wish.ticket))
 
@@ -467,6 +469,17 @@ def _add_session(
         branch=branch, people=list(who.people), lead_of='' if lead else None, started=now(), updated=now(),
         agent=agent, costed=0 if outside else 1,
     )  # fmt: skip
+
+
+def lacking(store: Store, project: Row, words: tuple[str, ...]) -> str:
+    """Why no machine of this project can do work with these needs, whether it is on now or not. '' when one
+    can."""
+    mine = [m for m in machines(store) if _takes(m, project['repo'])]
+    if not words or any(_has(m, words) for m in mine):
+        return ''
+    if _still_asked(mine, words):
+        return f'The machines are being asked whether they have {_said_needs(words)}. Look again in a minute.'
+    return f'It needs {_said_needs(words)}, and no machine of this project has that.'
 
 
 def tell_needs(store: Store) -> None:
