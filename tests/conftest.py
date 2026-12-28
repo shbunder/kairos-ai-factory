@@ -442,7 +442,9 @@ class Floor:
         return until(lambda: (one := self.session(id))['state'] == state and one)
 
     def started(self) -> list[Row]:
-        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        """What each made-up agent wrote as it began. A line without its end is still being written: not yet."""
+        lines = self.log.read_text().splitlines(keepends=True) if self.log.exists() else []
+        return [json.loads(line) for line in lines if line.endswith('\n')]
 
     def lines(self, id: str) -> list[str]:
         return [line['text'] for line in sessions.log(self.store, OWNER, id)]
