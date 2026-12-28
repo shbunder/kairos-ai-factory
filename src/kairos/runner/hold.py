@@ -7,6 +7,7 @@ the runner holds nothing.
 """
 
 import fcntl
+import math
 import os
 import threading
 import time
@@ -32,9 +33,9 @@ UNUSABLE = (
 
 def hold(root: Path, wait: float | None = None, stop: threading.Event | None = None) -> IO[str]:
     """The lock of `root`, kept until the returned file is closed or the process ends. When another runner
-    that is alive holds it, this says so once, waits `wait` seconds (`WAIT` when not given), then refuses
-    with one sentence. A set `stop` ends the wait at once, with the same refusal. Nothing else in `root` is
-    touched by it."""
+    that is alive holds it, this says so once, waits `wait` seconds (`WAIT` when not given; `math.inf`
+    waits until it is free), then refuses with one sentence. A set `stop` ends the wait at once, with the
+    same refusal. Nothing else in `root` is touched by it."""
     wait = WAIT if wait is None else wait
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -50,11 +51,12 @@ def hold(root: Path, wait: float | None = None, stop: threading.Event | None = N
             return file
         except BlockingIOError:
             if not said:
-                print(
-                    f'kairos: Another runner holds this folder. This one waits up to {wait:g} seconds '
-                    'for it to end, then does not start.',
-                    flush=True,
+                how = (
+                    'waits for it to end, and starts then'
+                    if math.isinf(wait)
+                    else f'waits up to {wait:g} seconds for it to end, then does not start'
                 )
+                print(f'kairos: Another runner holds this folder. This one {how}.', flush=True)
                 said = True
             if (stop is not None and stop.is_set()) or time.monotonic() >= until:
                 file.close()
