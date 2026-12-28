@@ -248,6 +248,19 @@ the page puts Stop and Message beside it, and the orchestrator is told once. A p
 closed is ended by its runner, and its ticket says so. One whose permission question is open is not ended, and its
 silence counts from the answer. The session is then over, or failed when it was in a turn.
 
+What a session started ends with the session (`src/kairos/runner/programs.py`). While a session is open, its runner
+follows every program that comes from its agent: a child of one of them, or one in a group or a session one of them
+leads. That still holds once a program has lost its parent, or has a group of its own. On Linux the session's id is in
+the environment of each of its programs too, and that is read; a Mac shows no program's environment to another, so
+there only what was followed counts. When the hub says the session is over, what is still alive of it is asked to end,
+and after 10 seconds whatever is left is ended. The session's log names each program. A session that only waits, for
+an answer or for its next words, keeps its programs; one that is woken after it was over starts what it needs again. A
+program in the session's folder that began while the session was open, but that nothing shows to be its own, goes on,
+and the log names it. Nothing else is ended: not the runner, not a program of the owner or of another session, not a
+command of a project (a landing), and not a session in Claude's cloud. While an install holds the machine, nothing is
+ended. The programs followed and the hub's word that the session is over are kept in its notes, so a runner that
+starts ends what the one before it did not get to.
+
 ## The orchestrator
 
 The orchestrator is a Claude Code session with its own role: one per project, with one log. Only the owner talks to

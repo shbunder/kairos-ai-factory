@@ -18,6 +18,7 @@ from kairos import SILENT
 from kairos.runner.agents import CodingAgent, Heard, Order
 from kairos.runner.approve import LONGEST
 from kairos.runner.machine import ask
+from kairos.runner.programs import MARK
 from kairos.store import Row
 
 CRASH = 'crash'  # the reason of a program that ended by itself with no reason known (see floor/shared.py)
@@ -111,7 +112,7 @@ class Running:
             self._process = subprocess.Popen(
                 agent.command(order),
                 cwd=order.folder,
-                env=agent.environment(order),
+                env=_marked(agent, order),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=errors,
@@ -141,6 +142,10 @@ class Running:
                 if not getattr(self.agent, 'far', False):
                     news['commit'] = past[0]
         return self._tell(id, news)
+
+    @property
+    def pid(self) -> int:
+        return self._process.pid
 
     @property
     def alive(self) -> bool:
@@ -490,6 +495,13 @@ class Running:
             )
         elif lost.get('lost') or (took and not self._stopped):
             self.tell(self.id, {'took': took, **lost})
+
+
+def _marked(agent: CodingAgent, order: Order) -> dict[str, str]:
+    """What the agent is given, and the session's id that every program it starts inherits (programs.MARK).
+    Not for an agent whose work goes on elsewhere: nothing of it is ended here."""
+    given = agent.environment(order)
+    return given if agent.far else {**given, MARK: order.session}
 
 
 def _pending_of(file: Path) -> list[Given]:

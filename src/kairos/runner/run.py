@@ -18,7 +18,7 @@ import httpx
 from kairos import PROTOCOL, __version__, needs
 from kairos.errors import Refused
 from kairos.projects import repo_key
-from kairos.runner import command, installing, machine, reading
+from kairos.runner import command, installing, machine, programs, reading
 from kairos.runner.agents import CodingAgent, Order, agents
 from kairos.runner.config import KEY, Config, holds_key
 from kairos.runner.hold import hold
@@ -26,6 +26,7 @@ from kairos.runner.session import Running, end_left_behind
 from kairos.runner.workspace import Workspaces, git_dir_of
 from kairos.store import Row
 
+OVER = ('ended', 'failed')  # what the hub answers for a session that is over
 REPORT = 15.0
 REPORT_PAUSE = 1.0  # a command's outcome the hub did not hear is sent again after this, doubling to a minute
 # The kinds of work that start a program or words to one: none starts while an install holds the machine.
@@ -229,6 +230,8 @@ class Runner:
         self.agents = {k: a for k, a in known.items() if k in config.agents and a.there()}
         self.spaces = Workspaces(config.root, config.rewrite, config.copy)
         self.running: dict[str, Running] = {}
+        # What each session started, so that it ends with the session (programs.py).
+        self.follow = programs.Follow(config.root, self._log_line)
         # Under it no program starts once `over` is set, and none is missed when it is: see `_program`.
         self._ending = threading.Lock()
         self._kinds = {
@@ -317,7 +320,10 @@ class Runner:
         news = _merged(self._take_standing(session), news)
         for pause in TELLS:
             try:
-                return self.post(f'sessions/{session}', news, shaped=has_state)['state']
+                state = self.post(f'sessions/{session}', news, shaped=has_state)['state']
+                if state in OVER:  # what it left running ends now
+                    self.follow.over(session, self.config.root / 'sessions' / session)
+                return state
             except (httpx.TransportError, httpx.HTTPStatusError, Refused) as problem:
                 if not self._tried_again(problem):
                     return ''
@@ -325,6 +331,12 @@ class Runner:
                     break
         self._keep_standing(session, news)
         return ''
+
+    def _log_line(self, session: str, text: str) -> None:
+        """A sentence in the log of a session, and in the runner's own. In a thread: the hub may be away."""
+        say(f'session {session}: {text}')
+        news = {'lines': [{'kind': 'trouble', 'text': text}]}
+        threading.Thread(target=self.tell, args=(session, news), daemon=True).start()
 
     def _take_standing(self, session: str) -> Row:
         with self._standing_lock:
@@ -747,7 +759,11 @@ class Runner:
             if self.over.is_set():
                 raise Leave()
             running = self.running[id] = start()
-            return running
+        if not running.agent.far:  # a session in Claude's cloud goes on there: nothing of it is followed
+            self.follow.begin(
+                id, running.pid, lambda: running.gone, running.order.notes, running.order.folder
+            )
+        return running
 
     def _folder(self, job: Row, scheduled: bool) -> Path:
         space = job['project']
@@ -963,6 +979,7 @@ class Runner:
         for notes in (self.config.root / 'sessions').glob('*'):
             if notes.is_dir():  # Finder on a Mac leaves a file of its own in a folder that was opened
                 end_left_behind(notes)
+        self.follow.left_over()  # what the sessions over left running: once their agents are gone
         self.spaces.throw_all_away(self._commands_held())
 
     def run(self) -> None:
@@ -1001,6 +1018,7 @@ class Runner:
         say(f'{self.about()["name"]} is at work for {self.config.address}')
         for loop in (self.watch, self.work):
             threading.Thread(target=loop, daemon=True).start()
+        threading.Thread(target=self.follow.loop, args=(self.over,), daemon=True).start()
         self.over.wait()
         self._let_go()
         with self._ending:  # from here no program starts, so this is every one of them

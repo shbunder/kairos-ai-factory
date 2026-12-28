@@ -11,6 +11,7 @@ branch it finds; `-p --cloud <id>` sends it words; `--teleport` shows a copy and
 Files beside the log change how it behaves while they are there: `held` (a start does not go on),
 `refuses` (no start), `deaf` (no words arrive), `blind` (no copy is made), `busy` (no turn is over yet),
 `lingers` (once its input is closed it stays until the file is gone: a program still ending).
+`please leave a program` leaves one running when its command is over, in FAKE_LEFT (tests/left_behind.py).
 """
 
 import contextlib
@@ -244,7 +245,21 @@ def factory_talk(text: str) -> bool:
     return True
 
 
-def answer(text: str, turn: int) -> None:
+def leave_a_program() -> None:
+    """As a command that starts a program in the background and runs beside it a while: Claude Code runs a
+    command in a session of its own. The program stays when the command is over (left_behind.py)."""
+    session = option('--resume') or option('--session-id')
+    note = Path(os.environ['FAKE_LEFT']) / session
+    script = Path(__file__).with_name('left_behind.py')
+    linger = os.environ.get('FAKE_LINGER', '2')
+    command = [sys.executable, str(script), str(note), linger]
+    quiet = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
+    subprocess.run(command, start_new_session=True, check=True, timeout=60, **quiet)  # its output: not ours
+
+
+def answer(text: str, turn: int) -> None:  # noqa: C901 - one word each
+    if 'please leave a program' in text:
+        leave_a_program()
     if 'please crash' in text:
         sys.exit('out of memory')
     if 'please stop a part' in text:
