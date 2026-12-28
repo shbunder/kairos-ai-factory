@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO, Hub, git, opts
+from conftest import REPO, Hub, git, opts, patient_plugin
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
@@ -205,10 +205,10 @@ def test_nobody_uses_the_tools_without_a_key(address: str) -> None:
         use(address, 'wrong', 'project')
 
 
-def start(folder: Path, address: str, key: str) -> subprocess.CompletedProcess[str]:
+def start(plugin: Path, folder: Path, address: str, key: str) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, 'CLAUDE_PLUGIN_OPTION_ADDRESS': address, 'CLAUDE_PLUGIN_OPTION_KEY': key}
     told = json.dumps({'session_id': 'abc-123', 'cwd': str(folder)})
-    program = [sys.executable, str(PLUGIN / 'bin/start.py')]
+    program = [sys.executable, str(plugin / 'start.py')]
     return subprocess.run(program, input=told, capture_output=True, text=True, env=env)
 
 
@@ -219,12 +219,13 @@ def test_a_new_session_hears_which_project_it_is_in(
     folder.mkdir()
     git(folder, 'init', '-q')
     key = make_key(store, 'agent', 'laptop')
-    assert start(folder, address, key).stdout == ''
+    plugin = patient_plugin(tmp_path / 'plugin')
+    assert start(plugin, folder, address, key).stdout == ''
     git(folder, 'remote', 'add', 'origin', 'git@github.com:Someone/Thing.git')
-    said = start(folder, address, key).stdout
+    said = start(plugin, folder, address, key).stdout
     assert 'the project "Thing" (id thing)' in said
     assert 'abc-123' in said
-    quiet = start(folder, 'http://127.0.0.1:9', key)
+    quiet = start(plugin, folder, 'http://127.0.0.1:9', key)
     assert (quiet.stdout, quiet.returncode) == ('', 0)
 
 
