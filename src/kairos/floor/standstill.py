@@ -12,7 +12,9 @@ A ticket that could be worked on is one the board gives a reason for (`board._wh
 session is not at work. Its cause, the first that holds:
 1. a question to the owner about it is open: it waits for the owner's answer. The question what comes next
    for a phase that is stuck (`phases.ask_owner`) is not meant here: that ticket has cause 3;
-2. it waits for other tickets: its cause is the first ticket of that chain that waits for none;
+2. it waits for other tickets: its cause is the first ticket of that chain that waits for none. Where that
+   ticket's own cause is one that tickets share, a machine that is off or a fault of the flow, it is that
+   cause, so that all chains that end in it are counted together (`_groups`);
 3. its phase is stuck: a step failed, or could not run. Two tickets or more with the same step and the same
    cause are one fault of the flow, not a fault of each ticket. The cause is the failure's sentence; where
    that says no more than that the command failed, the end of its output must be the same too (`_trace`);
@@ -48,6 +50,7 @@ PER_RUN = re.compile(
 )
 
 type Cause = tuple[str, ...]
+type Stuck = list[tuple[Row, Reason | None]]  # tickets, each with its reason on the board
 
 
 def tell(store: Store, at: float = 0.0) -> None:
@@ -140,10 +143,10 @@ def _last_work(store: Store, project: str) -> float:
     return max([(session or {}).get('at') or 0.0, *ended])
 
 
-def _stuck(store: Store, here: Scene, every: list[Row]) -> list[tuple[Row, Reason | None]]:
+def _stuck(store: Store, here: Scene, every: list[Row]) -> Stuck:
     """The open tickets that could be worked on, each with its reason on the board; None for one whose
     session is not at work."""
-    found: list[tuple[Row, Reason | None]] = []
+    found: Stuck = []
     for ticket in store.all('SELECT * FROM tickets WHERE project = ? ORDER BY position, key', here.id):
         if here.column.get(ticket['state']) == 'closed':
             continue
@@ -240,23 +243,36 @@ def _machines_off(store: Store, here: Scene, every: list[Row], ticket: Row) -> C
     return ('off', ' and '.join(words), *sorted(m['name'] for m in fit))
 
 
-def _words(
-    store: Store, here: Scene, every: list[Row], stuck: list[tuple[Row, Reason | None]], since: float
-) -> str:
+def _groups(store: Store, here: Scene, every: list[Row], stuck: Stuck) -> list[tuple[Cause, Stuck, int]]:
+    """Each cause, with the tickets that have it themselves and how many more wait for those. A ticket that
+    waits for others is counted with the ticket at the end of its chain when that one's cause is shared: a
+    machine that is off, or the same failure on two tickets or more. Else its cause is that ticket."""
+    own: dict[Cause, Stuck] = {}
+    cause_of: dict[str, Cause] = {}
+    for ticket, why in stuck:
+        cause = cause_of[ticket['key']] = _cause(store, here, every, ticket, why)
+        own.setdefault(cause, []).append((ticket, why))
+    behind: dict[Cause, int] = {}
+    for cause in [cause for cause in own if cause[0] == 'ticket']:
+        end = cause_of.get(cause[1])
+        if end and (end[0] == 'off' or (end[0] == 'flow' and len(own[end]) > 1)):
+            behind[end] = behind.get(end, 0) + len(own.pop(cause))
+    return [(cause, list_, behind.get(cause, 0)) for cause, list_ in own.items()]
+
+
+def _words(store: Store, here: Scene, every: list[Row], stuck: Stuck, since: float) -> str:
     """What is said: since when the project stood still, and its causes, the one that frees the most tickets
     first. A ticket at the end of a chain frees itself too."""
-    groups: dict[Cause, list[tuple[Row, Reason | None]]] = {}
-    for ticket, why in stuck:
-        groups.setdefault(_cause(store, here, every, ticket, why), []).append((ticket, why))
-    order = sorted(groups.items(), key=lambda item: -len(item[1]) - (item[0][0] == 'ticket'))
-    told = [_cause_words(store, here, every, cause, list_) for cause, list_ in order[:SHOWN]]
+    order = sorted(
+        _groups(store, here, every, stuck),
+        key=lambda group: -len(group[1]) - group[2] - (group[0][0] == 'ticket'),
+    )
+    told = [_cause_words(store, here, *group) for group in order[:SHOWN]]
     return f'{here.project["name"]} has stood still since {_moment(since)}. ' + ' '.join(told)
 
 
-def _cause_words(
-    store: Store, here: Scene, every: list[Row], cause: Cause, list_: list[tuple[Row, Reason | None]]
-) -> str:
-    count = len(list_)
+def _cause_words(store: Store, here: Scene, cause: Cause, list_: Stuck, behind: int) -> str:
+    count = len(list_) + behind
     first_ticket, first_why = list_[0]
     first = first_ticket['key']
     many = projects.counted(count, 'ticket')
@@ -266,17 +282,21 @@ def _cause_words(
         return f'{first} waits for your answer.' if count == 1 else f'{many} wait for your answer.'
     if kind == 'ticket':
         root = cause[1]
-        return f'{many} {wait} for {root}, {_root_words(store, here, every, root)}'
+        return f'{many} {wait} for {root}, {_root_words(store, here, root)}'
     if kind == 'flow':
-        return _flow_words(store, here, cause, [ticket for ticket, _ in list_])
+        return _flow_words(store, here, cause, [ticket for ticket, _ in list_], behind)
+    if kind == 'off' and behind and not cause[1]:  # the session of one is on it, and others wait for that one
+        names = cause[2:]
+        return f'{many} wait for {" and ".join(names)}, which {"is" if len(names) == 1 else "are"} off.'
     if kind == 'off':
         return f'{many} {wait} for {_need_words(cause[1], count)}, and {_off_words(list(cause[2:]))}.'
     said = f'its session {_session_words(store, first_ticket)}' if first_why is None else first_why.text
     return f'{first}: {said}' if count == 1 else f'{many} wait, the first of them {first}: {said}'
 
 
-def _flow_words(store: Store, here: Scene, cause: Cause, stuck: list[Row]) -> str:
-    """A phase stuck: on one ticket, the fault of that ticket; on more, with the same cause, of the flow."""
+def _flow_words(store: Store, here: Scene, cause: Cause, stuck: list[Row], behind: int) -> str:
+    """A phase stuck: on one ticket, the fault of that ticket; on more, with the same cause, of the flow.
+    `behind`: how many more tickets wait for those."""
     _, state, at, how, sentence, trace = cause
     count = len(stuck)
     many = projects.counted(count, 'ticket')
@@ -291,6 +311,8 @@ def _flow_words(store: Store, here: Scene, cause: Cause, stuck: list[Row]) -> st
     if trace:
         said += f' Its output ends the same each time: {_last_line(progress[0].get("ends", ""))}'
     ask = ' You were asked what should happen to them.' if asked else ''
+    if behind:
+        ask += f' {behind} more {"ticket waits" if behind == 1 else "tickets wait"} for them.'
     return (
         f'{step[0].upper()}{step[1:]} {what} for {many}, each with the same cause: {said}'
         f' This is a fault of the flow, not of each ticket.{ask}'
@@ -322,22 +344,19 @@ def _session_words(store: Store, ticket: Row) -> str:
     return 'is quiet.' if one['state'] == 'idle' else 'is not at work.'
 
 
-def _root_words(store: Store, here: Scene, every: list[Row], key: str) -> str:
-    """What the ticket at the end of a chain waits for itself, as the rest of a sentence."""
+def _root_words(store: Store, here: Scene, key: str) -> str:
+    """What the ticket at the end of a chain waits for itself, as the rest of a sentence. Not a machine that
+    is off: those behind it then have that cause too (`_groups`)."""
     root = tickets.get(store, here.id, key)
     if _asks_owner(store, here.id, key):
         return 'which waits for your answer.'
     if root['session']:
-        off = _machines_off(store, here, every, root)
-        on = f'is on {off[2]}, and that machine is off.' if off else _session_words(store, root)
-        return f'whose session {on}'
+        return f'whose session {_session_words(store, root)}'
     why = floor_board._why_nobody(here, root)
     if why is None:
         return f'which stands in {here.title.get(root["state"], root["state"])}, where nobody starts it.'
     if stuck := phases.stuck_in(store, here.id, key):
         return f'which is stuck: {stuck["why"]}'
-    if off := _machines_off(store, here, every, root):
-        return f'which waits for {_need_words(off[1], 1)}, and {_off_words(list(off[2:]))}.'
     return f'which waits too: {why.text}'
 
 

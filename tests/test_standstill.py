@@ -194,6 +194,49 @@ def test_a_machine_that_is_off_is_named_with_the_tickets_that_need_it(store: Sto
     assert one['text'].index('MacBook is off') < one['text'].index('T-9')
 
 
+def mac_off(store: Store) -> None:
+    box(store, has=['linux'])
+    sessions.hello(store, 'mac', {'name': 'MacBook', 'agents': ['claude-code'], 'room': 2, 'has': ['macos']})
+    store.run("UPDATE machines SET seen = 0 WHERE id = 'mac'")
+
+
+def behind_a_question(store: Store, root: str, count: int) -> None:
+    """So many tickets that wait for one with an open question to the owner."""
+    add(store, root)
+    owner_asked(store, root)
+    for at in range(count):
+        add(store, f'T-7{at}', blocked_by=[root])
+
+
+def test_a_machine_that_is_off_is_one_cause_for_all_chains_that_wait_for_it(
+    store: Store, project: str
+) -> None:
+    mac_off(store)
+    for root in ('T-10', 'T-20', 'T-30', 'T-40'):  # 12 tickets, in four chains
+        add(store, root, needs=['macos'])
+        add(store, f'{root}1', needs=['macos'], blocked_by=[root])
+        add(store, f'{root}2', needs=['macos'], blocked_by=[f'{root}1'])
+    behind_a_question(store, 'T-1', 5)
+    stands(store, now())
+    text = told(store)[0]['text'].split('. ', 1)[1]
+    assert text.startswith(
+        '12 tickets wait for a machine with macos, and MacBook is off.'
+        ' 5 tickets wait for T-1, which waits for your answer.'
+    )
+    assert 'T-10' not in text
+
+
+def test_a_ticket_behind_a_session_on_a_machine_that_is_off_is_counted_with_it(
+    store: Store, project: str
+) -> None:
+    mac_off(store)
+    add(store, 'T-1')
+    working(store, 'T-1', 'mac')
+    add(store, 'T-2', blocked_by=['T-1'])
+    stands(store, now())
+    assert '2 tickets wait for MacBook, which is off.' in told(store)[0]['text']
+
+
 FAILS = {'checking': {'steps': [COMMAND], 'back': 'building'}}
 
 
@@ -230,6 +273,31 @@ def test_one_failure_is_the_fault_of_its_ticket(store: Store, project: str) -> N
         'T-1 is stuck: the step make check of Checking could not run: make: command not found.' in one['text']
     )
     assert 'fault of the flow' not in one['text']
+
+
+def test_chains_that_end_in_the_same_fault_of_the_flow_are_one_cause(store: Store, project: str) -> None:
+    flow_stuck(store, ['T-1', 'T-2'])
+    for key, root in (('T-3', 'T-1'), ('T-4', 'T-3'), ('T-5', 'T-2')):
+        add(store, key, blocked_by=[root])
+    behind_a_question(store, 'T-9', 3)
+    stands(store, now())
+    text = told(store)[0]['text'].split('. ', 1)[1]
+    assert text.startswith(
+        'The step make check of Checking could not run for 2 tickets, each with the same cause:'
+        ' make: command not found. This is a fault of the flow, not of each ticket. 3 more tickets wait for'
+        ' them. 3 tickets wait for T-9'
+    )
+    assert 'wait for T-1' not in text and 'waits for T-2' not in text
+
+
+def test_a_chain_that_ends_in_the_fault_of_one_ticket_keeps_its_name(store: Store, project: str) -> None:
+    flow_stuck(store, ['T-1'])
+    for key in ('T-2', 'T-3'):
+        add(store, key, blocked_by=['T-1'])
+    stands(store, now())
+    text = told(store)[0]['text']
+    assert '2 tickets wait for T-1, which is stuck: make: command not found' in text
+    assert 'fault of the flow' not in text
 
 
 def failed_thrice(store: Store, outputs: dict[str, str]) -> None:
