@@ -156,7 +156,7 @@ layers = [
     "kairos.floor.runs",
     "kairos.floor.ceilings",
     "kairos.floor.rules",
-    "kairos.floor.flow",
+    "kairos.floor.flow | kairos.floor.checks",
     "kairos.floor.phases",
     "kairos.floor.place",
     "kairos.floor.scene",

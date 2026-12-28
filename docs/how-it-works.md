@@ -65,7 +65,7 @@ The states of a project are its own setting. A new project has these:
 | State | Column | What happens there |
 |---|---|---|
 | **Idea**, **Ready** | backlog | A ready ticket that waits for nothing can start. |
-| **Building** | active | A builder works on a branch of its own, runs the project's check, and pushes the branch. |
+| **Building** | active | A builder works on a branch of its own, checks it, and pushes the branch. |
 | **Built** | active | A reviewer judges the work fresh and reports its result. A problem sends the ticket back to Building with a comment; none lets it go on. Agents never move a ticket: Kairos moves it, by the steps of its phase (KAI-333). |
 | **Done** | closed | Reviewed. When its work is not on main, the ticket says so. |
 | **Dropped** | closed | Given up. |
@@ -447,6 +447,12 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   one of those is only behind. At any other commit somebody else pushed, and the result is void. This holds for
   an agent that is the last step of its phase too, as a review: its ticket does not go on with a commit that no
   step of the phase saw.
+- **The whole check runs twice for a ticket**: once in the flow, and once at landing on the merged code. A builder
+  whose phase has a command after it, in the ticket's branch, is told to run only the tests of what it changed and
+  the linter; without one it runs the whole check. A reviewer is given what the flow's commands said when they passed
+  on the commit it judges, and runs the whole check only when there is no such pass. From the second review on it is
+  given the last one and its commit, and looks at what changed since. After the third failed review none starts by
+  itself: that is the third failure of its phase (`src/kairos/floor/checks.py`).
 - **Each command step** runs on a machine of its own, with the exact commit the step before it passed on: the runner
   checks that commit out, so the next machine judges what the last one did.
 - **Could not run**: tried again after 1, 5 and 15 minutes, three times at most; then it is handed to the
