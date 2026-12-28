@@ -151,7 +151,11 @@ def _lands_by_command(settings: Row) -> bool:
     return any(step.get('to') for spec in settings['phases'].values() for step in projects.steps_of(spec))
 
 
-def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str, role: str = '') -> str:
+def _ticket_prompt(
+    store: Store, ticket: Row, settings: Row, words: str, role: str = '', checks: str = ''
+) -> str:
+    """What a session on a ticket is told at its start. `checks`: who runs the whole check, and what the last
+    review said (`checks.told`)."""
     states = ' -> '.join(s['id'] for s in settings['states'])
     land = settings['land']
     if _judges(settings, ticket, role):
@@ -180,6 +184,7 @@ def _ticket_prompt(store: Store, ticket: Row, settings: Row, words: str, role: s
         f'States a ticket goes through: {states}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
         f"The project's check: {settings['check']}" if settings['check'] else '',
+        checks,
         f'How finished work lands: {land}' if land else '',
         f'From whoever started you: {words}' if words else '',
     ]

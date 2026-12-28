@@ -104,6 +104,13 @@ def test_a_job_that_reads_the_board_and_a_line_written_by_hand_stay_on_a_machine
     assert goes(floor, by_hand)[1] == 'claude-code'
 
 
+def test_a_job_whose_text_was_changed_by_hand_stays_on_a_machine_until_its_own_is_back(floor: Store) -> None:
+    line = job(floor, look='Read every ticket with `board` and comment with `comment`.')
+    assert goes(floor, line)[1] == 'claude-code'
+    line = schedule.change(floor, OWNER, 'thing', line['id'], {'look': ''})
+    assert goes(floor, line)[1] == 'claude-cloud'
+
+
 def test_a_job_whose_text_names_a_tool_that_reads_the_board_says_so() -> None:
     for one in catalogue.jobs().values():
         if '`board`' in one['look'] or '`ticket`' in one['look']:
@@ -278,6 +285,7 @@ def test_a_finding_may_quote_the_form_and_no_finding_is_a_good_end() -> None:
         form('A').replace('Done when: It prints 5.', ''),
         form('A').replace('Finding: A', 'Finding:'),
         'Findings: 0\nBut look at a.py.',
+        form('A') + '\nFindings: 0',
     ],
 )
 def test_a_message_that_is_not_whole_holds_no_finding(text: str) -> None:

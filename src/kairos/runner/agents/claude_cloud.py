@@ -105,6 +105,7 @@ NO_FINDINGS = (
     'its last message does not end with its findings in the form: a line `Findings:` with their number, then'
     ' for each `Finding:`, `Type:`, `Text:` and `Done when:`.'
 )
+TWO_COUNTS = 'its last message holds findings in the form and then says `Findings: 0`.'
 NO_FORM = (
     'its last message holds no result in the form: a line `Result: success` or `Result: failed`, then'
     ' `Summary:` with one sentence, then `Report:`.'
@@ -230,7 +231,9 @@ def result_of(text: str, commit: str) -> Row:
 def findings_of(text: str) -> Row:
     """The findings a last message ends with, in the form TOLD_JOB asks for. Else what is missing. All or
     none: a message that is not whole says nothing sure of any of them. The text of a finding may quote a
-    line that looks like the first, so the last one from which the rest reads whole is the one that counts."""
+    line that looks like the first, so the last one from which the rest reads whole is the one that counts.
+    `Findings: 0` below whole findings says two things at once, so that message is not whole either."""
+    none = False
     lines = text.rstrip().splitlines()
     for at in reversed(range(len(lines))):
         if (mark := FINDINGS_LINE.fullmatch(lines[at])) is None:
@@ -242,8 +245,10 @@ def findings_of(text: str) -> Row:
             parts[-1].append(line)
         found = [one for part in parts if (one := _finding('\n'.join(part)))]
         if len(found) == len(parts) == int(mark[1]):
-            return {'findings': found}
-    return {'missing': NO_FINDINGS}
+            if found:
+                return {'missing': TWO_COUNTS} if none else {'findings': found}
+            none = True
+    return {'findings': []} if none else {'missing': NO_FINDINGS}
 
 
 def _finding(part: str) -> Row | None:

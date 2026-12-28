@@ -65,7 +65,7 @@ The states of a project are its own setting. A new project has these:
 | State | Column | What happens there |
 |---|---|---|
 | **Idea**, **Ready** | backlog | A ready ticket that waits for nothing can start. |
-| **Building** | active | A builder works on a branch of its own, runs the project's check, and pushes the branch. |
+| **Building** | active | A builder works on a branch of its own, checks it, and pushes the branch. |
 | **Built** | active | A reviewer judges the work fresh and reports its result. A problem sends the ticket back to Building with a comment; none lets it go on. Agents never move a ticket: Kairos moves it, by the steps of its phase (KAI-333). |
 | **Done** | closed | Reviewed. When its work is not on main, the ticket says so. |
 | **Dropped** | closed | Given up. |
@@ -341,6 +341,8 @@ These stay on a machine (`_place_for` in `src/kairos/floor/place.py`):
 - a job that needs what that place lacks, such as `xcodebuild` or `chromium`;
 - a job that says `board: yes`, as a session there has none of the factory's tools (`may_go_outside` in
   `src/kairos/catalogue.py`): Flaky tests, Tidy board, Mistakes that come back and What the review missed;
+- a job whose text was changed by hand, as that text may ask for those tools (`may_go_outside` too). With the text of
+  the job put back, it may go there again;
 - a job of which two starts there failed in the last 90 days, or for which that place is full.
 
 **No key goes with it.** Its first message holds what it looks for, what the session of that job before it said last,
@@ -352,9 +354,9 @@ holds.
 `Finding:`, `Type:`, `Text:` and `Done when:` (`findings_of` in `src/kairos/runner/agents/claude_cloud.py`). The runner
 that follows it tells them to the hub, and when the session is over the hub adds them by the rules of any session on a
 schedule, with the name of the job: no more than its line says, and none whose title is that of a ticket that is open
-or was given up (`src/kairos/floor/found.py`). A last message in another form adds nothing. What was left out, and why,
-stands with the job on the page *Schedule*. What it wrote is text from outside: it is kept as a finding at the start of
-the board, and nothing in it is done.
+or was given up (`src/kairos/floor/found.py`). A last message in another form adds nothing, nor does one that says
+`Findings: 0` below its findings. What was left out, and why, stands with the job on the page *Schedule*. What it
+wrote is text from outside: it is kept as a finding at the start of the board, and nothing in it is done.
 
 Its limit in minutes holds: it is then asked to stop and to end with what it has. Its limit in dollars does not, as
 what a session there costs is not known.
@@ -386,8 +388,10 @@ names a branch the line may move (`src/kairos/schedule.py`, `src/kairos/floor/co
   change the list.
 - **Pushing**: a line pushes nothing by itself. Its commands may push, but only to a branch the owner named as the
   line's `moves` (shown as an arrow, such as `make promote → main`). After a command of such a line exits with 0,
-  Kairos looks whether that branch is at the commit of the run, as the machines see it, within 90 seconds. If it is
-  not, the run failed, whatever the exit code said, and the board says so.
+  Kairos checks that the commit of the run is on that branch on the server. It judges as for a command of a phase
+  that moves a branch (below): only on what a machine saw of the server after the run ended, in one place for both
+  (`src/kairos/floor/looks.py`). Until a machine has looked, the run waits for its verdict and the line does not
+  start again. If the commit is not there, the run failed, whatever the exit code said, and the board says why.
 - **Where it runs**: only on a machine that takes the project's repository, has the factory's version, and is not
   under an install. The hub never runs code; the machine does.
 
@@ -478,6 +482,12 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   one of those is only behind. At any other commit somebody else pushed, and the result is void. This holds for
   an agent that is the last step of its phase too, as a review: its ticket does not go on with a commit that no
   step of the phase saw.
+- **The whole check runs twice for a ticket**: once in the flow, and once at landing on the merged code. A builder
+  whose phase has a command after it, in the ticket's branch, is told to run only the tests of what it changed and
+  the linter; without one it runs the whole check. A reviewer is given what the flow's commands said when they passed
+  on the commit it judges, and runs the whole check only when there is no such pass. From the second review on it is
+  given the last one and its commit, and looks at what changed since. After the third failed review none starts by
+  itself: that is the third failure of its phase (`src/kairos/floor/checks.py`).
 - **Each command step** runs on a machine of its own, with the exact commit the step before it passed on: the runner
   checks that commit out, so the next machine judges what the last one did.
 - **Could not run**: tried again after 1, 5 and 15 minutes, three times at most; then it is handed to the
@@ -489,7 +499,7 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   machine that ran the command fetches from the server as soon as it ends, and hands in with its result whether the
   ticket's branch there is all on the branch moved (`on_server` in `src/kairos/runner/workspace.py`). Kairos judges
   on that at once. When that machine could not look then, as when the server was away or its runner started again,
-  Kairos asks each machine that is on to look now (`_differs` in `src/kairos/floor/phases.py`). That question is made
+  Kairos asks each machine that is on to look now (`differs` in `src/kairos/floor/looks.py`). That question is made
   after the command ended, and the machine fetches for it, so its answer is never from before the push and no clock
   is compared. One machine that sees the work there is enough. When all that are on have answered and none sees it,
   the command failed. When none could look, they are asked again after a minute. A machine that is off or behind

@@ -13,7 +13,7 @@ from typing import Any
 
 from kairos import SILENT, asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
 from kairos.errors import Refused
-from kairos.floor import commands, phases, results
+from kairos.floor import checks, commands, phases, results
 from kairos.floor import found as floor_found
 from kairos.floor.ceilings import _check_day, _check_room
 from kairos.floor.machines import BEFORE, _kept, _see_branches, could_call, machines, one_machine, seen_again
@@ -418,7 +418,9 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
         tickets_claim.claim(store, OWNER, project, key, id, asked=who)
         taken_up = {'stopped': 0} if role in tickets.builder_roles(settings) else {}
         store.set('tickets', {'project': project, 'key': key}, branch=branch, **taken_up)
-        prompt = _ticket_prompt(store, tickets.get(store, project, key), settings, words, role)
+        ticket = tickets.get(store, project, key)
+        told = checks.told(store, here.project, ticket, role)
+        prompt = _ticket_prompt(store, ticket, settings, words, role, told)
         said = [words] if words.strip() else []
         _tell(store, session(store, id), 'start', prompt, said, branch=branch, folder=key)
         called = one_machine(store, place)['name']

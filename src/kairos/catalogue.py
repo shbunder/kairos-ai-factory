@@ -83,9 +83,9 @@ def needs_of(line: Row) -> tuple[str, ...]:
 
 def may_go_outside(line: Row) -> bool:
     """Whether the session of this line can do its work without the factory's tools. Only of a job of the
-    catalogue is that known: what somebody wrote by hand may ask for anything."""
-    job = jobs().get(line.get('job') or '')
-    return job is not None and not job[BOARD]
+    catalogue with its own text is that known: what somebody wrote by hand may ask for anything."""
+    job = jobs().get(line['job'])
+    return job is not None and not line['look'] and not job[BOARD]
 
 
 def words() -> list[str]:

@@ -27,7 +27,7 @@ from test_phases import (
 )
 
 from kairos import projects, tickets
-from kairos.floor import commands, jobs, phases, results, sessions, shared
+from kairos.floor import commands, jobs, looks, phases, results, sessions, shared
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store, now
 from kairos.who import OWNER, Who
@@ -149,7 +149,7 @@ def test_when_no_machine_could_look_they_are_asked_again(landing: Store) -> None
         _answers(landing, machine, ahead=None)
     phases.settle(landing)
     assert _asked(landing) == []  # not at once
-    landing.run("UPDATE jobs SET created = created - ? WHERE kind = 'see'", phases.LOOK_AGAIN)
+    landing.run("UPDATE jobs SET created = created - ? WHERE kind = 'see'", looks.LOOK_AGAIN)
     phases.settle(landing)
     assert _asked(landing) == ['box', 'shed'] and _state(landing, 'T-1') == 'landing'
 
@@ -203,7 +203,7 @@ def test_a_landing_whose_branch_the_server_deleted_gets_its_verdict_on_the_commi
     work = tmp_path / 'dev'
     commit = _pushed(repo, work)
     it = go()
-    monkeypatch.setattr(it.runner, '_look_at_server', lambda its, job: None)
+    monkeypatch.setattr(it.runner, '_look_at_server', lambda its, job, started: None)
     _flow(it.store)
     _ticket(it.store, 'T-1')
     it.runner._fetched.clear()
@@ -258,7 +258,7 @@ def test_the_runner_sees_on_the_server_whether_a_branch_is_on_main(tmp_path: Pat
         assert told['commit'] == '' and told['landed'] is False
     nowhere = spaces.on_server('thing', 'story/T-1', 'elsewhere', started=pushed)
     assert nowhere['commit'] == pushed and nowhere['landed'] is False
-    assert phases._not_there(nowhere, 'Box').startswith('There is no branch elsewhere on the server')
+    assert looks.not_there(nowhere, 'Box').startswith('There is no branch elsewhere on the server')
 
 
 # A commit that was sent back, and that its agent says is right, is judged again (`_blocked`).
@@ -367,7 +367,7 @@ def test_a_look_that_failed_sends_nothing_back_and_is_asked_again(store: Store, 
     _answers(store, 'box', ahead=None)
     assert _checks_started(store) == 1 and _asked(store) == []  # not at once
     assert _state(store, 'T-1') == 'checking'
-    store.run("UPDATE jobs SET created = created - ? WHERE kind = 'see'", phases.LOOK_AGAIN)
+    store.run("UPDATE jobs SET created = created - ? WHERE kind = 'see'", looks.LOOK_AGAIN)
     assert _checks_started(store) == 1 and _asked(store) == ['box']
 
 

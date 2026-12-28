@@ -901,9 +901,9 @@ class Workspaces:
     def on_server(self, project: str, branch: str, to: str, started: str = '') -> Row:
         """Whether the work of `branch` is on `to`, as the server had both at the last fetch (`refresh`
         first): what a command that moves a branch is judged on (KAI-382). Where the server has no `branch`
-        (it may delete one once it is merged), `started` is judged: the commit the command was given. It
-        always says one or the other: work of which this clone has no commit, or that belongs on a branch
-        the server does not have, is not there."""
+        (it may delete one once it is merged), or where `branch` is '', as for a line of the schedule,
+        `started` is judged: the commit the command was given. It always says one or the other: work of which
+        this clone has no commit, or that belongs on a branch the server does not have, is not there."""
         main = self.clone(project)
         tips = self._tips.get(project, {})
         commit = tips.get(branch, '')

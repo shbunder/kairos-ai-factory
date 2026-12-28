@@ -15,7 +15,7 @@ from test_git_folders import made_project
 
 from kairos import PROTOCOL, projects, schedule
 from kairos.errors import Refused
-from kairos.floor import commands, jobs, sessions
+from kairos.floor import commands, jobs, looks, sessions
 from kairos.floor import scene as floor_scene
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store, now
@@ -75,8 +75,10 @@ def _latest(store: Store) -> Row:
     return store.one("SELECT * FROM jobs WHERE kind = 'command' ORDER BY rowid DESC LIMIT 1")
 
 
-def _finish(store: Store, outcome: str, output: str = '', commit: str = 'aaa') -> Row:
-    """The machine takes the newest command and hands in what it came to."""
+def _finish(
+    store: Store, outcome: str, output: str = '', commit: str = 'aaa', server: Row | None = None
+) -> Row:
+    """The machine takes the newest command and hands in what it came to, and what it saw on the server."""
     jobs.take(store, 'box')
     job = _latest(store)
     said = {
@@ -89,6 +91,7 @@ def _finish(store: Store, outcome: str, output: str = '', commit: str = 'aaa') -
         'box',
         job['id'],
         result={'outcome': outcome, 'sentence': said, 'output': output, 'commit': commit},
+        server=server,
     )
     return _latest(store)
 
@@ -275,38 +278,82 @@ def test_only_the_owner_names_a_branch_a_line_may_move(store: Store, project: st
     assert changed['commands'] == 'make promote' and changed['moves'] == 'main'
 
 
-def test_a_branch_that_moved_to_another_commit_is_reported(store: Store, project: str) -> None:
+def _moved(store: Store, server: Row | None = None) -> Row:
+    """A line that moves main ran on 'aaa' and exited with 0, 200 seconds ago: longer than a machine once had
+    to see it. Every machine fetched before that, and saw main at 'zzz'. `server`: what its machine saw
+    on the server just after it, when it could look."""
     _box(store)
     _heads(store, 'main', 'zzz')
-    _run(store, _line(store, commands='make promote', moves='main'))
-    _finish(store, 'success', commit='aaa')
-    assert _latest(store)['payload']['verdict'] == 'pending'
-    store.set('jobs', {'id': _latest(store)['id']}, finished=now() - 200)  # the machines had their time
-    commands.settle_moves(store)
-    job = _latest(store)
-    assert job['state'] == 'failed' and 'is not at its commit aaa' in job['error']
-    assert any('is not at its commit aaa' in text for text in _notes(store, 'run_trouble'))
-
-
-def test_a_fresh_push_gets_the_grace_of_the_machines_before_it_is_judged(store: Store, project: str) -> None:
-    _box(store)
-    _heads(store, 'main', 'zzz')
-    _run(store, _line(store, commands='make promote', moves='main'))
-    _finish(store, 'success', commit='aaa')
-    commands.settle_moves(store)  # just finished: the machines may not have seen the push yet
-    assert _latest(store)['state'] == 'done' and _latest(store)['payload']['verdict'] == 'pending'
-    assert _notes(store, 'run_trouble') == []
-
-
-def test_a_branch_that_moved_to_the_run_commit_passes(store: Store, project: str) -> None:
-    _box(store)
-    _heads(store, 'main', 'aaa')
     line = _line(store, commands='make promote', moves='main')
     _run(store, line)
-    _finish(store, 'success', commit='aaa')
+    _finish(store, 'success', commit='aaa', server=server)
+    store.set('jobs', {'id': _latest(store)['id']}, finished=now() - 200)
+    return line
+
+
+def _looked(landed: bool, ahead: int = 0, commit: str = 'aaa') -> Row:
+    return {'branch': '', 'to': 'main', 'commit': commit, 'ahead': ahead, 'landed': landed}
+
+
+def _look(store: Store, server: Row | None) -> None:
+    """The machine answers the one question it was asked: look at the server now."""
+    (asked,) = [one for one in jobs.take(store, 'box') if one['kind'] == 'see']
+    assert (asked['branches'], asked['to'], asked['head']) == ('', 'main', 'aaa')
+    jobs.finished(store, 'box', asked['id'], error='' if server else 'It is away.', server=server)
+
+
+def test_a_run_its_machine_saw_on_the_server_passes_though_every_fetch_was_before_the_push(
+    store: Store, project: str
+) -> None:
+    line = _moved(store, _looked(landed=True))
     commands.settle_moves(store)
-    assert _latest(store)['state'] == 'done'
+    commands.settle_moves(store)
+    assert _latest(store)['state'] == 'done' and _latest(store)['payload']['verdict'] == 'judged'
     assert schedule.get(store, 'thing', line['id'])['ran'] == 'aaa'
+    assert _findings(store) == [] and _notes(store, 'run_trouble') == []
+
+
+def test_a_run_whose_commit_is_not_on_the_server_fails_with_the_reason(store: Store, project: str) -> None:
+    _moved(store, _looked(landed=False, ahead=2))
+    commands.settle_moves(store)
+    job = _latest(store)
+    assert job['state'] == 'failed' and job['error'] == (
+        'The command exited with code 0, but its commit aaa is not on main: 2 commits of the run not on main'
+        ' on the server, as Box saw it after the command ended.'
+    )
+    assert _notes(store, 'run_trouble') == [job['error']]
+    assert len(_findings(store)) == 1
+
+
+def test_a_run_whose_commit_no_machine_can_find_on_the_server_fails(store: Store, project: str) -> None:
+    _moved(store, _looked(landed=False, commit=''))
+    commands.settle_moves(store)
+    assert 'The commit of the run is not on the server, as Box saw it' in _latest(store)['error']
+
+
+@pytest.mark.parametrize('landed', [True, False])
+def test_a_run_its_machine_could_not_look_at_waits_for_a_look_after_it(
+    store: Store, project: str, landed: bool
+) -> None:
+    line = _moved(store)
+    commands.settle_moves(store)
+    commands.settle_moves(store)
+    assert _latest(store)['payload']['verdict'] == 'pending' and _findings(store) == []
+    _look(store, None)  # the server is away: asked again, but not at once
+    commands.settle_moves(store)
+    assert _latest(store)['payload']['verdict'] == 'pending'
+    store.run("UPDATE jobs SET created = created - ? WHERE kind = 'see'", looks.LOOK_AGAIN)
+    commands.settle_moves(store)
+    _look(store, _looked(landed=landed, ahead=0 if landed else 1))
+    commands.settle_moves(store)
+    assert _latest(store)['state'] == ('done' if landed else 'failed')
+    assert schedule.get(store, 'thing', line['id'])['ran'] == ('aaa' if landed else '')
+
+
+def test_a_line_does_not_start_again_while_its_run_waits_for_its_verdict(store: Store, project: str) -> None:
+    line = _moved(store)
+    why = commands.why_no_line(store, line)
+    assert why is not None and why.rule == 'before' and 'looked at the server' in why.text
 
 
 def test_the_page_shows_the_hours_the_command_lines_keep_on_their_machine(store: Store, project: str) -> None:
