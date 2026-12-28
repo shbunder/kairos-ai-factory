@@ -8,6 +8,7 @@ minutes: 45
 cost: 3
 findings: 3
 needs:
+board: yes
 ---
 Tickets that send people the wrong way.
 

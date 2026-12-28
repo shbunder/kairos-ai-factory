@@ -330,6 +330,11 @@ def cloud_start(text: str) -> None:
         who = ['-c', 'user.name=Cloud', '-c', 'user.email=cloud@example.com']
         return subprocess.run(['git', *who, *words], capture_output=True, text=True, check=True).stdout
 
+    if 'push nothing' in text:  # a job of the schedule: it only reads, and its words are all that comes
+        cloud_turn(text)
+        print('Created cloud session: A job')
+        print('View: https://claude.ai/code/session_01Fake?from=cli&m=0')
+        return
     branch = git('branch', '--show-current').strip()
     far = cloud_file().with_name('far')
     git('clone', '-q', '-b', branch, git('remote', 'get-url', 'origin').strip(), str(far))

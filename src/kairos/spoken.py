@@ -65,6 +65,7 @@ SAYS = {
     'decision': 'was answered by the owner',  # only from before it was kept who speaks
     # to a session on a schedule
     'known': 'this ticket is open already. Add it no second time',
+    'last_run': 'said at its end, the last time this ran',
     # questions and answers
     'ticket_full': 'asked the owner whether a ticket that had all its builder starts goes on: nothing starts'
     ' on it until the owner says Go on or Stop',
