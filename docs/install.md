@@ -540,6 +540,8 @@ A folder that is removed as an old version is marked unfinished before its first
 
 Only one of `make install` and `make back` runs at a time; a second one is refused until the first has finished. A run that is cut off, by a power cut or a kill, leaves the link where it was, so the version in use keeps running. The next command removes a marked folder and says so.
 
+`make check` runs one at a time for each user of a machine: a second one says that it waits, and starts when the first is over, so two started together take twice as long as one. The tests run on two workers fewer than the machine has cores (on all of them with four or fewer); `KAIROS_TEST_WORKERS=6 make check` sets another number. It prints what failed and how long it took, and names the file with all it said, in `~/.cache/kairos/check/said`, where the last twenty stay.
+
 The tests of these commands run in `make check`. The ones that use the real uv read the locked packages and the build backend from this machine's uv cache, offline, and write nothing in the live install. Where that cache cannot serve them, they are skipped, and `make check` says why.
 
 Neither command changes the data. Before each install a copy of it goes to `~/.local/state/kairos/install/before`, with the newest fourteen kept. A version may not read what a newer one wrote, so going back can leave the data as the newer version left it, and `make back` says so. Restoring the copy from before the install loses everything that came after it, and that choice is yours.

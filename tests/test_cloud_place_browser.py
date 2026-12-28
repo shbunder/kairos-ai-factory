@@ -64,7 +64,7 @@ def settings_page(
                     sameSite='Strict',
                 )
                 page.send('Page.navigate', url=f'{url}{path}')
-                until(lambda: page.js(f'document.querySelector({json.dumps(ready)}) !== null'), 30)
+                until(lambda: page.js(f'document.querySelector({json.dumps(ready)}) !== null'))
                 yield page
         finally:
             release()

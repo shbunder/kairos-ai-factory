@@ -52,6 +52,10 @@ class PageServer(http.server.ThreadingHTTPServer):
 
 
 WAIT = 30  # seconds for Chromium to write its DevToolsActivePort, which it does once it has started
+# Seconds a test waits for what it expects, on a page or in the hub: a second or two, and many more on a busy
+# machine. Under a minute: a program that a test starts and Kairos must end would end by itself then. Under
+# the 40 seconds after which a hook gives up a call that stays open, and asks again (runner/approve.py).
+PATIENT = 38
 STARTS = (
     2  # a start that writes no port in time is ended, and started again with a fresh profile, this many times
 )
