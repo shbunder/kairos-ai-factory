@@ -52,6 +52,7 @@ ENVIRONMENT = {  # what every git call of the runner is given: its own configura
     'GIT_CONFIG_GLOBAL': os.devnull,
     'GIT_OPTIONAL_LOCKS': '0',
     'GIT_TERMINAL_PROMPT': '0',
+    'GIT_ASKPASS': '',  # no program that asks for a password either: empty also passes over SSH_ASKPASS
     'GIT_ALLOW_PROTOCOL': PROTOCOLS,
 }
 
@@ -169,6 +170,9 @@ _HELPERS: dict[
 SIGN_IN_WORDS = ('terminal prompts disabled', 'could not read Username', 'Authentication failed')
 
 
+PAST = 200  # the most commits a turn's end names of its folder: enough to know a push of this session by
+
+
 def git_dir_of(folder: Path) -> Path:
     """The git folder the runner owns for `folder`: never the `.git` in it, which a session can write. A
     clone's is its own `.git`; a worktree's is the folder its clone keeps for it, found by where the clone's
@@ -187,6 +191,19 @@ def git_words(folder: Path) -> list[str]:
     """The start of a git command on `folder`: the runner's git folder for it, and `folder` as its work tree.
     Nothing else is on the command line: the runner's configuration is in the environment (`git_env`)."""
     return ['git', '--git-dir', str(git_dir_of(folder)), '--work-tree', str(folder)]
+
+
+def past_of(folder: Path) -> list[str]:
+    """The commit a session's folder stands on now, and after it the commits it builds on, the newest PAST at
+    most: read through the runner's own git folder for it. Empty for a folder the runner does not keep, or
+    when git cannot say."""
+    try:
+        words = git_words(folder)
+    except Refused:
+        return []
+    return machine.ask(
+        *words, 'rev-list', f'--max-count={PAST}', 'HEAD', '--', folder=folder, env=git_env()
+    ).split()
 
 
 # The variables by which git is given configuration in its environment: COUNT, and KEY_n and VALUE_n. The
