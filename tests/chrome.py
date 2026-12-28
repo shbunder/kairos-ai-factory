@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import urllib.request
 from collections.abc import Callable
@@ -59,6 +60,8 @@ PATIENT = 38
 STARTS = (
     2  # a start that writes no port in time is ended, and started again with a fresh profile, this many times
 )
+# What becomes the Chromium, and keeps from it that an address of the machine came or went (KAI-394).
+STILL = Path(__file__).with_name('still_network.py')
 
 
 def devtools(address: str) -> ClientConnection:
@@ -184,6 +187,8 @@ class Chromium:
         with err.open('w') as stderr:
             self.proc = subprocess.Popen(
                 [
+                    sys.executable,
+                    str(STILL),
                     self.program,
                     '--headless=new',
                     '--no-sandbox',

@@ -4,6 +4,8 @@ ready fails the test, which says what it waited for (KAI-394)."""
 import json
 import re
 import socket
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -64,3 +66,33 @@ def test_no_connection_to_chromium_is_closed_for_a_late_pong(probe: Probe, chrom
     """A starved Chromium pongs late while it is well; the test's own limits judge it, not a keepalive."""
     assert chromium.control is not None
     assert (probe.ws.ping_interval, chromium.control.ping_interval) == (None, None)
+
+
+ASKS = """
+import errno, socket
+try:
+    socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 0)
+except OSError as no:
+    print(errno.errorcode[no.errno])
+socket.socket(socket.AF_INET).close()
+print('goes on')
+"""
+linux = pytest.mark.skipif(not sys.platform.startswith('linux'), reason='only Linux tells it on a socket')
+
+
+@linux
+def test_a_program_started_still_hears_nothing_of_the_networks_addresses() -> None:
+    """And all else works: the program itself runs, with its words, and gets its other sockets."""
+    told = [sys.executable, str(chrome.STILL), sys.executable, '-c', ASKS]
+    done = subprocess.run(told, capture_output=True, text=True, timeout=chrome.PATIENT)
+    assert (done.stdout.split('\n'), done.stderr) == (['EACCES', 'goes on', ''], '')
+
+
+@linux
+def test_the_chromium_of_the_tests_is_started_still(probe: Probe, chromium: Chromium) -> None:
+    """When Docker starts or ends a container, a Chromium that hears of it drops what its pages load, and a
+    page that lost a script never draws. This one goes on: the kernel's rule is on its process."""
+    assert chromium.proc is not None
+    status = Path(f'/proc/{chromium.proc.pid}/status').read_text()
+    assert re.search(r'^Seccomp:\s+2$', status, re.MULTILINE), status
+    assert Path(f'/proc/{chromium.proc.pid}/exe').resolve() != Path(sys.executable).resolve()
