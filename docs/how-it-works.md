@@ -430,13 +430,17 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   on that branch on the server. It judges only what a machine saw of the server after the command ended. The
   machine that ran the command fetches from the server as soon as it ends, and hands in with its result whether the
   ticket's branch there is all on the branch moved (`on_server` in `src/kairos/runner/workspace.py`). Kairos judges
-  on that at once. When that machine could not reach the server then, Kairos asks the machines once to fetch now,
-  and waits for the first machine whose fetch comes after the command was handed in: each machine says how long ago
-  it last fetched, and the hub keeps when that was by its own clock (`landed.on_server_since`). A machine that is off, or has not fetched since, says
-  nothing of it, and a machine's own folder does not count either. Until then the command counts as open: it is
-  not started again, and it keeps its turn, however long that takes. Work that is not on the branch then, as a
-  command that exits 0 without pushing, fails the command, with the commits that are missing and which machine saw
-  it (`settle` in `src/kairos/floor/phases.py`).
+  on that at once. When that machine could not look then, as when the server was away or its runner started again,
+  Kairos asks each machine that is on to look now (`_differs` in `src/kairos/floor/phases.py`). That question is made
+  after the command ended, and the machine fetches for it, so its answer is never from before the push and no clock
+  is compared. One machine that sees the work there is enough. When all that are on have answered and none sees it,
+  the command failed. When none could look, they are asked again after a minute. A machine that is off or behind
+  makes no landing fail, and a machine's own folder does not count.
+  A server may delete the ticket's branch once it is merged. Then the commit that the command was given is judged: on
+  the branch moved, or not. So every machine that reached the server gives a verdict.
+  Until the verdict the command counts as open: it is not started again, and it keeps its turn. Work that is not on
+  the branch then, as after a command that exits 0 without pushing, fails the command, with what is missing and which
+  machine saw it (`settle`).
 - **Pushing**: a command that moves a branch may push to that branch of the project's repository, at the address
   the machine uses for it, and to no other branch or address. A command that moves none pushes nowhere, as a session
   on a schedule. That holds in the copy the runner makes for the command, and in a folder that the command makes

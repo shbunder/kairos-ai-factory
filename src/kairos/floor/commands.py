@@ -56,11 +56,11 @@ def checked(told: Any) -> Row | None:
 
 
 def looked(told: Any) -> Row | None:
-    """What the machine of a command that moves a branch saw on the server as soon as the command ended
-    (KAI-382): the commit of the ticket's branch there (`commit`, '' when the server has no such branch),
-    how many of its commits are not on the branch the command moves (`ahead`), and whether its work is all
-    there (`landed`). None when it says nothing that reads so: the command is then judged on what the other
-    machines see of the server after it ended (`phases.settle`)."""
+    """What a machine saw on the server after a command that moves a branch ended (KAI-382): the commit of the
+    ticket's branch (`commit`; where the server has no such branch, the one the command was given, or '' when
+    the machine does not have that), how many of its commits are not on the branch the command moves
+    (`ahead`), and whether its work is all there (`landed`). None when it says nothing that reads so: the
+    machines are then asked to look (`phases.settle`)."""
     shape = {'branch': str, 'to': str, 'commit': str, 'ahead': int, 'landed': bool}
     if type(told) is not dict or set(told) != set(shape):
         return None

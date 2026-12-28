@@ -32,10 +32,10 @@ Nothing here runs anything: the machine runs the command, and this module decide
 
 from typing import Any
 
-from kairos import asks, hearing, landed, needs, projects, shares, tickets, tickets_move
+from kairos import asks, hearing, needs, projects, shares, tickets, tickets_move
 from kairos.errors import Refused
 from kairos.floor import commands
-from kairos.floor.machines import ask_to_look, one_machine
+from kairos.floor.machines import ask_to_look, machines, one_machine
 from kairos.floor.scene import Reason, Scene, Wish
 from kairos.floor.shared import CHOOSE_FOR, PAUSES, RETRIES, _job, apart
 from kairos.store import Row, Store, now
@@ -45,6 +45,7 @@ PHASE = 'phase'  # the rule of a ticket whose phase has a command or an agent st
 # seconds the machines get to see what an agent pushed, before a commit sent back is judged again, where its
 # runner said no commit at its end (`_blocked`)
 GRACE = 90.0
+LOOK_AGAIN = 60.0  # seconds before the machines are asked again, when none could look at the server
 OUTPUT = 2000  # the most characters of a command's output that go on the ticket
 SENT_BACK = 2  # failures of one phase that send the ticket back by itself; the next one is the orchestrator's
 WHY = 300  # signs of the failure's sentence that the ticket keeps, for the question the owner is asked
@@ -409,10 +410,9 @@ def outcome(store: Store, job: str) -> None:
 def settle(store: Store) -> None:
     """Judges the commands that succeeded and moved a branch: the ticket's work must be on that branch on the
     server. Judged only on what a machine saw of the server after the command ended (KAI-382): first what its
-    own machine looked at as soon as it ended, handed in with its result (`server`); without that, what any
-    machine fetched after the command was handed in, and those are asked once to fetch now. Until one has,
-    the command waits, however long: a machine that is off, or looks only every few minutes, makes no
-    landing fail."""
+    own machine looked at as soon as it ended, handed in with its result (`server`); without that, what the
+    machines that are on answer when they are asked to look now (`_differs`). Until one has, the command
+    waits: a machine that is off, or looks only every few minutes, makes no landing fail."""
     for row in _pending(store):
         given = row['payload']
         try:
@@ -422,9 +422,6 @@ def settle(store: Store) -> None:
             continue
         differs = _differs(store, row, ticket)
         if differs is None:
-            if not given.get('asked'):  # the machines fetch now, not at their next round: once
-                ask_to_look(store, given['project'])
-                store.set('jobs', {'id': row['id']}, payload={**given, 'asked': True})
             continue
         result = given['result']
         if not differs:
@@ -449,23 +446,51 @@ def settle(store: Store) -> None:
 
 def _differs(store: Store, row: Row, ticket: Row) -> list[str] | None:
     """Why the work of a command that moved a branch is not on it, as a machine saw the server after the
-    command ended; empty when it is all there; None while no machine has looked since."""
+    command ended; empty when it is all there; None while no machine has looked since. When its own machine
+    could not look, each machine that is on is asked, in a job made now: so its fetch is after the command,
+    and no clock is compared. One that sees the work there is enough. Else it waits for the answers of the
+    others that are on. When none of them could look, they are asked again."""
     given, branch = row['payload'], ticket['branch']
     to = given['to']
     if not branch:
         return []  # nothing to compare, as `landed.differences` says
     if branch == to:
         return [f'Its branch is {branch}, the branch it moves itself: that does not show what was done.']
-    looked = given.get('server')
-    if looked and looked['branch'] == branch and looked['to'] == to:
-        if looked['landed']:
-            return []
-        name = commands.machine_name(store, row['machine'])
-        if not looked['commit']:
-            return [f'{branch} is not on the server, as {name} saw it as soon as the command ended.']
-        n = projects.counted(looked['ahead'], 'commit')
-        return [f'{n} of {branch} on the server not on {to}, as {name} saw it as soon as the command ended.']
-    return landed.on_server_since(store, given['project'], branch, to, row['finished'] or 0.0)
+    asked = store.all(
+        "SELECT * FROM jobs WHERE kind = 'see' AND json_extract(payload, '$.of') = ? ORDER BY rowid",
+        row['id'],
+    )
+    looks = [
+        (one['machine'], one['payload']['server'])
+        for one in (row, *asked)
+        if one['payload'].get('server') and _is_about(one['payload']['server'], branch, to)
+    ]
+    if any(looked['landed'] for _, looked in looks):
+        return []
+    on = {one['id'] for one in machines(store) if one['on']}
+    if any(one['machine'] in on and one['state'] in (*hearing.OFFERED, *hearing.IN_HAND) for one in asked):
+        return None
+    if looks:
+        return [_not_there(looked, commands.machine_name(store, machine)) for machine, looked in looks]
+    if not asked or now() - asked[-1]['created'] >= LOOK_AGAIN:
+        head = given.get('head', '') if given.get('branches') == branch else ''
+        ask_to_look(store, given['project'], {'of': row['id'], 'branches': branch, 'to': to, 'head': head})
+    return None
+
+
+def _is_about(looked: Row, branch: str, to: str) -> bool:
+    return looked['branch'] == branch and looked['to'] == to
+
+
+def _not_there(looked: Row, name: str) -> str:
+    """Why the work is not on the branch, as the machine `name` saw the server (`commands.looked`)."""
+    branch, to = looked['branch'], looked['to']
+    saw = f'as {name} saw it after the command ended.'
+    if not looked['commit']:
+        return f'{branch} is not on the server, {saw}'
+    if not looked['ahead']:
+        return f'There is no branch {to} on the server, {saw}'
+    return f'{projects.counted(looked["ahead"], "commit")} of {branch} not on {to} on the server, {saw}'
 
 
 def told_past(store: Store, one: Row, past: Any) -> None:

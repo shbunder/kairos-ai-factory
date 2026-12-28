@@ -241,7 +241,6 @@ class Runner:
         }
         self._results: dict[str, Row] = {}  # a command's outcome, from its run to its report
         self._looked: dict[str, Row | None] = {}  # what the server had once a command ended (KAI-382)
-        self._good: dict[str, float] = {}  # per project: when its last fetch went well (monotonic)
         self._resending: set[str] = set()  # the commands whose outcome is sent again until the hub hears it
         self.over = threading.Event()
         self.wait: float | None = None  # how long it waits for a root another runner holds: None is hold.WAIT
@@ -553,12 +552,12 @@ class Runner:
     def _look_at_server(self, its: Row, job: Row) -> Row | None:
         """What a command that moved a branch did, as the server has it now that the command is over: the hub
         judges it on this, not on a fetch from before the push (KAI-382). None when the server cannot be read
-        now: the hub then waits for a machine's next fetch."""
+        now: the hub then asks the machines to look (`_see`)."""
         try:
             self.spaces.refresh(its['id'], its['repo'])
-            self._fetched[its['id']] = self._good[its['id']] = time.monotonic()
+            self._fetched[its['id']] = time.monotonic()
             return self.spaces.on_server(its['id'], job['branches'], job['to'], job.get('head') or '')
-        except Exception as problem:  # such as a server that is away: the next fetch shows it
+        except Exception as problem:  # such as a server that is away
             say(f'{its["id"]}: could not look at the server after a command: {plain(problem)}')
             return None
 
@@ -683,7 +682,9 @@ class Runner:
         if its is None:
             raise Refused(f'This machine does not work on {job["project"]}.')
         self.spaces.refresh(its['id'], its['repo'])
-        self._good[its['id']] = time.monotonic()  # the hub judges a landing on a fetch after it (KAI-382)
+        if job.get('to'):  # about a command that was over before this fetch began (KAI-382)
+            looked = self.spaces.on_server(its['id'], job['branches'], job['to'], job.get('head') or '')
+            self._looked[job['id']] = looked
         self.report()
 
     def _open(self, job: Row, first: str = '') -> Running:
@@ -924,7 +925,6 @@ class Runner:
                     self._fetched[project['id']] = time.monotonic()
                     self._setup[project['id']] = {'fetch': 'not tried yet', 'push': ''}
                     self.spaces.refresh(project['id'], project['repo'])
-                    self._good[project['id']] = time.monotonic()
                     self._setup[project['id']] = {
                         'fetch': '',
                         'push': self.spaces.cannot_push(
@@ -934,14 +934,7 @@ class Runner:
                     for gone in self.spaces.tidy(project['id'], project['branch'], project['closed']):
                         say(f'{project["id"]}: removed the folder of the finished branch {gone}')
                     self._say_kept(project['id'])
-                # Taken before the branches are read: a fetch that ends meanwhile makes them newer, not older.
-                good = self._good.get(project['id'])
-                said = {k: v for k, v in self._setup.get(project['id'], {}).items() if k != 'ago'}
-                self._setup[project['id']] = said
                 out[project['id']] = self.spaces.branches(project['id'], project['branch'])
-                if good is not None and not said.get('fetch'):
-                    # how long ago the server was fetched: the hub judges a landing only on a fetch after it
-                    self._setup[project['id']] = {**said, 'ago': time.monotonic() - good}
             except Refused as no:
                 say(f'{project["id"]}: {no.said}')
                 if self._setup.get(project['id'], {}).get('fetch'):

@@ -91,17 +91,30 @@ def _state(store: Store, key: str) -> str:
 
 
 def _sees(store: Store, machine: str, branch: str, ahead: int) -> None:
-    """What a machine tells of a branch, fetched from the server just now: `ahead` is how many commits of it
-    are not on main."""
+    """What a machine tells of a branch: `ahead` is how many commits of it are not on main."""
     told = {
         'name': 'Box',
         'agents': ['claude-code'],
         'room': 9,
-        'setup': {'thing': {'ago': 0}},
+        'setup': {'thing': {}},
         'branches': {'thing': [{'name': branch, 'at': 1, 'ahead': ahead, 'behind': 0, 'files': [],
                                  'remote': True, 'dirty': False}]},
     }  # fmt: skip
     sessions.report(store, machine, {**told, 'repos': ALLOWS, 'protocol': PROTOCOL})
+
+
+def _answers(store: Store, machine: str, ahead: int | None, commit: str = 'c1') -> list[dict[str, object]]:
+    """The machine looks at the server, as it is asked about a landing, and says what it saw: `ahead` commits
+    not on main; None: it could not look. The questions it was asked."""
+    asked = [one for one in jobs.take(store, machine) if one['kind'] == 'see']
+    for one in asked:
+        if ahead is None:
+            jobs.finished(store, machine, one['id'], error='The server could not be reached.')
+            continue
+        looked = {'commit': commit, 'ahead': ahead, 'landed': bool(commit) and not ahead}
+        looked |= {'branch': one['branches'], 'to': one['to']}
+        jobs.finished(store, machine, one['id'], server=looked)
+    return asked
 
 
 def test_a_phase_with_a_command_gets_its_command_and_no_session(store: Store, project: str) -> None:
@@ -167,8 +180,8 @@ def test_a_command_that_names_a_branch_did_not_succeed_when_the_work_is_not_on_i
         _state(store, 'T-1') == 'landing'
     )  # its exit code says success; the branch is judged once a machine has looked at the server since
     phases.settle(store)
-    assert _state(store, 'T-1') == 'landing'  # box looked before the command ended
-    _sees(store, 'box', 'story/T-1', ahead=2)
+    assert _state(store, 'T-1') == 'landing'  # what box told is from before the command ended
+    _answers(store, 'box', ahead=2)
     phases.settle(store)
     assert _state(store, 'T-1') == 'building'
     (job,) = _command_jobs(store)
@@ -177,11 +190,13 @@ def test_a_command_that_names_a_branch_did_not_succeed_when_the_work_is_not_on_i
 
 def test_a_command_that_names_a_branch_succeeds_when_the_work_is_on_it(store: Store, project: str) -> None:
     _machine(store, 'box', BOX)
+    _sees(store, 'box', 'story/T-1', ahead=1)
     _flow(store)
     _ticket(store, 'T-1')
     phases.tick(store)
     _run(store, 'box', 'success')
-    _sees(store, 'box', 'story/T-1', ahead=0)  # on main, as the machine sees it after the command
+    phases.settle(store)
+    _answers(store, 'box', ahead=0)  # on main, as the machine sees it after the command
     phases.settle(store)
     assert _state(store, 'T-1') == 'done'
 
@@ -197,7 +212,7 @@ def test_a_branch_moved_is_not_judged_before_a_machine_has_looked_however_long_t
     (job,) = _command_jobs(store)
     store.set('jobs', {'id': job['id']}, finished=now() - 3600)
     phases.settle(store)
-    assert _state(store, 'T-1') == 'landing'  # nothing has been seen since: no verdict yet'
+    assert _state(store, 'T-1') == 'landing'  # nothing has been seen since: no verdict yet
 
 
 def test_a_flow_without_landing_gets_its_ticket_to_done_and_says_its_work_is_not_on_main(

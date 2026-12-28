@@ -19,7 +19,7 @@ from kairos.floor import shared
 from kairos.runner import config
 from kairos.runner.run import FULL_AGAIN, Runner, plain
 from kairos.runner.workspace import Workspaces
-from kairos.store import Row, Store, now
+from kairos.store import Row, Store
 from kairos.who import OWNER, make_key, who_has
 
 
@@ -366,8 +366,6 @@ def test_the_push_check_asks_the_address_of_the_hub_not_the_clones_origin(
     it.runner.report()
     it.runner.report()
     assert _setup(it)['thing'] == {'fetch': '', 'push': ''}
-    raw = next(m['report']['setup'] for m in floor_machines.machines(it.store) if m['report'].get('setup'))
-    assert now() - 60 < raw['thing']['fetched'] <= now()  # when it fetched, by the hub's clock (KAI-382)
     git(it.root / 'thing' / 'main', 'remote', 'set-url', '--push', 'origin', str(repo.parent / 'nowhere.git'))
     it.runner._fetched.clear()
     it.runner.report()
@@ -392,9 +390,7 @@ def test_the_setup_check_tries_the_push_as_a_session_does(go: Callable[..., Floo
 
 
 def _setup(it: Floor) -> Row:
-    """What the machine says of the setup of each project, without when it fetched (KAI-382)."""
-    setup = next(m['report']['setup'] for m in floor_machines.machines(it.store) if m['report'].get('setup'))
-    return {id: {k: v for k, v in said.items() if k != 'fetched'} for id, said in setup.items()}
+    return next(m['report']['setup'] for m in floor_machines.machines(it.store) if m['report'].get('setup'))
 
 
 def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floor], repo: Path) -> None:
