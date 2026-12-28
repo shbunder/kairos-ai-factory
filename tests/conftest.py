@@ -57,6 +57,28 @@ for _name in COMMAND_NAMES:  # gone before any test, fixture or program of the t
     os.environ.pop(_name, None)
 
 
+# The tests that take longest, by a part of their id: they start first, so that no worker is left with them at
+# the end while the others have nothing to do (KAI-361). It changes no test, only when each one starts.
+SLOWEST = ('::test_real_uv_',)
+WORKERS_ENV = 'KAIROS_TEST_WORKERS'
+
+
+def pytest_xdist_auto_num_workers() -> int:
+    """On how many workers the tests run (`-n auto`): what KAIROS_TEST_WORKERS says, else two fewer than the
+    cores this process may use, which leaves room for the hub, the runner and the sessions of the machine."""
+    told = os.environ.get(WORKERS_ENV, '')
+    if told:
+        if not told.isdigit() or not int(told):
+            raise pytest.UsageError(f'{WORKERS_ENV} is a number of workers, 1 or more, and not {told!r}.')
+        return int(told)
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
+    return cores - 2 if cores > 4 else cores
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    items.sort(key=lambda item: not any(part in item.nodeid for part in SLOWEST))
+
+
 def commit_led_by_zero(work: Path) -> str:
     """Makes a commit on the branch checked out in `work`, whose short hash is digits alone and starts with 0
     (KAI-256: uv reads such a version's commit as a number). It is the first of the messages `KAI-256 0`,
