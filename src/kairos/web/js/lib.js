@@ -200,7 +200,7 @@ export function useAddress() {
   const [now, set] = useState(location.pathname + location.search);
   useEffect(() => { const moved = () => set(location.pathname + location.search); addEventListener('popstate', moved); return () => removeEventListener('popstate', moved); }, []);
   const { pathname, searchParams } = new URL(location.origin + now);
-  return { at: pathname.split('/').filter(Boolean).map(plain), here: now, talking: searchParams.has('chat') };
+  return { at: pathname.split('/').filter(Boolean).map(plain), here: now, talking: searchParams.has('chat'), asked: searchParams.get('ask') || '' };
 }
 addEventListener('click', (event) => {
   const link = event.target.closest?.('a[href^="/"]');
@@ -280,7 +280,7 @@ export function Ask({ ask, where }) {
   const answer = async (text) => { if (!text.trim()) return; sent.current = true; setBusy(true); const done = await act('POST', `asks/${ask.id}`, { answer: text }); setBusy(false); if (!done) sent.current = false; };
   const permission = ask.kind === 'permission';
   const said = !!ask.on_its_way;
-  return html`<article class="ask" tabIndex=${-1} ref=${card}>
+  return html`<article class="ask" data-ask=${ask.id} tabIndex=${-1} ref=${card}>
     <div class="row"><${Icon} name=${permission ? 'lock' : 'hand'} cls="c-bronze" /><span class="dim cut">${where ? `${where} · ` : ''}${ask.number ? `Question ${ask.number} · ` : ''}${ask.by} · ${ago(ask.at)}</span><span class="grow"></span>
       ${ask.ticket && html`<a class="chip mono" href=${`/p/${ask.project}/board/${ask.ticket}`}>${ask.ticket}</a>`}</div>
     <h3>${ask.question}</h3>
