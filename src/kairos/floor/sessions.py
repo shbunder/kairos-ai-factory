@@ -11,7 +11,7 @@ import re
 import uuid
 from typing import Any
 
-from kairos import SILENT, asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
+from kairos import SILENT, asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim, tickets_group
 from kairos.errors import Refused
 from kairos.floor import checks, commands, phases, results
 from kairos.floor import found as floor_found
@@ -417,7 +417,8 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
         _add_session(store, who, id, project, place, role, f'{role} {key}', branch, agent=agent)
         tickets_claim.claim(store, OWNER, project, key, id, asked=who)
         taken_up = {'stopped': 0} if role in tickets.builder_roles(settings) else {}
-        store.set('tickets', {'project': project, 'key': key}, branch=branch, **taken_up)
+        for each in tickets_group.keys_of(store, project, key):
+            store.set('tickets', {'project': project, 'key': each}, branch=branch, **taken_up)
         ticket = tickets.get(store, project, key)
         told = checks.told(store, here.project, ticket, role)
         prompt = _ticket_prompt(store, ticket, settings, words, role, told)
@@ -592,12 +593,7 @@ def lacks(store: Store, who: Who, program: str, why: str = '') -> None:
     has = [word for word in machine['report'].get('has') or [] if word != program]
     with store.change():
         # A group is built on one machine: the whole of it needs the program now (KAI-319).
-        group = ticket['group_of']
-        keys = [
-            r['key']
-            for r in store.all('SELECT key FROM tickets WHERE project = ? AND group_of = ?', project, group)
-        ]
-        for each in keys if group else [key]:
+        for each in tickets_group.keys_of(store, project, key):
             store.set('tickets', {'project': project, 'key': each}, needs=own)
         store.set(
             'machines', {'id': machine['id']}, report={**machine['report'], 'has': has},
@@ -623,13 +619,14 @@ def _tell_area(
     does not, the orchestrator is told, so that it can set the need on the area."""
     if not area or program in (settings.get('areas') or {}).get(area, []):
         return
-    same = [
-        row['key']
-        for row in store.all('SELECT key, needs FROM tickets WHERE project = ? AND area = ?', project, area)
-        if row['key'] not in closed and program in (row['needs'] or [])
-    ]
+    every = store.all(
+        'SELECT key, needs, group_of FROM tickets WHERE project = ? AND area = ?', project, area
+    )
+    need = [row for row in every if row['key'] not in closed and program in (row['needs'] or [])]
+    same = [row['key'] for row in need]
     mark = f'area {area} needs {program}'
-    if len(same) < 2 or store.one('SELECT 1 FROM marks WHERE project = ? AND name = ?', project, mark):
+    found = {row['group_of'] or row['key'] for row in need}  # a group ran into it once, for all its tickets
+    if len(found) < 2 or store.one('SELECT 1 FROM marks WHERE project = ? AND name = ?', project, mark):
         return
     store.put('marks', ('project', 'name'), project=project, name=mark, value=now())
     text = f'{len(same)} tickets of the area {area} need {program}, and the area does not: {", ".join(same)}.'

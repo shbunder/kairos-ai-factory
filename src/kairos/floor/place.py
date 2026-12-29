@@ -18,7 +18,7 @@ Each choice and each wait is one sentence on the ticket. The guide says the same
 from collections.abc import Callable
 from dataclasses import replace
 
-from kairos import asks, catalogue, crew, hearing, needs, projects, tickets
+from kairos import asks, catalogue, crew, hearing, needs, projects, tickets, tickets_group
 from kairos.errors import Refused
 from kairos.floor.machines import has_answered, machines, one_machine
 from kairos.floor.scene import Reason, Scene, Wish, _agent_full, _room, _takes, outside_has
@@ -416,15 +416,24 @@ def _on_a_machine(
         return '', _look_text(where)
     if offers and not fit:
         return '', f'it needs {_said_needs(words)}, and {where} does not have all of it'
-    if fit and failed_outside(here.store, here.id, key, {a for _, a in fit}, line) >= CLOUD_TRIES:
+    far = {a for _, a in fit}
+    if any(
+        failed_outside(here.store, here.id, k, far, line) >= CLOUD_TRIES for k in _all_of(here, key) or ['']
+    ):
         where = fit[0][0]['report']['where'][fit[0][1]]['place']
         return '', f'it failed to start in {where} {CLOUD_TRIES} times'
     return '', ''
 
 
 def _needs_look(here: Scene, key: str) -> bool:
-    """Whether the ticket says that the owner will have to look at how it came out (KAI-373)."""
-    return bool(key) and bool(tickets.get(here.store, here.id, key)['look'])
+    """Whether the ticket says that the owner will have to look at how it came out (KAI-373), or another
+    ticket of its group does: one session builds them all."""
+    return any(tickets.get(here.store, here.id, one)['look'] for one in _all_of(here, key))
+
+
+def _all_of(here: Scene, key: str) -> list[str]:
+    """The tickets a session on this one works on: the whole of a group, or itself. None for no ticket."""
+    return tickets_group.keys_of(here.store, here.id, key) if key else []
 
 
 def _look_text(where: str) -> str:
@@ -690,6 +699,8 @@ def tell_needs(store: Store) -> None:
                 words = tuple(needs.of(settings, ticket))
                 if ticket['state'] in closed or not words or any(_has(m, words) for m in every):
                     continue
+                if tickets_group.follows(ticket):
+                    continue  # its group needs the same: the owner is asked once, about the first
                 if not _outside_can(every, settings, _worker(settings, ticket), words):
                     wanted[ticket['key']] = words
             for ask in store.all(

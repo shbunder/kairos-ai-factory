@@ -502,7 +502,8 @@ def test_a_ticket_shows_with_which_it_is_landed(
 
 
 GROUPED = [
-    {**T1, 'state': 'building', 'group_of': 'T-1', 'group': ['T-1', 'T-2']},
+    {**T1, 'state': 'building', 'group_of': 'T-1', 'group': ['T-1', 'T-2'],
+     'waits_for': ['T-8', 'T-9'], 'blocked_by': ['T-8']},  # T-9 is what T-2 waits for
     {**T2, 'waits_for': [], 'group_of': 'T-1', 'group': ['T-1', 'T-2'],
      'why': {'rule': 'group', 'text': 'T-2 is built in one group with T-1.', 'starts': False}},
 ]  # fmt: skip
@@ -527,7 +528,14 @@ def test_the_board_and_the_ticket_show_which_tickets_are_one_group(
         page = one.js("document.querySelector('.ticket').innerText")
         _picture(one, tmp_path / f'group-ticket-{width}-{theme}.png')
         _fits(one)
+        one.js(
+            "history.pushState({}, '', '/p/thing/board/T-1'); dispatchEvent(new PopStateEvent('popstate'))"
+        )
+        one.wait("(document.querySelector('.ticket')?.innerText || '').includes('T-9')")
+        field = "[...document.querySelectorAll('.its label')].find((l) => l.innerText.includes('Waits for'))"
+        waits = one.js(f"{field}.querySelector('input').value")
     finally:
         one.close()
     assert all('Group of T-1' in card for card in cards), cards
     assert 'Built as one group' in page and 'T-1' in page, page
+    assert waits == 'T-8'  # a change there is kept as its own

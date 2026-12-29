@@ -63,7 +63,7 @@ def move(
         if target['column'] == 'active' and (waits := open_blockers(store, project, ticket)):
             raise Refused(f'{key} waits for {", ".join(waits)}.', 409)
         if asked is None:  # Kairos that starts a session on it goes on: it asks for no more than was asked
-            _check_says_where(store, who, project, settings, ticket, state)
+            _check_all_say_where(store, who, project, settings, ticket, state)
         if target['column'] == 'closed':
             _check_closes(store, who, project, ticket, state, why, settings)
         actor = asked or who
@@ -78,6 +78,14 @@ def move(
         note(store, project, key, 'move', text, asked or who, why, state=target['title'])
     store.tell(project, 'tickets')
     return get(store, project, key)
+
+
+def _check_all_say_where(
+    store: Store, who: Who, project: str, settings: Row, ticket: Row, state: str
+) -> None:
+    """A group moves as one, so each ticket of it says where it can run."""
+    for one in tickets_group.members(store, project, ticket['key']) or [ticket]:
+        _check_says_where(store, who, project, settings, one, state)
 
 
 def _check_says_where(
@@ -225,13 +233,13 @@ def _stand(
         version=ticket['version'] + 1,
         updated=now(),
     )
-    _group_follows(store, project, key, target)
+    _group_follows(store, project, settings, key, target)
 
 
-def _group_follows(store: Store, project: str, key: str, target: Row) -> None:
+def _group_follows(store: Store, project: str, settings: Row, key: str, target: Row) -> None:
     """The other tickets of the group this one leads stand where it stands: the group moves as one."""
     for one in store.all(
-        'SELECT key, state, version FROM tickets WHERE project = ? AND group_of = ? AND key != ?',
+        'SELECT key, state, version, assignee FROM tickets WHERE project = ? AND group_of = ? AND key != ?',
         project,
         key,
         key,
@@ -240,7 +248,7 @@ def _group_follows(store: Store, project: str, key: str, target: Row) -> None:
             continue
         store.set(
             'tickets', {'project': project, 'key': one['key']}, state=target['id'], session=None,
-            sent_back={}, version=one['version'] + 1, updated=now(),
+            assignee=_still_for(settings, one), sent_back={}, version=one['version'] + 1, updated=now(),
         )  # fmt: skip
         note(store, project, one['key'], 'move', f'{target["title"]}: with {key}, its group', KAIROS,
              state=target['title'])  # fmt: skip

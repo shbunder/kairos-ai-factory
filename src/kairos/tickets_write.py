@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from kairos import crew, holds, projects
+from kairos import crew, holds, projects, tickets_group
 from kairos.errors import Refused
 from kairos.store import Row, Store, now
 from kairos.tickets import (
@@ -32,7 +32,7 @@ def _check_hands_out(store: Store, who: Who, project: str, ticket: Row, to: str)
         raise Refused('Only people and the orchestrator hand out tickets.', 403)
     if who.session and ticket['assignee'] and not to and holds.may_take_off(store, ticket):
         return
-    check_for_a_person(store, who, project, ticket)
+    _check_is_free(store, who, project, ticket)
     numbers = holds.holding(store, project).get(ticket.get('key', ''))
     if numbers and crew.is_person(to) and not who.person:
         raise Refused(
@@ -44,9 +44,15 @@ def _check_hands_out(store: Store, who: Who, project: str, ticket: Row, to: str)
 
 def check_for_a_person(store: Store, who: Who, project: str, ticket: Row, session: str = '') -> None:
     """A ticket that is for a person reaches an agent only when a person says so. Every way to a ticket
-    comes through here. `session`: who would work on it; one that has the ticket already keeps it."""
+    comes through here. `session`: who would work on it; one that has the ticket already keeps it.
+    The first ticket of a group brings the others along, so one of those in a person's name holds it too."""
     if session and ticket['session'] == session:
         return
+    for one in tickets_group.members(store, project, ticket['key']) or [ticket]:
+        _check_is_free(store, who, project, one)
+
+
+def _check_is_free(store: Store, who: Who, project: str, ticket: Row) -> None:
     if crew.is_person(ticket['assignee']) and not who.person:
         name = crew.holder(store, projects.get(store, project)['settings'], ticket['assignee'])['name']
         raise Refused(f'{ticket["key"]} is for {name}, who can give it to somebody else.', 409)

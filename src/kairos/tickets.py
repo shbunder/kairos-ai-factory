@@ -219,10 +219,11 @@ def at_ceiling(store: Store, project: str) -> dict[str, int]:
 def held_back(store: Store, project: str) -> dict[str, int]:
     """The tickets at their most that nothing works on now: the one condition the card, the ticket and the
     owner's question read. While a builder is still at work on the ticket, nothing is held back yet."""
-    busy = {
-        row['key']
-        for row in store.all('SELECT key FROM tickets WHERE project = ? AND session IS NOT NULL', project)
-    }
+    has = store.all('SELECT key FROM tickets WHERE project = ? AND session IS NOT NULL', project)
+    busy = {row['key'] for row in has}
+    # A builder at work on the first ticket of a group works on all of them (KAI-319).
+    grouped = store.all("SELECT key, group_of FROM tickets WHERE project = ? AND group_of != ''", project)
+    busy |= {row['key'] for row in grouped if row['group_of'] in busy}
     return {key: n for key, n in at_ceiling(store, project).items() if key not in busy}
 
 

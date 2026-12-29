@@ -517,10 +517,13 @@ def set_area(store: Store, who: Who, id: str, area: str, words: list[str]) -> Ro
 def one_machine_per_group(store: Store, id: str, settings: Row) -> None:
     """Refuses what leaves the tickets of one group needing different machines: one session builds a group, on
     one machine (KAI-319). A ticket's needs, its area and the needs of areas all change what it needs, so each
-    of those changes asks here, with the settings as they would be."""
+    of those changes asks here, with the settings as they would be. A closed group holds
+    nothing: it is built."""
+    closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
     groups: dict[str, list[Row]] = {}
     for row in store.all("SELECT * FROM tickets WHERE project = ? AND group_of != ''", id):
-        groups.setdefault(row['group_of'], []).append(row)
+        if row['state'] not in closed:
+            groups.setdefault(row['group_of'], []).append(row)
     for lead, rows in groups.items():
         first = sorted(needs.of(settings, next((r for r in rows if r['key'] == lead), rows[0])))
         if differ := sorted(row['key'] for row in rows if sorted(needs.of(settings, row)) != first):

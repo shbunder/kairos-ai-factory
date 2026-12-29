@@ -518,8 +518,7 @@ def _give_command(
 
 def _keys(store: Store, project: str, ticket: Row) -> str:
     """What KAIROS_TICKETS names for this ticket: itself, or each ticket of the group it leads."""
-    group = tickets_group.members(store, project, ticket['key'])
-    return ' '.join(one['key'] for one in group) or ticket['key']
+    return ' '.join(tickets_group.keys_of(store, project, ticket['key']))
 
 
 def outcome(store: Store, job: str) -> None:
@@ -736,6 +735,11 @@ def _step_done(
             store.tell(project, 'tickets')
             return
         unnamed = tickets_group.unnamed(store, project, key, state, head or commit)
+        if unnamed is None:
+            sentence += (
+                ' No machine told the commits of its branch, so Kairos did not see whether each ticket of the'
+                ' group has one.'
+            )
         if not unnamed:
             _move(store, project, key, state, _next_state(store, project, state), sentence)
             return

@@ -190,6 +190,8 @@ function Ticket({ project, id, close, sessions, tickets, machines, me }) {
   const each = { project, machines, again, ticket: t.key, free: !t.session && !t.at_ceiling && state.column !== 'closed' };
   const now = t.sessions.find((s) => s.id === t.session);
   const before = t.sessions.filter((s) => s !== now);
+  // The first of a group waits for what each of them waits for; the field holds, and changes, only its own.
+  const own = t.waits_for.filter((key) => t.blocked_by.includes(key));
   const known = (name) => [...new Set(tickets.map((x) => x[name]).filter(Boolean))];
 
   return html`<section class="ticket" aria-label=${`Ticket ${t.key}`}>
@@ -223,7 +225,7 @@ function Ticket({ project, id, close, sessions, tickets, machines, me }) {
           <label class="lab"><span>Priority</span><select class="field" value=${t.priority} onChange=${(e) => change({ priority: Number(e.target.value) })}>${Object.entries(PRIORITY).map(([n, word]) => html`<option value=${n}>${word}</option>`)}</select></label>
           ${fact('Area', 'area', known('area'))}${fact('Milestone', 'milestone', known('milestone'))}
           <label class="lab"><span>Owner’s look</span><select class="field" value=${t.look ? 'yes' : ''} onChange=${(e) => change({ look: !!e.target.value })}><option value="">Not needed</option><option value="yes">Needed</option></select></label>
-          <label class="lab"><span>Waits for</span><input class="field ${t.waits_for.length ? 'mono' : ""}" value=${t.waits_for.join(', ')} placeholder="Nothing" onChange=${(e) => change({ blocked_by: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>
+          <label class="lab"><span>Waits for</span><input class="field ${own.length ? 'mono' : ""}" value=${own.join(', ')} placeholder="Nothing" onChange=${(e) => change({ blocked_by: e.target.value.split(/[\s,]+/).filter(Boolean) })} /></label>
         </fieldset>
         <div class="rest">${t.flow?.phases?.length > 0 && html`<${TicketFlow} flow=${t.flow} />`}
         ${(() => { const phased = new Set((t.flow?.phases || []).map((p) => p.state)); const other = t.results.filter((r) => !phased.has(r.state)); return other.length > 0 && html`<section class="part"><h2>Results</h2>${other.map((r) => html`<${Outcome} key=${r.session} r=${r} />`)}</section>`; })()}

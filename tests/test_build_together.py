@@ -5,13 +5,23 @@ moves the tickets. Each rule is held by a test that fails without it."""
 
 import pytest
 
-from kairos import PROTOCOL, projects, tickets, tickets_group, tickets_move, tickets_write
+from kairos import (
+    PROTOCOL,
+    asks,
+    projects,
+    tickets,
+    tickets_claim,
+    tickets_group,
+    tickets_move,
+    tickets_write,
+)
 from kairos.errors import Refused
-from kairos.floor import jobs, phases, results, sessions, shared
+from kairos.floor import ceilings, jobs, orchestrator, phases, results, sessions, shared, standstill
+from kairos.floor.place import CLOUD_TRIES, _needs_look, _on_a_machine, tell_needs
 from kairos.floor.scene import Scene, Wish
 from kairos.floor.words import _ticket_prompt
 from kairos.store import Row, Store, now
-from kairos.who import KAIROS, OWNER, Who
+from kairos.who import KAIROS, MEMBER, OWNER, Who
 
 ALLOWS = ['github.com/someone/*']
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 9}
@@ -277,10 +287,13 @@ def test_a_grouped_ticket_does_not_come_to_need_other_machines_than_its_group(
 
 def test_a_program_the_group_s_machine_lacks_is_needed_by_the_whole_group(store: Store, project: str) -> None:
     _project(store, *THREE)
+    for key in THREE:
+        tickets_write.edit(store, OWNER, 'thing', key, area='ios')
     tickets_group.make(store, OWNER, 'thing', THREE)
     builder = sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
     sessions.lacks(store, _agent(builder['id'], store), 'docker')
     assert [_ticket(store, key)['needs'] for key in THREE] == [['docker']] * 3
+    assert not store.all("SELECT 1 FROM activity WHERE kind = 'area_needs'")  # found once, not three times
 
 
 def test_a_ticket_of_a_closed_group_is_not_taken_out(store: Store, project: str) -> None:
@@ -289,3 +302,190 @@ def test_a_ticket_of_a_closed_group_is_not_taken_out(store: Store, project: str)
     tickets_move.move(store, OWNER, 'thing', 'T-1', 'dropped', 'Not wanted.')
     with pytest.raises(Refused, match='closed'):
         tickets_group.take_out(store, OWNER, 'thing', 'T-2', 'Too late.')
+
+
+def test_a_closed_group_does_not_hold_what_an_area_needs(store: Store, project: str) -> None:
+    _project(store, 'T-1', 'T-2')
+    tickets_write.edit(store, OWNER, 'thing', 'T-1', area='ios')
+    tickets_group.make(store, OWNER, 'thing', ['T-1', 'T-2'])
+    with pytest.raises(Refused, match='T-2'):
+        projects.set_area(store, OWNER, 'thing', 'ios', ['macos'])
+    tickets_move.move(store, OWNER, 'thing', 'T-1', 'dropped', 'Not wanted.')
+    projects.set_area(store, OWNER, 'thing', 'ios', ['macos'])
+    assert projects.get(store, 'thing')['settings']['areas']['ios'] == ['macos']
+
+
+def _question(store: Store, key: str) -> Row:
+    who = Who('agent', 'somebody', 'thing', 'somebody')
+    return asks.ask(store, who, 'thing', 'Blue or green?', '', ['Blue', 'Green'], key)
+
+
+def test_an_open_question_about_one_of_them_holds_the_group(store: Store, project: str) -> None:
+    _project(store, *THREE)
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    asked = _question(store, 'T-2')
+    assert 'question' in _why(store, 'T-1')
+    with pytest.raises(Refused, match='question'):
+        sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
+    assert _states(store, *THREE) == ['ready'] * 3
+    asks.answer(store, OWNER, asked['id'], 'Blue')
+    sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
+    assert _states(store, *THREE) == ['building'] * 3
+
+
+def test_an_open_question_about_one_of_them_holds_the_next_command_and_a_wake_up(
+    store: Store, project: str
+) -> None:
+    _project(store, *THREE)
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    builder = sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
+    _head(store, builder['branch'], 'c1', *THREE)
+    asked = _question(store, 'T-3')
+    _hand_in(store, builder['id'])
+    phases.tick(store)
+    assert _command_jobs(store) == []
+    with pytest.raises(Refused, match='question'):
+        ceilings._check_room(store, OWNER, shared.session(store, builder['id']))
+    asks.answer(store, OWNER, asked['id'], 'Blue')
+    _command(store, 'success', 'c1')
+    assert _states(store, *THREE) == ['built'] * 3
+
+
+def test_a_ticket_in_a_person_s_name_holds_its_group(store: Store, project: str) -> None:
+    _project(store, *THREE)
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    tickets_write.edit(store, OWNER, 'thing', 'T-3', assignee='@owner')
+    assert 'T-3 is for' in _why(store, 'T-1')
+    with pytest.raises(Refused, match='T-3 is for'):
+        sessions.start(store, KAIROS, 'thing', 'T-1', machine='box')
+    assert _states(store, *THREE) == ['ready'] * 3
+
+
+def test_a_ticket_a_member_changed_or_the_owner_will_look_at_counts_for_its_group(
+    store: Store, project: str
+) -> None:
+    _project(store, *THREE)
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    assert not _needs_look(Scene(store, 'thing'), 'T-1')
+    tickets_write.edit(store, OWNER, 'thing', 'T-2', look=True)
+    assert _needs_look(Scene(store, 'thing'), 'T-1')
+    assert 'Free to start' in _why(store, 'T-1')
+    member = Who('person', 'Bob', roles={'thing': MEMBER})
+    tickets_write.edit(store, member, 'thing', 'T-3', title='Mine')
+    assert 'T-3: A member put it here' in _why(store, 'T-1')
+
+
+def test_a_group_is_refused_over_states(store: Store, project: str) -> None:
+    _project(store, *THREE)
+    tickets_move.move(store, OWNER, 'thing', 'T-2', 'idea')
+    with pytest.raises(Refused, match='another state'):
+        tickets_group.make(store, OWNER, 'thing', ['T-1', 'T-2'])
+
+
+def _had(store: Store, key: str, n: int, **fields: object) -> None:
+    """The ticket had this many sessions of a builder, before its group."""
+    for i in range(n):
+        one = {'state': 'ended', 'role': 'builder', 'started': 1, 'updated': 1, **fields}
+        store.add('sessions', id=f'{key}-{i}', ours=1, ticket=key, project='thing', machine='box', **one)
+
+
+def test_one_of_them_at_its_most_or_stopped_holds_the_group(store: Store, project: str) -> None:
+    _project(store, *THREE)
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    _had(store, 'T-3', projects.get(store, 'thing')['settings']['builder_starts_per_ticket'])
+    assert 'T-3 had' in _why(store, 'T-1')
+    with pytest.raises(Refused, match='T-3 had'):
+        sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
+    store.set('tickets', {'project': 'thing', 'key': 'T-3'}, stopped=1)
+    assert 'said Stop' in _why(store, 'T-1')  # Kairos does not take it up; the owner does, for all of them
+    builder = sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
+    assert _ticket(store, 'T-3')['stopped'] == 0
+    assert 'T-3' not in tickets.held_back(store, 'thing')  # its group's builder is at work on it
+    assert 'T-3 had' in ceilings.room_reason(store, KAIROS, shared.session(store, builder['id']))
+
+
+def test_go_on_for_one_of_them_starts_the_group(store: Store, project: str) -> None:
+    _project(store, *THREE)
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    _had(store, 'T-3', projects.get(store, 'thing')['settings']['builder_starts_per_ticket'])
+    ceilings.tell_ceilings(store)
+    (asked,) = store.all("SELECT * FROM asks WHERE says = 'ticket_full'")
+    assert asked['ticket'] == 'T-3'
+    orchestrator.answer_to_ticket(store, OWNER, {**asked, 'answer': shared.GO_ON})
+    assert _states(store, *THREE) == ['building'] * 3
+
+
+def test_what_a_builder_left_undone_before_the_group_holds_it_until_it_has_begun(
+    store: Store, project: str
+) -> None:
+    _project(store, *THREE)
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    _had(store, 'T-2', 1)
+    assert _why(store, 'T-1').startswith('T-2: Its last session was a builder too')
+    builder = sessions.start(store, OWNER, 'thing', 'T-1', machine='box')  # somebody looked
+    _head(store, builder['branch'], 'c1', *THREE)
+    _hand_in(store, builder['id'])
+    _command(store, 'failed', 'c1')
+    assert _states(store, *THREE) == ['building'] * 3
+    assert 'Free to start' in _why(store, 'T-1')  # sent back: Kairos starts its builder again by itself
+
+
+def test_one_that_failed_outside_the_machines_twice_keeps_its_group_on_a_machine(
+    store: Store, project: str
+) -> None:
+    _project(store, *THREE)
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    offers = [({'report': {'where': {'far': {'place': 'the cloud'}}}}, 'far')]
+    here = Scene(store, 'thing')
+    assert _on_a_machine(here, offers, offers, (), 'T-1', '') == ('', '')
+    _had(store, 'T-2', CLOUD_TRIES, state='failed', agent='far', started=now())
+    assert 'failed to start in the cloud' in _on_a_machine(here, offers, offers, (), 'T-1', '')[1]
+
+
+def test_a_group_does_not_come_to_a_worker_with_one_that_says_no_machine(store: Store, project: str) -> None:
+    _project(store, 'T-1', 'T-2', needs={'T-1': ['any']})
+    for name, system in (('box', 'Linux'), ('mac', 'macOS')):
+        report = {**BOX, 'name': name, 'system': system, 'protocol': PROTOCOL, 'repos': ALLOWS}
+        sessions.hello(store, name, report)
+    for key in ('T-1', 'T-2'):
+        store.set('tickets', {'project': 'thing', 'key': key}, state='idea')
+    tickets_group.make(store, OWNER, 'thing', ['T-1', 'T-2'])
+    with pytest.raises(Refused, match='T-2 does not say where'):
+        tickets_move.move(store, OWNER, 'thing', 'T-1', 'ready')
+
+
+def test_the_owner_is_asked_once_for_a_need_no_machine_has(store: Store, project: str) -> None:
+    _project(store, 'T-1', 'T-2', needs={'T-1': ['docker'], 'T-2': ['docker']})
+    tickets_group.make(store, OWNER, 'thing', ['T-1', 'T-2'])
+    store.run('UPDATE machines SET words_answered = \'["docker"]\'')
+    tell_needs(store)
+    assert [row['ticket'] for row in store.all("SELECT ticket FROM asks WHERE says = 'needs'")] == ['T-1']
+
+
+def test_a_session_opened_by_hand_does_not_take_one_ticket_out_of_a_group(store: Store, project: str) -> None:
+    _project(store, *THREE)
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
+    with pytest.raises(Refused, match='one group with T-1'):
+        tickets_claim.claim(store, OWNER, 'thing', 'T-2', 'by-hand')
+
+
+def test_a_group_that_no_machine_told_the_commits_of_goes_on_and_says_so(store: Store, project: str) -> None:
+    _project(store, 'T-1', 'T-2')
+    tickets_group.make(store, OWNER, 'thing', ['T-1', 'T-2'])
+    builder = sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
+    _hand_in(store, builder['id'])
+    _command(store, 'success', 'c1')
+    assert _states(store, 'T-1', 'T-2') == ['built'] * 2
+    said = store.all("SELECT text FROM activity WHERE ticket = 'T-1' AND kind = 'move'")
+    assert 'did not see' in said[-1]['text']
+
+
+def test_a_standstill_counts_a_group_once(store: Store, project: str) -> None:
+    _project(store, *THREE)
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    _question(store, 'T-2')
+    standstill.tell(store, at=now())
+    standstill.tell(store, at=now() + standstill.STANDS_FOR + 1)
+    (told,) = store.all('SELECT text FROM standstills')
+    assert told['text'].endswith('T-1 waits for your answer.')

@@ -695,16 +695,42 @@ RAISE_TICKET = 'The owner says Go on for it, or raises the number in the project
 TAKE_UP = 'Nothing starts on it until the owner or the orchestrator takes it up.'
 
 
-# What stops everybody, in the order it is told.
+def _of_each(
+    rule: Callable[[Scene, Wish], Reason | None], begun: bool = True
+) -> Callable[..., Reason | None]:
+    """A rule about one ticket, asked of each ticket of the group that the wish's ticket leads: a start on the
+    first is a start on all of them. `begun`: False for a rule about the sessions a ticket had. Those of the
+    others are from before the group, so they count only until it has begun; from then on the first has the
+    sessions of all."""
+
+    def of_each(here: Scene, wish: Wish) -> Reason | None:
+        if why := rule(here, wish):
+            return why
+        if not begun and here.column.get(wish.ticket['state']) != 'backlog':
+            return None
+        for one in tickets_group.members(here.store, here.id, wish.ticket['key'])[1:]:
+            if why := rule(here, replace(wish, ticket=one)):
+                key = one['key']
+                return why if key in why.text else replace(why, text=f'{key}: {why.text}')
+        return None
+
+    return of_each
+
+
+# What stops everybody, in the order it is told. A rule that reads something only one ticket has stands in
+# `_of_each`, or its own source counts the whole group: `holds.holding`, `tickets.open_blockers` and
+# `tickets_write.check_for_a_person`. The others read what a group shares: its state, machine, branch, phase.
 STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
     _stands_nowhere, _in_a_group, _asks_the_owner, _waits, _for_a_person, _owner_moves_it, phases.reason,
-    _nobody_next, _no_role, _had_its_sessions, _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
+    _nobody_next, _no_role, _of_each(_had_its_sessions), _no_machine, _day_is_full, _agent_is_busy,
+    _no_place_in_state,
 )  # fmt: skip
 
 
 # What the board says of a free ticket. It stops nobody who may hand out work.
 HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _is_archived, _left_undone, _retry_pause, _a_member_asked, _not_by_itself,
+    _is_archived, _of_each(_left_undone, begun=False), _retry_pause, _of_each(_a_member_asked),
+    _not_by_itself,
 )  # fmt: skip
 
 
@@ -724,7 +750,8 @@ def _count_wake(store: Store, who: Who, one: Row) -> None:
         return
     store.set('sessions', {'id': one['id']}, wakes=one['wakes'] + 1)
     if _takes_up(store, who):
-        store.set('tickets', {'project': one['project'], 'key': one['ticket']}, stopped=0)
+        for key in tickets_group.keys_of(store, one['project'], one['ticket']):
+            store.set('tickets', {'project': one['project'], 'key': key}, stopped=0)
 
 
 def _full_line(place: Row, at: float, percent: int = PLAN_FULL) -> Row | None:

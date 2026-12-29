@@ -42,10 +42,25 @@ def members(store: Store, project: str, lead: str) -> list[Row]:
     return rows if len(rows) > 1 or (rows and rows[0]['key'] != lead) else []
 
 
+def keys_of(store: Store, project: str, key: str) -> list[str]:
+    """What a start on this ticket is about: each ticket of the group it leads, else itself alone. A rule that
+    looks at one ticket before work starts on it asks here, as the work is on all of them."""
+    return [row['key'] for row in members(store, project, key)] or [key]
+
+
+def leads(store: Store, project: str) -> dict[str, str]:
+    """Per ticket that goes with another one: the first ticket of its group."""
+    rows = store.all(
+        "SELECT key, group_of FROM tickets WHERE project = ? AND group_of NOT IN ('', key)", project
+    )
+    return {row['key']: row['group_of'] for row in rows}
+
+
 def make(store: Store, who: Who, project: str, keys: list[str]) -> list[Row]:
     """Puts these tickets in one group, the first leading it. Only the owner and the orchestrator do: they
     know which tickets touch the same files. Refused: fewer than two or more than five, a ticket that has
-    started or is in a group already, and tickets that need different machines, as one session runs them."""
+    started or is in a group already, tickets that need different machines, as one session runs them, and
+    tickets in different states, as a group moves as one: else one would pass a state unseen."""
     who.may_change(project)
     if not (who.owner or _is_lead(store, who)):
         raise Refused('Only the owner and the orchestrator put tickets in a group.', 403)
@@ -61,6 +76,12 @@ def make(store: Store, who: Who, project: str, keys: list[str]) -> list[Row]:
                 raise Refused(f'{row["key"]} is in the group of {row["group_of"]} already.', 409)
             if row['state'] not in backlog or row['session']:
                 raise Refused(f'{row["key"]} has started: a group is made of tickets that have not.', 409)
+            if row['state'] != rows[0]['state']:
+                raise Refused(
+                    f'{row["key"]} stands in another state than {rows[0]["key"]}, and a group moves as one:'
+                    ' bring them to the same state first.',
+                    409,
+                )
         first = sorted(needs.of(settings, rows[0]))
         if differ := [row['key'] for row in rows[1:] if sorted(needs.of(settings, row)) != first]:
             raise Refused(
@@ -75,7 +96,9 @@ def make(store: Store, who: Who, project: str, keys: list[str]) -> list[Row]:
                 version=row['version'] + 1, updated=now(),
             )  # fmt: skip
             others = ', '.join(key for key in keys if key != row['key'])
-            note(store, project, row['key'], 'edit', f'Built in one group with {others}, on {branch}.', who)
+            before = f' Its branch was {row["branch"]}.' if row['branch'] else ''
+            text = f'Built in one group with {others}, on {branch}.{before}'
+            note(store, project, row['key'], 'edit', text, who)
     store.tell(project, 'tickets')
     return [get(store, project, key) for key in keys]
 
@@ -145,10 +168,11 @@ def _hand_on(store: Store, project: str, old: Row, new: Row) -> None:
         store.set('sessions', {'id': old['session']}, ticket=new['key'])
 
 
-def unnamed(store: Store, project: str, key: str, state: str, head: str) -> list[str]:
+def unnamed(store: Store, project: str, key: str, state: str, head: str) -> list[str] | None:
     """The tickets of the group `key` leads that no commit on its branch names, as the machines saw the branch
-    at `head`, when the group would leave `state` and that is its builder's. [] when it leads no group, or no
-    machine told the subjects of that commit's branch, as a runner before KAI-319."""
+    at `head`, when the group would leave `state` and that is its builder's. [] when it leads no group. None
+    when nobody can say: no machine told the subjects of the branch at that commit yet, or its runner is one
+    of before KAI-319. The group then goes on, and says so."""
     settings = projects.get(store, project)['settings']
     group = members(store, project, key)
     if not group or settings['workers'].get(state) not in builder_roles(settings):
@@ -161,7 +185,7 @@ def unnamed(store: Store, project: str, key: str, state: str, head: str) -> list
         if row['data'].get('commit') == head and type(row['data'].get('subjects')) is list
     ]
     if not told:
-        return []
+        return None
     subjects = [str(one) for one in told[0]]
     return [
         row['key']

@@ -626,21 +626,28 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
 - **Built together** (KAI-319): the owner or the orchestrator puts 2 to 5 tickets that touch the same files in one group
   (`group_tickets`), before any of them has started; the first leads it. Tickets that have nothing to do with each other
   are not grouped: they run side by side. Refused: one ticket or more than five, a ticket that started or is in a group
-  already, and tickets that need different machines, as one session builds them all on one machine.
+  already, tickets that stand in different states, and tickets that need different machines, as one session builds them all on one machine.
   - **One builder** starts on the first, in one session, on one branch, `group/` and the first's key. It is told every
     ticket of the group, and builds them one after the other, with a commit for each whose message names its key. The
     others start nothing of their own: they say that they go where the first goes.
   - **It waits as one**: the group starts only when nothing that any of its tickets waits for is open, outside the
-    group; a ticket that waits for another of the same group is built with it (`open_blockers`).
+    group; a ticket that waits for another of the same group is built with it (`open_blockers`). An open question to
+    the owner about any of them holds the whole group, as does one of them in a person's name. A group with a ticket
+    that a member put there or changed last is not started by Kairos itself, and one with a ticket the owner will have
+    to look at runs on a machine. One that had all its builder starts, or on which the owner said Stop, holds the
+    group too. A rule that reads something of one ticket is asked of each (`_of_each`, `src/kairos/floor/rules.py`).
+    A standstill counts a group once.
   - **One machine, for good**: a change of a grouped ticket's needs or area, or of the needs of an area, that would
-    leave the group needing different machines is refused (`one_machine_per_group`, `src/kairos/projects.py`). A
+    leave the group needing different machines is refused, until the group is closed (`one_machine_per_group`,
+    `src/kairos/projects.py`). A
     program the group's machine lacks becomes a need of every ticket of the group.
   - **They move as one**: each move of the first takes the others along, by its phase or by a person, so one check, one
     review and one landing judge the whole group, and it lands as one branch. A command is told each ticket of it in
     `KAIROS_TICKETS`. Nobody moves one of the others alone. In a state with a limit the group counts once.
   - **A commit for each**: the group leaves its builder's state only when each of its tickets has a commit on the branch
     that names its key, as the machines see the branch; else that step fails, as any does. Each runner tells the
-    subjects of a branch's own commits for this (`unnamed`, `src/kairos/tickets_group.py`).
+    subjects of a branch's own commits for this (`unnamed`, `src/kairos/tickets_group.py`). When no machine told them
+    for that commit, the group goes on, and its move says that Kairos did not see it.
   - **Taken out** (`take_out`, by its builder, the owner or the orchestrator): a ticket that cannot be finished in the
     group goes back to the first state, without a branch, with its reason; the others go on. When it led the group,
     the next one leads it, with its session, branch and phase. A ticket closed with its group is not taken out.

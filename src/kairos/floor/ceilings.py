@@ -1,6 +1,6 @@
 """The limits on sessions: per day, per ticket, and what a session has used up."""
 
-from kairos import asks, decisions, holds, projects, tickets
+from kairos import asks, decisions, holds, projects, tickets, tickets_group
 from kairos.errors import Refused
 from kairos.floor.rules import RAISE_TICKET, TAKE_UP, _takes_up
 from kairos.floor.scene import _day_full, _ticket_full
@@ -57,13 +57,12 @@ def room_reason(store: Store, who: Who, one: Row) -> str:
     project, key = one['project'], one['ticket']
     if not key or one['role'] not in tickets.builder_roles(projects.get(store, project)['settings']):
         return ''
-    if key not in tickets.at_ceiling(store, project):
-        return ''
-    stopped = tickets.get(store, project, key)['stopped']
-    if stopped and _takes_up(store, who):
-        return ''
-    tail = TAKE_UP if stopped else RAISE_TICKET
-    return f'{_ticket_full(store, project, key)} {tail}'
+    full = tickets.at_ceiling(store, project)
+    for each in tickets_group.keys_of(store, project, key):  # a builder of a group builds all of them
+        stopped = tickets.get(store, project, each)['stopped']
+        if each in full and not (stopped and _takes_up(store, who)):
+            return f'{_ticket_full(store, project, each)} {TAKE_UP if stopped else RAISE_TICKET}'
+    return ''
 
 
 def tell_ceilings(store: Store) -> None:
