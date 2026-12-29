@@ -349,6 +349,9 @@ def test_every_page_is_reached_by_the_keyboard(page: Opens, store: Store, projec
     for name in ('project-agents', 'project-flow', 'project-schedule', 'project-pages', 'settings'):
         assert reach(looks['project-settings'], link(looks[name])) == looks[name]
     assert reach(looks['settings'], link(looks['project-settings'])) == looks['project-settings']
+    assert reach(looks['history'], link(looks['decisions'])) == looks['decisions']
+    assert reach(looks['own-page-of-parts'], "e.textContent === 'Last run'") == looks['own-page-of-parts']
+    assert 'Passed' in one.js("document.querySelector('.main').innerText")
 
 
 @needs_chromium
@@ -388,9 +391,40 @@ def test_every_page_is_reached_by_touch(page: Opens, store: Store, project: str)
     for name in ('own-page', 'own-page-of-menu'):
         assert reach(board, '.rest-of > button', link(looks[name], '.menu')) == looks[name]
     assert reach(looks['documents'], link(looks['links'], '.main')) == looks['links']
+    word = '.main .choose > button'  # the subpages stand under one word there
     for name in ('project-agents', 'project-flow', 'project-schedule', 'project-pages', 'settings'):
-        assert reach(looks['project-settings'], link(looks[name], '.main')) == looks[name]
+        assert reach(looks['project-settings'], word, link(looks[name], '.menu')) == looks[name]
+    assert reach(looks['history'], word, link(looks['decisions'], '.menu')) == looks['decisions']
+    assert reach(looks['own-page-of-parts'], word, '.menu button:nth-child(2)') == looks['own-page-of-parts']
+    assert 'Passed' in one.js("document.querySelector('.main').innerText")
     assert reach(board, '.field-of', '#found li:nth-child(4)') == looks['history']
+
+
+@needs_chromium
+def test_subpages_stand_in_a_list_at_the_left_as_in_documents(
+    page: Opens, store: Store, project: str
+) -> None:
+    looks = fill(store, project)
+    one = page(1440)
+    one.open('/')
+    listed = "[...document.querySelectorAll('.split.subs > nav .item')].map((e) => e.textContent)"
+    parts = ['All projects', 'Project', 'Agents', 'Flow', 'Schedule', 'Pages', 'Orchard']
+    for name, items, on in (
+        ('history', ['Everything', 'Decisions', 'Finished', 'Went wrong'], 'Everything'),
+        ('decisions', ['Everything', 'Decisions', 'Finished', 'Went wrong'], 'Decisions'),
+        ('project-flow', parts, 'Flow'),
+        ('settings', ['All projects', 'Orchard', 'Thing'], 'All projects'),
+        ('own-page-of-parts', ['Open now', 'Last run'], 'Open now'),
+    ):
+        one.go(looks[name], '.split.subs')
+        one.settle()
+        assert one.js(listed) == items, name
+        assert one.js("document.querySelector('.split.subs > nav .on').textContent") == on
+        assert one.js("""(() => {
+          const both = [...document.querySelector('.split.subs').children];
+          const [list, page] = both.map((e) => e.getBoundingClientRect());
+          return list.right <= page.left && list.top === page.top;
+        })()"""), name
 
 
 @needs_chromium

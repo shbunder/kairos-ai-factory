@@ -22,7 +22,7 @@ There is one bar, at the top of every page, and nothing else around the page: no
 
 9. **All content stands in a panel, and there are one to three side by side.** The talk is one of them. Less than 840 pixels of room: one.
 10. **Panels differ from what is around them by their tone, not by a line.** The same holds for a card in a panel. Only three things have a line around them: a field, a button, and a window that floats over the page. Group with space, then with a title, then with a tone. A panel never holds or covers another one.
-11. **An item takes the place of its list** when there is no room for both, and the list stays a tab beside it. Going back brings you where you were on it.
+11. **An item takes the place of its list** when there is no room for both, with a way back at the top. Going back brings you where you were on it.
 12. **The facts about a thing stand beside it**, in a narrow column, or under it with too little room. They look like text until you point at them.
 13. **There are three sizes of text**: 14 for everything, 16 for a title and for what you type on a phone, 24 for a headline and for numbers that are the point of a page. Weight and tone do the rest. All text can be read: 4.5 to 1 or more against what is behind it, in both looks.
 14. **Bronze means only that something waits for you**, so the filled bronze button stands only where you are needed. The other main button of a page is dark on light, or light on dark. Others have a line, or are text. *New ticket* has a line.
@@ -34,7 +34,7 @@ There is one bar, at the top of every page, and nothing else around the page: no
 
 18. **Say each thing once.** No box for what is empty, no count twice, nothing that never changes. A page with nothing on it says so once, under a small column; a broken column stands where it cannot be shown.
 19. **Only what must be answered now interrupts.** A dialog has two actions, named by what they do. What is only news does not get one.
-20. **Tabs are for choosing between things of the same kind**, so there are two or more. When they do not fit they slide, and an edge shows there are more. A panel can be as narrow as its reader wants.
+20. **There are no tabs.** A page with subpages shows them in a list at the left, as Documents does, with the open one marked. On a phone that list is one word above the page: the name of the open one, which opens the others. In a panel with several parts, its title is such a word. All of it is one part, `menu.js`: use `Subpages` for a page and `Choose` for a panel.
 21. **Text is 40 to 80 characters wide**, and nothing is cut off that has room elsewhere. Something to press is at least 44 pixels high on a phone and 28 with a mouse.
 
 Look at every change in the dark and the light look, at 1440, 1000 and 390 pixels wide, with nothing in it and with a lot. `tests/test_frame.py` holds the bar, the field, the sizes and the contrast on every page; a new page is added to `tests/frame_data.py`.

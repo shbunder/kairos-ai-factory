@@ -46,12 +46,15 @@ def pages(store: Store, project: str, names: list[str], at: float = 0) -> list[s
         ids.append(id := f'page-{n + 1}')
         said = {'part': 'text', 'text': f'What stands on **{name}**.'}
         facts = {'part': 'facts', 'items': [{'label': 'Passed', 'value': 41}]}
-        content = {
-            'columns': [
-                {'panels': [{'title': 'Open now', 'parts': [said, {'part': 'tickets'}]}]},
-                {'panels': [{'title': 'Last run', 'parts': [facts]}]},
-            ]
-        }
+        now, last = (
+            {'title': 'Open now', 'parts': [said, {'part': 'tickets'}]},
+            {'title': 'Last run', 'parts': [facts]},
+        )
+        parts = {'tabs': [last, {'title': 'The run before', 'parts': [facts]}]}
+        columns = [[now], [last]] if n > 1 else [[now], [parts]]  # the first has a panel with parts
+        if n == 1:  # and the second is one panel with parts: a page with subpages
+            columns = [[{'tabs': [now, last]}]]
+        content = {'columns': [{'panels': panels} for panels in columns]}
         screens.save(store, OWNER, project, id, name, content, {'about': name})
         store.set('screens', {'project': project, 'id': id}, updated=at - 2 * HOUR - n * DAY)
     return ids
@@ -154,6 +157,7 @@ def fill(store: Store, project: str, own: list[str] | None = None) -> dict[str, 
         'document': f'{base}/docs/design/cards', 'links': f'{base}/screens/links',
         'history': f'{base}/history', 'decisions': f'{base}/history/decisions',
         **({'own-page': f'{base}/screens/{ids[0]}'} if ids else {}),
+        **({'own-page-of-parts': f'{base}/screens/{ids[1]}'} if len(ids) > 1 else {}),
         **({'own-page-of-menu': f'{base}/screens/{ids[-1]}'} if len(ids) > 3 else {}),
         'project-settings': f'{base}/settings',
         **{f'project-{part}': f'{base}/settings/{part}' for part in ('agents', 'flow', 'schedule', 'pages')},

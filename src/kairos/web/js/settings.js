@@ -1,5 +1,5 @@
 // Settings: of the factory (look, machines, keys) and of one project (states, limits, who works).
-import { html, Strip, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast, atWork, mayRule } from './lib.js';
+import { html, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast, atWork, mayRule } from './lib.js';
 import { newest, changed } from './mine.js';
 import { Machines } from './machines.js';
 import { Schedule } from './schedule.js';
@@ -9,6 +9,7 @@ import { programs, outsidePlaces, offersOf, noEffortIn, outsideWords } from './p
 import { SUPPORTED, turnOn, turnOff } from './push.js';
 import { FlowSetup } from './flow.js';
 import { BranchesWithout } from './branches.js';
+import { Subpages } from './menu.js';
 
 // What the notices switch says, by what this browser allows.
 const NOTICE = {
@@ -79,8 +80,8 @@ export function Settings({ overview, look, setLook }) {
       else { await turnOff(); setLook({ ...look, notify: false }); }
     } catch (problem) { toast.say(problem.message, 'trouble'); }
   };
-  return html`<div class="head"><h1 class="only-sr">Settings</h1>${makes && html`<span class="grow"></span><button class="btn main-act" onClick=${() => setMaking(true)}><${Icon} name="plus" size=${14} />Connect a computer</button>`}</div><div class="scroll"><div class="page">
-    ${overview.projects.some(mayRule) && html`<nav class="choices" aria-label="Settings of a project"><span class="on">All projects</span>${overview.projects.filter(mayRule).map((p) => html`<a key=${p.id} href=${`/p/${p.id}/settings`}>${p.name}</a>`)}</nav>`}
+  const connect = makes && html`<button class="btn main-act" onClick=${() => setMaking(true)}><${Icon} name="plus" size=${14} />Connect a computer</button>`;
+  return html`<${Subpages} label="Settings" groups=${settingsOf(overview.projects)} tools=${connect}><div class="scroll"><div class="page">
     <section class="sec"><h2>Look</h2><div class="form">
       <div class="row"><span class="grow">Light instead of dark</span><${Switch} label="Light" on=${look.theme === 'light'} set=${(on) => setLook({ ...look, theme: on ? 'light' : 'dark' })} /></div>
       <div class="row"><span class="grow">Talk on the left instead of the right</span><${Switch} label="Talk on the left" on=${look.right} set=${(right) => setLook({ ...look, right })} /></div>
@@ -96,7 +97,7 @@ export function Settings({ overview, look, setLook }) {
       <p class="dim" style="max-width:70ch;margin-top:8px">The plugin does not renew itself. To bring the newest to a machine that has it, run this there, and then open its Claude sessions again. It needs no key.</p><${Copy} text="claude plugin marketplace update kairos && claude plugin update kairos@kairos" /></section>`}
     ${(makes || keys?.length > 0) && html`<section class="sec"><h2>Keys</h2>${!keys?.length ? html`<p class="dim">You have no keys.</p>` : html`<div class="wide"><table class="table mid"><thead><tr><th>For</th>${owner && html`<th>Whose</th>`}<th>Kind</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody>${keys.map((k) => html`<tr key=${k.id}><td>${k.name}${k.here && html` <span class="chip">This browser</span>`}</td>${owner && html`<td>${k.whose || 'Yours'}</td>`}<td class="dim">${{ owner: 'You', machine: 'Machine', agent: 'Claude Code' }[k.kind]}${k.project ? `, ${k.project} only` : ''}</td><td class="dim">${ago(k.created)}</td><td class="dim">${k.used ? ago(k.used) : 'Never'}</td><td style="text-align:right">${k.kind === 'owner' && keys.filter((one) => one.kind === 'owner').length < 2 ? html`<span class="dim">Your only key to sign in</span>` : html`<button class="btn quiet stop" onClick=${async () => { if (confirm(ending(k))) { await act('DELETE', `keys/${k.id}`); again(); } }}>End</button>`}</td></tr>`)}</tbody></table></div>`}
       ${owner && html`<p style="margin-top:18px"><button class="btn" onClick=${async () => { await act('POST', 'sign-out'); location.assign('/'); }}><${Icon} name="log-out" size=${14} />Sign out on this device</button></p>`}</section>`}
-  </div></div>${making && html`<${NewKey} owner=${owner} close=${() => { setMaking(false); again(); }} />`}`;
+  </div></div><//>${making && html`<${NewKey} owner=${owner} close=${() => { setMaking(false); again(); }} />`}`;
 }
 
 // What is set up for this project on each machine, and what is missing, with what to do about it.
@@ -178,6 +179,16 @@ const Worker = ({ label, value, agents, set }) => html`<select class="field" sty
 // The two ceilings stay as they were typed until Save, also empty or halfway a number. The hub says what they must be.
 const number = (typed) => (typed === '' ? '' : Number(typed));
 
+// The list of all settings: those of every project, then the parts of the one that is open, then the other projects.
+function settingsOf(projects, project, part) {
+  const others = projects.filter((p) => mayRule(p) && p.id !== project?.id).map((p) => ({ id: p.id, title: p.name, to: `/p/${p.id}/settings` }));
+  return [
+    { items: [{ id: '', title: 'All projects', to: '/settings', on: !project }] },
+    ...(project ? [{ title: project.name, items: PARTS.map(([id, title]) => ({ id: `part ${id}`, title, on: id === part, to: `/p/${project.id}/settings${id && `/${id}`}` })) }] : []),
+    ...(others.length ? [{ title: project ? 'Other projects' : 'One project', items: others }] : []),
+  ];
+}
+
 const PARTS = [['', 'Project'], ['agents', 'Agents'], ['flow', 'Flow'], ['schedule', 'Schedule'], ['pages', 'Pages']];
 
 export function ProjectSettings({ project, overview, refresh, part }) {
@@ -208,7 +219,8 @@ export function ProjectSettings({ project, overview, refresh, part }) {
     refresh(); setBusy(false);
   };
   const at = PARTS.some(([id]) => id === part) ? part : '';
-  return html`<div class="head"><${Strip} label="Settings" open=${at}>${PARTS.map(([id, title]) => html`<a key=${id} class="tab ${at === id ? 'on' : ''}" aria-current=${at === id ? 'page' : undefined} href=${`/p/${project.id}/settings${id && `/${id}`}`}>${title}</a>`)}<a class="tab" href="/settings">All projects</a><//>${!['schedule', 'pages'].includes(at) && html`<button class="btn main-act" disabled=${busy} onClick=${save}>Save</button>`}</div><div class="scroll"><div class="page"><div class="form ${['agents', 'flow', 'schedule'].includes(at) ? 'roomy' : ''}">
+  const saves = !['schedule', 'pages'].includes(at) && html`<button class="btn main-act" disabled=${busy} onClick=${save}>Save</button>`;
+  return html`<${Subpages} label="Settings" groups=${settingsOf(overview.projects, project, at)} tools=${saves}><div class="scroll"><div class="page"><div class="form ${['agents', 'flow', 'schedule'].includes(at) ? 'roomy' : ''}">
     ${at === 'pages' && html`<${Pages} project=${project} />`}
     ${at === '' && html`    <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => change({ about: e.target.value })} /></label>
     <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => change({ repo: e.target.value })} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
@@ -230,5 +242,5 @@ export function ProjectSettings({ project, overview, refresh, part }) {
     <div class="pair"><label class="lab"><span>Reserve kept on the Claude plan, in percent of the weekly window (all models), the one Claude Code is seen to report. The five-hour window holds only once Claude Code reports it; a window it does not report holds nothing. The reserve shrinks to nothing at the reset. Nothing starts by itself or by the orchestrator while less is left. 0 is off</span><input class="field" type="number" min="0" max="100" value=${s.reserve} onInput=${(e) => set({ ...s, reserve: e.target.value })} /></label></div>${project.reserve_gap && html`<p class="c-bronze">${project.reserve_gap}</p>`}
     <div class="pair"><label class="lab"><span>Lines the orchestrator and your own sessions may keep on the schedule. 0: only you change it</span><input class="field" type="number" min="0" max="1000" value=${s.schedule_lines} onInput=${(e) => set({ ...s, schedule_lines: e.target.value })} /></label>
       <label class="lab"><span>The most those lines may cost together, in whole dollars a day</span><input class="field" type="number" min="0" max="1000" value=${s.schedule_dollars} onInput=${(e) => set({ ...s, schedule_dollars: e.target.value })} /></label></div>`}
-  </div></div></div>`;
+  </div></div></div><//>`;
 }

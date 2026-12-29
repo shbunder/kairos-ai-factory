@@ -31,7 +31,7 @@ An agent saves it with the tool `save_screen`:
 ```
 
 - **Columns:** one or two, beside each other. `width` is 1, 2 or 3: how wide one is compared with the other. With too little room, as on a phone, they stand under each other. There are no more than two, because the chat is often open too and more than three things side by side is too much to take in.
-- **Panels:** one to three in a column. A panel has a `title` and `parts`. Or it has `tabs`, one to four, each with a title and parts.
+- **Panels:** one to three in a column. A panel has a `title` and `parts`. Or it has `tabs`, one to four, each with a title and parts, of which one shows at a time. When that panel is the whole page, they stand in a list at the left; otherwise the title of the panel opens the others.
 
 ## The parts
 

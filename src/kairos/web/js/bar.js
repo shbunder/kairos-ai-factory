@@ -1,30 +1,13 @@
 // The one bar at the top of every page: the project, the four words that every project has, Kairos's field, the pages
 // the project made itself, and the settings. The field is fixed; what stands beside it never pushes it
 // (docs/page-design.md, "The bar").
-import { html, useRef, useState, useEffect, useLayoutEffect, Icon, ago, mayRule } from './lib.js';
+import { html, useRef, useState, useLayoutEffect, ago, mayRule } from './lib.js';
 import { hue } from './pillar.js';
 import { fold } from './fold.js';
+import { Menu } from './menu.js';
 
 export const PAGES = [['board', 'Board'], ['sessions', 'At work'], ['docs', 'Documents'], ['history', 'History']];
 const NARROW = '(max-width: 960px)'; // as in app.css: the words stand under the project, and the field at the bottom
-
-const SHUTS = ['mousedown', 'keydown', 'focusin', 'popstate']; // the last one: Back
-
-// A word that opens a list of links under it. It closes with Escape, with a press or the keyboard elsewhere, with Back, and when
-// one of the links is taken.
-function Menu({ word, title, cls = '', on, children }) {
-  const [open, set] = useState(false);
-  const box = useRef(null);
-  useEffect(() => {
-    if (!open) return;
-    box.current.querySelector('.menu a')?.focus({ preventScroll: true });
-    const shut = (e) => { if (e.type === 'popstate') set(false); else if (e.type === 'keydown' ? e.key === 'Escape' : !box.current.contains(e.target)) { set(false); if (e.type === 'keydown') box.current.querySelector('button').focus(); } };
-    for (const kind of SHUTS) addEventListener(kind, shut);
-    return () => { for (const kind of SHUTS) removeEventListener(kind, shut); };
-  }, [open]);
-  return html`<div class="opens ${cls}" ref=${box}><button type="button" class="word ${on ? 'on' : ''}" aria-expanded=${String(open)} aria-current=${on ? 'page' : undefined} title=${title} aria-label=${title} onClick=${() => set(!open)}>${word}<${Icon} name="chevron-down" size=${12} width=${2} /></button>
-    ${open && html`<nav class="menu" aria-label=${title} onClick=${(e) => { if (e.target.closest('a')) set(false); }}>${children}</nav>`}</div>`;
-}
 
 function Projects({ projects, project, asks }) {
   const waits = (p) => asks.filter((a) => a.project === p.id).length;

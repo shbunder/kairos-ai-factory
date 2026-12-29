@@ -10,7 +10,7 @@ const Shut = ({ close }) => html`<button class="tool" title="Close the chat" ari
 export function Chat({ width, close, ...more }) {
   if (!mayRule(more.project)) return null;
   const name = more.project.team.find((one) => one.id === 'orchestrator')?.name || 'Orchestrator';
-  return html`<aside class="side panel" style=${`--chat:${width}px`} aria-label=${`The conversation with ${name}`}><div class="head"><h1 class="tab on">${name}</h1><span class="grow"></span><${Shut} close=${close} /></div><${Talk} name=${name} ...${more} /></aside>`;
+  return html`<aside class="side panel" style=${`--chat:${width}px`} aria-label=${`The conversation with ${name}`}><div class="head"><h1>${name}</h1><span class="grow"></span><${Shut} close=${close} /></div><${Talk} name=${name} ...${more} /></aside>`;
 }
 
 function Talk({ project, overview, sessions, asks, name }) {

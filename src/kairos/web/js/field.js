@@ -1,6 +1,6 @@
 // Kairos's field: he stands in it with one line, and it finds tickets, documents and pages. It is in the same place on
 // every page. It opens only when somebody presses it or Ctrl K, never by itself.
-import { html, useState, useEffect, useRef, Icon, call, go, mayRule } from './lib.js';
+import { html, useState, useEffect, useLayoutEffect, useRef, Icon, call, go, mayRule } from './lib.js';
 import { Talos } from './talos.js';
 import { PAGES } from './bar.js';
 import { FINDS } from './face.js';
@@ -10,7 +10,7 @@ const KEY = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '') ? '⌘K
 export function Field({ face, line, open, set, ...more }) {
   const button = useRef(null);
   const before = useRef(null); // where the keyboard was: it goes back there when he closes
-  useEffect(() => {
+  useLayoutEffect(() => { // at once, so that the next key goes there
     if (open) return;
     // Not when somebody pressed something else, which has the keyboard already.
     if (before.current?.isConnected && [null, document.body].includes(document.activeElement)) before.current.focus({ preventScroll: true });

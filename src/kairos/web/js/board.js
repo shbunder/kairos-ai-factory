@@ -145,8 +145,8 @@ function NewTicket({ project, me, close }) {
   <//>`;
 }
 
-// The board stays a tab: one click, or Escape, and you are back where you were on it.
-const Beside = ({ base, name, icon }) => html`<nav class="tabs" aria-label="Board and ticket"><a class="tab" href=${base}>Board</a><a class="tab on" aria-current="page" href=${`${base}/${name}`}>${icon && html`<${Icon} name=${icon} size=${14} cls="dim" />`}${name}</a></nav>`;
+// The way back to where you were on the board: one click, or Escape.
+const Beside = ({ base, name, icon }) => html`<a class="btn quiet back" href=${base}><${Icon} name="chevron-left" size=${14} />Board</a><span class="row mono grow">${icon && html`<${Icon} name=${icon} size=${14} cls="dim" />`}${name}</span>`;
 
 // The parts of a ticket that are edited together, by their names on the page.
 const PARTS = { title: 'Title', body: 'Text', done_when: 'Done when' };

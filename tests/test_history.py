@@ -474,9 +474,9 @@ def test_a_day_opens_whole_and_what_went_wrong_is_red_with_what_is_next(
 )
 def test_the_old_addresses_arrive(page: Callable[..., HubPage], old: str, new: str) -> None:
     one = page(1000)
-    one.open(old, '.choices .on')
+    one.open(old, '.subs .on')
     assert one.js('location.pathname + location.search') == new
-    assert one.js('document.querySelector(".choices .on").textContent') == (
+    assert one.js('document.querySelector(".subs .on").textContent') == (
         'Decisions' if 'decisions' in new else 'Everything'
     )
 

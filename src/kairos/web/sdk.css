@@ -83,11 +83,8 @@ svg { display: block; flex: none; }
 .panel { display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border-radius: 12px; }
 /* The top of a panel: its title and what you can do there. With two or more to choose from they are tabs, and the
    open one has a tone. */
-.head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 12px 0 0; } .head:has(.tab + .tab) { padding-left: 12px; }
+.head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 12px 0 0; }
 .head h1 { flex: 0 1 auto; padding: 0 10px 0 18px; font-size: 16px; line-height: 24px; font-weight: 600; white-space: nowrap; } .tool:not(.phone-only) + h1 { padding-left: 2px; }
-.tab { flex: 0 1 auto; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; border-radius: 8px; line-height: 20px; white-space: nowrap; color: var(--dim); } .tab:hover, .tab.on { color: var(--text); } .tab.on { font-weight: 600; } .tab + .tab.on, .tab.on:has(+ .tab) { background: var(--container); }
-.tabs { flex: 1 1 0; display: flex; align-items: center; gap: 2px; overflow: auto hidden; scrollbar-width: none; } .tabs .tab { flex: none; }
-.tabs { touch-action: pan-x; overscroll-behavior-x: contain; --from: #000; --to: #000; mask-image: linear-gradient(90deg, var(--from), #000 28px calc(100% - 28px), var(--to)); } .tabs.more-before { --from: transparent; } .tabs.more-after { --to: transparent; }
 .scroll { flex: 1; overflow: auto; }
 .page { padding: 24px 28px 64px; max-width: 1180px; width: 100%; margin: 0 auto; }
 

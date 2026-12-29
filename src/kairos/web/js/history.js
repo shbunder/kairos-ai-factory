@@ -2,6 +2,7 @@
 // picks its first rows (history.py). A row opens in its place, and the owner overturns there what was decided
 // without them.
 import { html, useState, useData, act, ago, moment, toast, Dialog, Markdown, Problem, mayRule } from './lib.js';
+import { Subpages } from './menu.js';
 
 // The choices: the end of the address, what the hub calls it, its name, and what it says with nothing in it.
 const CHOICES = [
@@ -100,8 +101,8 @@ export function History({ project, part = '' }) {
   const choice = CHOICES.find(([end]) => end === part);
   if (!choice) return html`<${Problem} error=${new Error('There is no such page.')} />`;
   const [, show, , ...empty] = choice;
-  return html`<h1 class="only-sr">History</h1><div class="scroll"><div class="page history">
-    <nav class="choices" aria-label="What to show">${CHOICES.map(([end, , title]) => html`<a key=${end} class=${end === part ? 'on' : ''} aria-current=${end === part ? 'page' : undefined} href=${end ? `${base}/${end}` : base}>${title}</a>`)}</nav>
+  const items = CHOICES.map(([end, , title]) => ({ id: end, title, on: end === part, to: end ? `${base}/${end}` : base }));
+  return html`<${Subpages} label="History" groups=${[{ items }]}><div class="scroll"><div class="page history">
     <${Stretch} project=${project} show=${show} empty=${empty} overturn=${setTurning} />
-  </div></div>${turning && html`<${Overturn} d=${turning} close=${() => setTurning(null)} />`}`;
+  </div></div><//>${turning && html`<${Overturn} d=${turning} close=${() => setTurning(null)} />`}`;
 }
