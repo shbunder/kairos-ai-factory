@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from kairos import crew, projects
+from kairos import crew, holds, projects
 from kairos.errors import Refused
 from kairos.store import Row, Store, now
 from kairos.tickets import (
@@ -24,11 +24,22 @@ from kairos.tickets_move import _check_landed, _check_says_where
 from kairos.who import Who
 
 
-def _check_hands_out(store: Store, who: Who, project: str, ticket: Row) -> None:
-    """Who gives a ticket to somebody: people, and the orchestrator as long as no person has it."""
+def _check_hands_out(store: Store, who: Who, project: str, ticket: Row, to: str) -> None:
+    """Who gives a ticket to somebody: people, and the orchestrator as long as no person has it. The
+    orchestrator takes the owner's name off again where a session put it there for a question that is answered
+    now (`holds.may_take_off`). It puts no person's name on a ticket that an open question holds."""
     if _works_on_one(store, who):
         raise Refused('Only people and the orchestrator hand out tickets.', 403)
+    if who.session and ticket['assignee'] and not to and holds.may_take_off(store, ticket):
+        return
     check_for_a_person(store, who, project, ticket)
+    numbers = holds.holding(store, project).get(ticket.get('key', ''))
+    if numbers and crew.is_person(to) and not who.person:
+        raise Refused(
+            f'{holds.waits(ticket["key"], numbers)} The question holds it already, and the answer frees it.'
+            " A person's name is for something only that person can do.",
+            409,
+        )
 
 
 def check_for_a_person(store: Store, who: Who, project: str, ticket: Row, session: str = '') -> None:
@@ -66,7 +77,7 @@ def add(
     chosen = {k: v for k, v in fields.items() if k in EDITABLE and v is not None}
     _check_scheduled_adds(who, states[0], state, {**chosen, 'key': key})
     if chosen.get('assignee'):
-        _check_hands_out(store, who, project, {'assignee': ''})
+        _check_hands_out(store, who, project, {'assignee': ''}, chosen['assignee'])
     named = key
     with store.change():
         enters(store, who, project, key, '', state, new=True, history=history)
@@ -124,7 +135,7 @@ def edit(
         if chosen:
             _clean(store, project, chosen, key)
             if 'assignee' in chosen:
-                _check_hands_out(store, who, project, ticket)
+                _check_hands_out(store, who, project, ticket, chosen['assignee'])
             if 'branch' in chosen and _works_on_one(store, who):
                 raise Refused('A session stays on the branch it was given.', 403)
             if not chosen.get('branch', 'kept') and not _is_somebody(who):

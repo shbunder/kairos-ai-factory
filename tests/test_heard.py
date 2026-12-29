@@ -288,6 +288,7 @@ def test_the_next_session_is_told_an_answer_nobody_heard(store: Store, project: 
 def test_an_answer_goes_to_the_session_that_has_the_ticket_now(store: Store, project: str) -> None:
     old = work(store)
     question = ask(store, old)
+    store.set('asks', {'id': question}, ticket='T-2')  # about another ticket: it does not hold T-1 (KAI-401)
     floor_sessions.heard(store, 'box', old, {'state': 'idle'})
     tickets_move.move(store, OWNER, project, 'T-1', 'ready')  # taken from it while it waits
     now = work(store)

@@ -6,10 +6,10 @@ to be seen is no question: it comes last, and the page puts it apart."""
 
 from kairos import asks, tickets
 from kairos.floor.commands import head_of
+from kairos.holds import SEEN
 from kairos.store import Row, Store, now
 from kairos.who import Who
 
-SEEN = ['Seen']  # the one answer of what is only news
 SETTLES = 120.0  # seconds the machines get to name a commit that was pushed just before the question
 
 

@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime
 
-from kairos import catalogue, crew, projects, shares, tickets, tickets_write
+from kairos import catalogue, crew, holds, projects, shares, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import phases, results
 from kairos.floor.machines import machines, one_machine
@@ -278,6 +278,16 @@ def _stands_nowhere(here: Scene, wish: Wish) -> Reason | None:
     if state in here.column:
         return None
     return Reason('strange', f'This project has no state {state}. Move the ticket to one that it has.')
+
+
+def _asks_the_owner(here: Scene, wish: Wish) -> Reason | None:
+    """An open question to the owner about the ticket holds it by itself: see holds.py. A command that runs on
+    it already goes on, and the board says that it runs."""
+    key = wish.ticket['key']
+    numbers = here.asked.get(key)
+    if not numbers or phases.runs_now(here.store, here.id, key, wish.ticket['state']):
+        return None
+    return Reason('question', holds.waits(key, numbers))
 
 
 def _waits(here: Scene, wish: Wish) -> Reason | None:
@@ -678,8 +688,8 @@ TAKE_UP = 'Nothing starts on it until the owner or the orchestrator takes it up.
 
 # What stops everybody, in the order it is told.
 STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, phases.reason, _nobody_next, _no_role,
-    _had_its_sessions, _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
+    _stands_nowhere, _asks_the_owner, _waits, _for_a_person, _owner_moves_it, phases.reason, _nobody_next,
+    _no_role, _had_its_sessions, _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
 )  # fmt: skip
 
 

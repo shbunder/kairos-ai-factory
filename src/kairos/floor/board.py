@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from kairos import SILENT, asks, landed, projects, tickets
+from kairos import SILENT, asks, crew, holds, landed, projects, tickets
 from kairos.errors import Refused
 from kairos.floor import flow
 from kairos.floor.machines import could_call, machines
@@ -140,6 +140,40 @@ def tell_stuck(store: Store) -> None:
                 with store.change():
                     store.put('marks', ('project', 'name'), project=project, name=name, value=now())
                     tickets.note(store, project, key, kind, text, KAIROS)
+
+
+NAMED = 'named:'  # a mark per ticket: the last answer after which the orchestrator was told of the name on it
+
+
+def tell_named(store: Store) -> None:
+    """One round: a ticket that still stands in the owner's name once every question about it is answered is
+    news for the orchestrator, once for each time that comes. No agent starts on it as long as the name is
+    there, and the name may stand for something else: so it is never taken off here."""
+    for row in store.all('SELECT id FROM projects WHERE archived = 0'):
+        with apart(project := row['id']):
+            here = Scene(store, project)
+            theirs = {
+                NAMED + ticket['key']: ticket
+                for ticket in store.all(
+                    'SELECT * FROM tickets WHERE project = ? AND assignee = ?', project, crew.OWNER['id']
+                )
+                if here.column.get(ticket['state']) != 'closed'
+            }
+            marks = store.all('SELECT name, value FROM marks WHERE project = ?', project)
+            before = {m['name']: m['value'] for m in marks if m['name'].startswith(NAMED)}
+            for name in before.keys() - theirs.keys():
+                store.run('DELETE FROM marks WHERE project = ? AND name = ?', project, name)
+            for name, ticket in theirs.items():
+                at = holds.answered(store, ticket)
+                if at <= before.get(name, 0.0):
+                    continue
+                text = (
+                    f"Every question about {ticket['key']} is answered, but it stands in the owner's name, so"
+                    ' no agent starts on it. That name comes off when nothing else is for the owner to do.'
+                )
+                with store.change():
+                    store.put('marks', ('project', 'name'), project=project, name=name, value=at)
+                    tickets.note(store, project, ticket['key'], 'named', text, KAIROS)
 
 
 SILENT_MARK = 'silent:'  # a mark per session: the orchestrator was told that it said nothing for long
