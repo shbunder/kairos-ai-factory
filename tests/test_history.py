@@ -354,9 +354,9 @@ def test_the_first_page_and_history_count_the_same_day_alike(bare: Store) -> Non
     move(bare, 'T-1', 'done')
     decide(bare, 'Use one table')
     note(bare, 'run_trouble', 'Nightly could not run')
-    first = summary.yesterday(bare, 'thing')
+    first = summary.counted(bare, 'thing')
     for kind, show in (('landed', 'finished'), ('failed', 'wrong'), ('decided', 'decisions')):
-        assert first[kind]['n'] == len(rows(bare, show=show)) == 1
+        assert first[kind] == len(rows(bare, show=show)) == 1
 
 
 # The page

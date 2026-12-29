@@ -202,7 +202,8 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'role': who.roles.get(p['id'], 'owner'),
                     'week': decisions.week(store, p['id']),
                     'glance': pace.glance(store, p['id']),
-                    'yesterday': summary.yesterday(store, p['id']) if who.owner else None,
+                    'yesterday': summary.counted(store, p['id']) if who.owner else None,
+                    'given': summary.given(store, p['id']) if who.owner else [],
                     'reserve_gap': rules.reserve_gap(store, p['settings']) if who.owner else '',
                     # Told once when it stands still for half an hour, and why (KAI-362): for the owner.
                     'standstill': floor_standstill.current(store, p['id']) if who.owner else None,

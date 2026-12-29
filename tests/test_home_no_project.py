@@ -61,15 +61,15 @@ def _overview(sessions: list[dict[str, Any]]) -> dict[str, Any]:
 def test_a_session_of_no_project_shows_on_the_home_page(browser: Callable[..., Browser]) -> None:  # noqa: F811
     page = browser(390, 844)
     page.js(f'window.load({json.dumps(_overview([_session()]))})')
-    page.wait('document.querySelector(".run")')
-    assert page.js('document.querySelector(".run .cut.grow").textContent') == 'a folder of no project'
-    assert 'Not in a project' in page.js('document.querySelector(".run").closest(".sec").textContent')
-    assert page.js('document.querySelectorAll("a.over").length') == 0
+    page.wait('document.querySelector(".outside .work")')
+    assert page.js('document.querySelector(".outside .work .cut").textContent') == 'a folder of no project'
+    assert 'At work in no project' in page.js('document.querySelector(".outside").textContent')
+    assert page.js('document.querySelectorAll("a.work").length') == 0
 
 
 @needs_chromium
 def test_a_session_of_no_project_that_has_an_address_still_shows(browser: Callable[..., Browser]) -> None:  # noqa: F811
     page = browser(1440, 900)
     page.js(f'window.load({json.dumps(_overview([_session(address="https://claude.ai/code/x")]))})')
-    page.wait('document.querySelector(".run")')
-    assert page.js('document.querySelectorAll(".run").length') == 1
+    page.wait('document.querySelector(".outside .work")')
+    assert page.js('document.querySelectorAll(".outside .work").length') == 1

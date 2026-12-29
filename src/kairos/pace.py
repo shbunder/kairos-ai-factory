@@ -158,13 +158,15 @@ def _states(settings: Row, visits: list[Row]) -> list[Row]:
     return out
 
 
-WEEK = 7 * 86400.0  # the window of the first page's row: the last seven days
+DAYS = 7  # the window of the first page's row, in days
+WEEK = DAYS * 86400.0
 
 
 def glance(store: Store, project: str) -> Row:
     """What the first page's row of a project shows: the tickets done and dropped (counted from the states,
-    not by name), how many tickets people or agents moved to done this week, every state with its count, and
-    how the backlog changed over the last seven days.
+    not by name), how many tickets people or agents moved to done this week and on each of its days (24 hours
+    each, the last one ends now), every state with its count, and how the backlog changed over the last seven
+    days.
 
     The backlog's change counts each move that enters or leaves the backlog: a new ticket in it, a ticket
     taken out of it, dropped out of it, or sent back to it. A move from a state the activity does not name is
@@ -196,13 +198,13 @@ def glance(store: Store, project: str) -> Row:
         project,
         lo,
     )  # fmt: skip
-    finished = 0
+    days = [0] * DAYS
     entered = left = 0
     for line in lines:
         if line['kind'] == 'move' and line['before'] is None:
             continue  # its earlier state is not in the activity
         if line['kind'] == 'move' and line['state'] == done_title and line['speaker'] != HUB:
-            finished += 1
+            days[min(DAYS - 1, int((line['at'] - lo) / (WEEK / DAYS)))] += 1
         before = column_of_title.get(line['before']) if line['before'] is not None else ''
         after = column_of_title.get(line['state'])
         if before is None or after is None:
@@ -215,7 +217,8 @@ def glance(store: Store, project: str) -> Row:
     return {
         'done': counts.get(done, 0),
         'dropped': closed - counts.get(done, 0),
-        'finished_week': finished,
+        'finished_week': sum(days),
+        'finished_days': days,
         'backlog_change': entered - left,
         'since': created if created > lo else None,
         'states': [

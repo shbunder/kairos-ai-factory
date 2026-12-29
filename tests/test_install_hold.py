@@ -538,12 +538,12 @@ def _stand_in_install(
     monkeypatch.setattr(script, 'signal', SimpleNamespace(SIGTERM=15, signal=lambda *args: None))
     monkeypatch.setattr(script, '_must_be_main', lambda head: None)
 
-    def git(*args: str) -> str:
+    def git(*args: str, cwd: Path | None = None) -> str:
         if args[:1] == ('rev-parse',):
             return 'f' * 40
         return '5' if args[:1] == ('rev-list',) else ''
 
-    def run_check() -> None:
+    def run_check(tree: Path) -> None:
         seen.checked.append(script.HOLD.exists())
         seen.on_check()
         if check_fails:
@@ -561,7 +561,7 @@ def _stand_in_install(
     monkeypatch.setattr(script, '_run_check', run_check)
     monkeypatch.setattr(script, '_tidy', lambda: [])
     monkeypatch.setattr(script, '_uv', lambda *args, **kwargs: None)
-    monkeypatch.setattr(script, '_build', lambda work, version: work / 'kairos.whl')
+    monkeypatch.setattr(script, '_build', lambda work, version, tree: work / 'kairos.whl')
     monkeypatch.setattr(script, '_data', lambda: tmp_path / 'data')
     made = state / 'versions' / 'v' / 'tools' / 'kairos' / 'bin' / 'kairos'
     monkeypatch.setattr(script, '_make_version', lambda wheel, constraints, version: made)

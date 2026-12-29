@@ -49,6 +49,8 @@ def opened(
     html = PAGE.replace('__OVERVIEW__', json.dumps(overview)).replace('__THREAD__', json.dumps(thread))
     monkeypatch.setattr(test_asks_stay, 'HARNESS', html)
     page = open_page(1440, 900, 'light')
+    page.wait('document.querySelector(".answer")')
+    page.js('document.querySelector(".answer").click()')
     page.wait(CARD)
     return page
 
@@ -156,7 +158,7 @@ def test_what_a_session_may_do_has_no_number_and_nothing_to_ask_about(
     may = _ask(1, kind='permission', number=0, chat=True, question='May it use Bash?', advice='ls')
     answered = _ask(2, number=4, chat=True, on_its_way=True, answer='Use one', waits='it waits')
     page = browser(1440, 900)
-    page.js(f'window.load({json.dumps(_overview([may, _ask(3, number=5, chat=True)], [answered]))})')
+    page.questions(_overview([may, _ask(3, number=5, chat=True)], [answered]))
     page.wait(page.card())
     head = f'{page.card()}.querySelector(".row .cut").textContent'
     links = f'{page.card()}.querySelectorAll("a.about").length'
