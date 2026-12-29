@@ -185,8 +185,10 @@ def _cut_to(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - len(LEFT_OUT)] + LEFT_OUT
 
 
-def _log(store: Store, id: str, kind: str, text: str, by: str = '', mark: str = '') -> None:
-    store.add('session_log', session=id, kind=kind, text=_cut_to(text, LOG), at=now(), by=by, mark=mark)
+def _log(store: Store, id: str, kind: str, text: str, by: str = '', mark: str = '', step: str = '') -> None:
+    store.add(
+        'session_log', session=id, kind=kind, text=_cut_to(text, LOG), at=now(), by=by, mark=mark, step=step
+    )
 
 
 def _job(

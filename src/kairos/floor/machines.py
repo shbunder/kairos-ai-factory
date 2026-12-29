@@ -47,9 +47,12 @@ def could_call(store: Store) -> bool:
 def seen_again(store: Store, name: str) -> None:
     """Just before `seen` of a machine is written, wherever that is. When the machine was off, as a laptop
     that slept is, the silence of its sessions at work counts from now (`at_work`, for `stuck` in
-    floor/sessions.py): nothing could be heard of them meanwhile."""
+    floor/sessions.py): nothing could be heard of them meanwhile. The stretch it was off is kept, for At
+    work."""
     row = store.one('SELECT seen FROM machines WHERE id = ?', name)
     if row and now() - row['seen'] >= ON:
+        if row['seen']:  # one never seen before was not off: it was not there (At work's line of places)
+            store.add('machine_off', machine=name, start=row['seen'], end=now())
         store.set('sessions', {'machine': name, 'ours': 1, 'state': 'working'}, at_work=now())
 
 

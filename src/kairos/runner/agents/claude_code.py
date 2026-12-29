@@ -161,6 +161,11 @@ class ClaudeCode:
             return Heard(lines=lines, took=took, mark=mark)
         if told.get('type') == 'user' and told.get('isReplay') and told.get('uuid'):
             return Heard(read=[told['uuid']])
+        if told.get('type') == 'user' and not told.get('parent_tool_use_id'):
+            content = (told.get('message') or {}).get('content')
+            parts = content if isinstance(content, list) else []
+            outcomes = [said for part in parts if isinstance(part, dict) and (said := _outcome(part))]
+            return Heard(lines=outcomes, mark=str(told.get('uuid') or '')) if outcomes else Heard()
         if told.get('type') == 'result':
             return self._result(told)
         if told.get('type') == claude_window.PLACE:
@@ -492,8 +497,54 @@ def _line(part: Row) -> Row | None:
         detail = next(
             (given[k] for k in ('command', 'file_path', 'pattern', 'query', 'key') if given.get(k)), ''
         )
-        return {'kind': 'tool', 'text': f'{part["name"]} {detail}'.strip()[:2000]}
+        return {
+            'kind': 'tool',
+            'step': _step(part['name'], given),
+            'text': f'{part["name"]} {detail}'.strip()[:2000],
+        }
     return None
+
+
+# The kind of each step, named for the hub: the page counts them in one line between two sentences ("Looked in
+# 9 files"). A tool not named here is one of the other steps.
+STEPS = {
+    'Read': 'read', 'NotebookRead': 'read',
+    'Grep': 'search', 'Glob': 'search', 'LS': 'search',
+    'Edit': 'change', 'MultiEdit': 'change', 'Write': 'change', 'NotebookEdit': 'change',
+    'WebFetch': 'web', 'WebSearch': 'web',
+    'Task': 'agent', 'Agent': 'agent',
+    'TodoWrite': 'plan',
+}  # fmt: skip
+TESTS = re.compile(
+    r'\b(pytest|make (check|test)|(npm|pnpm|yarn|bun)( run)? test|cargo test|go test|jest|vitest|unittest'
+    r'|tox)\b'
+)
+COUNTED = re.compile(r'\b(\d+) (passed|failed)\b')
+
+
+def _step(name: str, given: Row) -> str:
+    if name == 'Bash':
+        return 'test' if TESTS.search(str(given.get('command') or '')) else 'run'
+    if name.startswith('mcp__kairos__'):
+        return 'kairos'
+    return STEPS.get(name, '')
+
+
+def _outcome(part: Row) -> Row | None:
+    """What the page must not fold away unsaid: a step that failed, and how many tests passed or failed.
+    Anything else a step gave back is left out, as before."""
+    if part.get('type') != 'tool_result':
+        return None
+    given = part.get('content')
+    text = given if isinstance(given, str) else ''
+    if isinstance(given, list):
+        text = '\n'.join(str(one.get('text') or '') for one in given if isinstance(one, dict))
+    counts = {kind: int(n) for n, kind in COUNTED.findall(text)}
+    counted = ', '.join(f'{counts[kind]} {kind}' for kind in ('failed', 'passed') if kind in counts)
+    if part.get('is_error') or counts.get('failed'):
+        first = next((line.strip() for line in text.splitlines() if line.strip()), 'It failed.')
+        return {'kind': 'tool', 'step': 'failed', 'text': (counted or first)[:300]}
+    return {'kind': 'tool', 'step': 'passed', 'text': counted} if counted else None
 
 
 def _plan(text: str) -> list[Row]:
