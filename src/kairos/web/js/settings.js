@@ -57,7 +57,7 @@ function OutsidePlaces({ machines, places }) {
   if (!where.length) return null;
   // An emptied field is no number: the one that is kept stands again. Read as 0, nothing would go there.
   const save = async (typed) => { const value = Number(typed); if (typed === '') setN(places); else if (Number.isInteger(value) && value !== places && await act('PUT', 'outside-places', { places: value })) toast.say('Saved'); };
-  return html`<div class="row outside-places" style="margin-top:12px;max-width:70ch"><label class="grow" for="outside-places">Sessions at once in ${where.join(', ')}<br /><small class="dim">A worker you let work there goes there first. A machine takes what needs it, and what does not fit there.</small></label><input id="outside-places" class="field" type="number" min="0" max="100" step="1" style="width:80px" value=${n} onInput=${(e) => setN(e.target.value)} onChange=${(e) => save(e.target.value)} /></div>`;
+  return html`<div class="row outside-places" style="margin-top:12px;max-width:70ch"><label class="grow" for="outside-places">Sessions at once in ${where.join(', ')}<br /><small class="dim">A worker you let work there goes there first. A machine takes what needs it, and what does not fit there. A ticket with the need <code>machine</code> stays on a machine: its workers must ask you something.</small></label><input id="outside-places" class="field" type="number" min="0" max="100" step="1" style="width:80px" value=${n} onInput=${(e) => setN(e.target.value)} onChange=${(e) => save(e.target.value)} /></div>`;
 }
 
 // What ending a key does, asked before it ends.

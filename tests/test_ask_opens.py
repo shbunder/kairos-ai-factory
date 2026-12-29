@@ -66,3 +66,29 @@ def test_a_page_opened_by_hand_keeps_the_list_shut(page: Callable[[], HubPage], 
     one = page()
     one.open('/p/thing/board', '.askbar')
     assert one.js('document.querySelectorAll(".wants article.ask").length') == 0
+
+
+def _shown(one: HubPage) -> str:
+    return one.js('document.querySelector(".wants .deck > article.ask")?.dataset.ask')
+
+
+@pytest.mark.parametrize(
+    'go_on',
+    [
+        'document.querySelector(".wants [aria-label=\\"The question after\\"]").click()',
+        '[...document.querySelectorAll(".wants .deck button")]'
+        '.find((b) => b.textContent.trim() === "Later").click()',
+    ],
+    ids=['after', 'later'],
+)
+def test_going_on_from_the_question_of_the_address_is_not_pulled_back(
+    page: Callable[[], HubPage], store: Store, go_on: str
+) -> None:
+    first, second = several(store)[:2]
+    one = page()
+    one.open(f'/p/thing/board?ask={first}', '.wants article.ask')
+    one.wait(f'document.activeElement.dataset.ask === "{first}"')
+    assert _shown(one) == first
+    one.do(go_on)
+    one.settle(300)
+    assert _shown(one) == second
