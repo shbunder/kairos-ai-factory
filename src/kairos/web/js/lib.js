@@ -56,6 +56,7 @@ export const Markdown = ({ text }) => html`<div class="md" dangerouslySetInnerHT
 // Calls to the hub
 
 const listeners = new Set();
+let joined = null; // the connection for news as it is now: { at }, the hub's count of changes from where this tab hears
 export const toast = { show: null, say(text, kind = '') { this.show?.({ text, kind, at: Date.now() }); } };
 
 // A double click sends once: whoever sends the same again while it is under way, or right after, gets the first
@@ -71,7 +72,8 @@ export function call(method, path, body) {
   mine.answer.then(() => { mine.open = false; }, () => { if (last === mine) last = null; }); // what failed may go again at once
   return mine.answer;
 }
-async function request(method, path, body) {
+// `count` gets how far the hub's count of changes was before it read this answer, also when it refuses.
+async function request(method, path, body, count) {
   const form = body instanceof FormData;
   let answer;
   try {
@@ -80,6 +82,7 @@ async function request(method, path, body) {
       body: form ? body : body ? JSON.stringify(body) : undefined,
     });
   } catch { throw Object.assign(new Error('The factory does not answer. Is the server on?'), { status: 0 }); }
+  count?.(Number(answer.headers.get('X-Kairos-News')));
   const told = await answer.json().catch(() => ({}));
   if (!answer.ok) {
     if (answer.status === 401 && path !== 'sign-in') signedOut(told.said || '');
@@ -97,16 +100,18 @@ export async function act(method, path, body) {
 
 // What changed, from the hub. The page then fetches what it shows.
 export function listen(onLive, onVersion) {
-  const tell = (topics) => listeners.forEach((one) => one(topics));
-  const news = hear(({ version, missed, topics, lost }) => {
+  const tell = (topics, before) => listeners.forEach((one) => one(topics, before));
+  const news = hear(({ version, missed, topics, lost, at }) => {
     if (topics) return tell(topics);
     onLive(!lost);
     // It does not say why it was lost. One ordinary request does: on 401 they may not come in, and the page closes. On
     // anything else, as 503 when the hub cannot check who they are just now, it stays, and the news comes back by itself.
     if (lost) return call('GET', 'overview').catch(() => {});
     onVersion(version);
-    // The first time the page has just fetched what it shows. Later it may have missed news, so it fetches everything again.
-    if (missed) tell([['*', '*']]);
+    joined = { at };
+    // After a lost connection the page may have missed news, so it fetches everything again. The first time it has just
+    // fetched what it shows, and fetches again only what the hub read before the news that this tab hears begins (KAI-416).
+    tell([['*', '*']], missed ? Infinity : at);
   });
   const back = () => { if (!document.hidden) news.look(); };
   // A browser keeps the pages you left, to show them at once when you go back. Those need no news: they would hold a
@@ -131,19 +136,25 @@ export function useData(path, project = '', topics = []) {
   const [got, set] = useState({ path: null, data: null, error: null });
   const want = useRef(path);
   const asked = useRef(0), shown = useRef(0); // which request: an older one's answer never comes over a newer one's
+  const read = useRef(Infinity); // the hub's count of changes with what is shown; nothing shown yet cannot be old
   want.current = path;
   const fetchIt = useCallback(async () => {
     if (!path) return;
     const mine = ++asked.current;
+    const then = joined;
+    let at = 0; // no answer at all is older than any news
     const counts = () => want.current === path && mine > shown.current && !!(shown.current = mine);
-    try { const data = await call('GET', path); if (counts()) set({ path, data, error: null }); }
-    catch (error) { if (counts()) set((old) => ({ path, data: old.path === path ? old.data : null, error })); }
+    try { const data = await request('GET', path, null, (n) => { at = n; }); if (counts()) { read.current = at; set({ path, data, error: null }); } }
+    catch (error) { if (counts()) { read.current = at; set((old) => ({ path, data: old.path === path ? old.data : null, error })); } }
+    // The connection came while this was under way, and the hub had read it before: what changed in between, no news tells.
+    if (joined !== then && at < joined.at && want.current === path && mine === asked.current) fetchIt();
   }, [path]);
   useEffect(() => {
     fetchIt();
     let timer = null;
-    const heard = (news) => {
-      if (timer || !news.some(([p, t]) => p === '*' || ((p === project || p === '' || !project) && topics.includes(t)))) return;
+    // `before`: only when what is shown was read before that count.
+    const heard = (news, before = Infinity) => {
+      if (timer || (before < Infinity && read.current >= before) || !news.some(([p, t]) => p === '*' || ((p === project || p === '' || !project) && topics.includes(t)))) return;
       timer = setTimeout(() => { timer = null; fetchIt(); }, document.hidden ? HIDDEN_WAIT : 120);
     };
     // A page nobody looks at is fetched seldom, not on every change. When it is looked at again, what changed comes at once.
