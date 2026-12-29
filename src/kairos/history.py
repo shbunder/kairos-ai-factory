@@ -266,5 +266,5 @@ def _finish(store: Store, who: Who, project: str, rows: list[Row]) -> None:
         else:  # an older line names its line of the schedule only in its words
             named = [id for name, id in names.items() if row['text'].startswith(f'{name} ')]
             after = schedule.next_words(store, project, row.get('schedule') or (named or [''])[-1])
-            after = after or 'It is not on the schedule, so it does not run again by itself.'
+            after = after or 'The job is off, so it does not run again by itself.'
         row['next'] = f'{row["next"]} {after}'.strip()

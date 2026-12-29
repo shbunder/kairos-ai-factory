@@ -1,6 +1,7 @@
-"""The page Schedule (KAI-365) in a browser, on a hub that runs: a job of the catalogue is turned on with its
-proposal, keeps the text of Kairos unless that is changed by hand, says what its findings came to, and is
-turned off. Wide and narrow, light and dark; the pictures are kept when KAIROS_SHOTS names a folder."""
+"""The page Jobs of the settings (KAI-365, KAI-390) in a browser, on a hub that runs. A job of the catalogue
+is turned on with its proposal. It keeps the text of Kairos unless that is changed by hand, says what its
+findings came to, and is turned off. Wide and narrow, light and dark; the pictures are kept when KAIROS_SHOTS
+names a folder."""
 
 import base64
 import os
@@ -58,18 +59,22 @@ def test_a_job_is_turned_on_changed_and_turned_off(
     with listening(app) as address:
         page = HubPage(chromium, address, store, width, height, theme)
         try:
-            page.open('/p/thing/settings/schedule', '.job')
+            page.open('/p/thing/settings/jobs', '.add-set')
+            page.do("button('Add from the catalogue').click()")
             _save(page, f'empty-{width}-{theme}')
             assert page.js("document.querySelectorAll('.job').length") == len(catalogue.jobs())
-            assert page.js("!document.querySelector('.head .main-act')")  # nothing here waits for a Save
+            assert not page.js("button('Save')")  # nothing here waits for a Save
             iphone = SWITCH % 'Crash search, iPhone'
             assert page.js(f'{iphone}.disabled')
             assert 'no machine of this project has that' in page.js(f"{iphone}.closest('.job').textContent")
 
             _ran(store)
             page.reload()
-            page.wait(f"{SWITCH % 'Dead code'}?.getAttribute('aria-checked') === 'true'")
-            row = page.js("document.querySelector('.table tbody tr').textContent")
+            page.wait("typeof button === 'function' && button('Add from the catalogue')")
+            assert '3 findings' in page.js("row('Dead code').innerText")  # of the last one, before it opens
+            page.do("await open_row('Dead code'); button('Add from the catalogue').click()")
+            assert page.js(f"{SWITCH % 'Dead code'}.getAttribute('aria-checked')") == 'true'
+            row = page.js("row('Dead code').textContent")
             assert 'In its last run 3 findings: 1 taken up, 1 dropped, 1 waiting' in row, row
             assert 'Nothing of it was added: no form.' in row, row  # as of one in a place outside
             assert page.js(FITS)
@@ -79,19 +84,13 @@ def test_a_job_is_turned_on_changed_and_turned_off(
             page.js("document.querySelector('.jobs').scrollIntoView()")
             _save(page, f'catalogue-{width}-{theme}')
 
-            page.do(f'{SWITCH % "Planted bugs"}.click()')
-            page.wait("!!button('Turn it on')")
-            own = 'What only holds for this project. Its session reads this beside the text of the job'
-            proposal = "[field('How often').value, field('At most this many minutes').value]"
-            assert page.js(proposal) == ['day', '45']
-            page.do(f"type(field('{own}'), 'Not the scripts.')")
-            assert page.js(FITS)
-            _save(page, f'turn-on-{width}-{theme}')
-            page.do("button('Turn it on').click()")
+            page.do(f'{SWITCH % "Planted bugs"}.click()')  # on at once, with what it proposes
             page.wait(f"{SWITCH % 'Planted bugs'}.getAttribute('aria-checked') === 'true'")
+            assert not page.js("button('Save')")
             (_, one) = store.all('SELECT * FROM schedule ORDER BY made')
-            assert (one['job'], one['look'], one['own_words']) == ('planted-bugs', '', 'Not the scripts.')
-            assert (one['every'], one['at'], one['cost']) == ('day', '01:30', 3)
+            assert (one['job'], one['look'], one['own_words']) == ('planted-bugs', '', '')
+            assert (one['every'], one['at'], one['minutes'], one['cost']) == ('day', '01:30', 45, 3)
+            assert page.js(FITS)
 
             _change_and_turn_off(page, store, f'{width}-{theme}')
         finally:
@@ -99,19 +98,22 @@ def test_a_job_is_turned_on_changed_and_turned_off(
 
 
 def _change_and_turn_off(page: HubPage, store: Store, name: str) -> None:
-    text = "document.querySelector('.dialog details textarea')"
-    # Another limit alone leaves the text that of Kairos; the text changed by hand is the line's own.
-    change = "[...document.querySelectorAll('tbody tr')][1].querySelector('.btn:nth-of-type(2)').click()"
-    page.do(f"{change}; await pause(); type(field('At most this many minutes'), '20'); await pause();"
-            " button('Save').click()")  # fmt: skip
-    page.wait("!document.querySelector('.dialog')")
+    text = "document.querySelector('.set.open details textarea')"
+    own = 'What only holds for this project. Its session reads this beside the text of the job'
+    # Another limit alone leaves the text that of Kairos; the text changed by hand is the job's own.
+    page.wait("row('Planted bugs')")
+    page.do("await open_row('Planted bugs'); type(field('At most this many minutes'), '20'); await pause();"
+            f" type(field('{own}'), 'Not the scripts.')")  # fmt: skip
+    assert 'Not saved: Planted bugs.' in page.js("document.querySelector('.unsaved').innerText")
+    page.do("button('Save').click()")
+    page.wait("!button('Save')")
     one = store.all('SELECT * FROM schedule ORDER BY made')[1]
-    assert (one['minutes'], one['look']) == (20, '')
-    page.do(f"{change}; await pause(); document.querySelector('.dialog summary').click(); await pause();"
+    assert (one['minutes'], one['look'], one['own_words']) == (20, '', 'Not the scripts.')
+    page.do("document.querySelector('.set.open summary').click(); await pause();"
             f" type({text}, 'Mine.'); {text}.scrollIntoView()")  # fmt: skip
     _save(page, f'text-{name}')
     page.do("button('Save').click()")
-    page.wait("document.body.textContent.includes('A job with a text of your own')")
+    page.wait("document.body.textContent.includes('It has a text of your own')")
     assert store.all('SELECT look FROM schedule ORDER BY made')[1]['look'] == 'Mine.'
 
     page.js('window.confirm = (said) => { window.asked = said; return true; }')

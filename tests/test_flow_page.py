@@ -326,17 +326,18 @@ def _fits(one: Browser) -> None:
 @needs_chromium
 @pytest.mark.parametrize('width,height', SIZES)
 @pytest.mark.parametrize('theme', THEMES)
-def test_a_phase_with_an_agent_and_a_command_is_added_and_saved(
+def test_a_state_with_an_agent_and_a_command_is_added_and_saved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
 ) -> None:
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/settings/flow', [T1], width, height, theme)
     try:
-        one.wait("!!document.querySelector('.phase-edit')")
-        _type(one, 'Name of a new phase', 'Review')
-        _click(one, 'Add a phase')
-        one.wait('!!document.querySelector(\'[aria-label="Phase Review"]\')')
-        _click(one, 'Command step', within='Phase Review')
-        _type(one, 'Command of Review', 'make review', within='Phase Review')
+        one.wait("!!document.querySelector('.set')")
+        _click(one, 'Add a state')
+        _type(one, 'Name of a new state', 'Review')
+        _click(one, 'Add a state')
+        one.wait('!!document.querySelector(\'[aria-label="State Review"]\')')
+        _click(one, 'A command', within='State Review')
+        _type(one, 'Command of Review', 'make review', within='State Review')
         _press(one, f'{SAVE}.click()')
         one.wait('window.sent.length === 1')
         sent = one.js('window.sent[0]')
@@ -380,26 +381,29 @@ def test_a_step_that_is_a_person_says_who_is_asked_and_whether_it_is_about_a_loo
 ) -> None:
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/settings/flow', [T1], width, height, theme)
     try:
-        one.wait("!!document.querySelector('.phase-edit')")
-        _click(one, 'Person step', within='Phase Checking')
+        one.wait("!!document.querySelector('.set')")
+        _click(one, 'Checking', within='State Checking')
+        back = one.js('document.querySelector(\'[aria-label="State Checking"]\').innerText')
+        _click(one, 'A person', within='State Checking')
         asked = one.js('document.querySelector(\'[aria-label="Who step 2 of Checking asks"]\').innerText')
         _choose(one, 'Who step 2 of Checking asks', '@b0b')
         _press(
             one, 'document.querySelector(\'[aria-label="Step 2 of Checking is about how it looks"]\').click()'
         )
-        text = one.js('document.querySelector(\'[aria-label="Phase Checking"]\').innerText')
+        text = one.js('document.querySelector(\'[aria-label="State Checking"]\').innerText')
         one.js(
-            "document.querySelector('[aria-label=\"Phase Checking\"]').scrollIntoView({ block: 'center' })"
+            "document.querySelector('[aria-label=\"State Checking\"]').scrollIntoView({ block: 'center' })"
         )
         _picture(one, tmp_path / f'flow-person-{width}-{theme}.png')
         _fits(one)
         # First in the flow, no agent works before it: the page says so before anything is saved.
-        _click(one, 'Person step', within='Phase Building')
-        _press(one, 'document.querySelector(\'[aria-label="Move step 2 up"]\').click()')
+        _click(one, 'Building', within='State Building')
+        _click(one, 'A person', within='State Building')
+        _press(one, 'document.querySelector(\'[aria-label="Move step 2 of Building up"]\').click()')
         _press(
             one, 'document.querySelector(\'[aria-label="Step 1 of Building is about how it looks"]\').click()'
         )
-        alone = one.js('document.querySelector(\'[aria-label="Phase Building"]\').innerText')
+        alone = one.js('document.querySelector(\'[aria-label="State Building"]\').innerText')
         _press(one, 'document.querySelector(\'[aria-label="Remove step 1 of Building"]\').click()')
         _press(one, f'{SAVE}.click()')
         one.wait('window.sent.length === 1')
@@ -408,7 +412,7 @@ def test_a_step_that_is_a_person_says_who_is_asked_and_whether_it_is_about_a_loo
         one.close()
     assert 'The owner' in asked and 'Bob' in asked and 'Builder' not in asked, asked
     assert 'shows the pictures that the agent before this step hands in' in text, text
-    assert 'or a person says no, the ticket goes back to' in text, text
+    assert 'When a step fails, the ticket goes back to' in back, back
     assert 'Put an agent before this step' in alone and 'Put an agent before this step' not in text
     assert phases['checking']['steps'][1] == {'kind': 'person', 'who': '@b0b', 'look': True}
     assert phases['building']['steps'] == [{'kind': 'agent'}]
@@ -562,9 +566,12 @@ def test_the_number_of_tickets_together_stands_with_how_many_waited_and_failed_a
     monkeypatch.setitem(PROJECT, 'settings', settings)
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/settings/flow', [T1], width, height, theme)
     try:
+        one.wait("!!document.querySelector('.set')")
+        _click(one, 'make check', within='State Checking')
+        checking = one.js('document.querySelector(\'[aria-label="State Checking"]\').innerText')
+        _click(one, 'make land', within='State Landing')
         one.wait('document.body.innerText.includes("14 runs failed")')
-        text = one.js('document.querySelector(\'[aria-label="Phase Landing"]\').innerText')
-        checking = one.js('document.querySelector(\'[aria-label="Phase Checking"]\').innerText')
+        text = one.js('document.querySelector(\'[aria-label="State Landing"]\').innerText')
         _type(one, 'Tickets together in Landing', '3')
         one.js('document.querySelector(\'[aria-label="Tickets together in Landing"]\').scrollIntoView()')
         _press(one, f'{SAVE}.click()')
