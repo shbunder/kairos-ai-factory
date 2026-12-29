@@ -119,9 +119,20 @@ export function listen(onLive, onVersion) {
     source.onerror = () => { onLive(false); if (!over) call('GET', 'overview').catch(() => {}); if (!over && source.readyState === EventSource.CLOSED) { again = setTimeout(open, pause); pause = Math.min(pause * 2, 30000); } };
   };
   const back = () => { if (!document.hidden && source.readyState === EventSource.CLOSED) open(); };
+  // A browser keeps the pages you left, to show them at once when you go back, and has six connections to one address
+  // over HTTP/1.1. Six kept pages that still listen leave none for the next page, which then never loads. So a page
+  // that is left stops listening. When it is shown again it listens again, and asks for everything: it missed news.
+  const left = () => { clearTimeout(again); source.close(); opened = true; };
+  const shown = () => { if (source.readyState === EventSource.CLOSED) open(); };
   open();
   document.addEventListener('visibilitychange', back);
-  return () => { over = true; clearTimeout(again); document.removeEventListener('visibilitychange', back); source.close(); };
+  addEventListener('pagehide', left);
+  addEventListener('pageshow', shown);
+  return () => {
+    over = true; clearTimeout(again); source.close();
+    document.removeEventListener('visibilitychange', back);
+    removeEventListener('pagehide', left); removeEventListener('pageshow', shown);
+  };
 }
 
 // While the page is in a tab that is not shown, it asks the hub again at most this often (in milliseconds), not on every

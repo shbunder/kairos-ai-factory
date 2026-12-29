@@ -10,7 +10,7 @@ from kairos.hub import WEB
 
 # As much of a browser as lib.js needs. `sent` is what reached the hub, `reply` what the hub does with it.
 BROWSER = """
-globalThis.addEventListener = () => {};
+globalThis.addEventListener = globalThis.removeEventListener = () => {};
 globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
 globalThis.EventSource = class {
   static CLOSED = 2;
