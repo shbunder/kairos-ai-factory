@@ -499,3 +499,35 @@ def test_a_ticket_shows_with_which_it_is_landed(
         one.close()
     assert 'Together with T-3, T-4' in text and 'with T-5' in text, text
     assert 'together with T-5' in report, report
+
+
+GROUPED = [
+    {**T1, 'state': 'building', 'group_of': 'T-1', 'group': ['T-1', 'T-2']},
+    {**T2, 'waits_for': [], 'group_of': 'T-1', 'group': ['T-1', 'T-2'],
+     'why': {'rule': 'group', 'text': 'T-2 is built in one group with T-1.', 'starts': False}},
+]  # fmt: skip
+
+
+@needs_chromium
+@pytest.mark.parametrize('width,height', SIZES)
+@pytest.mark.parametrize('theme', THEMES)
+def test_the_board_and_the_ticket_show_which_tickets_are_one_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
+) -> None:
+    one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board', GROUPED, width, height, theme)
+    try:
+        one.wait("document.querySelectorAll('.card').length === 2")
+        cards = one.js("[...document.querySelectorAll('.card')].map((c) => c.innerText)")
+        _picture(one, tmp_path / f'group-board-{width}-{theme}.png')
+        _fits(one)
+        one.js(
+            "history.pushState({}, '', '/p/thing/board/T-2'); dispatchEvent(new PopStateEvent('popstate'))"
+        )
+        one.wait("(document.querySelector('.ticket')?.innerText || '').includes('T-2')")
+        page = one.js("document.querySelector('.ticket').innerText")
+        _picture(one, tmp_path / f'group-ticket-{width}-{theme}.png')
+        _fits(one)
+    finally:
+        one.close()
+    assert all('Group of T-1' in card for card in cards), cards
+    assert 'Built as one group' in page and 'T-1' in page, page

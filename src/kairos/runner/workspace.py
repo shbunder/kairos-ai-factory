@@ -62,6 +62,7 @@ _COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')  # an object id, sha-1 or sha
 
 ONCE = 'once'  # the folder with the copies that are thrown away
 ONCE_GIT = 'once-git'  # the git folders of those copies: the runner's, not in the copy
+SUBJECTS = 50  # of a branch's own commits, the newest whose subject it reports
 MAIN = 'main'  # the clone of a project: its git folder is its own `.git`, in a folder no session writes
 NEW = 'kairos-new'  # in the git folder of a branch's folder, until the listed files are copied (`bring`)
 WORK = 'work'  # the folder with one worktree per branch
@@ -404,6 +405,7 @@ class Workspaces:
         self._lock = threading.Lock()
         self._counts: dict[tuple[str, str], tuple[int, int]] = {}
         self._changed: dict[tuple[str, str], list[str]] = {}
+        self._subjects_of: dict[tuple[str, str], list[str]] = {}  # the subjects of a branch's own commits
         self._adds: dict[tuple[str, str], bool] = {}
         self.kept: dict[str, str] = {}  # finished branches whose folder `tidy` kept, by folder: the reason
         self._landed: set[str] = set()  # commits whose work was seen on the main branch: it stays there
@@ -891,6 +893,7 @@ class Workspaces:
             found[name] = {
                 'name': name, **one, 'subject': subject[:200], 'behind': behind,
                 'files': self._files(main, tip, commit) if ahead else [],
+                'subjects': self._subjects(main, tip, commit) if ahead else [],
                 'remote': there is not None,
                 'pushed': there is not None and not self._distance(main, there['commit'], commit)[0],
                 'there': there if there != one else None,
@@ -993,6 +996,15 @@ class Workspaces:
             names = self._git(main, 'diff', '--name-only', start, commit) if start else ''
             self._changed[tip, commit] = names.splitlines()[:300]
         return self._changed[tip, commit]
+
+    def _subjects(self, main: Path, base: str, commit: str) -> list[str]:
+        """The subjects of its commits that the main branch lacks, newest first: by these the hub sees that
+        each ticket of a group has a commit that names it (KAI-319)."""
+        tip = self._git(main, 'rev-parse', base)
+        if (tip, commit) not in self._subjects_of:
+            lines = self._git(main, 'log', f'--max-count={SUBJECTS}', '--format=%s', f'{tip}..{commit}', '--')
+            self._subjects_of[tip, commit] = [line[:200] for line in lines.splitlines()]
+        return self._subjects_of[tip, commit]
 
     def _start(self, main: Path, base: str, tip: str) -> str:
         """Where the two parted; empty when they never were together."""

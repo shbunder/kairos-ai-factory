@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime
 
-from kairos import catalogue, crew, projects, shares, tickets, tickets_write
+from kairos import catalogue, crew, projects, shares, tickets, tickets_group, tickets_write
 from kairos.errors import Refused
 from kairos.floor import phases, results
 from kairos.floor.machines import machines, one_machine
@@ -278,6 +278,15 @@ def _stands_nowhere(here: Scene, wish: Wish) -> Reason | None:
     if state in here.column:
         return None
     return Reason('strange', f'This project has no state {state}. Move the ticket to one that it has.')
+
+
+def _in_a_group(here: Scene, wish: Wish) -> Reason | None:
+    """A ticket built in another's group starts nothing of its own: the session of the first has it."""
+    if not (lead := tickets_group.follows(wish.ticket)):
+        return None
+    return Reason(
+        'group', f'{wish.ticket["key"]} is built in one group with {lead}: it goes where {lead} goes.'
+    )
 
 
 def _waits(here: Scene, wish: Wish) -> Reason | None:
@@ -678,8 +687,8 @@ TAKE_UP = 'Nothing starts on it until the owner or the orchestrator takes it up.
 
 # What stops everybody, in the order it is told.
 STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _stands_nowhere, _waits, _for_a_person, _owner_moves_it, phases.reason, _nobody_next, _no_role,
-    _had_its_sessions, _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
+    _stands_nowhere, _in_a_group, _waits, _for_a_person, _owner_moves_it, phases.reason, _nobody_next,
+    _no_role, _had_its_sessions, _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
 )  # fmt: skip
 
 

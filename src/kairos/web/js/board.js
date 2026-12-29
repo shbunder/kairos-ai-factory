@@ -24,7 +24,7 @@ function Has({ has, session, column, machines }) {
 }
 
 // Why nobody works on this ticket. Red is what stops everybody; the rest only keeps it from starting by itself.
-const WAITS = { waits: 'lock', phase: 'lock', person: 'user', owner: 'user', left: 'user', member: 'user' };
+const WAITS = { waits: 'lock', phase: 'lock', group: 'boxes', person: 'user', owner: 'user', left: 'user', member: 'user' };
 // A ceiling is a warning in words too: its sentence takes the warning colour on its own span (KAI-44).
 const CEILINGS = ['ticket_full', 'day_full'];
 // `flow`: where the project's agents are chosen. A state that nobody works in says so, with a way there.
@@ -41,11 +41,12 @@ function Card({ ticket, session, column, drag, base, machines, flow, steps }) {
       ${ticket.waits_for.length > 0 && ticket.why?.rule !== 'waits' && html`<span class="row c-trouble" style="gap:4px" title=${`Waits for ${ticket.waits_for.join(', ')}`}><${Icon} name="lock" size=${12} />${ticket.waits_for.length === 1 ? ticket.waits_for[0] : ticket.waits_for.length}</span>`}<${Priority} n=${ticket.priority} /></div>
     <div class="title">${ticket.title}</div>
     ${column !== 'closed' && (ticket.area || ticket.milestone) && html`<div class="meta">${ticket.milestone && html`<span>${ticket.milestone}</span>`}${ticket.milestone && ticket.area && html`<span>·</span>`}${ticket.area && html`<span>${ticket.area}</span>`}</div>`}
+    ${ticket.group_of && html`<div class="meta" title="Built as one group: one builder, one check, one review and one landing"><${Icon} name="boxes" size=${12} /><span>Group of ${ticket.group_of}</span></div>`}
     ${steps.length > 1 && html`<div class="meta"><span>Step ${at + 1} of ${steps.length}: ${steps[at].name}</span></div>`}
     ${ticket.at_ceiling > 0 && !ticket.why && html`<div class="meta c-trouble"><${Icon} name="triangle-alert" size=${12} /><span>${ticket.stopped ? 'Stopped by the owner' : `Had ${ticket.at_ceiling} builder ${ticket.at_ceiling === 1 ? 'start' : 'starts'}: the owner says Go on or Stop`}</span></div>`}
     ${ticket.unproven.why && html`<div class="meta c-trouble" title=${ticket.unproven.why}><${Icon} name="triangle-alert" size=${12} /><span>Did not close: not on the main branch</span></div>`}
     ${ticket.why?.rule !== 'person' && !runs && html`<${Has} has=${ticket.has} session=${session} column=${column} machines=${machines} />`}
-    <${Why} why=${ticket.why} size=${12} flow=${flow} />
+    ${ticket.why?.rule !== 'group' && html`<${Why} why=${ticket.why} size=${12} flow=${flow} />`}
   </a>`;
 }
 
@@ -207,6 +208,7 @@ function Ticket({ project, id, close, sessions, tickets, machines, me }) {
         ${t.time && html`<${Spent} time=${t.time} />`}
         ${now && html`<${Past} s=${now} ...${each} />`}
         ${!t.waits_for.length && !(t.why?.rule === 'ticket_full') && !t.flow?.phases?.length && html`<${Why} why=${t.why} size=${14} flow=${`/p/${project.id}/settings/flow`} />`}
+        ${t.group?.length > 0 && html`<div class="row" style="align-items:flex-start"><${Icon} name="boxes" size=${14} /><span>Built as one group, by one builder on one branch, with one check, one review and one landing: ${t.group.map((k) => html`<a class="chip mono" href=${`/p/${project.id}/board/${k}`}>${k}</a> `)}</span></div>`}
         ${t.waits_for.length > 0 && html`<div class="row c-trouble" style="flex-wrap:wrap"><${Icon} name="lock" size=${14} />Cannot start before these close: ${t.waits_for.map((k) => html`<a class="chip mono" href=${`/p/${project.id}/board/${k}`}>${k}</a>`)}</div>`}
         ${t.at_ceiling > 0 && html`<div class="row c-trouble"><${Icon} name="triangle-alert" size=${14} />${t.stopped
           ? 'The owner said Stop. Nothing starts on it until the owner or the orchestrator takes it up.'

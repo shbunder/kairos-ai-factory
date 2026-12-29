@@ -1,6 +1,6 @@
 """Moving a ticket from one state to the next: what must hold, and what is sent back."""
 
-from kairos import crew, landed, needs, projects
+from kairos import crew, landed, needs, projects, tickets_group
 from kairos.errors import Refused
 from kairos.floor.machines import machines
 from kairos.floor.scene import _takes
@@ -46,6 +46,12 @@ def move(
             )
         if ticket['state'] == state:
             return ticket
+        if lead := tickets_group.follows(ticket):
+            raise Refused(
+                f'{key} is built in one group with {lead}, and moves with it: move {lead}, or take {key} out'
+                ' of the group first.',
+                409,
+            )
         if _is_lead(store, who) and _stuck(ticket) and state != ticket['state']:
             raise Refused(
                 f'{key} failed in {ticket["state"]} three times, and waits for a choice. A failed step cannot'
@@ -219,6 +225,25 @@ def _stand(
         version=ticket['version'] + 1,
         updated=now(),
     )
+    _group_follows(store, project, key, target)
+
+
+def _group_follows(store: Store, project: str, key: str, target: Row) -> None:
+    """The other tickets of the group this one leads stand where it stands: the group moves as one."""
+    for one in store.all(
+        'SELECT key, state, version FROM tickets WHERE project = ? AND group_of = ? AND key != ?',
+        project,
+        key,
+        key,
+    ):
+        if one['state'] == target['id']:
+            continue
+        store.set(
+            'tickets', {'project': project, 'key': one['key']}, state=target['id'], session=None,
+            sent_back={}, version=one['version'] + 1, updated=now(),
+        )  # fmt: skip
+        note(store, project, one['key'], 'move', f'{target["title"]}: with {key}, its group', KAIROS,
+             state=target['title'])  # fmt: skip
 
 
 def _handed_on(store: Store, settings: Row, ticket: Row, target: Row) -> bool:

@@ -592,7 +592,24 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   for the owner's yes when the branch's commit changes one of them. The owner is asked with the files and the commit's
   subject; a yes counts for that commit only, a no sends the ticket back with the owner's words, once. A branch that changes none of them
   lands with no question (`src/kairos/floor/phases.py`, `_owner_waits`, `_ask_for_yes`).
-- A step that is a person, and tickets that are built together, come later. A phase with an agent step needs the state's agent.
+- **Built together** (KAI-319): the owner or the orchestrator puts 2 to 5 tickets that touch the same files in one group
+  (`group_tickets`), before any of them has started; the first leads it. Tickets that have nothing to do with each other
+  are not grouped: they run side by side. Refused: one ticket or more than five, a ticket that started or is in a group
+  already, and tickets that need different machines, as one session builds them all on one machine.
+  - **One builder** starts on the first, in one session, on one branch, `group/` and the first's key. It is told every
+    ticket of the group, and builds them one after the other, with a commit for each whose message names its key. The
+    others start nothing of their own: they say that they go where the first goes.
+  - **They move as one**: each move of the first takes the others along, by its phase or by a person, so one check, one
+    review and one landing judge the whole group, and it lands as one branch. A command is told each ticket of it in
+    `KAIROS_TICKETS`. Nobody moves one of the others alone. In a state with a limit the group counts once.
+  - **A commit for each**: the group leaves its builder's state only when each of its tickets has a commit on the branch
+    that names its key, as the machines see the branch; else that step fails, as any does. Each runner tells the
+    subjects of a branch's own commits for this (`unnamed`, `src/kairos/tickets_group.py`).
+  - **Taken out** (`take_out`, by its builder, the owner or the orchestrator): a ticket that cannot be finished in the
+    group goes back to the first state, without a branch, with its reason; the others go on. When it led the group,
+    the next one leads it, with its session, branch and phase.
+  - The board shows *Group of* and the first ticket's key on each card of a group, and a ticket lists its group.
+- A step that is a person comes later. A phase with an agent step needs the state's agent.
 - **The page Flow** (project settings, *Flow*): the owner adds, orders and removes phases and their steps, and says where
   a failure goes back to; *Try it* runs a command once, with nothing moved. A ticket shows its phases with each step, every
   round (result, time, and the report on a click) and one sentence: what runs now and what comes next. The board

@@ -346,6 +346,21 @@ def test_a_branch_without_shared_history_hides_no_other(repo: Path, tmp_path: Pa
     assert found['old-start']['files'] == []
 
 
+def test_a_machine_tells_the_subjects_of_a_branchs_own_commits(repo: Path, tmp_path: Path) -> None:
+    first = tmp_path / 'first'
+    git(first, 'checkout', '-q', '-b', 'group/T-1')
+    for subject in ('T-1 One', 'T-2 Two'):
+        git(first, 'commit', '-q', '-m', subject, '--allow-empty')
+    git(first, 'push', '-q', str(repo), 'group/T-1')
+    spaces = Workspaces(tmp_path / 'work')
+    spaces.refresh('thing', str(repo))
+    found = {b['name']: b for b in spaces.branches('thing', 'main')}
+    assert found['group/T-1']['subjects'] == [
+        'T-2 Two',
+        'T-1 One',
+    ]  # by these a group is seen named (KAI-319)
+
+
 def test_a_machine_reaches_a_repository_its_own_way(repo: Path, tmp_path: Path) -> None:
     given = 'https://git.invalid/someone/thing.git'
     spaces = Workspaces(tmp_path / 'work', {'https://git.invalid/someone/': f'{repo.parent}/'})

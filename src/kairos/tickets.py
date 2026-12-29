@@ -135,8 +135,8 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     settings = here.settings
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
-        ' assignee, unproven, position, version, updated, stopped, needs, look, phase_steps FROM tickets'
-        ' WHERE project = ?'
+        ' assignee, unproven, position, version, updated, stopped, needs, look, phase_steps, group_of'
+        ' FROM tickets WHERE project = ?'
         ' ORDER BY position, key',
         project,
     )
@@ -382,8 +382,12 @@ def state_full(store: Store, project: str, settings: Row, state: str, key: str =
     most = settings['at_most'].get(state)
     if most is None:
         return ''
+    # A group counts once: its first ticket stands for it (tickets_group.py).
     here = store.all(
-        'SELECT key FROM tickets WHERE project = ? AND state = ? AND key != ?', project, state, key
+        "SELECT key FROM tickets WHERE project = ? AND state = ? AND key != ? AND group_of IN ('', key)",
+        project,
+        state,
+        key,
     )
     if len(here) < most:
         return ''
