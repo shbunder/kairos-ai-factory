@@ -499,6 +499,45 @@ def test_the_field_finds_tickets_documents_and_pages(
 
 
 @needs_chromium
+@pytest.mark.parametrize(
+    ('to', 'chat', 'ends'),
+    [
+        ('/', False, '/'),
+        ('/p/thing/board', True, '/p/thing/board?chat=1'),  # the chat opens by itself beside the page
+        ('/p/thing/decisions', False, '/p/thing/history/decisions'),  # an old address goes on to the new one
+    ],
+)
+def test_the_field_stays_open_when_opened_as_soon_as_a_page_is_drawn(
+    page: Opens, store: Store, project: str, to: str, chat: bool, ends: str
+) -> None:
+    looks = fill(store, project)
+    one = page(1440)
+    one.js(f"localStorage.setItem('kairos.chat', '{json.dumps(chat)}')")
+    one.open('/settings')
+    one.settle()
+    # The press comes in the same task that draws the page, before any frame: as one does that waited
+    # while a busy page was drawn.
+    drawn = one.js(f"""(async () => {{
+      const was = document.querySelector('main .panel').firstElementChild;
+      history.pushState(null, '', {json.dumps(to)});
+      dispatchEvent(new PopStateEvent('popstate'));
+      for (let i = 0; i < 100; i++) await null;
+      document.querySelector('.field-of').click();
+      return !was.isConnected;
+    }})()""")
+    assert drawn
+    one.settle(200)
+    assert one.js('location.pathname + location.search') == ends
+    assert one.js("document.activeElement.matches('.asked input')")
+    one.go(looks['documents'], '.split')  # going to another page closes it, and so does Back
+    one.wait("!document.querySelector('.sheet-of')")
+    one.do("document.querySelector('.field-of').click();")
+    one.wait("document.querySelector('.sheet-of')")
+    one.js('history.back()')
+    one.wait("!document.querySelector('.sheet-of')")
+
+
+@needs_chromium
 def test_what_the_bottom_line_said_stands_at_work_and_in_the_settings(
     page: Opens, store: Store, project: str
 ) -> None:
