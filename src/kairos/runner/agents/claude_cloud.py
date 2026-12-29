@@ -5,12 +5,12 @@ What is different there: it has none of the factory's tools, since no key of the
 move its ticket or ask a question; it cannot ask for permission, so only the modes in MODES run; Stop is a
 request and the session hears it at its next step; when Kairos cannot tell whether it still works (nothing new
 for SILENT seconds, or SILENT_STOPPED once told to stop, a read that fails, a start cut off) it waits for the
-owner and keeps its ticket; a branch that tracks a `.claude/settings*.json` (SETTINGS) fails at its start,
-before anything is pushed; and a ticket whose words are longer than ARGUMENT bytes fails at its start, since
-they are one command argument. A job of the schedule works on the main branch as the server has it: nothing is
-pushed for it or fetched after it, it is told to push nothing, and its last message holds its findings
-(`findings_of`) where that of a ticket holds its result (`result_of`). The guide's section on it is
-docs/how-it-works.md, *Where work runs*.
+owner and keeps its ticket; a commit that has a `.claude/settings*.json` (SETTINGS) and not exactly the files
+of the project's branch on the server fails at its start, before anything is pushed (`why_not_there`); and a
+ticket whose words are longer than ARGUMENT bytes fails at its start, since they are one command argument. A
+job of the schedule works on the main branch as the server has it: nothing is pushed for it or fetched after
+it, it is told to push nothing, and its last message holds its findings (`findings_of`) where that of a ticket
+holds its result (`result_of`). The guide's section on it is docs/how-it-works.md, *Where work runs*.
 
 A small program stands here for each such session. It starts the session and sends it words with
 `claude --cloud`, reads what was said from a copy that `claude --teleport` makes, and fetches the branch
@@ -56,6 +56,8 @@ SILENT_STOPPED = 600.0  # the same, once it was told to stop
 UNSEEN = 3  # looks that failed, one after the other, before the owner hears of it
 ARGUMENT = 120_000  # bytes: the start is one command, and Linux takes one argument of up to 128 KiB (KAI-94)
 SETTINGS = re.compile(r'\.claude/settings[^/]*\.json')  # what Claude Code reads from a repository (KAI-213)
+DEVICE = 'After two such starts it goes to a device, where no hook of the project runs.'
+SHOWN = 5  # files that differ, named on the ticket
 TRIES = 5  # for words to a session that is not at work
 KEYS = ('KAIROS_KEY', 'KAIROS_ADDRESS', 'KAIROS_HEADERS')
 STOP = (
@@ -146,9 +148,10 @@ class ClaudeCloud(ClaudeCode):
                 'role': order.role_text,
                 'mode': order.permission_mode,
                 'model': order.model or machine_model(order.environment),
+                'base': order.main_ref.removeprefix('origin/'),
             }
             if order.scheduled:  # the branch it reads: that of the project
-                told['job'] = order.main_ref.removeprefix('origin/')
+                told['job'] = told['base']
             (order.notes / 'order.json').write_text(json.dumps({**told, 'first': order.first}))
         place = [str(order.folder), str(order.notes), str(self.look)]
         return [sys.executable, '-I', '-m', __name__, *place]
@@ -425,16 +428,12 @@ class Cloud:
                 f'This ticket is too long for the cloud: its words are {len(prompt)} characters, and the'
                 ' cloud takes a shorter start. Shorten the ticket, or give the role another coding agent.'
             )
-        # The cloud loads the settings a branch has (`.claude/settings.json`, with its hooks), and the start
-        # cannot stop that. So a branch that has one does not go there.
-        if any(SETTINGS.fullmatch(path) for path in self.git('ls-files', '.claude').splitlines()):
-            raise RuntimeError(
-                'This branch has a Claude settings file under .claude. The cloud would load it, hooks and'
-                ' all, so the ticket cannot go there. Take the file out of the branch, or give the role'
-                ' another coding agent.'
-            )
         if not self.job:  # what a job reads is on the server already
             self.fetch(branch)
+        # Looked at after the fetch: what it brought goes there too.
+        if why := why_not_there(self.git, order.get('base') or self.job or 'main'):
+            raise RuntimeError(why)
+        if not self.job:
             self.git('push', '--quiet', '--set-upstream', 'origin', f'HEAD:refs/heads/{branch}')
         self.sent = [prompt]
         self.ids = {plain(prompt): [[id for times in self.ids.values() for ids in times for id in ids]]}
@@ -574,6 +573,38 @@ class Cloud:
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as problem:
             return note('trouble', f'The branch could not be brought here: {problem}')
         return note('tool', f'The branch {branch} arrived, at {after[:7]}. New commits: {count}.')
+
+
+def why_not_there(git: Callable[..., str], base: str) -> str:
+    """Why this commit may not go to the cloud, in words for the ticket; '' when it may. The cloud loads the
+    Claude settings a commit has and runs the commands they name as hooks, and the start cannot stop that. So
+    a commit with such settings goes there only when it has exactly the files of the project's branch on the
+    server now: then every file a hook can use was accepted there, and none needs to be read (KAI-409)."""
+    if not any(
+        SETTINGS.fullmatch(path)
+        for path in git('ls-tree', '-r', '--name-only', 'HEAD', '--', '.claude').splitlines()
+    ):
+        return ''
+    why = (
+        "This branch has Claude settings of its own under .claude, and Claude's cloud runs the commands they"
+        f' name as hooks. So it goes there only when its files are exactly those of {base} on the server now'
+    )
+    try:
+        # The server's own word on where its branch is: no ref here, that a session may have moved, is read.
+        tip = git('ls-remote', '--heads', 'origin', f'refs/heads/{base}').split('\t')[0]
+        if not tip:
+            raise RuntimeError(f'the server has no branch {base}')
+        try:
+            git('cat-file', '-e', f'{tip}^{{commit}}')
+        except RuntimeError:
+            git('fetch', '--quiet', 'origin', f'refs/heads/{base}')
+        differ = git('diff-tree', '-r', '--no-renames', '--name-only', tip, 'HEAD').splitlines()
+    except PROBLEMS as problem:
+        return f'{why}, and {base} could not be read there: {str(problem).strip()[:300]}. {DEVICE}'
+    if not differ:
+        return ''
+    shown = ', '.join(differ[:SHOWN]) + (f' and {len(differ) - SHOWN} more' if len(differ) > SHOWN else '')
+    return f'{why}, and they are not: {shown} differ. {DEVICE}'
 
 
 def _git_in(start: list[str], folder: Path, words: tuple[str, ...]) -> str:

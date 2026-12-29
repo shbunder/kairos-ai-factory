@@ -7,7 +7,7 @@ from dataclasses import replace
 from itertools import groupby
 from typing import Any
 
-from kairos import crew, hearing, projects, spoken, tickets
+from kairos import crew, hearing, projects, spoken, tickets, tickets_group
 from kairos.errors import Refused
 from kairos.floor.shared import LAST, MAYBE_HEARD, MOST, ROLES, TOLD_AGAIN, UNHEARD, _cut_to, _job, is_lead
 from kairos.store import Row, Store
@@ -75,7 +75,7 @@ def _worker(settings: Row, ticket: Row) -> str:
 
 def _role_for(settings: Row, ticket: Row) -> str:
     """Who gets it when nobody is named: also one that a person has and hands on."""
-    return _worker(settings, ticket) or crew.by_state(settings, ticket) or 'builder'
+    return _worker(settings, ticket) or crew.by_state(settings, ticket) or crew.FALLBACK
 
 
 def _judges(settings: Row, ticket: Row, role: str) -> bool:
@@ -181,6 +181,7 @@ def _ticket_prompt(
             f'You are on the branch {ticket["branch"]}; the main branch is {settings["branch"]}.',
         ]
     parts += [
+        tickets_group.said(store, ticket, role),
         f'States a ticket goes through: {states}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',
         f"The project's check: {settings['check']}" if settings['check'] else '',

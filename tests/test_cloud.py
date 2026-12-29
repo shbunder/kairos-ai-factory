@@ -532,7 +532,7 @@ def test_a_session_does_not_wake_up_in_a_cloud_the_project_left(cloud: Floor) ->
         cloud.runner._open({'session': 'old', 'agent': 'claude-code'})
 
 
-# What the cloud cannot take, and what a runner that is gone leaves behind (KAI-94, KAI-213, KAI-95, KAI-122)
+# What the cloud cannot take, and what a runner that is gone leaves behind (KAI-94, KAI-95, KAI-122)
 
 
 @tmux
@@ -544,38 +544,15 @@ def test_a_ticket_too_long_for_the_cloud_fails_and_frees_its_ticket(cloud: Floor
     assert begins(cloud) == []
 
 
-def settings_file(repo: Path) -> None:
-    """The main branch gets a settings file of Claude Code, so each new branch has it."""
-    work = repo.parent / 'first'
-    (work / '.claude').mkdir()
-    (work / '.claude' / 'settings.json').write_text('{"hooks": {}}\n')
-    git(work, 'add', '.claude')
-    git(work, 'commit', '-q', '-m', 'Settings')
-    git(work, 'push', '-q', str(repo), 'main')
-
-
 @tmux
-def test_a_branch_with_a_claude_settings_file_does_not_go_to_the_cloud(cloud: Floor, repo: Path) -> None:
-    settings_file(repo)
-    id = begin(cloud, 'Make it blue')
-    assert 'settings file' in cloud.reaches(id, 'failed')['waiting']
-    assert tickets.get(cloud.store, 'thing', 'T-1')['session'] is None
-    assert begins(cloud) == []
-
-
-@tmux
-@pytest.mark.parametrize('why', ['no access to this repository', 'settings file'])
-def test_a_ticket_whose_start_in_the_cloud_really_failed_twice_goes_to_a_machine(
-    cloud: Floor, repo: Path, why: str
-) -> None:
+def test_a_ticket_whose_start_in_the_cloud_really_failed_twice_goes_to_a_machine(cloud: Floor) -> None:
+    """Also one refused for its Claude settings: tests/test_cloud_settings.py."""
+    why = 'no access to this repository'
     store = cloud.store
     agents = projects.get(store, 'thing')['settings']['agents']
     agents = [{**one, 'runs': '', 'cloud': True} if one['id'] == 'builder' else one for one in agents]
     projects.update(store, OWNER, 'thing', settings={'agents': agents})
-    if why == 'settings file':
-        settings_file(repo)
-    else:
-        cloud.log.with_name('refuses').touch()
+    cloud.log.with_name('refuses').touch()
     tickets_write.add(store, OWNER, 'thing', 'Paint', key='T-1')
     for _ in range(place.CLOUD_TRIES):
         one = floor_sessions.start(store, OWNER, 'thing', 'T-1')

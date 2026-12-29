@@ -24,9 +24,7 @@ COMMIT = re.compile(r'[0-9a-f]{7,40}')
 
 def check(store: Store, project: str, given: list[Row], ticket: str | None, commit: str) -> list[Row]:
     """The pictures of a question as they are kept, or why they are refused."""
-    if len(given) > MOST:
-        raise Refused(f'A question has at most {MOST} pictures, and these are {len(given)}.')
-    kept = [_one(store, project, one) for one in given]
+    kept = each(store, project, given)
     branch = tickets.get(store, project, ticket)['branch'] if ticket else ''
     if kept and branch and not COMMIT.fullmatch(commit):
         raise Refused(
@@ -34,6 +32,13 @@ def check(store: Store, project: str, given: list[Row], ticket: str | None, comm
             ' moves on, the card says that they are old.'
         )
     return kept
+
+
+def each(store: Store, project: str, given: list[Row]) -> list[Row]:
+    """The pictures as they are kept, whatever commit they show: with a result, Kairos knows it itself."""
+    if len(given) > MOST:
+        raise Refused(f'A question has at most {MOST} pictures, and these are {len(given)}.')
+    return [_one(store, project, one) for one in given]
 
 
 def _one(store: Store, project: str, given: Row) -> Row:
@@ -60,19 +65,26 @@ def _one(store: Store, project: str, given: Row) -> Row:
 
 
 def tidy(store: Store) -> None:
-    """Takes out the pictures of questions whose ticket closed KEPT ago. One that a page of the project shows,
-    or another question still has, stays there."""
-    held = store.all("SELECT * FROM asks WHERE pictures != '[]'")
-    gone = [ask for ask in held if _is_over(store, ask)]
+    """Takes out the pictures of questions, and of results, whose ticket closed KEPT ago. One that a page of
+    the project shows, or another question or result still has, stays there."""
+    held = [{**ask, 'of': ('asks', 'id')} for ask in store.all("SELECT * FROM asks WHERE pictures != '[]'")]
+    held += [
+        {**one, 'of': ('results', 'session')}
+        for one in store.all("SELECT * FROM results WHERE pictures != '[]'")
+    ]
+    over = [_is_over(store, one) for one in held]
+    gone = [one for one, ended in zip(held, over, strict=True) if ended]
     if not gone:
         return
-    over = {ask['id'] for ask in gone}
-    still = {one['file'] for ask in held if ask['id'] not in over for one in ask['pictures']}
+    still = {
+        shot['file'] for one, ended in zip(held, over, strict=True) if not ended for shot in one['pictures']
+    }
     for ask in gone:
         shown = still | _on_pages(store, ask['project'])
         files = {one['file'] for one in ask['pictures']} - shown
         with store.change():
-            store.set('asks', {'id': ask['id']}, pictures=[])
+            table, id = ask['of']
+            store.set(table, {id: ask[id]}, pictures=[])
             for file in files:
                 store.run('DELETE FROM files WHERE id = ?', file)
         for file in files:

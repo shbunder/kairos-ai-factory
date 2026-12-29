@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime
 
-from kairos import catalogue, crew, holds, projects, shares, tickets, tickets_write
+from kairos import catalogue, crew, holds, projects, shares, tickets, tickets_group, tickets_write
 from kairos.errors import Refused
 from kairos.floor import phases, results
 from kairos.floor.machines import machines, one_machine
@@ -278,6 +278,15 @@ def _stands_nowhere(here: Scene, wish: Wish) -> Reason | None:
     if state in here.column:
         return None
     return Reason('strange', f'This project has no state {state}. Move the ticket to one that it has.')
+
+
+def _in_a_group(here: Scene, wish: Wish) -> Reason | None:
+    """A ticket built in another's group starts nothing of its own: the session of the first has it."""
+    if not (lead := tickets_group.follows(wish.ticket)):
+        return None
+    return Reason(
+        'group', f'{wish.ticket["key"]} is built in one group with {lead}: it goes where {lead} goes.'
+    )
 
 
 def _asks_the_owner(here: Scene, wish: Wish) -> Reason | None:
@@ -563,24 +572,30 @@ def _in_a_row(rows: list[Row], state: str) -> int:
 def _sent_back(here: Scene, ticket: Row, last: Row) -> bool:
     """Whether a phase sent the ticket back after its last session handed in a result: to where that session
     worked, or before it. Only a move by a phase counts (`tickets_move.by_phase`), and only when it is the
-    last move: a ticket that a person or an agent moved back waits for somebody. How often a phase sends a
-    ticket back is held in phases.py, and how often a builder starts by `_had_its_sessions`."""
+    last move: a ticket that a person or an agent moved back waits for somebody. Moves to the backlog after
+    it take nothing away: a ticket that was sent back and then made ready may be built (KAI-379). How often a
+    phase sends a ticket back is held in phases.py, and how often a builder starts by `_had_its_sessions`."""
     order = list(here.column)
     if last['outcome'] not in results.HANDED or last['handed_in'] not in order:
         return False
-    if order.index(ticket['state']) > order.index(last['handed_in']):
+    worked = order.index(last['handed_in'])
+    if order.index(ticket['state']) > worked:
         return False  # it went on
-    move = here.store.one(
-        "SELECT speaker, names, at FROM activity WHERE project = ? AND ticket = ? AND kind = 'move'"
-        ' ORDER BY id DESC LIMIT 1',
+    place = {state['title']: i for i, state in enumerate(here.settings['states'])}  # a move keeps the title
+    backlog = {state['title'] for state in here.settings['states'] if state['column'] == 'backlog'}
+    moves = here.store.all(
+        "SELECT speaker, names FROM activity WHERE project = ? AND ticket = ? AND kind = 'move' AND at >= ?"
+        ' ORDER BY id DESC',
         here.id,
         ticket['key'],
+        last['handed_at'],
     )
+    move = next((one for one in moves if one['names'].get('state') not in backlog), None)
     return bool(
         move
         and move['speaker'] == KAIROS.kind
         and 'proof' in move['names']
-        and move['at'] >= last['handed_at']
+        and place.get(move['names']['state'], len(order)) <= worked  # back, and not on to the next phase
     )
 
 
@@ -686,16 +701,42 @@ RAISE_TICKET = 'The owner says Go on for it, or raises the number in the project
 TAKE_UP = 'Nothing starts on it until the owner or the orchestrator takes it up.'
 
 
-# What stops everybody, in the order it is told.
+def _of_each(
+    rule: Callable[[Scene, Wish], Reason | None], begun: bool = True
+) -> Callable[..., Reason | None]:
+    """A rule about one ticket, asked of each ticket of the group that the wish's ticket leads: a start on the
+    first is a start on all of them. `begun`: False for a rule about the sessions a ticket had. Those of the
+    others are from before the group, so they count only until it has begun; from then on the first has the
+    sessions of all."""
+
+    def of_each(here: Scene, wish: Wish) -> Reason | None:
+        if why := rule(here, wish):
+            return why
+        if not begun and here.column.get(wish.ticket['state']) != 'backlog':
+            return None
+        for one in tickets_group.members(here.store, here.id, wish.ticket['key'])[1:]:
+            if why := rule(here, replace(wish, ticket=one)):
+                key = one['key']
+                return why if key in why.text else replace(why, text=f'{key}: {why.text}')
+        return None
+
+    return of_each
+
+
+# What stops everybody, in the order it is told. A rule that reads something only one ticket has stands in
+# `_of_each`, or its own source counts the whole group: `holds.holding`, `tickets.open_blockers` and
+# `tickets_write.check_for_a_person`. The others read what a group shares: its state, machine, branch, phase.
 STOPS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _stands_nowhere, _asks_the_owner, _waits, _for_a_person, _owner_moves_it, phases.reason, _nobody_next,
-    _no_role, _had_its_sessions, _no_machine, _day_is_full, _agent_is_busy, _no_place_in_state,
+    _stands_nowhere, _in_a_group, _asks_the_owner, _waits, _for_a_person, _owner_moves_it, phases.reason,
+    _nobody_next, _no_role, _of_each(_had_its_sessions), _no_machine, _day_is_full, _agent_is_busy,
+    _no_place_in_state,
 )  # fmt: skip
 
 
 # What the board says of a free ticket. It stops nobody who may hand out work.
 HOLDS: tuple[Callable[[Scene, Wish], Reason | None], ...] = (
-    _is_archived, _left_undone, _retry_pause, _a_member_asked, _not_by_itself,
+    _is_archived, _of_each(_left_undone, begun=False), _retry_pause, _of_each(_a_member_asked),
+    _not_by_itself,
 )  # fmt: skip
 
 
@@ -715,7 +756,8 @@ def _count_wake(store: Store, who: Who, one: Row) -> None:
         return
     store.set('sessions', {'id': one['id']}, wakes=one['wakes'] + 1)
     if _takes_up(store, who):
-        store.set('tickets', {'project': one['project'], 'key': one['ticket']}, stopped=0)
+        for key in tickets_group.keys_of(store, one['project'], one['ticket']):
+            store.set('tickets', {'project': one['project'], 'key': key}, stopped=0)
 
 
 def _full_line(place: Row, at: float, percent: int = PLAN_FULL) -> Row | None:

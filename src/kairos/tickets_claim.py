@@ -5,7 +5,7 @@ no ticket and cannot take one (`lead_of`). A session opened by hand holds the ti
 move puts the ticket where an agent other than a builder is next (`tickets_move._stand`).
 """
 
-from kairos import clock, projects
+from kairos import clock, projects, tickets_group
 from kairos.errors import Refused
 from kairos.store import Row, Store, now
 from kairos.tickets import _own_ticket_only, get
@@ -21,9 +21,7 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
     _own_ticket_only(store, who, project, key)
     with store.change():
         ticket = get(store, project, key)
-        if ticket['session'] not in (None, session):
-            raise Refused(f'{key} is taken by the session {ticket["session"][:8]}.', 409)
-        check_for_a_person(store, asked or who, project, ticket, session)
+        _check_is_to_have(store, asked or who, project, ticket, session)
         settings = projects.get(store, project)['settings']
         theirs = store.one('SELECT * FROM sessions WHERE id = ?', session)
         # Whose it is comes first: a member is told that it is somebody else's.
@@ -35,8 +33,6 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
                 f'{theirs["ticket"]} is the ticket this session was started on, and it keeps it.', 409
             )
         left = [] if theirs and theirs['ours'] else _held(store, session, project, key)
-        if any(not who.sees(one['project']) for one in left):
-            raise Refused('That session works on another project.', 403)
         column = {s['id']: s['column'] for s in settings['states']}
         if column[ticket['state']] == 'closed':
             raise Refused(f'{key} is closed.', 409)
@@ -63,6 +59,16 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
     store.tell(project, 'tickets')
     store.tell(project, 'sessions')
     return get(store, project, key)
+
+
+def _check_is_to_have(store: Store, who: Who, project: str, ticket: Row, session: str) -> None:
+    """No other session has it, it does not go with the first ticket of its group, and it is for no person."""
+    key = ticket['key']
+    if ticket['session'] not in (None, session):
+        raise Refused(f'{key} is taken by the session {ticket["session"][:8]}.', 409)
+    if lead := tickets_group.follows(ticket):
+        raise Refused(f'{key} is built in one group with {lead}: take {lead}, and it comes along.', 409)
+    check_for_a_person(store, who, project, ticket, session)
 
 
 def _check_can_have_one(who: Who, project: str, theirs: Row | None) -> None:

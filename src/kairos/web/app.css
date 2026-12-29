@@ -250,6 +250,8 @@ body { background: var(--lowest); overflow: hidden; }
 .job { display: flex; align-items: center; gap: 16px; padding: 7px 0; max-width: 80ch; } .job > div { flex: 1; min-width: 0; } .job b { font-weight: 500; }
 .dialog details > summary { cursor: pointer; color: var(--dim); font-size: 14px; line-height: 28px; }
 .door { height: 100%; display: grid; place-items: center; padding: 20px; background: var(--surface); } .door form { display: grid; gap: 14px; width: min(340px, 100%); justify-items: start; } .door h1 { font-size: 24px; font-weight: 300; letter-spacing: .02em; }
+/* A part of the page that did not arrive (arrive.js): one sentence and a button, alone in the window. */
+.lost { position: fixed; inset: 0; display: grid; place-content: center; justify-items: start; gap: 14px; padding: 20px; background: var(--surface); } .lost p { max-width: 40ch; font-size: 14px; } .lost .btn { min-height: 44px; }
 .phone-only { display: none !important; }
 
 /* Too narrow to stand beside the page: the chat lies over it. */

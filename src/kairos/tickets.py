@@ -135,8 +135,8 @@ def board(store: Store, who: Who, project: str) -> list[Row]:
     settings = here.settings
     rows = store.all(
         'SELECT project, key, title, type, state, milestone, area, priority, blocked_by, session, branch,'
-        ' assignee, unproven, position, version, updated, stopped, needs, look, phase_steps FROM tickets'
-        ' WHERE project = ?'
+        ' assignee, unproven, position, version, updated, stopped, needs, look, phase_steps, group_of'
+        ' FROM tickets WHERE project = ?'
         ' ORDER BY position, key',
         project,
     )
@@ -167,10 +167,13 @@ def _step(row: Row) -> int:
 
 
 def builder_roles(settings: Row) -> set[str]:
-    """The agents that build: the ones that work on a ticket that is ready or being built. Only their starts
-    count against the most builder starts on one ticket; a review or a landing never does."""
+    """The agents that build: the ones that work on a ticket that is ready or being built, and the
+    fallback where the project names no agent for ready. Only their starts count against the most builder
+    starts on one ticket; a review or a landing never does."""
     roles = {settings['workers'].get(state, '') for state in ('ready', 'building')} - {''}
-    return roles or {'builder'}
+    if not roles or crew.ready_without_agent(settings):
+        roles.add(crew.FALLBACK)
+    return roles
 
 
 def begun(store: Store, project: str, roles: set[str]) -> dict[str, int]:
@@ -196,7 +199,10 @@ def builder_next(settings: Row, ticket: Row) -> bool:
     a review. A ticket that waits for a review is not held back by its builder starts."""
     if crew.is_person(ticket['assignee']):
         return False
-    return (ticket['assignee'] or crew.by_state(settings, ticket)) in builder_roles(settings)
+    role = ticket['assignee'] or crew.by_state(settings, ticket)
+    if not role:  # the fallback starts on it by itself in ready alone: anywhere else nobody is next
+        return ticket['state'] == crew.ready_without_agent(settings)
+    return role in builder_roles(settings)
 
 
 def at_ceiling(store: Store, project: str) -> dict[str, int]:
@@ -219,10 +225,11 @@ def at_ceiling(store: Store, project: str) -> dict[str, int]:
 def held_back(store: Store, project: str) -> dict[str, int]:
     """The tickets at their most that nothing works on now: the one condition the card, the ticket and the
     owner's question read. While a builder is still at work on the ticket, nothing is held back yet."""
-    busy = {
-        row['key']
-        for row in store.all('SELECT key FROM tickets WHERE project = ? AND session IS NOT NULL', project)
-    }
+    has = store.all('SELECT key FROM tickets WHERE project = ? AND session IS NOT NULL', project)
+    busy = {row['key'] for row in has}
+    # A builder at work on the first ticket of a group works on all of them (KAI-319).
+    grouped = store.all("SELECT key, group_of FROM tickets WHERE project = ? AND group_of != ''", project)
+    busy |= {row['key'] for row in grouped if row['group_of'] in busy}
     return {key: n for key, n in at_ceiling(store, project).items() if key not in busy}
 
 
@@ -232,11 +239,20 @@ def closed_keys(store: Store, project: str) -> set[str]:
 
 def open_blockers(store: Store, project: str, ticket: Row, here: Stands | None = None) -> list[str]:
     """What it waits for: the tickets that block it and are not closed. The one place that says so: the
-    board, starting a session and taking a ticket all ask here."""
-    if not ticket['blocked_by']:
+    board, starting a session and taking a ticket all ask here. The first ticket of a group waits for what
+    each ticket of the group waits for, outside the group: they are built and landed as one (KAI-319)."""
+    wanted, inside = list(ticket['blocked_by']), {ticket['key']}
+    if ticket.get('group_of') == ticket['key']:
+        group = store.all(
+            'SELECT key, blocked_by FROM tickets WHERE project = ? AND group_of = ?', project, ticket['key']
+        )
+        inside |= {row['key'] for row in group}
+        wanted += [key for row in group for key in row['blocked_by']]
+    wanted = [key for key in dict.fromkeys(wanted) if key not in inside]
+    if not wanted:
         return []
     free = (here or stands(store, project)).closed()
-    return [key for key in ticket['blocked_by'] if key not in free]
+    return [key for key in wanted if key not in free]
 
 
 def ready(store: Store, who: Who, project: str) -> list[Row]:
@@ -382,9 +398,16 @@ def state_full(store: Store, project: str, settings: Row, state: str, key: str =
     most = settings['at_most'].get(state)
     if most is None:
         return ''
+    # A group counts once: its first ticket stands for it (tickets_group.py).
     here = store.all(
-        'SELECT key FROM tickets WHERE project = ? AND state = ? AND key != ?', project, state, key
+        'SELECT key, state, phase_steps FROM tickets WHERE project = ? AND state = ? AND key != ?'
+        " AND group_of IN ('', key)",
+        project,
+        state,
+        key,
     )
+    # One that waits for a person's yes takes nobody's place: that can last for days (KAI-378).
+    here = [row for row in here if (projects.step_at(settings, row)[1] or {}).get('kind') != 'person']
     if len(here) < most:
         return ''
     title = next(s['title'] for s in settings['states'] if s['id'] == state)

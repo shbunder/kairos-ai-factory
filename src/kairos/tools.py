@@ -25,6 +25,7 @@ from kairos import (
     sdk,
     tickets,
     tickets_claim,
+    tickets_group,
     tickets_write,
 )  # fmt: skip
 from kairos.door import Door
@@ -80,6 +81,7 @@ def _brief(ticket: Row) -> Row:
         'assignee',
         'look',
         'has',
+        'group_of',
     )
     why = {'why': ticket['why']['text']} if ticket.get('why') else {}
     return {**{k: ticket[k] for k in keep if ticket.get(k)}, **why}
@@ -305,12 +307,16 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return 'Noted.'
 
     @mcp.tool(annotations=change)
-    def finish(outcome: str, summary: str, report: str = '') -> Row:
+    def finish(
+        outcome: str, summary: str, report: str = '', pictures: list[dict[str, str]] | None = None
+    ) -> Row:
         """Hands in this session's result for its ticket, once, as the last thing it does. `outcome`: success
         or failed. `summary`: the result in one sentence. `report`: what was done and how it was shown,
         or what went wrong. Kairos keeps the commit, the machine and the time with it. Nothing else is
-        named: the ticket is the one this session works on."""
-        return results.finish(store, who(), outcome, summary, report)
+        named: the ticket is the one this session works on. `pictures`: at most four, where a person is asked
+        after you how it looks, each as `ask_owner` takes them."""
+        shown = [only(one, SHOWN) for one in pictures or []]
+        return results.finish(store, who(), outcome, summary, report, shown)
 
     @mcp.tool(annotations=change)
     def missing_program(program: str, why: str = '') -> str:
@@ -354,6 +360,23 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         `note`; `give_up` moves it to the state given up, with `note` as the reason. No choice passes a failed
         step. Nobody chooses within half an hour: then the owner is asked."""
         return _brief(floor_orchestrator.choose_after_failure(store, who(), here(project), key, choice, note))
+
+    @mcp.tool(annotations=change)
+    def group_tickets(keys: list[str], project: str = '') -> list[Row]:
+        """Puts 2 to 5 tickets that touch the same files in one group: one builder builds them in one
+        session, on one branch, one after the other, with a commit for each that names its key; one check,
+        one review and one landing follow for the whole group. The first leads it: start that one, and the
+        others go with it. Only for tickets that have not started and need the same machines. Tickets that
+        have nothing to do with each other are not grouped: they run side by side. Only the owner and the
+        orchestrator make a group."""
+        return [_brief(row) for row in tickets_group.make(store, who(), here(project), keys)]
+
+    @mcp.tool(annotations=change)
+    def take_out(key: str, why: str, project: str = '') -> Row:
+        """Takes a ticket out of its group, with the reason it cannot be finished there: the others go
+        on, and it goes back to the first state for the orchestrator or the owner. For the builder of the
+        group, the owner and the orchestrator."""
+        return _brief(tickets_group.take_out(store, who(), here(project), key, why))
 
     @mcp.tool(annotations=change)
     def claim_ticket(key: str, session: str = '', project: str = '') -> Row:

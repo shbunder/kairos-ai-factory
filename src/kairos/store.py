@@ -245,6 +245,14 @@ GROWN = (
     ('asks', 'pictures', "TEXT NOT NULL DEFAULT '[]'"),
     ('asks', 'pictures_of', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'pictures_seen', "TEXT NOT NULL DEFAULT ''"),
+    # A yes that a step of a ticket's phase waits for (floor/yes.py): that step, as its state and its place,
+    # and whom the step names: '' is the owner. `pictures_of` is the commit it is about.
+    ('asks', 'of_step', "TEXT NOT NULL DEFAULT ''"),
+    ('asks', 'asked', "TEXT NOT NULL DEFAULT ''"),
+    # When its no sent the ticket back; 0 while it did not. A no is used once.
+    ('asks', 'acted', 'REAL NOT NULL DEFAULT 0'),
+    # What an agent handed in with its result for a person to look at: as those of a question.
+    ('results', 'pictures', "TEXT NOT NULL DEFAULT '[]'"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
     # What somebody said in it: see hearing.py.
@@ -342,6 +350,9 @@ GROWN = (
     ('tickets', 'needs', "TEXT NOT NULL DEFAULT '[]'"),
     # 1: the owner will have to look at it, so its sessions run where they can ask (floor/place.py).
     ('tickets', 'look', 'INTEGER NOT NULL DEFAULT 0'),
+    # The first ticket of the group this one is built in, its own key for that first one (tickets_group.py).
+    # Empty: no group.
+    ('tickets', 'group_of', "TEXT NOT NULL DEFAULT ''"),
 )
 
 JSON_FIELDS = {

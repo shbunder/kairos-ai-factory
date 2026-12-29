@@ -7,7 +7,9 @@ import json
 import re
 from typing import Any
 
+from kairos import pictures, projects, tickets
 from kairos.errors import Refused
+from kairos.floor import yes
 from kairos.floor.shared import OVER, _cut_to, _short, session
 from kairos.store import Row, Store, now
 from kairos.who import Who
@@ -44,7 +46,10 @@ def _kept(store: Store, id: str) -> None:
     store.run('UPDATE results SET session = ? WHERE session = ?', f'{id}/{before["n"] + 1}', id)
 
 
-def _write(store: Store, one: Row, outcome: str, summary: str, report: str, commit: str = '') -> None:
+def _write(
+    store: Store, one: Row, outcome: str, summary: str, report: str, commit: str = '',
+    shown: list[Row] | None = None,
+) -> None:  # fmt: skip
     at = now()
     sha = commit or commit_of(store, one['project'], one['machine'], one['branch'])
     ticket = store.one(
@@ -66,12 +71,15 @@ def _write(store: Store, one: Row, outcome: str, summary: str, report: str, comm
         seconds=max(0.0, at - one['started']),
         state=(ticket or {}).get('state', ''),  # the state the round ran in: the page's rounds of a phase
         counted=0,  # judged when its session ends
+        pictures=shown or [],
     )
 
 
-def finish(store: Store, who: Who, outcome: str, summary: str, report: str = '') -> Row:
+def finish(
+    store: Store, who: Who, outcome: str, summary: str, report: str = '', shown: list[Row] | None = None
+) -> Row:
     """What a session hands in for its ticket, once each time it works. The ticket is the session's own: none
-    is named."""
+    is named. `shown`: pictures of the work, for a person that a step after it asks how it looks."""
     if not who.session or who.reads_only or who.scheduled:
         raise Refused('Only a session that works on a ticket hands in a result.')
     one = session(store, who.session)
@@ -86,10 +94,28 @@ def finish(store: Store, who: Who, outcome: str, summary: str, report: str = '')
     summary = ' '.join(summary.split())
     if not summary:
         raise Refused('Say the result in one sentence.')
+    kept = pictures.each(store, one['project'], shown or [])
+    if outcome == SUCCESS and not kept:
+        _needs_pictures(store, one)
     with store.change():
-        _write(store, one, outcome, _cut_to(summary, SUMMARY), _cut_to(report, REPORT))
+        _write(store, one, outcome, _cut_to(summary, SUMMARY), _cut_to(report, REPORT), shown=kept)
     store.tell(one['project'], 'tickets')
     return {'ticket': one['ticket'], 'outcome': outcome}
+
+
+def _needs_pictures(store: Store, one: Row) -> None:
+    """Refuses a success without pictures where a person is asked next how it looks (KAI-378). Pictures handed
+    in before do not do: the machines may still name an older commit for the branch than the one just pushed,
+    so Kairos cannot know here that they show this one."""
+    ticket = tickets.get(store, one['project'], one['ticket'])
+    step = projects.look_after(projects.get(store, one['project'])['settings'], ticket)
+    if step is None or one['crossed']:
+        return
+    raise Refused(
+        f'After you, {yes.named(store, step["who"])} is asked how it looks, and the question shows your'
+        f' pictures. Hand in one to {pictures.MOST} of them in `pictures`, of the commit you pushed: put each'
+        ' in with the address of the tool `upload_address`.'
+    )
 
 
 def hold(store: Store, id: str, told: Any) -> None:

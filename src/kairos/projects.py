@@ -59,10 +59,10 @@ DEFAULTS: Row = {
     # Which role works on a ticket that stands here. A state with no agent is kept as ''; one that is missing
     # from an old project gets the default below, see `get`.
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
-    # A state in progress with steps, each an agent or a command: they run in order, and when all succeed the
-    # ticket goes on; a failure goes back (floor/phases.py). A state with one command and no steps is one
-    # command step. Only the owner sets it. A project that is added without them gets those that match its
-    # states and workers, see `_first_phases`.
+    # A state in progress with steps, each an agent, a command or a person: they run in order, and when all
+    # succeed the ticket goes on; a failure goes back (floor/phases.py). A state with one command and no steps
+    # is one command step. Only the owner sets it. A project that is added without them gets those that match
+    # its states and workers, see `_first_phases`.
     'phases': {},
     # Whether a ticket that is done must be on the main branch, as the machines see it. Off: its tickets need
     # not land. A project with a command in its phases never has to (see `must_land`).
@@ -219,8 +219,9 @@ OLD_FLOW, STEPS_FLOW = (
     'old',
     'steps',
 )  # what `flow` says: the rules before phases of steps, and phases of steps (KAI-335)
-STEPS = 'steps'  # a phase's ordered steps (KAI-316): each one an agent or a command, run top to bottom
-STEP_KINDS = ('agent', 'command')  # a person step is not built yet
+STEPS = 'steps'  # a phase's ordered steps: each one an agent, a command or a person, run top to bottom
+STEP_KINDS = ('agent', 'command', 'person')
+THE_OWNER = '@owner'  # as crew.OWNER: whoever a step asks when it names nobody else
 MOST_STEPS = 10
 TOGETHER = 5  # the tickets that a command in a fresh copy takes together, when its owner set no number
 MOST_TOGETHER = 20
@@ -236,10 +237,40 @@ def phase_of(settings: Row, state: str) -> Row | None:
 
 def steps_of(spec: Row) -> list[Row]:
     """The steps of a phase, in order. A phase with a command and no `steps` is one command step (KAI-321).
-    A step is `{'kind': 'agent'}`, or a command with the fields of a single command."""
+    A step is `{'kind': 'agent'}`, a command with the fields of a single command, or `{'kind': 'person',
+    'who': '@owner', 'look': False}`: it waits for the yes of `who`; `look`: on how it looks (KAI-378)."""
     if STEPS in spec:
         return list(spec[STEPS])
     return [{'kind': 'command', **{k: v for k, v in spec.items() if k != 'back'}}]
+
+
+def step_at(settings: Row, ticket: Row) -> tuple[int, Row | None]:
+    """The step the ticket is at in its phase, as it is kept on the ticket, and its place. None: no phase."""
+    spec = phase_of(settings, ticket['state'])
+    if spec is None:
+        return 0, None
+    kept, steps = ticket['phase_steps'] or {}, steps_of(spec)
+    at = min(int(kept.get('at', 0)), len(steps) - 1) if kept.get('state') == ticket['state'] else 0
+    return at, steps[at]
+
+
+def look_after(settings: Row, ticket: Row) -> Row | None:
+    """The step that asks a person how it looks, right after the agent this ticket is at, or comes to next:
+    no other agent works in between, so that one hands in the pictures. None when there is none."""
+    ids = [state['id'] for state in settings['states']]
+    if ticket['state'] not in ids:
+        return None
+    at, agent = step_at(settings, ticket)[0], False
+    for state in ids[ids.index(ticket['state']) :]:
+        spec = phase_of(settings, state)
+        for step in steps_of(spec)[at if state == ticket['state'] else 0 :] if spec else []:
+            if step['kind'] == 'agent':
+                if agent:
+                    return None
+                agent = True
+            elif agent and step['kind'] == 'person' and step['look']:
+                return step
+    return None
 
 
 def together_of(step: Row) -> int:
@@ -292,6 +323,7 @@ def _check_phases(merged: Row) -> None:
     where a failure sends it back, are states of this project; never one the owner alone moves tickets to."""
     states = merged['states']
     place = {s['id']: n for n, s in enumerate(states)}
+    _check_looks(merged)
     for state, spec in (merged.get('phases') or {}).items():
         if state not in place or states[place[state]]['column'] != 'active':
             raise Refused(f'A command goes in a state in progress, and {state} is not one here.')
@@ -320,6 +352,48 @@ def _check_phases(merged: Row) -> None:
             raise Refused(f"A command that fails cannot send the ticket to {title}: it is the owner's.")
 
 
+def _check_looks(merged: Row) -> None:
+    """A question about a look shows pictures, and an agent makes them: one works before it in the flow."""
+    agent = False
+    for state in merged['states']:
+        spec = (merged.get('phases') or {}).get(state['id'])
+        for step in spec[STEPS] if isinstance(spec, dict) and type(spec.get(STEPS)) is list else []:
+            kind = step.get('kind') if isinstance(step, dict) else ''
+            agent = agent or kind == 'agent'
+            if kind == 'person' and step.get('look') and not agent:
+                raise Refused(
+                    f'A step of {state["title"]} asks how it looks, and no agent works before it: that one'
+                    ' hands in the pictures. Put an agent before it, or do not ask about the look.'
+                )
+
+
+def _check_person(state: str, step: Row) -> None:
+    if set(step) != {'kind', 'who', 'look'}:
+        raise Refused(f'A step of {state} that is a person has two settings: who, and look.')
+    if type(step['who']) is not str or not re.fullmatch(r'@[a-z0-9]{1,40}', step['who']):
+        raise Refused(f'Who a step of {state} asks is {THE_OWNER}, or @ and the id of a member.')
+    if type(step['look']) is not bool:
+        raise Refused(f'Whether a step of {state} is about how it looks is yes or no.')
+
+
+def _asked_people(settings: Row) -> set[str]:
+    """Whom the steps of the phases name, beside the owner."""
+    steps = [step for spec in settings['phases'].values() for step in steps_of(spec)]
+    return {step['who'] for step in steps if step['kind'] == 'person'} - {THE_OWNER}
+
+
+def _check_asked(store: Store, id: str, before: Row, after: Row) -> None:
+    """Whoever a step newly names is a member here. One who left since stays named: the owner can answer."""
+    for who in sorted(_asked_people(after) - _asked_people(before)):
+        if not store.one(
+            'SELECT 1 FROM members m JOIN people p ON p.id = m.person WHERE m.project = ? AND m.person = ?'
+            " AND m.role = 'member' AND p.ended IS NULL",
+            id,
+            who[1:],
+        ):
+            raise Refused(f'{who} is no member of this project, so no step can ask them.')
+
+
 def _check_phase_spec(state: str, spec: Any) -> None:
     """The settings of a phase, as the owner gave them: its steps, or one command."""
     if isinstance(spec, dict) and STEPS in spec:
@@ -333,7 +407,7 @@ def _check_phase_spec(state: str, spec: Any) -> None:
 
 
 def _check_steps(state: str, spec: Row) -> None:
-    """A phase of steps: an ordered list, each step an agent or a command, and where a failure goes back."""
+    """A phase of steps: an ordered list of agents, commands and people, and where a failure goes back."""
     if set(spec) - {STEPS, 'back'}:
         raise Refused(f'The phase of {state} has these settings only: steps and back.')
     steps = spec[STEPS]
@@ -341,10 +415,12 @@ def _check_steps(state: str, spec: Row) -> None:
         raise Refused(f'The phase of {state} has from 1 to {MOST_STEPS} steps, in order.')
     for step in steps:
         if not isinstance(step, dict) or step.get('kind') not in STEP_KINDS:
-            raise Refused(f'A step of {state} is an agent or a command.')
+            raise Refused(f'A step of {state} is an agent, a command or a person.')
         if step['kind'] == 'agent':
             if set(step) != {'kind'}:
                 raise Refused(f'A step that is an agent of {state} has no settings of its own.')
+        elif step['kind'] == 'person':
+            _check_person(state, step)
         elif set(step) - {'kind', *COMMAND_KEYS}:
             raise Refused(
                 f'A command step of {state} has these settings only: {", ".join(sorted(COMMAND_KEYS))}.'
@@ -480,6 +556,7 @@ def create(
         new=True,
         follow='phases' not in given_settings,
     )
+    _check_asked(store, id, DEFAULTS, chosen)
     with store.change():
         # A project that is added starts on phases of steps; only one that was there before is changed over.
         store.add(
@@ -509,8 +586,30 @@ def set_area(store: Store, who: Who, id: str, area: str, words: list[str]) -> Ro
     areas = {**(settings.get('areas') or {}), area: list(words)}
     with store.change():
         store.set('projects', {'id': id}, settings={**settings, 'areas': areas})
+        one_machine_per_group(store, id, {**settings, 'areas': areas})
     store.tell('', 'projects')
     return get(store, id)
+
+
+def one_machine_per_group(store: Store, id: str, settings: Row) -> None:
+    """Refuses what leaves the tickets of one group needing different machines: one session builds a group, on
+    one machine (KAI-319). A ticket's needs, its area and the needs of areas all change what it needs, so each
+    of those changes asks here, with the settings as they would be. A closed group holds
+    nothing: it is built."""
+    closed = {s['id'] for s in settings['states'] if s['column'] == 'closed'}
+    groups: dict[str, list[Row]] = {}
+    for row in store.all("SELECT * FROM tickets WHERE project = ? AND group_of != ''", id):
+        if row['state'] not in closed:
+            groups.setdefault(row['group_of'], []).append(row)
+    for lead, rows in groups.items():
+        first = sorted(needs.of(settings, next((r for r in rows if r['key'] == lead), rows[0])))
+        if differ := sorted(row['key'] for row in rows if sorted(needs.of(settings, row)) != first):
+            raise Refused(
+                f'{", ".join(differ)} would need other machines than {lead}, and one session builds their'
+                f' group on one machine. Take {differ[0]} out of the group first, or give the whole group the'
+                ' same needs.',
+                409,
+            )
 
 
 def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
@@ -531,6 +630,8 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         )
         _states_in_use(store, id, fields['settings']['states'])
         _agents_in_use(store, id, fields['settings'])
+        _check_asked(store, id, project['settings'], fields['settings'])
+        one_machine_per_group(store, id, fields['settings'])
     if 'repo' in fields:
         who.only_owner('move a project to another repository')
         fields['repo'] = an_address(fields['repo'])

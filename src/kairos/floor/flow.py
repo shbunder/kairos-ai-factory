@@ -1,16 +1,16 @@
 """The strip of a ticket's phases (KAI-317): each phase of the project's flow with its steps, what came of
 each round of it (the result, its time and report), and one sentence: what runs now and what comes next.
 
-A round is a result an agent handed in, for an agent step, or a run of a command, for a command step. Rounds
-of a phase stay in order, so a ticket sent back shows both its rounds. Read only: the phase's progress is read
-as the phases keep it (`phases.progress_of`), and nothing here moves a ticket.
+A round is a result an agent handed in, a run of a command, or the answer of a person, by the kind of step.
+Rounds of a phase stay in order, so a ticket sent back shows both its rounds. Read only: the phase's
+progress is read as the phases keep it (`phases.progress_of`), and nothing here moves a ticket.
 """
 
 from dataclasses import dataclass
 from typing import Any
 
 from kairos import projects
-from kairos.floor import phases
+from kairos.floor import phases, yes
 from kairos.store import Row, Store
 
 SENTENCE = 160  # the most characters of the one sentence about a ticket
@@ -71,6 +71,9 @@ def _phase(where: _Where, state: Row) -> Row:
         if step['kind'] == 'agent':
             rounds = _agent_rounds(where, state['id']) if n == agent_at else []
             label = names.get(worker, worker) or 'An agent'
+        elif step['kind'] == 'person':
+            rounds = _answers(where, state['id'], n)
+            label = _person(where, step)
         else:
             rounds = _command_rounds(where, state['id'], n)
             label = _cut(' '.join(step['command'].split()), LABEL)
@@ -97,7 +100,7 @@ def _phase(where: _Where, state: Row) -> Row:
 
 
 def _with(where: _Where, state: str, n: int, step: Row) -> list[str]:
-    if step['kind'] == 'agent':
+    if step['kind'] != 'command':
         return []
     return phases.with_now(where.store, where.project, where.key, state, n)
 
@@ -151,6 +154,28 @@ def _command_rounds(where: _Where, state: str, n: int) -> list[Row]:
         n,
     )
     return [_run(row) for row in rows if row['payload'].get('result')]
+
+
+def _person(where: _Where, step: Row) -> str:
+    name = yes.named(where.store, step['who'])
+    return f'{name[:1].upper()}{name[1:]}' + (', on how it looks' if step['look'] else '')
+
+
+def _answers(where: _Where, state: str, n: int) -> list[Row]:
+    """What was said to the questions of this step, in order."""
+    return [
+        {
+            'outcome': 'success' if yes.said(row)[0] == yes.YES else 'failed',
+            'summary': f'{yes.who_said(row)} answered: {row["answer"]}',
+            'report': '',
+            'seconds': max(0.0, row['answered'] - row['at']),
+            'at': row['answered'],
+            'machine': '',
+            'commit': row['pictures_of'],
+            'role': 'person',
+        }
+        for row in yes.rounds(where.store, where.project, where.key, f'{state}/{n}')
+    ]
 
 
 def _run(row: Row) -> Row:

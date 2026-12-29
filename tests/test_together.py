@@ -4,6 +4,7 @@ A stand-in project and its machines, as in test_phases.py: the machine hands in 
 the tickets. Each rule is held by a test that fails without it."""
 
 import pytest
+import test_phase_steps
 from conftest import Hub
 from fastapi.testclient import TestClient
 from test_phases import (
@@ -303,6 +304,49 @@ def test_only_the_step_whose_command_runs_says_with_which(store: Store, project:
     _run(store, 'success')
     phases.tick(store)
     assert [step['with'] for step in _steps(store, 'T-1')] == [[], ['T-2']]
+
+
+LAND = {
+    'kind': 'command', 'command': 'make land', 'minutes': 30, 'where': 'fresh', 'branch': 'main',
+    'to': 'main', 'one_at_a_time': True, 'together': 5,
+}  # fmt: skip
+
+
+def _checking(store: Store, first: Row) -> None:
+    """T-1 and T-2 stand in a phase of two steps: this one, and then the landing that takes five together."""
+    _machine(store, 'box', BOX)
+    test_phase_steps._flow(store, {'checking': {'steps': [first, LAND], 'back': 'building'}})
+    _ticket(store, 'T-1', 'checking')
+    _ticket(store, 'T-2', 'checking')
+
+
+def test_a_ticket_that_has_not_passed_the_step_before_is_not_taken_along(store: Store, project: str) -> None:
+    _checking(store, {**LAND, 'command': 'make smoke', 'to': '', 'together': 1})
+    phases.tick(store)
+    _run(store, 'success')  # T-1 passed the first step, and T-2 did not run it yet
+    phases.tick(store)
+    given = [(job['payload']['command'], job['payload']['tickets']) for job in _command_jobs(store)]
+    assert given == [('make smoke', 'T-1'), ('make land', 'T-1')]
+
+
+def test_a_shared_run_keeps_for_each_ticket_the_commit_a_step_passed_it_on_with(
+    store: Store, project: str
+) -> None:
+    """They share the run (KAI-402), and it judges each on its own commit, also while
+    no machine has told of the branch yet."""
+    _checking(store, test_phase_steps.COMMAND)
+    phases.tick(store)
+    asked = [(job['id'], job['payload']['ticket']) for job in _command_jobs(store)]
+    assert [key for _, key in asked] == ['T-1', 'T-2']
+    jobs.take(store, 'box')
+    for (id, _), commit in zip(asked, ('c1', 'd1'), strict=True):
+        result = {'outcome': 'success', 'sentence': 'It passed.', 'output': '', 'commit': commit}
+        jobs.finished(store, 'box', id, result=result)
+    phases.tick(store)
+    (landing,) = _open_jobs(store)
+    assert landing['payload']['command'] == 'make land'
+    heads = {one['ticket']: one['head'] for one in landing['payload']['group']}
+    assert heads == {'T-1': 'c1', 'T-2': 'd1'}
 
 
 def test_the_owner_sees_how_many_waited_and_how_many_runs_failed(store: Store, project: str) -> None:

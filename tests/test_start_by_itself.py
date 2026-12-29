@@ -6,10 +6,12 @@ program, and one whose handed-in work a phase sent back."""
 from collections.abc import Callable
 
 import pytest
+from conftest import orchestrator
 from test_phase_steps import AGENT, BOX, COMMAND, _flow, _head, _machine, _state, _ticket
 
 from kairos import projects, shares, tickets, tickets_move, tickets_write
 from kairos.floor import board, handout, jobs, phases, results, rules, sessions, shared
+from kairos.floor.orchestrator import choose_after_failure
 from kairos.store import Store, now
 from kairos.who import OWNER, Who
 
@@ -35,10 +37,10 @@ def _goes_to(store: Store, project: str, key: str = 'T-9') -> str:
     return sessions.start(store, OWNER, project, key)['machine']
 
 
-def _had_a_builder(store: Store, project: str) -> None:
+def _had_a_builder(store: Store, project: str, key: str = 'T-1') -> None:
     store.add(
-        'sessions', id='before', ours=1, role='builder', project=project, ticket='T-1', machine='mac',
-        state='ended', name='builder T-1', started=now() - 60, updated=now() - 50,
+        'sessions', id=f'before {key}', ours=1, role='builder', project=project, ticket=key, machine='mac',
+        state='ended', name=f'builder {key}', started=now() - 60, updated=now() - 50,
     )  # fmt: skip
 
 
@@ -160,13 +162,13 @@ def _builds(store: Store, commit: str, outcome: str = 'success') -> None:
     sessions.end(store, id, 'ended')
 
 
-def _check_fails(store: Store, commit: str) -> None:
+def _check_fails(store: Store, commit: str, outcome: str = 'failed') -> None:
     phases.tick(store)
     for one in jobs.take(store, 'box'):  # what the sessions left there, which are over
         if one['kind'] != 'command':
             jobs.finished(store, 'box', one['id'])
             continue
-        result = {'outcome': 'failed', 'sentence': 'It failed.', 'output': '', 'commit': commit}
+        result = {'outcome': outcome, 'sentence': 'It failed.', 'output': '', 'commit': commit}
         jobs.finished(store, 'box', one['id'], result=result)
 
 
@@ -237,5 +239,82 @@ def test_a_new_commit_alone_starts_no_second_builder(store: Store, project: str)
     _checked(store)
     _builds(store, 'c1')
     _head(store, 'box', 'story/T-1', 'c2')
+    assert handout.hand_out(store) == []
+    assert _why(store)['rule'] == rules.LEFT_UNDONE
+
+
+def _sent_back_and_made_ready(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    """KAI-357 on 27 December 2026: the builder handed in success, and the check could not run until the
+    orchestrator sent the ticket back and moved it to Ready, to wait for another."""
+    monkeypatch.setattr(phases, 'PAUSES', (0, 0, 0))
+    _checked(store)
+    workers = {'ready': 'builder', 'building': 'builder'}  # as a new project has them
+    projects.update(store, OWNER, 'thing', settings={'workers': workers})
+    _builds(store, 'c1')
+    for _ in range(4):
+        _check_fails(store, 'c1', 'could not run')
+    phases.tick(store)
+    lead = orchestrator(store)
+    choose_after_failure(store, lead, 'thing', 'T-1', 'send_back', 'Wait for the repair of the check.')
+    tickets_move.move(store, lead, 'thing', 'T-1', 'ready', 'It waits for T-2.')
+
+
+def test_a_ticket_sent_back_and_then_made_ready_starts_once_it_waits_for_nothing(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _sent_back_and_made_ready(store, monkeypatch)
+    tickets_write.add(store, OWNER, project, 'The repair', key='T-2', state='idea')
+    tickets_write.edit(store, OWNER, project, 'T-1', blocked_by=['T-2'])
+    assert handout.hand_out(store) == []
+    tickets_move.move(store, OWNER, project, 'T-2', 'done', 'Shown by hand.')
+    assert handout.hand_out(store) == ['thing/T-1']
+
+
+def test_a_ticket_sent_back_and_made_ready_is_not_started_over_its_most_builder_starts(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _sent_back_and_made_ready(store, monkeypatch)
+    projects.update(store, OWNER, 'thing', settings={'builder_starts_per_ticket': 1})
+    assert handout.hand_out(store) == []
+    assert _why(store)['rule'] == 'ticket_full'
+
+
+@pytest.mark.parametrize('building', ['builder', 'maker'])
+def test_a_ready_ticket_at_its_most_is_held_where_the_project_names_no_agent_for_ready(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch, building: str
+) -> None:
+    """There Kairos starts a builder all the same, so its starts count, whoever builds in the next state."""
+    _sent_back_and_made_ready(store, monkeypatch)
+    agents = [{'id': id, 'name': id} for id in ('orchestrator', 'builder', 'reviewer', 'maker')]
+    workers = {'ready': '', 'building': building}
+    limit = {'builder_starts_per_ticket': 1}
+    projects.update(store, OWNER, project, settings={'agents': agents, 'workers': workers, **limit})
+    tickets_write.add(store, OWNER, project, 'An idea', key='T-3', state='idea')
+    _had_a_builder(store, project, 'T-3')
+    assert handout.hand_out(store) == []
+    assert _why(store)['rule'] == 'ticket_full'
+    assert tickets.held_back(store, project) == {'T-1': 1}  # nobody is next on the idea: nothing is asked
+    projects.update(store, OWNER, project, settings={'builder_starts_per_ticket': 2})
+    assert handout.hand_out(store) == ['thing/T-1']
+
+
+def test_a_ticket_not_handed_on_is_still_held_when_it_is_made_ready(store: Store, project: str) -> None:
+    _checked(store)
+    assert handout.hand_out(store) == ['thing/T-1']
+    sessions.end(store, tickets.get(store, 'thing', 'T-1')['session'], 'ended')
+    tickets_move.move(store, OWNER, 'thing', 'T-1', 'ready', 'Later.')
+    assert handout.hand_out(store) == []
+    assert _why(store)['rule'] == rules.LEFT_UNDONE
+
+
+def test_a_ticket_that_went_on_and_was_then_made_ready_waits_for_somebody(store: Store, project: str) -> None:
+    """The last move of a phase took it on to the next one: nobody sent it back."""
+    _checked(store, {
+        'building': {'steps': [AGENT], 'back': 'building'},
+        'checking': {'steps': [COMMAND], 'back': 'building'},
+    })  # fmt: skip
+    _builds(store, 'c1')
+    assert _state(store, 'T-1') == 'checking'
+    tickets_move.move(store, OWNER, 'thing', 'T-1', 'ready', 'Not now.')
     assert handout.hand_out(store) == []
     assert _why(store)['rule'] == rules.LEFT_UNDONE

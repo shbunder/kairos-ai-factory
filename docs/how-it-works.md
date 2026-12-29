@@ -143,7 +143,7 @@ owner about a ticket is open and no session has that ticket, Kairos starts no se
 number. When the last such question is answered, the ticket is free for whoever is next, and nobody has to touch it. A
 session at work, or waiting for its own answer, has the ticket and goes on as before, and so does a command that runs.
 A question about a look holds in the same way, so no review starts before the answer. News that only wants *Seen* holds
-nothing. What Kairos itself asks, such as the yes to a landing or *Go on* for a ticket at its most, holds only what its
+nothing. What Kairos itself asks, such as the yes of a step or to a landing or *Go on* for a ticket at its most, holds only what its
 own rule says.
 
 So a question is enough, and a person's name on a ticket is for something only that person can do. The orchestrator is
@@ -155,7 +155,8 @@ a person put there only a person takes off (`may_take_off`).
 **A question about a look** (`look` of `ask_owner`) has one to four pictures, each at most 1 MB, with a name and a sentence
 for who cannot see it; without one it is refused (`src/kairos/pictures.py`). A session puts a picture in with
 `upload_address`, as it does for a page. The answers are always *Looks good*, or *Change something* with words. The
-question about the files the owner names asks for words with a *No* in the same way. The pictures belong to one commit of
+question about the files the owner names, and a step of the flow that is a person, ask for words with a *No* in the
+same way. The pictures belong to one commit of
 the ticket's branch, and the card says that they are old when the branch has moved on. They are removed 30 days after
 the ticket closed, or after the answer when the question has no ticket; one that a page still shows stays.
 
@@ -243,6 +244,18 @@ job of the catalogue only when it can do without them. Its cost is not
 known: it shows as *cost not known*, and counts in the shares of the projects with the usual cost of its project.
 Its details are at the top of `src/kairos/runner/agents/claude_cloud.py`.
 
+**A project with Claude settings of its own** (`.claude/settings*.json`) can work in Claude's cloud too. The cloud
+loads those settings and runs the commands they name as hooks, by themselves, and Kairos cannot stop that. So a branch
+with such settings starts there only when its commit has exactly the files of the project's branch as the server has
+it now: then every file a hook can use was accepted there. Any difference, in whatever file, is refused before
+anything is pushed, and so is a start when the project's branch cannot be read. The refusal says why on the ticket.
+It counts as a start that failed there, so Kairos starts it again, and after the second it goes to a device, where no
+hook of the project runs. So the first build of a ticket can go to the cloud, and a review or a repair of it stays on a
+device. A job of the schedule works on the project's branch itself, under the same rule. A branch without such
+settings goes there with any change. What may run in the cloud by itself is what those hooks start, such as the
+project's checks (`make`, `uv run`), on the code the session changed since its start. Whether a worker may go to the
+cloud at all stays the owner's switch (`why_not_there` in `src/kairos/runner/agents/claude_cloud.py`).
+
 The orchestrator, a challenge and a session on the Horae that runs on a machine need the factory's tools, so there
 they run the machine's own program, never one that works outside it.
 On a project with phases of steps, a builder does not move its ticket, wherever it runs, so the ticket stays where it
@@ -302,7 +315,9 @@ stopped without handing the ticket on, or the ticket was moved back), the owner 
 one. A start that failed before the agent said anything, because its machine or its program refused it, does not
 count here: Kairos tries it again by its own rule (see Limits, below). Nor does a session whose machine lacked a
 program, or one that handed in its result before a phase sent its ticket back, such as after a failed `make check`:
-the same agent starts again, within the limits of the phase and of the ticket.
+the same agent starts again, within the limits of the phase and of the ticket. That also holds when the orchestrator
+chose to send it back after its phase was stuck, and when the ticket was moved to Ready after it was sent back, such
+as to wait for another ticket: it starts once it waits for nothing.
 
 **Limits**, set by the owner in the project's settings and enforced in code:
 
@@ -525,8 +540,8 @@ already keep running.
 
 ## A phase with a command
 
-A state in progress can be a phase of steps: `steps`, in order, each an agent (the state's agent, a session) or a
-command (a machine runs it, with no session). Only the owner sets them, in the project's settings (`phases`,
+A state in progress can be a phase of steps: `steps`, in order, each an agent (the state's agent, a session), a
+command (a machine runs it, with no session) or a person (their yes is waited for). Only the owner sets them, in the project's settings (`phases`,
 `src/kairos/projects.py`). A phase with one command and no `steps` is one command step. For a command: its time
 limit, where it runs, the branch it moves, the state a failure goes back to, whether one runs at a time, and how many
 tickets one run takes together (`src/kairos/floor/phases.py`).
@@ -566,7 +581,9 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   given the last one and its commit, and looks at what changed since. After the third failed review none starts by
   itself: that is the third failure of its phase (`src/kairos/floor/checks.py`).
 - **Each command step** runs on a machine of its own, with the exact commit the step before it passed on: the runner
-  checks that commit out, so the next machine judges what the last one did.
+  checks that commit out, so the next machine judges what the last one did. A command in a fresh copy of another
+  branch runs that branch as it is: its result counts for the commit the step before passed on, and a newer commit
+  of the ticket's branch makes it void.
 - **Could not run**: tried again after 1, 5 and 15 minutes, three times at most; then it is handed to the
   orchestrator as a third failure is, and the owner is asked after half an hour. A choice starts the count again.
 - **Where it runs**: in the ticket's branch, or in a fresh copy of the branch the phase names. In a fresh copy the
@@ -602,8 +619,8 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   that number, and never waits for more: one ticket alone starts at once. With 1 each ticket has a run of its own. A
   command in the ticket's own branch always takes one.
   - **One machine** must have what all of them need. A ticket for which there is none is left out and has a run of its
-    own, so tickets that need different machines are never in one group. So does a ticket without a branch, and one
-    whose command runs on the exact commit that a step before it passed.
+    own, so tickets that need different machines are never in one group. So does a ticket without a branch. One that
+    a step before passed on, such as a builder in the same phase, does join.
   - **The command gets** all the tickets in `KAIROS_TICKETS` and all the branches in `KAIROS_BRANCHES`, separated by
     spaces, and skips a branch that landed already. `KAIROS_COMMIT` is the commit of its fresh copy.
   - **It succeeded**: each ticket is judged by itself, on its own branch, and goes on.
@@ -635,9 +652,59 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   branch is kept (KAI-208). A project without phases keeps that rule, unless its owner turns `lands` off.
 - **Files the owner names** (`owner_files`, owner only): a landing, a command step that moves a branch, waits
   for the owner's yes when the branch's commit changes one of them. The owner is asked with the files and the commit's
-  subject; a yes counts for that commit only, a no sends the ticket back with the owner's words, once. A branch that changes none of them
-  lands with no question (`src/kairos/floor/phases.py`, `_owner_waits`, `_ask_for_yes`).
-- A step that is a person, and tickets that are built together, come later. A phase with an agent step needs the state's agent.
+  subject; a yes counts for that commit only, a no sends the ticket back with the owner's words. It is asked and
+  answered in the same way as a step that is a person, but always of the owner, and a yes to the one is no yes to the
+  other. A branch that changes none of them lands with no question (`src/kairos/floor/phases.py`, `_wanted`,
+  `_ask_for_yes`).
+- **Built together** (KAI-319): the owner or the orchestrator puts 2 to 5 tickets that touch the same files in one group
+  (`group_tickets`), before any of them has started; the first leads it. Tickets that have nothing to do with each other
+  are not grouped: they run side by side. Refused: one ticket or more than five, a ticket that started or is in a group
+  already, tickets that stand in different states, and tickets that need different machines, as one session builds them
+  all on one machine.
+  - **One builder** starts on the first, in one session, on one branch, `group/` and the first's key. It is told every
+    ticket of the group, and builds them one after the other, with a commit for each whose message names its key. The
+    others start nothing of their own: they say that they go where the first goes.
+  - **It waits as one**: the group starts only when nothing that any of its tickets waits for is open, outside the
+    group; a ticket that waits for another of the same group is built with it (`open_blockers`). An open question to
+    the owner about any of them holds the whole group, as does one of them in a person's name. A group with a ticket
+    that a member put there or changed last is not started by Kairos itself, and one with a ticket the owner will have
+    to look at, or that needs `machine`, runs on a machine. One that had all its builder starts, or on which the
+    owner said Stop, holds the group too. A rule that reads something of one ticket is asked of each (`_of_each`, `src/kairos/floor/rules.py`).
+    A standstill counts a group once.
+  - **One machine, for good**: a change of a grouped ticket's needs or area, or of the needs of an area, that would
+    leave the group needing different machines is refused, until the group is closed (`one_machine_per_group`,
+    `src/kairos/projects.py`). A program the group's machine lacks becomes a need of every ticket of the group.
+  - **They move as one**: each move of the first takes the others along, by its phase or by a person, so one check, one
+    review and one landing judge the whole group, and it lands as one branch. A command is told each ticket of it in
+    `KAIROS_TICKETS`. Nobody moves one of the others alone. In a state with a limit the group counts once.
+  - **A commit for each**: the group leaves its builder's state only when each of its tickets has a commit on the branch
+    that names its key, as the machines see the branch; else that step fails, as any does. Each runner tells the
+    subjects of a branch's own commits for this (`unnamed`, `src/kairos/tickets_group.py`). When no machine told them
+    for that commit, the group goes on, and its move says that Kairos did not see it.
+  - **Taken out** (`take_out`, by its builder, the owner or the orchestrator): a ticket that cannot be finished in the
+    group goes back to the first state, without a branch, with its reason; the others go on. When it led the group,
+    the next one leads it, with its session, branch and phase. A ticket closed with its group is not taken out.
+  - The board shows *Group of* and the first ticket's key on each card of a group, and a ticket lists its group.
+- **A step that is a person** (`who`, `look`): the ticket waits until that person says yes to the commit it is at
+  (`src/kairos/floor/yes.py`). `who` is the owner or one member of the project.
+  - **It asks with a card**, as every question to the owner. The answer goes to the hub, and the next round of its clock
+    moves the ticket. No session and no command waits for it: it takes no place on a machine, and does not count for
+    the limit of its state. As a command, it is only asked while the project's `coordinator` is on.
+  - **Who may answer**: the owner, always, and the member the step names. No other member, and never a session or a key
+    for Claude Code, whoever it belongs to (`may_answer`, `src/kairos/asks.py`). A named member who left the project
+    stays named, and the owner answers.
+  - **A yes counts for one commit.** A new commit is asked again, and the open question about the old one is taken away,
+    as it is when the ticket leaves the step or the step names somebody else.
+  - **A no goes back** to the state the phase names, with the words, which a no always has. It is no failure of the
+    phase: it does not count towards the third, so the orchestrator is not asked. A no sends the ticket back
+    once: the same commit is asked again only when an agent hands in that it is right, also when another step failed
+    on it meanwhile.
+  - **About a look** (`look`): the answers are *Looks good* and *Change something*, and the question shows the pictures
+    that an agent handed in of that commit, with `pictures` of `finish`. So an agent must work before such a step in the
+    flow. The one right before it is told so at its start, runs on a machine, and its success without pictures is
+    refused, also when the commit had pictures before. When there is no picture of the commit all the same, nobody is
+    asked: the ticket goes back for them, as after a failed step.
+- A phase with an agent step needs the state's agent.
 - **The page Flow** (project settings, *Flow*): the owner adds, orders and removes phases and their steps, and says where
   a failure goes back to; *Try it* runs a command once, with nothing moved. A ticket shows its phases with each step, every
   round (result, time, and the report on a click) and one sentence: what runs now and what comes next. The board

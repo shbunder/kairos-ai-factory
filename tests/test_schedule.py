@@ -393,6 +393,7 @@ def test_the_hub_refuses_it_every_tool_that_changes_something_but_two(hub: Hub, 
         'phase': 'checks', 'program': 'docker', 'area': 'ios', 'needs': ['docker'],
         'outcome': 'success', 'summary': 'Done.',
         'choice': 'again',  # choose_after_failure: a choice only the orchestrator makes
+        'keys': ['T-1', 'T-2'],  # group_tickets
     }  # fmt: skip
     changing = [tool for tool in tools if not (tool.annotations and tool.annotations.read_only_hint)]
     went = set()
