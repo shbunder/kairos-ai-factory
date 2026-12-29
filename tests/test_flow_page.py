@@ -1,8 +1,8 @@
 """The page Flow (KAI-317) in a browser, at 1440 and 390 pixels wide, in the light and the dark look: a phase
-with an agent and a command is added and saved; a ticket in its second round shows both rounds; a failed step
-opens its report; a waiting ticket names what it waits for; and the board shows the steps of each phase with
-its tickets. The hub's answers are fixed here (its own rules are in test_flow_strip.py). Each picture is kept
-in the test's folder."""
+with an agent and a command is added and saved; a step that is a person asks whom the owner chose (KAI-378); a
+ticket in its second round shows both rounds; a failed step opens its report; a waiting ticket names what it
+waits for; and the board shows the steps of each phase with its tickets. The hub's answers are fixed here (its
+own rules are in test_flow_strip.py). Each picture is kept in the test's folder."""
 
 import base64
 import json
@@ -65,7 +65,11 @@ PROJECT = {
     'name': 'Thing',
     'about': 'Does things.',
     'role': 'owner',
-    'team': [BUILDER],
+    'team': [
+        {**BUILDER, 'kind': 'agent'},
+        {'kind': 'person', 'id': '@owner', 'name': 'The owner'},
+        {'kind': 'person', 'id': '@b0b', 'name': 'Bob'},
+    ],
     'repo': 'github.com/someone/thing',
     'repo_line': '',
     'reserve_gap': '',
@@ -359,6 +363,106 @@ def test_a_phase_with_an_agent_and_a_command_is_added_and_saved(
     }
     assert body['workers']['review'] == 'builder'
     assert [s['id'] for s in body['states']] == ['idea', 'ready', 'building', 'checking', 'review', 'done']
+
+
+def _choose(one: Browser, label: str, value: str) -> None:
+    """Picks `value` in the list named `label`."""
+    one.js(f"""(() => {{ const el = document.querySelector('[aria-label="{label}"]'); el.value = '{value}';
+      el.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()""")
+    one.js('new Promise((done) => setTimeout(done, 50))')
+
+
+@needs_chromium
+@pytest.mark.parametrize('width,height', SIZES)
+@pytest.mark.parametrize('theme', THEMES)
+def test_a_step_that_is_a_person_says_who_is_asked_and_whether_it_is_about_a_look(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
+) -> None:
+    one = _open(tmp_path, monkeypatch, chromium, '/p/thing/settings/flow', [T1], width, height, theme)
+    try:
+        one.wait("!!document.querySelector('.phase-edit')")
+        _click(one, 'Person step', within='Phase Checking')
+        asked = one.js('document.querySelector(\'[aria-label="Who step 2 of Checking asks"]\').innerText')
+        _choose(one, 'Who step 2 of Checking asks', '@b0b')
+        _press(
+            one, 'document.querySelector(\'[aria-label="Step 2 of Checking is about how it looks"]\').click()'
+        )
+        text = one.js('document.querySelector(\'[aria-label="Phase Checking"]\').innerText')
+        one.js(
+            "document.querySelector('[aria-label=\"Phase Checking\"]').scrollIntoView({ block: 'center' })"
+        )
+        _picture(one, tmp_path / f'flow-person-{width}-{theme}.png')
+        _fits(one)
+        # First in the flow, no agent works before it: the page says so before anything is saved.
+        _click(one, 'Person step', within='Phase Building')
+        _press(one, 'document.querySelector(\'[aria-label="Move step 2 up"]\').click()')
+        _press(
+            one, 'document.querySelector(\'[aria-label="Step 1 of Building is about how it looks"]\').click()'
+        )
+        alone = one.js('document.querySelector(\'[aria-label="Phase Building"]\').innerText')
+        _press(one, 'document.querySelector(\'[aria-label="Remove step 1 of Building"]\').click()')
+        _press(one, f'{SAVE}.click()')
+        one.wait('window.sent.length === 1')
+        phases = one.js('window.sent[0]')['body']['settings']['phases']
+    finally:
+        one.close()
+    assert 'The owner' in asked and 'Bob' in asked and 'Builder' not in asked, asked
+    assert 'shows the pictures that the agent before this step hands in' in text, text
+    assert 'or a person says no, the ticket goes back to' in text, text
+    assert 'Put an agent before this step' in alone and 'Put an agent before this step' not in text
+    assert phases['checking']['steps'][1] == {'kind': 'person', 'who': '@b0b', 'look': True}
+    assert phases['building']['steps'] == [{'kind': 'agent'}]
+
+
+PERSON_FLOW = {
+    'sentence': 'Now: It waits for Bob: a yes to commit c0ffee2 and how it looks. Next: Done.',
+    'phases': [
+        FLOW['phases'][0],  # type: ignore[index]
+        {
+            **FLOW['phases'][1],  # type: ignore[index]
+            'steps': [
+                {
+                    'index': 0,
+                    'kind': 'person',
+                    'label': 'Bob, on how it looks',
+                    'minutes': None,
+                    'to': '',
+                    'status': 'now',
+                    'rounds': [
+                        {
+                            **ROUNDS[0],
+                            'summary': 'Bob answered: Change something: too small',
+                            'role': 'person',
+                        }
+                    ],
+                },
+                {**FLOW['phases'][1]['steps'][0], 'index': 1, 'status': 'next'},  # type: ignore[index]
+            ],
+        },
+    ],
+}
+
+
+@needs_chromium
+@pytest.mark.parametrize('width,height', SIZES)
+def test_a_ticket_shows_the_step_of_a_person_and_what_they_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int
+) -> None:
+    ticket = _ticket('T-1', 'checking', PERSON_FLOW, None, [])
+    one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board/T-1', [ticket], width, height, 'light')
+    try:
+        one.wait("!!document.querySelector('.phases')")
+        text = one.js("document.querySelector('.phase.now').innerText")
+        _picture(one, tmp_path / f'ticket-person-{width}.png')
+        _fits(one)
+    finally:
+        one.close()
+    assert (
+        'Bob, on how it looks' in text
+        and 'Round 1' in text
+        and 'Failed' not in text
+        and 'Not answered yet' not in text
+    ), text
 
 
 @needs_chromium

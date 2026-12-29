@@ -32,7 +32,7 @@ const Why = ({ why, size, flow }) => why && html`<div class="why ${why.starts ? 
 
 function Card({ ticket, session, column, drag, base, machines, flow, steps }) {
   const at = Math.min(ticket.step || 0, steps.length - 1);
-  const runs = steps[at]?.kind === 'command' && !['at work', 'assigned'].includes(ticket.has?.how); // no agent is next: a machine runs it
+  const runs = ['command', 'person'].includes(steps[at]?.kind) && !['at work', 'assigned'].includes(ticket.has?.how); // no agent is next: a machine or a person is
   const [icon, word] = TYPE[ticket.type];
   return html`<a class="card ${column} ${drag.key === ticket.key ? 'drag' : ''} ${drag.before === ticket.key ? 'above' : ''}" href=${`${base}/${ticket.key}`}
     draggable=${drag.able ? 'true' : 'false'} data-key=${ticket.key}

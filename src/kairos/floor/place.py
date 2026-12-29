@@ -427,11 +427,12 @@ def _on_a_machine(
 
 def _kept_home(here: Scene, key: str, where: str) -> str:
     """Why the ticket says that its workers run on a machine, never in `where` outside them, in words for
-    the ticket; '' when it does not. The owner will have to look at how it came out (`look`, KAI-373), or its
-    needs have the word `machine`: it has to ask the owner (KAI-397). A session outside has none of the
-    factory's tools, so it can do neither. One ticket of a group says it for all of it."""
+    the ticket; '' when it does not. The owner will have to look at how it came out (`look`,
+    KAI-373), a step after its agent asks a person how it looks (KAI-378), or its needs have the word
+    `machine`: it has to ask the owner (KAI-397). A session outside has none of the factory's tools, so it can
+    do neither. One ticket of a group says it for all of it."""
     group = [tickets.get(here.store, here.id, one) for one in _all_of(here, key)]
-    if any(one['look'] for one in group):
+    if any(one['look'] or projects.look_after(here.settings, one) for one in group):
         return f'the owner will have to look at it, and a session in {where} cannot ask or hand in pictures'
     if any(needs.on_machine(here.settings, one) for one in group):
         return f'it needs a machine, because it has to ask the owner, and a session in {where} cannot'

@@ -1,14 +1,14 @@
 """Questions a session asks. The owner answers, and the answer goes back to it. Each has a number in its
 project, which the owner names it by in the chat with the orchestrator.
 
-A member of the project may answer only a question whose asker said so. Never: whether a session may do what
-Claude Code does not allow by itself, and what Kairos itself tells the owner, such as a limit that was
-reached.
+A member of the project may answer only a question whose asker said so, or one of a step of the flow that
+names them (`asked`, floor/yes.py). Never: whether a session may do what Claude Code does not allow by itself,
+and what Kairos itself tells the owner, such as a limit that was reached.
 """
 
 import re
 
-from kairos import clock, hearing, pictures, projects, tickets
+from kairos import clock, crew, hearing, pictures, projects, tickets
 from kairos.address import TOOK
 from kairos.errors import Refused, missing
 from kairos.store import Row, Store, new_id, now
@@ -282,7 +282,10 @@ def owners_alone(ask: Row) -> bool:
 
 
 def may_answer(store: Store, who: Who, ask: Row) -> bool:
-    return who.owner or (who.invited and who.roles.get(ask['project']) == MEMBER and not owners_alone(ask))
+    if who.owner:
+        return True
+    named = bool(who.id) and ask['asked'] == f'{crew.PERSON}{who.id}'
+    return who.invited and who.roles.get(ask['project']) == MEMBER and (named or not owners_alone(ask))
 
 
 def answer(store: Store, who: Who, id: str, text: str) -> Row:

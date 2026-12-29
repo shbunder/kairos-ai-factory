@@ -34,7 +34,7 @@ from kairos import (
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
-from kairos.floor import cards, ceilings, groups, orchestrator, rules, scene, shared
+from kairos.floor import cards, ceilings, groups, orchestrator, rules, scene, shared, yes
 from kairos.floor import commands as floor_commands
 from kairos.floor import handout as floor_handout
 from kairos.floor import machines as floor_machines
@@ -215,6 +215,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     **a,
                     'yours': asks.may_answer(store, who, a),
                     'owners': asks.owners_alone(a),
+                    'named': yes.named(store, a['asked']) if a['asked'] else '',  # whom a step asks
                     'chat': who.owner,
                 }
                 for a in cards.waiting(store, who)

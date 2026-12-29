@@ -307,12 +307,16 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         return 'Noted.'
 
     @mcp.tool(annotations=change)
-    def finish(outcome: str, summary: str, report: str = '') -> Row:
+    def finish(
+        outcome: str, summary: str, report: str = '', pictures: list[dict[str, str]] | None = None
+    ) -> Row:
         """Hands in this session's result for its ticket, once, as the last thing it does. `outcome`: success
         or failed. `summary`: the result in one sentence. `report`: what was done and how it was shown,
         or what went wrong. Kairos keeps the commit, the machine and the time with it. Nothing else is
-        named: the ticket is the one this session works on."""
-        return results.finish(store, who(), outcome, summary, report)
+        named: the ticket is the one this session works on. `pictures`: at most four, where a person is asked
+        after you how it looks, each as `ask_owner` takes them."""
+        shown = [only(one, SHOWN) for one in pictures or []]
+        return results.finish(store, who(), outcome, summary, report, shown)
 
     @mcp.tool(annotations=change)
     def missing_program(program: str, why: str = '') -> str:
