@@ -27,7 +27,12 @@ def ticket(store: Store, project: str, key: str, title: str, state: str = 'build
     store.set('tickets', {'project': project, 'key': key}, state=state)
 
 
-def session(store: Store, project: str, id: str, key: str | None, where: str, spans: list[tuple[str, float, float | None]], **more: Any) -> None:  # fmt: skip
+Spans = list[tuple[str, float, float | None]]
+
+
+def session(
+    store: Store, project: str, id: str, key: str | None, where: str, spans: Spans, **more: Any
+) -> None:
     """A session with its spans of time, in hours back from now: `None` as the end, it still runs."""
     now = time.time()
     first = min(start for _, start, _ in spans) if spans else 0.5
@@ -37,7 +42,7 @@ def session(store: Store, project: str, id: str, key: str | None, where: str, sp
         'ours': 1, 'started': now - first * HOUR, 'updated': now, 'name': f'builder {key}', **more,
     }  # fmt: skip
     store.run(
-        f'INSERT INTO sessions ({", ".join(fields)}) VALUES ({", ".join("?" * len(fields))})',
+        f'INSERT INTO sessions ({", ".join(fields)}) VALUES ({", ".join("?" * len(fields))})',  # noqa: S608
         *fields.values(),
     )
     store.run('DELETE FROM clock WHERE session = ?', id)
@@ -61,7 +66,8 @@ def base(store: Store, project: str) -> None:
     store.run('DELETE FROM activity')
     done = [
         'The receipt says who baked it', 'A picture opens full size', 'Tests no longer use the clock',
-        'The order form remembers the last order', 'A gift card is a page of its own', 'The oven shows on the map',
+        'The order form remembers the last order', 'A gift card is a page of its own',
+        'The oven shows on the map',
         'Pairing the till takes one paste', 'The button of the card says Send',
         'What is said on one phone shows on the other',
     ]  # fmt: skip
@@ -146,7 +152,8 @@ def said(store: Store, id: str) -> None:
     """What the session of the release said and did, as a runner of Claude Code tells it."""
     at = time.time() - 9 * MIN
     lines: list[tuple[str, str, str]] = [
-        ('said', '', 'I read the ticket and how the last version went out. The calendars need a new field in the kit, '
+        ('said', '', 'I read the ticket and how the last version went out. The calendars need a new field in '
+                     'the kit, '
                      'so this is version 0.5.0.'),
         *[('tool', 'read', f'Read {name}') for name in (
             'CHANGES.md', 'pyproject.toml', 'kit/__init__.py', 'kit/calendar.py', 'kit/fields.py',

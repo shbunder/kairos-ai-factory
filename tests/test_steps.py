@@ -1,6 +1,6 @@
-"""What a session did between two sentences, in one line (KAI-393): the runner names the kind of each step, the
-hub keeps it, and the page counts the kinds by plain code (web/js/steps.js). Every kind is counted, a step that
-failed is said, and a kind nobody knows is one of the "other steps", never lost."""
+"""What a session did between two sentences, in one line (KAI-393): the runner names the kind of each step,
+the hub keeps it, and the page counts the kinds by plain code (web/js/steps.js). Every kind is counted, a step
+that failed is said, and a kind nobody knows is one of the "other steps", never lost."""
 
 import base64
 import json
@@ -50,7 +50,8 @@ def _words(*lines: tuple[str, str]) -> dict[str, Any]:
         ([('kairos', 'mcp__kairos__ticket KAI-1')], '1 step in Kairos'),
         ([('agent', 'Task look')], 'Asked 1 helper'),
         ([('plan', 'TodoWrite')], 'Kept its list of what to do'),
-        ([('change', 'Edit a.py'), ('change', 'Edit b.py'), ('test', 'Bash make check'), ('passed', '212 passed')],
+        ([('change', 'Edit a.py'), ('change', 'Edit b.py'), ('test', 'Bash make check'),
+          ('passed', '212 passed')],
          'Changed 2 files, ran the tests: 212 passed'),
     ],
 )  # fmt: skip

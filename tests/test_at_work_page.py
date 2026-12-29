@@ -32,7 +32,8 @@ def page(store: Store, project: str, address: str, chromium: Chromium) -> Iterat
 
 def _rows(one: HubPage) -> list[str]:
     return one.js(
-        '[...document.querySelectorAll(".tl-grid .tl-row, .tl-grid .tl-head")].map((r) => r.innerText.replace(/\\s+/g, " ").trim())'
+        '[...document.querySelectorAll(".tl-grid .tl-row, .tl-grid .tl-head")]'
+        '.map((r) => r.innerText.replace(/\\s+/g, " ").trim())'
     )
 
 
@@ -49,7 +50,8 @@ def test_a_full_day_stands_on_one_time_line(page: Callable[..., HubPage], store:
     assert rows[1].startswith('The baker answers in the conversation with a card Your answer 1 h 18')
     assert rows[2] == 'MacBook 5 of 5'
     assert [r.split(' Builder')[0].split(' Reviewer')[0].split(' make land')[0] for r in rows[3:6]] == [
-        'The phone keeps a copy of the orders', 'A customer adds a photo, a file or a scan', 'The till keeps its link to the server',
+        'The phone keeps a copy of the orders', 'A customer adds a photo, a file or a scan',
+        'The till keeps its link to the server',
     ]  # fmt: skip
     assert rows[6] == 'Orchard: Harvest report per field, and 1 more Builders 1 h 54'
     assert rows[7] == 'Server 3 of 5'
@@ -90,7 +92,8 @@ def test_a_quiet_day_says_why_in_one_sentence(
 
 def _parts(one: HubPage) -> list[str]:
     return one.js(
-        '[...document.querySelectorAll(".log > *")].map((p) => p.querySelector("summary")?.innerText ?? p.innerText)'
+        '[...document.querySelectorAll(".log > *")]'
+        '.map((p) => p.querySelector("summary")?.innerText ?? p.innerText)'
     )
 
 
@@ -102,7 +105,8 @@ def test_a_session_reads_as_what_claude_said_with_its_steps_in_one_line(
     one = page()
     one.open('/p/thing/sessions/e1', '.log details.steps')
     assert _parts(one)[:5] == [
-        'I read the ticket and how the last version went out. The calendars need a new field in the kit, so this is '
+        'I read the ticket and how the last version went out. The calendars need a new field in the kit, so '
+        'this is '
         'version 0.5.0.',
         'Looked in 9 files ›',
         'The template still names 0.4.0 in two places. I change both and run its tests.',
@@ -112,7 +116,8 @@ def test_a_session_reads_as_what_claude_said_with_its_steps_in_one_line(
     # It opens to all of it.
     one.do('document.querySelector(".log details.steps summary").click()')
     steps = one.js(
-        '[...document.querySelector(".log details.steps[open]").querySelectorAll("li")].map((l) => l.innerText)'
+        '[...document.querySelector(".log details.steps[open]").querySelectorAll("li")]'
+        '.map((l) => l.innerText)'
     )
     assert len(steps) == 9 and steps[0] == 'Read CHANGES.md'
     # The list at the left is the shared one, with the sessions at work now.
@@ -129,7 +134,11 @@ def test_lines_that_come_in_are_added_without_the_page_jumping_and_what_failed_i
     one = page(1440, 600)
     one.open('/p/thing/sessions/e1', '.log details.steps')
     one.do('document.querySelector(".log").scrollTop = 0')
-    where = 'JSON.stringify([document.querySelector(".log").scrollTop, ...[...document.querySelectorAll(".log > *")].slice(0, 4).map((p) => Math.round(p.getBoundingClientRect().top))])'
+    where = (
+        'JSON.stringify([document.querySelector(".log").scrollTop,'
+        ' ...[...document.querySelectorAll(".log > *")].slice(0, 4)'
+        '.map((p) => Math.round(p.getBoundingClientRect().top))])'
+    )
     before = one.js(where)
     news = {
         'lines': [
@@ -159,7 +168,8 @@ def test_lines_that_come_in_are_added_without_the_page_jumping_and_what_failed_i
         store, 'srv', 'e1', {'lines': [{'kind': 'tool', 'step': 'read', 'text': 'Read a.txt', 'mark': 'm10'}]}
     )
     one.wait(
-        '[...document.querySelectorAll(".log details.steps summary")].at(-1).innerText.startsWith("Looked in 1 file")'
+        '[...document.querySelectorAll(".log details.steps summary")].at(-1)'
+        '.innerText.startsWith("Looked in 1 file")'
     )
     assert one.js(where) == before
     assert one.js(

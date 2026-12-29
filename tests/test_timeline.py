@@ -42,7 +42,7 @@ def session(store: Store, id: str, key: str | None, state: str = 'working', **mo
     }  # fmt: skip
     with store.change():  # the clock leaves alone what is written by hand here
         store.run(
-            f'INSERT INTO sessions ({", ".join(fields)}) VALUES ({", ".join("?" * len(fields))})',
+            f'INSERT INTO sessions ({", ".join(fields)}) VALUES ({", ".join("?" * len(fields))})',  # noqa: S608
             *fields.values(),
         )
 
