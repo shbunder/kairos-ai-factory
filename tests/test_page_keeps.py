@@ -19,6 +19,8 @@ from kairos.who import OWNER
 
 pytestmark = needs_chromium
 OUTSIDE = "document.querySelector('.veil').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));"
+BRANCH = 'document.querySelector(\'[aria-label="Main branch"]\')'
+MOST = 'document.querySelector(\'[aria-label="At most in %s"]\')'
 TOAST = "document.querySelector('.toast')?.innerText || ''"
 
 
@@ -46,11 +48,11 @@ def test_saving_one_setting_keeps_what_was_changed_elsewhere(
     page: Callable[..., HubPage], store: Store
 ) -> None:
     one = page()
-    one.open('/p/thing/settings', '.form')
+    one.open('/p/thing/settings', '.set')
     one.do("""window.sent = []; const real = window.fetch;
       window.fetch = (url, how) => { if (how?.method === 'PATCH') sent.push(JSON.parse(how.body));
         return real(url, how); };""")
-    one.do("type(field('Main branch'), 'trunk');")
+    one.do(f"await open_row('Main branch'); type({BRANCH}, 'trunk');")
     projects.update(
         store, OWNER, 'thing', about='New words.', settings={'sessions_per_day': 5, 'check': 'make check'}
     )
@@ -66,24 +68,26 @@ def test_a_nested_setting_keeps_the_other_entries_that_were_changed_elsewhere(
     page: Callable[..., HubPage], store: Store
 ) -> None:
     one = page()
-    one.open('/p/thing/settings/flow', '.form')
-    one.do("""type(document.querySelector('[aria-label="At most in Built"]'), '2');""")
+    one.open('/p/thing/settings/flow', '.set')
+    one.do(f"await open_row('Built'); type({MOST % 'Built'}, '2');")
     projects.update(store, OWNER, 'thing', settings={'at_most': {'building': 7}})
-    one.wait("""document.querySelector('[aria-label="At most in Building"]').value === '7'""")
+    one.wait("row('Building').innerText.includes('at most 7 tickets')")
     one.do("button('Save').click();")
     one.wait(f"({TOAST}).includes('Saved')")
     assert _settings(store)['at_most'] == {'building': 7, 'built': 2}
 
 
-def test_saving_twice_sends_nothing_the_second_time(page: Callable[..., HubPage], store: Store) -> None:
+def test_a_saved_setting_leaves_nothing_to_save_and_follows_what_is_changed_elsewhere(
+    page: Callable[..., HubPage], store: Store
+) -> None:
     one = page()
-    one.open('/p/thing/settings', '.form')
-    one.do("type(field('Main branch'), 'trunk'); await pause(); button('Save').click();")
+    one.open('/p/thing/settings', '.set')
+    one.do(f"await open_row('Main branch'); type({BRANCH}, 'trunk'); await pause(); button('Save').click();")
     one.wait(f"({TOAST}).includes('Saved')")
-    one.do('await pause(400);')
+    one.wait("!button('Save')")
     projects.update(store, OWNER, 'thing', settings={'branch': 'main'})
-    one.wait("field('Main branch').value === 'main'")
-    one.do("button('Save').click(); await pause(300);")
+    one.wait(f"{BRANCH}.value === 'main'")
+    assert not one.js("button('Save')")
     assert _settings(store)['branch'] == 'main'
 
 
@@ -237,39 +241,39 @@ def test_a_document_edit_is_kept_and_saved_on_the_newest_version(
     one.go('/p/thing/docs/design/basket', 'article.doc')
 
 
-# --- the phases ---
-
-ADD = """type(document.querySelector('[aria-label="Name of a new phase"]'), %s); await pause();
-  button('Add a phase').click(); await pause();"""
+# --- the flow ---
 
 
-def test_a_state_in_progress_gets_its_phase_back(page: Callable[..., HubPage], store: Store) -> None:
+def test_a_state_in_progress_gets_its_steps_back(page: Callable[..., HubPage], store: Store) -> None:
     one = page()
-    one.open('/p/thing/settings/flow', '.form')
-    one.do(ADD % "'Building'" + "button('Save').click();")
-    one.wait(f'{TOAST}')
+    one.open('/p/thing/settings/flow', '.set')
+    one.do("await open_row('Building'); button('An agent').click();")
+    one.do("button('Save').click();")
+    one.wait("!button('Save')")
     assert one.js(TOAST).strip() == 'Saved'
     first = _settings(store)
     assert first['phases'] == {'building': {'steps': [{'kind': 'agent'}], 'back': 'building'}}
     assert first['states'] == projects.DEFAULTS['states']
-    one.do(ADD % "'built'")  # its agent stays the one it has
-    one.do("button('Remove the phase').click(); await pause();")
-    one.do(ADD % "'Building'" + "button('Save').click();")
-    one.settle(500)
+    one.do("await open_row('Built'); button('An agent').click();")  # its agent stays the one it has
+    one.do("await open_row('Building'); button('Remove its steps').click(); await pause();"
+           " button('An agent').click();")  # fmt: skip
+    one.do("button('Save').click();")
+    one.wait("!button('Save')")
     again = _settings(store)
     assert set(again['phases']) == {'building', 'built'}  # type: ignore[call-overload]
     assert again['phases']['built']['back'] == 'building'  # type: ignore[index]
     assert (again['states'], again['workers']) == (first['states'], first['workers'])
 
 
-def test_a_name_that_no_phase_can_take_is_refused_in_words(
+def test_a_name_that_no_state_can_take_is_refused_in_words(
     page: Callable[..., HubPage], store: Store
 ) -> None:
     one = page()
-    one.open('/p/thing/settings/flow', '.form')
-    one.do("""type(document.querySelector('[aria-label="Name of a new phase"]'), 'Done');""")
-    assert one.js("button('Add a phase').disabled")
-    assert 'Done is not a state in progress' in one.js("document.querySelector('.form').innerText")
+    one.open('/p/thing/settings/flow', '.set')
+    one.do("button('Add a state').click();")
+    one.do("""type(document.querySelector('[aria-label="Name of a new state"]'), 'done');""")
+    assert one.js("button('Add a state').disabled")
+    assert 'Done is there already.' in one.js("document.querySelector('.set-add').innerText")
 
 
 # --- the small ones ---
@@ -306,13 +310,11 @@ def test_a_malformed_address_still_shows_the_page(page: Callable[..., HubPage], 
     one.wait("document.querySelector('#app .panel')?.innerText.length > 0")
 
 
-def test_the_schedule_asks_each_thing_once(page: Callable[..., HubPage]) -> None:
+def test_a_job_of_your_own_asks_each_thing_once(page: Callable[..., HubPage]) -> None:
     one = page()
-    one.open('/p/thing/settings/schedule', '.form')
-    one.wait("button('Put a session on the schedule')")  # the schedule comes in after the form
-    one.do("button('Put a session on the schedule').click();")
-    one.wait("document.querySelector('.dialog .lab')")
-    asked = one.js("[...document.querySelectorAll('.dialog .lab > span')].map((e) => e.textContent)")
+    one.open('/p/thing/settings/jobs', '.add-set')
+    one.do("button('Make a job of your own').click();")
+    asked = one.js("[...document.querySelectorAll('.set.open .lab > span')].map((e) => e.textContent)")
     assert len(asked) == len(set(asked)), asked
     assert {'How often', 'On'} <= set(asked) and any(a.startswith('At, by the clock') for a in asked)
 

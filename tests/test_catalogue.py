@@ -305,18 +305,18 @@ def test_the_list_counts_what_became_of_the_findings_of_the_last_runs(box: Store
     first = run(one, 'Oldest')
     ready, written, dropped, done, _ = run(one, 'Ready', 'Written on', 'Dropped', 'Done', 'Waits')
     run(other, 'Of the other line')
-    assert counts(one) == {'runs': 2, 'added': 6, 'taken': 0, 'dropped': 0}
+    assert counts(one) == {'runs': 2, 'added': 6, 'last': 5, 'taken': 0, 'dropped': 0}
     tickets_move.move(box, OWNER, 'thing', ready, 'ready')
     tickets_write.comment(box, OWNER, 'thing', written, 'I will look at this.')
     tickets_move.move(box, OWNER, 'thing', dropped, 'dropped', 'Not worth it.')
     box.set('tickets', {'key': done}, state='done')
-    assert counts(one) == {'runs': 2, 'added': 6, 'taken': 3, 'dropped': 1}
-    assert counts(other) == {'runs': 1, 'added': 1, 'taken': 0, 'dropped': 0}
+    assert counts(one) == {'runs': 2, 'added': 6, 'last': 5, 'taken': 3, 'dropped': 1}
+    assert counts(other) == {'runs': 1, 'added': 1, 'last': 1, 'taken': 0, 'dropped': 0}
     box.set('tickets', {'key': first[0]}, state='dropped')
-    assert counts(one) == {'runs': 2, 'added': 6, 'taken': 3, 'dropped': 2}
+    assert counts(one) == {'runs': 2, 'added': 6, 'last': 5, 'taken': 3, 'dropped': 2}
     for _ in range(upkeep.RUNS - 1):  # the first run is no longer one of the last
         run(one)
-    assert counts(one) == {'runs': 10, 'added': 5, 'taken': 3, 'dropped': 1}
+    assert counts(one) == {'runs': 10, 'added': 5, 'last': 0, 'taken': 3, 'dropped': 1}
 
 
 def test_the_project_of_these_tests_is_taken_by_the_machine() -> None:

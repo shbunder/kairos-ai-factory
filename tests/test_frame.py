@@ -346,7 +346,7 @@ def test_every_page_is_reached_by_the_keyboard(page: Opens, store: Store, projec
         assert reach(board, link(looks[name])) == looks[name]
     assert reach(board, more, link(looks['own-page-of-menu'])) == looks['own-page-of-menu']
     assert reach(looks['documents'], link(looks['links'])) == looks['links']
-    for name in ('project-agents', 'project-flow', 'project-schedule', 'project-pages', 'settings'):
+    for name in ('project-agents', 'project-flow', 'project-jobs', 'people', 'claude-code', 'settings'):
         assert reach(looks['project-settings'], link(looks[name])) == looks[name]
     assert reach(looks['settings'], link(looks['project-settings'])) == looks['project-settings']
     assert reach(looks['history'], link(looks['decisions'])) == looks['decisions']
@@ -392,7 +392,7 @@ def test_every_page_is_reached_by_touch(page: Opens, store: Store, project: str)
         assert reach(board, '.rest-of > button', link(looks[name], '.menu')) == looks[name]
     assert reach(looks['documents'], link(looks['links'], '.main')) == looks['links']
     word = '.main .choose > button'  # the subpages stand under one word there
-    for name in ('project-agents', 'project-flow', 'project-schedule', 'project-pages', 'settings'):
+    for name in ('project-agents', 'project-flow', 'project-jobs', 'people', 'claude-code', 'settings'):
         assert reach(looks['project-settings'], word, link(looks[name], '.menu')) == looks[name]
     assert reach(looks['history'], word, link(looks['decisions'], '.menu')) == looks['decisions']
     assert reach(looks['own-page-of-parts'], word, '.menu button:nth-child(2)') == looks['own-page-of-parts']
@@ -408,12 +408,13 @@ def test_subpages_stand_in_a_list_at_the_left_as_in_documents(
     one = page(1440)
     one.open('/')
     listed = "[...document.querySelectorAll('.split.subs > nav .item')].map((e) => e.textContent)"
-    parts = ['All projects', 'Project', 'Agents', 'Flow', 'Schedule', 'Pages', 'Orchard']
+    own = ['Project', 'Flow', 'Agents', 'Jobs']  # of each project, under its name
+    parts = ['You and your devices', 'People', 'Claude Code', *own, *own]
     for name, items, on in (
         ('history', ['Everything', 'Decisions', 'Finished', 'Went wrong'], 'Everything'),
         ('decisions', ['Everything', 'Decisions', 'Finished', 'Went wrong'], 'Decisions'),
         ('project-flow', parts, 'Flow'),
-        ('settings', ['All projects', 'Orchard', 'Thing'], 'All projects'),
+        ('settings', parts, 'You and your devices'),
         ('own-page-of-parts', ['Open now', 'Last run'], 'Open now'),
     ):
         one.go(looks[name], '.split.subs')

@@ -160,5 +160,6 @@ def fill(store: Store, project: str, own: list[str] | None = None) -> dict[str, 
         **({'own-page-of-parts': f'{base}/screens/{ids[1]}'} if len(ids) > 1 else {}),
         **({'own-page-of-menu': f'{base}/screens/{ids[-1]}'} if len(ids) > 3 else {}),
         'project-settings': f'{base}/settings',
-        **{f'project-{part}': f'{base}/settings/{part}' for part in ('agents', 'flow', 'schedule', 'pages')},
+        **{f'project-{part}': f'{base}/settings/{part}' for part in ('agents', 'flow', 'jobs')},
+        'people': '/settings/people', 'claude-code': '/settings/claude-code',
     }  # fmt: skip

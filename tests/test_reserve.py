@@ -470,8 +470,8 @@ def test_news_under_the_reserve_is_told_whole_before_the_questions_once_it_ends(
 
 
 def test_the_label_says_which_window_holds_today(store: Store) -> None:
-    label = (Path(floor.__file__).parent.parent / 'web' / 'js' / 'settings.js').read_text()
-    line = next(one for one in label.splitlines() if 'Reserve kept on the Claude plan' in one)
+    label = (Path(floor.__file__).parent.parent / 'web' / 'js' / 'phases.js').read_text()
+    line = next(one for one in label.splitlines() if 'It holds on the weekly window' in one)
     assert 'weekly window' in line and 'five-hour' in line
     assert 'holds nothing' in line
 

@@ -92,9 +92,8 @@ LINE = """(() => {
   const span = [...document.querySelectorAll('span')].find((s) => s.textContent.startsWith(words));
   if (!span) return null;
   const row = span.parentElement;
-  const icon = row.querySelector('svg').getAttribute('class');
   const has = (cls) => row.querySelector(cls) !== null;
-  return { text: row.textContent, icon, bronze: has('.c-bronze'), trouble: has('.c-trouble') };
+  return { text: row.textContent, bronze: has('.c-bronze'), trouble: has('.c-trouble') };
 })()"""
 
 
@@ -103,15 +102,14 @@ def test_the_allowed_line_is_neutral_and_waits_for_nobody(
     browser: Callable[..., Browser],  # noqa: F811
     settings_page: Callable[[list[dict[str, Any]]], None],
 ) -> None:
-    # Bronze is for what waits for the owner, and a clock is not a warning: nothing waits for the owner here.
+    # Bronze is for what waits for the owner, and red for trouble: this is neither.
     settings_page([ALLOWS])
     page = browser(1440, 900)
     _text_of(page, 'Laptop')
     page.wait('!!(' + LINE + ')')
     got = page.js(LINE)
-    assert got['text'].startswith('Allowed, not fetched yet'), got
+    assert 'Allowed, not fetched yet' in got['text'], got
     assert not got['bronze'] and not got['trouble'], got
-    assert got['icon'] == 'dim', got
 
 
 @needs_chromium

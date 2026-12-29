@@ -95,7 +95,7 @@ sudo -H -u kairos-hub sh -c 'cd && /usr/local/bin/kairos key owner recovery'
 
 The `cd` is needed: Kairos looks at the folder it is started in, and the hub's user cannot enter yours.
 
-The old key keeps working until you end it. Signed in with the new key, open *Settings*, *Keys*. The key with *This browser* behind it is the one you are signed in with now. Press *End* at the old one and confirm: it no longer signs in, and every browser that was signed in with it is out. Your only key to sign in cannot be ended, so make the new one first.
+The old key keeps working until you end it. Signed in with the new key, open *Settings*, *Claude Code*. Under *Keys*, the key with *This browser* behind it is the one you are signed in with now. Open the old one, press *End this key* and confirm: it no longer signs in, and every browser that was signed in with it is out. Your only key to sign in cannot be ended, so make the new one first.
 
 ### 7. Connect this machine (owner, in the browser)
 
@@ -378,7 +378,7 @@ What today's install keeps, and where it goes:
    ```
 
    It makes no new key: sign in with the one you have. Your projects and tickets must be there. If the hub is reached from outside, open that address too.
-8. **Connect this machine again.** Do step 7 of the guide above, and give the machine the same name as before (it stands under **Settings**, *Keys*), so that it stays the same machine on the page. Then do step 8, and bring over the other lines of your own settings. This shows them without the key:
+8. **Connect this machine again.** Do step 7 of the guide above, and give the machine the same name as before (it stands under **Settings**, *Claude Code*), so that it stays the same machine on the page. Then do step 8, and bring over the other lines of your own settings. This shows them without the key:
 
    ```sh
    grep -v '^key' ~/.config/kairos/runner.toml
@@ -399,7 +399,7 @@ What today's install keeps, and where it goes:
    The last line must show your files. A `from` that starts with `~/kairos-files` stays as it is, since `~` is now the home of the runner's user. Write one that starts with `/home/owner` anew, with `/var/lib/kairos-run` in its place. If your files are in another folder, use its name in these lines. Every session on this machine can read this folder, whichever project it works on.
 
    Then do steps 9 to 12.
-9. **When the new install has worked for a while**, end the old machine's key under **Settings**, *Keys*: of the two with this machine's name, the one made first. If you will not go back, remove `~/.config/kairos/runner.toml`, `~/.config/kairos/hub.env`, `~/.kairos` and, if you copied it, `~/kairos-files` yourself.
+9. **When the new install has worked for a while**, end the old machine's key under **Settings**, *Claude Code*: of the two with this machine's name, the one made first. If you will not go back, remove `~/.config/kairos/runner.toml`, `~/.config/kairos/hub.env`, `~/.kairos` and, if you copied it, `~/kairos-files` yourself.
 
 After the move, do not run `make install` (but for the way back, below), `make back` or `make deploy-prod`: they work on the install of your own user, and `make deploy-prod` would start a second hub on the old data.
 
@@ -444,7 +444,7 @@ make install ARGS="--go-on"
    ```
 
    If your hub ran in Docker, start it with `docker start kairos-live` in place of `kairos-hub`: it has the settings it was made with, whatever is in the file now.
-5. **See that it works:** the page at http://127.0.0.1:7450 shows the machine on again. A runner that does not come on says why in `journalctl --user -u kairos-runner`. Then end the key of the new runner under **Settings**, *Keys*: of the two with this machine's name, the one made last.
+5. **See that it works:** the page at http://127.0.0.1:7450 shows the machine on again. A runner that does not come on says why in `journalctl --user -u kairos-runner`. Then end the key of the new runner under **Settings**, *Claude Code*: of the two with this machine's name, the one made last.
 
 The two users with their folders, `/etc/kairos`, `/opt/kairos`, the service files in `/etc/systemd/system` and `~/.kairos-before-the-move` stay until you remove them yourself.
 
@@ -464,7 +464,7 @@ On a machine that did not join, give the address too. With uv there, Kairos itse
 uvx --from git+https://github.com/shbunder/kairos-ai-factory kairos connect https://factory.example.com
 ```
 
-This needs a key for Claude Code. The machine's own key only takes work, and yours would let every session answer for you, so neither is taken. To stop it, end the key under *Settings*, *Keys*.
+This needs a key for Claude Code. The machine's own key only takes work, and yours would let every session answer for you, so neither is taken. To stop it, end the key under *Settings*, *Claude Code*.
 
 ## From outside, through Cloudflare
 

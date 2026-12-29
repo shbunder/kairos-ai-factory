@@ -6,6 +6,7 @@ import { ICONS } from '../vendor/icons.js';
 import { keepChat } from './orchestrator.js';
 import { typed, type, send, onTyped } from './typed.js';
 import { offMachine, dotOf } from './states.js';
+import { stays } from './unsaved.js';
 
 export { atWork, offMachine, dotOf } from './states.js';
 
@@ -166,14 +167,24 @@ export function useData(path, project = '', topics = []) {
 export function go(to, replace = false, exactly = false) {
   const now = location.pathname + location.search;
   if (!exactly && innerWidth > 760) to = keepChat(to, now);
-  if (to === now) return;
+  if (to === now || stays(to, () => go(to, replace, true))) return;
   history[replace ? 'replaceState' : 'pushState'](null, '', to);
   dispatchEvent(new PopStateEvent('popstate'));
 }
 const plain = (part) => { try { return decodeURIComponent(part); } catch { return part; } }; // a malformed one stays as it was typed
 export function useAddress() {
   const [now, set] = useState(location.pathname + location.search);
-  useEffect(() => { const moved = () => set(location.pathname + location.search); addEventListener('popstate', moved); return () => removeEventListener('popstate', moved); }, []);
+  const shown = useRef(now);
+  useEffect(() => {
+    const moved = () => {
+      const to = location.pathname + location.search;
+      // Back or Forward left a page that asks first: its address goes on top again, so that going back leads there.
+      if (to !== shown.current && stays(to, () => history.back())) { history.pushState(null, '', shown.current); return; }
+      set(shown.current = to);
+    };
+    addEventListener('popstate', moved);
+    return () => removeEventListener('popstate', moved);
+  }, []);
   const { pathname, searchParams } = new URL(location.origin + now);
   return { at: pathname.split('/').filter(Boolean).map(plain), here: now, talking: searchParams.has('chat'), asked: searchParams.get('ask') || '' };
 }
