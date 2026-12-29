@@ -18,7 +18,7 @@ Each choice and each wait is one sentence on the ticket. The guide says the same
 from collections.abc import Callable
 from dataclasses import replace
 
-from kairos import asks, catalogue, crew, hearing, needs, projects, tickets
+from kairos import asks, catalogue, crew, hearing, needs, projects, tickets, tickets_group
 from kairos.errors import Refused
 from kairos.floor.machines import has_answered, machines, one_machine
 from kairos.floor.scene import Reason, Scene, Wish, _agent_full, _room, _takes, outside_has
@@ -416,7 +416,10 @@ def _on_a_machine(
         return '', home
     if offers and not fit:
         return '', f'it needs {_said_needs(words)}, and {where} does not have all of it'
-    if fit and failed_outside(here.store, here.id, key, {a for _, a in fit}, line) >= CLOUD_TRIES:
+    far = {a for _, a in fit}
+    if any(
+        failed_outside(here.store, here.id, k, far, line) >= CLOUD_TRIES for k in _all_of(here, key) or ['']
+    ):
         where = fit[0][0]['report']['where'][fit[0][1]]['place']
         return '', f'it failed to start in {where} {CLOUD_TRIES} times'
     return '', ''
@@ -426,15 +429,18 @@ def _kept_home(here: Scene, key: str, where: str) -> str:
     """Why the ticket says that its workers run on a machine, never in `where` outside them, in words for
     the ticket; '' when it does not. The owner will have to look at how it came out (`look`, KAI-373), or its
     needs have the word `machine`: it has to ask the owner (KAI-397). A session outside has none of the
-    factory's tools, so it can do neither."""
-    if not key:
-        return ''
-    ticket = tickets.get(here.store, here.id, key)
-    if ticket['look']:
+    factory's tools, so it can do neither. One ticket of a group says it for all of it."""
+    group = [tickets.get(here.store, here.id, one) for one in _all_of(here, key)]
+    if any(one['look'] for one in group):
         return f'the owner will have to look at it, and a session in {where} cannot ask or hand in pictures'
-    if needs.on_machine(here.settings, ticket):
+    if any(needs.on_machine(here.settings, one) for one in group):
         return f'it needs a machine, because it has to ask the owner, and a session in {where} cannot'
     return ''
+
+
+def _all_of(here: Scene, key: str) -> list[str]:
+    """The tickets a session on this one works on: the whole of a group, or itself. None for no ticket."""
+    return tickets_group.keys_of(here.store, here.id, key) if key else []
 
 
 CLOUD_TRIES = 2  # starts outside the machines that fail for one ticket or job, before it goes to a machine
@@ -698,7 +704,10 @@ def tell_needs(store: Store) -> None:
                 words = tuple(needs.of(settings, ticket))
                 if ticket['state'] in closed or not words or any(_has(m, words) for m in every):
                     continue
-                outside = not needs.on_machine(settings, ticket)
+                if tickets_group.follows(ticket):
+                    continue  # its group needs the same: the owner is asked once, about the first
+                group = tickets_group.members(store, project, ticket['key']) or [ticket]
+                outside = not any(needs.on_machine(settings, one) for one in group)
                 if not (outside and _outside_can(every, settings, _worker(settings, ticket), words)):
                     wanted[ticket['key']] = words
             for ask in store.all(

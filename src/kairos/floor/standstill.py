@@ -26,7 +26,7 @@ The rules are these, in plain code: no model.
 import re
 from datetime import datetime
 
-from kairos import holds, needs, projects, shares, tickets
+from kairos import holds, needs, projects, shares, tickets, tickets_group
 from kairos.floor import board as floor_board
 from kairos.floor import phases
 from kairos.floor.machines import could_call, machines
@@ -147,10 +147,10 @@ def _last_work(store: Store, project: str) -> float:
 
 def _stuck(store: Store, here: Scene, every: list[Row]) -> Stuck:
     """The open tickets that could be worked on, each with its reason on the board; None for one whose
-    session is not at work."""
+    session is not at work. A group counts once, by its first ticket."""
     found: Stuck = []
     for ticket in store.all('SELECT * FROM tickets WHERE project = ? ORDER BY position, key', here.id):
-        if here.column.get(ticket['state']) == 'closed':
+        if here.column.get(ticket['state']) == 'closed' or tickets_group.follows(ticket):
             continue
         if ticket['session']:
             found.append((ticket, None))
@@ -200,7 +200,8 @@ def _trace(ticket: Row, stuck: Row) -> str:
 def _asks_owner(store: Store, project: str, key: str, but: str = '') -> bool:
     """Whether a question or a permission about this ticket waits for the owner. News that is only to be seen
     asks nothing. `but`: a question that is not counted."""
-    return any(row['id'] != but for row in holds.open_about(store, project, key))
+    keys = tickets_group.keys_of(store, project, key)  # a question about one of a group holds the group
+    return any(row['id'] != but for one in keys for row in holds.open_about(store, project, one))
 
 
 def _root(here: Scene, ticket: Row) -> str:

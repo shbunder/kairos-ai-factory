@@ -41,7 +41,7 @@ Nothing here runs anything: the machine runs the command, and this module decide
 import re
 from typing import Any
 
-from kairos import asks, hearing, holds, needs, projects, shares, tickets, tickets_move
+from kairos import asks, hearing, holds, needs, projects, shares, tickets, tickets_group, tickets_move
 from kairos.errors import Refused
 from kairos.floor import commands, groups, looks
 from kairos.floor.machines import machine_name, one_machine
@@ -110,10 +110,11 @@ def _go_on(store: Store, project: str, key: str, waiting: list[Row]) -> None:
 
 def _in_phase(store: Store, project: str, key: str) -> tuple[Row, Row, Row] | None:
     """The project, the ticket and its phase as they are now. None when the ticket is gone, stands in no
-    phase, or has a session. It is asked inside the change that acts on it."""
+    phase, has a session, or goes where the first ticket of its group goes. It is asked inside the change
+    that acts on it."""
     one = projects.get(store, project)
     ticket = store.one('SELECT * FROM tickets WHERE project = ? AND key = ?', project, key)
-    if ticket is None or ticket['session']:
+    if ticket is None or ticket['session'] or tickets_group.follows(ticket):
         return None
     spec = projects.phase_of(one['settings'], ticket['state'])
     return None if spec is None else (one, ticket, spec)
@@ -134,6 +135,7 @@ def _give_together(store: Store, one: Row, ticket: Row, spec: Row, waiting: list
         other
         for other in (now[key] for key in waiting if key in now and key != ticket['key'])
         if not other['session']
+        and not tickets_group.follows(other)
         and _current(store, one['id'], other, spec) == at
         and not _turn(store, one, other, spec)[0]
     ]
@@ -518,7 +520,7 @@ def _give_command(
         'ref': step['branch'] if step['where'] == 'fresh' else ticket['branch'],
         'command': step['command'],
         'minutes': step['minutes'],
-        'tickets': key,
+        'tickets': _keys(store, one['id'], ticket),
         'branches': ticket['branch'] or '',
         'to': step.get('to', ''),
         'ticket': key,
@@ -536,7 +538,7 @@ def _give_command(
         payload |= {
             'ticket': '',  # no ticket's own: each gets its record of it (`groups.split`)
             'head': '',
-            'tickets': ' '.join(each['key'] for each in group),
+            'tickets': ' '.join(_keys(store, one['id'], each) for each in group),
             'branches': ' '.join(dict.fromkeys(each['branch'] for each in group)),
             'group': [
                 {'ticket': each['key'], 'branch': each['branch'], 'head': _head(store, one['id'], each)}
@@ -544,6 +546,11 @@ def _give_command(
             ],
         }
     return _job(store, machine['id'], 'command', '', payload)
+
+
+def _keys(store: Store, project: str, ticket: Row) -> str:
+    """What KAIROS_TICKETS names for this ticket: itself, or each ticket of the group it leads."""
+    return ' '.join(tickets_group.keys_of(store, project, ticket['key']))
 
 
 def outcome(store: Store, job: str) -> None:
@@ -759,8 +766,20 @@ def _step_done(
             tickets.note(store, project, key, 'comment', text, KAIROS)
             store.tell(project, 'tickets')
             return
-        _move(store, project, key, state, _next_state(store, project, state), sentence)
-        return
+        unnamed = tickets_group.unnamed(store, project, key, state, head or commit)
+        if unnamed is None:
+            sentence += (
+                ' No machine told the commits of its branch, so Kairos did not see whether each ticket of the'
+                ' group has one.'
+            )
+        if not unnamed:
+            _move(store, project, key, state, _next_state(store, project, state), sentence)
+            return
+        # A group goes on only with a commit for each of its tickets: else it fails as any step does.
+        sentence = (
+            f'No commit on {raw["branch"]} names {", ".join(unnamed)}: each ticket of the group has a commit'
+            ' that names its key.'
+        )
     fails = progress['fails'].get(state, 0) + 1
     progress['fails'][state] = fails
     failed_at = progress['at']

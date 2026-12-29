@@ -28,6 +28,7 @@ from kairos import (
     projects,
     spoken,
     tickets,
+    tickets_group,
     tickets_move,
     tickets_write,
 )
@@ -80,7 +81,7 @@ def answer_to_ticket(store: Store, who: Who, ask: Row) -> None:
         said = f'The owner said Go on: {key} may have {most} more builder starts.'
         tickets.note(store, project, key, 'ceiling', said, who)
         try:
-            start(store, who, project, key)
+            start(store, who, project, tickets_group.follows(tickets.get(store, project, key)) or key)
         except Refused as no:
             tickets.note(store, project, key, 'ceiling', f'Its builder does not start yet: {no.said}', KAIROS)
     elif ask['answer'] == STOP:

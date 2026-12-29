@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from kairos import SILENT, asks, crew, holds, landed, projects, tickets
+from kairos import SILENT, asks, crew, holds, landed, projects, tickets, tickets_group
 from kairos.errors import Refused
 from kairos.floor import flow
 from kairos.floor.machines import could_call, machines
@@ -34,6 +34,7 @@ def ticket(store: Store, who: Who, project: str, key: str) -> Row:
         'why': why,
         'sessions': [_offer(_placed(store, one, every)) for one in row['sessions']],
         'flow': flow.of_ticket(store, project, row, here.settings, why),  # the phases of the ticket (KAI-317)
+        'group': [one['key'] for one in tickets_group.members(store, project, row['group_of'])],
     }
 
 

@@ -4,7 +4,8 @@ An open question to the owner about a ticket holds it by itself. While no sessio
 starts no session on it and no command of its phase (`floor/rules.py`, `floor/phases.py`), whoever asks for
 it. The last answer frees it: nobody has to put it in a person's name, or take that name off again.
 A question about a look holds as any other does. A session that is at work, or that waits for its own answer,
-has the ticket, and goes on as it did.
+has the ticket, and goes on as it did. A question about one ticket of a group holds the whole group, by the
+first ticket, as that is the one a session or a command starts on (KAI-319).
 
 Not every open card holds a ticket:
 - news that is only to be seen asks nothing;
@@ -15,7 +16,7 @@ Not every open card holds a ticket:
 
 import json
 
-from kairos import asks, crew
+from kairos import asks, crew, tickets_group
 from kairos.store import Row, Store
 
 SEEN = ['Seen']  # the one answer of what is only news
@@ -27,11 +28,14 @@ def open_about(store: Store, project: str, key: str) -> list[Row]:
 
 
 def holding(store: Store, project: str) -> dict[str, list[int]]:
-    """The tickets that an open question holds, each with the numbers of those questions."""
+    """The tickets that an open question holds, each with the numbers of those questions. The first ticket
+    of a group is held by those about each ticket of it."""
     held: dict[str, list[int]] = {}
+    leads = tickets_group.leads(store, project)
     for row in _open(store, project):
         if row['kind'] == 'question' and not asks.is_kairos(row):
-            held.setdefault(row['ticket'], []).append(row['number'])
+            for key in dict.fromkeys((row['ticket'], leads.get(row['ticket'], row['ticket']))):
+                held.setdefault(key, []).append(row['number'])
     return held
 
 

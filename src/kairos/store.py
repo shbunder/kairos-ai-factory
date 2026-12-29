@@ -342,6 +342,9 @@ GROWN = (
     ('tickets', 'needs', "TEXT NOT NULL DEFAULT '[]'"),
     # 1: the owner will have to look at it, so its sessions run where they can ask (floor/place.py).
     ('tickets', 'look', 'INTEGER NOT NULL DEFAULT 0'),
+    # The first ticket of the group this one is built in, its own key for that first one (tickets_group.py).
+    # Empty: no group.
+    ('tickets', 'group_of', "TEXT NOT NULL DEFAULT ''"),
 )
 
 JSON_FIELDS = {
