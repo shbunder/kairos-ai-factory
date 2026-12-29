@@ -243,6 +243,18 @@ job of the catalogue only when it can do without them. Its cost is not
 known: it shows as *cost not known*, and counts in the shares of the projects with the usual cost of its project.
 Its details are at the top of `src/kairos/runner/agents/claude_cloud.py`.
 
+**A project with Claude settings of its own** (`.claude/settings*.json`) can work in Claude's cloud too. The cloud
+loads those settings and runs the commands they name as hooks, by themselves, and Kairos cannot stop that. So a branch
+with such settings starts there only when its commit has exactly the files of the project's branch as the server has
+it now: then every file a hook can use was accepted there. Any difference, in whatever file, is refused before
+anything is pushed, and so is a start when the project's branch cannot be read. The refusal says why on the ticket.
+It counts as a start that failed there, so Kairos starts it again, and after the second it goes to a device, where no
+hook of the project runs. So the first build of a ticket can go to the cloud, and a review or a repair of it stays on a
+device. A job of the schedule works on the project's branch itself, under the same rule. A branch without such
+settings goes there with any change. What may run in the cloud by itself is what those hooks start, such as the
+project's checks (`make`, `uv run`), on the code the session changed since its start. Whether a worker may go to the
+cloud at all stays the owner's switch (`why_not_there` in `src/kairos/runner/agents/claude_cloud.py`).
+
 The orchestrator, a challenge and a session on the Horae that runs on a machine need the factory's tools, so there
 they run the machine's own program, never one that works outside it.
 On a project with phases of steps, a builder does not move its ticket, wherever it runs, so the ticket stays where it
