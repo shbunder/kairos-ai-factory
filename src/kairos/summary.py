@@ -7,6 +7,7 @@ since would only mislead.
 """
 
 from kairos import clock, crew, projects, tickets
+from kairos.floor.cards import SEEN
 from kairos.store import Row, Store
 
 LONG = 240  # signs of one line
@@ -139,11 +140,14 @@ def _failed(store: Store, project: str, lo: float, hi: float) -> list[Row]:
 
 
 def _waits(store: Store, project: str, settings: Row) -> list[Row]:
-    """The open questions, and the open tickets that are given to the owner."""
+    """The open questions, and the open tickets that are given to the owner. News that is only to be seen
+    is no question (floor/cards.py)."""
     asked = store.all(
-        'SELECT ticket, question FROM asks WHERE project = ? AND answered IS NULL ORDER BY at', project
+        'SELECT ticket, question, options FROM asks WHERE project = ? AND answered IS NULL ORDER BY at',
+        project,
     )
-    return [{'ticket': row['ticket'], 'what': _line(row['question'])} for row in asked] + _given(
+    questions = [row for row in asked if row['options'] != SEEN]
+    return [{'ticket': row['ticket'], 'what': _line(row['question'])} for row in questions] + _given(
         store, project, settings
     )
 

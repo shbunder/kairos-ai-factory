@@ -180,13 +180,61 @@ def test_a_row_opens_in_its_place_and_shows_the_rest(browser: Opens) -> None:  #
     assert page.js("document.querySelector('.rest')") is None
 
 
+NEWS = {'news': True, 'options': ['Seen'], 'by': 'Kairos', 'ticket': None}
+
+
+def test_news_does_not_wait_for_you_and_still_has_a_place(browser: Opens) -> None:  # noqa: F811
+    page = browser(1440, 900)
+    bakery, news = project('Bakery', 0, {'ready': 1}), ask('bakery', 'The day is full.', 1, **NEWS)
+    show(page, overview([bakery], asks=[news]))
+    assert head(page) == 'Nothing waits for you' and cells(page, 'Bakery')[2] == ''
+    assert page.js("document.querySelector('.answer').textContent") == 'News'
+    press(page, '.answer')
+    assert 'The day is full.' in page.js("document.querySelector('.apart').innerText")
+    show(page, overview([bakery]))  # it was seen: nothing is left to open
+    assert page.js("document.querySelector('.answer, .yours')") is None
+    show(page, overview([bakery], asks=[ask('bakery', 'May it?', 2), news]))
+    assert head(page) == 'One question waits for you' and cells(page, 'Bakery')[2] == '1 for youMay it?'
+    assert page.js("document.querySelector('.yours')") is None  # and no question opens by itself
+    press(page, '.answer')
+    assert page.js("document.querySelector('.deck > article.ask h3').textContent") == 'May it?'
+    given = {**bakery, 'given': [{'ticket': 'T-8', 'what': 'Buy the domain'}]}
+    show(page, overview([given], asks=[ask('bakery', 'May it?', 2), news]))
+    parts = page.js("[...document.querySelectorAll('.apart h2')].map((one) => one.textContent)")
+    assert parts == ['Given to you', 'News']  # what waits for you stands before what is only to be seen
+    assert 'The day is full.' in page.js("document.querySelector('.deck').innerText")
+
+
+@pytest.mark.parametrize('width,height', SIZES)
+def test_a_question_pressed_in_a_row_is_the_card_that_comes_up(
+    browser: Opens,  # noqa: F811
+    width: int,
+    height: int,
+) -> None:
+    """Also the second one of a project, also after another card, and also while the list of all is open."""
+    page = browser(width, height)
+    show(page, factory(5))
+    press(page, '.proj[aria-label=Bakery] .who-is')
+    pressed = "document.querySelectorAll('.proj[aria-label=Bakery] .question')"
+    for n, before in ((1, ''), (0, ''), (1, '.deckbar [aria-expanded=false]')):
+        if before:
+            press(page, before)
+            assert page.js("document.querySelectorAll('.ask-line').length") == 3
+        page.js(f'{pressed}[{n}].click()')
+        page.wait(f"document.activeElement.dataset.ask === 'ask-bakery-{n + 1}'")
+        assert page.js("document.querySelectorAll('.deck > article.ask').length") == 1
+        top = page.js('document.activeElement.getBoundingClientRect().top')
+        assert -1 <= top < height
+
+
 @pytest.mark.parametrize('width,height', SIZES)
 def test_answer_and_for_you_open_the_questions(browser: Opens, width: int, height: int) -> None:  # noqa: F811
     page = browser(width, height)
     show(page, factory(5))
     assert page.js("document.querySelectorAll('article.ask').length") == 0
     press(page, '.answer')
-    assert page.js("document.querySelectorAll('article.ask').length") == 3
+    assert page.js("document.querySelectorAll('article.ask').length") == 1  # one at a time
+    assert page.js("document.querySelector('.deckbar .count').textContent") == '1 of 3'
     press(page, '.answer')
     assert page.js("document.querySelectorAll('article.ask').length") == 0
     press(page, '.proj[aria-label=Orchard] .for-you')

@@ -128,6 +128,22 @@ with `ask_owner`. Whatever a session decides that is not the owner's, it writes 
 
 **A question on how something is built is not asked of the owner.** The owner's is what "done" means for the project, such as whether a review or a test on a real device belongs to it. Whether a done_when can be met by the way the work is built is not theirs: a builder or a reviewer writes it on the ticket with `comment`, with what it advises, and stops without handing the ticket on: a builder leaves it in Building, a reviewer in Built. The test before any question goes to the owner: would somebody who has never seen the code know what each answer changes for them? If not, it is written on the ticket.
 
+**A question to the owner is one card**, on the home page and in its project. It says the ticket, how many open tickets
+wait for it, since when, the question, the advice, and what each answer does. The cards come one at a time, with a list
+of all: permissions first, then what holds up the most tickets, then the oldest (`src/kairos/floor/cards.py`). News that
+only wants *Seen* is no question and stands apart. *Later* puts a card aside on that device until the page is loaded
+again, and the question stays open. A card never changes while somebody looks at it: when its question ended meanwhile,
+it says so and waits for a tap. When no session waits for an answer any more, the card says that and stays until the
+owner presses *Put away*; the question and its answer stay in the project's history.
+Where another device still shows that card, it says that it was put away and waits for a tap, as every ended question does.
+
+**A question about a look** (`look` of `ask_owner`) has one to four pictures, each at most 1 MB, with a name and a sentence
+for who cannot see it; without one it is refused (`src/kairos/pictures.py`). A session puts a picture in with
+`upload_address`, as it does for a page. The answers are always *Looks good*, or *Change something* with words. The
+question about the files the owner names asks for words with a *No* in the same way. The pictures belong to one commit of
+the ticket's branch, and the card says that they are old when the branch has moved on. They are removed 30 days after
+the ticket closed, or after the answer when the question has no ticket; one that a page still shows stays.
+
 **How the project works** is the document `how-we-work`. Only the owner, people the owner invited, and sessions
 the owner opened by hand may change it. A session Kairos started, the orchestrator included, is refused under any
 spelling of the name (`RULES` in `src/kairos/docs.py`).
@@ -157,7 +173,8 @@ Each time a place is free, Kairos goes through these steps in order, and the fir
    a machine that has it takes the ticket, if there is one.
 4. **What only a machine has.** A ticket that needs what the place outside lacks, such as `xcodebuild`, `macos` or
    `docker`, goes to a machine that has it. So does a ticket of which two sessions there failed before
-   they began (`CLOUD_TRIES`, `failed_outside`).
+   they began (`CLOUD_TRIES`, `failed_outside`), and one that will need the owner's look (`look` of the ticket):
+   a session outside cannot ask, or hand in pictures. The first question about a look sets that on its ticket.
 5. **Outside first.** Every other builder and reviewer goes to a place outside the machines, such as Claude's cloud,
    while it has a free place.
 6. **Then a machine, at once.** When that place is full, or no machine that is on offers it, a machine with a free
@@ -222,8 +239,9 @@ It answers two questions: does everything move, and does something wait for you.
 in the page and the hub's own records; no model writes any (`src/kairos/web/js/stands.js`).
 
 - **The headline** is the first of these that holds: what waits for you (a question, or an open ticket given to you),
-  what stands still, who is at work, nothing. *Answer* opens the questions under it, and
-  names those tickets.
+  what stands still, who is at work, nothing. *Answer* opens the questions under it, one card
+  at a time, and names those tickets. News that only wants *Seen* does not count; it stands under the questions, and
+  behind *News* when there are none.
 - **A row for each project** has one sentence that says how it stands (a standstill with its cause, below), and then the
   open tickets, who is at work and what is for you. It opens in its place and shows the rest. A paused project is one
   line at the end.
@@ -568,7 +586,7 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   branch is kept (KAI-208). A project without phases keeps that rule, unless its owner turns `lands` off.
 - **Files the owner names** (`owner_files`, owner only): a landing, a command step that moves a branch, waits
   for the owner's yes when the branch's commit changes one of them. The owner is asked with the files and the commit's
-  subject; a yes counts for that commit only, a no sends the ticket back, once. A branch that changes none of them
+  subject; a yes counts for that commit only, a no sends the ticket back with the owner's words, once. A branch that changes none of them
   lands with no question (`src/kairos/floor/phases.py`, `_owner_waits`, `_ask_for_yes`).
 - A step that is a person, and groups of tickets, come later. A phase with an agent step needs the state's agent.
 - **The page Flow** (project settings, *Flow*): the owner adds, orders and removes phases and their steps, and says where
@@ -632,6 +650,7 @@ A project with open tickets, and nothing at work or asked of the owner, says on 
 | Where a session goes | `src/kairos/floor/place.py`, `src/kairos/needs.py` |
 | What the orchestrator hears | `src/kairos/spoken.py`, `src/kairos/floor/orchestrator.py`, `src/kairos/hearing.py` |
 | Limits on sessions | `src/kairos/floor/ceilings.py`, `src/kairos/floor/handout.py` |
+| What the card of a question shows | `src/kairos/asks.py`, `src/kairos/pictures.py`, `src/kairos/floor/cards.py`, `src/kairos/web/js/asks.js` |
 | Who may do what | `src/kairos/who.py`, `src/kairos/docs.py` |
 | What a session gets | `src/kairos/runner/config.py`, `src/kairos/runner/workspace.py` |
 | A session in Claude's cloud | `src/kairos/runner/agents/claude_cloud.py` |

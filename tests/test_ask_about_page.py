@@ -88,7 +88,9 @@ def test_the_card_says_its_number_and_shows_the_steps_under_their_answer(
         went, text = call(hub, 'ask_owner', key, project=project, **told)
         assert went, text
     page = opened(monkeypatch, browser, hub.web.get('/api/overview').json())
-    card = 'document.querySelectorAll("article.ask")[1]'
+    page.js('document.querySelector("[aria-label=\\"The question after\\"]").click()')
+    card = CARD
+    page.wait(f'{card}.querySelector("h3").textContent === {json.dumps(QUESTION)}')
     assert page.js(f'{card}.querySelector("h3").textContent') == QUESTION
     assert ' · Question 2 · orchestrator · ' in page.js(f'{card}.querySelector(".row .cut").textContent')
     # Each answer, and what stands right under it: the steps under "Clear it" alone.
@@ -157,11 +159,13 @@ def test_what_a_session_may_do_has_no_number_and_nothing_to_ask_about(
     answered = _ask(2, number=4, chat=True, on_its_way=True, answer='Use one', waits='it waits')
     page = browser(1440, 900)
     page.questions(_overview([may, _ask(3, number=5, chat=True)], [answered]))
-    page.wait(page.card(2))
-    heads = page.js('[...document.querySelectorAll("article.ask .row .cut")].map((one) => one.textContent)')
-    assert ['Question' in head for head in heads] == [False, True, True]
-    assert 'Question 5 · ' in heads[1] and 'Question 4 · ' in heads[2]
-    links = page.js(
-        '[...document.querySelectorAll("article.ask")].map((c) => c.querySelectorAll("a.about").length)'
-    )
-    assert links == [0, 1, 0]  # none for what a session may do, and none once it is answered
+    page.wait(page.card())
+    head = f'{page.card()}.querySelector(".row .cut").textContent'
+    links = f'{page.card()}.querySelectorAll("a.about").length'
+    assert 'Question' not in page.js(head) and page.js(links) == 0  # none for what a session may do
+    page.js('document.querySelector("[aria-label=\\"The question after\\"]").click()')
+    page.wait(f'{head}.includes("Question 5 · ")')
+    assert page.js(links) == 1
+    way = 'document.querySelector("article.way")'
+    assert 'Question 4 · ' in page.js(f'{way}.querySelector(".row .cut").textContent')
+    assert page.js(f'{way}.querySelectorAll("a.about").length') == 0  # and none once it is answered

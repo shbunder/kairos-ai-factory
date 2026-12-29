@@ -28,7 +28,7 @@ export function Project({ p, most, sessions, machines, asks, told, division, sho
   const waits = asks.length + given.length;
   const inYours = waits > 0 && html`<span class="figure"><b class="c-bronze">${waits}</b><span class="word c-bronze"> for you</span></span>
     ${!open && html`<span class="line"><span class="cut">${asks.length ? asks[0].question : given[0].what}</span>${waits > 1 && html`<span class="dim">and ${waits - 1} more</span>`}</span>`}`;
-  const forYou = waits > 0 && (asks.length ? html`<button type="button" class="cell for-you" onClick=${() => show(asks[0].id)}>${inYours}</button>`
+  const forYou = waits > 0 && (asks.length ? html`<button type="button" class="cell for-you" onClick=${() => show(asks[0])}>${inYours}</button>`
     : html`<a class="cell for-you" href=${`/p/${p.id}/board/${given[0].ticket}`}>${inYours}</a>`);
   const rest = open && html`<${Rest} p=${p} sessions=${sessions} busy=${busy} machines=${machines} asks=${asks} show=${show} told=${told}>
     ${paused ? html`<button type="button" class="btn" aria-label=${`Resume ${p.name}`} onClick=${() => save(resume(shares, p.id))}>Resume</button>`
@@ -58,7 +58,7 @@ function Rest({ p, sessions, busy, machines, asks, show, told, children }) {
       <div class="acts"><a class="btn" href=${`/p/${p.id}/board`}>Open the board</a>${children}</div></div>
     <ul>${states.map((s) => html`<li key=${s.id}>${s.title} ${s.n}</li>`)}${done > 0 && html`<li class="dim">${done} finished in all</li>`}${dropped > 0 && html`<li class="dim">${dropped} dropped</li>`}</ul>
     <div class="part-of">${[...busy, ...quiet].map((s) => html`<${Work} key=${s.id} s=${s} machines=${machines} />`)}</div>
-    <div class="part-of">${asks.map((a) => html`<button type="button" class="question" key=${a.id} onClick=${() => show(a.id)}>${a.question}</button>`)}${(p.given || []).map((g) => html`<a class="question" key=${g.ticket} href=${`/p/${p.id}/board/${g.ticket}`}>${g.what}</a>`)}
+    <div class="part-of">${asks.map((a) => html`<button type="button" class="question" key=${a.id} onClick=${() => show(a)}>${a.question}</button>`)}${(p.given || []).map((g) => html`<a class="question" key=${g.ticket} href=${`/p/${p.id}/board/${g.ticket}`}>${g.what}</a>`)}
       ${alone > 0 && html`<a class="dim" href=${`/p/${p.id}/decisions`}>${alone} decided without ${p.role === 'owner' ? 'you' : 'the owner'} in 7 days</a>`}</div>
   </div>`;
 }

@@ -165,6 +165,7 @@ def test_what_waits_is_open_now_and_the_owners(store: Store, project: str) -> No
     asks.add(store, AGENT, project, 'Put it live?', ticket='T-2')
     heard = asks.add(store, AGENT, project, 'Answered?')
     asks.answer(store, OWNER, heard['id'], 'Yes')
+    asks.add(store, KAIROS, project, 'The day is full.', options=['Seen'])  # news waits for nobody
     assert told(store)['waits'] == [
         {'ticket': 'T-2', 'what': 'Put it live?'},
         {'ticket': 'T-1', 'what': 'Work T-1'},

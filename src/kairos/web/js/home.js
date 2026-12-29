@@ -1,6 +1,6 @@
 // The home page: what matters most now, how every project stands, and how the compute is divided over them.
-import { html, useState, useRef, useEffect, Ask, atWork, remembered } from './lib.js';
-import { stays } from './stays.js';
+import { html, useState, useRef, useEffect, atWork, remembered } from './lib.js';
+import { Cards, useDeck, focusOn } from './asks.js';
 import { AddProject } from './add.js';
 import { FirstSteps, firstSteps } from './first.js';
 import { Pillar, useShares } from './pillar.js';
@@ -10,18 +10,18 @@ import { headline } from './stands.js';
 
 export function Home({ overview }) {
   const { projects, machines, me } = overview;
-  const asks = overview.asks.filter((a) => a.yours);
-  const shown = useRef([]); // what this page showed last: a card keeps its place (see stays.js)
-  const cards = stays(shown.current, asks, overview.on_its_way || []);
-  shown.current = cards;
+  const asks = overview.asks.filter((a) => a.yours && !a.news);
+  const news = overview.asks.filter((a) => a.yours && a.news); // only to be seen: it does not wait for you
+  const answered = overview.on_its_way || [];
   const [answering, setAnswering] = useState(false);
-  const [wanted, setWanted] = useState(null); // the question that was pressed in a row: its card comes into view
+  const hold = useDeck(asks, answered, answering);
+  const something = asks.length + news.length + answered.length > 0 || !!hold.shown;
+  // Once all of it is gone it closes, so that the next question does not open by itself.
+  useEffect(() => { if (!something) setAnswering(false); }, [something]);
+  const [wanted, setWanted] = useState(0); // how often a question was pressed in a row: its card comes into view
   const list = useRef(null);
-  useEffect(() => {
-    const card = wanted && [...(list.current?.children || [])].find((one) => one.dataset.ask === wanted.id);
-    if (card) { card.scrollIntoView({ block: 'nearest' }); card.focus({ preventScroll: true }); }
-  }, [wanted]);
-  const show = (id) => { setAnswering(true); setWanted({ id }); };
+  useEffect(() => { if (wanted) focusOn(list.current, 'article.ask'); }, [wanted]);
+  const show = (one) => { hold.choose(one); setAnswering(true); setWanted((n) => n + 1); };
   const [adding, setAdding] = useState(false);
   // The first steps show for an owner of an empty factory, until all three are done: then they are gone for good.
   // `kept` remembers on this device that they were shown, so that a project added in the first step does not end them.
@@ -49,6 +49,7 @@ export function Home({ overview }) {
   const most = Math.max(1, ...projects.flatMap((p) => p.glance?.finished_days || []));
   const outside = live.filter((s) => !projects.some((p) => p.id === s.project));
   const still = listed.filter((p) => p.standstill);
+  const names = Object.fromEntries(projects.map((p) => [p.id, p.name]));
   const given = listed.flatMap((p) => p.given || []);
   // The first steps have the headline only when nothing else does; the line under it goes with the headline.
   const first = showSteps && !(asks.length || given.length || still.length || busy.length);
@@ -57,9 +58,9 @@ export function Home({ overview }) {
   return html`<div class="scroll home"><div class="page">
     <header class="now"><div><h1>${headline({ asks, given, still, busy, first })}</h1>
         ${first ? html`<p class="dim">Each one opens when the one before it is done. Kairos ticks each one by itself.</p>` : projects.some((p) => p.yesterday) ? html`<${News} projects=${listed} />` : html`<p class="dim">${small}</p>`}</div>
-      ${cards.length > 0 && html`<button type="button" class="btn ${asks.length ? 'main-act' : 'quiet'} answer" aria-expanded=${String(answering)} onClick=${() => { setAnswering(!answering); setWanted(null); }}>${asks.length ? 'Answer' : 'Your last answers'}</button>`}</header>
-    ${answering && cards.length > 0 && html`<div class="asks" ref=${list}>${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} where=${projects.find((p) => p.id === a.project)?.name} />`)}
-      ${given.length > 0 && html`<ul class="news-of" aria-label="Tickets given to you">${listed.flatMap((p) => (p.given || []).map((g) => html`<li key=${`${p.id} ${g.ticket}`}><a href=${`/p/${p.id}/board/${g.ticket}`}><b>${p.name}</b> <span class="dim">${g.what}</span></a></li>`))}</ul>`}</div>`}
+      ${something && html`<button type="button" class="btn ${asks.length ? 'main-act' : 'quiet'} answer" aria-expanded=${String(answering)} onClick=${() => setAnswering(!answering)}>${asks.length ? 'Answer' : news.length ? 'News' : 'Your last answers'}</button>`}</header>
+    ${answering && something && html`<div class="yours" ref=${list}><${Cards} key=${wanted} hold=${hold} news=${news} answered=${answered} names=${names} owner=${me.owner}>
+      ${given.length > 0 && html`<section class="apart"><h2>Given to you</h2><ul class="news-of">${listed.flatMap((p) => (p.given || []).map((g) => html`<li key=${`${p.id} ${g.ticket}`}><a href=${`/p/${p.id}/board/${g.ticket}`}><b>${p.name}</b> <span class="dim">${g.what}</span></a></li>`))}</ul></section>`}<//></div>`}
     ${showSteps && html`<${FirstSteps} steps=${steps} project=${projects[0]} />`}
     ${(!showSteps || projects.length > 0) && html`<div class="floor ${divides ? 'divided' : ''}">
       <section class="rows" aria-label="Projects">
