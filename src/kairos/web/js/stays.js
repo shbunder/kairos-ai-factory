@@ -1,17 +1,34 @@
-// The order of the questions on a page. A question the page has shown keeps its place: answered here or
-// elsewhere, its card stays where it was, at the same height, showing its answer, until the page is opened
-// anew (then an answered card goes to the end, as it always did). A new question goes to the end. So nothing
-// moves under a finger that is about to tap the next card.
-// `seen`: the list this page showed last; `open`: the questions that wait; `answered`: the answers on their way.
-// An answer on its way does not say whether the owner may answer (`yours`), so what the page had of the question
-// is kept under it: its answers stay in their space, at the same height.
-export function stays(seen, open, answered) {
-  const now = new Map([...open, ...answered].map((a) => [a.id, a]));
+// Which question the page shows. One at a time, and it never changes while somebody looks at it: a tap may be
+// on its way to it. What is new, or goes before it, only changes the list around it. When it ended meanwhile
+// the card says so and stays, until somebody taps (KAI-219, KAI-373). It imports nothing, so a test can run it.
+
+// `held`: the card as this page showed it last, or null. `open`: the questions that wait, in the hub's order.
+// `answered`: the answers on their way to a session. `later`: the ids put off on this page; they come last, and
+// none of them comes up by itself. Gives the `list`, the place of the card in it (`at`, -1 when it ended), and
+// the card that is `shown`: as it was when it came up, with only what has a place of its own on it kept fresh.
+export function deck(held, open, answered, later) {
+  const list = [...open.filter((a) => !later.has(a.id)), ...open.filter((a) => later.has(a.id))];
+  if (!held) {
+    const first = list.findIndex((a) => !later.has(a.id));
+    return { list, at: first, shown: list[first] || null };
+  }
+  const at = list.findIndex((a) => a.id === held.id);
+  if (at >= 0) {
+    const { ended, on_its_way, heard, nobody, away, ...card } = held; // an answer that was taken back opens it again
+    return { list, at, shown: { ...card, pictures_old: list[at].pictures_old, refused: list[at].refused } };
+  }
+  const way = answered.find((a) => a.id === held.id);
+  // Its answer is no longer on its way. One that no session waited for was put away, here or on another device;
+  // any other was heard.
+  const away = !!(held.away || held.nobody);
+  if (!way) return { list, at, shown: { ...held, ended: true, away, nobody: false, heard: !away && !!held.on_its_way } };
+  return { list, at, shown: { ...held, ended: true, heard: false, away: false, on_its_way: true, answer: way.answer, waits: way.waits, nobody: way.nobody } };
+}
+
+// A list of cards that each go by a tap, such as news. One that is gone keeps its place, marked `gone`, until
+// the page is left, so that the next one does not come under the finger that took this one away.
+export function keeps(seen, open) {
+  const now = new Map(open.map((a) => [a.id, a]));
   const known = new Set(seen.map((a) => a.id));
-  const kept = seen.flatMap((a) => {
-    if (now.has(a.id)) return [{ ...a, ...now.get(a.id) }];
-    // Answered, and no session is told of it any more: it is heard. An open question that is gone is dropped.
-    return a.on_its_way ? [{ ...a, heard: true }] : [];
-  });
-  return [...kept, ...[...now.values()].filter((a) => !known.has(a.id))];
+  return [...seen.map((a) => now.get(a.id) || { ...a, gone: true }), ...open.filter((a) => !known.has(a.id))];
 }
