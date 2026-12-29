@@ -352,6 +352,61 @@ def test_a_branch_that_is_not_there_lands_nothing(world: World) -> None:
     assert world.main() == before
 
 
+def test_three_branches_land_with_one_check(world: World) -> None:
+    for name in 'abc':
+        world.branch(f'story/{name}', {f'{name}.txt': f'{name}\n'})
+
+    done = world.land(branches='story/a story/b story/c')
+
+    assert done.returncode == 0, done.stderr
+    assert world.checked() == [world.main()], 'one check, on the commit that holds all three'
+    assert [git(world.origin, 'show', f'main:{name}.txt') for name in 'abc'] == ['a', 'b', 'c']
+
+
+def test_one_bad_of_three_lands_none_and_the_script_does_not_split_them(world: World) -> None:
+    """Kairos runs each alone after a group that failed (KAI-364), so the script must not do it too."""
+    world.branch('story/a', {'a.txt': 'a\n'})
+    world.branch('story/b', {'BROKEN': 'yes\n'})
+    world.branch('story/c', {'c.txt': 'c\n'})
+    before = world.main()
+
+    done = world.land(branches='story/a story/b story/c')
+
+    assert done.returncode != 0
+    assert world.main() == before
+    assert len(world.checked()) == 1
+    assert 'story/a, story/b, story/c' in done.stderr and 'on its own' in done.stderr
+    assert not world.result.exists()
+
+
+def test_a_branch_that_landed_already_is_skipped_and_the_others_land_with_one_check(world: World) -> None:
+    world.branch('story/a', {'a.txt': 'a\n'})
+    assert world.land(branches='story/a').returncode == 0
+    world.branch('story/b', {'b.txt': 'b\n'})
+    world.branch('story/c', {'c.txt': 'c\n'})
+
+    done = world.land(branches='story/a story/b story/c')
+
+    assert done.returncode == 0, done.stderr
+    assert 'story/a is on main already: skipped' in done.stdout
+    assert world.checked()[-1] == world.main()
+    assert len(world.checked()) == 2, 'one for story/a, and one for the other two'
+    assert 'Land story/a' not in git(world.origin, 'log', '--format=%s', '-2', '--first-parent', 'main')
+
+
+def test_two_branches_that_clash_with_each_other_land_nothing_and_say_where(world: World) -> None:
+    world.branch('story/a', {'app.txt': 'from a\n'})
+    world.branch('story/b', {'app.txt': 'from b\n'})
+    before = world.main()
+
+    done = world.land(branches='story/a story/b')
+
+    assert done.returncode != 0
+    assert 'story/b clashes with main and story/a in app.txt' in done.stderr
+    assert world.main() == before
+    assert world.checked() == []
+
+
 def test_the_real_makefile_hands_the_branches_to_the_script() -> None:
     if shutil.which('make') is None:
         pytest.skip('make is not on this machine')

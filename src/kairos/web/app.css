@@ -237,7 +237,7 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 
 /* A project's own screens */
 .steps { padding-left: 20px; display: grid; gap: 14px; margin: 0; } .cmd { display: flex; align-items: flex-start; gap: 6px; background: var(--lowest); border: 1px solid var(--line); border-radius: 7px; padding: 7px 6px 7px 12px; font: 12px/20px var(--mono); margin-top: 6px; } .cmd code { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-.form { display: grid; gap: 16px; max-width: 640px; } .form.roomy { max-width: none; } .form.roomy > :not(section) { max-width: 640px; } .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+.form { display: grid; gap: 16px; max-width: 640px; } .form.roomy { max-width: none; } .form.roomy > :not(section) { max-width: 640px; } .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; } .pair > .lab { align-content: start; }
 /* The catalogue of jobs: a name with its sentence, and a switch on the right */
 .jobs { margin-top: 32px; } .jobs h3 { font-size: 12px; font-weight: 600; color: var(--dim); margin: 16px 0 2px; }
 .job { display: flex; align-items: center; gap: 16px; padding: 7px 0; max-width: 80ch; } .job > div { flex: 1; min-width: 0; } .job b { font-weight: 500; }

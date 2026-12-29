@@ -337,6 +337,18 @@ def test_a_command_that_failed_stands_once_and_knows_its_job(bare: Store) -> Non
     assert row['id'].startswith('a') and row['next'].startswith('Its next time is')
 
 
+def test_a_run_for_several_tickets_that_failed_blames_none_of_them(bare: Store) -> None:
+    """Each ran alone after it, and that says who failed (KAI-364)."""
+    ticket(bare, 'T-1')
+    result = {'outcome': 'failed', 'sentence': 'It exited with code 2.'}
+    for id, more in (('run', {'group': [{'ticket': 'T-1'}]}), ('its', {'ticket': 'T-1', 'of': 'run'})):
+        bare.add(
+            'jobs', id=id, machine='box', kind='command', state='failed', created=NOON, finished=NOON,
+            payload={'project': 'thing', 'result': result, **more},
+        )  # fmt: skip
+    assert rows(bare, show='wrong') == []
+
+
 def test_the_first_page_and_history_count_the_same_day_alike(bare: Store) -> None:
     ticket(bare, 'T-1')
     move(bare, 'T-1', 'done')

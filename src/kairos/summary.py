@@ -126,6 +126,8 @@ def failed_commands(store: Store, project: str, lo: float, hi: float) -> list[Ro
         hi,
     ):
         given = row['payload']
+        if given.get('group') or given.get('of'):
+            continue  # it says nothing of one ticket: each was run alone after it, and that says who failed
         found.append(
             {
                 'id': row['id'],

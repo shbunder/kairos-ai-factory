@@ -34,7 +34,7 @@ from kairos import (
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
-from kairos.floor import cards, ceilings, orchestrator, rules, scene, shared
+from kairos.floor import cards, ceilings, groups, orchestrator, rules, scene, shared
 from kairos.floor import commands as floor_commands
 from kairos.floor import handout as floor_handout
 from kairos.floor import machines as floor_machines
@@ -176,6 +176,11 @@ def _command_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def commands_run(project: str, who: Who = owner) -> list[Row]:
         """What the commands of a project gave, newest first. Only the owner sees them."""
         return floor_commands.listed(store, project)
+
+    @hub.get('/api/projects/{project}/commands/waited')
+    def commands_waited(project: str, who: Who = owner) -> list[Row]:
+        """For each command of a phase: its runs, how many tickets waited at once, how many runs failed."""
+        return groups.counted(store, project)
 
 
 def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
