@@ -118,6 +118,19 @@ def _stuck(store: Store, line: Row) -> bool:
     return why is not None and why.rule == 'failing'
 
 
+def next_words(store: Store, project: str, id: str) -> str:
+    """What happens next with a line whose run went wrong, in words. Empty when it is off the schedule."""
+    line = store.one('SELECT * FROM schedule WHERE project = ? AND id = ?', project, id)
+    if line is None:
+        return ''
+    if _stuck(store, line):
+        return 'It does not start again by itself: say so in the project settings, under Schedule.'
+    if line['due'] <= now():
+        return 'It starts again as soon as it can.'
+    due = datetime.fromtimestamp(line['due'])
+    return f'Its next time is {due:%A} {due.day} {due:%B} at {due:%H:%M}.'
+
+
 def _last(store: Store, line: Row) -> Row | None:
     """`reached`: the limit it used all of, in words; empty when it did not. `left`: what of its findings did
     not come on the board, and why, of one that worked outside its machine. `late`: how far after its time it

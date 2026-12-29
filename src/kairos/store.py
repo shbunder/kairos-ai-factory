@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS activity (
   by TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS activity_by_project ON activity (project, id);
 CREATE INDEX IF NOT EXISTS activity_by_ticket ON activity (project, ticket, id);
+CREATE INDEX IF NOT EXISTS activity_by_time ON activity (project, at);
 CREATE TABLE IF NOT EXISTS docs (
   project TEXT NOT NULL, path TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
   version INTEGER NOT NULL, by TEXT NOT NULL, updated REAL NOT NULL, PRIMARY KEY (project, path));

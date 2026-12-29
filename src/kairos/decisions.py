@@ -111,6 +111,14 @@ def every(store: Store, who: Who, project: str, before: float = 0, limit: int = 
     return [_shown(row) for row in rows]
 
 
+def between(store: Store, project: str, lo: float, hi: float) -> list[Row]:
+    """Those of one stretch of time, the oldest first."""
+    rows = store.all(
+        f'{_ALL} WHERE d.project = ? AND d.at >= ? AND d.at < ? ORDER BY d.at, d.rowid', project, lo, hi
+    )
+    return [_shown(row) for row in rows]
+
+
 def _shown(row: Row) -> Row:
     """`by`: who brought it. `decided_by`: who decided it; nobody yet while it waits for the owner."""
     by = {'kind': row['by_kind'], 'id': row['by_id'], 'name': row['by_name']}

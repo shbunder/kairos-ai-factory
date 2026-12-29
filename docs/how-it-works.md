@@ -263,11 +263,10 @@ in the page and the hub's own records; no model writes any (`src/kairos/web/js/s
 - **The pillar** divides the compute, see *Where work runs*. It is there for the owner of two projects or more.
 
 **Yesterday.** The small line says how many tickets were finished the day before and how many failed. It opens to a line
-for each project, which leads to *What happened* of that project. There stands, for the owner, all that the day brought
-(`src/kairos/summary.py`): the tickets that landed, what was decided without the owner and by whom, what failed and why,
-and what waits for the owner now. It is read from the hub's own records each time, and nothing is sent. A day runs from
-midnight to midnight by the clock of the hub. A ticket that failed stands once, with its last reason; a session somebody
-stopped is not a failure.
+for each project, with how many landed, failed, were decided without the owner and wait for the owner now
+(`src/kairos/summary.py`). It leads to *History* of that project, where the day stands whole (`src/kairos/history.py`).
+Both are read from the hub's own records each time, and nothing is sent. A day runs from midnight to midnight by the
+clock of the hub. A ticket that failed counts once; a session somebody stopped is not a failure.
 
 The machines and the Claude plans stand in the settings, for whoever may see them.
 
