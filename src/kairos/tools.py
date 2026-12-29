@@ -229,8 +229,11 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         tests), not a ticket per layer. `type`: story, bug, finding or task; `priority`: 1 (first) to 5. `key`
         only when it already had one. Without a state it starts in the backlog. `search` first: no doubles.
         `needs`: the systems and programs it needs, such as `linux` or `docker`: it starts only where all are.
-        ['any'] is any machine; left out, its area's needs count. `look`: true when the owner will have to
-        look at how it came out: it then runs on a machine, as a session outside one cannot ask with pictures.
+        ['any'] is any machine; left out, its area's needs count. `machine`, alone or beside others, keeps
+        each worker on it on a machine, never in a place outside the machines: for a ticket whose workers
+        must ask the owner. It names no program, so no machine is asked for it. `look`: true when the owner
+        will have to look at how it came out: it then runs on a machine, as a session outside one cannot ask
+        with pictures.
 
         A session Kairos started adds in the first state only. Nobody adds in a closed state, or past a
         state's limit.
@@ -278,8 +281,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
     ) -> Row:
         """Changes what a ticket says. Only what you give changes. `assignee`: who it is for: an agent's
         id, a person's such as `@owner`, or '' for whoever is next where it stands. `needs`: the systems and
-        programs it needs, instead of its area's; ['any'] for any machine, [] for none of its own. `look`: see
-        `add_ticket`."""
+        programs it needs, instead of its area's; ['any'] for any machine, [] for none of its own; `machine`
+        among them keeps its workers on a machine, out of a place outside the machines, when they must ask
+        the owner. `look`: see `add_ticket`."""
         fields = {
             'title': title, 'body': body, 'done_when': done_when, 'type': type, 'milestone': milestone,
             'area': area, 'priority': priority, 'blocked_by': blocked_by, 'branch': branch,
@@ -317,7 +321,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         me = who()
         if not me.session or me.reads_only:
             raise Refused('Only a session that works on a ticket says that its machine lacks a program.')
-        if program == needs.ANY:  # it would free the ticket for this machine again, without end
+        if program in needs.NO_PROGRAM:  # no program: any would free the ticket for this machine, without end
             raise Refused('Name the program that is missing, such as docker.')
         floor_sessions.lacks(store, me, program, why)
         return 'Noted: the ticket needs it now, and goes on a machine that has it.'
@@ -327,8 +331,9 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         """Sets what the tickets of an area need. A need is a system that a machine reports as its own,
         `linux` or `macos`, or a program that it has on its path, such as ['xcodebuild'] or ['docker']; a
         need that no machine reports leaves its tickets waiting. Examples: ['linux'], ['macos'],
-        ['linux', 'docker']. Each ticket of the area takes them over, unless it has needs of its own. An
-        area that is not listed says nothing: list it too, with [] for any machine. Only the owner and
+        ['linux', 'docker']. `machine` is no program: it keeps the area's tickets on a machine and out of a
+        place outside the machines. Each ticket of the area takes them over, unless it has needs of its own.
+        An area that is not listed says nothing: list it too, with [] for any machine. Only the owner and
         the orchestrator set it; nothing else of the project's settings changes."""
         return projects.set_area(store, who(), here(project), area, needs)
 
