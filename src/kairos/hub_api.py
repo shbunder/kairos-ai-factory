@@ -207,6 +207,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'reserve_gap': rules.reserve_gap(store, p['settings']) if who.owner else '',
                     # Told once when it stands still for half an hour, and why (KAI-362): for the owner.
                     'standstill': floor_standstill.current(store, p['id']) if who.owner else None,
+                    'held_by_off': floor_standstill.held_by_off(store, p['id'], machines),
                 }
                 for p in projects.overview(store, who)
             ],
@@ -259,7 +260,8 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/search')
     def search(words: str, project: str = '', who: Who = person) -> list[Row]:
-        return docs.search(store, who, words, project)
+        """What Kairos's field finds: the pages a project made, and its tickets and documents."""
+        return [*screens.find(store, who, words, project), *docs.search(store, who, words, project)]
 
     @hub.get('/api/news')
     async def news(request: Request, who: Who = person) -> StreamingResponse:

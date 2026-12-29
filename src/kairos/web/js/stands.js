@@ -1,20 +1,15 @@
 // The words of the home page: what matters most now, how each project stands, and what the day before brought. Plain
 // code from what the hub knows, no model.
 import { html, day } from './lib.js';
+import { number, waitWords } from './face.js';
 
-const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'];
-const number = (n) => WORDS[n] || String(n);
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
 // The one headline. What waits for you comes first, then what stands still, then what moves: the first that holds.
 // `given`: the open tickets that are given to you.
 export function headline({ asks, given, still, busy, first }) {
-  const waits = asks.length + given.length;
-  if (waits) {
-    const questions = asks.every((a) => a.kind !== 'permission');
-    const what = !asks.length ? 'ticket' : questions && !given.length ? 'question' : 'thing';
-    return `${number(waits)} ${waits === 1 ? `${what} waits` : `${what}s wait`} for you`;
-  }
+  const waits = waitWords(asks, given);
+  if (waits) return waits;
   if (still.length) return still.length === 1 ? `${still[0].name} stands still` : `${number(still.length)} projects stand still`;
   if (busy.length) return `${number(busy.length)} ${busy.length === 1 ? 'session is' : 'sessions are'} at work`;
   return first ? 'Three first steps' : 'Nothing waits for you';

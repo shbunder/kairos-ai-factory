@@ -1,22 +1,22 @@
-// The frame: the bar with pages, the conversation, the palette, and which page shows.
-import { hue } from './pillar.js';
-import { html, render, useState, useEffect, useMemo, useRef, Icon, Helmet, MACHINE, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Problem, mayRule, atWork } from './lib.js';
-import { Home, planOf } from './home.js';
+// The frame: the bar, the conversation, and which page shows.
+import { html, render, useState, useEffect, useRef, Icon, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Problem, mayRule } from './lib.js';
+import { Home } from './home.js';
 import { Talos } from './talos.js';
 import { Board } from './board.js';
 import { Sessions } from './sessions.js';
-import { Branches } from './branches.js';
 import { Docs } from './docs.js';
 import { History } from './history.js';
 import { moved } from './moved.js';
-import { Screen, KIND_ICON } from './screens.js';
+import { Screen } from './screens.js';
 import { Chat } from './chat.js';
 import { orchestratorNow, withChat } from './orchestrator.js';
 import { Settings, ProjectSettings } from './settings.js';
 import { isNewer } from './version.js';
 import { useNew, noticeHere } from './told.js';
 import { pushOn, held } from './push.js';
-import { Bar, PAGES } from './bar.js';
+import { Bar } from './bar.js';
+import { Field } from './field.js';
+import { faceOf } from './face.js';
 import { Cards, useDeck } from './asks.js';
 
 
@@ -24,31 +24,9 @@ function Door({ enter, why }) {
   const [key, set] = useState('');
   const [said, setSaid] = useState('');
   return html`<div class="door"><form onSubmit=${async (e) => { e.preventDefault(); try { await call('POST', 'sign-in', { key }); enter(); } catch (problem) { setSaid(problem.message); } }}>
-    <${Talos} mood="calm" /><h1>ΚΑΙΡΟΣ</h1><p class="dim">The right moment to build. The owner signs in with a key: it is in the file owner.key, in the folder where the factory keeps its data.</p>
+    <${Talos} face="still" /><h1>ΚΑΙΡΟΣ</h1><p class="dim">The right moment to build. The owner signs in with a key: it is in the file owner.key, in the folder where the factory keeps its data.</p>
     ${why && why !== 'Sign in first.' && html`<p class="c-trouble" role="alert">${why}</p>`}
     <input class="field" type="password" autocomplete="current-password" aria-label="Your key" placeholder="kairos_owner_…" value=${key} onInput=${(e) => set(e.target.value)} />${said && html`<p class="c-trouble" role="alert">${said}</p>`}<button class="btn main-act" disabled=${!key}>Sign in</button></form></div>`;
-}
-
-function Picker({ projects, project, asks }) {
-  const [open, set] = useState(false);
-  useEffect(() => { if (!open) return; const shut = (e) => (e.type === 'keydown' ? e.key === 'Escape' : !e.target.closest('.picker')) && set(false); addEventListener('mousedown', shut); addEventListener('keydown', shut); return () => { removeEventListener('mousedown', shut); removeEventListener('keydown', shut); }; }, [open]);
-  return html`<div class="picker" style="position:relative"><button class="pick" aria-haspopup="menu" aria-expanded=${String(open)} onClick=${() => set(!open)}>${project && html`<i class=${`hue ${hue(project)}`}></i>`}<span class="cut">${project?.name || 'All projects'}</span><${Icon} name="chevron-down" size=${14} cls="faint" /></button>
-    ${open && html`<div class="menu" role="menu" style="top:32px;left:0"><button role="menuitem" onClick=${() => { set(false); go('/'); }}><${Icon} name="boxes" cls="dim" />All projects</button>${projects.map((p) => html`<button role="menuitem" onClick=${() => { set(false); go(`/p/${p.id}/board`); }}><i class=${`hue ${hue(p)}`}></i><span class="grow cut">${p.name}</span>${p.id === project?.id && html`<${Icon} name="check" cls="c-bronze" />`}${p.asks > 0 && html`<span class="chip bronze">${p.asks}</span>`}</button>`)}</div>`}</div>`;
-}
-
-function Palette({ project, projects, screens, close }) {
-  const [words, set] = useState('');
-  const [found, setFound] = useState([]);
-  const [at, setAt] = useState(0);
-  const box = useRef(null);
-  useEffect(() => { const before = document.activeElement; box.current.focus(); return () => before?.focus?.(); }, []);
-  useEffect(() => { setAt(0); if (!words.trim()) { setFound([]); return; } let live = true; const timer = setTimeout(async () => { const rows = await call('GET', `search?words=${encodeURIComponent(words)}&project=${project?.id || ''}`).catch(() => []); if (live) setFound(rows); }, 120); return () => { live = false; clearTimeout(timer); }; }, [words, project?.id]);
-  const pages = [...(project ? [...PAGES.map(([id, icon, title]) => [`/p/${project.id}/${id}`, icon, title]), ...screens.map((s) => [`/p/${project.id}/screens/${s.id}`, s.settings.icon || KIND_ICON[s.kind], s.title])] : []), ...projects.filter((p) => p.id !== project?.id).map((p) => [`/p/${p.id}/board`, 'square-kanban', p.name]), ['/', 'boxes', 'All projects'], ['/settings', 'settings', 'Settings']];
-  const rows = [...found.map((f) => ({ to: `/p/${f.project}/${f.kind === 'doc' ? 'docs' : 'board'}/${f.ref}`, icon: f.kind === 'doc' ? 'file-text' : 'bookmark', title: f.title, more: f.part })), ...pages.filter(([, , t]) => t.toLowerCase().includes(words.toLowerCase())).map(([to, icon, title]) => ({ to, icon, title }))];
-  const pick = (row) => { if (row) { close(); go(row.to); } };
-  return html`<div class="veil" onMouseDown=${(e) => e.target === e.currentTarget && close()}><div class="dialog palette" role="dialog" aria-modal="true" aria-label="Search"><input ref=${box} aria-label="Search tickets, documents and pages" placeholder=${project ? `Search ${project.name}` : 'Search everything'} value=${words} onInput=${(e) => set(e.target.value)}
-      onKeyDown=${(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setAt(Math.min(at + 1, rows.length - 1)); } if (e.key === 'ArrowUp') { e.preventDefault(); setAt(Math.max(at - 1, 0)); } if (e.key === 'Enter') pick(rows[at]); if (e.key === 'Escape') close(); }} />
-    <ul role="listbox">${rows.map((r, i) => html`<li role="option" aria-selected=${String(i === at)} class=${i === at ? 'on' : ''} ref=${(el) => i === at && el?.scrollIntoView({ block: 'nearest' })} onMouseMove=${() => setAt(i)} onClick=${() => pick(r)}><${Icon} name=${r.icon} cls="dim" /><span class="cut" style="flex:0 1 auto">${r.title}</span>${r.more && html`<span class="faint cut grow" style="font-size:12px">${r.more}</span>`}</li>`)}${!rows.length && html`<li class="faint">Nothing found</li>`}</ul></div></div>`;
 }
 
 function Toast() {
@@ -89,7 +67,7 @@ function App() {
   const [last, setLast] = remembered('project', null);
   const [width, setWidth] = remembered('chat-width', 380);
   const [finding, setFinding] = useState(false);
-  const [tip, setTip] = useState(null);
+  useEffect(() => setFinding(false), [here]); // Back closes it too
   const { data: overview, error, again } = useData('overview', '', ['projects', 'people', 'tickets', 'asks', 'machines', 'sessions', 'decisions', 'standstill']);
   const id = at[0] === 'p' ? at[1] : at.length ? last : null;
   const project = overview?.projects.find((p) => p.id === id);
@@ -113,7 +91,7 @@ function App() {
     return () => removeEventListener('visibilitychange', ask);
   }, []);
   useEffect(() => listen(setLive, (version) => setNewer(isNewer(version))), []);
-  const instead = moved(here); // an address of a page that is part of another one now
+  const instead = overview && moved(here, rules); // an address of a page that is part of another one now
   useEffect(() => { if (instead) go(instead, true, true); }, [instead]);
   document.documentElement.dataset.theme = look.theme; // before what is drawn below, which reads it
   useEffect(() => { if (at[0] === 'p' && at[1] !== last) setLast(at[1]); }, [at[1]]);
@@ -138,29 +116,24 @@ function App() {
   const asks = project ? waiting.filter((a) => a.project === project.id) : [];
   const news = project ? yours.filter((a) => a.news && a.project === project.id) : [];
   const open = project ? overview.asks.filter((a) => a.project === project.id) : [];
-  const off = overview.machines.some((m) => !m.on);
   const part = at.slice(3);
   const shared = { project, overview, part, sessions: mine, asks };
+  const links = at[2] === 'screens' && part[0] === 'links'; // they stand at the end of the list of Documents
+  const docs = project && html`<${Docs} key=${`docs ${id}`} ...${shared} part=${links ? [] : part} links=${links} />`;
   const page = !inProject ? (at[0] === 'settings' ? html`<${Settings} overview=${overview} look=${look} setLook=${setLook} />` : html`<${Home} overview=${overview} />`)
     : instead ? null : !project ? html`<${Problem} error=${new Error(`There is no project ${id}.`)} />`
-    : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, history: html`<${History} key=${`${id}/${part[0]}`} project=${project} part=${part[0]} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} part=${part[0]} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
-  const plan = planOf(overview.machines);
-  const working = sessions.filter((s) => atWork(s, overview.machines)).length;
+    : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, docs, history: html`<${History} key=${`${id}/${part[0]}`} project=${project} part=${part[0]} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} part=${part[0]} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: links ? docs : html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
   const key = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl ';
   const wanted = rules && orchestratorNow({ sessions: mine, asks, on: true }).state === 'waiting';
 
+  const { face, line } = faceOf({ live, home: !at.length, asks: waiting, projects: overview.projects, machines: overview.machines });
+  const field = html`<${Field} face=${face} line=${line} open=${finding} set=${setFinding} project=${inProject ? project : null} projects=${overview.projects} screens=${inProject ? brought : []} />`;
+  const talk = rules && html`<button type="button" class="word ${talking ? 'on' : ''}" aria-pressed=${String(!!talking)} title=${`${talking ? 'Close' : 'Open'} the talk with the orchestrator (${key}J)`} onClick=${toggle}>Talk${!talking && wanted && html`<span class="dot waiting"></span>`}</button>`;
+
   return html`<div class="frame ${look.right ? 'right' : ''}">
-    <header class="top"><div class="who"><a class="mark ${waiting.length ? 'wants' : off ? 'trouble' : ''}" href="/" aria-label="Kairos, all projects"><${Helmet} size=${25} /></a><${Picker} projects=${overview.projects} project=${inProject ? project : null} asks=${waiting} /></div>
-      <button class="find wide-only" onClick=${() => setFinding(true)}><${Icon} name="search" size=${14} /><span class="grow cut">Search tickets, documents and pages</span><kbd>${key}K</kbd></button>
-      <div class="row" style="gap:2px"><button class="tool phone-only" aria-label="Search" onClick=${() => setFinding(true)}><${Icon} name="search" size=${18} /></button>${rules && html`<button class="tool" style="position:relative" aria-pressed=${String(!!talking)} title=${`${talking ? 'Close' : 'Open'} the chat with the orchestrator (${key}J)`} aria-label="Chat with the orchestrator" onClick=${toggle}><${Icon} name="panel-right" size=${17} />${!talking && wanted && html`<span class="dot waiting" style="position:absolute;top:4px;right:3px"></span>`}</button>`}</div></header>
-    <${Bar} project=${project} at=${at} screens=${brought} asks=${waiting} sessions=${mine} machines=${overview.machines} tip=${(text, el) => setTip(text && matchMedia('(min-width: 761px)').matches ? { text, box: el.getBoundingClientRect() } : null)} />
+    <${Bar} project=${inProject ? project : null} projects=${overview.projects} at=${at} screens=${brought} asks=${waiting} field=${field} chat=${talk} />
     <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asked=${asked} asks=${asks} news=${news} owner=${rules} answered=${(overview.on_its_way || []).filter((a) => a.project === project.id)} />`}<div class="panel grow">${page}</div></main>
     ${talking && rules && html`<${Sash} width=${width} set=${setWidth} right=${look.right} /><${Chat} key=${project.id} project=${project} overview=${overview} sessions=${mine} asks=${[...asks, ...news]} width=${width} close=${stopTalking} />`}
-    <footer class="status">${!live && html`<span class="c-trouble offline"><${Icon} name="wifi-off" size=${13} />Not connected, trying again</span>`}
-      ${overview.machines.map((m) => html`<a key=${m.id} href="/settings" title=${m.on ? 'On' : 'Off'}><${Icon} name=${MACHINE[m.kind] || 'server'} size=${13} />${m.name}<span class="dot ${m.on ? 'on' : 'off'}"></span></a>`)}<span class="grow"></span>
-      ${working > 0 && html`<span class="c-alive">${working} at work<i class="meander" style="width:36px"></i></span>`}${plan && html`<span class=${plan.percent >= 90 ? 'c-trouble' : plan.percent >= 75 ? 'c-bronze' : ''} title=${`${plan.title}${plan.resets ? `, starts again ${plan.resets}` : ''}`}><${Icon} name="gauge" size=${13} />Plan ${plan.percent}% used</span>`}</footer>
-    ${finding && html`<${Palette} project=${inProject ? project : null} projects=${overview.projects} screens=${inProject ? brought : []} close=${() => setFinding(false)} />`}
-    ${tip && html`<div class="tip" style=${`top:${tip.box.top + tip.box.height / 2 - 13}px;${look.right ? `right:${innerWidth - tip.box.left + 4}px` : `left:${tip.box.right + 4}px`}`}>${tip.text}</div>`}
     <${Toast} /></div>`;
 }
 

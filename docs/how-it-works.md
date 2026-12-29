@@ -268,7 +268,14 @@ for each project, with how many landed, failed, were decided without the owner a
 Both are read from the hub's own records each time, and nothing is sent. A day runs from midnight to midnight by the
 clock of the hub. A ticket that failed counts once; a session somebody stopped is not a failure.
 
-The machines and the Claude plans stand in the settings, for whoever may see them.
+The machines and the Claude plans stand in the settings and, in short, on the page *At work*, for whoever may see them.
+
+## The bar and Kairos's field
+
+Every page has one bar at the top, as `docs/page-design.md` says. In it stands Kairos, in a field that finds tickets,
+documents and pages. His face and his line come from plain code too (`src/kairos/web/js/face.js`): what waits for you,
+a project that stands still, and a machine that is off and holds tickets up. The hub works that last one out at once
+(`held_by_off` in `src/kairos/floor/standstill.py`), and not after the half hour of a standstill.
 
 ## Starting a session
 

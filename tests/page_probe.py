@@ -28,15 +28,13 @@ import { render, html } from './web/js/lib.js';
 import { Home } from './web/js/home.js';
 import { Board, Happened } from './web/js/board.js';
 import { Sessions } from './web/js/sessions.js';
-import { Branches } from './web/js/branches.js';
-import { Bar } from './web/js/bar.js';
-// The frame gives the bar its tips when the pointer is over a page; a test has none, so it gets an empty one.
+import { BranchOf, BranchesWithout } from './web/js/branches.js';
 const VIEWS = {
   home: Home,
   board: Board,
   sessions: Sessions,
-  branches: Branches,
-  bar: (props) => html`<${Bar} tip=${() => {}} ...${props} />`,
+  branch: BranchOf,
+  branches: BranchesWithout,
   happened: Happened,
 };
 window.fixtures = {};

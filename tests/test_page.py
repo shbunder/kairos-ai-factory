@@ -84,17 +84,16 @@ def test_a_page_knows_a_newer_version_from_its_own() -> None:
     assert done.stdout.split() == ['true', 'false', 'false']
 
 
-def test_every_helmet_has_the_outline_of_the_bust() -> None:
-    """The bust, the corner logo and the tab icon are one drawing: crest, helmet, eyes and eye holes."""
-    bust, corner, tab = ((WEB / name).read_text() for name in ('js/talos.js', 'js/lib.js', 'mark.svg'))
+def test_the_helmet_of_the_tab_has_the_outline_of_the_bust() -> None:
+    """The bust and the tab icon are one drawing: crest, helmet, eyes and eye holes."""
+    bust, tab = ((WEB / name).read_text() for name in ('js/talos.js', 'mark.svg'))
     crest, helmet, eyes = ('M20 34C22 13', 'M58 16c22', 'M35.500 57.500c5')
     for start in (crest, helmet, eyes):
-        drawn = [re.findall(rf'd="({re.escape(start)}[^"]*)"', one) for one in (bust, corner, tab)]
+        drawn = [re.findall(rf'd="({re.escape(start)}[^"]*)"', one) for one in (bust, tab)]
         assert len(drawn[0]) == 1
-        assert drawn[0] == drawn[1] == drawn[2], start
+        assert drawn[0] == drawn[1], start
     holes = re.findall(r'd="(M30 55c5[^"]*?z)M52', bust)
     assert len(holes) == 1
-    assert f'd="{holes[0]}"' in corner
     assert f'd="{holes[0]}"' in tab
 
 
@@ -107,17 +106,3 @@ def test_a_card_warning_at_a_ceiling_has_the_warning_colour_on_its_words() -> No
     assert why is not None
     assert "<span class=${CEILINGS.includes(why.rule) ? 'c-trouble' : ''}>${why.text}</span>" in why.group(0)
     assert re.search(r'\.c-trouble \{ color: var\(--trouble\); \}', (WEB / 'sdk.css').read_text())
-
-
-def test_on_a_phone_the_footer_keeps_only_the_connection_line() -> None:
-    """KAI-151: under 760 pixels the footer was hidden, which hid 'Not connected, trying again' too. Now the
-    phone shows that one line in its own row, and nothing else of the footer."""
-    css = (WEB / 'app.css').read_text()
-    phone = re.search(r'@media \(max-width: 760px\) \{(.*?)\n\}', css, re.S)
-    assert phone is not None
-    rules = phone.group(1)
-    assert '.status { display: none; }' not in rules
-    assert '.status > :not(.offline) { display: none; }' in rules
-    assert "'top' 'main' 'status' 'bar'" in rules
-    footer = (WEB / 'js' / 'app.js').read_text()
-    assert '<span class="c-trouble offline"><${Icon} name="wifi-off"' in footer

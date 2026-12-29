@@ -1,47 +1,72 @@
-// The bar of pages: the pages of the project, the project's own pages, and the settings. Board, Who is at work,
-// Documents and History stand in it always. Branches, Links and the project's own pages stand under More; the page that is open stands in the bar, never under More (docs/page-design.md, rule 10).
-import { html, useRef, useState, useEffect, Icon, mayRule, atWork } from './lib.js';
-import { KIND_ICON } from './screens.js';
+// The one bar at the top of every page: the project, the four words that every project has, Kairos's field, the pages
+// the project made itself, and the settings. The field is fixed; what stands beside it never pushes it
+// (docs/page-design.md, "The bar").
+import { html, useRef, useState, useEffect, useLayoutEffect, Icon, ago, mayRule } from './lib.js';
+import { hue } from './pillar.js';
 import { fold } from './fold.js';
 
-export const PAGES = [
-  ['board', 'square-kanban', 'Board'],
-  ['sessions', 'users-round', 'Who is at work'],
-  ['docs', 'book-text', 'Documents'],
-  ['history', 'history', 'History'],
-  ['branches', 'git-branch', 'Branches'],
-  ['screens/links', 'link', 'Links'],
-];
-const ALWAYS = ['board', 'sessions', 'docs', 'history'];
-const PHONE = '(max-width: 760px)';
+export const PAGES = [['board', 'Board'], ['sessions', 'At work'], ['docs', 'Documents'], ['history', 'History']];
+const NARROW = '(max-width: 960px)'; // as in app.css: the words stand under the project, and the field at the bottom
 
-export function Bar({ project, at, screens, asks, sessions, machines, tip }) {
-  const bar = useRef(null);
-  const [room, setRoom] = useState({ long: Infinity, phone: false });
-  const [more, setMore] = useState(null); // where its list stands, while it is open
-  useEffect(() => { const look = () => { const phone = matchMedia(PHONE).matches; setRoom({ phone, long: phone ? bar.current.clientWidth - 8 : bar.current.clientHeight }); setMore(null); }; const seen = new ResizeObserver(look); seen.observe(bar.current); return () => seen.disconnect(); }, []);
-  useEffect(() => { if (!more) return; document.querySelector('.more a').focus(); const shut = (e) => { if (e.type === 'keydown' ? e.key === 'Escape' : !e.target.closest('.more, .bar')) { setMore(null); if (e.type === 'keydown') bar.current.querySelector('button').focus(); } }; addEventListener('mousedown', shut); addEventListener('keydown', shut); return () => { removeEventListener('mousedown', shut); removeEventListener('keydown', shut); }; }, [!!more]);
-  const tips = (title) => ({ onMouseEnter: (e) => tip(title, e.currentTarget), onMouseLeave: () => tip(null), onFocus: (e) => tip(title, e.currentTarget), onBlur: () => tip(null) });
-  const link = ({ to, icon, title, on, badge }) => html`<a key=${to} href=${to} class=${on ? 'on' : ''} aria-label=${title} aria-current=${on ? 'page' : undefined} ...${tips(title)} onClick=${() => tip(null)}><${Icon} name=${icon} size=${22} width=${1.5} />${badge}</a>`;
+// A word that opens a list of links under it. It closes with Escape, with a press or the keyboard elsewhere, and when
+// one of the links is taken.
+function Menu({ word, title, cls = '', on, children }) {
+  const [open, set] = useState(false);
+  const box = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    box.current.querySelector('.menu a')?.focus({ preventScroll: true });
+    const shut = (e) => { if (e.type === 'keydown' ? e.key === 'Escape' : !box.current.contains(e.target)) { set(false); if (e.type === 'keydown') box.current.querySelector('button').focus(); } };
+    for (const kind of ['mousedown', 'keydown', 'focusin']) addEventListener(kind, shut);
+    return () => { for (const kind of ['mousedown', 'keydown', 'focusin']) removeEventListener(kind, shut); };
+  }, [open]);
+  return html`<div class="opens ${cls}" ref=${box}><button type="button" class="word ${on ? 'on' : ''}" aria-expanded=${String(open)} aria-current=${on ? 'page' : undefined} title=${title} aria-label=${title} onClick=${() => set(!open)}>${word}<${Icon} name="chevron-down" size=${12} width=${2} /></button>
+    ${open && html`<nav class="menu" aria-label=${title} onClick=${(e) => { if (e.target.closest('a')) set(false); }}>${children}</nav>`}</div>`;
+}
+
+function Projects({ projects, project, asks }) {
+  const waits = (p) => asks.filter((a) => a.project === p.id).length;
+  return html`<${Menu} cls="which" title=${`${project?.name || 'All projects'}. Go to another project`} word=${html`${project && html`<i class=${`hue ${hue(project)}`}></i>`}<b class="cut">${project?.name || 'All projects'}</b>`}>
+    <a href="/" aria-current=${project ? undefined : 'page'}>All projects</a>
+    ${projects.map((p) => html`<a key=${p.id} href=${`/p/${p.id}/board`} aria-current=${p.id === project?.id ? 'page' : undefined}><i class=${`hue ${hue(p)}`}></i><span class="grow cut">${p.name}</span>${waits(p) > 0 && html`<span class="c-bronze">${waits(p)} for you</span>`}</a>`)}<//>`;
+}
+
+// A project's own pages, in their order: as many as there is room for, which is measured, and the others under one
+// word. Each is measured in a line that nobody sees, so that it is known before it stands in the bar.
+function Own({ project, screens, at }) {
+  const line = useRef(null), ruler = useRef(null);
+  const [size, setSize] = useState(null);
+  const items = screens.map((s) => ({ id: s.id, title: s.title, updated: s.updated, to: `/p/${project.id}/screens/${s.id}`, on: at[2] === 'screens' && at[3] === s.id }));
+  const names = items.map((one) => one.title).join('\n');
+  useLayoutEffect(() => {
+    const look = () => { const [more, ...widths] = [...ruler.current.children].map((one) => Math.ceil(one.getBoundingClientRect().width)); setSize({ narrow: matchMedia(NARROW).matches, room: line.current.clientWidth, more, widths }); };
+    look();
+    const seen = new ResizeObserver(look); // of the words too: they are as wide as their font, which may come later
+    for (const one of [line.current, ...ruler.current.children]) seen.observe(one);
+    return () => seen.disconnect();
+  }, [names]);
+  const known = size?.widths.length === items.length;
+  const [shown, rest] = !known || size.narrow ? [[], items] : items.length === 1 ? [items, []] : fold(items, size.widths, size.room, size.more);
+  const open = items.find((one) => one.on);
+  const few = !shown.length; // all of them stand under one word: that word is then the page that is open
+  const listed = few ? items : rest;
+  const count = `${items.length} ${items.length === 1 ? 'page' : 'pages'}`;
+  const word = !few ? `${rest.length} more` : size?.narrow ? 'Pages' : html`<span class="cut">${open ? open.title : count}</span>`;
+  return html`<div class="own" ref=${line}>
+    <div class="ruler" ref=${ruler} aria-hidden="true"><span class="word">${items.length} more<i></i></span>${items.map((one) => html`<span class="word" key=${one.id}><span class="cut">${one.title}</span></span>`)}</div>
+    ${known && html`${!few && html`<nav class="words" aria-label=${`Pages of ${project.name}`}>${shown.map((one) => html`<a key=${one.id} class="word ${one.on ? 'on' : ''}" href=${one.to} title=${one.title} aria-current=${one.on ? 'page' : undefined}><span class="cut">${one.title}</span></a>`)}</nav>`}
+      ${rest.length > 0 && html`<${Menu} cls="rest-of" title=${few ? `${count} of ${project.name}${open ? `. ${open.title} is open` : ''}` : `${rest.length} more pages of ${project.name}`} on=${few && !!open} word=${word}>${listed.map((one) => html`<a key=${one.id} href=${one.to} aria-current=${one.on ? 'page' : undefined}><span class="grow cut" title=${one.title}>${one.title}</span><span class="dim">${ago(one.updated)}</span></a>`)}<//>`}`}</div>`;
+}
+
+// `field`: Kairos's field. `chat`: the word that opens and closes the talk with the orchestrator, where there is one.
+export function Bar({ project, projects, at, screens, asks, field, chat }) {
   const base = project && `/p/${project.id}`;
-  const busy = sessions.filter((s) => atWork(s, machines)).length;
-  const home = { to: '/', icon: 'boxes', title: 'All projects', on: at[0] === undefined, badge: asks.length > 0 && html`<span class="badge">${asks.length}</span>` };
-  const pages = project ? PAGES.map(([id, icon, title]) => ({ key: id, to: `${base}/${id}`, icon, title, on: at[0] === 'p' && at.slice(2, id.includes('/') ? 4 : 3).join('/') === id, badge: id === 'sessions' && busy > 0 && html`<span class="badge live">${busy}</span>` })) : [];
-  const own = project ? screens.map((s) => ({ key: `screens/${s.id}`, to: `${base}/screens/${s.id}`, own: true, icon: s.settings.icon || KIND_ICON[s.kind], title: s.title, on: at[2] === 'screens' && at[3] === s.id })) : [];
-  const last = [...(project && mayRule(project) ? [{ key: 'settings', to: `${base}/settings`, icon: 'sliders-horizontal', title: `${project.name} settings`, on: at[2] === 'settings' }] : []), { key: 'all-settings', to: '/settings', icon: 'settings', title: 'Settings', on: at[0] === 'settings' }];
-  // On a phone the settings fold away too; elsewhere they keep their place at the bottom.
-  const [size, line, stay] = room.phone ? [56, 9, []] : [46, 21, last];
-  const all = [...pages, ...own, ...(room.phone ? last : [])];
-  const open = all.find((one) => one.on);
-  const fixed = pages.filter((one) => ALWAYS.includes(one.key));
-  const first = [...fixed, ...(open && !fixed.includes(open) ? [open] : [])];
-  const under = all.filter((one) => !first.includes(one));
-  const room_for = Math.floor((room.long - (pages.length ? line : 0) - (own.length ? line : 0)) / size) - stay.length;
-  const [shown, dropped] = fold(first, room_for - (under.length > 0 ? 1 : 0)); // one place is for More, when there is a list under it
-  const rest = [...dropped, ...under];
-  const moreLink = (one) => html`<a key=${one.to} href=${one.to} onClick=${() => setMore(null)}><${Icon} name=${one.icon} size=${16} cls="dim" /><span class="grow cut">${one.title}</span></a>`;
-  const openMore = (e) => { const b = e.currentTarget.getBoundingClientRect(); tip(null); setMore(more ? null : room.phone ? `right:6px;bottom:${innerHeight - b.top + 4}px` : `bottom:${Math.max(8, innerHeight - b.bottom)}px;${b.left > innerWidth / 2 ? `right:${innerWidth - b.left + 4}px` : `left:${b.right + 4}px`}`); };
-  return html`<nav class="bar" aria-label="Pages" ref=${bar}>${link(home)}${shown.length > 0 && html`<hr />`}${shown.map((one, i) => html`${one.own && i > 0 && !shown[i - 1].own && html`<hr />`}${link(one)}`)}
-    ${rest.length > 0 && html`<button aria-label="More pages" aria-haspopup="true" aria-expanded=${String(!!more)} ...${tips('More')} onClick=${openMore}><${Icon} name="ellipsis" size=${22} width=${1.5} /></button>`}<span class="gap"></span>${stay.map(link)}</nav>
-    ${more && rest.length > 0 && html`<nav class="menu more" aria-label="More pages" style=${more}>${rest.map(moreLink)}</nav>`}`;
+  const open = at[0] !== 'p' ? '' : at[2] === 'screens' && at[3] === 'links' ? 'docs' : at[2] || 'board'; // the links stand in Documents
+  const settings = at[0] === 'settings' || open === 'settings';
+  return html`<header class="top">
+    <div class="left"><${Projects} projects=${projects} project=${project} asks=${asks} />
+      ${project && html`<nav class="words four" aria-label="Pages of every project">${PAGES.map(([id, title]) => html`<a key=${id} class="word ${open === id ? 'on' : ''}" href=${`${base}/${id}`} aria-current=${open === id ? 'page' : undefined}>${title}</a>`)}</nav>`}</div>
+    ${field}
+    <div class="right">${project && screens.length > 0 && html`<${Own} key=${project.id} project=${project} screens=${screens} at=${at} />`}
+      <div class="ends">${chat}<a class="word ${settings ? 'on' : ''}" href=${project && mayRule(project) ? `${base}/settings` : '/settings'} aria-current=${settings ? 'page' : undefined}>Settings</a></div></div></header>`;
 }

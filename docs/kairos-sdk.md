@@ -4,6 +4,8 @@ What a project makes its own pages of. A page is panels in columns, as everywher
 
 You seldom write one yourself. Tell the orchestrator what you want to see; it makes it, says which agent keeps it true, and takes it away when it is no longer needed. Bringing a project into Kairos makes its first ones.
 
+The pages stand in the bar at the top, right of Kairos's field, in the order in which they were made. As many stand there as there is room for, and the others under a word such as *6 more*, with when each changed. On a phone all of them stand under *Pages*. The name of a page is its title in the bar, so it is not said again on the page: keep it to one to three words. Kairos's field finds a page by its name.
+
 ## A page
 
 An agent saves it with the tool `save_screen`:
@@ -57,7 +59,7 @@ These come from the guidance of Material Design. An agent gets them together wit
 
 - One page answers one question. The answer stands first, at the left, and what supports it beside it.
 - One panel is enough for most pages. Take a second for what is read by itself, not to group things.
-- A panel has a line around it, so nothing in it has. Group with a title and space.
+- A panel stands out by its tone, and nothing in it has a line around it. Group with a title and space.
 - Tabs are for things of the same kind, of which you need one at a time.
 - Say each thing once. Leave out what is empty, what never changes and what nobody acts on.
 - Colour is for what needs somebody, with words beside it.

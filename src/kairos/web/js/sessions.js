@@ -5,6 +5,7 @@ import { withChat } from './orchestrator.js';
 import { Weeks } from './time.js';
 import { Pace } from './pace.js';
 import { labelOf } from './places.js';
+import { MachineLines } from './machines.js';
 
 // A session that is still live on a machine that is off stands in a group of its own: it is not at work.
 const GROUPS = [['Waits for you', ['waiting']], ['At work', ['working', 'starting', 'queued']], [STATE_WORDS.held, ['held']], ['Quiet', ['idle']], ['Finished', ['ended', 'failed']]];
@@ -45,13 +46,14 @@ function Stuck({ s, where, project }) {
     <a class="btn quiet" href=${`/p/${where}/sessions/${s.id}`}><${Icon} name="message-square" size=${13} />Message</a>`}</div>`;
 }
 
-const About = ({ one, machines }) => html`<span class="dim" style="font-size:12px">${[
+const About = ({ one, machines }) => html`<span class="dim">${[
   one.lead && 'the one agent that hands tickets to the others',
   one.machine && `runs on ${labelOf(machines, one.machine, one.runs)}`,
   one.at_once > 0 && !one.lead && `at most ${one.at_once} at once`].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())}</span>`;
 
 // Who is at work on what, since when, and where to see it.
-function Team({ project, sessions, machines }) {
+function Team({ project, sessions, overview }) {
+  const { machines } = overview;
   const known = new Set(project.team.map((one) => one.id));
   const others = [...new Map(sessions.filter((s) => !known.has(s.who.id)).map((s) => [s.who.id, s.who])).values()];
   const live = (one) => sessions.filter((s) => s.who.id === one.id && !OVER.includes(s.state));
@@ -59,12 +61,13 @@ function Team({ project, sessions, machines }) {
   const busy = all.filter((one) => live(one).length);
   const free = all.filter((one) => !one.lead && !live(one).length);
   const over = sessions.filter((s) => OVER.includes(s.state));
-  return html`<div class="head"><h1>Who is at work</h1><span class="grow"></span>${mayRule(project) && html`<a class="btn quiet" href=${`/p/${project.id}/settings/agents`}><${Icon} name="sliders-horizontal" size=${14} />Set up the agents</a>`}</div><div class="scroll"><div class="page">
+  return html`<div class="head"><h1 class="only-sr">At work</h1><span class="grow"></span>${mayRule(project) && html`<a class="btn quiet" href=${`/p/${project.id}/settings/agents`}><${Icon} name="sliders-horizontal" size=${14} />Set up the agents</a>`}</div><div class="scroll"><div class="page">
     ${!busy.length && html`<div class="empty"><h2>Nobody is at work now</h2><p>${mayRule(project) ? 'Open a ticket and start an agent on it, or switch on in the settings that Kairos hands out the work. ' : ''}Claude sessions you open yourself in this repository show here under your name.</p></div>`}
     ${busy.map((one) => html`<section class="member" key=${one.id}><div class="row"><span class="logo"><${Icon} name=${whoIcon(one)} size=${18} /></span><div class="grow"><h2>${one.name}</h2><${About} one=${one} machines=${machines} /></div></div>
       ${live(one).map((s) => html`<${Run} key=${s.id} s=${s} project=${project} machines=${machines} />`)}</section>`)}
     ${free.length > 0 && html`<section class="sec"><h2>Free</h2>${free.map((one) => html`<div class="row" style="padding:5px 10px" key=${one.id}><${Icon} name=${whoIcon(one)} size=${15} cls="faint" /><b style="font-weight:500">${one.name}</b><${About} one=${one} machines=${machines} /></div>`)}</section>`}
     ${over.length > 0 && html`<section class="sec"><h2>Finished in the last three days</h2>${over.map((s) => html`<${Run} key=${s.id} s=${s} project=${project} machines=${machines} named />`)}</section>`}
+    ${overview.machines.length > 0 && html`<section class="sec"><h2>Machines</h2><${MachineLines} machines=${overview.machines} plans=${overview.plans} /></section>`}
     <${Weeks} project=${project} />
     <${Pace} project=${project} />
   </div></div>`;
@@ -73,15 +76,15 @@ function Team({ project, sessions, machines }) {
 export function Sessions({ project, part, sessions, overview, asks }) {
   const open = part[0];
   const base = `/p/${project.id}/sessions`;
-  if (!open) return html`<${Team} project=${project} sessions=${sessions} machines=${overview.machines} />`;
+  if (!open) return html`<${Team} project=${project} sessions=${sessions} overview=${overview} />`;
   const machines = overview.machines;
   const away = (s) => !OVER.includes(s.state) && offMachine(s, machines);
   const groups = [...GROUPS.map(([title, states]) => [title, (s) => states.includes(s.state) && !away(s)]), [AWAY, away]];
   return html`<div class="split open">
-    <nav aria-label="Sessions"><a class="item" style="display:flex;align-items:center" href=${base}><${Icon} name="chevron-left" size=${14} cls="dim" /><span class="name">Who is at work</span></a>
+    <nav aria-label="Sessions"><a class="item" style="display:flex;align-items:center" href=${base}><${Icon} name="chevron-left" size=${14} cls="dim" /><span class="name">Everybody</span></a>
       ${groups.map(([title, pick]) => { const here = sessions.filter(pick); return here.length > 0 && html`<h2 class="cap">${title}</h2>${here.map((s) => html`<a key=${s.id} class="item ${open === s.id ? 'on' : ''}" href=${`${base}/${s.id}`}>
         <div class="row"><${Icon} name=${whoIcon(s.who)} size=${14} cls=${dotOf(s, machines) === 'off' ? 'faint' : s.state === 'waiting' ? 'c-bronze' : s.state === 'working' ? 'c-alive' : 'faint'} /><span class="name cut">${s.who.name}</span><span class="grow"></span><${Doing} s=${s} /></div>
-        ${(s.about || !s.ours) && html`<div class="dim cut">${s.about || s.name}</div>`}<div class="row faint" style="font-size:12px"><${Where} machines=${machines} id=${s.machine} place=${s.place} /><span class="grow"></span><span>${OVER.includes(s.state) ? ago(s.updated) : lasted(s.started)}</span></div>
+        ${(s.about || !s.ours) && html`<div class="dim cut">${s.about || s.name}</div>`}<div class="row faint"><${Where} machines=${machines} id=${s.machine} place=${s.place} /><span class="grow"></span><span>${OVER.includes(s.state) ? ago(s.updated) : lasted(s.started)}</span></div>
         ${s.state === 'working' && !away(s) && html`<div class="meander" style="opacity:.5;margin-top:2px"></div>`}</a>`)}`; })}
     </nav>
     <section><${Session} key=${open} id=${open} project=${project} overview=${overview} ask=${asks.filter((a) => a.session === open)} /></section>
@@ -110,13 +113,13 @@ function Session({ id, project, overview, ask }) {
   // With the orchestrator there is one place to talk: the chat. This page shows what it did.
   const lead = s.lead_of !== null && project.team.find((one) => one.lead);
   return html`<div class="head toolbar">
-      <a class="tool phone-only" aria-label="Who is at work" href=${`/p/${project.id}/sessions`}><${Icon} name="chevron-left" size=${18} /></a>
+      <a class="tool phone-only" aria-label="Everybody at work" href=${`/p/${project.id}/sessions`}><${Icon} name="chevron-left" size=${18} /></a>
       <h1><${Status} state=${dotOf(s, overview.machines)} /><span class="cut">${s.called}</span></h1><span class="grow"></span>
       ${!s.ticket && html`<span class="dim">${DOING(s)}</span>`}${s.ticket && html`<a class="chip mono" href=${`/p/${project.id}/board/${s.ticket}`}>${s.ticket}</a>`}
       <${Open} s=${s} />
       ${speaks && !over && html`<button class="btn quiet stop" disabled=${stopping} onClick=${async () => { setStopping(true); if (!(await act('POST', `sessions/${id}/stop`))) setStopping(false); }}><${Icon} name="circle-stop" size=${14} />${stopping ? 'Stopping' : 'Stop'}</button>`}
     </div>
-    <div class="row dim" style="padding:8px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;gap:4px 18px;font-size:12px">
+    <div class="row dim" style="padding:4px 16px 12px;flex-wrap:wrap;gap:4px 18px;">
       <span class=${s.state === 'waiting' ? 'c-bronze' : ''}>${stateWord(s, overview.machines)}${s.state === 'waiting' && s.waiting ? `: ${s.waiting}` : ''}</span>${s.stuck && !over && html`<span class="c-trouble">${(STUCK[s.stuck.how] || STUCK.silent)(s)}</span>`}<${Where} machines=${overview.machines} id=${s.machine} place=${s.place} />
       ${s.branch && html`<span class="row mono" style="gap:5px"><${Icon} name="git-branch" size=${13} />${s.branch}</span>`}
       <span title="How long it ran">${lasted(s.started, over ? s.updated : undefined)}</span>${s.cost > 0 && html`<span title="What Claude Code reckons this would cost at API prices. A Claude plan is not billed this way.">$${s.cost.toFixed(2)} at API prices</span>`}${s.cost === null && html`<span title="This place outside the machine gives no cost. It counts with the project's usual cost in the shares.">cost not known</span>`}

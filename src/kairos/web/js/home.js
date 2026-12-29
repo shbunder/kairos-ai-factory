@@ -7,6 +7,7 @@ import { Pillar, useShares } from './pillar.js';
 import { Project, Work } from './project.js';
 import { News } from './yesterday.js';
 import { headline } from './stands.js';
+import { heldWords, canRun } from './face.js';
 
 export function Home({ overview }) {
   const { projects, machines, me } = overview;
@@ -55,10 +56,13 @@ export function Home({ overview }) {
   const first = showSteps && !(asks.length || given.length || still.length || busy.length);
   const on = machines.filter((m) => m.on).length;
   const small = !machines.length ? 'No machine has joined yet.' : `${on} of ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'} on.`;
+  // What the eyes in the bar say, in words: the line beside them only says what the field is for.
+  const trouble = [heldWords(projects), machines.length > 0 && !canRun(machines) && 'No machine is on'].filter(Boolean).map((one) => `${one}.`).join(' ');
   return html`<div class="scroll home"><div class="page">
     <header class="now"><div><h1>${headline({ asks, given, still, busy, first })}</h1>
-        ${first ? html`<p class="dim">Each one opens when the one before it is done. Kairos ticks each one by itself.</p>` : projects.some((p) => p.yesterday) ? html`<${News} projects=${listed} />` : html`<p class="dim">${small}</p>`}</div>
-      ${something && html`<button type="button" class="btn ${asks.length ? 'main-act' : 'quiet'} answer" aria-expanded=${String(answering)} onClick=${() => setAnswering(!answering)}>${asks.length ? 'Answer' : news.length ? 'News' : 'Your last answers'}</button>`}</header>
+        ${first ? html`<p class="dim">Each one opens when the one before it is done. Kairos ticks each one by itself.</p>` : projects.some((p) => p.yesterday) ? html`<${News} projects=${listed} />` : html`<p class="dim">${small}</p>`}
+        ${trouble && html`<p class="c-trouble">${trouble}</p>`}</div>
+      ${something && html`<button type="button" class="btn ${asks.length ? 'needs-you' : 'quiet'} answer" aria-expanded=${String(answering)} onClick=${() => setAnswering(!answering)}>${asks.length ? 'Answer' : news.length ? 'News' : 'Your last answers'}</button>`}</header>
     ${answering && something && html`<div class="yours" ref=${list}><${Cards} key=${wanted} hold=${hold} news=${news} answered=${answered} names=${names} owner=${me.owner}>
       ${given.length > 0 && html`<section class="apart"><h2>Given to you</h2><ul class="news-of">${listed.flatMap((p) => (p.given || []).map((g) => html`<li key=${`${p.id} ${g.ticket}`}><a href=${`/p/${p.id}/board/${g.ticket}`}><b>${p.name}</b> <span class="dim">${g.what}</span></a></li>`))}</ul></section>`}<//></div>`}
     ${showSteps && html`<${FirstSteps} steps=${steps} project=${projects[0]} />`}

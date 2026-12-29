@@ -100,7 +100,7 @@ export function History({ project, part = '' }) {
   const choice = CHOICES.find(([end]) => end === part);
   if (!choice) return html`<${Problem} error=${new Error('There is no such page.')} />`;
   const [, show, , ...empty] = choice;
-  return html`<div class="head"><h1>History</h1></div><div class="scroll"><div class="page history">
+  return html`<h1 class="only-sr">History</h1><div class="scroll"><div class="page history">
     <nav class="choices" aria-label="What to show">${CHOICES.map(([end, , title]) => html`<a key=${end} class=${end === part ? 'on' : ''} aria-current=${end === part ? 'page' : undefined} href=${end ? `${base}/${end}` : base}>${title}</a>`)}</nav>
     <${Stretch} project=${project} show=${show} empty=${empty} overturn=${setTurning} />
   </div></div>${turning && html`<${Overturn} d=${turning} close=${() => setTurning(null)} />`}`;
