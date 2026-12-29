@@ -266,11 +266,12 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/news')
     async def news(request: Request, who: Who = person) -> StreamingResponse:
-        """Tells an open page which version is here, and what to fetch again. Never the data itself."""
+        """Tells an open page which version is here, and what to fetch again. Never the data itself.
+        The id of each is how far the news is with it: what was read before that may be old."""
 
         async def stream() -> AsyncGenerator[str]:
             after = store.count
-            yield f'event: open\ndata: {json.dumps({"version": hub.state.version})}\n\n'
+            yield f'event: open\ndata: {json.dumps({"version": hub.state.version})}\nid: {after}\n\n'
             while not (store.over or await request.is_disconnected()):
                 after, topics = await asyncio.to_thread(store.news, after, NEWS_WAIT)
                 try:  # they may have been taken out of a project, or let go, while this page was open
@@ -278,7 +279,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 except Refused:
                     return
                 theirs = [(project, topic) for project, topic in topics if _may_hear(now_is, project)]
-                yield f'data: {json.dumps(theirs)}\n\n' if theirs else ': still here\n\n'
+                yield f'data: {json.dumps(theirs)}\nid: {after}\n\n' if theirs else ': still here\n\n'
 
         return StreamingResponse(
             stream(),
