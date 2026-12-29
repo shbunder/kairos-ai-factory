@@ -8,7 +8,8 @@ A hook is a shell command, and may start another file, which may start another. 
 they can be told: a small part of the shell, with programs that start nothing themselves (HARMLESS). Anything
 outside that is refused, never guessed: a new thing in the settings, `make`, a script in another language,
 a path put together while it runs, the whole project folder given to a program that may read it,
-a file named through a link. This finds a change that nobody meant to run unseen. It is no wall against
+a file named through a link, a search through folders, a value given to a program that reads, the output
+of a command put into another. This finds a change that nobody meant to run unseen. It is no wall against
 settings on main that mean to hide what they start: those the owner accepted.
 """
 
@@ -40,6 +41,14 @@ PROJECT = re.compile(r'\$(CLAUDE_PROJECT_DIR\b|\{CLAUDE_PROJECT_DIR\})/')
 WHOLE = re.compile(r'\$(CLAUDE_PROJECT_DIR|\{CLAUDE_PROJECT_DIR\})')
 # Programs that may be given the whole project folder: they read none of its files. `jq .` is no folder.
 LOOK_AT_A_FOLDER = {'[', 'test', 'echo', 'printf', 'dirname', 'basename', 'mkdir', 'touch'}
+# Programs that may be given a value whose words are not known before the hook runs: they read no file.
+TAKE_A_VALUE = {*LOOK_AT_A_FOLDER, ':', 'exit', 'return', 'shift', 'sleep', 'for', 'true', 'false'}
+# Options of grep that do not make it search through folders. Any other long one may, also shortened.
+GREP_LONG = {
+    '--', '--basic-regexp', '--count', '--extended-regexp', '--files-with-matches', '--fixed-strings',
+    '--ignore-case', '--invert-match', '--line-regexp', '--no-messages', '--only-matching', '--perl-regexp',
+    '--quiet', '--silent', '--word-regexp',
+}  # fmt: skip
 GIVEN = re.compile(r'(\w+)=(.*)', re.DOTALL)
 # One piece of a shell text. What does not fit, such as a backtick, a `$(` between quotes, a wildcard or a
 # text that follows (`<<`), cannot be told. A `#` in the middle of a word begins no comment.
@@ -140,6 +149,7 @@ class _Hooks:
                 after = True
             else:
                 command, given_to = _given_to(word, begins and not after and not runs, command)
+                self._reads(word, where, given_to, own)
                 self._same(word, where, given_to)
                 if after:
                     after = False
@@ -184,6 +194,25 @@ class _Hooks:
             raise Untold(f'{path}, which a hook starts, is no shell script, so what it uses cannot be told')
         self.shell(text, path)
 
+    def _reads(self, word: str, where: str, command: str | None, own: set[str]) -> None:
+        """What a program that reads files is given must be known before the hook runs: a value may be any
+        file, or an option such as -r. And grep must not search through folders, whatever folder it names or
+        leaves out: with none named it searches the one it runs in."""
+        if command in (None, '=') or command in TAKE_A_VALUE or command in own:
+            return
+        if _holds_a_value(word):
+            raise Untold(f'{where} gives {word[:200]} to {command}, and what that is cannot be told')
+        plain = _bare(word)
+        if command == 'grep' and (
+            re.match(r'-[^-]*[rRd]', plain)
+            or 'recurse' in plain
+            or (plain.startswith('--') and plain.partition('=')[0] not in GREP_LONG | {'--regexp', '--file'})
+        ):
+            raise Untold(
+                f'{where} gives grep {word[:200]}, which may search the whole folder, so any file of it may'
+                ' be used, and which cannot be told'
+            )
+
     def _same(self, word: str, where: str, command: str | None) -> None:
         """Nothing this word may name is other than on main. A hook runs in any folder, so a name counts for
         each path that has it, whole or in part. `command`: the program the word is given to; None when the
@@ -225,6 +254,12 @@ def _given_to(word: str, first: bool, command: str) -> tuple[str, str | None]:
     return command, command
 
 
+def _holds_a_value(word: str) -> bool:
+    """Whether the word holds a value of the shell, other than the project's folder at its start."""
+    plain = re.sub(r'\\.|\'[^\']*\'|"', '', word, flags=re.DOTALL)
+    return '$' in re.sub(r'^\$(CLAUDE_PROJECT_DIR\b|\{CLAUDE_PROJECT_DIR\})', '', plain, count=1)
+
+
 def _commands(settings: Any) -> Iterator[str]:
     """The commands of the hooks in a settings file. Refused when it holds more that may start something."""
     if more := sorted(set(settings) - STARTS_NOTHING):
@@ -240,12 +275,16 @@ def _commands(settings: Any) -> Iterator[str]:
 
 
 def _pieces(text: str, where: str) -> Iterator[tuple[str, str]]:
-    at = 0
+    at, given = 0, -1  # `given`: where a word such as x= ends, whose value may be what a command says
     while at < len(text):
         found = PIECE.match(text, at)
         if not found:
             line = text[at:].splitlines()[0][:80]
             raise Untold(f'which files {where} uses cannot be told from `{line}`')
+        if found[0] == '$(' and found.start() != given:
+            raise Untold(f'{where} puts what a command says into another, and what that is cannot be told')
+        if found.lastgroup == 'word' and GIVEN.fullmatch(found[0]) and found[0].endswith('='):
+            given = found.end()
         at = found.end()
         if found.lastgroup != 'space':
             yield str(found.lastgroup), found[0]

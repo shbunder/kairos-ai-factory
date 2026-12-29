@@ -212,9 +212,11 @@ adds or removes a settings file, or changes a file a hook uses, is refused, as i
 link, and a branch that is behind such a change of main. Kairos follows a hook from file to file. It can do that only
 for shell scripts of the repository, named from `"$CLAUDE_PROJECT_DIR"/`, that use simple commands such as `echo`,
 `grep` and `jq`. Where it cannot tell which files a hook uses, the start is refused: a hook that runs `make`, `git`,
-`uv` or Python, that has `$(` between quotes, that gives a program such as `grep` the whole project folder (`.` or
-`"$CLAUDE_PROJECT_DIR"`; `jq .` reads no folder), or
-settings with more that may start something, such as `env`, a status line or a plugin. Each refusal says why on the
+`uv` or Python, that puts what a command says into another (`$(` other than in `x=$(...)`), that has `grep` search
+through folders (`-r`, `-R` or `-d recurse`, whatever folder it names or leaves out), or gives a program that reads
+files the whole project folder (`.` or `"$CLAUDE_PROJECT_DIR"`; `jq .` reads no folder) or a value whose words are not
+known before it runs (`"$f"`, `$PWD`), or settings with more that may start something, such as `env`, a status line or
+a plugin. Each refusal says why on the
 ticket, and before it nothing is pushed. It counts as a start that failed there: after two, the ticket goes to a machine,
 where no hook of the project runs. A machine too starts no branch that changed `.claude` in a way that could run
 something (see *What a session gets*, below), and says how to bring it back

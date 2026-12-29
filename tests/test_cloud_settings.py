@@ -249,5 +249,40 @@ def test_a_look_at_the_project_folder_itself_is_let_through(judge: Callable[...,
     assert judge({**MAIN, SETTINGS: hook(command)}, {'src/new.py': 'x'}) == ''
 
 
+@pytest.mark.parametrize('command', [
+    'grep -rq secret', 'grep -Rq secret', 'grep -qr secret', 'grep --recursive secret', 'grep --rec secret',
+    'grep -d recurse secret', 'grep -drecurse secret', 'grep --directories=recurse secret',
+])  # fmt: skip
+def test_a_grep_through_folders_is_refused(judge: Callable[..., str], command: str) -> None:
+    """With no folder named, grep -r searches the one it runs in: the project."""
+    assert 'the whole folder' in judge({**MAIN, SETTINGS: hook(command)}, {})
+
+
+@pytest.mark.parametrize('command', [
+    'grep -rq secret $PWD', 'grep -q secret $PWD', 'o=-r; grep $o secret', 'o=-r; grep "${o}q" secret',
+    'd=$(jq -r .cwd); grep -rq secret "$d"', 'f=$(jq -r .file); cat "$f"',
+    'grep -q x "$CLAUDE_PROJECT_DIR$x"',
+])  # fmt: skip
+def test_a_value_given_to_a_program_that_reads_is_refused(judge: Callable[..., str], command: str) -> None:
+    """A value may be an option, such as -r, or any file, and what it holds is not known before it runs."""
+    assert 'cannot be told' in judge({**MAIN, SETTINGS: hook(command)}, {})
+
+
+@pytest.mark.parametrize(
+    'command',
+    ['grep -q x $(pwd)', 'grep -rq secret $(pwd)', '$(echo make)', 'x= $(echo make)', 'echo $(date)'],
+)
+def test_the_output_of_a_command_in_a_command_is_refused(judge: Callable[..., str], command: str) -> None:
+    assert 'puts what a command says into another' in judge({**MAIN, SETTINGS: hook(command)}, {})
+
+
+@pytest.mark.parametrize('command', [
+    'x=$(date) && echo "$x"', "grep -Eq 'a|$' && exit $?", 'grep --quiet -F x', '[ "$x" = y ] || exit 1',
+    'printf "%s" "$x" | grep -q -e y', "jq -r '.a | $x'", 'f () { echo "$1"; }; f "$x"', 'grep -q x \\$x',
+])  # fmt: skip
+def test_a_value_given_where_it_reads_no_file_is_let_through(judge: Callable[..., str], command: str) -> None:
+    assert judge({**MAIN, SETTINGS: hook(command)}, {'src/new.py': 'x'}) == ''
+
+
 def test_a_function_defined_after_a_command_of_its_name_hides_nothing(judge: Callable[..., str]) -> None:
     assert 'starts make' in judge({SETTINGS: hook('make; make () { true; }')}, {})
