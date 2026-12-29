@@ -1,6 +1,7 @@
 // The screens of a project: its links, and those it brought, which are panels of the kairos-sdk.
 import { Panels } from './panels.js';
 import { Order } from './order.js';
+import { Part, Flat } from './rows.js';
 import { html, useState, Icon, useData, act, go, day, Dialog, Problem, mayChange, mayRule } from './lib.js';
 
 export const KIND_ICON = { panels: 'layout-dashboard', links: 'link' };
@@ -48,8 +49,8 @@ export function Pages({ project }) {
   const keeper = (one) => project.team.find((who) => who.id === one.settings.kept_by)?.name;
   const [ordering, setOrdering] = useState(false);
   const pages = here.filter((one) => !one.finished), done = here.filter((one) => one.finished);
-  return html`<section><h2 style="margin-bottom:6px">Pages</h2><p class="dim" style="margin-bottom:6px">The agents make these, keep them true and remove them. Tell the orchestrator what you want to see, and which agent keeps it. A page that was removed can come back.</p>
-    ${here.length > 1 && html`<div class="row" style="margin-bottom:6px"><button type="button" class="btn quiet" aria-expanded=${String(ordering)} onClick=${() => setOrdering(!ordering)}>${ordering ? 'Done' : 'Change the order'}</button></div>`}
-    ${ordering ? html`<${Order} project=${project} pages=${pages} done=${done} />` : here.map((one) => html`<a class="row" key=${one.id} style="padding:5px 0" href=${`/p/${project.id}/screens/${one.id}`}><${Icon} name=${one.settings.icon || KIND_ICON[one.kind]} size=${15} cls="dim" /><b>${one.title}</b><span class="dim cut grow">${keeper(one) ? `Kept by ${keeper(one)}${one.settings.changes ? `: ${one.settings.changes}` : ''}` : 'No agent keeps this one'}</span></a>`)}
-    ${gone.map((one) => html`<div class="row" key=${one.id} style="padding:5px 0"><${Icon} name="x" size=${15} cls="faint" /><span class="faint cut grow">${one.title}, removed ${day(one.removed)}</span><button type="button" class="btn quiet" aria-label=${`Bring back ${one.title}`} onClick=${() => act('POST', `projects/${project.id}/removed-screens/${one.id}`)}>Bring back</button></div>`)}</section>`;
+  return html`<${Part} title="Pages"><p class="dim">The agents make these, keep them true and remove them. Tell the orchestrator what you want to see, and which agent keeps it. A page that was removed can come back.</p>
+    ${here.length > 1 && html`<div class="row"><button type="button" class="btn quiet" aria-expanded=${String(ordering)} onClick=${() => setOrdering(!ordering)}>${ordering ? 'Done' : 'Change the order'}</button></div>`}
+    ${ordering ? html`<${Order} project=${project} pages=${pages} done=${done} />` : here.map((one) => html`<a class="set flat" key=${one.id} href=${`/p/${project.id}/screens/${one.id}`}><span class="set-name"><span>${one.title}</span><span class="dim">${keeper(one) ? `Kept by ${keeper(one)}${one.settings.changes ? `: ${one.settings.changes}` : ''}` : 'No agent keeps this one'}</span></span></a>`)}
+    ${gone.map((one) => html`<${Flat} key=${one.id} title=${one.title} says=${`Removed ${day(one.removed)}`}><button type="button" class="btn quiet" aria-label=${`Bring back ${one.title}`} onClick=${() => act('POST', `projects/${project.id}/removed-screens/${one.id}`)}>Bring back</button><//>`)}<//>`;
 }

@@ -128,7 +128,7 @@ def test_the_notices_switch_turns_this_device_on_and_off(
 ) -> None:
     page = _open(browser, monkeypatch)
     assert page.js(f'{SWITCH}.getAttribute("aria-checked")') == 'false'
-    says = page.js(f'{SWITCH}.parentElement.innerText')  # what is sent, as push.py sends it
+    says = page.js(f'{SWITCH}.closest(".set").innerText')  # what is sent, as push.py sends it
     assert 'a question or a permission holds up work, of every question of an orchestrator' in says
     assert 'once when a project has stood still for half an hour. Nothing else is sent.' in says
 

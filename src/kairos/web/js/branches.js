@@ -32,7 +32,7 @@ export function BranchesWithout({ project, machines, shown }) {
   if (!every) return null;
   const base = project.settings.branch;
   // The address of the page Branches, which was one of its own, leads here.
-  return html`<section ref=${(el) => { if (el && shown && !el.dataset.seen) { el.dataset.seen = '1'; el.scrollIntoView({ block: 'start' }); } }}><h2>Branches without a ticket</h2>
+  return html`<section class="set-of set-text" ref=${(el) => { if (el && shown && !el.dataset.seen) { el.dataset.seen = '1'; el.scrollIntoView({ block: 'start' }); } }}><h3>Branches without a ticket</h3>
     <p class="dim">A branch of a ticket stands with that ticket.</p>
     ${!open.length && !landed.length && html`<p>There are none besides ${base}.</p>`}
     ${open.map((b) => html`<${Branch} key=${b.name} b=${b} others=${every} machines=${machines} />`)}

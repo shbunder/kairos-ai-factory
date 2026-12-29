@@ -5,7 +5,9 @@
 (() => {
   const TRIED = 'kairos.lost';
   // The look the page will have, so that the sentence has it too: app.js, which sets it later, may never come.
-  try { document.documentElement.dataset.theme = JSON.parse(localStorage.getItem('kairos.look')).theme || 'dark'; } catch { /* the dark look of the HTML stays */ }
+  let look = 'device';
+  try { look = JSON.parse(localStorage.getItem('kairos.look')).theme || look; } catch { /* nobody chose one here */ }
+  document.documentElement.dataset.theme = look !== 'device' ? look : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   const ours = (el) => el instanceof HTMLScriptElement && el.type === 'module';
   let said = false;
   const say = () => {

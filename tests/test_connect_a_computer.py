@@ -68,10 +68,11 @@ def _open(
     refuse: str = '',
     width: int = 1440,
     theme: str = 'light',
+    at: str = '/settings',
 ) -> Browser:
     project = '' if owner else PROJECT.replace("role: 'member'", f"role: '{role}'")
     text = PAGE.replace('__OWNER__', 'true' if owner else 'false').replace('__PROJECTS__', project)
-    text = text.replace('__THEME__', theme)
+    text = text.replace('__THEME__', theme).replace("'', '/settings'", f"'', '{at}'")
     monkeypatch.setattr(test_asks_stay, 'HARNESS', text)
     page = make(width, 900, theme)
     page.wait('document.body.innerText.includes("Settings")')
@@ -133,7 +134,8 @@ def test_the_settings_page_has_one_button_for_a_computer(
     assert buttons.count('Connect a computer') == 1, buttons
     assert not any(gone in page.js('document.body.innerText') for gone in GONE)
     # The renewal of the plugin stays where it was found: under Claude Code, and it needs no key.
-    assert 'claude plugin marketplace update kairos' in page.js('document.body.innerText')
+    page = _open(browser, monkeypatch, at='/settings/claude-code')
+    page.wait('document.body.innerText.includes("claude plugin marketplace update kairos")')
 
 
 @needs_chromium
@@ -229,8 +231,8 @@ def test_a_member_sees_no_choice_that_is_refused(
     browser: Callable[..., Browser],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    page = _open(browser, monkeypatch, owner=False, role='member')
-    _press(page, 'Connect a computer')
+    page = _open(browser, monkeypatch, owner=False, role='member', at='/settings/claude-code')
+    _press(page, 'Make a key')
     page.wait(f'{_text()}.includes("{OWN}")')
     assert page.js('document.querySelectorAll(".dialog [role=switch]").length') == 0
     assert WORK not in page.js(_text())

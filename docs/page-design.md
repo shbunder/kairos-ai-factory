@@ -37,4 +37,10 @@ There is one bar, at the top of every page, and nothing else around the page: no
 20. **There are no tabs.** A page with subpages shows them in a list at the left, as Documents does, with the open one marked. On a phone that list is one word above the page: the name of the open one, which opens the others. In a panel with several parts, its title is such a word. All of it is one part, `menu.js`: use `Subpages` for a page and `Choose` for a panel.
 21. **Text is 40 to 80 characters wide**, and nothing is cut off that has room elsewhere. Something to press is at least 44 pixels high on a phone and 28 with a mouse.
 
+## Settings
+
+22. **All settings are one page** with a list at the left: *You and your devices*, *People*, *Claude Code*, and for each project *Project*, *Flow*, *Agents* and *Jobs*.
+23. **A setting is a row that says what holds now** and opens in its place to change it. One row of a project is open at a time, and no field stands outside an open row. `rows.js` has the parts: `Row`, `Flat` for a row with its control on it, `Part` for a few rows with a title, `Adder` for what gets a name.
+24. **What is changed of a project waits for *Save***, in a line at the bottom that is there only then and names what is not saved. The four pages of a project share it. Leaving them with something not saved asks once (`unsaved.js`). What is chosen for this device, for a person or for the machines counts at once.
+
 Look at every change in the dark and the light look, at 1440, 1000 and 390 pixels wide, with nothing in it and with a lot. `tests/test_frame.py` holds the bar, the field, the sizes and the contrast on every page; a new page is added to `tests/frame_data.py`.

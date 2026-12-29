@@ -205,6 +205,10 @@ def _same_version(has: str, want: str) -> bool:
     return has.split('+')[0] == want.split('+')[0]
 
 
+# What `refusal` asks of a machine, in words for a sentence that lists what a machine must have.
+WORKS_WITH = "have a Kairos that works with the factory's"
+
+
 def refusal(report: Row) -> str:
     """Why a runner with this report may not work for the factory, in one sentence that names the side that is
     behind; '' when it may. A runner that says its protocol works with any commit of the same number. One that
