@@ -154,6 +154,11 @@ CREATE TABLE IF NOT EXISTS push_tried (  -- the last try of one that its push se
 CREATE TABLE IF NOT EXISTS standstills (
   id TEXT PRIMARY KEY, project TEXT NOT NULL, since REAL NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
   over REAL);
+-- The commits the flow put a branch at, or first saw it at, of a project that lists its branches: a branch
+-- that a step moves and that is at another commit moved outside the flow (floor/branches.py, KAI-320).
+CREATE TABLE IF NOT EXISTS flow_tips (
+  project TEXT NOT NULL, branch TEXT NOT NULL, commit_sha TEXT NOT NULL, at REAL NOT NULL,
+  PRIMARY KEY (project, branch, commit_sha));
 CREATE TABLE IF NOT EXISTS push_key (
   id INTEGER PRIMARY KEY CHECK (id = 1), private TEXT NOT NULL, public TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS search

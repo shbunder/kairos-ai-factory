@@ -167,7 +167,8 @@ def _ticket_prompt(
             f'Ticket {ticket["key"]}: {ticket["title"]}',
             ticket['body'],
             f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
-            f'The branch to judge is {ticket["branch"]}; the main branch is {settings["branch"]}.',
+            f'The branch to judge is {ticket["branch"]}; the main branch is {settings["branch"]}.'
+            + _starts(settings),
         ]
     else:
         review = (ticket['sent_back'] or {}).get('review')  # the last review, first: what to repair
@@ -178,7 +179,8 @@ def _ticket_prompt(
             f'Your ticket is {ticket["key"]}: {ticket["title"]}',
             ticket['body'],
             f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
-            f'You are on the branch {ticket["branch"]}; the main branch is {settings["branch"]}.',
+            f'You are on the branch {ticket["branch"]}; the main branch is {settings["branch"]}.'
+            + _starts(settings),
         ]
     parts += [
         tickets_group.said(store, ticket, role),
@@ -190,6 +192,12 @@ def _ticket_prompt(
         f'From whoever started you: {words}' if words else '',
     ]
     return '\n\n'.join(part for part in parts if part)
+
+
+def _starts(settings: Row) -> str:
+    """Where new work starts, in a project whose tickets start from another branch than the main one."""
+    start = projects.start_of(settings)
+    return f' New work starts from {start}.' if start != settings['branch'] else ''
 
 
 def _tell(store: Store, one: Row, kind: str, text: str, said: list[Any], **more: str) -> str:

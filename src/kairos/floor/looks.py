@@ -37,6 +37,18 @@ def differs(store: Store, row: Row, branch: str, head: str) -> list[str] | None:
     return None
 
 
+def tip_seen(store: Store, row: Row) -> str:
+    """Where the branch that the command `row` moved was on the server, as the last machine that looked after
+    it ended saw it; '' when none said (a runner from before KAI-320)."""
+    to = row['payload'].get('to', '')
+    tips = [
+        one['payload']['server']['tip']
+        for one in (row, *asked_about(store, row['id']))
+        if (one['payload'].get('server') or {}).get('to') == to and one['payload']['server'].get('tip')
+    ]
+    return tips[-1] if tips else ''
+
+
 def asked_about(store: Store, of: str) -> list[Row]:
     """The looks at the server that the machines were asked for about `of`, in order."""
     return store.all(

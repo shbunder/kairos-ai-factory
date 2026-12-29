@@ -243,12 +243,14 @@ def test_the_runner_sees_on_the_server_whether_a_branch_is_on_main(tmp_path: Pat
     pushed = _pushed(repo, work)
     spaces = Workspaces(tmp_path / 'runner')
     spaces.refresh('thing', str(repo))
+    first = git(work, 'rev-parse', 'origin/main')
     assert spaces.on_server('thing', 'story/T-1', 'main') == {
-        'branch': 'story/T-1', 'to': 'main', 'commit': pushed, 'ahead': 1, 'landed': False,
+        'branch': 'story/T-1', 'to': 'main', 'commit': pushed, 'ahead': 1, 'landed': False, 'tip': first,
     }  # fmt: skip
     git(work, 'push', '-q', 'origin', 'story/T-1:main')  # landed
     spaces.refresh('thing', str(repo))
     assert spaces.on_server('thing', 'story/T-1', 'main')['landed'] is True
+    assert spaces.on_server('thing', 'story/T-1', 'main')['tip'] == pushed  # where main is now (KAI-320)
     git(work, 'push', '-q', 'origin', ':story/T-1')  # the server deletes it once merged
     spaces.refresh('thing', str(repo))
     assert spaces.on_server('thing', 'story/T-1', 'main', started=pushed)['landed'] is True

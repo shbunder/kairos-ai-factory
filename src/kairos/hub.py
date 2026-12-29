@@ -23,6 +23,7 @@ from kairos import asks, bring, byhand, clock, page, pictures, proven, push, sch
 from kairos.door import Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
+from kairos.floor import branches as floor_branches
 from kairos.floor import ceilings, commands, handout, orchestrator, phases, standstill
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
@@ -282,6 +283,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             phases.tick,  # a phase with a command: its command starts when its turn comes (KAI-321)
             phases.ask_if_unchosen,  # a ticket that failed three times, not chosen for in half an hour: owner
             commands.settle_moves,  # a line's command that moves a branch: judged once a machine has looked
+            floor_branches.tell_outside,  # after the moves are judged: a branch that moved in another way
             schedule.start,  # again: a line that waited for a review or a build that has just started
             floor_board.tell_stuck,  # before the news of the round: what only the orchestrator starts wakes
             floor_board.tell_named,  # its questions are answered, and it stands in the owner's name

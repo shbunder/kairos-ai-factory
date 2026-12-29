@@ -74,6 +74,8 @@ def _phase(where: _Where, state: Row) -> Row:
         elif step['kind'] == 'person':
             rounds = _answers(where, state['id'], n)
             label = _person(where, step)
+        elif step['kind'] == 'wait':
+            rounds, label = [], f'Until it is on {step["on"]}'
         else:
             rounds = _command_rounds(where, state['id'], n)
             label = _cut(' '.join(step['command'].split()), LABEL)

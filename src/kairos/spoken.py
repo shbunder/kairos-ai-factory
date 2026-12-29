@@ -77,6 +77,8 @@ SAYS = {
     ' until one does',
     'day_full': 'told the owner: this project had all the sessions it may have in 24 hours. Nothing more'
     ' starts until older ones are a day old',
+    'outside': 'told the owner: a branch that a step of the flow moves moved in another way. Kairos changed'
+    ' nothing of it',
     'sign_in': 'told the owner: a sign-in stood in the address of a repository, and was taken out. The owner'
     " ends it at the repository's server",
     'option': 'gave that question this option',

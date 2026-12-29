@@ -865,8 +865,11 @@ class Workspaces:
             raise Refused('git cat-file: an object could not be read')
         return done.stdout
 
-    def branches(self, project: str, base: str) -> list[Row]:
-        """Each branch, here or on the repository's server: how far from the main branch, and where."""
+    def branches(self, project: str, base: str, listed: Collection[str] = ()) -> list[Row]:
+        """Each branch, here or on the repository's server: how far from the main branch, and where. `listed`:
+        the branches the project names, when it names them (KAI-320). Then the main branch is told too, so the
+        hub sees where it is, and each branch says in `on_branches` whether all of it is on each other one of
+        them that the server has."""
         main = self.clone(project)
         if not (main / '.git').exists():
             return []
@@ -881,15 +884,19 @@ class Workspaces:
             name, commit, at, subject = line.split('\t', 3)
             here[name] = (commit, int(at), subject)
         found: dict[str, Row] = {}
-        for name in sorted((set(here) | set(server)) - {'HEAD', base}):
+        others = {name: server[name] for name in listed if name != base and name in server}
+        left_out = {'HEAD'} if base in listed else {'HEAD', base}
+        for name in sorted((set(here) | set(server)) - left_out):
             if name in here:
                 commit, at, subject = here[name]
             else:
                 commit = server[name]
                 at, subject = when[commit]
             ahead, behind = self._distance(main, tip, commit)
-            one = self._state(main, tip, commit, at)
-            there = self._state(main, tip, server[name], when[server[name]][0]) if name in server else None
+            one = self._state(main, tip, commit, at, others)
+            there = None
+            if name in server:
+                there = self._state(main, tip, server[name], when[server[name]][0], others)
             found[name] = {
                 'name': name, **one, 'subject': subject[:200], 'behind': behind,
                 'files': self._files(main, tip, commit) if ahead else [],
@@ -913,7 +920,7 @@ class Workspaces:
         if not commit and started and self._has(main, started):
             commit = started
         if not commit or _branch(to) not in tips:
-            return {'branch': branch, 'to': to, 'commit': commit, 'ahead': 0, 'landed': False}
+            return {'branch': branch, 'to': to, 'commit': commit, 'ahead': 0, 'landed': False, 'tip': ''}
         tip = self._tip(project, to)
         state = self._state(main, tip, commit, 0)
         return {
@@ -922,6 +929,7 @@ class Workspaces:
             'commit': commit,
             'ahead': state['ahead'],
             'landed': state['landed'],
+            'tip': tip,  # where `to` is: a job moves it to exactly the commit it proved (KAI-320)
         }
 
     def _has(self, main: Path, commit: str) -> bool:
@@ -931,12 +939,28 @@ class Workspaces:
             return False
         return True
 
-    def _state(self, main: Path, tip: str, commit: str, at: int) -> Row:
+    def _state(
+        self, main: Path, tip: str, commit: str, at: int, others: Mapping[str, str] | None = None
+    ) -> Row:
         ahead, _ = self._distance(main, tip, commit)
-        return {
+        out = {
             'commit': commit, 'at': at, 'ahead': ahead,
             'landed': not ahead or self._is_in(main, tip, commit),
         }  # fmt: skip
+        if others:
+            out['on_branches'] = {name: self._holds(main, there, commit) for name, there in others.items()}
+        return out
+
+    def _holds(self, main: Path, tip: str, commit: str) -> bool:
+        """Whether all of `commit` is in the commit `tip` of another branch: it is in its past, or merging it
+        would change nothing. Unlike `_is_in`, it keeps nothing as landed on the main branch."""
+        if not self._distance(main, tip, commit)[0]:
+            return True
+        if (tip, commit) not in self._adds:
+            words = (*git_words(main), 'merge-tree', '--write-tree', tip, commit)
+            merged = machine.ask(*words, folder=main, env=git_env(self.rewrite))
+            self._adds[tip, commit] = merged != self._git(main, 'rev-parse', f'{tip}^{{tree}}')
+        return not self._adds[tip, commit]
 
     def _commits(self, main: Path, commits: set[str]) -> dict[str, tuple[int, str]]:
         """The committer time and the subject of each commit given, as git has them in the clone."""

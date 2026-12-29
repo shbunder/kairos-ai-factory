@@ -497,6 +497,60 @@ gh run watch "$(gh run list --workflow nightly.yml --branch next --limit 1 --jso
 last lines. The sign-in for `gh` stays on that machine: Kairos neither reads it nor copies it, and it gets only the
 names a session gets (`src/kairos/runner/config.py`).
 
+## A project with two branches
+
+A project can list its branches and say from which one new tickets start (`branches` and `start` in its
+settings, owner only, on the page *Flow*), such as `next` and `main`, with new tickets starting from `next`. A
+project that lists none has one branch, `branch`, and nothing of this chapter changes anything for it. Each use
+of a branch says which of the two it means (`src/kairos/projects.py`):
+
+| | Which branch |
+|---|---|
+| Where a new ticket's branch starts | `start` |
+| What a session is told: `.claude`, the memory, every rule for sessions | `branch`, the main one |
+| What a done ticket is compared with, and what *Done* says when the work is not there | `branch` |
+| When the folder of a finished ticket is removed | once all of its work is on `branch`, not on `start` (KAI-208) |
+| When a ticket that another waits for no longer holds it up | once its work is on `start`, as the machines see it |
+
+**What sessions are told stays on main.** A session's memory is the `CLAUDE.md` of main, and its folder's
+`.claude` is compared with main before each start, also when its branch began on `next`. Work that is not
+proven must not change the rules of the sessions that judge it: a rule counts only once it is on main. So a
+change of `.claude` that is only on `next` refuses the start of every ticket that has it, until main has it
+too. To make this less strict is the owner's to decide.
+
+**A job is the same steps as a phase, on a branch.** A job is a line of the schedule (*The Horae*): it starts
+at its time, when its branch has something new, or by hand, keeps its hour, limits and text, and is a role or
+a list of commands (*A line of the schedule that is a command*). The lines made from the catalogue are jobs in
+the same way. A job of commands names the branch it runs on and the branch it may move, such as Prove on
+`next`, `make prove`, then `make promote → main`.
+
+- **Kairos never merges.** The command moves the branch, and Kairos checks afterwards, on what a machine saw
+  of the server after the run, that the branch is at exactly the commit the run proved (`tip` of the look,
+  `_past_proven` in `src/kairos/floor/commands.py`). Where it is at another commit, as when the command took
+  what came onto `next` while it ran, the run failed, whatever its exit code: what was not proven was moved
+  along.
+- **A job that fails sends back the tickets it names.** The command writes their keys into the file that
+  `KAIROS_RESULT` names; the runner hands that in with the outcome (`named`). Each named ticket that stands in
+  a phase goes back where its phase sends a failure, first in line, with the job's sentence and output. That is
+  no failure of its own phase. A job that names none makes a finding, as before. The branch it moves stays
+  where it was.
+- **A branch moved outside the flow is shown.** Kairos keeps each commit a step put a branch with an arrow
+  at, and the first one it saw it at (`flow_tips`). When the machines see such a branch at any other commit
+  while no step that moves it is open, the board and a card that only wants *Seen* say "main moved outside the
+  flow", once for each commit (`src/kairos/floor/branches.py`). Kairos changes nothing of it. A project with
+  one branch is not watched so.
+
+**A phase can wait until the ticket's work is on a branch**: a step `{"kind": "wait", "on": "main"}`, of a
+branch the project lists. It runs nothing and takes no place: it succeeds once the machines see all of the
+ticket's work on that branch, and then the ticket goes on, as after any step. So a flow can be Landing
+(`make land → next`), then On main (a wait for `main`), then Done: the ticket is done once the job Prove moved
+main to a commit that has it. A ticket that came onto `next` after the commit Prove proved waits for its next
+round. The runner says of each branch whether all of it is on each listed branch (`on_branches` in
+`src/kairos/runner/workspace.py`), and tells the main branch itself too, so the hub sees where it is.
+
+Not built yet: a job with a step that is a person, or with an agent step and command steps in one list; a job
+is either a role or a list of commands.
+
 ## Interfaces
 
 Four:
@@ -523,7 +577,7 @@ folder, and what is in them never goes to the hub (`src/kairos/runner/copies.py`
 
 A session does not read the project's Claude settings or the user's, and no hook, permission or skill of `.claude`
 runs in it. Only the user's choice of model is handed on, for an agent that has none in the project's settings. It gets the project's memory from **main**: the `CLAUDE.md` files of main, read from the runner's own
-clone. A branch that changes `.claude` in a way that could run something does not start; the runner compares the
+clone, also when its branch began on another branch (*A project with two branches*). A branch that changes `.claude` in a way that could run something does not start; the runner compares the
 folder with main before each start and names the step that brings it back (`src/kairos/runner/workspace.py`).
 
 These guards stop a mistake, not a session that means to get around them, since a session runs as the user of its machine. The files still open are named at the top of `workspace.py` (KAI-227).
@@ -541,7 +595,8 @@ already keep running.
 ## A phase with a command
 
 A state in progress can be a phase of steps: `steps`, in order, each an agent (the state's agent, a session), a
-command (a machine runs it, with no session) or a person (their yes is waited for). Only the owner sets them, in the project's settings (`phases`,
+command (a machine runs it, with no session), a person (their yes is waited for) or a wait (until the ticket's
+work is on a branch, see *A project with two branches*). Only the owner sets them, in the project's settings (`phases`,
 `src/kairos/projects.py`). A phase with one command and no `steps` is one command step. For a command: its time
 limit, where it runs, the branch it moves, the state a failure goes back to, whether one runs at a time, and how many
 tickets one run takes together (`src/kairos/floor/phases.py`).

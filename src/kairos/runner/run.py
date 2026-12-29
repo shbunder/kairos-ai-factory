@@ -817,7 +817,9 @@ class Runner:
         if scheduled:
             return self.spaces.for_once(space, job['repo'], job['base'], job['session'])
         if job['branch']:
-            folder = self.spaces.for_branch(space, job['repo'], job['base'], job['branch'])
+            # A new branch starts where new tickets start; what the session is told stays main's (KAI-320).
+            start = job.get('start') or job['base']
+            folder = self.spaces.for_branch(space, job['repo'], start, job['branch'])
             # An older hub does not say who builds.
             self.spaces.guard_main(folder, job['base'], job.get('builds', job['role'] == 'builder'))
             if left := self.spaces.bring(folder, job['repo']):
@@ -984,7 +986,9 @@ class Runner:
                     for gone in self.spaces.tidy(project['id'], project['branch'], project['closed']):
                         say(f'{project["id"]}: removed the folder of the finished branch {gone}')
                     self._say_kept(project['id'])
-                out[project['id']] = self.spaces.branches(project['id'], project['branch'])
+                out[project['id']] = self.spaces.branches(
+                    project['id'], project['branch'], project.get('branches', [])
+                )
             except Refused as no:
                 say(f'{project["id"]}: {no.said}')
                 if self._setup.get(project['id'], {}).get('fetch'):

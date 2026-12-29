@@ -9,7 +9,7 @@ const SAID = { success: ['Yes', ...OUTCOME.success.slice(1)], failed: ['No', ...
 const cameTo = (r) => (r.role === 'person' && SAID[r.outcome]) || OUTCOME[r.outcome] || [r.outcome, 'circle-dot', 'faint'];
 const STEP = { done: ['Done', 'check', 'c-alive'], now: ['Now', 'circle-dot', 'c-alive'], next: ['Next', 'circle', 'faint'], failed: ['Failed', 'triangle-alert', 'c-trouble'] };
 const WHERE = { now: 'Now', passed: 'Passed', later: 'Later' };
-const KIND = { agent: ['bot', 'An agent'], command: ['terminal', 'A command'], person: ['user', 'A person'] };
+const KIND = { agent: ['bot', 'An agent'], command: ['terminal', 'A command'], person: ['user', 'A person'], wait: ['clock', 'A wait'] };
 
 // The sentence of the ticket, the phases with their steps; the rounds of each step, one button each.
 export function TicketFlow({ flow }) {
@@ -50,7 +50,7 @@ export function stepsOf({ settings, team }, state) {
   const spec = settings.phases?.[state];
   if (!spec) return [];
   const agent = (settings.agents || []).find((one) => one.id === settings.workers?.[state])?.name || 'An agent';
-  return steps(spec).map(({ kind, command, who }) => ({ kind, name: kind === 'agent' ? agent : kind === 'person' ? nameOf(team, who) : command.split('\n')[0] }));
+  return steps(spec).map(({ kind, command, who, on }) => ({ kind, name: kind === 'agent' ? agent : kind === 'person' ? nameOf(team, who) : kind === 'wait' ? `Until it is on ${on}` : command.split('\n')[0] }));
 }
 const nameOf = (team, who) => (team || []).find((one) => one.id === who)?.name || (who === OWNER ? 'The owner' : 'Somebody who left');
 const steps = (spec) => spec.steps || [{ kind: 'command', ...spec, back: undefined }];
@@ -109,6 +109,34 @@ export const flowOps = {
   agent: (s, state, id) => ({ ...s, workers: { ...s.workers, [state]: id } }),
 };
 
+const names = (text) => text.split(/[\s,]+/).filter(Boolean);
+
+// The project's branches, and the one new tickets start from. One name, or none, is a project with one branch.
+function Branches({ s, set }) {
+  const [typed, setTyped] = useState((s.branches || []).join(' ') || s.branch);
+  const listed = names(typed);
+  const put = (text) => {
+    setTyped(text);
+    const next = names(text);
+    set({ ...s, branches: next.length > 1 ? next : [], start: next.length > 1 && next.includes(s.start) ? s.start : '' });
+  };
+  return html`<section><h2 style="margin-bottom:6px">Branches</h2>
+    <p class="dim" style="max-width:70ch;margin-bottom:10px">What sessions are told, such as the memory and <span class="mono">.claude</span>, is always read from the main branch, ${s.branch}: a rule counts once it is there. A finished ticket's branch is removed once all of it is on ${s.branch}.</p>
+    <div class="pair"><label class="lab"><span>The project's branches, with spaces between them</span><input class="field mono" aria-label="The project's branches" value=${typed} onInput=${(e) => put(e.target.value)} /></label>
+      ${listed.length > 1 && html`<label class="lab"><span>New tickets start from</span><select class="field" aria-label="Where new tickets start" value=${s.start || s.branch} onChange=${(e) => set({ ...s, start: e.target.value })}>${listed.map((name) => html`<option value=${name}>${name}</option>`)}</select></label>`}</div>
+    ${listed.length > 1 && !listed.includes(s.branch) && html`<p class="c-trouble">List the main branch, ${s.branch}, among them.</p>`}
+  </section>`;
+}
+
+// A step that waits until the ticket's work is on a branch: a command of a job moves that branch, not Kairos.
+function Wait({ s, step, n, title, set }) {
+  const all = [...new Set([s.branch, ...(s.branches || []), step.on])];
+  return html`<div class="pair">
+    <label class="lab"><span>Waits until the work is on</span><select class="field" aria-label=${`Branch step ${n} of ${title} waits for`} value=${step.on} onChange=${(e) => set({ on: e.target.value })}>${all.map((name) => html`<option value=${name}>${name}</option>`)}</select></label>
+    <p class="faint" style="grid-column:1/-1;margin:0">It succeeds once the machines see all of the ticket's work there. A job on the schedule that moves that branch puts it there.</p>
+  </div>`;
+}
+
 // The phase's steps as the page edits them: a phase from before steps is one command.
 export function FlowSetup({ project, s, set, agents }) {
   const [title, setTitle] = useState('');
@@ -121,7 +149,7 @@ export function FlowSetup({ project, s, set, agents }) {
     change(flowOps.add(s, title, agents[0]?.id || ''));
     setTitle('');
   };
-  return html`<section><h2 style="margin-bottom:6px">Phases</h2>
+  return html`<${Branches} s=${s} set=${set} /><section><h2 style="margin-bottom:6px">Phases</h2>
     <p class="dim" style="max-width:70ch;margin-bottom:10px">When every step of a phase succeeded, the ticket goes to the next state. A failed step sends it back to the state you choose here, with its report, at most twice; the third failure goes to the orchestrator. The no of a person sends it back too, with their words, each time. Steps run from top to bottom.</p>
     ${phased.length === 0 && html`<p class="faint">No phase yet: tickets only move by hand.</p>`}
     <div style="display:grid;gap:12px">${phased.map((x, n) => html`<${Phase} key=${x.id} project=${project} s=${s} state=${x} first=${n === 0} last=${n === phased.length - 1} agents=${agents} change=${change} />`)}</div>
@@ -149,12 +177,14 @@ function Phase({ project, s, state, first, last, agents, change }) {
         <button type="button" class="tool" aria-label=${`Remove step ${n + 1} of ${state.title}`} disabled=${list.length === 1} onClick=${() => put(list.filter((_, i) => i !== n))}><${Icon} name="x" size=${14} /></button></div>
       ${step.kind === 'agent' ? html`<label class="lab"><span>Agent</span><select class="field" style="width:220px" value=${s.workers[state.id] || ''} onChange=${(e) => change(flowOps.agent(s, state.id, e.target.value))}>${!s.workers[state.id] && html`<option value="">Choose one</option>`}${agents.map((one) => html`<option value=${one.id}>${one.name}</option>`)}</select></label>`
       : step.kind === 'person' ? html`<${Person} step=${step} n=${n + 1} title=${state.title} team=${project.team} pictured=${worksBefore(s, state.id, n)} set=${(fields) => put(list.map((x, i) => (i === n ? { ...x, ...fields } : x)))} />`
+      : step.kind === 'wait' ? html`<${Wait} s=${s} step=${step} n=${n + 1} title=${state.title} set=${(fields) => put(list.map((x, i) => (i === n ? { ...x, ...fields } : x)))} />`
       : html`<${Command} key=${n} project=${project} step=${step} state=${state.title} id=${state.id} set=${(fields) => put(list.map((x, i) => (i === n ? { ...x, ...fields } : x)))} />`}
     </li>`)}</ol>
     <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
       ${list.length < 10 && html`<button type="button" class="btn" onClick=${() => put([...list, { kind: 'agent' }])}><${Icon} name="bot" size=${14} />Agent step</button>`}
       ${list.length < 10 && html`<button type="button" class="btn" onClick=${() => put([...list, COMMAND])}><${Icon} name="terminal" size=${14} />Command step</button>`}
       ${list.length < 10 && html`<button type="button" class="btn" onClick=${() => put([...list, PERSON])}><${Icon} name="user" size=${14} />Person step</button>`}
+      ${list.length < 10 && (s.branches || []).length > 0 && html`<button type="button" class="btn" onClick=${() => put([...list, { kind: 'wait', on: s.branch }])}><${Icon} name="clock" size=${14} />Wait step</button>`}
       ${agent && !s.workers[state.id] && html`<span class="c-trouble">The agent step needs an agent</span>`}
     </div>
     <label class="lab" style="margin-top:10px"><span>${list.some((step) => step.kind === 'person') ? 'When a step fails, or a person says no, the ticket goes back to' : 'When a step fails, the ticket goes back to'}</span><select class="field" style="width:220px" value=${spec.back} onChange=${(e) => change(flowOps.back(s, state.id, e.target.value))}>${earlier.map((x) => html`<option value=${x.id}>${x.title}</option>`)}</select></label>
