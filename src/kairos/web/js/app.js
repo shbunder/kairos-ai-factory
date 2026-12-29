@@ -75,7 +75,7 @@ function App() {
   const rules = inProject && project && mayRule(project);
   const stopTalking = () => { setChat(false); go(withChat(here, false), false, true); };
   const toggle = () => { if (talking) stopTalking(); else if (rules) go(withChat(here, true)); };
-  const brought = (useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens']).data || []).filter((one) => !one.standard);
+  const brought = (useData(project ? `projects/${project.id}/screens` : null, project?.id, ['screens', 'tickets']).data || []).filter((one) => !one.standard);
 
   // The saved switch is only what the hub holds: a device that never turned on under this build, or that the hub
   // dropped, is switched off here, so the page gives its own notice instead. Asked at each look at the page. Only a
