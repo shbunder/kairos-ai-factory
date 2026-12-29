@@ -221,3 +221,33 @@ def test_a_hook_file_that_is_a_link_is_refused(judge: Callable[..., str], tmp_pa
     (tmp_path / 'judged' / 'tools').mkdir()
     (tmp_path / 'judged' / GUARD).symlink_to('real.sh')
     assert f'uses {GUARD}, which is a link' in judge({SETTINGS: MAIN[SETTINGS]}, {})
+
+
+def test_a_file_named_through_a_linked_folder_is_refused(judge: Callable[..., str], tmp_path: Path) -> None:
+    (tmp_path / 'judged' / 'l').symlink_to('r')
+    files = {SETTINGS: hook('grep -qf "$CLAUDE_PROJECT_DIR"/l/allowed.txt'), 'r/allowed.txt': 'a\n'}
+    assert 'uses l, which is a link' in judge(files, {'r/allowed.txt': 'b\n'})
+
+
+def test_a_name_with_a_space_in_single_quotes_is_compared_too(judge: Callable[..., str]) -> None:
+    files = {SETTINGS: hook("grep -qf 'r/allowed words.txt'"), 'r/allowed words.txt': 'a\n'}
+    assert 'uses r/allowed words.txt, which is' in judge(files, {'r/allowed words.txt': 'b\n'})
+
+
+@pytest.mark.parametrize('command', [
+    'grep -r x "$CLAUDE_PROJECT_DIR"', 'grep -r x .', 'cat "$CLAUDE_PROJECT_DIR"/', 'grep -r x ./',
+    'grep -r x ${CLAUDE_PROJECT_DIR}', 'jq . "$CLAUDE_PROJECT_DIR"',
+])  # fmt: skip
+def test_a_hook_that_reads_the_whole_project_is_refused(judge: Callable[..., str], command: str) -> None:
+    assert 'the whole folder' in judge({**MAIN, SETTINGS: hook(command)}, {})
+
+
+@pytest.mark.parametrize('command', [
+    "jq . | head -3", "jq -r . | head -3", '[ -d "$CLAUDE_PROJECT_DIR" ] && exit 0', 'f () { true; }; f',
+])  # fmt: skip
+def test_a_look_at_the_project_folder_itself_is_let_through(judge: Callable[..., str], command: str) -> None:
+    assert judge({**MAIN, SETTINGS: hook(command)}, {'src/new.py': 'x'}) == ''
+
+
+def test_a_function_defined_after_a_command_of_its_name_hides_nothing(judge: Callable[..., str]) -> None:
+    assert 'starts make' in judge({SETTINGS: hook('make; make () { true; }')}, {})

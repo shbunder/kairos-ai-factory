@@ -7,7 +7,8 @@ file its hooks use, are as main has them.
 A hook is a shell command, and may start another file, which may start another. They are followed as far as
 they can be told: a small part of the shell, with programs that start nothing themselves (HARMLESS). Anything
 outside that is refused, never guessed: a new thing in the settings, `make`, a script in another language,
-a path put together while it runs. This finds a change that nobody meant to run unseen. It is no wall against
+a path put together while it runs, the whole project folder given to a program that may read it,
+a file named through a link. This finds a change that nobody meant to run unseen. It is no wall against
 settings on main that mean to hide what they start: those the owner accepted.
 """
 
@@ -36,6 +37,9 @@ BEFORE_A_COMMAND = {'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'done'
 RUNS_A_FILE = {'sh', 'bash', '.', 'source'}
 SHELL = re.compile(r'#!\s*(/usr/bin/env |/usr/bin/|/bin/)(ba|da)?sh( -[eux]+)?\s*')
 PROJECT = re.compile(r'\$(CLAUDE_PROJECT_DIR\b|\{CLAUDE_PROJECT_DIR\})/')
+WHOLE = re.compile(r'\$(CLAUDE_PROJECT_DIR|\{CLAUDE_PROJECT_DIR\})')
+# Programs that may be given the whole project folder: they read none of its files. `jq .` is no folder.
+LOOK_AT_A_FOLDER = {'[', 'test', 'echo', 'printf', 'dirname', 'basename', 'mkdir', 'touch'}
 GIVEN = re.compile(r'(\w+)=(.*)', re.DOTALL)
 # One piece of a shell text. What does not fit, such as a backtick, a `$(` between quotes, a wildcard or a
 # text that follows (`<<`), cannot be told. A `#` in the middle of a word begins no comment.
@@ -102,8 +106,9 @@ def _changed(git: Git, main: str) -> list[str]:
 class _Hooks:
     def __init__(self, git: Git, base: str, here: dict[str, str], changed: list[str]) -> None:
         self.git, self.base, self.here = git, base, here
-        # A link may lead to a file that did change, so it counts as one.
-        self.other = [*changed, *(path for path, kind in here.items() if kind == 'link')]
+        # A link may lead to a file that did change, so it counts as one, and so does a file under it.
+        self.links = [path for path, kind in here.items() if kind == 'link']
+        self.other = [*changed, *self.links]
         self.read: set[str] = set()
 
     def settings(self, path: str) -> None:
@@ -120,10 +125,13 @@ class _Hooks:
     def shell(self, text: str, where: str) -> None:
         """Follows a shell text: each command in it starts nothing of the repository, or a file as on main."""
         pieces = list(_pieces(text, where))
-        own = {word for (_, word), (_, mark), (_, end) in zip(pieces, pieces[1:], pieces[2:], strict=False)
-               if (mark, end) == ('(', ')')}  # fmt: skip
+        # A function counts from where it is defined: before that, its name is a program of the machine.
+        own: set[str] = set()
         begins, runs, after = True, False, False  # a command begins; the next word is a file it runs; `>`
-        for kind, word in pieces:
+        command = ''  # the first word of the command this word belongs to
+        for at, (kind, word) in enumerate(pieces):
+            if kind == 'word' and [mark for _, mark in pieces[at + 1 : at + 3]] == ['(', ')']:
+                own.add(word)
             if kind == 'mark':
                 if runs:
                     raise Untold(f'{where} starts a shell, and what that reads cannot be told')
@@ -131,7 +139,8 @@ class _Hooks:
             elif kind == 'to':
                 after = True
             else:
-                self._same(word, where)
+                command, given_to = _given_to(word, begins and not after and not runs, command)
+                self._same(word, where, given_to)
                 if after:
                     after = False
                 elif runs:
@@ -175,24 +184,45 @@ class _Hooks:
             raise Untold(f'{path}, which a hook starts, is no shell script, so what it uses cannot be told')
         self.shell(text, path)
 
-    def _same(self, word: str, where: str) -> None:
+    def _same(self, word: str, where: str, command: str | None) -> None:
         """Nothing this word may name is other than on main. A hook runs in any folder, so a name counts for
-        each path that has it, whole or in part."""
-        if word.startswith("'") and re.search(r'\s', word):
-            return  # words for a person or a program, such as those of jq
+        each path that has it, whole or in part. `command`: the program the word is given to; None when the
+        word is that program."""
+        # Words for a person or a program, such as those of jq: no name to follow, but maybe one to compare.
+        loose = word.startswith("'") and re.search(r'\s', word)
         plain = _bare(word)
-        for name in {plain, plain.partition('=')[2]}:
-            rest = PROJECT.sub('', name, count=1) if PROJECT.match(name) else name
-            if '/' in name and '$' in rest and not re.search(r'\s', rest):
+        for name in filter(None, {plain, plain.partition('=')[2]}):
+            project = PROJECT.match(name) or WHOLE.fullmatch(name)
+            rest = PROJECT.sub('', name, count=1) if PROJECT.match(name) else '' if project else name
+            if not loose and '/' in name and '$' in rest and not re.search(r'\s', rest):
                 raise Untold(f'{where} puts the name {word[:200]} together while it runs')
             path = str(PurePosixPath(rest)).strip('/')
-            if '..' in PurePosixPath(rest).parts:
+            if not loose and '..' in PurePosixPath(rest).parts:
                 raise Untold(f'{where} names {word[:200]}, which cannot be followed')
             if path in ('', '.'):
+                looks = command in LOOK_AT_A_FOLDER or (command == 'jq' and not project)
+                if command is not None and not looks:
+                    raise Untold(
+                        f'{where} gives {word[:200]}, the whole folder, so any file of it may be used'
+                    )
                 continue
             for other in self.other:
                 if f'/{path}/' in f'/{other}/':
                     raise Untold(f'{where} uses {other}, which is a link or not as {self.base} has it')
+            parts = path.split('/')
+            for link in self.links:
+                if any(f'/{link}/'.endswith(f'/{"/".join(parts[:end])}/') for end in range(1, len(parts))):
+                    raise Untold(f'{where} uses {link}, which is a link')
+
+
+def _given_to(word: str, first: bool, command: str) -> tuple[str, str | None]:
+    """The first word of the command a word belongs to, and the program the word is given to: None when the
+    word is that program."""
+    if GIVEN.fullmatch(word):
+        return command, '='  # a name such as x=.: what uses it is not known yet
+    if first:
+        return (command if word in BEFORE_A_COMMAND else word), None
+    return command, command
 
 
 def _commands(settings: Any) -> Iterator[str]:

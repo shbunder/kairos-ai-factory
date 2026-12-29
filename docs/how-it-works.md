@@ -208,10 +208,12 @@ Its details are at the top of `src/kairos/runner/agents/claude_cloud.py`.
 **A project with its own Claude settings** (`.claude/settings*.json`) can work in Claude's cloud while those settings
 are the accepted ones. The cloud loads them and runs the commands they name as hooks, so a branch goes there only when
 its settings, and every file its hooks use, are the same as on the project's main branch now. A branch that changes,
-adds or removes a settings file, or changes a file a hook uses, is refused, and so is one that is behind such a change
-of main. Kairos follows a hook from file to file. It can do that only for shell scripts of the repository, named from
-`"$CLAUDE_PROJECT_DIR"/`, that use simple commands such as `echo`, `grep` and `jq`. Where it cannot tell which files a
-hook uses, the start is refused: a hook that runs `make`, `git`, `uv` or Python, that has `$(` between quotes, or
+adds or removes a settings file, or changes a file a hook uses, is refused, as is a hook that names a file through a
+link, and a branch that is behind such a change of main. Kairos follows a hook from file to file. It can do that only
+for shell scripts of the repository, named from `"$CLAUDE_PROJECT_DIR"/`, that use simple commands such as `echo`,
+`grep` and `jq`. Where it cannot tell which files a hook uses, the start is refused: a hook that runs `make`, `git`,
+`uv` or Python, that has `$(` between quotes, that gives a program such as `grep` the whole project folder (`.` or
+`"$CLAUDE_PROJECT_DIR"`; `jq .` reads no folder), or
 settings with more that may start something, such as `env`, a status line or a plugin. Each refusal says why on the
 ticket, and before it nothing is pushed. It counts as a start that failed there: after two, the ticket goes to a machine,
 where no hook of the project runs. A machine too starts no branch that changed `.claude` in a way that could run
