@@ -284,6 +284,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             commands.settle_moves,  # a line's command that moves a branch: judged once a machine has looked
             schedule.start,  # again: a line that waited for a review or a build that has just started
             floor_board.tell_stuck,  # before the news of the round: what only the orchestrator starts wakes
+            floor_board.tell_named,  # its questions are answered, and it stands in the owner's name
             floor_board.tell_silent,  # a session at work that says nothing, or whose machine went off
             floor_board.tell_held,  # a ticket that waits for the orchestrator says what holds it back
             floor_board.tell_idle,  # the page says why nothing stands at work, and nothing is asked

@@ -63,6 +63,7 @@ TOLD_AN_HOUR = 20  # and not more often than this
 NEWS = (
     'new', 'move', 'assign', 'start', 'stop', 'end', 'left', 'trouble', 'comment', 'unproven', 'ask',
     'decision', 'nobody', 'missing', 'area_needs', 'stuck', 'on_main', 'silent', 'gone', 'silenced',
+    'named',
 )  # fmt: skip
 
 
@@ -816,7 +817,10 @@ def _news(store: Store, project: str, after: int) -> list[Row]:
 
 
 # What needs the orchestrator, whoever did it.
-WAKES = ('new', 'left', 'trouble', 'unproven', 'nobody', 'area_needs', 'stuck', 'on_main', 'silent', 'gone')
+WAKES = (
+    'new', 'left', 'trouble', 'unproven', 'nobody', 'area_needs', 'stuck', 'on_main', 'silent', 'gone',
+    'named',
+)  # fmt: skip
 
 
 COURSE = ('start', 'stop', 'end')  # of a session: no news that wakes, whoever started or stopped it

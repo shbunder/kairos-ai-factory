@@ -32,12 +32,15 @@ a machine has looked at the server after it ended (`settle`). A command that cou
 the rules of a session that could not run: after 1, 5 and 15 minutes, three times at most; then it is handed
 to the orchestrator as a third failure is (`_hand_over`).
 
+An open question to the owner about the ticket holds its next command, as it holds a session (holds.py). A
+command that runs already goes on.
+
 Nothing here runs anything: the machine runs the command, and this module decides from what it reports.
 """
 
 from typing import Any
 
-from kairos import asks, hearing, needs, projects, shares, tickets, tickets_move
+from kairos import asks, hearing, holds, needs, projects, shares, tickets, tickets_move
 from kairos.errors import Refused
 from kairos.floor import commands, groups, looks
 from kairos.floor.machines import machine_name, one_machine
@@ -173,8 +176,10 @@ def _command_turn(
         others = groups.others(mine[0]['payload'], key)
         together = f', together with {groups.said(others)},' if others else ''
         return f'Its command{together} {_doing(store, mine[0])}.', None
-    if current['where'] == 'ticket' and not ticket['branch']:
-        return 'It has no branch, so its command has nothing to run in.', None
+    numbers = holds.holding(store, one['id']).get(key)
+    if numbers or (current['where'] == 'ticket' and not ticket['branch']):
+        no_branch = 'It has no branch, so its command has nothing to run in.'
+        return holds.waits(key, numbers) if numbers else no_branch, None
     if current['one_at_a_time'] and open_:
         return (
             f'{key} waits for {groups.said(groups.keys_of(open_[0]["payload"]))}, whose command'
@@ -420,6 +425,11 @@ def _open(store: Store, project: str, state: str) -> list[Row]:
         for row in rows
         if row['payload'].get('project') == project and row['payload'].get('state') == state
     ]
+
+
+def runs_now(store: Store, project: str, key: str, state: str) -> bool:
+    """Whether a command of the ticket's phase is open for it."""
+    return any(key in groups.keys_of(row['payload']) for row in _open(store, project, state))
 
 
 def _pending(store: Store) -> list[Row]:

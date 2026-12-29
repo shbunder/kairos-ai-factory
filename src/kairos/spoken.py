@@ -45,6 +45,10 @@ SAYS = {
     ' the ticket so that it can start. Say so to the owner if unsure',
     'on_main': 'has a built ticket whose work is on the main branch already, as the machines see it. Close'
     ' it, with one sentence on how it was proven, or say to the owner why not',
+    'named': 'has a ticket in the name of the owner, and every question about it is answered. No agent starts'
+    ' on it as long as that name is there. When nothing else is asked of the owner, take the name off: the'
+    ' tool `edit_ticket` with an empty `assignee`. Is it for something only the owner can do, leave it.'
+    ' A name that a person put there only a person takes off: then say so to the owner',
     'silent': 'has a session at work that said nothing for 45 minutes. It may hang, or run a long command:'
     ' the words say which. Being named changes nothing by itself: stop it with `stop_session`, or send it a'
     ' message with `message_session`. Say so to the owner if unsure',

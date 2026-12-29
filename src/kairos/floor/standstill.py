@@ -26,7 +26,7 @@ The rules are these, in plain code: no model.
 import re
 from datetime import datetime
 
-from kairos import needs, projects, shares, tickets
+from kairos import holds, needs, projects, shares, tickets
 from kairos.floor import board as floor_board
 from kairos.floor import phases
 from kairos.floor.machines import could_call, machines
@@ -200,15 +200,7 @@ def _trace(ticket: Row, stuck: Row) -> str:
 def _asks_owner(store: Store, project: str, key: str, but: str = '') -> bool:
     """Whether a question or a permission about this ticket waits for the owner. News that is only to be seen
     asks nothing. `but`: a question that is not counted."""
-    return any(
-        row['options'] != ['Seen'] and row['id'] != but
-        for row in store.all(
-            'SELECT id, options FROM asks WHERE project = ? AND ticket = ? AND answered IS NULL'
-            " AND kind IN ('question', 'permission')",
-            project,
-            key,
-        )
-    )
+    return any(row['id'] != but for row in holds.open_about(store, project, key))
 
 
 def _root(here: Scene, ticket: Row) -> str:

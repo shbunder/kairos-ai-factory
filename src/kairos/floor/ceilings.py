@@ -1,6 +1,6 @@
 """The limits on sessions: per day, per ticket, and what a session has used up."""
 
-from kairos import asks, decisions, projects, tickets
+from kairos import asks, decisions, holds, projects, tickets
 from kairos.errors import Refused
 from kairos.floor.rules import RAISE_TICKET, TAKE_UP, _takes_up
 from kairos.floor.scene import _day_full, _ticket_full
@@ -42,6 +42,10 @@ def _check_day(store: Store, project: str) -> None:
 
 
 def _check_room(store: Store, who: Who, one: Row) -> None:
+    """Waking a session is a start on its ticket, which an open question may hold (holds.py). That is no
+    reason of `room_reason`: an answer that wakes nobody for it is kept, not taken back."""
+    if numbers := holds.holding(store, one['project']).get(one['ticket'] or ''):
+        raise Refused(holds.waits(one['ticket'], numbers), 409)
     if why := room_reason(store, who, one):
         raise Refused(why, 409)
 

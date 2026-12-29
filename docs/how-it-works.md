@@ -137,6 +137,21 @@ it says so and waits for a tap. When no session waits for an answer any more, th
 owner presses *Put away*; the question and its answer stay in the project's history.
 Where another device still shows that card, it says that it was put away and waits for a tap, as every ended question does.
 
+**An open question holds its ticket, and the last answer frees it** (`src/kairos/holds.py`). While a question to the
+owner about a ticket is open and no session has that ticket, Kairos starts no session on it, by itself or with
+`start_session`, wakes none that is over, and starts no command of its phase; the board names the question by its
+number. When the last such question is answered, the ticket is free for whoever is next, and nobody has to touch it. A
+session at work, or waiting for its own answer, has the ticket and goes on as before, and so does a command that runs.
+A question about a look holds in the same way, so no review starts before the answer. News that only wants *Seen* holds
+nothing. What Kairos itself asks, such as the yes to a landing or *Go on* for a ticket at its most, holds only what its
+own rule says.
+
+So a question is enough, and a person's name on a ticket is for something only that person can do. The orchestrator is
+refused when it puts a person's name on a ticket that a question holds. When every question about a ticket in the
+owner's name is answered, the orchestrator is told so once (`tell_named` in `src/kairos/floor/board.py`): Kairos never
+takes the name off by itself. The orchestrator may then take it off, but only a name that a session put there; one that
+a person put there only a person takes off (`may_take_off`).
+
 **A question about a look** (`look` of `ask_owner`) has one to four pictures, each at most 1 MB, with a name and a sentence
 for who cannot see it; without one it is refused (`src/kairos/pictures.py`). A session puts a picture in with
 `upload_address`, as it does for a page. The answers are always *Looks good*, or *Change something* with words. The
@@ -654,6 +669,7 @@ A project with open tickets, and nothing at work or asked of the owner, says on 
 | Where a session goes | `src/kairos/floor/place.py`, `src/kairos/needs.py` |
 | What the orchestrator hears | `src/kairos/spoken.py`, `src/kairos/floor/orchestrator.py`, `src/kairos/hearing.py` |
 | Limits on sessions | `src/kairos/floor/ceilings.py`, `src/kairos/floor/handout.py` |
+| What an open question holds | `src/kairos/holds.py` |
 | What the card of a question shows | `src/kairos/asks.py`, `src/kairos/pictures.py`, `src/kairos/floor/cards.py`, `src/kairos/web/js/asks.js` |
 | Who may do what | `src/kairos/who.py`, `src/kairos/docs.py` |
 | What a session gets | `src/kairos/runner/config.py`, `src/kairos/runner/workspace.py` |
