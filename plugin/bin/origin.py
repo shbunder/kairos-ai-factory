@@ -27,13 +27,15 @@ def nameless(address: str) -> str:
     return f'{way[1]}://{rest}' if way else rest if at else plain
 
 
-def git(folder: str, *words: str) -> str:
+def git(folder: str, *words: str, wait: float = 3) -> str:
+    """What git answers, or nothing when it takes longer than `wait` seconds. A session waits for start.py, so
+    the limit is short; a program that holds nobody up gives more."""
     try:
-        done = subprocess.run(['git', '-C', folder, *words], capture_output=True, text=True, timeout=3)
+        done = subprocess.run(['git', '-C', folder, *words], capture_output=True, text=True, timeout=wait)
         return done.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ''
 
 
-def origin(folder: str) -> str:
-    return nameless(git(folder, 'remote', 'get-url', 'origin'))
+def origin(folder: str, wait: float = 3) -> str:
+    return nameless(git(folder, 'remote', 'get-url', 'origin', wait=wait))

@@ -420,13 +420,14 @@ def address(store: Store, tmp_path: Path) -> Generator[str]:
 def patient_plugin(folder: Path) -> Path:
     """The plugin's programs, copied into this new folder, with one difference: the 3 seconds that git, and
     the hub at a session's start, have to answer are PATIENT here. In the plugin they stay: they keep a
-    person's session from being held up. On a busy machine git can take longer, and then the plugin sends no
-    address (KAI-361)."""
+    person's session from being held up. On a busy machine git can take longer, and then the start of a
+    session says nothing (KAI-361)."""
     shutil.copytree(Path(__file__).parents[1] / 'plugin' / 'bin', folder)
-    for name in ('origin.py', 'start.py'):
+    for name, limit, times in (('origin.py', 'wait: float = ', 2), ('start.py', 'timeout=', 1)):
         text = (folder / name).read_text()
-        assert text.count('timeout=3)') == 1, f'{name} has another limit than the one that is lengthened here'
-        (folder / name).write_text(text.replace('timeout=3)', f'timeout={PATIENT})'))
+        found = text.count(f'{limit}3)')
+        assert found == times, f'{name} has another limit than the one that is lengthened here'
+        (folder / name).write_text(text.replace(f'{limit}3)', f'{limit}{PATIENT})'))
     return folder
 
 
