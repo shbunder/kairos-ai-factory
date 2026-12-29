@@ -18,8 +18,22 @@ dependencies = [
 kairos = "kairos.cli:main"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
+
+[tool.uv]
+# The build backend and what it needs, each at one version: uv.lock does not hold them, and without these uv would
+# take whatever PyPI serves. They carry no hash: uv.lock keeps build constraints without one, so `uv sync --locked`
+# trusts no hash given here (uv 0.14.0).
+build-constraint-dependencies = [
+    "hatchling==1.33.0",
+    "editables==0.6",
+    "packaging==26.4",
+    "pathspec==1.1.1",
+    "pluggy==1.7.0",
+    "tomlkit==0.15.3",
+    "trove-classifiers==2026.9.21.13",
+]
 
 [tool.hatch.version]
 source = "code"
