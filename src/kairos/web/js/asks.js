@@ -118,10 +118,14 @@ export function Cards({ hold, news, answered, names = {}, owner, asked, children
   // A card that a tap brought up is seen from its top, and the keyboard goes along. It hangs on the tap's own
   // draw: an effect of the draw before may run only now, while the card is not there yet.
   useEffect(() => { if (taps) focusOn(box.current, 'article.ask'); }, [taps]);
+  // The question of the address comes up once. After that the arrows and Later go on from it: the address still
+  // names it, and would pull them back.
+  const opened = useRef(null);
   useEffect(() => {
-    if (!asked) return;
+    if (!asked || opened.current === asked) return;
     const one = list.find((a) => a.id === asked);
-    if (one && shown?.id !== asked) { hold.choose(one); return; }
+    if (shown?.id !== asked) { if (one) hold.choose(one); return; }
+    opened.current = asked;
     focusOn(box.current, `[data-ask="${CSS.escape(asked)}"]`);
   }, [asked, shown?.id === asked]);
   const by = (then) => (...given) => { setTaps((n) => n + 1); setAll(false); then(...given); };
