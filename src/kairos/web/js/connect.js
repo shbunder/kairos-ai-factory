@@ -7,10 +7,11 @@ const KAIROS = 'git+https://github.com/shbunder/kairos-ai-factory';
 const SLUG = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
 // One computer: for work, for its person's own Claude sessions, or both. Each key is made once and shown once,
-// in the order the command asks for them: the machine's first, then the one for Claude Code.
-export function NewKey({ owner, close }) {
+// in the order the command asks for them: the machine's first, then the one for Claude Code. `forWork`: whether the
+// choice that Kairos may start work there begins as on.
+export function NewKey({ owner, close, forWork = true }) {
   const [name, set] = useState('');
-  const [work, setWork] = useState(true);
+  const [work, setWork] = useState(forWork);
   const [own, setOwn] = useState(true);
   const [made, setMade] = useState(null); // { address, work, own, machine, agent }; a key that is not wanted stays ''
   const [trouble, setTrouble] = useState('');

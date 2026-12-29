@@ -19,6 +19,8 @@ import { Field } from './field.js';
 import { faceOf } from './face.js';
 import { Cards, useDeck } from './asks.js';
 
+// The look of the device, for who chose no other.
+const DARK = matchMedia('(prefers-color-scheme: dark)');
 
 function Door({ enter, why }) {
   const [key, set] = useState('');
@@ -62,7 +64,7 @@ function App() {
   const { at, here, talking, asked } = useAddress();
   const [live, setLive] = useState(true);
   const [newer, setNewer] = useState(false);
-  const [look, setLook] = remembered('look', { theme: 'dark', right: false, notify: false });
+  const [look, setLook] = remembered('look', { theme: 'device', right: false, notify: false });
   const [chat, setChat] = remembered('chat', innerWidth > 1180);
   const [last, setLast] = remembered('project', null);
   const [width, setWidth] = remembered('chat-width', 380);
@@ -95,7 +97,9 @@ function App() {
   useEffect(() => listen(setLive, (version) => setNewer(isNewer(version))), []);
   const instead = overview && moved(here, rules); // an address of a page that is part of another one now
   useLayoutEffect(() => { if (instead) go(instead, true, true); }, [instead]);
-  document.documentElement.dataset.theme = look.theme; // before what is drawn below, which reads it
+  const [dark, setDark] = useState(DARK.matches);
+  useEffect(() => { const turned = () => setDark(DARK.matches); DARK.addEventListener('change', turned); return () => DARK.removeEventListener('change', turned); }, []);
+  document.documentElement.dataset.theme = look.theme !== 'device' ? look.theme : dark ? 'dark' : 'light'; // before what is drawn below, which reads it
   useEffect(() => { if (at[0] === 'p' && at[1] !== last) setLast(at[1]); }, [at[1]]);
   useEffect(() => { const key = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); setFinding((on) => !on); } if ((e.metaKey || e.ctrlKey) && e.key === 'j') { e.preventDefault(); toggle(); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [here, rules]);
   // The address says that the chat is open. A wide page opens it again, in each project you come to.
@@ -122,14 +126,14 @@ function App() {
   const shared = { project, overview, part, sessions: mine, asks };
   const links = at[2] === 'screens' && part[0] === 'links'; // they stand at the end of the list of Documents
   const docs = project && html`<${Docs} key=${`docs ${id}`} ...${shared} part=${links ? [] : part} links=${links} />`;
-  const page = !inProject ? (at[0] === 'settings' ? html`<${Settings} overview=${overview} look=${look} setLook=${setLook} />` : html`<${Home} overview=${overview} />`)
+  const page = !inProject ? (at[0] === 'settings' ? html`<${Settings} overview=${overview} look=${look} setLook=${setLook} part=${at[1]} />` : html`<${Home} overview=${overview} />`)
     : instead ? null : !project ? html`<${Problem} error=${new Error(`There is no project ${id}.`)} />`
     : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, docs, history: html`<${History} key=${`${id}/${part[0]}`} project=${project} part=${part[0]} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} part=${part[0]} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: links ? docs : html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
   const key = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl ';
   const wanted = rules && orchestratorNow({ sessions: mine, asks, on: true }).state === 'waiting';
 
   const { face, line } = faceOf({ live, home: !at.length, asks: waiting, projects: overview.projects, machines: overview.machines });
-  const field = html`<${Field} face=${face} line=${line} open=${finding} set=${setFinding} project=${inProject ? project : null} projects=${overview.projects} screens=${inProject ? brought : []} />`;
+  const field = html`<${Field} face=${face} line=${line} open=${finding} set=${setFinding} project=${inProject ? project : null} projects=${overview.projects} screens=${inProject ? brought : []} owner=${overview.me.owner} />`;
   const talk = rules && html`<button type="button" class="word ${talking ? 'on' : ''}" aria-pressed=${String(!!talking)} title=${`${talking ? 'Close' : 'Open'} the talk with the orchestrator (${key}J)`} onClick=${toggle}>Talk${!talking && wanted && html`<span class="dot waiting"></span>`}</button>`;
 
   return html`<div class="frame ${look.right ? 'right' : ''}">

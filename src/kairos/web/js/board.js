@@ -73,7 +73,7 @@ export function Board({ project, part, sessions, asks, overview }) {
     return () => removeEventListener('keydown', key);
   }, []);
   useEffect(() => {
-    if (moving.current) document.querySelector(`.tiers [data-key="${moving.current}"]`)?.focus({ preventScroll: false });
+    if (moving.current) [...document.querySelectorAll('.tiers [data-key]')].find((row) => row.dataset.key === moving.current)?.focus();
   }, [tickets]);
 
   if (error && !tickets) return html`<${Problem} error=${error} />`;
