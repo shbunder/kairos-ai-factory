@@ -40,7 +40,7 @@ export function You({ overview, look, setLook }) {
       ${overview.machines.length ? html`<${Machines} machines=${overview.machines} sessions=${away} kairos=${owner && overview.version} />` : html`<p class="dim">Work happens on your own machines, under your own Claude sign-in. Each one calls the factory; the factory never calls a machine.</p>`}
       ${owner && rooms && html`<${OutsidePlaces} machines=${overview.machines} places=${overview.outside_places} says=${outsideWords(away).trim()} />`}
       ${!(owner && rooms) && outside && html`<p class="dim">${outside}</p>`}
-      ${owner && overview.version && html`<p class="dim">The factory runs Kairos ${overview.version}. A machine gets work only with that same version.</p>`}
+      ${owner && overview.version && html`<p class="dim">The factory runs Kairos ${overview.version}. A machine with another version gets work too, as long as the two understand each other. When they do not, the machine says so here, with what to do.</p>`}
       ${owner && html`<button type="button" class="btn add-set" onClick=${() => setMaking(true)}>Connect a computer</button>`}<//>`}
     ${overview.plans?.length > 0 && html`<${Part} title=${overview.plans.length > 1 ? 'Claude plans' : 'Claude plan'}><${Plans} plans=${overview.plans} /><//>`}
     ${making && html`<${NewKey} owner=${owner} close=${() => setMaking(false)} />`}`;
