@@ -105,6 +105,16 @@ def by_state(settings: Row, ticket: Row) -> str:
     return settings['workers'].get(ticket['state'], '')
 
 
+FALLBACK = 'builder'  # who starts on a ticket whose state names no agent
+
+
+def ready_without_agent(settings: Row) -> str:
+    """The state Kairos starts new work from, the last of the backlog, when the project names no agent for it:
+    there Kairos starts the fallback. '' when it names one."""
+    last = next((s['id'] for s in reversed(settings['states']) if s['column'] == 'backlog'), '')
+    return '' if settings['workers'].get(last) else last
+
+
 def who_is(store: Store, settings: Row, session: Row | None) -> Row:
     """Whose session this is. One opened by hand is of the person whose key it has; as long as that is not
     known, it counts as the owner's."""
