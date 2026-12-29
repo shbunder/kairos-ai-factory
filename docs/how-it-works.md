@@ -573,7 +573,9 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   given the last one and its commit, and looks at what changed since. After the third failed review none starts by
   itself: that is the third failure of its phase (`src/kairos/floor/checks.py`).
 - **Each command step** runs on a machine of its own, with the exact commit the step before it passed on: the runner
-  checks that commit out, so the next machine judges what the last one did.
+  checks that commit out, so the next machine judges what the last one did. A command in a fresh copy of another
+  branch runs that branch as it is: its result counts for the commit the step before passed on, and a newer commit
+  of the ticket's branch makes it void.
 - **Could not run**: tried again after 1, 5 and 15 minutes, three times at most; then it is handed to the
   orchestrator as a third failure is, and the owner is asked after half an hour. A choice starts the count again.
 - **Where it runs**: in the ticket's branch, or in a fresh copy of the branch the phase names. In a fresh copy the
@@ -609,8 +611,8 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   that number, and never waits for more: one ticket alone starts at once. With 1 each ticket has a run of its own. A
   command in the ticket's own branch always takes one.
   - **One machine** must have what all of them need. A ticket for which there is none is left out and has a run of its
-    own, so tickets that need different machines are never in one group. So does a ticket without a branch, and one
-    whose command runs on the exact commit that a step before it passed.
+    own, so tickets that need different machines are never in one group. So does a ticket without a branch. One that
+    a step before passed on, such as a builder in the same phase, does join.
   - **The command gets** all the tickets in `KAIROS_TICKETS` and all the branches in `KAIROS_BRANCHES`, separated by
     spaces, and skips a branch that landed already. `KAIROS_COMMIT` is the commit of its fresh copy.
   - **It succeeded**: each ticket is judged by itself, on its own branch, and goes on.

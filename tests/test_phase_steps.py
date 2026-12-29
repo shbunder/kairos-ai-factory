@@ -313,3 +313,70 @@ def test_a_pass_of_a_step_the_ticket_has_left_is_void(store: Store, project: str
         a['text'] for a in store.all("SELECT text FROM activity WHERE ticket = 'T-1' AND kind = 'comment'")
     ]
     assert any('void' in text for text in said)
+
+
+FRESH = {**COMMAND, 'where': 'fresh', 'branch': 'main'}
+
+
+def _built_on(store: Store, key: str, commit: str, steps: list[dict[str, object]]) -> None:
+    """The ticket's agent step passed on `commit`; the command after it in the same phase comes next."""
+    _flow(store, {'building': {'steps': steps, 'back': 'building'}, 'checking': FLOW['checking']})
+    _ticket(store, key)
+    _head(store, 'box', f'story/{key}', commit)
+    _hand_in(store, key, 'success', 'It is built.')
+    assert _progress(store, key)['at'] == 1
+
+
+def test_a_command_in_a_fresh_copy_after_an_agent_step_runs_the_branch_it_names_not_the_tickets_commit(
+    store: Store, project: str
+) -> None:
+    """Its script is that of main: the job carries no commit of the ticket for the machine to check out
+    over the fresh copy. What it judges is the commit the agent passed on (KAI-402)."""
+    _machine(store, 'box', BOX)
+    _built_on(store, 'T-1', 'c1', [AGENT, FRESH])
+    phases.tick(store)
+    (job,) = _command_jobs(store)
+    assert job['payload']['ref'] == 'main' and job['payload']['commit'] == ''
+    assert job['payload']['head'] == 'c1'
+    _finish(store, 'box', 'success', 'm1')  # the commit of main it ran on
+    assert _state(store, 'T-1') == 'checking'
+
+
+def test_a_command_in_a_fresh_copy_counts_only_for_the_commit_the_agent_passed_on(
+    store: Store, project: str
+) -> None:
+    _machine(store, 'box', BOX)
+    _built_on(store, 'T-1', 'c1', [AGENT, FRESH])
+    phases.tick(store)
+    _head(store, 'box', 'story/T-1', 'c2')  # a newer commit while it runs
+    _finish(store, 'box', 'success', 'm1')
+    assert _state(store, 'T-1') == 'building'  # c2 was not judged
+    assert _progress(store, 'T-1')['at'] == 0
+
+
+def test_a_command_in_the_tickets_branch_after_an_agent_step_runs_on_the_commit_that_passed(
+    store: Store, project: str
+) -> None:
+    _machine(store, 'box', BOX)
+    _built_on(store, 'T-1', 'c1', [AGENT, COMMAND])
+    phases.tick(store)
+    (job,) = _command_jobs(store)
+    assert job['payload']['ref'] == 'story/T-1' and job['payload']['commit'] == 'c1'
+
+
+def test_tickets_whose_agent_step_passed_share_the_run_of_a_command_in_a_fresh_copy(
+    store: Store, project: str
+) -> None:
+    """A landing after an agent step in the same phase shares its run, as KAI-364 made it (KAI-402)."""
+    _machine(store, 'box', BOX)
+    _built_on(store, 'T-1', 'c1', [AGENT, FRESH])
+    _ticket(store, 'T-2')
+    _head(store, 'box', 'story/T-2', 'd1')
+    _hand_in(store, 'T-2', 'success', 'It is built.')
+    phases.tick(store)
+    (job,) = _command_jobs(store)
+    assert job['payload']['tickets'] == 'T-1 T-2' and job['payload']['commit'] == ''
+    heads = {each['ticket']: each['head'] for each in job['payload']['group']}
+    assert heads == {'T-1': 'c1', 'T-2': 'd1'}
+    _finish(store, 'box', 'success', 'm1')
+    assert _state(store, 'T-1') == 'checking' and _state(store, 'T-2') == 'checking'
