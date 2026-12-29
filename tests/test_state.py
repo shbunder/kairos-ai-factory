@@ -4,6 +4,7 @@ Kairos started that somebody answers where the app shows it."""
 import contextlib
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -17,7 +18,7 @@ from typing import Any
 from urllib.parse import unquote
 
 import pytest
-from conftest import AGENT, Floor, Hub, People, git, patient_plugin, until
+from conftest import AGENT, PATIENT, Floor, Hub, People, git, patient_plugin, until
 from test_behind import bearer, theirs
 from test_places import BOX, answer, begin, jobs, may_it, state
 
@@ -197,6 +198,17 @@ class Hook:
         fresh.write_text(json.dumps([one] if status else []))
         fresh.replace(self.list)
 
+    def slow_git(self, seconds: float) -> None:
+        """From here on the plugin is as it ships, with its own limits, and git takes this long to answer."""
+        shutil.copytree(PLUGIN / 'bin', self.plugin, dirs_exist_ok=True)
+        slow = self.folder.parent / 'bin' / 'git'
+        real = shutil.which('git')
+        slow.write_text(
+            f'#!{sys.executable}\nimport os, sys, time\n'
+            f'time.sleep({seconds})\nos.execv({real!r}, [{real!r}, *sys.argv[1:]])\n'
+        )
+        slow.chmod(0o755)
+
     def looks(self) -> int:
         looked = Path(f'{self.list}.looks')
         return len(looked.read_text().splitlines()) if looked.exists() else 0
@@ -369,6 +381,26 @@ def test_the_plugin_never_holds_a_session_up(hook: Hook, store: Store) -> None:
         assert hook('PermissionRequest', tool_name='Bash') < 2
     hook.env['CLAUDE_PLUGIN_OPTION_ADDRESS'] = ''
     hook('Stop')
+
+
+def test_a_session_is_on_the_board_when_git_is_slow(hook: Hook, store: Store, project: str) -> None:
+    hook.slow_git(4)
+    assert hook('UserPromptSubmit') < 4  # and the session does not wait for it
+    one = is_now(store, 'working')
+    assert (one['project'], one['branch'], one['folder']) == (project, 'main', str(hook.folder))
+    assert 'mine' in {shown['id'] for shown in floor_sessions.sessions(store, OWNER, project)}
+
+
+def test_a_slow_git_does_not_hold_up_the_start_of_a_session(hook: Hook) -> None:
+    hook.slow_git(PATIENT)
+    told = json.dumps({'session_id': 'mine', 'cwd': str(hook.folder)})
+    began = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, str(hook.plugin / 'start.py')],
+        input=told, capture_output=True, text=True, env=hook.env,
+    )  # fmt: skip
+    assert time.monotonic() - began < 10  # git gets 3 seconds; the rest is for a busy machine
+    assert (done.returncode, done.stdout, done.stderr) == (0, '', '')
 
 
 def test_a_script_that_runs_claude_is_nobodys_session(hook: Hook, store: Store) -> None:

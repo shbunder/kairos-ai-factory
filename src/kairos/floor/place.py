@@ -2,13 +2,13 @@
 
 The order, the first step that decides it stands: asked for by hand on a named machine; else, for a worker on
 a ticket that the owner allowed outside the machines (`cloud`), work that stands on one machine only goes
-there if that machine has every need, a ticket the owner will have to look at, that needs what the place
-outside lacks or that failed to start there twice takes a machine, and every other one goes to the place
-outside, while it has a free place (`_place_for`). Else a machine that fits (on, takes the project's
-repository, has the agent and every need of the ticket); a machine kept for open work that only it can do, and
-that Kairos would start there by itself, is left to that work (rules.py, `_kept_for`); a machine that runs the
-agent itself before one that runs it outside; then the most free places, a tie in name order. The
-orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
+there if that machine has every need, a ticket the owner will have to look at, that needs `machine` or
+what the place outside lacks, or that failed to start there twice takes a machine, and every other one goes
+to the place outside, while it has a free place (`_place_for`). Else a machine that fits (on, takes the
+project's repository, has the agent and every need of the ticket); a machine kept for open work that only it
+can do, and that Kairos would start there by itself, is left to that work (rules.py, `_kept_for`); a machine
+that runs the agent itself before one that runs it outside; then the most free places, a tie in name order.
+The orchestrator, a challenge and a session on the Horae need the factory's tools, so they take a machine that
 runs its own program, never a place outside one. Only a job of the catalogue that does not read the board goes
 outside as a ticket does: its findings are in its last message (found.py).
 Each choice and each wait is one sentence on the ticket. The guide says the same in docs/how-it-works.md,
@@ -412,8 +412,8 @@ def _on_a_machine(
             f'it needs {_said_needs(words)}, and {holder["name"]}, where its work that is in no commit or'
             ' not pushed stands, does not have all of it'
         )
-    if offers and _needs_look(here, key):
-        return '', _look_text(where)
+    if offers and (home := _kept_home(here, key, where)):
+        return '', home
     if offers and not fit:
         return '', f'it needs {_said_needs(words)}, and {where} does not have all of it'
     far = {a for _, a in fit}
@@ -425,19 +425,22 @@ def _on_a_machine(
     return '', ''
 
 
-def _needs_look(here: Scene, key: str) -> bool:
-    """Whether the ticket says that the owner will have to look at how it came out (KAI-373), or another
-    ticket of its group does: one session builds them all."""
-    return any(tickets.get(here.store, here.id, one)['look'] for one in _all_of(here, key))
+def _kept_home(here: Scene, key: str, where: str) -> str:
+    """Why the ticket says that its workers run on a machine, never in `where` outside them, in words for
+    the ticket; '' when it does not. The owner will have to look at how it came out (`look`, KAI-373), or its
+    needs have the word `machine`: it has to ask the owner (KAI-397). A session outside has none of the
+    factory's tools, so it can do neither. One ticket of a group says it for all of it."""
+    group = [tickets.get(here.store, here.id, one) for one in _all_of(here, key)]
+    if any(one['look'] for one in group):
+        return f'the owner will have to look at it, and a session in {where} cannot ask or hand in pictures'
+    if any(needs.on_machine(here.settings, one) for one in group):
+        return f'it needs a machine, because it has to ask the owner, and a session in {where} cannot'
+    return ''
 
 
 def _all_of(here: Scene, key: str) -> list[str]:
     """The tickets a session on this one works on: the whole of a group, or itself. None for no ticket."""
     return tickets_group.keys_of(here.store, here.id, key) if key else []
-
-
-def _look_text(where: str) -> str:
-    return f'the owner will have to look at it, and a session in {where} cannot ask or hand in pictures'
 
 
 CLOUD_TRIES = 2  # starts outside the machines that fail for one ticket or job, before it goes to a machine
@@ -493,11 +496,12 @@ def _place_for(
 ) -> tuple[str, str, Reason | None, str]:
     """Where a session goes, and with which agent. The first that decides it stands (2 to 4: `_sorted`):
     1. A session that may not work outside the machines (`_may_outside`) takes a machine, as it always did.
-       A ticket the owner will have to look at runs that machine's own program there (`_needs_look`).
+       A ticket the owner will have to look at, or that needs `machine`, runs that machine's own program there
+       (`_kept_home`).
     2. Work that stands on one machine only (`held_on`) goes to that machine. When that machine lacks a need
        of the ticket, it goes to a machine that has it, if there is one.
-    3. A ticket the owner will have to look at, that needs what no place outside has, or that failed to start
-       there CLOUD_TRIES times, takes a machine that has what it needs.
+    3. A ticket the owner will have to look at, that needs `machine` or what no place outside has, or that
+       failed to start there CLOUD_TRIES times, takes a machine that has what it needs.
     4. Every other one goes to a place outside the machines, while it has a free place.
     5. When it has none, or no machine offers one, a machine with a free place, at once.
     On a machine, 2, 3 and 5 run the machine's own program.
@@ -506,8 +510,9 @@ def _place_for(
     if not _may_outside(here.settings, role, scheduled and not line, machine):
         program = crew.program(here.settings, role)
         far = next((m['report']['where'][program]['place'] for m in here.machines if _far(m, program)), '')
-        if far and _needs_look(here, key):  # its program works only outside: it runs the machine's own
-            return _own_place(here, machine, role, scheduled, words, _look_text(far), True)
+        # Its program works only outside: on a machine it runs the machine's own.
+        if far and (home := _kept_home(here, key, far)):
+            return _own_place(here, machine, role, scheduled, words, home, True)
         return _own_place(here, machine, role, scheduled, words)
     held, because, (out, agent, why, sentence) = _sorted(here, words, key, branch, line)
     if out:
@@ -701,7 +706,9 @@ def tell_needs(store: Store) -> None:
                     continue
                 if tickets_group.follows(ticket):
                     continue  # its group needs the same: the owner is asked once, about the first
-                if not _outside_can(every, settings, _worker(settings, ticket), words):
+                group = tickets_group.members(store, project, ticket['key']) or [ticket]
+                outside = not any(needs.on_machine(settings, one) for one in group)
+                if not (outside and _outside_can(every, settings, _worker(settings, ticket), words)):
                     wanted[ticket['key']] = words
             for ask in store.all(
                 "SELECT * FROM asks WHERE project = ? AND says = 'needs' AND answered IS NULL", project

@@ -232,9 +232,9 @@ def test_put_away_takes_the_card_away_on_every_device(
     here.reload()
     here.wait('document.querySelector(".now")')
     assert here.js('document.querySelector(".way")') is None
-    here.open('/p/thing/activity', '.scroll')
-    here.wait('document.body.innerText.includes("Blue?")')
-    assert 'The owner answered: Yes' in here.js('document.body.innerText')
+    here.open('/p/thing/history', '.event')
+    answered = here.js('document.querySelector(".event[data-kind=yours]").innerText')
+    assert 'Blue? Yes' in answered and 'You' in answered  # what the owner answered stays in History
 
 
 def test_a_card_put_away_elsewhere_says_so_where_the_answer_was_given(

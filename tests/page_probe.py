@@ -29,7 +29,6 @@ import { Home } from './web/js/home.js';
 import { Board, Happened } from './web/js/board.js';
 import { Sessions } from './web/js/sessions.js';
 import { Branches } from './web/js/branches.js';
-import { Decisions } from './web/js/decisions.js';
 import { Bar } from './web/js/bar.js';
 // The frame gives the bar its tips when the pointer is over a page; a test has none, so it gets an empty one.
 const VIEWS = {
@@ -37,9 +36,8 @@ const VIEWS = {
   board: Board,
   sessions: Sessions,
   branches: Branches,
-  decisions: Decisions,
   bar: (props) => html`<${Bar} tip=${() => {}} ...${props} />`,
-  happened: ({ list, keys, base }) => html`<${Happened} list=${list} keys=${keys} base=${base} />`,
+  happened: Happened,
 };
 window.fixtures = {};
 window.mount = (view, props) => render(html`<${VIEWS[view]} ...${props} />`, document.getElementById('app'));

@@ -578,8 +578,13 @@ def lacks(store: Store, who: Who, program: str, why: str = '') -> None:
     needs.check([program])
     settings = projects.get(store, project)['settings']
     ticket = tickets.get(store, project, key)
-    own = list(dict.fromkeys([*needs.of(settings, ticket), program]))
-    needs.check(own)
+    # A group is built on one machine: the whole of it needs the program now, each beside its own (KAI-319).
+    now_needs = {
+        one['key']: [w for w in dict.fromkeys([*needs.said_of(settings, one), program]) if w != needs.ANY]
+        for one in tickets_group.members(store, project, key) or [ticket]
+    }
+    for words in now_needs.values():
+        needs.check(words)
     machine = one_machine(store, one['machine'])
     if program in needs.of(settings, ticket):  # the machine was given the ticket for it: its report was wrong
         text = f'The {one["role"]} on {machine["name"]} has no {program}, which the ticket already needs.'
@@ -592,9 +597,8 @@ def lacks(store: Store, who: Who, program: str, why: str = '') -> None:
     )
     has = [word for word in machine['report'].get('has') or [] if word != program]
     with store.change():
-        # A group is built on one machine: the whole of it needs the program now (KAI-319).
-        for each in tickets_group.keys_of(store, project, key):
-            store.set('tickets', {'project': project, 'key': each}, needs=own)
+        for each, words in now_needs.items():
+            store.set('tickets', {'project': project, 'key': each}, needs=words)
         store.set(
             'machines', {'id': machine['id']}, report={**machine['report'], 'has': has},
             words_answered=[*machine['words_answered'], program],

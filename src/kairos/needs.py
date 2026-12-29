@@ -5,6 +5,10 @@ A session starts only on a machine that has every need of its ticket. A command 
 goes by those instead (`of_command`). The hub knows no list of needs: the words in use are those that the
 projects and tickets name. Only the error type is shared, so the runner may import it.
 The one word that names nothing is `any`: a ticket with it runs on any machine, whatever its area needs.
+One word names no program and no system either: `machine`. It says that the ticket runs on a machine of the
+factory and never in a place outside them, because its workers must ask the owner,
+and a session there has none of the factory's tools. It says nothing of which machine, so no machine is
+asked for it, and it may stand beside other needs (KAI-397).
 """
 
 import platform
@@ -17,6 +21,8 @@ from kairos.errors import Refused
 
 WORD = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,63}')  # a plain name: no path, no space, no shell sign
 ANY = 'any'  # said in place of needs: any machine will do. No machine is asked for it
+MACHINE = 'machine'  # a machine of the factory, never a place outside them. No machine is asked for it
+NO_PROGRAM = (ANY, MACHINE)  # the words that are no program and no system
 MOST = 20  # needs of one ticket, or of one area
 TOTAL = 500  # words in use in all: a machine is asked about no more, and its answer lists no more
 
@@ -45,17 +51,27 @@ def check_areas(areas: Any) -> None:
         check(words)
 
 
+def said_of(settings: Mapping[str, Any], ticket: Mapping[str, Any]) -> list[str]:
+    """The words a ticket goes by: its own needs, when it has any, else the needs of its area. A ticket's own
+    needs take the place of its area's, they do not add to them."""
+    return list(ticket.get('needs') or (settings.get('areas') or {}).get(ticket.get('area') or '', []))
+
+
 def of(settings: Mapping[str, Any], ticket: Mapping[str, Any]) -> list[str]:
-    """What a ticket needs: its own needs, when it has any, else the needs of its area. A ticket's own needs
-    take the place of its area's, they do not add to them. `any` is no need: nothing is left of it here."""
-    words = ticket.get('needs') or (settings.get('areas') or {}).get(ticket.get('area') or '', [])
-    return [word for word in words if word != ANY]
+    """What a machine must have for a ticket (`said_of`). `any` and `machine` are none: nothing is left of
+    them here, so no machine is asked for them and no question about them goes to the owner."""
+    return [word for word in said_of(settings, ticket) if word not in NO_PROGRAM]
+
+
+def on_machine(settings: Mapping[str, Any], ticket: Mapping[str, Any]) -> bool:
+    """Whether every worker on this ticket runs on a machine, never in a place outside them (`MACHINE`)."""
+    return MACHINE in said_of(settings, ticket)
 
 
 def of_command(settings: Mapping[str, Any], ticket: Mapping[str, Any], step: Mapping[str, Any]) -> list[str]:
     """What a command step needs: its own needs, when it names any, whatever its ticket needs; else those of
     the ticket. A ticket that only a Mac can build may have its check run on Linux."""
-    return [word for word in step.get('needs') or of(settings, ticket) if word != ANY]
+    return [word for word in step.get('needs') or of(settings, ticket) if word not in NO_PROGRAM]
 
 
 def said(settings: Mapping[str, Any], ticket: Mapping[str, Any]) -> bool:
@@ -74,7 +90,7 @@ def in_use(store: Any) -> list[str]:
             words |= {word for step in steps for word in step.get('needs') or []}
     for row in store.all('SELECT needs FROM tickets WHERE needs != ?', '[]'):
         words |= set(row['needs'])
-    return sorted(word for word in words if plain(word) and word != ANY)[:TOTAL]
+    return sorted(word for word in words if plain(word) and word not in NO_PROGRAM)[:TOTAL]
 
 
 def system_word() -> str:

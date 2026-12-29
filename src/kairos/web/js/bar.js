@@ -1,6 +1,5 @@
 // The bar of pages: the pages of the project, the project's own pages, and the settings. Board, Who is at work,
-// Documents and Decisions stand in it always. Branches, Links, What happened and the project's own pages stand under
-// More; the page that is open stands in the bar, never under More (docs/page-design.md, rule 10).
+// Documents and History stand in it always. Branches, Links and the project's own pages stand under More; the page that is open stands in the bar, never under More (docs/page-design.md, rule 10).
 import { html, useRef, useState, useEffect, Icon, mayRule, atWork } from './lib.js';
 import { KIND_ICON } from './screens.js';
 import { fold } from './fold.js';
@@ -9,12 +8,11 @@ export const PAGES = [
   ['board', 'square-kanban', 'Board'],
   ['sessions', 'users-round', 'Who is at work'],
   ['docs', 'book-text', 'Documents'],
-  ['decisions', 'scale', 'Decisions'],
+  ['history', 'history', 'History'],
   ['branches', 'git-branch', 'Branches'],
   ['screens/links', 'link', 'Links'],
-  ['activity', 'activity', 'What happened'],
 ];
-const ALWAYS = ['board', 'sessions', 'docs', 'decisions'];
+const ALWAYS = ['board', 'sessions', 'docs', 'history'];
 const PHONE = '(max-width: 760px)';
 
 export function Bar({ project, at, screens, asks, sessions, machines, tip }) {

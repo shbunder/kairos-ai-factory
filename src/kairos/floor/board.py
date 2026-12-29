@@ -38,6 +38,31 @@ def ticket(store: Store, who: Who, project: str, key: str) -> Row:
     }
 
 
+def stands_now(store: Store, who: Who, project: str, keys: set[str]) -> dict[str, str]:
+    """What happens with each of these tickets now, in one sentence. One that is gone is left out."""
+    if not keys:
+        return {}
+    here = Scene(store, project)
+    return {
+        row['key']: _stands(store, here, who, row)
+        for row in tickets.board(store, who, project)
+        if row['key'] in keys
+    }
+
+
+def _stands(store: Store, here: Scene, who: Who, row: Row) -> str:
+    title = here.title[row['state']]
+    if here.column[row['state']] == 'closed':
+        return f'Now it is {title}.'
+    why = _why(here, who, row)
+    if said := flow.of_ticket(store, here.id, row, here.settings, why)['sentence']:
+        return said
+    # A project without phases: who has it, or why nobody does.
+    if row['has'] and row['has']['how'] == 'at work':
+        return f'Now: {row["has"]["name"]} works on it.'
+    return f'Now: {why["text"]}' if why else f'Now it is {title}.'
+
+
 def _why(here: Scene, who: Who, ticket: Row) -> Row | None:
     """For a ticket that is ready, or that an agent is next on. None when somebody works on it."""
     why = _why_nobody(here, ticket)

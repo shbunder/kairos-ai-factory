@@ -156,10 +156,19 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .member { padding: 14px 0; border-top: 1px solid var(--line); } .member:first-child { border: 0; } .member h2 { font-size: 14px; font-weight: 600; }
 .member .logo { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--container); color: var(--alive); }
 .item.run { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .member .run { margin-left: 34px; width: auto; }
-.decision { display: grid; gap: 5px; padding: 14px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-.decision h3 { font-size: 14px; font-weight: 600; text-wrap: pretty; } .decision p { white-space: pre-wrap; }
-.decision .row { align-items: flex-start; } .decision .meta { align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--dim); } .decision .meta .row { align-items: center; gap: 5px; }
 .run .over { position: absolute; inset: 0; border-radius: 7px; } .run .btn, .run .nolink { position: relative; } .run > .grow { flex-basis: 160px; }
+
+/* History: a day is one sentence with its rows under it, and a row opens in its place. The button lies over the row,
+   and once it is open only over its first line, so that the text can be selected. */
+.scroll:has(> .history) { scrollbar-gutter: stable; } .history { max-width: 924px; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.choices { display: flex; gap: 4px; } .choices a { flex: none; display: flex; align-items: center; height: 32px; padding: 0 9px; border-radius: 8px; color: var(--dim); white-space: nowrap; } .choices a:hover { color: var(--text); } .choices .on { color: var(--text); font-weight: 600; background: var(--container); }
+.past { padding-top: 26px; } .choices + .past { padding-top: 20px; } .past > h2 { margin: 0 0 6px; padding: 0 12px; font: inherit; color: var(--dim); }
+.event { position: relative; display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 14px; padding: 9px 12px; border-radius: 8px; } .event:hover { background: var(--state); } .event.open { margin: 4px 0; padding: 12px; border-radius: 10px; background: var(--container); }
+.event > .over { position: absolute; inset: 0; border-radius: inherit; } .event.open > .over { bottom: auto; height: 44px; }
+.event .told { display: grid; gap: 6px; overflow-wrap: anywhere; } .event .told p { white-space: pre-wrap; } .event b { font-weight: 600; } .event .md { line-height: 20px; } .event .told :is(a, .btn) { position: relative; }
+.event[data-kind=other]:not(.open) .told > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.event .does { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; } .event .btn { background: none; }
+.past .further { display: block; width: 100%; min-height: 36px; padding: 8px 12px; border-radius: 8px; color: var(--dim); } .past .further:hover { background: var(--state); }
 
 /* Lists with a detail beside them */
 .split { flex: 1; display: grid; gap: 8px; grid-template-columns: 300px minmax(0, 1fr); overflow: hidden; } .panel:has(> .split), .panel:has(> .fit) { background: none; border: 0; border-radius: 0; }
@@ -220,8 +229,6 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
 .proj.paused .cells:first-child { grid-template-columns: minmax(0, 1fr) auto; } .paused .who-is > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; } .paused .hue { background: none; box-shadow: inset 0 0 0 1.5px var(--faint); } .paused .for-you .line { display: none; } .paused .for-you .figure .word { position: static; width: auto; height: auto; clip: auto; } .paused .for-you .figure { gap: 5px; } .paused .for-you .figure b { font-size: 14px; }
 .add { justify-self: start; padding: 10px 12px 10px 37px; } .outside { display: grid; gap: 6px; padding: 16px 16px 0 37px; max-width: 60ch; }
 /* The day before, at the top of What happened. */
-.yesterday { display: grid; gap: 10px; margin-bottom: 28px; padding: 14px 16px; background: var(--container); border-radius: 10px; font-size: 14px; } .yesterday h2 { font-size: 14px; font-weight: 600; } .of-day h3 { font-size: 14px; font-weight: 500; } .of-day ul { margin: 2px 0 0; padding: 0; list-style: none; } .of-day li { padding: 2px 0; overflow-wrap: anywhere; } .of-day li a { display: inline-block; padding: 4px 0; min-width: 28px; }
-@media (max-width: 760px) { .of-day li { padding: 0; } .of-day li a { padding: 12px 0; min-width: 44px; } }
 @media (max-width: 1240px) { .home .page { padding-inline: 20px; } .floor.divided { grid-template-columns: minmax(0, 1fr) 160px; gap: 16px; } .proj-heads, .cells { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.1fr); } .cell .line > .cut + * { display: none; } }
 @media (max-width: 900px) { .floor.divided { grid-template-columns: minmax(0, 1fr); } }
 /* The first steps of an empty factory (first.js): one panel of three, the open one has its bronze tick and its words. */
@@ -275,6 +282,9 @@ kbd { font: 500 11px/16px var(--mono); color: var(--faint); border: 1px solid va
   .proj-heads { display: none; } .rows { gap: 4px; } .cells { grid-template-columns: 96px 100px minmax(0, 1fr); padding: 0 6px; } .who-is { grid-column: 1 / -1; } .cells > .cell { width: auto; margin-left: 22px; }
   .figure { min-height: 44px; gap: 5px; } .figure b, .figure .word { font-size: 14px; } .figure b { font-weight: 600; } .cell .line, .cell .days, .cell .meander { display: none; } .figure .word { position: static; width: auto; height: auto; clip: auto; }
   .cells.rest { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-left: 28px; } .rest > .part-of:first-child { padding-left: 0; } .rest > :empty { display: none; } .rest ul { display: flex; flex-wrap: wrap; gap: 6px 16px; } .work, .question, .part-of > a { min-height: 44px; align-items: center; } .add { min-height: 44px; padding-left: 28px; } .outside { padding-left: 28px; }
+  .history { padding: 8px 6px 48px; } .choices { overflow-x: auto; scrollbar-width: none; } .choices a, .past .further { min-height: 44px; }
+  .past, .choices + .past { padding-top: 16px; } .event { grid-template: 'told told' auto 'time whose' auto / auto minmax(0, 1fr); gap: 0; min-height: 44px; } .event.open { row-gap: 6px; }
+  .event .told { grid-area: told; } .event time { grid-area: time; } .event .whose { grid-area: whose; } .event .whose::before { content: ',\00a0'; } .event .word { text-transform: lowercase; }
   .head .main-act { order: -1; } .head h1 { flex: none; } .head h1, .head .tool.phone-only { order: -2; }
   /* A toolbar too wide for the phone takes a second line, so nothing is cut off (page-design rule 11). */
   .head.toolbar { flex-wrap: wrap; row-gap: 8px; height: auto; min-height: 44px; overflow: visible; }

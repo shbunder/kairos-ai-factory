@@ -17,7 +17,7 @@ from kairos import (
 )
 from kairos.errors import Refused
 from kairos.floor import ceilings, jobs, orchestrator, phases, results, sessions, shared, standstill
-from kairos.floor.place import CLOUD_TRIES, _needs_look, _on_a_machine, tell_needs
+from kairos.floor.place import CLOUD_TRIES, _kept_home, _on_a_machine, tell_needs
 from kairos.floor.scene import Scene, Wish
 from kairos.floor.words import _ticket_prompt
 from kairos.store import Row, Store, now
@@ -366,9 +366,9 @@ def test_a_ticket_a_member_changed_or_the_owner_will_look_at_counts_for_its_grou
 ) -> None:
     _project(store, *THREE)
     tickets_group.make(store, OWNER, 'thing', THREE)
-    assert not _needs_look(Scene(store, 'thing'), 'T-1')
+    assert not _kept_home(Scene(store, 'thing'), 'T-1', 'the cloud')
     tickets_write.edit(store, OWNER, 'thing', 'T-2', look=True)
-    assert _needs_look(Scene(store, 'thing'), 'T-1')
+    assert 'look at it' in _kept_home(Scene(store, 'thing'), 'T-1', 'the cloud')
     assert 'Free to start' in _why(store, 'T-1')
     member = Who('person', 'Bob', roles={'thing': MEMBER})
     tickets_write.edit(store, member, 'thing', 'T-3', title='Mine')
@@ -489,3 +489,14 @@ def test_a_standstill_counts_a_group_once(store: Store, project: str) -> None:
     standstill.tell(store, at=now() + standstill.STANDS_FOR + 1)
     (told,) = store.all('SELECT text FROM standstills')
     assert told['text'].endswith('T-1 waits for your answer.')
+
+
+def test_one_that_needs_a_machine_keeps_its_group_on_one_and_keeps_that_need(
+    store: Store, project: str
+) -> None:
+    _project(store, *THREE, needs={'T-2': ['machine']})
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    assert 'needs a machine' in _kept_home(Scene(store, 'thing'), 'T-1', 'the cloud')
+    builder = sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
+    sessions.lacks(store, _agent(builder['id'], store), 'docker')
+    assert [_ticket(store, key)['needs'] for key in THREE] == [['docker'], ['machine', 'docker'], ['docker']]

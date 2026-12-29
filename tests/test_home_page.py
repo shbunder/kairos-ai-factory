@@ -262,8 +262,8 @@ def test_yesterday_is_one_line_that_opens_to_each_project(browser: Opens) -> Non
         "[...document.querySelectorAll('.news-of a')].map((a) => [a.getAttribute('href'), a.textContent])"
     )
     assert told == [
-        ['/p/bakery/activity', 'Bakery 9 tickets finished, 1 failed, 4 decided without you'],
-        ['/p/kairos/activity', 'Kairos 1 ticket finished'],
+        ['/p/bakery/history', 'Bakery 9 tickets finished, 1 failed, 4 decided without you'],
+        ['/p/kairos/history', 'Kairos 1 ticket finished'],
     ]
 
 

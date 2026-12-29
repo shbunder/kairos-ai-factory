@@ -190,6 +190,8 @@ Each time a place is free, Kairos goes through these steps in order, and the fir
    `docker`, goes to a machine that has it. So does a ticket of which two sessions there failed before
    they began (`CLOUD_TRIES`, `failed_outside`), and one that will need the owner's look (`look` of the ticket):
    a session outside cannot ask, or hand in pictures. The first question about a look sets that on its ticket.
+   So does a ticket whose needs have the word `machine`, the builder's and the reviewer's alike: its workers must
+   ask the owner, and a session outside cannot. It waits for a machine when all are full, and says so.
 5. **Outside first.** Every other builder and reviewer goes to a place outside the machines, such as Claude's cloud,
    while it has a free place.
 6. **Then a machine, at once.** When that place is full, or no machine that is on offers it, a machine with a free
@@ -216,7 +218,10 @@ places there are taken.*
 
 **Needs** are plain words: a system (`linux`, `macos`) or a program on the path (`xcodebuild`). An area of the
 project can have needs, and its tickets take them over. A machine only looks for a program and never runs it
-(`src/kairos/needs.py`). A new word reaches the machines in the answer to their next report. The owner is asked about
+(`src/kairos/needs.py`). Two words name no program: `any`, which stands alone and says any machine, and `machine`,
+which may stand beside others and says a machine of the factory, whichever, never a place outside them. No machine
+is asked for either, and the owner is never asked about them; Kairos does not guess `machine` from the words of a
+ticket. A new word reaches the machines in the answer to their next report. The owner is asked about
 a need that no machine has only when every machine that is on has answered for it; until then the ticket says that
 the machines are being asked. A session whose machine lacks a program ends without a failed start, and its ticket goes
 on to a machine that has it: Kairos starts it there by itself, where it starts the project's work. Where a Mac and a
@@ -263,11 +268,10 @@ in the page and the hub's own records; no model writes any (`src/kairos/web/js/s
 - **The pillar** divides the compute, see *Where work runs*. It is there for the owner of two projects or more.
 
 **Yesterday.** The small line says how many tickets were finished the day before and how many failed. It opens to a line
-for each project, which leads to *What happened* of that project. There stands, for the owner, all that the day brought
-(`src/kairos/summary.py`): the tickets that landed, what was decided without the owner and by whom, what failed and why,
-and what waits for the owner now. It is read from the hub's own records each time, and nothing is sent. A day runs from
-midnight to midnight by the clock of the hub. A ticket that failed stands once, with its last reason; a session somebody
-stopped is not a failure.
+for each project, with how many landed, failed, were decided without the owner and wait for the owner now
+(`src/kairos/summary.py`). It leads to *History* of that project, where the day stands whole (`src/kairos/history.py`).
+Both are read from the hub's own records each time, and nothing is sent. A day runs from midnight to midnight by the
+clock of the hub. A ticket that failed counts once; a session somebody stopped is not a failure.
 
 The machines and the Claude plans stand in the settings, for whoever may see them.
 
@@ -520,6 +524,9 @@ command (a machine runs it, with no session). Only the owner sets them, in the p
 limit, where it runs, the branch it moves, the state a failure goes back to, whether one runs at a time, and how many
 tickets one run takes together (`src/kairos/floor/phases.py`).
 
+- **One command at a time for a ticket**: a command is given on what the ticket says at that moment, decided and given
+  in one change of the database. A command's end and the move of its ticket are one change too, so a ticket that was
+  just sent back does not get its command once more (`_go_on`, `src/kairos/floor/phases.py`).
 - **Steps**: they run from top to bottom and stop at the first that does not succeed. All succeeded: the ticket goes on
   to the next state, and nobody moves it. A step that did not succeed is a failure of the phase.
 - **Success**, exit code 0: the next step goes on. **Failed**: the ticket goes back to the state the owner names, with
@@ -626,7 +633,8 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
 - **Built together** (KAI-319): the owner or the orchestrator puts 2 to 5 tickets that touch the same files in one group
   (`group_tickets`), before any of them has started; the first leads it. Tickets that have nothing to do with each other
   are not grouped: they run side by side. Refused: one ticket or more than five, a ticket that started or is in a group
-  already, tickets that stand in different states, and tickets that need different machines, as one session builds them all on one machine.
+  already, tickets that stand in different states, and tickets that need different machines, as one session builds them
+  all on one machine.
   - **One builder** starts on the first, in one session, on one branch, `group/` and the first's key. It is told every
     ticket of the group, and builds them one after the other, with a commit for each whose message names its key. The
     others start nothing of their own: they say that they go where the first goes.
@@ -634,13 +642,12 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
     group; a ticket that waits for another of the same group is built with it (`open_blockers`). An open question to
     the owner about any of them holds the whole group, as does one of them in a person's name. A group with a ticket
     that a member put there or changed last is not started by Kairos itself, and one with a ticket the owner will have
-    to look at runs on a machine. One that had all its builder starts, or on which the owner said Stop, holds the
-    group too. A rule that reads something of one ticket is asked of each (`_of_each`, `src/kairos/floor/rules.py`).
+    to look at, or that needs `machine`, runs on a machine. One that had all its builder starts, or on which the
+    owner said Stop, holds the group too. A rule that reads something of one ticket is asked of each (`_of_each`, `src/kairos/floor/rules.py`).
     A standstill counts a group once.
   - **One machine, for good**: a change of a grouped ticket's needs or area, or of the needs of an area, that would
     leave the group needing different machines is refused, until the group is closed (`one_machine_per_group`,
-    `src/kairos/projects.py`). A
-    program the group's machine lacks becomes a need of every ticket of the group.
+    `src/kairos/projects.py`). A program the group's machine lacks becomes a need of every ticket of the group.
   - **They move as one**: each move of the first takes the others along, by its phase or by a person, so one check, one
     review and one landing judge the whole group, and it lands as one branch. A command is told each ticket of it in
     `KAIROS_TICKETS`. Nobody moves one of the others alone. In a state with a limit the group counts once.

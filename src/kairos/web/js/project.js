@@ -59,6 +59,6 @@ function Rest({ p, sessions, busy, machines, asks, show, told, children }) {
     <ul>${states.map((s) => html`<li key=${s.id}>${s.title} ${s.n}</li>`)}${done > 0 && html`<li class="dim">${done} finished in all</li>`}${dropped > 0 && html`<li class="dim">${dropped} dropped</li>`}</ul>
     <div class="part-of">${[...busy, ...quiet].map((s) => html`<${Work} key=${s.id} s=${s} machines=${machines} />`)}</div>
     <div class="part-of">${asks.map((a) => html`<button type="button" class="question" key=${a.id} onClick=${() => show(a)}>${a.question}</button>`)}${(p.given || []).map((g) => html`<a class="question" key=${g.ticket} href=${`/p/${p.id}/board/${g.ticket}`}>${g.what}</a>`)}
-      ${alone > 0 && html`<a class="dim" href=${`/p/${p.id}/decisions`}>${alone} decided without ${p.role === 'owner' ? 'you' : 'the owner'} in 7 days</a>`}</div>
+      ${alone > 0 && html`<a class="dim" href=${`/p/${p.id}/history/decisions`}>${alone} decided without ${p.role === 'owner' ? 'you' : 'the owner'} in 7 days</a>`}</div>
   </div>`;
 }

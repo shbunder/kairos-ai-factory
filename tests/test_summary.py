@@ -185,7 +185,6 @@ def test_a_member_gets_no_summary(people: People, project: str) -> None:
     (one,) = web.get('/api/overview').json()['projects']
     assert one['yesterday'] is None
     assert one['given'] == []
-    assert web.get('/api/projects/thing/yesterday').status_code == 403
 
 
 def test_the_overview_counts_what_the_owner_can_open(hub: Hub, project: str) -> None:
@@ -194,8 +193,7 @@ def test_the_overview_counts_what_the_owner_can_open(hub: Hub, project: str) -> 
     decide(hub.store, 'Use one table', NOON)
     (one,) = hub.web.get('/api/overview').json()['projects']
     assert one['yesterday'] == {'day': '2026-12-23', 'landed': 1, 'decided': 1, 'failed': 0, 'waits': 0}
-    whole = hub.web.get('/api/projects/thing/yesterday').json()
-    assert whole['landed'] == [{'ticket': 'T-1', 'title': 'Work T-1'}]
+    assert told(hub.store)['landed'] == [{'ticket': 'T-1', 'title': 'Work T-1'}]
 
 
 # The page
@@ -217,8 +215,8 @@ def test_a_ticket_given_to_the_owner_is_told_on_a_quiet_day(
         page.wait('document.querySelector(".news-of a")')
         assert page.js('document.querySelector(".news-of a").textContent').endswith('1 for you now')
         page.js('document.querySelector(".news-of a").click()')
-        page.wait('document.querySelector(".yesterday .c-bronze")')
-        assert 'Work T-1' in page.js('document.querySelector(".yesterday").innerText')
+        page.wait('document.querySelector(".history")')
+        assert page.js('location.pathname') == '/p/thing/history'
     finally:
         page.close()
 
@@ -228,7 +226,7 @@ def test_a_ticket_given_to_the_owner_is_told_on_a_quiet_day(
 def test_all_of_yesterday_is_reached_from_the_home_page(
     store: Store, project: str, address: str, chromium: Chromium, width: int
 ) -> None:
-    """From the small line under the headline to What happened: every line, also past the first five."""
+    """From the small line under the headline to History: every line of the day, also past the first five."""
     for n in range(7):
         move(store, ticket(store, f'T-{n}'), 'done', NOON + n)
     wrong = decide(store, 'Use one table', NOON)
@@ -244,22 +242,19 @@ def test_all_of_yesterday_is_reached_from_the_home_page(
             '7 tickets finished, 1 failed, 1 decided without you, 1 for you now'
         )
         page.js('document.querySelector(".news-of a").click()')
-        page.wait('document.querySelector(".yesterday")')
-        assert page.js('location.pathname') == '/p/thing/activity'
-        page.js(
-            '[...document.querySelectorAll(".yesterday button")]'
-            '.find((b) => b.textContent === "2 more").click()'
+        page.wait(
+            '[...document.querySelectorAll(".past h2")].some((h) => h.textContent.startsWith("Yesterday"))'
         )
-        page.wait('document.querySelector(".yesterday").innerText.includes("Work T-6")')
-        said = page.js('document.querySelector(".yesterday").innerText')
-        for words in (
-            'Wednesday 23 December', 'Landed 7', 'T-0 Work T-0', 'Decided without you 1',
-            'Use one table by a laptop, overturned since', 'Failed 1', 'x' * 230, 'Waits for you now 1',
-            'Put it live?',
-        ):  # fmt: skip
+        assert page.js('location.pathname') == '/p/thing/history'
+        day = (
+            '[...document.querySelectorAll(".past")]'
+            '.find((d) => d.querySelector("h2").textContent.startsWith("Yesterday"))'
+        )
+        page.js(f'{day}.querySelector(".further").click()')
+        page.wait(f'{day}.innerText.includes("Work T-0")')
+        said = page.js(f'{day}.innerText')
+        for words in ('Work T-0', 'Use one table', 'Overturned since', 'x' * 200):
             assert words in said, said
-        links = page.js('[...document.querySelectorAll(".yesterday a")].map((a) => a.getAttribute("href"))')
-        assert '/p/thing/board/T-0' in links and '/p/thing/decisions' in links
         assert page.js(
             '[...document.querySelectorAll(".scroll")].every((s) => s.scrollWidth <= s.clientWidth)'
         )

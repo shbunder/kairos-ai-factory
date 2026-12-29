@@ -1,6 +1,6 @@
 """The page says what holds, from the review of 21 December (KAI-296): what a session on a machine that is off
-says, what What happened draws and cuts, how the branches are said, the owner's decisions first, the bar of
-pages, and what a ticket still waits for.
+says, what What happened draws and cuts, how the branches are said, the bar of pages, and what a
+ticket still waits for.
 
 The pure parts are read by Node. The rest is drawn in headless Chromium with made-up data, and is skipped only
 where no Chromium starts (`make check` makes that a failure)."""
@@ -151,40 +151,6 @@ BRANCHES = [
         'places': [{'machine': '', 'folder': '', 'dirty': False, 'remote': False}],
     },
 ]
-DECISIONS = [
-    {
-        'id': 'd1',
-        'project': 'thing',
-        'what': 'Use the first of two ways',
-        'why': 'The smaller change.',
-        'options': ['Use two'],
-        'ask': 'a1',
-        'ticket': 'KAI-301',
-        'at': NOW - 500,
-        'by': {'kind': 'agent', 'id': 'builder', 'name': 'Builder'},
-        'decided_by': {'kind': 'person', 'id': 'owner', 'name': 'Owner'},
-        'state': 'decided',
-        'answer': 'Use one',
-        'overturned': None,
-        'instead': None,
-    },
-    {
-        'id': 'd2',
-        'project': 'thing',
-        'what': 'Build the bar from one list',
-        'why': 'Less code to keep in step.',
-        'options': [],
-        'ask': None,
-        'ticket': 'KAI-296',
-        'at': NOW - 900,
-        'by': {'kind': 'agent', 'id': 'builder', 'name': 'Builder'},
-        'decided_by': {'kind': 'agent', 'id': 'builder', 'name': 'Builder'},
-        'state': 'decided',
-        'answer': None,
-        'overturned': None,
-        'instead': None,
-    },
-]
 TICKET = {
     'key': 'KAI-301',
     'title': 'Make the page say what holds',
@@ -226,8 +192,6 @@ def _fixtures() -> dict[str, Any]:
         'projects/thing/sessions': SESSIONS,
         'sessions/s-2': SESSIONS[1],
         'projects/thing/screens': [],
-        'projects/thing/decisions': DECISIONS,
-        'projects/thing/activity': [],
     }
 
 
@@ -367,7 +331,7 @@ def test_what_happened_draws_markdown_and_cuts_a_long_text_at_a_sentence(
     text += 'Last fourth line.'
     rows = [{'id': 1, 'kind': 'comment', 'text': text, 'by': 'Builder', 'at': NOW - 60, 'ticket': ''}]
     page = probe(width)
-    page.show('happened', {'list': rows, 'keys': False}, {})
+    page.show('happened', {'list': rows}, {})
     assert page.js('document.querySelector(".md strong").textContent') == 'the board'
     assert page.js('document.querySelector(".md code").textContent') == 'three'
     assert 'Last fourth line' not in _text(page)
@@ -401,20 +365,6 @@ def test_branches_say_each_thing_once_and_fold_what_is_all_on_main(
 
 @needs_chromium
 @pytest.mark.parametrize('width', WIDTHS)
-def test_decisions_show_the_owners_kinds_first_and_the_agents_one_press_away(
-    probe: Callable[..., Probe], width: int
-) -> None:
-    page = probe(width)
-    page.show('decisions', {'project': PROJECT}, _fixtures())
-    assert _texts(page, 'article.decision h3') == ['Use the first of two ways']
-    press = '[...document.querySelectorAll("[role=group] button")]'
-    press += '.find((b) => b.textContent === "Decided without you")'
-    page.act(f'{press}.click()')
-    assert _texts(page, 'article.decision h3') == ['Build the bar from one list']
-
-
-@needs_chromium
-@pytest.mark.parametrize('width', WIDTHS)
 def test_the_bar_shows_four_pages_and_the_rest_stands_under_more(
     probe: Callable[..., Probe], width: int
 ) -> None:
@@ -422,10 +372,10 @@ def test_the_bar_shows_four_pages_and_the_rest_stands_under_more(
     shown = {'project': PROJECT, 'at': ['p', 'thing', 'board'], 'screens': [], 'asks': []}
     page.show('bar', {**shown, 'sessions': SESSIONS, 'machines': MACHINES}, _fixtures())
     in_bar = set(_labels(page, BAR_LINKS))
-    assert {'Board', 'Who is at work', 'Documents', 'Decisions'} <= in_bar
-    assert not {'Branches', 'Links', 'What happened'} & in_bar, 'they stand under More'
+    assert {'Board', 'Who is at work', 'Documents', 'History'} <= in_bar
+    assert not {'Branches', 'Links'} & in_bar, 'they stand under More'
     page.act(f'document.querySelector({_js(MORE)}).click()')
-    assert {'Branches', 'Links', 'What happened'} <= set(_texts(page, MORE_LINKS))
+    assert {'Branches', 'Links'} <= set(_texts(page, MORE_LINKS))
 
 
 @needs_chromium
