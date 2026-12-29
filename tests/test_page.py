@@ -73,6 +73,24 @@ def test_an_open_page_hears_which_version_is_here(address: str, store: Store) ->
             assert json.loads(next(lines).removeprefix('data: ')) == {'version': page.version(WEB)}
 
 
+def test_an_answer_says_how_far_the_news_was_and_only_to_who_may_come_in(address: str, store: Store) -> None:
+    """The page compares it with the id of its first news, so it knows what it fetched too early (KAI-416)."""
+    with httpx.Client(base_url=address, headers={'X-Kairos': '1'}) as web:
+        for path in ('/api/health', '/api/overview'):
+            assert 'X-Kairos-News' not in web.get(path).headers
+        web.post('/api/sign-in', json={'key': make_key(store, 'owner', 'owner')}).raise_for_status()
+        store.tell('', 'tickets')
+        for path, status in (('/api/overview', 200), ('/api/projects/none/tickets/T-1', 404)):
+            answer = web.get(path)
+            assert (answer.status_code, answer.headers['X-Kairos-News']) == (status, str(store.count))
+        with web.stream('GET', '/api/news') as news:
+            lines = news.iter_lines()
+            assert [next(lines) for _ in range(3)][2] == f'id: {store.count}'
+            store.tell('', 'tickets')
+            told = [line for line in (next(lines) for _ in range(3)) if line]
+            assert told == ['data: [["", "tickets"]]', f'id: {store.count}']
+
+
 def test_a_page_knows_a_newer_version_from_its_own() -> None:
     ask = (WEB / 'js' / 'version.js').read_text() + (
         "const here = 'https://h/web/at/aaa/js/version.js';"

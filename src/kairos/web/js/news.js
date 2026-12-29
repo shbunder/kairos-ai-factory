@@ -2,8 +2,8 @@
 // all its tabs together, so a tab each is too many: the seventh would not load (KAI-414). The tabs of one version of
 // the page share one connection, which a SharedWorker holds (newsroom.js). It belongs to no tab, so any tab may close.
 //
-// `say` hears { version, missed } when the connection is there, `missed` when news may have passed before it;
-// { topics } for what changed; and { lost } when the connection broke, or could not be made.
+// `say` hears { version, missed, at } when the connection is there, `missed` when a connection before it was lost;
+// { topics, at } for what changed, where `at` is how far the hub's count of changes is with it; and { lost } when the connection broke, or could not be made.
 
 // One connection, by whoever calls this: the worker, or a tab where there is none to share.
 export function connect(say) {
@@ -13,8 +13,8 @@ export function connect(say) {
     source?.close();
     source = new EventSource('/api/news');
     // The browser's own `open` comes first, with no data; then the hub's `open`, with its version. Only that counts.
-    source.addEventListener('open', (event) => { if (!event.data) return; pause = 2000; say({ version: JSON.parse(event.data).version }); });
-    source.onmessage = (event) => say({ topics: JSON.parse(event.data) });
+    source.addEventListener('open', (event) => { if (!event.data) return; pause = 2000; say({ version: JSON.parse(event.data).version, at: Number(event.lastEventId) }); });
+    source.onmessage = (event) => say({ topics: JSON.parse(event.data), at: Number(event.lastEventId) });
     // A browser gives up for good when the hub answers with an error, as while it restarts. Then ask again.
     source.onerror = () => {
       if (source.readyState === EventSource.CLOSED) { clearTimeout(again); again = setTimeout(open, pause); pause = Math.min(pause * 2, 30000); }
