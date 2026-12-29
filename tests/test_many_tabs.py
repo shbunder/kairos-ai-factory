@@ -146,7 +146,8 @@ type Open = Callable[..., list[HubPage]]
 @pytest.fixture
 def tabs(store: Store, project: str, address: str, chromium: Chromium) -> Iterator[Open]:
     """Opens tabs in one browser context until there are so many, each on a page of its own."""
-    tickets_write.add(store, OWNER, 'thing', 'Bread', key='T-1', body='Sourdough')
+    # Ready: the board keeps ideas behind one word, with their number.
+    tickets_write.add(store, OWNER, 'thing', 'Bread', key='T-1', body='Sourdough', state='ready')
     docs.save(store, OWNER, 'thing', 'plan', 'Bake at dawn', title='The plan')
     docs.save(store, OWNER, 'thing', 'oven', 'Hot stones', title='The oven')
     made: list[HubPage] = []

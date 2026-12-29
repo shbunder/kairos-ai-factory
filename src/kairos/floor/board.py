@@ -5,7 +5,7 @@ from typing import Any
 
 from kairos import SILENT, asks, crew, holds, landed, projects, tickets, tickets_group
 from kairos.errors import Refused
-from kairos.floor import flow
+from kairos.floor import flow, way
 from kairos.floor.machines import could_call, machines
 from kairos.floor.place import _placed
 from kairos.floor.rules import LEFT_UNDONE, NOBODY, _plan_holds, nobody_text, why_not
@@ -17,10 +17,15 @@ from kairos.store import Row, Store, now
 from kairos.who import KAIROS, OWNER, Who
 
 
-def board(store: Store, who: Who, project: str) -> list[Row]:
-    """Every ticket, and why nobody works on it when somebody should."""
+def board(store: Store, who: Who, project: str, drawn: bool = False) -> list[Row]:
+    """Every ticket, and why nobody works on it when somebody should. `drawn`: for the board of the page, each
+    also with the kind of what holds it (`held`), and one in progress with its way (floor/way.py)."""
     rows, here = tickets.board(store, who, project), Scene(store, project)
-    return [{**row, 'why': _why(here, who, row)} for row in rows]
+    rows = [{**row, 'why': _why(here, who, row)} for row in rows]
+    if not drawn:
+        return rows
+    ways = way.ways(store, who, project, here.settings, rows)
+    return [{**row, 'held': way.held(row['why']), 'way': ways.get(row['key'])} for row in rows]
 
 
 def ticket(store: Store, who: Who, project: str, key: str) -> Row:

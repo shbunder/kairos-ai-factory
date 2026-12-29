@@ -687,7 +687,7 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   - **Taken out** (`take_out`, by its builder, the owner or the orchestrator): a ticket that cannot be finished in the
     group goes back to the first state, without a branch, with its reason; the others go on. When it led the group,
     the next one leads it, with its session, branch and phase. A ticket closed with its group is not taken out.
-  - The board shows *Group of* and the first ticket's key on each card of a group, and a ticket lists its group.
+  - A ticket lists its group. On the board each of them stands on its own way, or in Next under what holds it.
 - **A step that is a person** (`who`, `look`): the ticket waits until that person says yes to the commit it is at
   (`src/kairos/floor/yes.py`). `who` is the owner or one member of the project.
   - **It asks with a card**, as every question to the owner. The answer goes to the hub, and the next round of its clock
@@ -711,9 +711,11 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
 - **The page Flow** (project settings, *Flow*): a list from top to bottom, of the states with their steps. Open, a state
   or a step has its fields. The owner adds, orders and removes states and steps, and says where a failure goes back to;
   *Try it* runs a command once, with nothing moved (`src/kairos/web/js/phases.js`). A ticket shows its phases with each step, every
-  round (result, time, and the report on a click) and one sentence: what runs now and what comes next. The board
-  shows the steps of a phase under the title of its state, and on a ticket the step it is at when there is more than one
-  (`src/kairos/floor/flow.py`, `src/kairos/web/js/flow.js`).
+  round (result, time, and the report on a click) and one sentence: what runs now and what comes next
+  (`src/kairos/floor/flow.py`, `src/kairos/web/js/flow.js`). The board draws each ticket in progress on its way through
+  every step of the flow: at work, waiting, waiting for the owner, or standing still, with a red mark at a step it came
+  back from and has not passed since; a ticket that waits to start stands under the kind of what holds it
+  (`src/kairos/floor/way.py`, `src/kairos/web/js/marks.js`).
   A round is kept with the state it ran in (`results.state`).
 
 ## The change-over of a project to phases of steps

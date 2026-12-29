@@ -294,7 +294,7 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get(base)
     def board(project: str, who: Who = person) -> list[Row]:
-        return floor_board.board(store, who, project)
+        return floor_board.board(store, who, project, drawn=True)
 
     @hub.post(base)
     def add(project: str, told: Json, who: Who = person) -> Row:
@@ -400,6 +400,10 @@ def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.get('/api/projects/{project}/history')
     def days(project: str, who: Who = person, show: str = history.ALL, before: str = '') -> Row:
         return history.days(store, who, project, show, before)
+
+    @hub.get('/api/projects/{project}/finished')
+    def finished(project: str, who: Who = person, days: int = history.WALL) -> Row:
+        return history.wall(store, who, project, days)
 
     @hub.get('/api/projects/{project}/history/{day}')
     def one_day(project: str, day: str, who: Who = person, show: str = history.ALL) -> Row:

@@ -94,24 +94,25 @@ def test_a_saved_setting_leaves_nothing_to_save_and_follows_what_is_changed_else
 # --- what was typed ---
 
 
-def test_a_new_ticket_is_kept_when_its_window_is_left_and_empty_after_cancel_or_add(
+def test_a_new_ticket_is_kept_when_it_is_left_and_empty_after_it_is_thrown_away_or_added(
     page: Callable[..., HubPage], store: Store
 ) -> None:
     one = page()
-    one.open('/p/thing/board', '.toolbar')
+    one.open('/p/thing/board', '.board-tools')
     begin = "button('New ticket').click(); await pause();"
-    typed = "return [field('What must be done').value, field('More about it').value];"
-    one.do(
-        f"{begin} type(field('What must be done'), 'Bread'); await pause();"
-        "type(field('More about it'), 'A long story');"
-    )
-    one.do(OUTSIDE)
+    title, text = "field('What can somebody do when it is there?')", "field('What it is')"
+    typed = f'return [{title}.value, {text}.value];'
+    one.do(f"{begin} type({title}, 'Bread'); await pause(); type({text}, 'A long story');")
+    one.do("button('Leave it').click();")
     assert one.do(begin + typed) == ['Bread', 'A long story']
-    one.do("document.querySelector('.dialog button.quiet').click();")
+    one.go('/p/thing/docs', '.tree')  # a page left another way keeps it too
+    one.go('/p/thing/board', '.board-tools')
+    assert one.do(begin + typed) == ['Bread', 'A long story']
+    one.do("button('Throw it away').click();")
     assert one.do(begin + typed) == ['', '']
-    one.do("type(field('What must be done'), 'Cake'); await pause(); button('Add ticket').click();")
+    one.do(f"type({title}, 'Cake'); await pause(); button('Add it').click();")
     one.wait("document.querySelector('.what h1')?.innerText === 'Cake'")
-    one.go('/p/thing/board', '.toolbar')
+    one.go('/p/thing/board', '.board-tools')
     assert one.do(begin + typed) == ['', '']
 
 
@@ -221,7 +222,7 @@ def test_a_document_edit_is_kept_and_saved_on_the_newest_version(
     one = page()
     one.open('/p/thing/docs/design/basket', 'article.doc')
     one.do(f"button('Edit').click(); await pause(); type({TEXT}, '# Basket\\n\\nMine.');")
-    one.go('/p/thing/board', '.toolbar')
+    one.go('/p/thing/board', '.board-tools')
     one.go('/p/thing/docs/design/basket', 'textarea')
     assert one.js(f'{TEXT}.value') == '# Basket\n\nMine.'
     assert not one.js("document.querySelector('.changed')")
@@ -231,13 +232,13 @@ def test_a_document_edit_is_kept_and_saved_on_the_newest_version(
     one.do("button('Save mine instead').click();")
     one.wait("document.querySelector('article.doc')?.innerText.includes('Mine.')")
     assert docs.get(store, OWNER, 'thing', 'design/basket')['body'] == '# Basket\n\nMine.'
-    one.go('/p/thing/board', '.toolbar')
+    one.go('/p/thing/board', '.board-tools')
     one.go('/p/thing/docs/design/basket', 'article.doc')  # saved, so nothing is kept
     one.do(
         f"button('Edit').click(); await pause(); type({TEXT}, 'Never mind');"
         "await pause(); button('Cancel').click();"
     )
-    one.go('/p/thing/board', '.toolbar')
+    one.go('/p/thing/board', '.board-tools')
     one.go('/p/thing/docs/design/basket', 'article.doc')
 
 

@@ -1,5 +1,5 @@
-"""The filter box and New ticket of the board are whole on the screen at phone width, at 390 and 320 pixels,
-with the toolbar not scrolled. Fails on the page as it was, where New ticket sits past the edge."""
+"""The word Filter and New ticket of the board are whole on the screen at phone width, at 390 and 320 pixels,
+and large enough for a thumb, and so is the filter that opens."""
 
 from collections.abc import Callable
 
@@ -42,13 +42,10 @@ window.load = () => {};
 """
 
 MEASURE = """(() => {
-  const box = document.querySelector('.head .find').getBoundingClientRect();
-  const add = document.querySelector('.head button.add-one').getBoundingClientRect();
-  const row = document.querySelector('.head');
-  const head = row.getBoundingClientRect();
-  return { left: box.left, right: box.right, width: box.width, height: box.height, screen: innerWidth,
-           headRight: head.right, headScroll: row.scrollWidth - row.clientWidth,
-           addLeft: add.left, addRight: add.right, addHeight: add.height };
+  const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.right, r.height]; };
+  return { word: box(document.querySelector('.filter-word')), add: box(document.querySelector('.add-one')),
+           open: document.querySelector('.filter-box') && box(document.querySelector('.filter-box')),
+           screen: innerWidth, wider: document.documentElement.scrollWidth - innerWidth };
 })()"""
 
 
@@ -59,20 +56,21 @@ def app_page(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @needs_chromium
 @pytest.mark.parametrize('width,height', [(390, 844), (320, 640)])
-def test_the_filter_box_and_new_ticket_are_whole_on_the_screen_at_phone_width(
+def test_the_filter_word_and_new_ticket_are_whole_on_the_screen_at_phone_width(
     browser: Callable[..., Browser],  # noqa: F811
     app_page: None,
     width: int,
     height: int,
 ) -> None:
     page = browser(width, height)
-    page.wait('document.querySelector(".head .find input")')
-    page.wait('!!document.querySelector(".head button.add-one")')
-    got = page.js(MEASURE)
-    # Whole on the screen, and not only by scrolling the toolbar: nothing is cut off (page-design rule 21).
-    assert got['headScroll'] == 0, got
-    assert got['left'] >= 0 and got['right'] <= got['screen'], got
-    assert got['addLeft'] >= 0 and got['addRight'] <= got['screen'], got
-    assert got['right'] <= got['headRight'] and got['addRight'] <= got['headRight'], got
-    assert got['width'] >= 120, got
-    assert got['height'] >= 44 and got['addHeight'] >= 44, got
+    page.wait('!!document.querySelector(".filter-word") && !!document.querySelector(".add-one")')
+    closed = page.js(MEASURE)
+    page.js('document.querySelector(".filter-word").click()')
+    page.wait('!!document.querySelector(".filter-box")')
+    opened = page.js(MEASURE)
+    # Whole on the screen, and large enough to press with a thumb (page-design rule 21).
+    for left, right, _ in (closed['word'], closed['add'], opened['open']):
+        assert left >= 0 and right <= closed['screen'], closed
+    assert closed['word'][2] >= 44 and closed['add'][2] >= 44, closed
+    assert closed['word'][1] <= closed['add'][0], closed  # side by side, not over each other
+    assert closed['wider'] <= 0 and opened['wider'] <= 0, opened

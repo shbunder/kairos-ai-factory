@@ -1,11 +1,12 @@
-"""A project with phases has one board: each ticket stands on it once, under the filter, with the steps of its
-phase under the state's title and the step it is at on its card. Every column can be reached by scrolling."""
+"""A project with phases has one board: each ticket stands on it once, under the filter, with the steps of the
+flow once above the ways and each ticket in progress at its step. The last ticket can be reached by
+scrolling."""
 
 import base64
 from pathlib import Path
-from typing import Any
 
 import pytest
+import test_board_drawn
 from chrome import Chromium
 from hub_page import HubPage
 from test_asks_stay import needs_chromium
@@ -46,19 +47,12 @@ def _step(store: Store, key: str, at: int) -> None:
     store.set('tickets', {'project': 'thing', 'key': key}, phase_steps={'state': state, 'at': at})
 
 
-def _swipe(page: HubPage, x: float, y: float, dx: float, dy: float) -> None:
-    page.send('Input.dispatchMouseEvent', type='mouseWheel', x=x, y=y, deltaX=dx, deltaY=dy)
-    # A swipe goes on for a moment, and snaps to a column: wait until nothing moves any more.
-    page.js("""(async () => { const at = () => [...document.querySelectorAll('.board, .col > div')]
-        .map((e) => [e.scrollLeft, e.scrollTop]).join();
-      for (let before = null, still = 0; still < 3; before = at()) {
-        await pause(60); still = at() === before ? still + 1 : 0; }
-    })()""")
+SHOW_ALL = test_board_drawn.SHOW_ALL
 
 
 @needs_chromium
 @pytest.mark.parametrize('width,height,theme', LOOKS)
-def test_every_ticket_stands_once_and_every_column_can_be_reached(
+def test_every_ticket_stands_once_and_the_last_can_be_reached(
     tmp_path: Path, store: Store, project: str, address: str, chromium: Chromium,
     width: int, height: int, theme: str,
 ) -> None:  # fmt: skip
@@ -66,72 +60,57 @@ def test_every_ticket_stands_once_and_every_column_can_be_reached(
     _step(store, 'BUILDING-1', 1)
     page = HubPage(chromium, address, store, width, height, theme)
     try:
-        page.open('/p/thing/board', '.card')
+        page.open('/p/thing/board', '.ways')
         (tmp_path / f'board-{width}x{height}-{theme}.png').write_bytes(
             base64.b64decode(page.send('Page.captureScreenshot', format='png')['data'])
         )
-        shown = page.js(
-            "[...document.querySelectorAll('.panel.grow a')].map((a) => a.pathname.split('/')[4])"
-            '.filter(Boolean)'
+        page.do(SHOW_ALL)
+        shown = page.js("[...document.querySelectorAll('.tiers [data-key]')].map((a) => a.dataset.key)")
+        wider = page.js(
+            "(() => { const s = document.querySelector('.board-scroll');"
+            ' return s.scrollWidth - s.clientWidth; })()'
         )
-        assert sorted(shown) == sorted(row['key'] for row in tickets.board(store, OWNER, project))
-        for title, last in (('Backlog', 'IDEA-5'), ('In progress', 'BUILT-5'), ('Closed', 'DROPPED-5')):
-            _reach(page, title, last)
+        last = shown[-1]
+        page.do("const s = document.querySelector('.board-scroll'); s.scrollTo(0, s.scrollHeight)")
+        found = page.js(f"""(() => {{
+          const r = document.querySelector('[data-key="{last}"]').getBoundingClientRect();
+          const at = document.elementFromPoint(r.left + 8, r.top + r.height / 2);
+          return at?.closest('[data-key]')?.dataset.key; }})()""")
     finally:
         page.close()
-
-
-def _reach(page: HubPage, title: str, last: str) -> None:
-    """Scrolls as a hand does, sideways to the column and then down in it, until its last ticket is seen."""
-    column = f'document.querySelector(\'.col[aria-label="{title}"]\')'
-    board = page.js("""(() => { const b = document.querySelector('.board').getBoundingClientRect();
-      return [(b.left + b.right) / 2, (b.top + b.bottom) / 2, b.left, b.right]; })()""")
-    for _ in range(4):
-        left, right = page.js(
-            f'(() => {{ const c = {column}.getBoundingClientRect(); return [c.left, c.right]; }})()'
-        )
-        if left >= board[2] - 1 and right <= board[3] + 1:
-            break
-        _swipe(page, board[0], board[1], 400 if right > board[3] else -400, 0)
-    middle: Any = page.js(f"""(() => {{ const c = {column}.getBoundingClientRect();
-      return [c.left + c.width / 2, c.top + c.height / 2, c.height]; }})()""")
-    assert middle[2] >= 300, f'{title} is {middle[2]} pixels high'
-    for _ in range(12):
-        _swipe(page, middle[0], middle[1], 0, 400)
-    found = page.js(f"""(() => {{
-      const r = document.querySelector('.card[data-key="{last}"]').getBoundingClientRect();
-      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      return at?.closest('.card')?.dataset.key; }})()""")
-    assert found == last, f'{title} does not scroll to its last ticket: {found}'
+    assert sorted(shown) == sorted(row['key'] for row in tickets.board(store, OWNER, project))
+    assert wider <= 0
+    assert found == last, f'the board does not scroll to its last ticket: {found}'
 
 
 @needs_chromium
-def test_the_steps_stand_under_the_state_and_the_step_on_the_card(
+def test_the_steps_stand_once_above_the_ways_and_each_ticket_at_its_step(
     store: Store, project: str, address: str, chromium: Chromium
 ) -> None:
     _fill(store, project, each=2)
     _step(store, 'BUILDING-1', 1)
     page = HubPage(chromium, address, store)
     try:
-        page.open('/p/thing/board', '.card')
-        groups = page.js("[...document.querySelectorAll('.group')].map((g) => g.innerText)")
-        cards = page.js(
-            "Object.fromEntries([...document.querySelectorAll('.card')]"
-            '.map((c) => [c.dataset.key, c.innerText]))'
+        page.open('/p/thing/board', '.ways')
+        names = page.js("[...document.querySelectorAll('.step-head .step-names')].map((n) => n.innerText)")
+        ways = page.js(
+            "Object.fromEntries([...document.querySelectorAll('.ways a[data-key]')]"
+            ".map((a) => [a.dataset.key, a.querySelector('.way').getAttribute('aria-label')]))"
         )
-        left = page.do("""type(document.querySelector('[aria-label="Filter the tickets"]'), 'BUILDING-1');
-          await pause(); return document.querySelectorAll('.panel.grow a[href*="/board/"]').length;""")
+        page.do("document.querySelector('.filter-word').click()")
+        left = page.do("""type(field('Words'), 'BUILDING-1');
+          await pause(); return document.querySelectorAll('.tiers a[data-key]').length;""")
     finally:
         page.close()
-    building, built = (next(g for g in groups if g.startswith(title)) for title in ('Building', 'Built'))
-    assert 'Builder, then make check' in building
-    assert building.count('Reviewer') == 0 and 'Reviewer' in built
-    assert 'Step 1 of 2: Builder' in cards['BUILDING-0']
-    assert 'Step 2 of 2: make check' in cards['BUILDING-1']
-    assert 'is next' not in cards['BUILDING-1']  # a machine runs its command: no agent is next
-    assert (
-        'Step' not in cards['BUILT-0'] and 'Step' not in cards['READY-0']
-    )  # one step, or none: nothing to add
+    assert len(names) == 2 and names[0].split() == [
+        'Builder',
+        'check',
+        'Reviewer',
+    ]  # once, and once on a phone
+    assert ways['BUILDING-0'].startswith('At Builder, step 1 of 3')
+    assert ways['BUILDING-1'].startswith('At make check, step 2 of 3')
+    assert ways['BUILT-0'].startswith('At Reviewer, step 3 of 3')
+    assert 'READY-0' not in ways  # it waits to start
     assert left == 1, 'the filter leaves tickets on the page'
 
 
@@ -146,12 +125,12 @@ def test_a_ticket_on_a_machine_that_is_off_never_says_at_work(
     store.run("UPDATE tickets SET session = 's-1' WHERE key = 'BUILDING-0'")
     page = HubPage(chromium, address, store)
     try:
-        page.open('/p/thing/board', '.card')
-        said = page.js("document.querySelector('.panel.grow').innerText")
+        page.open('/p/thing/board', '.ways')
+        said = page.js("document.querySelector('[data-key=\"BUILDING-0\"] .way').getAttribute('aria-label')")
+        waves = page.js('document.querySelectorAll(\'[data-key="BUILDING-0"] .wave\').length')
     finally:
         page.close()
-    assert 'on a machine that is off since' in said
-    assert 'At work' not in said
+    assert 'at work' not in said and waves == 0, said
 
 
 def test_the_board_gives_the_step_of_a_ticket_in_its_own_state_only(store: Store, project: str) -> None:
