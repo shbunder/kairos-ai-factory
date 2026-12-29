@@ -100,6 +100,9 @@ function Session({ id, project, overview, ask }) {
   const log = useRef(null);
   const atEnd = useRef(true);
   const [stopping, setStopping] = useState(false);
+  // Whether who reads is at the end, and so goes on with what comes in. A fold that opens moves the end without a
+  // scroll: so it is measured then too, or the next line would take the page down.
+  const measure = () => { const at = log.current; if (at) atEnd.current = at.scrollHeight - at.scrollTop - at.clientHeight < 60; };
   useEffect(() => { if (log.current && atEnd.current) log.current.scrollTop = log.current.scrollHeight; }, [s?.log.length, s?.state, ask.length]);
   useEffect(() => setStopping(false), [s?.state]);
   if (!s) return html`<${Problem} error=${error} />`;
@@ -123,7 +126,7 @@ function Session({ id, project, overview, ask }) {
       <span title="How long it ran">${lasted(s.started, over ? s.updated : undefined)}</span>${s.cost > 0 && html`<span title="What Claude Code reckons this would cost at API prices. A Claude plan is not billed this way.">$${s.cost.toFixed(2)} at API prices</span>`}${s.cost === null && html`<span title="This place outside the machine gives no cost. It counts with the project's usual cost in the shares.">cost not known</span>`}
       ${s.folder && html`<span class="row mono" style="gap:5px;overflow-wrap:anywhere"><${Icon} name="folder" size=${13} />${s.folder}</span>`}
       ${s.address && html`<span class="row" style="gap:5px"><${Icon} name="cloud" size=${13} /><span>Its name in the app: <b>${s.seen_as || 'without a name'}</b></span></span>`}</div></details>
-    <div class="log" ref=${log} onScroll=${(e) => { atEnd.current = e.target.scrollHeight - e.target.scrollTop - e.target.clientHeight < 60; }}>
+    <div class="log" ref=${log} onScroll=${measure} onToggleCapture=${measure}>
       ${!s.ours && html`<div class="empty"><h2>Opened by hand</h2><p>${s.who.name} opened this session ${s.machine ? 'at the machine' : 'on their own computer'}${s.name ? html`, under the name <b>${s.name}</b>` : ''}. ${s.machine ? 'Kairos sees that it is there, what state it is in and which ticket it took, but not what it says.' : s.told_at ? 'It tells Kairos itself what state it is in. Kairos also knows which ticket it took, but not what it says.' : 'No machine of the factory sees it. Kairos knows only which ticket it took, and counts it as at work as long as it has one.'}</p></div>`}
       ${fold(s.log).map((part) => html`<${Part} key=${part.key} part=${part} />`)}
       ${ask.map((a) => html`<${Ask} key=${a.id} ask=${a} />`)}

@@ -107,7 +107,7 @@ function Legend() {
   return html`<p class="legend dim">${legendParts.map(([cls, word]) => html`<span key=${word}>${cls === 'wave' ? html`<${Wave} />` : cls.startsWith('stone') ? html`<${Stone} kind="can" />` : html`<i class=${cls}></i>`}${word}</span>`)}<button type="button" class="dim put-away" onClick=${() => setAway(true)}>Put away</button></p>`;
 }
 
-const lead = (title, count) => html`<h2 class="tl-head"><span class="what"><span><span class="b">${title}</span><span class="dim count">${count}</span></span></span></h2>`;
+const lead = (title, count) => html`<h2 class="tl-head"><span class="what"><span><span class="b">${title}</span>${" "}<span class="dim count">${count}</span></span></span></h2>`;
 
 export function AtWork({ project, stuck }) {
   const narrow = useNarrow();
@@ -131,7 +131,7 @@ export function AtWork({ project, stuck }) {
       <div class="tl-hours dim"><span></span><span class="on">${hours.map((t) => html`<span key=${t} style=${`left:${x(t)}%`}>${clockOf(t)}</span>`)}</span>${!narrow && html`<span class="b now">${clockOf(hi)}</span>`}</div>
       ${data.quiet && html`<p class="tl-quiet">${data.quiet}</p>`}
       ${waitsFirst}
-      ${data.machines.map((m) => html`<h2 class="tl-head" key=${m.id}><span class="what"><${Temple} columns=${m.columns} /><span><span class="b">${m.name}</span><span class="dim count">${m.on ? `${m.ours + m.others} of ${m.room}` : 'off'}</span></span></span></h2>
+      ${data.machines.map((m) => html`<h2 class="tl-head" key=${m.id}><span class="what"><${Temple} columns=${m.columns} /><span><span class="b">${m.name}</span>${" "}<span class="dim count">${m.on ? `${m.ours + m.others} of ${m.room}` : 'off'}</span></span></span></h2>
         ${rows(m.rows)}${m.others_row && html`<${Others} row=${m.others_row} x=${x} lo=${lo} hi=${hi} narrow=${narrow} />`}`)}
       ${data.finished.length > 0 && html`${lead('Finished', data.finished.length)}<div class="tl-row"><span class="cut dim">Last: ${last.title}</span>
         <span class="tl" role="img" aria-label=${`${data.finished.length} finished in these hours`}><i class="wire"></i>${data.finished.filter((f) => f.at >= lo).map((f) => html`<${Stone} key=${f.key} kind="can" title=${`${f.key} ${f.title}, ${clockOf(f.at)}`} style=${`left:calc(${x(f.at)}% - 6px)`} />`)}</span>

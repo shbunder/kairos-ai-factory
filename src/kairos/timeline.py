@@ -103,7 +103,7 @@ def at_work(store: Store, who: Who, project: str, hours: int = HOURS) -> Row:
             'others': others,
             'line': _line(seen, used),
         },
-        'waits': sorted(waits, key=lambda r: r['since']),
+        'waits': sorted(waits, key=_first),
         'machines': [g for g in groups if g['rows'] or g['others_row']],
         'finished': _finished(store, settings, project, lo, hi),
         'tonight': _tonight(store, project, hi),
@@ -303,6 +303,11 @@ def _rows(seen: _Seen) -> dict[str, Row]:
     return rows
 
 
+def _first(row: Row) -> float:
+    """Rows stand in the order their first bar begins, so that they form a staircase down the time line."""
+    return row['bars'][0]['start'] if row['bars'] else row['since']
+
+
 def _bar(start: float, end: float, kind: str) -> Row:
     return {'start': start, 'end': end, 'kind': kind}
 
@@ -386,7 +391,7 @@ def _machines(seen: _Seen, rows: dict[str, Row]) -> list[Row]:
                 'columns': columns,
                 'rows': sorted(
                     (r for r in rows.values() if r['machine'] == m['id'] and not r['waits']),
-                    key=lambda r: r['since'],
+                    key=_first,
                 ),
                 'others_row': _others(seen, m),
             }
