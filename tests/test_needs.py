@@ -190,6 +190,54 @@ def test_the_owner_is_told_once_when_no_machine_has_it(store: Store, project: st
     assert store.all("SELECT * FROM asks WHERE project = ? AND says = 'needs'", project) == []
 
 
+@pytest.mark.parametrize(
+    ('words', 'said', 'advice'),
+    [
+        (
+            ['docker'],
+            'T-1 needs docker, and no machine has it. Nothing starts on it until one has.',
+            'Until a machine has it,',
+        ),
+        (
+            ['docker', 'node'],
+            'T-1 needs docker and node, and no machine has all of them. Nothing starts on it until one has.',
+            'Until a machine has all of them,',
+        ),
+    ],
+)
+def test_the_question_reads_well_with_one_need_and_with_two(
+    store: Store, project: str, words: list[str], said: str, advice: str
+) -> None:
+    sessions.hello(store, 'plain', PLAIN)
+    ticket(store, project, 'T-1', needs=words)
+    reports(store, 'plain', PLAIN)
+    reports(store, 'plain', PLAIN)
+    assert asked(store, project) == ['T-1']
+    (row,) = store.all("SELECT * FROM asks WHERE says = 'needs'")
+    assert row['question'] == said
+    assert advice in row['advice']
+
+
+@pytest.mark.parametrize(('words', 'said'), [(['docker'], 'docker'), (['docker', 'node'], 'docker and node')])
+def test_an_open_question_with_the_words_of_before_stays_and_is_not_asked_twice(
+    store: Store, project: str, words: list[str], said: str
+) -> None:
+    """A need is told once, so a question taken away for its old words would never come back."""
+    sessions.hello(store, 'plain', PLAIN)
+    ticket(store, project, 'T-1', needs=words)
+    reports(store, 'plain', PLAIN)
+    reports(store, 'plain', PLAIN)
+    assert asked(store, project) == ['T-1']
+    (row,) = store.all("SELECT id FROM asks WHERE says = 'needs'")
+    old = f'T-1 needs {said}, and no machine has all of them. Nothing starts on it until one does.'
+    store.set('asks', {'id': row['id']}, question=old)
+    assert asked(store, project) == ['T-1']
+    (still,) = store.all("SELECT id, question FROM asks WHERE says = 'needs'")
+    assert (still['id'], still['question']) == (row['id'], old)
+    sessions.hello(store, 'plain', {**PLAIN, 'has': ['linux', *words]})  # it goes as any other does
+    assert asked(store, project) == []
+
+
 def test_a_ticket_without_needs_starts_on_a_runner_from_before_needs(store: Store, project: str) -> None:
     sessions.hello(store, 'old', OLD)
     ticket(store, project, 'T-1')
