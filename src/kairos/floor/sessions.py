@@ -1,10 +1,11 @@
 """Sessions: start, say, stop and end; what a machine reports of them; what they hear back.
 
 A failed session has one reason (`FAILED_FOR`): `sign_in` (Claude Code signed out), `plan` (the Claude plan
-used up), `setting` (a setting refuses the work), `machine` (the notes of the session were lost), `restart`,
-or `other`. Only `machine` and `restart` can be tried again, and only by the owner's *Try again*
-(`RETRY_PASSES`). The wording for each is in WHAT_TO_DO. A session whose machine lacks a program ends with
-`MISSING`: it did not fail, and its ticket gets the program as a need (see `src/kairos/needs.py`).
+used up), `setting` (a setting refuses the work), `program` (its machine lacks a program it said it has),
+`machine` (the notes of the session were lost), `restart`, `crash`, or `other`. The owner's *Try again* is
+there for `machine`, `restart` and `crash` (`RETRY_PASSES`); what Kairos tries again by itself is in rules.py.
+The wording for each is in WHAT_TO_DO. A session whose machine lacks a program ends with `MISSING`: it did
+not fail, and its ticket gets the program as a need (see `src/kairos/needs.py`).
 """
 
 import re
@@ -17,7 +18,7 @@ from kairos.floor import checks, commands, phases, results
 from kairos.floor import found as floor_found
 from kairos.floor.ceilings import _check_day, _check_room
 from kairos.floor.machines import BEFORE, _kept, _see_branches, could_call, machines, one_machine, seen_again
-from kairos.floor.place import _add_session, _check_agent, _place_at, _placed, let_on
+from kairos.floor.place import _add_session, _check_agent, _place_at, _placed, broke_off, let_on
 from kairos.floor.rules import FREE, _count_wake, _plan_holds, why_not
 from kairos.floor.runs import _note_run
 from kairos.floor.scene import NO_TICKET, Scene, Wish
@@ -51,11 +52,19 @@ from kairos.floor.words import _kept_words, _role_for, _tell, _ticket_prompt
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, OWNER, Who, make_key, revoke, who_has
 
+LEFT_BEHIND = (
+    'The session before you on this ticket, a {role}, ended without a result. It may have left work that is'
+    ' in no commit, or in commits that are not pushed. Look first, with `git status` and `git log`: keep what'
+    ' is good, go on from it, and throw nothing away unread.'
+)
+
 WHAT_TO_DO = {  # said under the reason, so they do not say it again
     'sign_in': 'Not tried again. Sign Claude Code in on that machine, then start the ticket again.',
     'plan': 'Not tried again. Start the ticket again when the Claude plan has room.',
     'setting': 'Not tried again. Change the setting named above, then start the ticket again.',
-    'other': 'Not tried again. Read the log of the session, then start the ticket again if that is right.',
+    'program': 'Not tried again. Put the program on that machine, then start the ticket again.',
+    'other': 'Kairos starts one more by itself, where it hands out the work. When that one ends without a'
+    ' result too, read the log of the session, then start the ticket again if that is right.',
 }
 
 
@@ -408,6 +417,7 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
     with store.change():
         here = Scene(store, project)
         ticket = tickets.get(store, project, key)
+        before = broke_off(store, project, key)  # asked before this session is one of the ticket's
         wish = Wish(ticket, who, role or _role_for(here.settings, ticket), machine)
         if (why := why_not(here, wish)) and not (who.kind == KAIROS.kind and why.rule == FREE):
             raise Refused(why.told(who), 409)
@@ -421,7 +431,8 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
             store.set('tickets', {'project': project, 'key': each}, branch=branch, **taken_up)
         ticket = tickets.get(store, project, key)
         told = checks.told(store, here.project, ticket, role)
-        prompt = _ticket_prompt(store, ticket, settings, words, role, told)
+        left = LEFT_BEHIND.format(role=before['role']) if before else ''
+        prompt = _ticket_prompt(store, ticket, settings, words, role, told, left)
         said = [words] if words.strip() else []
         _tell(store, session(store, id), 'start', prompt, said, branch=branch, folder=key)
         called = one_machine(store, place)['name']
@@ -589,7 +600,7 @@ def lacks(store: Store, who: Who, program: str, why: str = '') -> None:
     if program in needs.of(settings, ticket):  # the machine was given the ticket for it: its report was wrong
         text = f'The {one["role"]} on {machine["name"]} has no {program}, which the ticket already needs.'
         text += ' Failed.'
-        end(store, id, 'failed', text, reason='other')
+        end(store, id, 'failed', text, reason='program')
         return
     text = (
         f'The {one["role"]} on {machine["name"]} has no {program}. The ticket needs it now, and goes on a'

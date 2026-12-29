@@ -2,7 +2,8 @@
 
 A session that could not run for a cause that can pass by itself (`RETRY_PASSES`: its machine went away, its
 runner restarted, or its program crashed) is started again on the same ticket, with the same role, after a
-pause that grows (`PAUSES`), up to `RETRIES` times in one phase of the ticket. After that the orchestrator is
+pause that grows (`PAUSES`), up to `RETRIES` times in one phase of the ticket (one that broke off without a
+cause gets one more: test_broke_off.py). After that the orchestrator is
 woken once, with the reasons, and nothing starts by itself. A reason that does not pass, and a result the
 session handed in, are never tried again by Kairos. A session on a machine that is away keeps its ticket. A
 held orchestrator is said on the ticket, and the owner is asked after HELD_FOR.
@@ -55,9 +56,11 @@ def start_builder(store: Store) -> str:
 
 
 def holder(store: Store) -> None:
-    """A builder on T-1 that is over and did not hand the ticket on: the orchestrator is needed for it."""
-    id, _ = working_session(store)
-    floor_sessions.end(store, id, 'ended')
+    """Two builders on T-1 in a row ended without a result: the orchestrator is needed for it."""
+    for _ in range(2):
+        id, _ = working_session(store)
+        floor_sessions.end(store, id, 'ended')
+        pass_time(store, id, shared.PAUSES[0] + 1)
     floor_board.tell_stuck(store)
 
 
@@ -111,7 +114,7 @@ def test_after_the_third_try_the_orchestrator_is_woken_once_and_nothing_starts_b
     assert rounds(store, 2) == []
 
 
-@pytest.mark.parametrize('reason', ['plan', 'sign_in', 'setting', 'other'])
+@pytest.mark.parametrize('reason', ['plan', 'sign_in', 'setting', 'program'])
 def test_a_reason_that_does_not_pass_is_not_tried_again(store: Store, project: str, reason: str) -> None:
     first = start_builder(store)
     fail(store, first, reason, 'Not a cause that passes.')

@@ -184,7 +184,8 @@ Each time a place is free, Kairos goes through these steps in order, and the fir
    machine, as does every worker the owner did not allow in a place outside the machines. The exception is a job of
    the catalogue that does not read the board, when the owner allowed its worker outside: it goes by the steps below
    as a ticket does (*A job in a place outside the machines*).
-3. **Where its work is.** For a worker allowed outside: work that stands on one machine only, in no commit or in
+3. **Where its work is.** After a session that ended without a result, the next one goes to the machine where the work
+   it left stands (`_left_on`). For a worker allowed outside: work that stands on one machine only, in no commit or in
    commits that are not pushed, goes to that machine (`held_on`). When that machine lacks a need of the ticket,
    a machine that has it takes the ticket, if there is one.
 4. **What only a machine has.** A ticket that needs what the place outside lacks, such as `xcodebuild`, `macos` or
@@ -314,10 +315,11 @@ a project that stands still, and a machine that is off and holds tickets up. The
 stopped without handing the ticket on, or the ticket was moved back), the owner or the orchestrator starts the next
 one. A start that failed before the agent said anything, because its machine or its program refused it, does not
 count here: Kairos tries it again by its own rule (see Limits, below). Nor does a session whose machine lacked a
-program, or one that handed in its result before a phase sent its ticket back, such as after a failed `make check`:
-the same agent starts again, within the limits of the phase and of the ticket. That also holds when the orchestrator
-chose to send it back after its phase was stuck, and when the ticket was moved to Ready after it was sent back, such
-as to wait for another ticket: it starts once it waits for nothing.
+program, one that ended without a result (one more starts by itself, see Limits), or one that handed in its result
+before a phase sent its ticket back, such as after a failed `make check`: the same agent starts again, within the
+limits of the phase and of the ticket. That also holds when the orchestrator chose to send it back after its phase was
+stuck, and when the ticket was moved to Ready after it was sent back, such as to wait for another ticket: it starts
+once it waits for nothing.
 
 **Limits**, set by the owner in the project's settings and enforced in code:
 
@@ -328,7 +330,9 @@ as to wait for another ticket: it starts once it waits for nothing.
 - The most tickets in a state is `at_most`, 4 in Building by default. It holds back new work only: a ticket that goes
   back from a state in progress to an earlier one is never refused for it, whoever moves it. The state can then be over
   its limit, and nothing new enters until it is under it again. A ticket that stands in the state needs no free place
-  in it, so its builder starts, before that of a ready ticket (`enters` in `src/kairos/tickets.py`).
+  in it, so its builder starts, before that of a ready ticket (`enters` in `src/kairos/tickets.py`). A ticket whose
+  session waits for the answer to its question does not count (`state_full`), as that can last for days. Once it is
+  answered it counts again, and its session goes on, also when the state is full by then.
 - A reserve on the Claude plan (`reserve`). At 75% of the plan, reviews and landings go before new builds; at 90%,
   nothing starts by itself and no orchestrator is woken (`src/kairos/floor/rules.py`).
 
@@ -338,6 +342,18 @@ could not run for one of them is started again by Kairos, with the same role, af
 three times at most in one phase of the ticket; then the orchestrator is woken with the reasons and nothing starts by
 itself. A sign-in, a used-up plan, a wrong setting or a failure the session reported itself is never tried again by
 Kairos (`src/kairos/floor/rules.py`).
+
+**A session that broke off is followed by one more** (`_broke_off` in `src/kairos/floor/rules.py`). It ended without a
+result and without a word, or failed for a reason nobody named, such as a machine that was too busy. Kairos starts the
+same role once more after the pause of a minute, also when the ticket was put back in Ready since. When that one ends
+without a result too, whatever the cause, nothing starts until the owner or the orchestrator looks. This does not hold
+for a session that handed in `failed`, for one that somebody stopped, or for a ticket that somebody moved while its
+session worked, or put in a state in progress after it.
+
+**What it left behind is not lost.** The session after one that ended without a result is told that there may be work
+in no commit, or not pushed. When a machine says that it has such work, the session goes to that machine, and waits
+for it when it is off or full (`_left_on` in `src/kairos/floor/place.py`). Two things go before that: a machine the
+owner asks for by hand, and a need of the ticket that the machine lacks.
 
 A session that hangs is named, from what its runner last reported (`stuck` in `src/kairos/floor/sessions.py`):
 *silent* when it is at work and said no line for 45 minutes (`SILENT` in `src/kairos/__init__.py`, not a setting),
