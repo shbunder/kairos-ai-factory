@@ -19,11 +19,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from kairos import asks, bring, byhand, clock, page, proven, push, schedule, tickets_claim
+from kairos import asks, bring, byhand, clock, page, pictures, proven, push, schedule, tickets_claim
 from kairos.door import Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
-from kairos.floor import ceilings, commands, handout, orchestrator, phases
+from kairos.floor import ceilings, commands, handout, orchestrator, phases, standstill
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
 from kairos.floor import place as floor_place
@@ -281,12 +281,13 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             handout.hand_out,  # the tickets: a due line that is not late yet waits for them, as it should
             phases.tick,  # a phase with a command: its command starts when its turn comes (KAI-321)
             phases.ask_if_unchosen,  # a ticket that failed three times, not chosen for in half an hour: owner
-            commands.settle_moves,  # a line's command that moves a branch: judged once machines have seen it
+            commands.settle_moves,  # a line's command that moves a branch: judged once a machine has looked
             schedule.start,  # again: a line that waited for a review or a build that has just started
             floor_board.tell_stuck,  # before the news of the round: what only the orchestrator starts wakes
             floor_board.tell_silent,  # a session at work that says nothing, or whose machine went off
             floor_board.tell_held,  # a ticket that waits for the orchestrator says what holds it back
             floor_board.tell_idle,  # the page says why nothing stands at work, and nothing is asked
+            standstill.tell,  # half an hour without work: once on the home page and to the phone (KAI-362)
             orchestrator.wake,
             ceilings.tell_ceilings,
             floor_place.tell_needs,
@@ -295,6 +296,7 @@ def _tick(store: Store, over: threading.Event, every: float) -> None:
             orchestrator.tell_answers,
             byhand.tidy,
             tickets_claim.free_unseen,  # a claim by a session nothing told about is freed
+            pictures.tidy,  # of a question whose ticket closed thirty days ago
             floor_jobs.tidy,  # once a day: what finished thirty days ago
         )
         for step in steps:

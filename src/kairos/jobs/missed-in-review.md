@@ -8,6 +8,7 @@ minutes: 60
 cost: 4
 findings: 2
 needs:
+board: yes
 ---
 Why bugs get past the check and the review.
 

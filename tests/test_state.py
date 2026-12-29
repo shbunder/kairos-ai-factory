@@ -340,6 +340,11 @@ def test_no_key_in_the_address_of_a_repository_leaves_the_machine(
     git(hook.folder, 'remote', 'set-url', 'origin', address)
     got: list[str] = []
 
+    def both() -> bool:
+        return all(
+            any(one.startswith(path) for one in got) for path in ('/api/agent/session', '/api/agent/project')
+        )
+
     class Listens(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             length = int(self.headers.get('Content-Length') or 0)
@@ -358,8 +363,11 @@ def test_no_key_in_the_address_of_a_repository_leaves_the_machine(
         hook('SessionStart')
         told = json.dumps({'session_id': 'mine', 'cwd': str(hook.folder)})
         subprocess.run([sys.executable, str(hook.plugin / 'start.py')], input=told, text=True, env=hook.env)
-        until(lambda: len(got) == 2)
+        # Not a count: the plugin sends its state again when the answer takes long, as on a busy machine.
+        with contextlib.suppress(AssertionError):
+            until(both)
         hub.shutdown()
+    assert both(), f'Not both programs called: {got}'
     for one in got:
         assert 'KEN' not in one, f'The key was sent: {got}'
         assert sent in one, f'The address is not in it: {got}'

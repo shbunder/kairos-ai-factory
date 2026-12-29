@@ -33,12 +33,13 @@ from kairos import (
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
-from kairos.floor import ceilings, orchestrator, rules, shared
+from kairos.floor import cards, ceilings, groups, orchestrator, rules, scene, shared
 from kairos.floor import commands as floor_commands
 from kairos.floor import handout as floor_handout
 from kairos.floor import machines as floor_machines
 from kairos.floor import place as floor_place
 from kairos.floor import sessions as floor_sessions
+from kairos.floor import standstill as floor_standstill
 from kairos.floor import words as floor_words
 from kairos.given import only
 from kairos.hub_common import TEXT, Json, _may_hear, _owner, _person
@@ -129,6 +130,11 @@ def _share_routes(hub: FastAPI, store: Store, door: Door) -> None:
         shares.divide(store, who, only(told, {'shares': dict}).get('shares'))
         return {'shares': floor_handout.report(store)}
 
+    @hub.put('/api/outside-places')
+    def outside_places(told: Json, who: Who = owner) -> Row:
+        """How many sessions a place outside the machines takes at once."""
+        return {'places': scene.set_outside_room(store, who, only(told, {'places': int}).get('places'))}
+
 
 def _changeover_routes(hub: FastAPI, store: Store, door: Door) -> None:
     """The change-over of a project to phases of steps: the table the owner sees, the switch on it, and its
@@ -170,6 +176,11 @@ def _command_routes(hub: FastAPI, store: Store, door: Door) -> None:
         """What the commands of a project gave, newest first. Only the owner sees them."""
         return floor_commands.listed(store, project)
 
+    @hub.get('/api/projects/{project}/commands/waited')
+    def commands_waited(project: str, who: Who = owner) -> list[Row]:
+        """For each command of a phase: its runs, how many tickets waited at once, how many runs failed."""
+        return groups.counted(store, project)
+
 
 def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
@@ -192,6 +203,8 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'glance': pace.glance(store, p['id']),
                     'yesterday': summary.yesterday(store, p['id']) if who.owner else None,
                     'reserve_gap': rules.reserve_gap(store, p['settings']) if who.owner else '',
+                    # Told once when it stands still for half an hour, and why (KAI-362): for the owner.
+                    'standstill': floor_standstill.current(store, p['id']) if who.owner else None,
                 }
                 for p in projects.overview(store, who)
             ],
@@ -202,11 +215,12 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'owners': asks.owners_alone(a),
                     'chat': who.owner,
                 }
-                for a in asks.waiting(store, who)
+                for a in cards.waiting(store, who)
             ],
             'on_its_way': [{**a, 'on_its_way': True} for a in orchestrator.on_its_way(store, who)],
             'shares': floor_handout.report(store) if who.owner else [],  # the owner's pie, with what each got
             'machines': machines,
+            'outside_places': scene.outside_room(store),  # sessions at once outside the machines (scene.py)
             'plans': floor_machines.plans_of(
                 machines
             ),  # the Claude plans, each once, with the machines that use it
@@ -321,6 +335,11 @@ def _ask_routes(hub: FastAPI, store: Store, door: Door) -> None:
         if ask['kind'] == 'permission':
             floor_place.let_on(store, shared.session(store, ask['session'])['machine'])
         return ask
+
+    @hub.post('/api/asks/{id}/away')
+    def put_away(id: str, who: Who = person) -> Row:
+        orchestrator.put_away(store, who, id)
+        return {'ok': True}
 
 
 def _push_routes(hub: FastAPI, store: Store, door: Door) -> None:

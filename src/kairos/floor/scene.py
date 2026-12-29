@@ -6,6 +6,7 @@ from functools import cached_property
 from typing import Any
 
 from kairos import crew, hearing, projects, tickets
+from kairos.errors import Refused
 from kairos.floor.machines import machines, one_machine
 from kairos.floor.shared import AT_WORK, DAY
 from kairos.store import Row, Store, now
@@ -20,13 +21,39 @@ def _takes(place: Row, address: str) -> bool:
     return allowed is None or projects.allowed(address, allowed)
 
 
-# How many sessions one place outside a machine takes at once. Such a session takes no place of its machine.
-OUTSIDE = 4
+# How many sessions a place outside the machines takes at once, through all machines
+# together, when the owner set no other number. Such a session takes no place of its machine.
+OUTSIDE = 8
+OUTSIDE_MARK = 'outside-places'  # the mark, of no project, that holds the owner's number
+OUTSIDE_MOST = 100  # the most the owner may set
+
+
+def outside_room(store: Store) -> int:
+    """How many sessions a place outside the machines takes at once: the owner's number, else OUTSIDE."""
+    row = store.one("SELECT value FROM marks WHERE project = '' AND name = ?", OUTSIDE_MARK)
+    return int(row['value']) if row else OUTSIDE
+
+
+def set_outside_room(store: Store, who: Who, places: Any) -> int:
+    """The owner says how many sessions a place outside the machines takes at once. 0: none goes there."""
+    who.only_owner('say how many sessions work outside the machines')
+    if type(places) is not int or not 0 <= places <= OUTSIDE_MOST:
+        raise Refused(f'The places outside the machines are a whole number from 0 to {OUTSIDE_MOST}.')
+    with store.change():
+        store.put('marks', ('project', 'name'), project='', name=OUTSIDE_MARK, value=places)
+    store.tell('', 'machines')
+    return places
 
 
 def _outside_agents(machine: Row) -> set[str]:
     """The coding agents of this machine that work outside it, by what its runner says."""
     return {name for name, where in machine['report'].get('where', {}).items() if where.get('far')}
+
+
+def outside_has(machine: Row, agent: str) -> set[str]:
+    """The needs that the place outside this machine where `agent` works has, as its runner says. A runner
+    that says none, as an older one, has none there."""
+    return set((machine['report'].get('far_has') or {}).get(agent) or [])
 
 
 def _room(store: Store, name: str) -> tuple[int, int, int, int]:
@@ -66,13 +93,12 @@ def _commands_open(store: Store, name: str) -> int:
     return (row or {})['n']
 
 
-def _outside_used(store: Store, name: str, agent: str) -> int:
-    """How many sessions of one place outside this machine are at work or held."""
+def _outside_used(store: Store, agent: str) -> int:
+    """How many sessions of one place outside the machines are at work or held, through any machine."""
     marks = ', '.join('?' * (len(AT_WORK) + 1))
     row = store.one(
-        'SELECT COUNT(*) AS n FROM sessions WHERE machine = ? AND agent = ? AND ours = 1'  # noqa: S608 - only marks
+        'SELECT COUNT(*) AS n FROM sessions WHERE agent = ? AND ours = 1'  # noqa: S608 - only marks
         f' AND state IN ({marks})',
-        name,
         agent,
         *AT_WORK,
         'held',
@@ -185,8 +211,13 @@ class Scene:
     def places_taken(self, machine: str) -> str:
         return _places_taken(self.store, machine)
 
-    def outside_taken(self, machine: str, agent: str) -> bool:
-        return _outside_used(self.store, machine, agent) >= OUTSIDE
+    @cached_property
+    def outside_room(self) -> int:
+        return outside_room(self.store)
+
+    def outside_free(self, agent: str) -> int:
+        """The places free in the place outside the machines where `agent` works."""
+        return self.outside_room - self.once(_outside_used, self.store, agent)
 
 
 def _day_full(store: Store, project: str) -> str:

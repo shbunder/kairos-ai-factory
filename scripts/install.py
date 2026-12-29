@@ -8,8 +8,11 @@ changes what runs: one atomic rename.
 `install`: the folder must be clean and exactly at origin/main. From then on this machine is held: the install
 writes a hold file, which the runner on this machine reads, passes to the factory, and obeys: no new program
 starts here and no words go to a running one, and the ticket says why. The hold is renewed while the install
-runs, and it ends with the install, however that goes. Then `make check` must pass, and the data is copied
-(nothing in it is changed), and the commit is built with the versions uv.lock names into a new folder. The new
+runs, and it ends with the install, however that goes. The check and the build run in a checkout of that
+commit of their own (`git worktree add --detach`), which goes when the install ends, however that goes: the
+owner's folder may change meanwhile, by a pull or an editor, and what is checked, built and named stays the
+commit the install began with. Then `make check` must pass, and the data is copied (nothing in it is
+changed), and the commit is built with the versions uv.lock names into a new folder. The new
 folder is checked (`kairos --version` gives the commit, and the hub can be imported). Before the link is
 moved, the install waits until the runner says that no session here is in a turn (a session that waits for a
 person holds nothing up). It waits at most the time given with `--wait MINUTES` (30 when not given). Then it
@@ -123,11 +126,11 @@ def _ended(*_: object) -> None:
 NO_CHROMIUM = 'no Chromium that starts here'  # what make check says when the page tests cannot run (KAI-247)
 
 
-def _run_check() -> None:
-    """Runs make check and shows what it prints. When it fails because no Chromium starts, the refusal says
-    that sentence, so the owner sees why nothing was installed."""
+def _run_check(tree: Path) -> None:
+    """Runs make check in the folder of the install and shows what it prints. When it fails because no
+    Chromium starts, the refusal says so, and names the command that puts one there."""
     run = subprocess.Popen(
-        ['make', 'check'], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        ['make', 'check'], cwd=tree, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
     )
     said: list[str] = []
     for line in run.stdout or []:
@@ -135,13 +138,12 @@ def _run_check() -> None:
         said.append(line)
     if run.wait() == 0:
         return
-    for line in said:
-        if NO_CHROMIUM in line:
-            sentence = line[line.index(NO_CHROMIUM) :].strip()
-            raise Stop(
-                f'make check stopped: {sentence}. Nothing was installed. Set KAIROS_CHROME or '
-                'LD_LIBRARY_PATH for the browser, then run make install again.'
-            )
+    # its own words, not the line: pytest cuts a line to the width of the screen, and the command with it
+    if any(NO_CHROMIUM in line for line in said):
+        raise Stop(
+            f'make check stopped: {NO_CHROMIUM}. Nothing was installed. Run `make browser`, or set '
+            'KAIROS_CHROME or LD_LIBRARY_PATH for the browser, then run make install again.'
+        )
     raise Stop(
         '`make check` failed, so nothing was installed. Fix what it says, then run make install again.'
     )
@@ -153,23 +155,25 @@ def install(wait: float, go_on: bool) -> None:
         head = _git('rev-parse', 'HEAD')
         _must_be_main(head)
         signal.signal(signal.SIGTERM, _ended)
-        with _Hold() as hold:  # from here no new work starts on this machine, until the install is over
-            # before anything is changed: a refusal here leaves the folders and the link as they are
-            _run_check()
+        # the check and the build run in a folder of their own at this commit: the owner's folder may change
+        # meanwhile, by a pull or an editor, and what is checked, built and named stays this commit (KAI-403)
+        with _Hold() as hold, _own_tree(head) as tree:
+            # before anything is changed: a refusal here leaves the versions and the link as they are
+            _run_check(tree)
             _tidy()
             # as build_version.py: the g keeps a commit of digits alone from losing its zeros (KAI-256)
-            version = f'0.2.{_git("rev-list", "--count", "HEAD")}+g{head[:7]}'
+            version = f'0.2.{_git("rev-list", "--count", head)}+g{head[:7]}'
             BEFORE.mkdir(parents=True, exist_ok=True)
             BEFORE.chmod(0o700)
             work = Path(tempfile.mkdtemp(prefix='build-', dir=STATE))
             try:
                 constraints = work / 'constraints.txt'
                 _uv('export', '--locked', '--no-dev', '--no-hashes', '--no-emit-project', '--format',
-                    'requirements-txt', '-o', str(constraints), cwd=ROOT)  # fmt: skip
-                wheel = _build(work, version)
+                    'requirements-txt', '-o', str(constraints), cwd=tree)  # fmt: skip
+                wheel = _build(work, version, tree)
                 _break_at('data')
                 if (_data() / 'kairos.sqlite').is_file():
-                    _uv('run', '--locked', 'python', '-c', COPY, str(_data()), str(BEFORE), cwd=ROOT)
+                    _uv('run', '--locked', 'python', '-c', COPY, str(_data()), str(BEFORE), cwd=tree)
                 target = _make_version(wheel, constraints, version)
             finally:
                 shutil.rmtree(work, ignore_errors=True)
@@ -188,6 +192,26 @@ def install(wait: float, go_on: bool) -> None:
                 raise Stop(
                     'Kairos is installed, but the restart did not work: start the hub and the runner by hand.'
                 )
+
+
+@contextlib.contextmanager
+def _own_tree(head: str) -> Iterator[Path]:
+    """A checkout of `head` of its own, as `git worktree add --detach` makes it, in which the install checks
+    and builds. It goes when the install ends, however that goes; one that a cut-off run left is taken away
+    by the next install."""
+    for leftover in STATE.glob('tree-*'):
+        shutil.rmtree(leftover, ignore_errors=True)
+    _git('worktree', 'prune')
+    folder = Path(tempfile.mkdtemp(prefix='tree-', dir=STATE))
+    try:
+        _git('worktree', 'add', '--detach', str(folder), head)
+        yield folder
+    finally:
+        with contextlib.suppress(Stop):
+            _git('worktree', 'remove', '--force', str(folder))
+        shutil.rmtree(folder, ignore_errors=True)
+        with contextlib.suppress(Stop):
+            _git('worktree', 'prune')
 
 
 class _Hold:
@@ -473,21 +497,23 @@ def _starts(program: Path) -> bool:
     return said.returncode == 0
 
 
-def _build(work: Path, version: str) -> Path:
+def _build(work: Path, version: str, tree: Path) -> Path:
     # Not `--no-cache`: uv build runs the build backend every time (a new commit gives a new version, tested),
     # and the cache is what lets the build run offline, where the real-uv tests need it to.
-    _uv('build', '--wheel', '--out-dir', str(work / 'out'), cwd=ROOT)
+    _uv('build', '--wheel', '--out-dir', str(work / 'out'), cwd=tree)
     found = list((work / 'out').glob('kairos-*.whl'))
     if len(found) != 1 or version.partition('+')[2] not in found[0].name:
         raise Stop(f'The build did not make the wheel of {version}: found {[f.name for f in found]}.')
-    _only_tracked(found[0])
+    _only_tracked(found[0], tree)
     return found[0]
 
 
-def _only_tracked(wheel: Path) -> None:
+def _only_tracked(wheel: Path, tree: Path) -> None:
     """The wheel holds only files that git tracks. A file that is only excluded in .git/info/exclude is not
     left out by the build, so it is refused here."""
-    tracked = {line.removeprefix('src/') for line in _git('ls-files', '--', 'src/kairos').splitlines()}
+    tracked = {
+        line.removeprefix('src/') for line in _git('ls-files', '--', 'src/kairos', cwd=tree).splitlines()
+    }
     with zipfile.ZipFile(wheel) as zipped:
         shipped = {
             name for name in zipped.namelist() if name.startswith('kairos/') and not name.endswith('/')
@@ -519,9 +545,9 @@ def _must_be_main(head: str) -> None:
         )
 
 
-def _git(*args: str) -> str:
+def _git(*args: str, cwd: Path = ROOT) -> str:
     try:
-        done = subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True, check=True)
+        done = subprocess.run(['git', '-C', str(cwd), *args], capture_output=True, text=True, check=True)
     except subprocess.CalledProcessError as failed:
         raise Stop(f'git {args[0]} failed: {failed.stderr.strip()}') from None
     return done.stdout.strip()

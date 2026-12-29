@@ -772,13 +772,17 @@ def test_with_the_stand_in_claude_keeps_to_the_amount(go: Callable[..., Floor]) 
     assert 'limit of $1.5 at API prices' in happened(it.store, 'run_trouble')[0]
 
 
-def test_what_works_outside_the_machine_gets_none(
+def test_a_line_written_by_hand_does_not_start_where_the_only_program_works_outside(
     go: Callable[..., Floor], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    it = go()
+    """It may ask for the factory's tools, which such a place lacks. A job of the catalogue that does without
+    them may go there: tests/test_cloud_jobs.py."""
     monkeypatch.setattr(ClaudeCode, 'far', True)
-    one = run(it.store)
-    assert 'works outside this machine' in it.reaches(one['id'], 'failed')['waiting']
+    monkeypatch.setattr(ClaudeCode, 'place', 'Elsewhere')
+    it = go()
+    line(it.store)
+    assert schedule.start(it.store) == []
+    assert "needs the factory's tools, and Elsewhere has none" in why(it.store)
     assert it.started() == []
 
 

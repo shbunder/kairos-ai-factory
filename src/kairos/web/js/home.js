@@ -1,8 +1,8 @@
 // The whole floor: what waits for you, every project, every machine.
 import { Talos } from './talos.js';
 import { Run } from './sessions.js';
-import { html, useState, useRef, useEffect, Icon, MACHINE, ago, day, moment, Ask, atWork, offMachine, remembered } from './lib.js';
-import { stays } from './stays.js';
+import { html, useState, useRef, useEffect, Icon, MACHINE, ago, day, moment, atWork, offMachine, remembered } from './lib.js';
+import { Cards, useDeck } from './asks.js';
 import { AddProject } from './add.js';
 import { FirstSteps, firstSteps } from './first.js';
 import { Pie, Share, useShares, hue } from './pie.js';
@@ -74,10 +74,10 @@ export function Machines({ machines, plans, kairos }) {
 
 export function Home({ overview }) {
   const { projects, machines, sessions, me } = overview;
-  const asks = overview.asks.filter((a) => a.yours);
-  const shown = useRef([]); // what this page showed last: a card keeps its place (see stays.js)
-  const cards = stays(shown.current, asks, overview.on_its_way || []);
-  shown.current = cards;
+  const asks = overview.asks.filter((a) => a.yours && !a.news);
+  const news = overview.asks.filter((a) => a.yours && a.news);
+  const answered = overview.on_its_way || [];
+  const hold = useDeck(asks, answered);
   const [adding, setAdding] = useState(false);
   // The first steps show for an owner of an empty factory, until all three are done: then they are gone for good.
   // `kept` remembers on this device that they were shown, so that a project added in the first step does not end them.
@@ -106,11 +106,14 @@ export function Home({ overview }) {
   const away = sessions.filter((s) => !['ended', 'failed'].includes(s.state) && offMachine(s, machines));
   const runs = (title, list) => list.length > 0 && html`<section class="sec"><h2>${title}</h2>${[...new Set(list.map((s) => s.project))].map((id) => html`<div key=${id}><small style="padding-left:10px">${names[id] || 'Not in a project'}</small>${list.filter((s) => s.project === id).map((s) => html`<${Run} key=${s.id} s=${s} machines=${machines} named />`)}</div>`)}</section>`;
   const off = machines.filter((m) => !m.on);
+  // A project with work to do and none at work for half an hour, with why: the hub says it once (floor/standstill.py).
+  const still = listed.filter((p) => p.standstill);
   const title = asks.length ? `${asks.length === 1 ? 'One thing waits' : `${asks.length} things wait`} for you` : busy.length ? `${busy.length === 1 ? 'One session is' : `${busy.length} sessions are`} at work` : showSteps ? 'Three first steps' : 'Nothing waits for you';
   return html`<div class="scroll"><div class="page">
-    <header class="hero"><${Talos} mood=${asks.length ? 'wants' : off.length ? 'trouble' : 'calm'} working=${busy.length > 0} /><div><h1>${title}</h1><p class="dim">${showSteps && !asks.length && !busy.length ? 'Each one opens when the one before it is done. Kairos ticks each one by itself.' : html`${busy.length && asks.length ? `${busy.length} at work. ` : ''}${outsideWords(busy)}${machines.length ? `${machines.length - off.length} of ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'} on.` : 'No machine has joined yet.'}`}</p></div></header>
+    <header class="hero"><${Talos} mood=${asks.length ? 'wants' : off.length || still.length ? 'trouble' : 'calm'} working=${busy.length > 0} /><div><h1>${title}</h1><p class="dim">${showSteps && !asks.length && !busy.length ? 'Each one opens when the one before it is done. Kairos ticks each one by itself.' : html`${busy.length && asks.length ? `${busy.length} at work. ` : ''}${outsideWords(busy, overview.outside_places)}${machines.length ? `${machines.length - off.length} of ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'} on.` : 'No machine has joined yet.'}`}</p></div></header>
+    ${still.length > 0 && html`<div class="standstills">${still.map((p) => html`<a key=${p.id} class="row c-trouble standstill" href=${`/p/${p.id}/board`} style="align-items:flex-start"><${Icon} name="pause" size=${16} /><span>${p.standstill.text}</span></a>`)}</div>`}
     ${showSteps && html`<${FirstSteps} steps=${steps} project=${projects[0]} />`}
-    ${cards.length > 0 && html`<div class="asks">${cards.map((a) => html`<${Ask} key=${a.id} ask=${a} where=${names[a.project]} />`)}</div>`}
+    <${Cards} hold=${hold} news=${news} answered=${answered} names=${names} owner=${me.owner} />
     ${(!showSteps || projects.length > 0) && html`<section class="sec"><h2>Projects<span class="grow"></span>${me.owner && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a project</button>`}</h2>
       ${divides && html`<${Pie} projects=${shared} division=${division} />`}
       ${projects.length ? listed.map((p) => html`<${Project} key=${p.id} p=${p} most=${most} busy=${busy.filter((s) => s.project === p.id).length} told=${divides && told[p.id]} division=${division} />`) : html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}</section>`}

@@ -351,6 +351,20 @@ def on_its_way(store: Store, who: Who, project: str = '') -> list[Row]:
     return out
 
 
+def put_away(store: Store, who: Who, id: str) -> None:
+    """The owner takes a card away whose answer no session waits for (KAI-347): only the card. The question
+    and its answer stay in the project's history. One that is still open, or on its way, stays where it is."""
+    who.only_owner('put a question away')
+    with store.change():
+        ask = asks.get(store, id)
+        if ask['answered'] is None:
+            raise Refused('That question still waits for an answer.', 409)
+        if not any(one['id'] == id and one['nobody'] for one in on_its_way(store, who, ask['project'])):
+            raise Refused('A session still hears that answer: its card goes by itself then.', 409)
+        store.set('asks', {'id': id}, job='')
+    store.tell(ask['project'], 'asks')
+
+
 def _missed(job: Row | None) -> bool:
     """Its session is over, and did not surely hear it."""
     return job is not None and job['state'] in (hearing.MISSED, hearing.MAYBE)

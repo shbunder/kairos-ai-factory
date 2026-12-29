@@ -28,7 +28,7 @@ FITS = 'document.documentElement.scrollWidth <= innerWidth'
 def _save(page: HubPage, name: str) -> None:
     if folder := os.environ.get('KAIROS_SHOTS'):
         Path(folder).mkdir(parents=True, exist_ok=True)
-        page.js('pause(250)')  # after a scroll the picture still held lines of what stood there before
+        page.settle(250)  # after a scroll the picture still held lines of what stood there before
         shot = page.send('Page.captureScreenshot', format='png')['data']
         (Path(folder) / f'{name}.png').write_bytes(base64.b64decode(shot))
 
@@ -40,6 +40,7 @@ def _ran(store: Store) -> None:
     (id,) = schedule.start(store)
     taken, dropped, _ = found(store, {'id': id}, 'Old route', 'Old style', 'Old setting')
     floor_sessions.end(store, id, 'ended')
+    store.set('sessions', {'id': id}, most={'left': 'Nothing of it was added: no form.'})
     tickets_move.move(store, OWNER, 'thing', taken, 'ready')
     tickets_move.move(store, OWNER, 'thing', dropped, 'dropped', 'Not worth it.')
 
@@ -70,6 +71,7 @@ def test_a_job_is_turned_on_changed_and_turned_off(
             page.wait(f"{SWITCH % 'Dead code'}?.getAttribute('aria-checked') === 'true'")
             row = page.js("document.querySelector('.table tbody tr').textContent")
             assert 'In its last run 3 findings: 1 taken up, 1 dropped, 1 waiting' in row, row
+            assert 'Nothing of it was added: no form.' in row, row  # as of one in a place outside
             assert page.js(FITS)
             _save(page, f'on-{width}-{theme}')
             page.js(f"{iphone}.scrollIntoView({{ block: 'center' }})")

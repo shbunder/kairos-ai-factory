@@ -13,7 +13,8 @@ from typing import Any
 
 from kairos import SILENT, asks, crew, hearing, needs, projects, spoken, tickets, tickets_claim
 from kairos.errors import Refused
-from kairos.floor import commands, phases, results
+from kairos.floor import checks, commands, phases, results
+from kairos.floor import found as floor_found
 from kairos.floor.ceilings import _check_day, _check_room
 from kairos.floor.machines import BEFORE, _kept, _see_branches, could_call, machines, one_machine, seen_again
 from kairos.floor.place import _add_session, _check_agent, _place_at, _placed, let_on
@@ -417,7 +418,9 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
         tickets_claim.claim(store, OWNER, project, key, id, asked=who)
         taken_up = {'stopped': 0} if role in tickets.builder_roles(settings) else {}
         store.set('tickets', {'project': project, 'key': key}, branch=branch, **taken_up)
-        prompt = _ticket_prompt(store, tickets.get(store, project, key), settings, words, role)
+        ticket = tickets.get(store, project, key)
+        told = checks.told(store, here.project, ticket, role)
+        prompt = _ticket_prompt(store, ticket, settings, words, role, told)
         said = [words] if words.strip() else []
         _tell(store, session(store, id), 'start', prompt, said, branch=branch, folder=key)
         called = one_machine(store, place)['name']
@@ -845,7 +848,8 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         _hear_address(store, id, news)
         _hear_lines(store, one, news)
         if 'result' in news and one['state'] not in OVER:
-            results.hold(store, id, news['result'])  # the last turn's result: written when the session ends
+            # What the last turn holds, of a session with no tools: written when the session ends.
+            (results if one['schedule'] is None else floor_found).hold(store, id, news['result'])
         if 'commit' in news and one['state'] not in OVER:
             results.told_commit(store, id, news['commit'])  # what its result counts for, once it ends
         if news.get('state') in ('turn', 'idle') and one['state'] not in OVER:

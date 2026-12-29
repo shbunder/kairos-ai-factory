@@ -8,7 +8,7 @@ from kairos import catalogue, crew, projects, shares, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import phases, results
 from kairos.floor.machines import machines, one_machine
-from kairos.floor.place import _needs_of, _place, keep_by, only_place
+from kairos.floor.place import _far, _needs_of, _place, _place_at, goes_outside, keep_by, only_place
 from kairos.floor.scene import Reason, Scene, Wish, _ticket_full
 from kairos.floor.shared import AT_WORK, DAY, MISSING, OVER, PAUSES, RAISE, RETRIES, RETRY_PASSES
 from kairos.floor.words import _role_for, _worker, role_text
@@ -98,11 +98,12 @@ def _ticket_wants_place(here: Scene, wish: Wish) -> Reason | None:
     A line that is late goes before new builds, so only a review or a landing holds it then. The place is the
     one the rule for a ticket picks, as it is for a ticket: so a ticket of any project that gets a place from
     Kairos counts."""
-    place = _place(here, wish)[0]
+    place, agent, _, _ = _place_at(here, wish)
     if not place:
         return None
     late = is_late(wish.line or {}, now())
-    found = _ticket_that_wants(here.store, place, reviews_only=late)
+    outside = _far(one_machine(here.store, place), agent)
+    found = _ticket_that_wants(here.store, place, reviews_only=late, outside=outside)
     if not found:
         return None
     key, project, name = found
@@ -116,17 +117,27 @@ def _ticket_wants_place(here: Scene, wish: Wish) -> Reason | None:
     return Reason('wants', f'It waits for {who}, which can start on {name} now: it goes after that ticket.')
 
 
-def _ticket_that_wants(store: Store, place: str, reviews_only: bool) -> tuple[str, str, str] | None:
+def _ticket_that_wants(
+    store: Store, place: str, reviews_only: bool, outside: bool = False
+) -> tuple[str, str, str] | None:
     """The first ticket that Kairos hands out work to, that could start now and whose place is `place`: its
-    key, its project, and the name of the machine. With `reviews_only`, only a review or a landing counts."""
+    key, its project, and the name of the machine. With `reviews_only`, only a review or a landing counts.
+    `outside`: the place is the one outside that machine, which every machine that offers it shares."""
     for here in _handed_out(store):
         project, builders = here.id, tickets.builder_roles(here.settings)
         for ticket in tickets.board(store, OWNER, project):
             role = _role_for(here.settings, ticket)
             if (reviews_only and role in builders) or not _could_start(here, ticket):
                 continue
-            if _place(here, Wish(ticket, KAIROS, role))[0] == place:
-                return ticket['key'], project, one_machine(store, place)['name']
+            there, agent, _, _ = _place_at(here, Wish(ticket, KAIROS, role))
+            if not there:
+                continue
+            machine = one_machine(store, there)
+            # A ticket that goes to a place outside the machine takes no place of it, nor the other way round.
+            if _far(machine, agent) != outside or (there != place and not outside):
+                continue
+            where = machine['report']['where'][agent]['place'] if outside else machine['name']
+            return ticket['key'], project, where
     return None
 
 
@@ -148,7 +159,8 @@ def _handed_out(store: Store) -> Iterator[Scene]:
 def _kept_for(here: Scene) -> set[str]:
     """The machines that open work of any project keeps: it fits only that one, and Kairos would start it
     there by itself if a place were free. That is asked of the rules themselves, all but the one on places,
-    which asks this. Only of work that fits one machine, and no more once that machine is kept."""
+    which asks this. Only of work that fits one machine, and no more once that machine is kept. Work that goes
+    to a place outside the machines now keeps none."""
     kept: set[str] = set()
     if len(here.machines) < 2:
         return kept  # there is no other place to leave it for
@@ -157,9 +169,9 @@ def _kept_for(here: Scene) -> set[str]:
             role = _worker(there.settings, ticket)
             if not role:
                 continue
-            words = _needs_of(there, Wish(ticket, KAIROS, role))
-            only = there.once(only_place, there, role, words)
-            if only - kept and _could_start(there, ticket, place=False):
+            wish = Wish(ticket, KAIROS, role)
+            only = there.once(only_place, there, role, _needs_of(there, wish))
+            if only - kept and _could_start(there, ticket, place=False) and not goes_outside(there, wish):
                 kept |= only
     return kept
 
@@ -218,19 +230,23 @@ def _findings_wait(here: Scene, wish: Wish) -> Reason | None:
 
 def _one_at_a_time(here: Scene, wish: Wish) -> Reason | None:
     """A machine runs only so many sessions on a schedule at once, of every project together: one, unless
-    its runner.toml says another number. So two heavy ones never run side by side."""
-    place = _place(here, wish)[0]
+    its runner.toml says another number. So two heavy ones never run side by side. One that works outside the
+    machine burdens it with nothing: it neither waits for this nor counts."""
+    place, agent, _, _ = _place_at(here, wish)
     if not place:
         return None
     machine = one_machine(here.store, place)
+    if _far(machine, agent):
+        return None
     most = max(1, int(machine['report'].get('horae') or 1))
     marks = ', '.join('?' * len(AT_WORK))
-    n = here.store.one(
-        "SELECT COUNT(*) AS n FROM sessions WHERE machine = ? AND ours = 1 AND schedule != ''"  # noqa: S608
+    at_work = here.store.all(
+        "SELECT agent FROM sessions WHERE machine = ? AND ours = 1 AND schedule != ''"  # noqa: S608
         f' AND state IN ({marks})',
         place,
         *AT_WORK,
-    )['n']
+    )
+    n = sum(not _far(machine, one['agent']) for one in at_work)
     if n < most:
         return None
     text = (

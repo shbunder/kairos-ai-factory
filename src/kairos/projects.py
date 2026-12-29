@@ -48,8 +48,8 @@ DEFAULTS: Row = {
     # `at_once`: 0 is as many as there is room for. `model`: which model it thinks with; none is what the
     # machine uses. `effort`: how hard it thinks, one of EFFORTS; none is the coding agent's own default.
     # `runs`: the coding agent it works with, if not the project's. `cloud`: it may also work in a place
-    # outside a machine, such as Claude's cloud, when no machine has a free place. Kairos picks the machine by
-    # itself (see floor/place.py). The orchestrator has no tickets; all others are workers.
+    # outside a machine, such as Claude's cloud, and goes there first, while there is a place. Kairos picks
+    # the machine by itself (see floor/place.py). The orchestrator has no tickets; all others are workers.
     'agents': [
         {'id': ORCHESTRATOR, 'name': 'Orchestrator', 'at_once': 0},
         {'id': 'builder', 'name': 'Builder', 'at_once': 0},
@@ -213,7 +213,7 @@ def _check_workers(settings: Row) -> None:
             raise Refused(f'The orchestrator takes no tickets. Choose another agent for {state}.')
 
 
-PHASE_KEYS = {'command', 'minutes', 'where', 'branch', 'to', 'back', 'one_at_a_time', 'needs'}
+PHASE_KEYS = {'command', 'minutes', 'where', 'branch', 'to', 'back', 'one_at_a_time', 'needs', 'together'}
 COMMAND_KEYS = PHASE_KEYS - {'back'}  # what one command step says of itself; `back` is the phase's
 OLD_FLOW, STEPS_FLOW = (
     'old',
@@ -222,6 +222,8 @@ OLD_FLOW, STEPS_FLOW = (
 STEPS = 'steps'  # a phase's ordered steps (KAI-316): each one an agent or a command, run top to bottom
 STEP_KINDS = ('agent', 'command')  # a person step is not built yet
 MOST_STEPS = 10
+TOGETHER = 5  # the tickets that a command in a fresh copy takes together, when its owner set no number
+MOST_TOGETHER = 20
 WHERE = ('ticket', 'fresh')  # in the ticket's branch, or in a fresh copy of the branch named
 BRANCH = re.compile(r'[A-Za-z0-9._/-]{1,100}')
 LONGEST_COMMAND = 2000
@@ -238,6 +240,12 @@ def steps_of(spec: Row) -> list[Row]:
     if STEPS in spec:
         return list(spec[STEPS])
     return [{'kind': 'command', **{k: v for k, v in spec.items() if k != 'back'}}]
+
+
+def together_of(step: Row) -> int:
+    """How many tickets one run of this command takes at the most (floor/phases.py). A command in the ticket's
+    own branch is for that ticket only."""
+    return step.get('together', TOGETHER) if step['where'] == 'fresh' else 1
 
 
 def agent_phases(settings: Row) -> dict[str, Row]:
@@ -319,7 +327,7 @@ def _check_phase_spec(state: str, spec: Any) -> None:
     if not isinstance(spec, dict) or set(spec) - PHASE_KEYS:
         raise Refused(
             "A phase's command has these settings only: command, minutes, where, branch, to, back,"
-            ' one_at_a_time and needs.'
+            ' one_at_a_time, needs and together.'
         )
     _check_command(state, {k: v for k, v in spec.items() if k != 'back'})
 
@@ -381,9 +389,25 @@ def _check_command(state: str, spec: Row) -> None:
         raise Refused(f'The branch that the command of {state} moves is the name of a branch, or nothing.')
     if type(spec.get('one_at_a_time')) is not bool:
         raise Refused(f'Whether one {state} runs at a time is yes or no.')
+    _check_together(state, spec)
     # the machine must have these, in place of the ticket's needs: the same words (see needs.py)
     if 'needs' in spec:
         needs.check(spec['needs'])
+
+
+def _check_together(state: str, spec: Row) -> None:
+    """How many tickets one run of the command takes: only one that runs in a fresh copy takes more."""
+    together = spec.get('together', 1)
+    if type(together) is not int or not 1 <= together <= MOST_TOGETHER:
+        raise Refused(
+            f'How many tickets the command of {state} takes together is a whole number from 1 to'
+            f' {MOST_TOGETHER}.'
+        )
+    if spec['where'] == 'ticket' and together > 1:
+        raise Refused(
+            f"The command of {state} runs in the ticket's branch, so it takes no tickets together: that needs"
+            ' a fresh copy.'
+        )
 
 
 def _owners_rules(who: Who, before: Row, after: Row, new: bool = False) -> None:
@@ -636,7 +660,10 @@ def overview(store: Store, who: Who) -> list[Row]:
             if s['column'] == 'active' and stands.get(s['id'])
         ]
         waiting = store.one(
-            'SELECT COUNT(*) AS n FROM asks WHERE project = ? AND answered IS NULL', row['id']
+            # News that is only to be seen is no question.
+            'SELECT COUNT(*) AS n FROM asks WHERE project = ? AND answered IS NULL AND options != ?',
+            row['id'],
+            '["Seen"]',
         )
         busy = store.one(
             'SELECT COUNT(*) AS n FROM sessions WHERE project = ?'

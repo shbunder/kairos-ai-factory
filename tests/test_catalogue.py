@@ -176,6 +176,23 @@ def test_a_better_text_reaches_a_line_nobody_changed_and_not_one_that_was(
     assert shown(box)['look'] == 'The best text.'
 
 
+def test_a_text_of_only_blanks_is_that_of_kairos_and_one_with_words_is_kept(
+    box: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = turn_on(box)
+    schedule.change(box, OWNER, 'thing', one['id'], {'look': 'Mine.'})
+    for blank in ('   ', '\n\n', ' \n\t\n '):
+        schedule.change(box, OWNER, 'thing', one['id'], {'look': blank})
+        assert (shown(box)['look'], shown(box)['by_hand']) == (catalogue.get('dead-code')['look'], False)
+    other = turn_on(box, 'planted-bugs', look='\n  \n')
+    assert box.one('SELECT look FROM schedule WHERE id = ?', other['id'])['look'] == ''
+    schedule.remove(box, OWNER, 'thing', other['id'])
+    bring(monkeypatch, tmp_path / 'later', 'A better text.')
+    assert 'comes with Kairos:\nA better text.' in prompt(box, one)['prompt']
+    schedule.change(box, OWNER, 'thing', one['id'], {'look': '  Only the scripts.\n'})
+    assert (shown(box)['look'], shown(box)['by_hand']) == ('  Only the scripts.\n', True)
+
+
 def test_a_line_whose_job_is_gone_waits_and_says_so(
     box: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

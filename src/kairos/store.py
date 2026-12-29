@@ -149,6 +149,10 @@ CREATE TABLE IF NOT EXISTS push_sent (
   ask TEXT NOT NULL, device TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (ask, device));
 CREATE TABLE IF NOT EXISTS push_tried (  -- the last try of one that its push service has not taken yet
   ask TEXT NOT NULL, device TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (ask, device));
+-- A project that stood still, from when it was told until work went on again (floor/standstill.py).
+CREATE TABLE IF NOT EXISTS standstills (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, since REAL NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
+  over REAL);
 CREATE TABLE IF NOT EXISTS push_key (
   id INTEGER PRIMARY KEY CHECK (id = 1), private TEXT NOT NULL, public TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS search
@@ -231,6 +235,15 @@ GROWN = (
     # What the owner does by hand when they pick an option, in the order of `options`; '' where nothing.
     ('asks', 'steps', "TEXT NOT NULL DEFAULT '[]'"),
     ('asks', 'waits', "TEXT NOT NULL DEFAULT ''"),
+    # 1: it asks how something looks, so it has pictures (pictures.py). `worded`: the option that is only an
+    # answer with words behind it, such as a no; '' where there is none.
+    ('asks', 'look', 'INTEGER NOT NULL DEFAULT 0'),
+    ('asks', 'worded', "TEXT NOT NULL DEFAULT ''"),
+    # Each picture: `file`, `name` and `words`. `pictures_of`: the commit they show; `pictures_seen`: the one
+    # the machines named for the branch when it was asked (floor/cards.py, `are_old`).
+    ('asks', 'pictures', "TEXT NOT NULL DEFAULT '[]'"),
+    ('asks', 'pictures_of', "TEXT NOT NULL DEFAULT ''"),
+    ('asks', 'pictures_seen', "TEXT NOT NULL DEFAULT ''"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
     # What somebody said in it: see hearing.py.
@@ -326,6 +339,8 @@ GROWN = (
     ('schedule', 'own_by', "TEXT NOT NULL DEFAULT ''"),
     # What a ticket needs of a machine, as plain words: its own, in place of its area's. Empty: none.
     ('tickets', 'needs', "TEXT NOT NULL DEFAULT '[]'"),
+    # 1: the owner will have to look at it, so its sessions run where they can ask (floor/place.py).
+    ('tickets', 'look', 'INTEGER NOT NULL DEFAULT 0'),
 )
 
 JSON_FIELDS = {
@@ -345,6 +360,7 @@ JSON_FIELDS = {
     'sent_back',
     'settings',
     'phases_before',
+    'pictures',
     'shown_table',
     'steps',
     'unproven',

@@ -5,7 +5,7 @@ import { Machines } from './home.js';
 import { Schedule } from './schedule.js';
 import { Pages } from './screens.js';
 import { NewKey } from './connect.js';
-import { programs, offersOf, noEffortIn } from './places.js';
+import { programs, outsidePlaces, offersOf, noEffortIn } from './places.js';
 import { SUPPORTED, turnOn, turnOff } from './push.js';
 import { FlowSetup } from './flow.js';
 
@@ -47,6 +47,18 @@ function Invite({ close }) {
     <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!p.address.trim() || !p.name.trim()}>Invite</button></div><//>`;
 }
 
+// How many sessions work at once in a place outside the machines, through all machines
+// together. Shown once a machine that is on offers such a place. Saved when the number is changed.
+function OutsidePlaces({ machines, places }) {
+  const where = outsidePlaces(machines);
+  const [n, setN] = useState(places);
+  useEffect(() => setN(places), [places]);
+  if (!where.length) return null;
+  // An emptied field is no number: the one that is kept stands again. Read as 0, nothing would go there.
+  const save = async (typed) => { const value = Number(typed); if (typed === '') setN(places); else if (Number.isInteger(value) && value !== places && await act('PUT', 'outside-places', { places: value })) toast.say('Saved'); };
+  return html`<div class="row outside-places" style="margin-top:12px;max-width:70ch"><label class="grow" for="outside-places">Sessions at once in ${where.join(', ')}<br /><small class="dim">A worker you let work there goes there first. A machine takes what needs it, and what does not fit there.</small></label><input id="outside-places" class="field" type="number" min="0" max="100" step="1" style="width:80px" value=${n} onInput=${(e) => setN(e.target.value)} onChange=${(e) => save(e.target.value)} /></div>`;
+}
+
 // What ending a key does, asked before it ends.
 const ending = (k) => k.kind !== 'owner' ? `End the key for ${k.name}? Whatever uses it stops working at once.`
   : k.here ? `End the key ${k.name}? This browser is signed in with it. To sign in again you need another key of yours.`
@@ -69,11 +81,12 @@ export function Settings({ overview, look, setLook }) {
     <section class="sec" style="margin-top:0"><h2>Look</h2><div class="form">
       <div class="row"><span class="grow">Light instead of dark</span><${Switch} label="Light" on=${look.theme === 'light'} set=${(on) => setLook({ ...look, theme: on ? 'light' : 'dark' })} /></div>
       <div class="row"><span class="grow">Pages on the right, conversation on the left</span><${Switch} label="Pages on the right" on=${look.right} set=${(right) => setLook({ ...look, right })} /></div>
-      ${owner && html`<div class="row"><span class="grow">Tell me on this device when a question or a permission holds up work, and of every question of an orchestrator<br /><small>${NOTICE[note]}</small></span>${note !== 'none' && html`<${Switch} label="Notices" on=${look.notify && note === 'granted'} set=${switchOn} />`}</div>`}</div></section>
+      ${owner && html`<div class="row"><span class="grow">Tell me on this device when a question or a permission holds up work, of every question of an orchestrator, and once when a project has stood still for half an hour. Nothing else is sent.<br /><small>${NOTICE[note]}</small></span>${note !== 'none' && html`<${Switch} label="Notices" on=${look.notify && note === 'granted'} set=${switchOn} />`}</div>`}</div></section>
     ${!owner && html`<section class="sec"><h2>You</h2><p class="dim">You are here as ${name}. That name stands under what you do.</p><p style="margin-top:12px"><a class="btn" href="/cdn-cgi/access/logout" target="_self"><${Icon} name="log-out" size=${14} />Sign out</a></p></section>`}
     ${owner && html`<${People} projects=${overview.projects} />
     <section class="sec"><h2>Machines</h2>
       ${overview.machines.length ? html`<${Machines} machines=${overview.machines} plans=${overview.plans} kairos=${overview.version} />` : html`<p class="dim">Work happens on your own machines, under your own Claude sign-in. Each one calls the factory; the factory never calls a machine.</p>`}
+      <${OutsidePlaces} machines=${overview.machines} places=${overview.outside_places} />
       ${overview.version && html`<p class="faint" style="font-size:12px;margin-top:12px">The factory runs Kairos ${overview.version}. A machine gets work only with that same version.</p>`}</section>
 `}
     ${makes && html`<section class="sec"><h2>Claude Code</h2><p class="dim" style="max-width:70ch">With the Kairos plugin, every Claude session you open yourself can read and change tickets and documents too${owner ? ', and can bring a new project in' : ', in the projects you are a member of. It shows here under your name'}.</p>
@@ -150,7 +163,7 @@ function Workers({ project, s, set, machines }) {
       <td>${hasTickets(one) && html`<input class="field" type="number" min="0" style="width:76px" placeholder="Any" aria-label=${`How many ${one.name} does at once`} value=${one.at_once || ''} onInput=${(e) => change(one, { at_once: Number(e.target.value) })} />`}</td>
       <td><div style="display:grid;gap:6px"><${Choice} label=${`Model of ${one.name}`} none="The machine's own choice" offered=${offersOf(machines, one.runs || s.agent).models} kept=${before(one).model} value=${one.model} set=${(model) => change(one, { model })} />
         <${Choice} label=${`Effort of ${one.name}`} none="The agent's own default" offered=${offersOf(machines, one.runs || s.agent).efforts.map((x) => [x, x])} kept=${before(one).effort} value=${one.effort} set=${(effort) => change(one, { effort })} /></div></td>
-      <td>${hasTickets(one) && html`<label class="row" style="gap:6px"><input type="checkbox" style="flex:none" aria-label=${`${one.name} may also work outside its machine`} checked=${!!one.cloud} onChange=${(e) => change(one, { cloud: e.target.checked })} /><span>May also work in ${outside}, when no machine has a free place</span></label>`}</td>
+      <td>${hasTickets(one) && html`<label class="row" style="gap:6px"><input type="checkbox" style="flex:none" aria-label=${`${one.name} may also work outside its machine`} checked=${!!one.cloud} onChange=${(e) => change(one, { cloud: e.target.checked })} /><span>May also work in ${outside}: it goes there first, while there is a place</span></label>`}</td>
       <td><button type="button" class="btn quiet" onClick=${() => setReading(one)}>Role text</button></td>
       <td>${hasTickets(one) && html`<button type="button" class="tool" aria-label=${`Remove ${one.name}`} title="Remove" onClick=${() => set({ ...s, agents: s.agents.filter((x) => x !== one) })}><${Icon} name="x" size=${14} /></button>`}</td></tr>`)}</tbody></table></div>
     <div class="row" style="margin-top:8px"><input class="field" style="width:220px" aria-label="Name of a new worker" placeholder="Another worker, such as Translator" value=${name} onInput=${(e) => setName(e.target.value)} /><button type="button" class="btn" disabled=${!free} onClick=${add}><${Icon} name="plus" size=${14} />Add a worker</button></div>

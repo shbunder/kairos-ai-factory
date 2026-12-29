@@ -119,7 +119,8 @@ def _stuck(store: Store, line: Row) -> bool:
 
 
 def _last(store: Store, line: Row) -> Row | None:
-    """`reached`: the limit it used all of, in words; empty when it did not. `late`: how far after its time it
+    """`reached`: the limit it used all of, in words; empty when it did not. `left`: what of its findings did
+    not come on the board, and why, of one that worked outside its machine. `late`: how far after its time it
     started, and why it waited; None when it was on time. A command line keeps its runs as jobs
     (`commands`)."""
     if line['commands'].strip():
@@ -131,7 +132,8 @@ def _last(store: Store, line: Row) -> Row | None:
         line['id'],
     )
     if row:
-        row['reached'] = row.pop('most').get('reached', '')
+        most = row.pop('most')
+        row['reached'], row['left'] = most.get('reached', ''), most.get('left', '')
         due, waited = row.pop('was_due'), row.pop('waited')
         late = due is not None and row['started'] - due >= LATE_SAID
         row['late'] = {'due': due, 'by': row['started'] - due, 'why': waited} if late else None
@@ -207,8 +209,11 @@ def change(store: Store, who: Who, project: str, id: str, given: Row) -> Row:
 
 
 def _own_look(line: Row, look: str) -> str:
-    """The text a line keeps for itself: none while it is that of its job, so that a better one reaches it."""
-    return '' if line['job'] and look.strip() == catalogue.jobs().get(line['job'], {}).get('look') else look
+    """The text a line keeps for itself: none while it is that of its job or only blanks, so that a better
+    one reaches it."""
+    if line['job'] and look.strip() in ('', catalogue.jobs().get(line['job'], {}).get('look')):
+        return ''
+    return look
 
 
 def _check_job(store: Store, project: str, line: Row) -> None:

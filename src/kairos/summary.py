@@ -115,6 +115,8 @@ def _failed(store: Store, project: str, lo: float, hi: float) -> list[Row]:
         hi,
     ):
         given = row['payload']
+        if given.get('group') or given.get('of'):
+            continue  # it says nothing of one ticket: each was run alone after it, and that says who failed
         why = (given.get('result') or {}).get('sentence') or 'Nothing was said of it.'
         if any(why in line['text'] for line in said):
             continue  # what happened says it already

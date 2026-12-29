@@ -255,7 +255,7 @@ def test_a_state_in_progress_gets_its_phase_back(page: Callable[..., HubPage], s
     one.do(ADD % "'built'")  # its agent stays the one it has
     one.do("button('Remove the phase').click(); await pause();")
     one.do(ADD % "'Building'" + "button('Save').click();")
-    one.js('pause(500)')
+    one.settle(500)
     again = _settings(store)
     assert set(again['phases']) == {'building', 'built'}  # type: ignore[call-overload]
     assert again['phases']['built']['back'] == 'building'  # type: ignore[index]
@@ -289,7 +289,7 @@ def test_an_older_answer_does_not_overwrite_a_newer_one(page: Callable[..., HubP
     tickets_write.edit(store, OWNER, 'thing', 'T-1', title='Title TWO')
     title = "document.querySelector('.what h1').innerText"
     one.wait(f"{title} === 'Title TWO'")
-    one.js('pause(1500)')
+    one.settle(1500)
     assert one.js(title) == 'Title TWO'
 
 
@@ -301,8 +301,7 @@ def test_a_malformed_address_still_shows_the_page(page: Callable[..., HubPage], 
         f"history.replaceState(null, '', location.origin + {json.dumps(path)});"
         "dispatchEvent(new PopStateEvent('popstate'))"
     )
-    one.js('pause(200)')
-    assert one.js("document.querySelector('#app .panel')?.innerText.length > 0"), 'the page is blank'
+    one.wait("document.querySelector('#app .panel')?.innerText.length > 0")  # and not blank
     one.reload()
     one.wait("document.querySelector('#app .panel')?.innerText.length > 0")
 

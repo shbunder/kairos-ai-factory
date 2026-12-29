@@ -18,6 +18,11 @@ The owner sets the phases in the project's settings, `phases`, per state in prog
 `back`, or, as before, one command with its time limit, where it runs (`where`), the branch it moves (`to`),
 `back` and `one_at_a_time`. See `projects.steps_of`.
 
+A command in a fresh copy takes up to `together` tickets in one run (KAI-364, `_together`): the first that
+wait there when it is free, and that one machine can run it for. It never waits for more. When that run fails,
+it has judged none of them: each then runs alone (`alone`, `_may_join`), and only that counts. What a run
+keeps of its group is in floor/groups.py.
+
 The hub gives the turn: `tick` starts the command of the first waiting ticket whose current step is a command,
 once no other command of that phase is open on any machine. A machine that goes away with a command open keeps
 its turn: the hub does not give it on by the clock, as the command may still be running. The turn ends when
@@ -34,8 +39,8 @@ from typing import Any
 
 from kairos import asks, hearing, needs, projects, shares, tickets, tickets_move
 from kairos.errors import Refused
-from kairos.floor import commands
-from kairos.floor.machines import ask_to_look, machines, one_machine
+from kairos.floor import commands, groups, looks
+from kairos.floor.machines import machine_name, one_machine
 from kairos.floor.scene import Reason, Scene, Wish
 from kairos.floor.shared import CHOOSE_FOR, PAUSES, RETRIES, _job, apart
 from kairos.store import Row, Store, now
@@ -45,9 +50,9 @@ PHASE = 'phase'  # the rule of a ticket whose phase has a command or an agent st
 # seconds the machines get to see what an agent pushed, before a commit sent back is judged again, where its
 # runner said no commit at its end (`_blocked`)
 GRACE = 90.0
-LOOK_AGAIN = 60.0  # seconds before the machines are asked again, when none could look at the server
 OUTPUT = 2000  # the most characters of a command's output that go on the ticket
 SENT_BACK = 2  # failures of one phase that send the ticket back by itself; the next one is the orchestrator's
+ENDS, LINE = 20, 200  # lines of the failed step's output that the ticket keeps, and signs of each
 WHY = 300  # signs of the failure's sentence that the ticket keeps, for the question the owner is asked
 THIRD, UNABLE = 'failed the third time', 'could not run'  # why a ticket is handed to the orchestrator: `how`
 YES, NO = (
@@ -82,7 +87,53 @@ def tick(store: Store) -> None:
             _ask_for_yes(store, one, ticket, spec)
             why, machine = _turn(store, one, ticket, spec)
             if not why and machine is not None:
-                _give_command(store, one, ticket, spec, machine)
+                _give_together(store, one, waiting, ticket, spec, machine)
+
+
+def _give_together(store: Store, one: Row, waiting: list[Row], ticket: Row, spec: Row, machine: Row) -> None:
+    """The command starts for this ticket, and for those that can start with it now. `waited`: how many could
+    start on this step at this moment, whether they are taken or not."""
+    at = _current(store, one['id'], ticket, spec)
+    ready = [
+        other
+        for other in waiting
+        if other['key'] != ticket['key']
+        and other['state'] == ticket['state']
+        and not other['session']
+        and _current(store, one['id'], other, spec) == at
+        and not _turn(store, one, other, spec)[0]
+    ]
+    group, machine = _together(store, one, projects.steps_of(spec)[at], ticket, ready, machine)
+    _give_command(store, one, group, spec, machine, waited=1 + len(ready))
+
+
+def _together(
+    store: Store, one: Row, step: Row, first: Row, ready: list[Row], machine: Row
+) -> tuple[list[Row], Row]:
+    """The tickets one run takes, in the order they stand, and the machine for all of them. One is left out
+    when no machine has what it needs and what those before it need."""
+    group = [first]
+    if not _may_join(store, one['id'], first):
+        return group, machine
+    for other in ready:
+        if len(group) >= projects.together_of(step):
+            break
+        if not _may_join(store, one['id'], other):
+            continue
+        fits = commands.fitting(store, one, groups.needed(one['settings'], step, [*group, other]))
+        if fits is not None:
+            group.append(other)
+            machine = fits
+    return group, machine
+
+
+def _may_join(store: Store, project: str, ticket: Row) -> bool:
+    """Whether a ticket may share its run. Not one without a branch; nor one that a step before passed on, as
+    its command runs on that exact commit; nor one of a group that failed, on the commit it had then."""
+    progress = _progress_now(store, project, ticket['key'], ticket['state'])
+    alone = progress['alone']
+    failed = alone.get('state') == ticket['state'] and alone.get('head') == _head(store, project, ticket)
+    return bool(ticket['branch']) and not progress['commit'] and not failed
 
 
 def reason(here: Scene, wish: Wish) -> Reason | None:
@@ -118,13 +169,16 @@ def _command_turn(
 ) -> tuple[str, Row | None]:
     """The turn of a command step that is not held: its machine, its branch, its place in line, its pause."""
     key = ticket['key']
-    if mine := [row for row in open_ if row['payload'].get('ticket') == key]:
-        return f'Its command {_doing(store, mine[0])}.', None
+    if mine := [row for row in open_ if key in groups.keys_of(row['payload'])]:
+        others = groups.others(mine[0]['payload'], key)
+        together = f', together with {groups.said(others)},' if others else ''
+        return f'Its command{together} {_doing(store, mine[0])}.', None
     if current['where'] == 'ticket' and not ticket['branch']:
         return 'It has no branch, so its command has nothing to run in.', None
     if current['one_at_a_time'] and open_:
         return (
-            f'{key} waits for {open_[0]["payload"]["ticket"]}, whose command {_doing(store, open_[0])}.',
+            f'{key} waits for {groups.said(groups.keys_of(open_[0]["payload"]))}, whose command'
+            f' {_doing(store, open_[0])}.',
             None,
         )
     if said := _retry_wait(store, one['id'], ticket):
@@ -193,16 +247,16 @@ def _look_for_push(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     if not waits or progress['stuck'] == state or _head(store, project, ticket) not in ('', old):
         return
     branch, of = ticket['branch'], f'{project} {key} {hold["right"]}'
-    asked = _asked_to_look(store, of)
+    asked = looks.asked_about(store, of)
     # A machine that looked and said no commit is one of before KAI-382: it reported its branches after its
     # look, and those still name the old one.
-    looks = [(row['machine'], row['payload'].get('server')) for row in asked if row['state'] == 'done']
-    if not looks:
-        if not _still_looks(store, asked):
+    saw = [(row['machine'], row['payload'].get('server')) for row in asked if row['state'] == 'done']
+    if not saw:
+        if not looks.still_looks(store, asked):
             about = {'of': of, 'branches': branch, 'to': one['settings']['branch'], 'head': ''}
-            _ask_again(store, project, asked, about)
+            looks.ask_again(store, project, asked, about)
         return
-    machine, looked = looks[0]
+    machine, looked = saw[0]
     there = looked['commit'] if looked else old
     if there not in ('', old):
         progress['hold'] = {}
@@ -211,7 +265,7 @@ def _look_for_push(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     stands = f'{branch} is at commit {there[:7]} there' if there else f'{branch} is not there'
     sentence = (
         f'Its agent handed in success on commit {on[:7]}, but that is not what the server has: {stands}, as'
-        f' {commands.machine_name(store, machine)} saw it after that. The commit has to be pushed first.'
+        f' {machine_name(store, machine)} saw it after that. The commit has to be pushed first.'
     )
     _step_done(store, project, key, state, False, sentence, '', old)
 
@@ -238,11 +292,14 @@ def _progress(raw: Row, state: str) -> Row:
     A step is counted in the state the progress was kept for; in another state it starts again at the first.
     `since`: when it was last handed to the orchestrator (stuck, or the owner's answer); `asked`: the question
     the owner was asked about it; `why`: the failure's sentence; `failed_on`: the commit of the last failure;
-    `how`: THIRD or UNABLE; `tried`: when somebody last chose for it: what could not run before that no longer
-    counts; `person`: the owner's question about the landing's commit, and whether its answer was judged
-    (KAI-318). `seen`: the commit the machines named for the branch when the step's result came on one that
-    builds on it, as when they had not yet reported the push (KAI-357): the branch at it is no new commit.
-    `void`: the commit of the step's result and the other commit that made it void, until a step passes again.
+    `failed_at`: the step that failed; `ends`: the last lines of its output, by which the same failure on two
+    tickets is known (floor/standstill.py); `how`: THIRD or UNABLE; `tried`: when somebody last chose for it:
+    what could not run before that no longer counts; `person`: the owner's question about the landing's
+    commit, and whether its answer was judged (KAI-318). `seen`: the commit the machines named for the branch
+    when the step's result came on one that builds on it, as when they had not yet reported the push
+    (KAI-357): the branch at it is no new commit. `void`: the commit of the step's result and the other commit
+    that made it void, until a step passes again. `alone`: the state and the branch's commit of a ticket whose
+    group failed: on that commit it runs alone (`_may_join`).
     """
     fresh = raw.get('state') == state
     return {
@@ -256,11 +313,14 @@ def _progress(raw: Row, state: str) -> Row:
         'asked': str(raw.get('asked') or ''),
         'why': str(raw.get('why') or ''),
         'how': str(raw.get('how') or THIRD),
+        'failed_at': int(raw.get('failed_at') or 0),
+        'ends': str(raw.get('ends') or ''),
         'tried': float(raw.get('tried') or 0.0),
         'failed_on': str(raw.get('failed_on') or ''),
         'person': dict(raw.get('person') or {}),
         'seen': str(raw.get('seen') or '') if fresh else '',
         'void': dict(raw.get('void') or {}) if fresh else {},
+        'alone': dict(raw.get('alone') or {}),
     }
 
 
@@ -292,7 +352,7 @@ def _progress_now(store: Store, project: str, key: str, state: str) -> Row:
 def _retry_wait(store: Store, project: str, ticket: Row) -> str:
     """Why a command that could not run is not tried again yet, or ''. As for a session that could not run:
     after 1, 5 and 15 minutes, three times at most (shared.PAUSES)."""
-    count, last, _ = _could_not_run_in_a_row(store, project, ticket)
+    count, last, _, _ = _could_not_run_in_a_row(store, project, ticket)
     if count > RETRIES:  # the first try and three again, as for a session
         return (
             f'Its command could not run {count} times in a row, so it is not run again: the orchestrator or'
@@ -309,10 +369,11 @@ def _unable(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     progress = _progress_now(store, one['id'], ticket['key'], ticket['state'])
     if progress['stuck'] == ticket['state'] or projects.steps_of(spec)[progress['at']]['kind'] == 'agent':
         return
-    count, _, sentence = _could_not_run_in_a_row(store, one['id'], ticket)
+    count, _, sentence, output = _could_not_run_in_a_row(store, one['id'], ticket)
     if count > RETRIES:
         said = f'Its command could not run {count} times in a row: {sentence}'
-        _hand_over(store, one['id'], ticket['key'], ticket['state'], progress, UNABLE, said)
+        progress['failed_at'] = progress['at']
+        _hand_over(store, one['id'], ticket['key'], ticket['state'], progress, UNABLE, said, output)
 
 
 def _no_machine(words: tuple[str, ...]) -> str:
@@ -374,12 +435,12 @@ def _pending(store: Store) -> list[Row]:
     ]
 
 
-def _could_not_run_in_a_row(store: Store, project: str, ticket: Row) -> tuple[int, float, str]:
+def _could_not_run_in_a_row(store: Store, project: str, ticket: Row) -> tuple[int, float, str, str]:
     """How many of the newest commands of this ticket in its phase could not run one after the other, since
-    somebody last chose for it; when the newest of them was handed in, and what it said."""
+    somebody last chose for it; when the newest of them was handed in, what it said, and its output."""
     key, state = ticket['key'], ticket['state']
     tried = _progress(_read(store, project, key), state)['tried']
-    count, last, said = 0, 0.0, ''
+    count, last, said, output = 0, 0.0, '', ''
     for row in store.all(
         "SELECT payload, created, finished FROM jobs WHERE kind = 'command' AND state IN ('done', 'failed')"
         ' ORDER BY rowid DESC LIMIT 200'
@@ -392,16 +453,20 @@ def _could_not_run_in_a_row(store: Store, project: str, ticket: Row) -> tuple[in
             break
         if not count:
             last, said = row['finished'] or 0.0, result.get('sentence', '')
+            output = str(result.get('output') or '')
         count += 1
-    return count, last, said
+    return count, last, said, output
 
 
-def _give_command(store: Store, one: Row, ticket: Row, spec: Row, machine: Row) -> str:
-    """The current step's command goes to the machine that can run it. It runs in the ticket's branch, or in a
-    fresh copy of the branch the step names: then the script of that branch is the one that runs. KAIROS_TO is
-    the branch it moves, when it moves one. `commit`: the exact commit the step before it passed on, when
-    there is one: the machine checks that commit out, so it judges what that step did."""
-    key = ticket['key']
+def _give_command(
+    store: Store, one: Row, group: list[Row], spec: Row, machine: Row, *, waited: int = 1
+) -> str:
+    """The current step's command goes to the machine that can run it, for one ticket or a group. It runs in
+    the ticket's branch, or in a fresh copy of the branch the step names: then the script of that branch is
+    the one that runs. KAIROS_TO is the branch it moves, when it moves one. `commit`: the exact commit the
+    step before it passed on, when there is one: the machine checks that commit out, so it judges what that
+    step did."""
+    ticket, key = group[0], group[0]['key']
     progress = _progress_now(store, one['id'], key, ticket['state'])
     steps = projects.steps_of(spec)
     step = steps[progress['at']]
@@ -424,7 +489,19 @@ def _give_command(store: Store, one: Row, ticket: Row, spec: Row, machine: Row) 
         'head': _head(
             store, one['id'], ticket
         ),  # what it judges, when it runs in another branch: `_moved_on`
+        'waited': waited,
     }
+    if len(group) > 1:
+        payload |= {
+            'ticket': '',  # no ticket's own: each gets its record of it (`groups.split`)
+            'head': '',
+            'tickets': ' '.join(each['key'] for each in group),
+            'branches': ' '.join(dict.fromkeys(each['branch'] for each in group)),
+            'group': [
+                {'ticket': each['key'], 'branch': each['branch'], 'head': _head(store, one['id'], each)}
+                for each in group
+            ],
+        }
     return _job(store, machine['id'], 'command', '', payload)
 
 
@@ -433,6 +510,10 @@ def outcome(store: Store, job: str) -> None:
     that could not run moves nothing: `_turn` decides when it is tried again. A command that succeeded and
     moves a branch is judged in `settle`, once a machine has looked at the server after it ended."""
     row = store.one('SELECT * FROM jobs WHERE id = ?', job)
+    if row is not None and row['payload'].get('group'):
+        for its in groups.records(store, job):
+            outcome(store, its)
+        return
     if row is None or not row['payload'].get('ticket') or row['state'] not in ('done', 'failed'):
         return
     given = row['payload']
@@ -450,7 +531,7 @@ def settle(store: Store) -> None:
     """Judges the commands that succeeded and moved a branch: the ticket's work must be on that branch on the
     server. Judged only on what a machine saw of the server after the command ended (KAI-382): first what its
     own machine looked at as soon as it ended, handed in with its result (`server`); without that, what the
-    machines that are on answer when they are asked to look now (`_differs`). Until one has, the command
+    machines that are on answer when they are asked to look now (`looks.differs`). Until one has, the command
     waits: a machine that is off, or looks only every few minutes, makes no landing fail."""
     for row in _pending(store):
         given = row['payload']
@@ -470,6 +551,8 @@ def settle(store: Store) -> None:
         sentence = (
             f'The command exited with code 0, but its work is not on {given["to"]}: {" ".join(differs)}'
         )
+        if given.get('with'):
+            sentence += f' It ran together with {groups.said(given["with"])}, so it now runs alone.'
         failed = {**result, 'outcome': 'failed', 'sentence': sentence}
         store.set(
             'jobs',
@@ -485,65 +568,13 @@ def settle(store: Store) -> None:
 
 def _differs(store: Store, row: Row, ticket: Row) -> list[str] | None:
     """Why the work of a command that moved a branch is not on it, as a machine saw the server after the
-    command ended; empty when it is all there; None while no machine has looked since. When its own machine
-    could not look, each machine that is on is asked, in a job made now: so its fetch is after the command,
-    and no clock is compared. One that sees the work there is enough. Else it waits for the answers of the
-    others that are on. When none of them could look, they are asked again."""
+    command ended (`looks.differs`); empty when it is all there; None while no machine has looked since."""
     given, branch = row['payload'], ticket['branch']
-    to = given['to']
     if not branch:
         return []  # nothing to compare, as `landed.differences` says
-    if branch == to:
+    if branch == given['to']:
         return [f'Its branch is {branch}, the branch it moves itself: that does not show what was done.']
-    asked = _asked_to_look(store, row['id'])
-    looks = [
-        (one['machine'], one['payload']['server'])
-        for one in (row, *asked)
-        if one['payload'].get('server') and _is_about(one['payload']['server'], branch, to)
-    ]
-    if any(looked['landed'] for _, looked in looks):
-        return []
-    if _still_looks(store, asked):
-        return None
-    if looks:
-        return [_not_there(looked, commands.machine_name(store, machine)) for machine, looked in looks]
-    head = given.get('head', '') if given.get('branches') == branch else ''
-    _ask_again(store, given['project'], asked, {'of': row['id'], 'branches': branch, 'to': to, 'head': head})
-    return None
-
-
-def _asked_to_look(store: Store, of: str) -> list[Row]:
-    """The looks at the server that the machines were asked for about `of`, in order."""
-    return store.all(
-        "SELECT * FROM jobs WHERE kind = 'see' AND json_extract(payload, '$.of') = ? ORDER BY rowid", of
-    )
-
-
-def _still_looks(store: Store, asked: list[Row]) -> bool:
-    """Whether a machine that is on has not answered yet."""
-    on = {one['id'] for one in machines(store) if one['on']}
-    return any(row['machine'] in on and row['state'] in (*hearing.OFFERED, *hearing.IN_HAND) for row in asked)
-
-
-def _ask_again(store: Store, project: str, asked: list[Row], about: Row) -> None:
-    """Asks the machines that are on to look now, at most once every LOOK_AGAIN seconds."""
-    if not asked or now() - asked[-1]['created'] >= LOOK_AGAIN:
-        ask_to_look(store, project, about)
-
-
-def _is_about(looked: Row, branch: str, to: str) -> bool:
-    return looked['branch'] == branch and looked['to'] == to
-
-
-def _not_there(looked: Row, name: str) -> str:
-    """Why the work is not on the branch, as the machine `name` saw the server (`commands.looked`)."""
-    branch, to = looked['branch'], looked['to']
-    saw = f'as {name} saw it after the command ended.'
-    if not looked['commit']:
-        return f'{branch} is not on the server, {saw}'
-    if not looked['ahead']:
-        return f'There is no branch {to} on the server, {saw}'
-    return f'{projects.counted(looked["ahead"], "commit")} of {branch} not on {to} on the server, {saw}'
+    return looks.differs(store, row, branch, given.get('head', '') if given.get('branches') == branch else '')
 
 
 def told_past(store: Store, one: Row, past: Any) -> None:
@@ -618,6 +649,12 @@ def _judged(store: Store, row: Row, ok: bool, sentence: str, output: str, *, lan
     if ticket is None or ticket['state'] != state:
         return  # moved meanwhile: its outcome is kept with the job, and nothing moves
     progress = _progress_now(store, project, key, state)
+    if not ok and given.get('of'):  # its group failed, or left its work out: that is no failure of its own
+        progress['alone'] = {'state': state, 'head': given['head']}
+        store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+        tickets.note(store, project, key, 'comment', f'Its step did not pass: {sentence}', KAIROS)
+        store.tell(project, 'tickets')
+        return
     left = ok and given.get('step') is not None and progress['at'] != given['step']
     if left or (not landed_ and _moved_on(store, given, ticket, commit)):
         if not left:
@@ -685,10 +722,12 @@ def _step_done(
         return
     fails = progress['fails'].get(state, 0) + 1
     progress['fails'][state] = fails
+    failed_at = progress['at']
     progress.update(at=0, commit='', failed_on=commit)
     text = f'The step of {state} failed: {sentence}'
     if fails > SENT_BACK:
-        _hand_over(store, project, key, state, progress, THIRD, sentence)
+        progress['failed_at'] = failed_at
+        _hand_over(store, project, key, state, progress, THIRD, sentence, output)
         return
     back = spec['back']
     # The phase that judged it waits for a new commit: its repair (in `back`) runs, and the same commit is not
@@ -699,11 +738,13 @@ def _step_done(
 
 
 def _hand_over(
-    store: Store, project: str, key: str, state: str, progress: Row, how: str, sentence: str
+    store: Store, project: str, key: str, state: str, progress: Row, how: str, sentence: str, output: str
 ) -> None:
     """The ticket stays where it is, and the orchestrator chooses what comes next
     (`orchestrator.choose_after_failure`). `how`: THIRD, or UNABLE for a command that could not run."""
-    progress.update(stuck=state, since=now(), asked='', why=sentence[:WHY], how=how)
+    lines = [line.strip()[:LINE] for line in output.splitlines() if line.strip()]
+    ends = '\n'.join(lines[-ENDS:])
+    progress.update(stuck=state, since=now(), asked='', why=sentence[:WHY], how=how, ends=ends)
     store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
     states = projects.get(store, project)['settings']['states']
     title = next(s['title'] for s in states if s['id'] == state)
@@ -762,12 +803,14 @@ def _names(files: list[str]) -> str:
     return ', '.join(files[:3]) + more
 
 
-def _answer_of(store: Store, person: Row) -> str:
-    """The owner's answer to the question about a landing's commit; '' while it stands unanswered."""
-    if not person.get('ask'):
-        return ''
-    row = store.one('SELECT answer FROM asks WHERE id = ?', person['ask'])
-    return str((row or {}).get('answer') or '')
+def _answer_of(store: Store, person: Row) -> tuple[str, str]:
+    """The owner's answer to the question about a landing's commit, YES or NO, with the words of a no;
+    empty while it stands unanswered. A question from before a no had words gives none."""
+    row = store.one('SELECT * FROM asks WHERE id = ?', person['ask']) if person.get('ask') else None
+    if row is None or not row['answer']:
+        return '', ''
+    words = asks.words_of(row)
+    return (NO if words else str(row['answer'])), words
 
 
 def _owner_waits(store: Store, project: str, ticket: Row, step: Row, settings: Row) -> str:
@@ -784,7 +827,7 @@ def _owner_waits(store: Store, project: str, ticket: Row, step: Row, settings: R
         return ''
     person = _progress_now(store, project, ticket['key'], ticket['state'])['person']
     if person.get('commit') == head and person.get('ask'):
-        said = _answer_of(store, person)
+        said, _ = _answer_of(store, person)
         if said == YES:
             return ''
         if said == NO:
@@ -812,7 +855,7 @@ def _ask_for_yes(store: Store, one: Row, ticket: Row, spec: Row) -> None:
         ' A yes counts for this commit only: a new commit is asked again.'
     )
     question = f'May {key} land its change of {_names(files)} on {step["to"]}?'
-    row = asks.add(store, KAIROS, project, question, advice, [YES, NO], ticket=key)
+    row = asks.add(store, KAIROS, project, question, advice, [YES, NO], ticket=key, worded=NO)
     progress['person'] = {'commit': head, 'ask': row['id'], 'judged': False}
     store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
 
@@ -848,12 +891,24 @@ def _owner_said_no(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     head, files, _ = seen
     progress = _progress_now(store, project, key, state)
     person = progress['person']
-    if person.get('commit') != head or person.get('judged') or _answer_of(store, person) != NO:
+    said, words = _answer_of(store, person)
+    if person.get('commit') != head or person.get('judged') or said != NO:
         return
     progress['person'] = {**person, 'judged': True}
     store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
     sentence = f'The owner did not say yes to the change of {_names(files or [])} in commit {head[:7]}.'
+    if words:
+        sentence += f' They said: {words}'
     _step_done(store, project, key, state, False, sentence, '', head)
+
+
+def with_now(store: Store, project: str, key: str, state: str, step: int) -> list[str]:
+    """The tickets that the open command of this ticket runs for too, for the page (floor/flow.py). Empty for
+    every step but the one it runs: the tickets of another step are chosen when that step starts."""
+    for row in _open(store, project, state):
+        if row['payload'].get('step') == step and key in groups.keys_of(row['payload']):
+            return groups.others(row['payload'], key)
+    return []
 
 
 def void_of(store: Store, project: str, key: str, state: str) -> Row:
@@ -878,7 +933,7 @@ def unstick(
     starts again at its first step. `reset`: the failures of the phase count again from zero. `hold`: the
     commit that failed is not judged again, as after a send-back, whose repair comes first."""
     progress = _progress_now(store, project, key, state)
-    progress.update(stuck='', since=0.0, asked='', why='', how=THIRD, tried=now(), at=0, commit='')
+    progress.update(stuck='', since=0.0, asked='', why='', ends='', how=THIRD, tried=now(), at=0, commit='')
     if reset:
         progress['fails'][state] = 0
     if hold:

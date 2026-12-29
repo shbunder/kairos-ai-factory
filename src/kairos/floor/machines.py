@@ -191,6 +191,11 @@ def one_machine(store: Store, name: str) -> Row:
     return found
 
 
+def machine_name(store: Store, id: str) -> str:
+    """The name of a machine; its id when it is gone."""
+    return next((m['name'] for m in machines(store) if m['id'] == id), id)
+
+
 def _same_version(has: str, want: str) -> bool:
     """Whether a runner has the version of the factory. Both say their commit: then it must be the same
     commit. A runner from before the commit was in the version says only the count, which is then all
@@ -303,6 +308,22 @@ def _is_where(value: Any) -> bool:
     )
 
 
+def _shape_far_has(value: Any) -> bool:
+    """Per coding agent that works outside the machine: the needs that place has, as plain words."""
+    return type(value) is dict and all(type(k) is str and _shape_names(v) for k, v in value.items())
+
+
+def _is_far_has(value: Any) -> bool:
+    return (
+        _shape_far_has(value)
+        and len(value) <= MANY
+        and all(
+            _fits(k, NAME) and len(v) <= needs.MOST and all(_fits(w, NAME) for w in v)
+            for k, v in value.items()
+        )
+    )
+
+
 def _is_offers(value: Any) -> bool:
     """Per coding agent, what the owner can choose for it: the models, each as its program takes it (`id`)
     and as people call it (`name`), and which of the words of projects.EFFORTS it takes."""
@@ -344,6 +365,7 @@ _REPORT: dict[str, Callable[[Any], bool]] = {
     'agents': _is_names,
     'has': lambda v: _shape_names(v) and len(v) <= needs.TOTAL and all(_fits(w, NAME) for w in v),
     'where': _is_where,
+    'far_has': _is_far_has,
     'offers': _sized(_is_offers, LINES),
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,
@@ -371,6 +393,7 @@ _SHAPE: dict[str, Callable[[Any], bool]] = {
     'agents': _shape_names,
     'has': _shape_names,
     'where': _shape_where,
+    'far_has': _shape_far_has,
     'offers': _is_offers,
     'room': lambda v: type(v) is int,
     'horae': lambda v: type(v) is int,
@@ -455,7 +478,7 @@ def branches(store: Store, who: Who, project: str) -> list[Row]:
 def ask_to_look(store: Store, project: str, about: Row | None = None) -> bool:
     """Leaves a job for each machine that is on and works with this project: fetch now, and tell what you
     see. Says whether there is one. A job that still waits there is enough. `about`: what else it is asked,
-    such as whether the work of a landing is on its branch (`phases._differs`)."""
+    such as whether the work of a landing is on its branch (`looks.differs`)."""
     asked, wanted = False, {'project': project, **(about or {})}
     for one in machines(store):
         if not one['on'] or project not in (one['report'].get('setup') or {}):

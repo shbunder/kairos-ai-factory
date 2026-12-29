@@ -1050,8 +1050,21 @@ class Says:
         return False
 
 
+class Counts(session_module.Running):
+    """One that counts the lines it is done with. `_heard` counts a line as it comes in, before the runner has
+    noted what it says: whoever reads the state then may read the one from before it (KAI-400)."""
+
+    done_with = 0
+
+    def _hear(self, line: str) -> None:
+        try:
+            super()._hear(line)
+        finally:
+            self.done_with += 1
+
+
 def says(folder: Path, prints: list[str]) -> tuple[session_module.Running, list[Row]]:
-    """It was given these, and showed all of it."""
+    """It was given these, showed all of it, and the runner is done with all it showed."""
     told: list[Row] = []
 
     def tell(_: str, news: Row) -> str:
@@ -1059,13 +1072,12 @@ def says(folder: Path, prints: list[str]) -> tuple[session_module.Running, list[
         return ''
 
     order = Order('s', 'n', 'builder', 'text', folder, folder, 'http://127.0.0.1:9', 'k', {}, {})
-    running = session_module.Running(Says(), order, tell)  # type: ignore[arg-type]
+    running = Counts(Says(), order, tell)  # type: ignore[arg-type]
     shown = 0
     for number, words in enumerate(prints, 1):
         assert running.say(words, str(number))
         shown += len(words.split('+'))
-        until(lambda shown=shown: running._heard == shown)
-    time.sleep(0.05)
+        until(lambda shown=shown: running.done_with == shown)
     return running, told
 
 

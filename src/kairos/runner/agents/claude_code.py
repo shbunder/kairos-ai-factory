@@ -53,6 +53,7 @@ class ClaudeCode:
     id = 'claude-code'
     far = False
     place = ''
+    has: tuple[str, ...] = ()  # on this machine, its runner looks for each need itself
     offers: ClassVar[Row] = {
         # Names that stand for the newest of each, so that they do not grow old here.
         'models': [
