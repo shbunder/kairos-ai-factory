@@ -515,10 +515,12 @@ WINDOWS = {
     'Current week (all models)': ('week', 'the weekly window', 7 * DAY),
     'Current session': ('five_hour', 'the five-hour window', 5 * 3600.0),
 }
-# What a reset reads as: `Dec 25, 2am (UTC)`, `Dec 25 at 3:30am (Europe/Brussels)`, or `6pm`. The month, the
-# day and the zone in brackets are each optional. The zone is an IANA name, or UTC.
+# What a reset reads as: `Dec 25, 2am (UTC)`, `Dec 25 at 3:30am (Europe/Brussels)`, or `6pm`; with a year
+# after the day around New Year: `Jan 1, 2027, 2am (UTC)`, `Jan 1, 2027 at 3am (Europe/Brussels)`. The date,
+# its year and the zone in brackets are each optional. The zone is an IANA name, or UTC.
 RESET = re.compile(
-    r'(?:([A-Za-z]{3}) (\d{1,2}),?(?: at)? )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^()]+)\))?',
+    r'(?:([A-Za-z]{3}) (\d{1,2})(?:, (20\d{2}))?,?(?: at)? )?'
+    r'(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^()]+)\))?',
     re.IGNORECASE,
 )
 
@@ -536,14 +538,14 @@ def _zone(name: str) -> tzinfo | None:
 
 def _when(text: str, now: float) -> int | None:
     """`Dec 25, 2am (UTC)` or `Dec 25 at 3am (Europe/Brussels)` as unix seconds, on the zone's own clock with
-    its summer and winter time. Claude Code gives no year: it is the year that puts the reset nearest to now,
-    so a January reset read in December is the coming one. `6pm` alone is the next such time of day after now.
-    Without a zone the time is this machine's. None when the text is not a reset, or its zone or hour is not
-    one this machine can read."""
+    its summer and winter time. A year that is given is used. Without one it is the year that puts the reset
+    nearest to now, so a January reset read in December is the coming one. `6pm` alone is the next such
+    time of day after now. Without a zone the time is this machine's. None when the text is not a reset, or
+    its zone or hour is not one this machine can read."""
     found = RESET.fullmatch(text.strip())
     if found is None:
         return None
-    month, day, hour, minute, half, name = found.groups()
+    month, day, year, hour, minute, half, name = found.groups()
     hour, minute = int(hour), int(minute or 0)
     if not (1 <= hour <= 12 and minute < 60):
         return None
@@ -553,7 +555,7 @@ def _when(text: str, now: float) -> int | None:
         return None
     if month is None:
         return _time_of_day(hour, minute, zone, now)
-    return _date(month, day, hour, minute, zone, now)
+    return _date(month, day, year, hour, minute, zone, now)
 
 
 def _time_of_day(hour: int, minute: int, zone: tzinfo | None, now: float) -> int:
@@ -563,14 +565,16 @@ def _time_of_day(hour: int, minute: int, zone: tzinfo | None, now: float) -> int
     return int(at.timestamp())
 
 
-def _date(month: str, day: str, hour: int, minute: int, zone: tzinfo | None, now: float) -> int | None:
+def _date(
+    month: str, day: str, given: str | None, hour: int, minute: int, zone: tzinfo | None, now: float
+) -> int | None:
     try:
         number = datetime.strptime(month, '%b').month
     except ValueError:
         return None
     year = datetime.fromtimestamp(now, zone).year
     options = []
-    for one in (year - 1, year, year + 1):
+    for one in (int(given),) if given else (year - 1, year, year + 1):
         with suppress(ValueError):  # such as the 29th of February in a year without one
             options.append(datetime(one, number, int(day), hour, minute, tzinfo=zone))
     if not options:
