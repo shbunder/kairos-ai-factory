@@ -48,14 +48,14 @@ STANDS = {'name': 'Orchard', 'standstill': {'since': 0}}
             {'projects': [{'held_by_off': [{'machines': ['Box', 'Laptop'], 'tickets': 1}]}]},
             'worried', 'Box and Laptop are off and hold up 1 ticket',
         ),
-        ({'projects': [HELD], 'asks': [ASK]}, 'waits', 'One question waits for you, and Laptop is off'),
+        ({'projects': [HELD], 'asks': [ASK]}, 'waits', 'One question waits, and Laptop is off'),
         ({'projects': [STANDS], 'now': 7300}, 'worried', 'Orchard stands still for 2 hours'),
         ({'projects': [STANDS, STANDS]}, 'worried', 'Two projects stand still'),
         ({'projects': [STANDS, HELD]}, 'worried', 'Laptop is off and holds up 3 tickets'),
         ({'machines': []}, 'asleep', 'Find anything. Kairos sleeps until a machine is on'),
         (
             {'machines': [{'on': True, 'refused': 'an old one'}], 'asks': [ASK]},
-            'asleep', 'One question waits for you, and no machine is on',
+            'asleep', 'One question waits, and no machine is on',
         ),
         ({'live': False, 'asks': [ASK], 'home': True}, 'worried', 'Not connected, trying again'),
     ],
@@ -265,6 +265,8 @@ def test_the_bar_holds_any_number_of_own_pages_and_the_open_one(
     one.settle()
     place = one.js(BOX)
     assert one.js(CLASH) == []
+    # His whole line can be read, at every width.
+    assert one.js('((e) => e.scrollWidth <= e.clientWidth)(document.querySelector(".field-of .line"))')
     if not names:
         assert one.js("document.querySelector('.own')") is None  # and no word Pages that leads to nothing
         return
@@ -423,7 +425,7 @@ def test_the_field_finds_tickets_documents_and_pages(
     assert one.js("document.querySelector('.sheet-of')") is None  # it never opens by itself
     line = "document.querySelector('.field-of .line').textContent"
     # Laptop holds the ticket up whose session was on it.
-    assert one.js(line) == 'Two questions wait for you, and Laptop is off'
+    assert one.js(line) == 'Two questions wait, and Laptop is off'
 
     def find(words: str) -> list[str]:
         one.do(f"type(document.querySelector('.asked input'), {json.dumps(words)});")

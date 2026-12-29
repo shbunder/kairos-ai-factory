@@ -8,7 +8,9 @@ import { fold } from './fold.js';
 export const PAGES = [['board', 'Board'], ['sessions', 'At work'], ['docs', 'Documents'], ['history', 'History']];
 const NARROW = '(max-width: 960px)'; // as in app.css: the words stand under the project, and the field at the bottom
 
-// A word that opens a list of links under it. It closes with Escape, with a press or the keyboard elsewhere, and when
+const SHUTS = ['mousedown', 'keydown', 'focusin', 'popstate']; // the last one: Back
+
+// A word that opens a list of links under it. It closes with Escape, with a press or the keyboard elsewhere, with Back, and when
 // one of the links is taken.
 function Menu({ word, title, cls = '', on, children }) {
   const [open, set] = useState(false);
@@ -16,9 +18,9 @@ function Menu({ word, title, cls = '', on, children }) {
   useEffect(() => {
     if (!open) return;
     box.current.querySelector('.menu a')?.focus({ preventScroll: true });
-    const shut = (e) => { if (e.type === 'keydown' ? e.key === 'Escape' : !box.current.contains(e.target)) { set(false); if (e.type === 'keydown') box.current.querySelector('button').focus(); } };
-    for (const kind of ['mousedown', 'keydown', 'focusin']) addEventListener(kind, shut);
-    return () => { for (const kind of ['mousedown', 'keydown', 'focusin']) removeEventListener(kind, shut); };
+    const shut = (e) => { if (e.type === 'popstate') set(false); else if (e.type === 'keydown' ? e.key === 'Escape' : !box.current.contains(e.target)) { set(false); if (e.type === 'keydown') box.current.querySelector('button').focus(); } };
+    for (const kind of SHUTS) addEventListener(kind, shut);
+    return () => { for (const kind of SHUTS) removeEventListener(kind, shut); };
   }, [open]);
   return html`<div class="opens ${cls}" ref=${box}><button type="button" class="word ${on ? 'on' : ''}" aria-expanded=${String(open)} aria-current=${on ? 'page' : undefined} title=${title} aria-label=${title} onClick=${() => set(!open)}>${word}<${Icon} name="chevron-down" size=${12} width=${2} /></button>
     ${open && html`<nav class="menu" aria-label=${title} onClick=${(e) => { if (e.target.closest('a')) set(false); }}>${children}</nav>`}</div>`;

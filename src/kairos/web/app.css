@@ -276,6 +276,7 @@ body { background: var(--lowest); overflow: hidden; }
   .head { overflow-x: auto; scrollbar-width: none; } .head > * { flex-shrink: 0; } .head > .cut, .head > .grow { flex-shrink: 1; } .veil { padding-top: 24px; }
 }
 
+@media (max-width: 1200px) { .field-of kbd { display: none; } } /* the line needs the room */
 /* Too narrow for one line, as on a phone (NARROW in bar.js): the project and the words stand on top, and Kairos at the
    bottom, where the thumb is. What he finds opens at the top, so that a keyboard on the screen does not cover it. */
 @media (max-width: 960px) {

@@ -16,7 +16,7 @@ There is one bar, at the top of every page, and nothing else around the page: no
 ## Kairos in the field
 
 7. **He finds.** The field finds tickets, documents and pages, those a project made too, from every page. It opens when somebody presses it or Ctrl K. He never opens a window by himself, and makes no sound.
-8. **His line and his face come from what the hub knows**, in plain code (`face.js`): *Waits* when something waits for you, *Worried* when a machine that is off holds work up or a project stands still, *Asleep* when no machine is on, and *Still* when everything goes well. The line says the same in words. What waits for you comes first, with what is wrong behind it. On the home page the line only says what the field is for, as the headline there says the rest. When the hub does not answer, it says so everywhere.
+8. **His line and his face come from what the hub knows**, in plain code (`face.js`): *Waits* when something waits for you, *Worried* when a machine that is off holds work up or a project stands still, *Asleep* when no machine is on, and *Still* when everything goes well. The line says the same in words. What waits for you comes first, with what is wrong behind it, short enough to be read whole in a narrow field. On the home page the line only says what the field is for, as the headline there says the rest. When the hub does not answer, it says so everywhere.
 
 ## What stands on a page
 

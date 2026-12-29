@@ -45,8 +45,9 @@ export function faceOf({ live, home, asks, projects, machines, now = Date.now() 
   const waits = waitWords(asks, projects.flatMap((p) => p.given || []));
   const held = heldWords(projects);
   const wrong = held || stillWords(projects, now);
+  const and = (more) => `${waits.replace(' for you', '')}, and ${more}`; // short, so that both fit in a narrow field
   const say = (face, line) => ({ face, line: home ? FINDS : line });
-  if (!canRun(machines)) return say('asleep', waits ? `${waits}, and no machine is on` : held || `${FINDS}. Kairos sleeps until a machine is on`);
-  if (waits) return say('waits', wrong ? `${waits}, and ${heldWords(projects, true) || wrong}` : waits);
+  if (!canRun(machines)) return say('asleep', waits ? and('no machine is on') : held || `${FINDS}. Kairos sleeps until a machine is on`);
+  if (waits) return say('waits', wrong ? and(heldWords(projects, true) || wrong) : waits);
   return wrong ? say('worried', wrong) : say('still', 'Everything goes well');
 }
