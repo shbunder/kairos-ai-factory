@@ -468,6 +468,11 @@ def _open(store: Store, project: str, state: str) -> list[Row]:
     ]
 
 
+def open_commands(store: Store, project: str, state: str) -> list[Row]:
+    """The commands of this phase that are not over, for the board (floor/way.py): see `_open`."""
+    return _open(store, project, state)
+
+
 def runs_now(store: Store, project: str, key: str, state: str) -> bool:
     """Whether a command of the ticket's phase is open for it."""
     return any(key in groups.keys_of(row['payload']) for row in _open(store, project, state))

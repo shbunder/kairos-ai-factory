@@ -3,6 +3,7 @@
 // without them.
 import { html, useState, useData, act, ago, moment, toast, Dialog, Markdown, Problem, mayRule } from './lib.js';
 import { Subpages } from './menu.js';
+import { Days } from './marks.js';
 
 // The choices: the end of the address, what the hub calls it, its name, and what it says with nothing in it.
 const CHOICES = [
@@ -75,7 +76,7 @@ function Day({ day, today, project, show, overturn }) {
   const { rows, n } = data || day;
   const press = (id) => setOpen(open.includes(id) ? open.filter((one) => one !== id) : [...open, id]);
   const left = n - rows.length;
-  return html`<section class="past"><h2>${named(day, today)}: ${day.said}</h2>
+  return html`<section class="past" data-day=${day.day} data-since=${day.since}><h2>${named(day, today)}: ${day.said}</h2>
     ${rows.map((row) => html`<${Row} key=${row.id} row=${row} project=${project} open=${open.includes(row.id)} press=${() => press(row.id)} overturn=${overturn} />`)}
     ${error && html`<p class="c-trouble" style="padding:8px 12px" role="alert">${error.message}</p>`}
     ${left > 0 && html`<button class="further" onClick=${() => setWhole(true)}>${rows.length ? `${left} more` : 'Show the day'}</button>`}
@@ -95,14 +96,31 @@ function Stretch({ project, show, before = '', empty, overturn }) {
     ${older && further && html`<${Stretch} project=${project} show=${show} before=${older} overturn=${overturn} />`}`;
 }
 
+// The wall of the last fourteen days above them, as the hub counts what was finished. A press goes to that day: where
+// it stands on the page already, or else the page shows the days from it on.
+const dayAfter = (iso) => { const d = new Date(`${iso}T12:00`); d.setDate(d.getDate() + 1); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
+function Wall({ project, go }) {
+  const { data } = useData(`projects/${project.id}/finished?days=14`, project.id, TOPICS);
+  if (!data) return null;
+  const press = (d) => {
+    const there = [...document.querySelectorAll('.history .past[data-day]')].find((one) => one.dataset.since <= d.day && d.day <= one.dataset.day);
+    if (there) there.scrollIntoView({ block: 'start' });
+    else { go(dayAfter(d.day)); document.querySelector('.history')?.parentElement.scrollTo(0, 0); }
+  };
+  return html`<div class="wall-of-days"><${Days} days=${data.days} today=${data.today} choose=${press} /></div>`;
+}
+
 export function History({ project, part = '' }) {
   const [turning, setTurning] = useState(null);
+  const [from, setFrom] = useState(''); // a day pressed on the wall that is not on the page yet: the days before it
   const base = `/p/${project.id}/history`;
   const choice = CHOICES.find(([end]) => end === part);
   if (!choice) return html`<${Problem} error=${new Error('There is no such page.')} />`;
   const [, show, , ...empty] = choice;
   const items = CHOICES.map(([end, , title]) => ({ id: end, title, on: end === part, to: end ? `${base}/${end}` : base }));
   return html`<${Subpages} label="History" groups=${[{ items }]}><div class="scroll"><div class="page history">
-    <${Stretch} project=${project} show=${show} empty=${empty} overturn=${setTurning} />
+    <${Wall} project=${project} go=${setFrom} />
+    ${from && html`<button class="further newest" onClick=${() => setFrom('')}>Back to the newest days</button>`}
+    <${Stretch} key=${from} project=${project} show=${show} before=${from} empty=${empty} overturn=${setTurning} />
   </div></div><//>${turning && html`<${Overturn} d=${turning} close=${() => setTurning(null)} />`}`;
 }

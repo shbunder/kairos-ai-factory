@@ -530,18 +530,17 @@ def test_the_board_shows_the_steps_of_each_phase_and_why_its_tickets_wait(
 ) -> None:
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board', [T1, T2], width, height, theme)
     try:
-        one.wait("!!document.querySelector('.board')")
-        groups = 'document.querySelectorAll(\'.col[aria-label="In progress"] .group\')'
-        columns = one.js(f'[...{groups}].map((c) => c.innerText)')
+        one.wait("!!document.querySelector('.ways [data-key]')")
+        names = one.js("[...document.querySelector('.step-head .step-names').children].map((s) => s.title)")
+        ways = one.js("""Object.fromEntries([...document.querySelectorAll('.ways a[data-key]')].map((a) =>
+          [a.dataset.key, a.querySelector('.way').getAttribute('aria-label')]))""")
         _picture(one, tmp_path / f'board-{width}-{theme}.png')
         _fits(one)
     finally:
         one.close()
-    assert len(columns) == 2, columns
-    assert 'Builder' in columns[0] and 'make check' in columns[1], columns
-    assert 'Building' in columns[0] and 'T-2' in columns[0] and 'Waits for KAI-316.' in columns[0], columns
-    assert 'Checking' in columns[1] and 'T-1' in columns[1], columns
-    assert json.dumps(columns)  # the columns are text
+    assert names == ['Builder', 'make check'], names
+    assert ways['T-1'] == 'At make check, step 2 of 2, waits there.', ways
+    assert ways['T-2'] == 'At Builder, step 1 of 2, waits there. Waits for KAI-316.', ways
 
 
 LANDING = {
@@ -621,8 +620,8 @@ def test_the_board_and_the_ticket_show_which_tickets_are_one_group(
 ) -> None:
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board', GROUPED, width, height, theme)
     try:
-        one.wait("document.querySelectorAll('.card').length === 2")
-        cards = one.js("[...document.querySelectorAll('.card')].map((c) => c.innerText)")
+        one.wait("document.querySelectorAll('.ways [data-key]').length === 2")
+        rows = one.js("[...document.querySelectorAll('.ways [data-key]')].map((c) => c.dataset.key)")
         _picture(one, tmp_path / f'group-board-{width}-{theme}.png')
         _fits(one)
         one.js(
@@ -640,6 +639,6 @@ def test_the_board_and_the_ticket_show_which_tickets_are_one_group(
         waits = one.js(f"{field}.querySelector('input').value")
     finally:
         one.close()
-    assert all('Group of T-1' in card for card in cards), cards
+    assert sorted(rows) == ['T-1', 'T-2'], rows  # each of the group stands on its way
     assert 'Built as one group' in page and 'T-1' in page, page
     assert waits == 'T-8'  # a change there is kept as its own
