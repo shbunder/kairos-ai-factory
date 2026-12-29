@@ -1,11 +1,11 @@
 """A command of a project, run by a machine as a step, with no Claude session (KAI-315).
 
 The owner asks for it (`ask`). It is a job of kind `command` for one machine, that takes the project's
-repository and is up to date: a machine is never a place outside one. The machine runs the command in a fresh
-checkout of the project's branch, with a time limit the owner gave, and no key of Kairos. It says one result
-back (`finished`): success, failed, or could not run. The hub keeps the rules here: a command that could not
-run three times in a row is not run again, and a command is never given to a runner of another protocol (the
-number is checked by `machines.refusal`, before a machine is on the list at all).
+repository and speaks the hub's protocol: a machine is never a place outside one. It runs the command in a
+fresh checkout of the project's branch, with a time limit the owner gave, and no key of Kairos. It says one
+result back (`finished`): success, failed, or could not run. The hub keeps the rules here: a command that
+could not run three times in a row is not run again, and a command is never given to a runner of another
+protocol (the number is checked by `machines.refusal`, before a machine is on the list at all).
 
 What a machine holds while it runs a command is work under way: `running` names it, so an install waits.
 """
@@ -17,7 +17,7 @@ from typing import Any
 from kairos import hearing, projects, tickets, tickets_write
 from kairos.errors import Refused
 from kairos.floor import groups, looks
-from kairos.floor.machines import machine_name, machines
+from kairos.floor.machines import WORKS_WITH, machine_name, machines
 from kairos.floor.scene import Reason, Scene
 from kairos.floor.shared import ON, PAUSES, _job
 from kairos.store import Row, Store, now
@@ -119,19 +119,20 @@ def ask(
 
 
 def _machine_for(store: Store, one: Row) -> Row:
-    """The first machine, by name, that is on, takes the repository, is up to date, and is not under an
-    install. No other place is looked at."""
+    """The first machine, by name, that is on, takes the repository, speaks the hub's protocol, and is not
+    under an install. No other place is looked at."""
     if mine := fitting(store, one):
         return mine
     raise Refused(
-        'No machine can run this command now: one must be on, take this repository, have the same version '
-        'as the factory, and not be under an install.'
+        f'No machine can run this command now: one must be on, take this repository, {WORKS_WITH}, and not be'
+        ' under an install.'
     )
 
 
 def fitting(store: Store, one: Row, words: tuple[str, ...] = ()) -> Row | None:
-    """The first machine, by name, that can run a command of this project: on, taking its repository, the same
-    version as the factory, not under an install, and with every need in `words`. None when there is none."""
+    """The first machine, by name, that can run a command of this project: on, taking its repository,
+    speaking the hub's protocol (`machines.refusal`), not under an install, and with every need in `words`.
+    None when there is none."""
     found = takers(store, one, words)
     return found[0] if found else None
 
@@ -384,8 +385,8 @@ def why_no_line(store: Store, line: Row) -> Reason | None:
     if not takers_now:
         return Reason(
             'no_machine',
-            'No machine can run it now: one must be on, take this repository, have the same version as the'
-            ' factory, and not be under an install.',
+            f'No machine can run it now: one must be on, take this repository, {WORKS_WITH}, and not be under'
+            ' an install.',
         )
     here = Scene(store, line['project'])
     if any(not here.places_taken(machine['id']) for machine in takers_now):

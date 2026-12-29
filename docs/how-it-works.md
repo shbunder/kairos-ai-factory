@@ -481,8 +481,8 @@ names a branch the line may move (`src/kairos/schedule.py`, `src/kairos/floor/co
   that moves a branch (below): only on what a machine saw of the server after the run ended, in one place for both
   (`src/kairos/floor/looks.py`). Until a machine has looked, the run waits for its verdict and the line does not
   start again. If the commit is not there, the run failed, whatever the exit code said, and the board says why.
-- **Where it runs**: only on a machine that takes the project's repository, has the factory's version, and is not
-  under an install. The hub never runs code; the machine does.
+- **Where it runs**: only on a machine that takes the project's repository, speaks the same protocol as
+  the hub (`PROTOCOL`), and is not under an install. The hub never runs code; the machine does.
 
 A command may start a run on GitHub and follow it: the command is the same as any other, and GitHub's own tools do
 the work. Kairos needs no code for it. For example, a nightly check on GitHub that runs on the branch `next`:
@@ -502,7 +502,8 @@ names a session gets (`src/kairos/runner/config.py`).
 Four:
 
 1. **Runner to hub**, HTTPS, always started by the runner, under `/api/runner/` (`src/kairos/hub_runner.py`). No
-   machine needs an open port. A runner of another protocol (`PROTOCOL`) or version gets no work.
+   machine needs an open port. A runner of another protocol (`PROTOCOL`) gets no work; one of another
+   version with the same protocol does. A runner from before the number works only with a hub of its own version.
 2. **Any coding agent to hub**, [MCP](https://modelcontextprotocol.io) at `/mcp` (`src/kairos/tools.py`). Whatever
    speaks MCP can work with tickets and documents, without a runner.
 3. **Runner to coding agent**, the `CodingAgent` protocol in `src/kairos/runner/agents/__init__.py`. Claude Code is
@@ -634,8 +635,8 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   - **The number**: beside it on the page Flow stand the most tickets that waited at once and how many runs failed, over
     the last 30 days (`counted` in `src/kairos/floor/groups.py`). A ticket shows with which others its command runs now,
     and ran before. The group is chosen in `_together`, `src/kairos/floor/phases.py`.
-- **Where it may run**: only on a machine that takes the project's repository, has the version of the factory, and
-  has the needs of the command: its own when it names any, else the ticket's. Never in Claude's cloud,
+- **Where it may run**: only on a machine that takes the project's repository, speaks the same protocol as
+  the hub, and has the needs of the command: its own when it names any, else the ticket's. Never in Claude's cloud,
   even when the project's agents work there.
 - **Its own needs**: a command may name `needs` too, plain words such as `linux` or `docker`, set by the owner like the
   rest of `phases`. They take the place of the ticket's needs for that command, so a ticket that needs `macos` can be
@@ -727,7 +728,7 @@ run', so no second session starts beside it. The page does not show the table ye
 
 The owner can run one command of a project once: `POST /api/projects/{project}/commands`, and the last ones with
 `GET` (owner only, `src/kairos/hub_api.py`). The hub picks the first machine, by name, that is on, takes the
-project's repository, runs the factory's version of Kairos, and is not under an install. No other place is looked
+project's repository, speaks the same protocol as the hub, and is not under an install. No other place is looked
 at, so a project whose agent runs in Claude's cloud still runs its commands on a machine (`src/kairos/floor/commands.py`).
 
 The machine runs the command as a shell script, in a fresh checkout of the project's branch, with a time limit the

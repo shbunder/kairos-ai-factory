@@ -714,8 +714,9 @@ def tell_needs(store: Store) -> None:
             for ask in store.all(
                 "SELECT * FROM asks WHERE project = ? AND says = 'needs' AND answered IS NULL", project
             ):
-                if wanted.get(ask['ticket']) is None or ask['question'] != _needs_question(
-                    ask['ticket'], wanted[ask['ticket']]
+                if wanted.get(ask['ticket']) is None or ask['question'] not in (
+                    _needs_question(ask['ticket'], wanted[ask['ticket']]),
+                    _needs_question_before(ask['ticket'], wanted[ask['ticket']]),
                 ):
                     store.run('DELETE FROM asks WHERE id = ?', ask['id'])
                     store.tell(project, 'asks')
@@ -734,8 +735,19 @@ def _outside_can(every: list[Row], settings: Row, role: str, words: tuple[str, .
 
 
 def _needs_question(key: str, words: tuple[str, ...]) -> str:
+    them = _them(words)
+    return f'{key} needs {_said_needs(words)}, and no machine has {them}. Nothing starts on it until one has.'
+
+
+def _needs_question_before(key: str, words: tuple[str, ...]) -> str:
+    """The same question as it was worded before KAI-411. One that is still open with these words holds as it
+    stands: taken away, it would be lost, as a need is told only once (`_ask_needs`)."""
     said = _said_needs(words)
     return f'{key} needs {said}, and no machine has all of them. Nothing starts on it until one does.'
+
+
+def _them(words: tuple[str, ...]) -> str:
+    return 'it' if len(words) == 1 else 'all of them'
 
 
 def _ask_needs(store: Store, project: str, key: str, words: tuple[str, ...]) -> None:
@@ -748,8 +760,8 @@ def _ask_needs(store: Store, project: str, key: str, words: tuple[str, ...]) -> 
         store.put('marks', ('project', 'name'), project=project, name=mark, value=now())
         asks.add(
             store, KAIROS, project, _needs_question(key, words),
-            'Give a machine the program, or change what the ticket needs. Until a machine has all of them,'
-            ' the ticket waits and nothing is started on it.',
+            'Give a machine the program, or change what the ticket needs. Until a machine has'
+            f' {_them(words)}, the ticket waits and nothing is started on it.',
             ['Seen'], key, says='needs',
         )  # fmt: skip
 
