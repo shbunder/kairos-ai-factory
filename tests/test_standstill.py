@@ -17,7 +17,7 @@ from test_push import Pipe, subscribe
 
 from kairos import asks, projects, push, shares
 from kairos.errors import Refused
-from kairos.floor import phases, sessions, standstill
+from kairos.floor import phases, place, sessions, shared, standstill
 from kairos.runner import command
 from kairos.store import Store, new_id, now
 from kairos.who import OWNER, Who
@@ -116,6 +116,30 @@ def test_nothing_is_said_while_an_agent_works(store: Store, project: str) -> Non
     working(store, 'T-5')
     stands(store, now())
     assert told(store) == []
+
+
+def test_a_command_of_another_project_is_no_work_of_this_one(store: Store, project: str) -> None:
+    box(store)
+    add(store, 'T-1')
+    owner_asked(store, 'T-1')
+    projects.create(store, OWNER, 'other', 'Other', 'OTH')
+    job = shared._job(store, 'box', 'command', '', {'project': 'other', 'command': 'make check'})
+    store.set('jobs', {'id': job}, state='taken', taken=now())
+    stands(store, now())
+    (one,) = [one for one in told(store) if one['project'] == 'thing']
+    assert one['text'].split('. ', 1)[1] == 'T-1 waits for your answer.'
+
+
+def test_news_that_is_only_to_be_seen_is_no_question_to_the_owner(store: Store, project: str) -> None:
+    box(store)
+    add(store, 'T-1', needs=['warp'])
+    place.tell_needs(store)
+    (news,) = store.all('SELECT * FROM asks')
+    assert (news['ticket'], news['options'], news['answered']) == ('T-1', ['Seen'], None)
+    stands(store, now())
+    (one,) = told(store)
+    said = one['text'].split('. ', 1)[1]
+    assert said == 'T-1: No machine has warp: the ticket can start when one does.'
 
 
 def test_nothing_is_said_when_nothing_is_left_to_do(store: Store, project: str) -> None:

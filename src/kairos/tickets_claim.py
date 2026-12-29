@@ -33,8 +33,6 @@ def claim(store: Store, who: Who, project: str, key: str, session: str, asked: W
                 f'{theirs["ticket"]} is the ticket this session was started on, and it keeps it.', 409
             )
         left = [] if theirs and theirs['ours'] else _held(store, session, project, key)
-        if any(not who.sees(one['project']) for one in left):
-            raise Refused('That session works on another project.', 403)
         column = {s['id']: s['column'] for s in settings['states']}
         if column[ticket['state']] == 'closed':
             raise Refused(f'{key} is closed.', 409)
