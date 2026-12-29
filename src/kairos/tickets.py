@@ -167,10 +167,13 @@ def _step(row: Row) -> int:
 
 
 def builder_roles(settings: Row) -> set[str]:
-    """The agents that build: the ones that work on a ticket that is ready or being built. Only their starts
-    count against the most builder starts on one ticket; a review or a landing never does."""
+    """The agents that build: the ones that work on a ticket that is ready or being built, and the
+    fallback where the project names no agent for ready. Only their starts count against the most builder
+    starts on one ticket; a review or a landing never does."""
     roles = {settings['workers'].get(state, '') for state in ('ready', 'building')} - {''}
-    return roles or {'builder'}
+    if not roles or crew.ready_without_agent(settings):
+        roles.add(crew.FALLBACK)
+    return roles
 
 
 def begun(store: Store, project: str, roles: set[str]) -> dict[str, int]:
@@ -196,7 +199,10 @@ def builder_next(settings: Row, ticket: Row) -> bool:
     a review. A ticket that waits for a review is not held back by its builder starts."""
     if crew.is_person(ticket['assignee']):
         return False
-    return (ticket['assignee'] or crew.by_state(settings, ticket)) in builder_roles(settings)
+    role = ticket['assignee'] or crew.by_state(settings, ticket)
+    if not role:  # the fallback starts on it by itself in ready alone: anywhere else nobody is next
+        return ticket['state'] == crew.ready_without_agent(settings)
+    return role in builder_roles(settings)
 
 
 def at_ceiling(store: Store, project: str) -> dict[str, int]:

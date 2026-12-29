@@ -75,7 +75,7 @@ def _worker(settings: Row, ticket: Row) -> str:
 
 def _role_for(settings: Row, ticket: Row) -> str:
     """Who gets it when nobody is named: also one that a person has and hands on."""
-    return _worker(settings, ticket) or crew.by_state(settings, ticket) or 'builder'
+    return _worker(settings, ticket) or crew.by_state(settings, ticket) or crew.FALLBACK
 
 
 def _judges(settings: Row, ticket: Row, role: str) -> bool:

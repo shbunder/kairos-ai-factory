@@ -37,10 +37,10 @@ def _goes_to(store: Store, project: str, key: str = 'T-9') -> str:
     return sessions.start(store, OWNER, project, key)['machine']
 
 
-def _had_a_builder(store: Store, project: str) -> None:
+def _had_a_builder(store: Store, project: str, key: str = 'T-1') -> None:
     store.add(
-        'sessions', id='before', ours=1, role='builder', project=project, ticket='T-1', machine='mac',
-        state='ended', name='builder T-1', started=now() - 60, updated=now() - 50,
+        'sessions', id=f'before {key}', ours=1, role='builder', project=project, ticket=key, machine='mac',
+        state='ended', name=f'builder {key}', started=now() - 60, updated=now() - 50,
     )  # fmt: skip
 
 
@@ -277,6 +277,25 @@ def test_a_ticket_sent_back_and_made_ready_is_not_started_over_its_most_builder_
     projects.update(store, OWNER, 'thing', settings={'builder_starts_per_ticket': 1})
     assert handout.hand_out(store) == []
     assert _why(store)['rule'] == 'ticket_full'
+
+
+@pytest.mark.parametrize('building', ['builder', 'maker'])
+def test_a_ready_ticket_at_its_most_is_held_where_the_project_names_no_agent_for_ready(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch, building: str
+) -> None:
+    """There Kairos starts a builder all the same, so its starts count, whoever builds in the next state."""
+    _sent_back_and_made_ready(store, monkeypatch)
+    agents = [{'id': id, 'name': id} for id in ('orchestrator', 'builder', 'reviewer', 'maker')]
+    workers = {'ready': '', 'building': building}
+    limit = {'builder_starts_per_ticket': 1}
+    projects.update(store, OWNER, project, settings={'agents': agents, 'workers': workers, **limit})
+    tickets_write.add(store, OWNER, project, 'An idea', key='T-3', state='idea')
+    _had_a_builder(store, project, 'T-3')
+    assert handout.hand_out(store) == []
+    assert _why(store)['rule'] == 'ticket_full'
+    assert tickets.held_back(store, project) == {'T-1': 1}  # nobody is next on the idea: nothing is asked
+    projects.update(store, OWNER, project, settings={'builder_starts_per_ticket': 2})
+    assert handout.hand_out(store) == ['thing/T-1']
 
 
 def test_a_ticket_not_handed_on_is_still_held_when_it_is_made_ready(store: Store, project: str) -> None:
