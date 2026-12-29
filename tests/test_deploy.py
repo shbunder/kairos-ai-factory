@@ -129,12 +129,17 @@ def test_the_image_is_built_with_a_uv_that_trusts_no_broken_root() -> None:
     assert tuple(int(part) for part in pinned.groups()) >= (0, 13, 4)
 
 
-def test_the_build_backend_is_fetched_at_one_version() -> None:
-    """uv.lock does not hold the build backend: unpinned, the build takes any hatchling PyPI serves."""
+def test_the_build_backend_is_fetched_at_one_version_and_checked_by_its_hash() -> None:
+    """uv.lock does not hold the build backend: without these, the build runs whatever file it is served."""
     project = tomllib.loads((TOP / 'pyproject.toml').read_text())
-    assert project['build-system']['requires'] == ['hatchling==1.33.0']
-    constraints = project['tool']['uv']['build-constraint-dependencies']
-    assert 'hatchling==1.33.0' in constraints
+    wheel = r'([a-z-]+) @ https://files\.pythonhosted\.org/\S+/[a-z_]+-([\d.]+)-py3-none-any\.whl#sha256=[0-9a-f]{64}'
+    required = [re.fullmatch(wheel, each) for each in project['build-system']['requires']]
+    assert all(required), 'each is one wheel with its hash'
+    fetched = {f'{each[1]}=={each[2]}' for each in required if each}
+    constraints = set(project['tool']['uv']['build-constraint-dependencies'])
+    assert any(each.startswith('hatchling==') for each in fetched)
+    # editables is asked for only by an editable install, which the image is not.
+    assert {each for each in constraints if not each.startswith('editables==')} == fetched
     assert all(re.fullmatch(r'[a-z-]+==[\d.]+', each) for each in constraints)
 
 
