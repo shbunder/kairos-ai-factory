@@ -553,24 +553,30 @@ def _in_a_row(rows: list[Row], state: str) -> int:
 def _sent_back(here: Scene, ticket: Row, last: Row) -> bool:
     """Whether a phase sent the ticket back after its last session handed in a result: to where that session
     worked, or before it. Only a move by a phase counts (`tickets_move.by_phase`), and only when it is the
-    last move: a ticket that a person or an agent moved back waits for somebody. How often a phase sends a
-    ticket back is held in phases.py, and how often a builder starts by `_had_its_sessions`."""
+    last move: a ticket that a person or an agent moved back waits for somebody. Moves to the backlog after
+    it take nothing away: a ticket that was sent back and then made ready may be built (KAI-379). How often a
+    phase sends a ticket back is held in phases.py, and how often a builder starts by `_had_its_sessions`."""
     order = list(here.column)
     if last['outcome'] not in results.HANDED or last['handed_in'] not in order:
         return False
-    if order.index(ticket['state']) > order.index(last['handed_in']):
+    worked = order.index(last['handed_in'])
+    if order.index(ticket['state']) > worked:
         return False  # it went on
-    move = here.store.one(
-        "SELECT speaker, names, at FROM activity WHERE project = ? AND ticket = ? AND kind = 'move'"
-        ' ORDER BY id DESC LIMIT 1',
+    place = {state['title']: i for i, state in enumerate(here.settings['states'])}  # a move keeps the title
+    backlog = {state['title'] for state in here.settings['states'] if state['column'] == 'backlog'}
+    moves = here.store.all(
+        "SELECT speaker, names FROM activity WHERE project = ? AND ticket = ? AND kind = 'move' AND at >= ?"
+        ' ORDER BY id DESC',
         here.id,
         ticket['key'],
+        last['handed_at'],
     )
+    move = next((one for one in moves if one['names'].get('state') not in backlog), None)
     return bool(
         move
         and move['speaker'] == KAIROS.kind
         and 'proof' in move['names']
-        and move['at'] >= last['handed_at']
+        and place.get(move['names']['state'], len(order)) <= worked  # back, and not on to the next phase
     )
 
 

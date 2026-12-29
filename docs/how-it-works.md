@@ -260,7 +260,9 @@ stopped without handing the ticket on, or the ticket was moved back), the owner 
 one. A start that failed before the agent said anything, because its machine or its program refused it, does not
 count here: Kairos tries it again by its own rule (see Limits, below). Nor does a session whose machine lacked a
 program, or one that handed in its result before a phase sent its ticket back, such as after a failed `make check`:
-the same agent starts again, within the limits of the phase and of the ticket.
+the same agent starts again, within the limits of the phase and of the ticket. That also holds when the orchestrator
+chose to send it back after its phase was stuck, and when the ticket was moved to Ready after it was sent back, such
+as to wait for another ticket: it starts once it waits for nothing.
 
 **Limits**, set by the owner in the project's settings and enforced in code:
 
