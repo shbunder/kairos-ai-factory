@@ -32,7 +32,8 @@ window.fetch = async (url) => {
   const headers = { 'Content-Type': 'application/json' };
   return new Response(JSON.stringify(body), { status: 200, headers });
 };
-// The news: the test sends it by hand.
+// The news: the test sends it by hand, to this page alone.
+delete window.SharedWorker;
 let news = null;
 window.EventSource = class { constructor() { news = this; } addEventListener() {} close() {} };
 window.sendNews = (topics) => news.onmessage({ data: JSON.stringify(topics) });

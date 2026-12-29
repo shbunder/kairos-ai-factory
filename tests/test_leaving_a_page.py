@@ -53,8 +53,10 @@ def test_ten_pages_after_each_other_in_one_tab_all_show_what_they_asked_for(
         page.settle()  # nothing the page asked for is left without an answer
 
 
-# A connection for news that the hub has not answered yet: the first one of a page.
-UNANSWERED = """{ const real = window.EventSource; let first = true;
+# A page that listens by itself, as where a browser has no SharedWorker.
+ALONE = 'delete window.SharedWorker;'
+# And whose first connection for news the hub has not answered yet.
+UNANSWERED = """delete window.SharedWorker; { const real = window.EventSource; let first = true;
   window.EventSource = function (url) {
     if (!first) return new real(url);
     first = false;
@@ -63,13 +65,18 @@ UNANSWERED = """{ const real = window.EventSource; let first = true;
   window.EventSource.CLOSED = 2; }"""
 
 
-@pytest.mark.parametrize('answered', [True, False], ids=['listening', 'left before the hub answered'])
+@pytest.mark.parametrize(
+    'before', ['', ALONE, UNANSWERED], ids=['shared', 'by itself', 'left before the hub answered']
+)
 def test_back_to_an_earlier_page_shows_what_changed_and_hears_news_again(
-    page: HubPage, store: Store, answered: bool
+    page: HubPage, store: Store, chromium: Chromium, before: str
 ) -> None:
+    # Chromium keeps a page that shares its connection only while another tab that is open shares it too.
+    beside = HubPage(chromium, page.address, store, beside=page)
+    beside.open('/settings')
+    page.send('Page.bringToFront')  # a tab behind another draws nothing, and waits long for it
     docs.save(store, OWNER, 'thing', 'plan', 'Bake at dawn', title='The plan')
-    if not answered:
-        page.send('Page.addScriptToEvaluateOnNewDocument', source=UNANSWERED)
+    page.send('Page.addScriptToEvaluateOnNewDocument', source=before)
     page.open('/p/thing/docs/plan')
     page.wait(_says('Bake at dawn'))
     page.settle()
@@ -79,6 +86,20 @@ def test_back_to_an_earlier_page_shows_what_changed_and_hears_news_again(
     docs.save(store, OWNER, 'thing', 'plan', 'Bake at noon')
     page.js('history.back()')
     page.wait('window.kept')  # the very page that was left, not the same address loaded anew
+    page.wait(_says('Bake at noon'))
+    page.settle()
+    docs.save(store, OWNER, 'thing', 'plan', 'Bake at dusk')
+    page.wait(_says('Bake at dusk'))
+    beside.close()
+
+
+def test_back_in_the_only_tab_shows_what_changed_and_hears_news_again(page: HubPage, store: Store) -> None:
+    docs.save(store, OWNER, 'thing', 'plan', 'Bake at dawn', title='The plan')
+    page.open('/p/thing/docs/plan')
+    page.wait(_says('Bake at dawn'))
+    page.open('/settings')
+    docs.save(store, OWNER, 'thing', 'plan', 'Bake at noon')
+    page.js('setTimeout(() => history.back())')
     page.wait(_says('Bake at noon'))
     page.settle()
     docs.save(store, OWNER, 'thing', 'plan', 'Bake at dusk')
