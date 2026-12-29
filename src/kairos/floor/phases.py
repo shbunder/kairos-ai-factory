@@ -162,12 +162,19 @@ def _together(
 
 
 def _may_join(store: Store, project: str, ticket: Row) -> bool:
-    """Whether a ticket may share its run. Not one without a branch; nor one that a step before passed on, as
-    its command runs on that exact commit; nor one of a group that failed, on the commit it had then."""
+    """Whether a ticket may share its run of a command in a fresh copy. Not one without a branch; nor one of
+    a group that failed, on the commit it had then. One that a step before passed on may: the fresh copy runs
+    its own branch, and the run judges the commit that step passed on (`_judges`, KAI-402)."""
+    alone = _progress_now(store, project, ticket['key'], ticket['state'])['alone']
+    failed = alone.get('state') == ticket['state'] and alone.get('head') == _judges(store, project, ticket)
+    return bool(ticket['branch']) and not failed
+
+
+def _judges(store: Store, project: str, ticket: Row) -> str:
+    """The commit of the ticket that a command in a fresh copy judges: the one a step before it in the phase
+    passed on, else the branch as the machines last saw it. A newer commit voids its outcome (`_moved_on`)."""
     progress = _progress_now(store, project, ticket['key'], ticket['state'])
-    alone = progress['alone']
-    failed = alone.get('state') == ticket['state'] and alone.get('head') == _head(store, project, ticket)
-    return bool(ticket['branch']) and not progress['commit'] and not failed
+    return progress['commit'] or _head(store, project, ticket)
 
 
 def reason(here: Scene, wish: Wish) -> Reason | None:
@@ -504,18 +511,20 @@ def _give_command(
 ) -> str:
     """The current step's command goes to the machine that can run it, for one ticket or a group. It runs in
     the ticket's branch, or in a fresh copy of the branch the step names: then the script of that branch is
-    the one that runs. KAIROS_TO is the branch it moves, when it moves one. `commit`: the exact commit the
-    step before it passed on, when there is one: the machine checks that commit out, so it judges what that
-    step did."""
+    the one that runs. KAIROS_TO is the branch it moves, when it moves one. `commit`: in the ticket's branch,
+    the exact commit the step before it passed on, when there is one: the machine checks that commit out, so
+    it judges what that step did. In a fresh copy none: checked out over it, the ticket's commit would run its
+    own script in place of that of the branch named (KAI-402). `head` then says what it judges."""
     ticket, key = group[0], group[0]['key']
     progress = _progress_now(store, one['id'], key, ticket['state'])
     steps = projects.steps_of(spec)
     step = steps[progress['at']]
+    fresh = step['where'] == 'fresh'
     payload: dict[str, Any] = {
         'project': one['id'],
         'repo': one['repo'],
         'base': one['settings']['branch'],
-        'ref': step['branch'] if step['where'] == 'fresh' else ticket['branch'],
+        'ref': step['branch'] if fresh else ticket['branch'],
         'command': step['command'],
         'minutes': step['minutes'],
         'tickets': key,
@@ -526,10 +535,9 @@ def _give_command(
         'back': spec['back'],
         'step': progress['at'],
         'steps': len(steps),
-        'commit': progress['commit'],
-        'head': _head(
-            store, one['id'], ticket
-        ),  # what it judges, when it runs in another branch: `_moved_on`
+        'commit': '' if fresh else progress['commit'],
+        # what it judges, when it runs in another branch: `_moved_on`
+        'head': _judges(store, one['id'], ticket) if fresh else _head(store, one['id'], ticket),
         'waited': waited,
     }
     if len(group) > 1:
@@ -539,7 +547,7 @@ def _give_command(
             'tickets': ' '.join(each['key'] for each in group),
             'branches': ' '.join(dict.fromkeys(each['branch'] for each in group)),
             'group': [
-                {'ticket': each['key'], 'branch': each['branch'], 'head': _head(store, one['id'], each)}
+                {'ticket': each['key'], 'branch': each['branch'], 'head': _judges(store, one['id'], each)}
                 for each in group
             ],
         }
@@ -673,6 +681,9 @@ def _moved_on(store: Store, given: Row, ticket: Row, commit: str) -> bool:
     at its start (`head`). A machine may run a commit that the hub hears of only later: as long as the hub
     still sees what it saw at the start, nothing has moved."""
     started = given.get('head') or ''
+    progress = _progress_now(store, given['project'], ticket['key'], ticket['state'])
+    if started and progress['commit'] == started:
+        return False  # the commit a step before passed on, and still the ticket's: `_progress_now` says so
     ran = commit if given.get('ref') == given.get('branches') else started
     head = _head(store, given['project'], ticket)
     return bool(ran and head) and head not in (ran, started)
