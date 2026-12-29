@@ -446,6 +446,32 @@ def test_a_ticket_the_owner_started_gets_no_second_session(store: Store, project
     assert rounds(store, 2) == [] and sessions(store) == [('T-1', 'builder')]
 
 
+@pytest.mark.parametrize('meanwhile', ['started', 'closed'])
+def test_what_happened_after_the_round_read_the_board_counts_before_it_starts_a_session(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch, meanwhile: str
+) -> None:
+    """The start looks at the ticket again, in the change that gives it its session (KAI-396)."""
+    box(store)
+    add(store, 'T-1')
+    add(store, 'T-2')
+    on(store)
+    look = handout._why_nobody
+
+    def then(here: Any, ticket: Row) -> Any:
+        why = look(here, ticket)
+        if ticket['key'] == 'T-1':  # it was free when the round looked, and is not when it starts it
+            if meanwhile == 'started':
+                floor_sessions.start(store, OWNER, project, 'T-1')
+            else:
+                tickets_move.move(store, OWNER, project, 'T-1', 'dropped')
+        return why
+
+    monkeypatch.setattr(handout, '_why_nobody', then)
+    assert handout.hand_out(store) == ['thing/T-2']
+    first = [('T-1', 'builder')] if meanwhile == 'started' else []
+    assert sessions(store) == [*first, ('T-2', 'builder')]
+
+
 def test_an_idea_and_a_closed_ticket_never_start(store: Store, project: str) -> None:
     box(store)
     add(store, 'T-1', 'idea')

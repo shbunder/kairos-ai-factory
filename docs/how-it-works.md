@@ -519,6 +519,9 @@ command (a machine runs it, with no session). Only the owner sets them, in the p
 limit, where it runs, the branch it moves, the state a failure goes back to, whether one runs at a time, and how many
 tickets one run takes together (`src/kairos/floor/phases.py`).
 
+- **One command at a time for a ticket**: a command is given on what the ticket says at that moment, decided and given
+  in one change of the database. A command's end and the move of its ticket are one change too, so a ticket that was
+  just sent back does not get its command once more (`_go_on`, `src/kairos/floor/phases.py`).
 - **Steps**: they run from top to bottom and stop at the first that does not succeed. All succeeded: the ticket goes on
   to the next state, and nobody moves it. A step that did not succeed is a failure of the phase.
 - **Success**, exit code 0: the next step goes on. **Failed**: the ticket goes back to the state the owner names, with
