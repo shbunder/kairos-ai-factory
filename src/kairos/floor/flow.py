@@ -83,6 +83,8 @@ def _phase(where: _Where, state: Row) -> Row:
                 'to': step.get('to', ''),
                 'status': _status(where, at, n, rounds),
                 'rounds': rounds,
+                # the tickets its command runs for now, beside this one (KAI-364)
+                'with': _with(where, state['id'], n, step) if at == 'now' else [],
             }
         )
     return {
@@ -92,6 +94,12 @@ def _phase(where: _Where, state: Row) -> Row:
         'back': spec.get('back', ''),
         'steps': out,
     }
+
+
+def _with(where: _Where, state: str, n: int, step: Row) -> list[str]:
+    if step['kind'] == 'agent':
+        return []
+    return phases.with_now(where.store, where.project, where.key, state, n)
 
 
 def _status(where: _Where, at: str, n: int, rounds: list[Row]) -> str:
@@ -158,6 +166,7 @@ def _run(row: Row) -> Row:
         'machine': row['machine'],
         'commit': given.get('commit', ''),
         'role': 'command',
+        'with': row['payload'].get('with', []),  # the tickets it ran for too (KAI-364)
     }
 
 

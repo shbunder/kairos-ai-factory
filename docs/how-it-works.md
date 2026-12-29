@@ -151,8 +151,9 @@ spelling of the name (`RULES` in `src/kairos/docs.py`).
 ## Where work runs
 
 Kairos picks the machine of every session. Only the owner asks for one, and only when starting a session by hand.
-**The owner divides the work over the projects**, 100% in all (`src/kairos/shares.py`), on the home page: a line
-on the bar changes the two projects beside it, and the number in a project's row moves the others in proportion. A
+**The owner divides the work over the projects**, 100% in all (`src/kairos/shares.py`), on the pillar of the home
+page: a joint, dragged or moved with the arrow keys, changes the two projects beside it, and the - and + of a part move
+the others in proportion. *Pause* in the opened row of a project brings it to 0%. A
 free place goes to the project furthest below its share; one with no work that fits leaves it to the others. A
 project at 0% is paused: nothing starts there by itself until *Resume* gives it an equal part.
 What a project used is what its sessions cost, halved for every three days since. A session that began before 23
@@ -229,16 +230,31 @@ is after the builder hands in its result. Kairos moves it only by the steps of i
 old rules, until its change-over, keeps the agents' own moves as they were: the agent moves its ticket, and its role
 text says so (`src/kairos/roles/old_rules/`, KAI-337). Kairos then starts no second builder on it by itself:
 the owner or the orchestrator does (`_left_undone`, `src/kairos/floor/rules.py`).
-The first page says how many sessions work in a place outside a machine now, and how many may at once, beside the
-count of those at work.
+The settings say, under the machines, how many sessions work in a place outside a machine now, and how many may at
+once.
 
-## Yesterday, on the first page
+## The home page
 
-The owner's first page shows, for each project, what the day before brought (`src/kairos/summary.py`): the tickets that
-landed, what was decided without the owner and by whom, what failed and why, and what waits for the owner now. It is
-read from the hub's own records each time; no model writes it, and nothing is sent. A day runs from midnight to midnight
-by the clock of the hub. A ticket that failed stands once, with its last reason; a session somebody stopped is not a
-failure. Of each kind the first five are shown, with how many there were.
+It answers two questions: does everything move, and does something wait for you. Every word on it comes from plain code
+in the page and the hub's own records; no model writes any (`src/kairos/web/js/stands.js`).
+
+- **The headline** is the first of these that holds: what waits for you (a question, or an open ticket given to you),
+  what stands still, who is at work, nothing. *Answer* opens the questions under it, one card
+  at a time, and names those tickets. News that only wants *Seen* does not count; it stands under the questions, and
+  behind *News* when there are none.
+- **A row for each project** has one sentence that says how it stands (a standstill with its cause, below), and then the
+  open tickets, who is at work and what is for you. It opens in its place and shows the rest. A paused project is one
+  line at the end.
+- **The pillar** divides the compute, see *Where work runs*. It is there for the owner of two projects or more.
+
+**Yesterday.** The small line says how many tickets were finished the day before and how many failed. It opens to a line
+for each project, which leads to *What happened* of that project. There stands, for the owner, all that the day brought
+(`src/kairos/summary.py`): the tickets that landed, what was decided without the owner and by whom, what failed and why,
+and what waits for the owner now. It is read from the hub's own records each time, and nothing is sent. A day runs from
+midnight to midnight by the clock of the hub. A ticket that failed stands once, with its last reason; a session somebody
+stopped is not a failure.
+
+The machines and the Claude plans stand in the settings, for whoever may see them.
 
 ## Starting a session
 
@@ -408,8 +424,8 @@ names a branch the line may move (`src/kairos/schedule.py`, `src/kairos/floor/co
   passed (`starts` `new`): the branch's commit, as the machines last saw it, is not the commit of the line's last run
   that passed. Nothing is run for a commit that passed already. A line at its time is done once, however late.
 - **Its place**: from its start for its minutes, a command line keeps a place on its machine. No Claude session starts
-  there in that time that would take the place, and a ticket that would take it waits and says why. The home page
-  shows on each machine the hours that the command lines of every project keep there, and the schedule of a project
+  there in that time that would take the place, and a ticket that would take it waits and says why. The settings
+  show on each machine the hours that the command lines of every project keep there, and the schedule of a project
   shows the hours its own lines keep; a line that waits for a place says so.
 - **The result**: each run shows when it started, how long it took, on which machine, and whether it passed; a run that
   failed says what its last lines were. A run that fails, or reaches its minutes, becomes one finding of the line, with
@@ -486,8 +502,8 @@ already keep running.
 A state in progress can be a phase of steps: `steps`, in order, each an agent (the state's agent, a session) or a
 command (a machine runs it, with no session). Only the owner sets them, in the project's settings (`phases`,
 `src/kairos/projects.py`). A phase with one command and no `steps` is one command step. For a command: its time
-limit, where it runs, the branch it moves, the state a failure goes back to, and whether one ticket at a time runs
-(`src/kairos/floor/phases.py`).
+limit, where it runs, the branch it moves, the state a failure goes back to, whether one runs at a time, and how many
+tickets one run takes together (`src/kairos/floor/phases.py`).
 
 - **One command at a time for a ticket**: a command is given on what the ticket says at that moment, decided and given
   in one change of the database. A command's end and the move of its ticket are one change too, so a ticket that was
@@ -555,6 +571,26 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   does when it is back and finds the command's folder. Until then the ticket says that its command runs on that
   machine, which is away. Nothing else starts in that phase. When the machine is removed from the factory, its open
   commands could not run, and the turn goes on.
+- **Together** (`together`, 5 when the owner sets no number, at most 20): a command in a fresh copy takes several tickets
+  in one run, such as a landing with one check. When it is free, Kairos takes the first tickets that wait there, up to
+  that number, and never waits for more: one ticket alone starts at once. With 1 each ticket has a run of its own. A
+  command in the ticket's own branch always takes one.
+  - **One machine** must have what all of them need. A ticket for which there is none is left out and has a run of its
+    own, so tickets that need different machines are never in one group. So does a ticket without a branch, and one
+    whose command runs on the exact commit that a step before it passed.
+  - **The command gets** all the tickets in `KAIROS_TICKETS` and all the branches in `KAIROS_BRANCHES`, separated by
+    spaces, and skips a branch that landed already. `KAIROS_COMMIT` is the commit of its fresh copy.
+  - **It succeeded**: each ticket is judged by itself, on its own branch, and goes on.
+  - **It failed**: that is a failure of none of them. Each then runs alone: what passes goes on, what fails goes back. The
+    same holds for a ticket whose work is not on the branch moved after a run that ended with 0. A ticket stays alone
+    until its branch has a new commit. **It could not run**: all are tried again after the pause, together.
+  - **Who splits a group that failed**: Kairos or the project's script, never both, as each ticket would be checked
+    twice. To leave it to Kairos, as Kairos does for itself, the script checks all branches together, once, and fails
+    without splitting them. A script that splits by itself keeps the number at 1, and Kairos hands it one ticket at a
+    time; to land several together, take the splitting out of the script first.
+  - **The number**: beside it on the page Flow stand the most tickets that waited at once and how many runs failed, over
+    the last 30 days (`counted` in `src/kairos/floor/groups.py`). A ticket shows with which others its command runs now,
+    and ran before. The group is chosen in `_together`, `src/kairos/floor/phases.py`.
 - **Where it may run**: only on a machine that takes the project's repository, has the version of the factory, and
   has the needs of the command: its own when it names any, else the ticket's. Never in Claude's cloud,
   even when the project's agents work there.
@@ -575,7 +611,7 @@ limit, where it runs, the branch it moves, the state a failure goes back to, and
   for the owner's yes when the branch's commit changes one of them. The owner is asked with the files and the commit's
   subject; a yes counts for that commit only, a no sends the ticket back with the owner's words, once. A branch that changes none of them
   lands with no question (`src/kairos/floor/phases.py`, `_owner_waits`, `_ask_for_yes`).
-- A step that is a person, and groups of tickets, come later. A phase with an agent step needs the state's agent.
+- A step that is a person, and tickets that are built together, come later. A phase with an agent step needs the state's agent.
 - **The page Flow** (project settings, *Flow*): the owner adds, orders and removes phases and their steps, and says where
   a failure goes back to; *Try it* runs a command once, with nothing moved. A ticket shows its phases with each step, every
   round (result, time, and the report on a click) and one sentence: what runs now and what comes next. The board

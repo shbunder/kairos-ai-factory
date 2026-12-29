@@ -82,6 +82,13 @@ def longest(store: Store, one: HubPage) -> Row:
     return asks.ask(store, who, 'thing', question, advice, None, look=True, shown=shown, commit=ONE, seen=ONE)
 
 
+def questions(one: HubPage, shows: str) -> None:
+    """Loads the home page, opens the questions on it, and waits for what they show."""
+    one.open('/', '.answer')
+    one.js('document.querySelector(".answer").click()')
+    one.wait(f'document.querySelector({json.dumps(shows)})')
+
+
 def fits(one: HubPage) -> None:
     """Nothing sticks out of the page, nothing on the card is cut off, and what is pressed is large enough."""
     assert one.js('document.documentElement.scrollWidth <= innerWidth')
@@ -105,13 +112,13 @@ def test_the_card_with_four_pictures_and_the_longest_words(
     longest(store, one)
     asks.add(store, KAIROS, project, 'The day is full.', 'Nothing starts until tomorrow.', ['Seen'])
     asks.add(store, Who('agent', 'lead', project), project, 'One list or two?', 'One.', ['One', 'Two'])
-    one.open('/', '.deck > article.ask .shot img')
+    questions(one, '.deck > article.ask .shot img')
     one.wait('[...document.querySelectorAll(".shot img")].every((i) => i.complete && i.naturalWidth > 0)')
     fits(one)
     keep(one, f'home-{width}-{theme}')
     said = one.js(f'{CARD}.innerText')
     assert '3 tickets wait for it' in said and 'T-1' in said and 'I would take it' in said
-    assert one.js('document.querySelector(".hero h1").textContent') == '2 things wait for you'  # no news
+    assert one.js('document.querySelector(".now h1").textContent') == 'Two questions wait for you'  # no news
     assert one.js('document.querySelector(".apart h2").textContent') == 'News'
     alts = one.js('[...document.querySelectorAll(".shot img")].map((i) => i.alt)')
     assert [alt.split(':')[0] for alt in alts] == NAMES
@@ -137,7 +144,7 @@ def test_a_picture_opens_large_with_now_and_new_at_the_same_place(
 ) -> None:
     one = page(width, height, theme)
     longest(store, one)
-    one.open('/', '.deck > article.ask .shot img')
+    questions(one, '.deck > article.ask .shot img')
     one.do('document.querySelectorAll(".shot")[0].click();')
     one.wait('document.querySelector("dialog.large[open]")')
     seen = """(() => { const i = [...document.querySelectorAll('.large .stage img')]
@@ -165,7 +172,7 @@ def test_the_card_says_that_its_pictures_are_old_and_nothing_on_it_moves(
 ) -> None:
     one = page()
     longest(store, one)
-    one.open('/', '.deck > article.ask .shot img')
+    questions(one, '.deck > article.ask .shot img')
     line = """[...document.querySelectorAll('.ask .of > span')]
       .find((s) => getComputedStyle(s).visibility === 'visible').textContent"""
     top = f'{CARD}.querySelector("button.opt").getBoundingClientRect().top'
@@ -183,7 +190,7 @@ def test_what_has_to_change_goes_back_from_the_page(
 ) -> None:
     one = page()
     asked = longest(store, one)
-    one.open('/', '.deck > article.ask')
+    questions(one, '.deck > article.ask')
     one.do(f'{CARD}.querySelectorAll("button.opt")[1].click();')
     one.do(f'type({CARD}.querySelector("textarea"), "The title is too small");')
     one.do(f'{CARD}.querySelector(".why .btn").click();')
@@ -198,7 +205,7 @@ def test_a_question_answered_on_another_device_says_so_and_waits_for_a_tap(
     here, there = page(1440, 900), page()
     longest(store, here)
     for one in (here, there):
-        one.open('/', '.deck > article.ask')
+        questions(one, '.deck > article.ask')
     there.do(f'{CARD}.querySelector("button.opt").click();')
     here.wait(f'{CARD}.querySelector(".onway")?.textContent.includes("Answered: Looks good.")')
     here.js(CALM)
@@ -217,13 +224,13 @@ def test_put_away_takes_the_card_away_on_every_device(
     orchestrator.answer_card(store, OWNER, _kept_for_nobody(store, project), 'Yes')
     here, there = page(1440, 900), page()
     for one in (here, there):
-        one.open('/', '.way')
+        questions(one, '.way')
     keep(there, 'away-390-light')
     here.do('button("Put away").click();')
     for one in (here, there):
         one.wait('!document.querySelector(".way")')
     here.reload()
-    here.wait('document.querySelector(".hero")')
+    here.wait('document.querySelector(".now")')
     assert here.js('document.querySelector(".way")') is None
     here.open('/p/thing/activity', '.scroll')
     here.wait('document.body.innerText.includes("Blue?")')
@@ -237,11 +244,11 @@ def test_a_card_put_away_elsewhere_says_so_where_the_answer_was_given(
 
     _kept_for_nobody(store, project)
     here, there = page(), page(1440, 900)
-    here.open('/', '.deck > article.ask')
+    questions(here, '.deck > article.ask')
     here.do(f'{CARD}.querySelector("button.opt").click();')
     here.wait(f'{CARD}.querySelector(".onway")?.textContent.includes("No session waits")')
     assert here.js('!!button("Put away")')
-    there.open('/', '.way')
+    questions(there, '.way')
     there.do('button("Put away").click();')
     there.wait('!document.querySelector(".way")')
     here.wait(f'{CARD}.querySelector(".onway").textContent.includes("It was put away.")')
@@ -252,7 +259,7 @@ def test_a_card_put_away_elsewhere_says_so_where_the_answer_was_given(
     here.do('button("Close").click();')
     here.wait(f'!{CARD}')
     here.reload()
-    here.wait('document.querySelector(".hero")')
+    here.wait('document.querySelector(".now")')
     assert here.js('document.querySelector("article.ask")') is None
 
 
@@ -262,7 +269,7 @@ def test_pictures_that_cannot_be_compared_are_not_called_the_work_as_it_is_now(
     one = page()
     asked = longest(store, one)
     store.run('DELETE FROM branches')  # no machine names the branch
-    one.open('/', '.deck > article.ask .shot img')
+    questions(one, '.deck > article.ask .shot img')
     told = """[...document.querySelectorAll('.ask .of > span')]
       .filter((s) => getComputedStyle(s).visibility === 'visible').map((s) => s.textContent)"""
     assert one.js(told) == []
@@ -273,8 +280,7 @@ def test_pictures_that_cannot_be_compared_are_not_called_the_work_as_it_is_now(
     one.wait(f'{told}[0] === "These show the work as it is now."')
     assert one.js(top) == before
     store.set('asks', {'id': asked['id']}, ticket=None)  # one that belongs to no ticket never can be
-    one.reload()
-    one.wait('document.querySelector(".deck > article.ask .shot img")')
+    questions(one, '.deck > article.ask .shot img')
     assert one.js('document.querySelector(".ask .of")') is None
 
 

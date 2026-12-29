@@ -109,3 +109,18 @@ def test_a_ticket_that_moved_after_the_clock_read_it_keeps_its_place_in_its_new_
     )
     phases.tick(line)
     assert tickets.get(line, 'thing', 'T-1')['phase_steps'] == steps
+
+
+def test_a_ticket_sent_back_after_the_clock_read_it_is_not_taken_along_with_another(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With landings taken together (KAI-364), the others of the run are read again too."""
+    _machine(store, 'box', BOX)
+    _flow(store, {'together': 5})
+    for key in ('T-1', 'T-2', 'T-3'):
+        _ticket(store, key)
+    where = {'project': 'thing', 'key': 'T-2'}
+    _after_read(monkeypatch, TICK, lambda: store.set('tickets', where, state='building') and None)
+    phases.tick(store)
+    (job,) = _command_jobs(store)
+    assert job['payload']['tickets'] == 'T-1 T-3'

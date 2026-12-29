@@ -1,13 +1,16 @@
-"""Puts reviewed branches on main: each is merged onto the newest main, checked, and pushed (KAI-323).
+"""Puts reviewed branches on main: merged onto the newest main, checked together, once, and pushed (KAI-323,
+KAI-364).
 
-`make land BRANCHES="story/a"`, or the names in KAIROS_BRANCHES (separated by spaces or commas). The branches
-land one after another, each on its own: the run ends with a failure at the first that does not land, and
-what landed before it stays.
+`make land BRANCHES="story/a story/b"`, or the names in KAIROS_BRANCHES (separated by spaces or commas). All
+of them land, or none: when one clashes or the check fails, nothing is pushed and the run ends with a failure.
+It does not look for the one to blame. Kairos does that: it runs each alone after a group that failed
+(floor/phases.py), and only one of the two may.
 
-For each branch, in a folder of its own that git makes at the newest origin/main and removes after:
+In a folder of its own that git makes at the newest origin/main and removes after:
 - a branch that origin/main holds already is skipped, and named;
-- the merge onto origin/main must go through without a clash, and `make check` must pass on the result;
-- when origin/main moved meanwhile, the merge and the check are made again, ATTEMPTS times at most;
+- the merges onto origin/main, one after the other, must go through without a clash, and `make check` must
+  pass on the result;
+- when origin/main moved meanwhile, the merges and the check are made again, ATTEMPTS times at most;
 - the commit that was checked is pushed to main, as it is, and only if main is still the one it was merged
   onto.
 
@@ -45,14 +48,13 @@ class Stop(Exception):
 
 
 def main(argv: list[str]) -> None:
-    """Lands the branches named in `argv`, or else in KAIROS_BRANCHES. Ends with a failure at the first that
-    does not land."""
+    """Lands the branches named in `argv`, or else in KAIROS_BRANCHES. Ends with a failure when they do
+    not all land."""
     names = _names(argv or [os.environ.get('KAIROS_BRANCHES', '')])
     try:
         if not names:
             raise Stop('Name the branch to land: make land BRANCHES="story/a", or set KAIROS_BRANCHES.')
-        for name in names:
-            land(name)
+        land(names)
     except Stop as stop:
         print(stop, file=sys.stderr)
         if stop.retry and os.environ.get('KAIROS_RESULT'):
@@ -60,65 +62,97 @@ def main(argv: list[str]) -> None:
         sys.exit(1)
 
 
-def land(branch: str) -> None:
-    """Puts one branch on main: merged, checked, pushed. Nothing lands unless all of that holds."""
-    if branch.startswith('-'):
-        raise Stop(f'{branch} is not a branch name, so nothing landed.')
+def land(names: list[str]) -> None:
+    """Puts these branches on main together: merged, checked once, pushed. Nothing lands unless all of that
+    holds for all of them."""
+    for name in names:
+        if name.startswith('-'):
+            raise Stop(f'{name} is not a branch name, so nothing landed.')
     _fetch()
-    ref = f'refs/remotes/origin/{branch}'
-    if _git('rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}').returncode:
-        raise Stop(f'There is no branch {branch} on origin: push it, then land it. Nothing landed.')
-    if _is_ancestor(ref, MAIN):
-        print(f'{branch} is on main already: skipped.')
+    branches = [name for name in dict.fromkeys(names) if not _is_there(name)]
+    if not branches:
         return
+    said = ', '.join(branches)
     for _ in range(ATTEMPTS):
         base = _sha(MAIN)
-        checked = _merge_and_check(branch, ref, base)
+        checked = _merge_and_check(branches, base)
         _fetch()
         if _sha(MAIN) != base:
-            print(f'main moved during the check of {branch}: merging and checking again.')
+            print(f'main moved during the check of {said}: merging and checking again.')
             continue
         if _push(checked, base):
-            print(f'Landed {branch} on main as {checked[:7]}: the commit that was checked.')
+            print(f'Landed {said} on main as {checked[:7]}: the commit that was checked.')
             return
-        print(f'main moved before the push of {branch}: merging and checking again.')
-    raise Stop(f'main moved at each of {ATTEMPTS} tries, so nothing landed. Land {branch} again.', retry=True)
+        print(f'main moved before the push of {said}: merging and checking again.')
+    raise Stop(f'main moved at each of {ATTEMPTS} tries, so nothing landed. Land {said} again.', retry=True)
 
 
-def _merge_and_check(branch: str, ref: str, base: str) -> str:
-    """Merges the branch onto `base` in a folder of its own, runs make check there, and returns the commit
-    that was checked. The folder is removed afterwards, whatever happened."""
+def _is_there(branch: str) -> bool:
+    """Whether main holds the branch already: it is skipped, and named. One that origin does not have ends the
+    run."""
+    if _git('rev-parse', '--verify', '--quiet', f'{_ref(branch)}^{{commit}}').returncode:
+        raise Stop(f'There is no branch {branch} on origin: push it, then land it. Nothing landed.')
+    if not _is_ancestor(_ref(branch), MAIN):
+        return False
+    print(f'{branch} is on main already: skipped.')
+    return True
+
+
+def _ref(branch: str) -> str:
+    return f'refs/remotes/origin/{branch}'
+
+
+def _merge_and_check(branches: list[str], base: str) -> str:
+    """Merges the branches onto `base`, one after the other, in a folder of its own, runs make check there
+    once, and returns the commit that was checked. The folder is removed afterwards, whatever happened."""
     folder = Path(tempfile.mkdtemp(prefix='kairos-land-'))
     try:
         added = _git('worktree', 'add', '--detach', str(folder), base)
         if added.returncode:
             raise Stop(f'Could not make a folder for the check, so nothing landed: {added.stderr.strip()}')
-        _merge(branch, ref, folder)
+        for n, branch in enumerate(branches):
+            _merge(branch, branches[:n], folder)
         without = {name: value for name, value in os.environ.items() if name not in COMMAND_NAMES}
         if subprocess.run(['make', 'check'], cwd=folder, env=without, check=False).returncode:
-            raise Stop(
-                f'make check fails on {branch} merged onto main, so nothing landed. Fix it on {branch}, '
-                'then land it again.'
-            )
+            raise Stop(_check_fails(branches))
         return _git('rev-parse', 'HEAD', cwd=folder).stdout.strip()
     finally:
         _remove(folder)
 
 
-def _merge(branch: str, ref: str, folder: Path) -> None:
-    """Merges the branch into the checkout in `folder`. A clash is said by its files, and is left unmerged."""
-    done = _git('merge', '--no-ff', '--no-edit', '-m', f'Land {branch}', ref, cwd=folder)
+def _check_fails(branches: list[str]) -> str:
+    if len(branches) == 1:
+        return (
+            f'make check fails on {branches[0]} merged onto main, so nothing landed. Fix it on '
+            f'{branches[0]}, then land it again.'
+        )
+    return (
+        f'make check fails on {", ".join(branches)} merged onto main together, so nothing landed. Land each '
+        'on its own to see which one is to blame.'
+    )
+
+
+def _merge(branch: str, before: list[str], folder: Path) -> None:
+    """Merges the branch into the checkout in `folder`, which holds main and the branches of `before`. A clash
+    is said by its files, and is left unmerged."""
+    done = _git('merge', '--no-ff', '--no-edit', '-m', f'Land {branch}', _ref(branch), cwd=folder)
     if not done.returncode:
         return
     clashed = _git('diff', '--name-only', '--diff-filter=U', cwd=folder).stdout.split()
     _git('merge', '--abort', cwd=folder)
+    there = ' and '.join(['main', *before])
+    if clashed and before:
+        raise Stop(
+            f'{branch} clashes with {there} in {", ".join(clashed)}, so nothing landed. Land each on its own '
+            'to see which one is to blame.'
+        )
     if clashed:
         raise Stop(
             f'{branch} clashes with main in {", ".join(clashed)}, so nothing landed. Merge main into '
             f'{branch} by hand, then land it again.'
         )
     raise Stop(
-        f'{branch} does not merge onto main, so nothing landed: {(done.stderr or done.stdout).strip()}'
+        f'{branch} does not merge onto {there}, so nothing landed: {(done.stderr or done.stdout).strip()}'
     )
 
 

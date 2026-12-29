@@ -33,7 +33,7 @@ from kairos import (
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
 from kairos.floor import board as floor_board
-from kairos.floor import cards, ceilings, orchestrator, rules, scene, shared
+from kairos.floor import cards, ceilings, groups, orchestrator, rules, scene, shared
 from kairos.floor import commands as floor_commands
 from kairos.floor import handout as floor_handout
 from kairos.floor import machines as floor_machines
@@ -176,6 +176,11 @@ def _command_routes(hub: FastAPI, store: Store, door: Door) -> None:
         """What the commands of a project gave, newest first. Only the owner sees them."""
         return floor_commands.listed(store, project)
 
+    @hub.get('/api/projects/{project}/commands/waited')
+    def commands_waited(project: str, who: Who = owner) -> list[Row]:
+        """For each command of a phase: its runs, how many tickets waited at once, how many runs failed."""
+        return groups.counted(store, project)
+
 
 def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
     owner = _owner(door)
@@ -196,7 +201,8 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                     'role': who.roles.get(p['id'], 'owner'),
                     'week': decisions.week(store, p['id']),
                     'glance': pace.glance(store, p['id']),
-                    'yesterday': summary.yesterday(store, p['id']) if who.owner else None,
+                    'yesterday': summary.counted(store, p['id']) if who.owner else None,
+                    'given': summary.given(store, p['id']) if who.owner else [],
                     'reserve_gap': rules.reserve_gap(store, p['settings']) if who.owner else '',
                     # Told once when it stands still for half an hour, and why (KAI-362): for the owner.
                     'standstill': floor_standstill.current(store, p['id']) if who.owner else None,
@@ -385,6 +391,11 @@ def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:
         one = decisions.overturn(store, who, id, only(told, {'instead': str}).get('instead', ''))
         orchestrator.tell_overturned(store)
         return one
+
+    @hub.get('/api/projects/{project}/yesterday')
+    def yesterday(project: str, who: Who = owner) -> Row:
+        """What the day before brought, whole (summary.py). For the owner, as the line on the home page is."""
+        return summary.yesterday(store, project)
 
 
 def _document_routes(hub: FastAPI, store: Store, door: Door) -> None:

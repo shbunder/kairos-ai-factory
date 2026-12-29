@@ -327,40 +327,16 @@ MORE_LINKS = '.menu.more a'
 
 @needs_chromium
 @pytest.mark.parametrize('width', WIDTHS)
-def test_yesterday_names_each_project_and_has_no_colour_of_what_waits(
-    probe: Callable[..., Probe], width: int
-) -> None:
-    page = probe(width)
-    none = {'n': 0, 'rows': []}
-    decided = {
-        'n': 9,
-        'rows': [{'ticket': None, 'what': 'Use one table', 'by': 'Builder', 'overturned': False}],
-    }
-    day = {'day': '2026-12-23', 'landed': none, 'decided': decided, 'failed': none, 'waits': none}
-    page.show('home', {'overview': OVERVIEW | {'projects': [PROJECT | {'yesterday': day}]}}, _fixtures())
-    name = "document.querySelector('.day h3')"
-    assert page.js(f'{name}.getBoundingClientRect().width > 100'), 'the name is cut to a letter'
-    assert page.js(f'{name}.scrollWidth <= {name}.clientWidth + 1')
-    assert page.js('document.querySelector(\'.day a[href="/p/thing/decisions"]\').textContent') == '8 more'
-    assert page.js("document.querySelector('.day .c-bronze') === null")
-
-
-@needs_chromium
-@pytest.mark.parametrize('width', WIDTHS)
 def test_a_session_on_a_machine_that_is_off_says_so_and_is_not_at_work(
     probe: Callable[..., Probe], width: int
 ) -> None:
     page = probe(width)
     page.show('home', {'overview': OVERVIEW}, _fixtures())
     assert 'One session is at work' in _text(page)
-    assert 'Machine off since' in _text(page)
-    sections = 'const all = [...document.querySelectorAll("section.sec")];'
-    find = 'all.find((s) => s.querySelector("h2").textContent === "{}").textContent'
-    away = page.js(f'(() => {{ {sections} return {find.format("On a machine that is off")}; }})()')
-    working = page.js(f'(() => {{ {sections} return {find.format("At work now")}; }})()')
-    assert 'KAI-302' in away
-    assert 'KAI-302' not in working
-    assert 'KAI-301' in working
+    page.act("document.querySelector('.who-is').click()")
+    here, away = _texts(page, '.rest .work')
+    assert 'KAI-301' in here and here.endswith('Builder')
+    assert 'KAI-302' in away and 'Machine off since' in away
 
 
 @needs_chromium
