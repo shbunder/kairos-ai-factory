@@ -65,6 +65,9 @@ PATIENT = 38
 STARTS = (
     2  # a start that writes no port in time is ended, and started again with a fresh profile, this many times
 )
+# A name under which a page test reaches its hub as one on another machine: over plain HTTP a browser leaves
+# some functions out there, and it does not for 127.0.0.1.
+ELSEWHERE = 'hub.test'
 # What becomes the Chromium, and keeps from it that an address of the machine came or went (KAI-394).
 STILL = Path(__file__).with_name('still_network.py')
 
@@ -164,6 +167,7 @@ class Chromium:
         self.control: ClientConnection | None = None
         self.port = 0
         self.n = 0
+        self.contexts: dict[str, str] = {}  # of each page, by its DevTools address
 
     def _start(self) -> None:
         if self.program is None:
@@ -199,6 +203,7 @@ class Chromium:
                     '--no-first-run',
                     '--use-mock-keychain',  # on a Mac: else macOS asks for a Keychain
                     '--password-store=basic',  # on Linux: the same, from the desktop's key store
+                    f'--host-resolver-rules=MAP {ELSEWHERE} 127.0.0.1',
                     '--remote-debugging-port=0',
                     f'--user-data-dir={profile}',
                     'about:blank',
@@ -239,20 +244,35 @@ class Chromium:
             assert time.monotonic() < deadline, f'no page {target} in Chromium'
             time.sleep(0.05)
 
-    def new_page(self) -> tuple[str, Callable[[], None]]:
-        """A page in a browser context of its own: its DevTools address, and what ends both."""
+    def new_page(self, beside: str = '') -> tuple[str, Callable[[], None]]:
+        """A page in a browser context of its own: its DevTools address, and what ends both. With
+        `beside`, the address of another page: a tab in the context of that one, which ends with the last."""
         generation = self.started
-        context = self._send('Target.createBrowserContext')['browserContextId']
+        context = self.contexts.get(beside) or self._send('Target.createBrowserContext')['browserContextId']
         target = self._send('Target.createTarget', url='about:blank', browserContextId=context)['targetId']
         address = self._target_address(target)
+        self.contexts[address] = context
 
         def release() -> None:
+            del self.contexts[address]
             # A Chromium that was started again has no such page: its end took the page with it.
             if generation == self.started and self.proc is not None and self.proc.poll() is None:
                 self._send('Target.closeTarget', targetId=target)
-                self._send('Target.disposeBrowserContext', browserContextId=context)
+                if context not in self.contexts.values():
+                    self._send('Target.disposeBrowserContext', browserContextId=context)
 
         return address, release
+
+    def end_shared_workers(self, address: str) -> int:
+        """Ends the workers that the page at `address` shares with its tabs, as a browser may: how many."""
+        mine = [
+            one['targetId']
+            for one in self._send('Target.getTargets', filter=[{'type': 'shared_worker'}])['targetInfos']
+            if one.get('browserContextId') == self.contexts[address]
+        ]
+        for target in mine:
+            self._send('Target.closeTarget', targetId=target)
+        return len(mine)
 
     def _stop(self) -> None:
         if self.control is not None:

@@ -27,7 +27,8 @@ window.pause = (ms = 60) => settled(ms);
 
 
 class HubPage(Browser):
-    """One page at one size and in one look, in a browser context of its own."""
+    """One page at one size and in one look, in a browser context of its own, or a tab `beside` another page,
+    signed in as that one is. `first`: what runs in it before the page's own scripts."""
 
     def __init__(
         self,
@@ -37,10 +38,12 @@ class HubPage(Browser):
         width: int = 1440,
         height: int = 900,
         theme: str = 'light',
+        beside: 'HubPage | None' = None,
+        first: str = '',
     ) -> None:
         self.address = address
-        target, self.release = chromium.new_page()
-        self.ws: ClientConnection = devtools(target)
+        self.target, self.release = chromium.new_page(beside.target if beside else '')
+        self.ws: ClientConnection = devtools(self.target)
         self.n = 0
         self.send('Page.enable')
         self.send(
@@ -54,7 +57,9 @@ class HubPage(Browser):
         # however large the page is drawn. The room above the page is for the window's own bar.
         window = self.send('Browser.getWindowForTarget')['windowId']
         self.send('Browser.setWindowBounds', windowId=window, bounds={'width': width, 'height': height + 200})
-        self.send('Page.addScriptToEvaluateOnNewDocument', source=SETTLE + HANDS)
+        self.send('Page.addScriptToEvaluateOnNewDocument', source=SETTLE + HANDS + first)
+        if beside:
+            return
         self._load('/web/mark.svg')  # a page of the hub with none of the app in it, to sign in from
         key = json.dumps({'key': make_key(store, 'owner', 'owner')})
         look = json.dumps(json.dumps({'theme': theme, 'right': False, 'notify': False}))

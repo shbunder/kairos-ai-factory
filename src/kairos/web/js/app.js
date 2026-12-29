@@ -1,5 +1,5 @@
 // The frame: the bar, the conversation, and which page shows.
-import { html, render, useState, useEffect, useRef, Icon, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Problem, mayRule } from './lib.js';
+import { html, render, useState, useEffect, useLayoutEffect, useRef, Icon, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Problem, mayRule } from './lib.js';
 import { Home } from './home.js';
 import { Talos } from './talos.js';
 import { Board } from './board.js';
@@ -67,7 +67,9 @@ function App() {
   const [last, setLast] = remembered('project', null);
   const [width, setWidth] = remembered('chat-width', 380);
   const [finding, setFinding] = useState(false);
-  useEffect(() => setFinding(false), [here]); // Back closes it too
+  // Going to another page closes it, Back too. This, and where the address goes on to by itself, is done as the page is
+  // drawn: an effect comes a frame later, and would close a field that somebody opened in between.
+  useLayoutEffect(() => setFinding(false), [here]);
   const { data: overview, error, again } = useData('overview', '', ['projects', 'people', 'tickets', 'asks', 'machines', 'sessions', 'decisions', 'standstill']);
   const id = at[0] === 'p' ? at[1] : at.length ? last : null;
   const project = overview?.projects.find((p) => p.id === id);
@@ -92,12 +94,12 @@ function App() {
   }, []);
   useEffect(() => listen(setLive, (version) => setNewer(isNewer(version))), []);
   const instead = overview && moved(here, rules); // an address of a page that is part of another one now
-  useEffect(() => { if (instead) go(instead, true, true); }, [instead]);
+  useLayoutEffect(() => { if (instead) go(instead, true, true); }, [instead]);
   document.documentElement.dataset.theme = look.theme; // before what is drawn below, which reads it
   useEffect(() => { if (at[0] === 'p' && at[1] !== last) setLast(at[1]); }, [at[1]]);
   useEffect(() => { const key = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); setFinding((on) => !on); } if ((e.metaKey || e.ctrlKey) && e.key === 'j') { e.preventDefault(); toggle(); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [here, rules]);
   // The address says that the chat is open. A wide page opens it again, in each project you come to.
-  useEffect(() => { if (rules && chat && !talking && innerWidth > 1180) go(withChat(here, true), true); }, [rules && project.id]);
+  useLayoutEffect(() => { if (rules && chat && !talking && innerWidth > 1180) go(withChat(here, true), true); }, [rules && project.id]);
   useEffect(() => { if (rules && talking) setChat(true); }, [rules, talking]);
   const yours = (overview?.asks || []).filter((a) => a.yours);
   const waiting = yours.filter((a) => !a.news); // news that is only to be seen is no question

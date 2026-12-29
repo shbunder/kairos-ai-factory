@@ -5,6 +5,7 @@ import DOMPurify from '../vendor/purify.js';
 import { ICONS } from '../vendor/icons.js';
 import { keepChat } from './orchestrator.js';
 import { typed, type, send, onTyped } from './typed.js';
+import { hear } from './news.js';
 import { offMachine, dotOf } from './states.js';
 
 export { atWork, offMachine, dotOf } from './states.js';
@@ -97,31 +98,27 @@ export async function act(method, path, body) {
 // What changed, from the hub. The page then fetches what it shows.
 export function listen(onLive, onVersion) {
   const tell = (topics) => listeners.forEach((one) => one(topics));
-  let source = null, again = null, pause = 2000, over = false, opened = false;
-  const open = () => {
-    clearTimeout(again);
-    source?.close();
-    source = new EventSource('/api/news');
-    // The browser's own `open` comes first, with no data; then the hub's `open`, with its version. Only the hub's
-    // counts. The first one asks for nothing: the page has just fetched what it shows. A later one may have
-    // missed news, so everything is fetched again.
-    source.addEventListener('open', (event) => {
-      pause = 2000; onLive(true);
-      if (!event.data) return;
-      onVersion(JSON.parse(event.data).version);
-      if (opened) tell([['*', '*']]);
-      opened = true;
-    });
-    source.onmessage = (event) => tell(JSON.parse(event.data));
-    // A browser gives up for good when the hub answers with an error, as while it restarts. Then ask again.
-    // It does not say which error. One ordinary request does: on 401 they may not come in, and the page closes. On
-    // anything else, as 503 when the hub cannot check who they are just now, it stays and asks again.
-    source.onerror = () => { onLive(false); if (!over) call('GET', 'overview').catch(() => {}); if (!over && source.readyState === EventSource.CLOSED) { again = setTimeout(open, pause); pause = Math.min(pause * 2, 30000); } };
-  };
-  const back = () => { if (!document.hidden && source.readyState === EventSource.CLOSED) open(); };
-  open();
+  const news = hear(({ version, missed, topics, lost }) => {
+    if (topics) return tell(topics);
+    onLive(!lost);
+    // It does not say why it was lost. One ordinary request does: on 401 they may not come in, and the page closes. On
+    // anything else, as 503 when the hub cannot check who they are just now, it stays, and the news comes back by itself.
+    if (lost) return call('GET', 'overview').catch(() => {});
+    onVersion(version);
+    // The first time the page has just fetched what it shows. Later it may have missed news, so it fetches everything again.
+    if (missed) tell([['*', '*']]);
+  });
+  const back = () => { if (!document.hidden) news.look(); };
+  // A browser keeps the pages you left, to show them at once when you go back. Those need no news: they would hold a
+  // connection that the next page needs (KAI-412). When it is shown again it listens again.
   document.addEventListener('visibilitychange', back);
-  return () => { over = true; clearTimeout(again); document.removeEventListener('visibilitychange', back); source.close(); };
+  addEventListener('pagehide', news.stop);
+  addEventListener('pageshow', news.start);
+  return () => {
+    news.end(); // the page closes only when the sign-in ended
+    document.removeEventListener('visibilitychange', back);
+    removeEventListener('pagehide', news.stop); removeEventListener('pageshow', news.start);
+  };
 }
 
 // While the page is in a tab that is not shown, it asks the hub again at most this often (in milliseconds), not on every
