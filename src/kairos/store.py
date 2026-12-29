@@ -249,6 +249,8 @@ GROWN = (
     # and whom the step names: '' is the owner. `pictures_of` is the commit it is about.
     ('asks', 'of_step', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'asked', "TEXT NOT NULL DEFAULT ''"),
+    # When its no sent the ticket back; 0 while it did not. A no is used once.
+    ('asks', 'acted', 'REAL NOT NULL DEFAULT 0'),
     # What an agent handed in with its result for a person to look at: as those of a question.
     ('results', 'pictures', "TEXT NOT NULL DEFAULT '[]'"),
     # Who said what in it: see spoken.py.

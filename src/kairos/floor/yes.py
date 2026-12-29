@@ -12,7 +12,7 @@ When it is asked and what the answer does to the ticket is in phases.py. No sess
 from dataclasses import dataclass
 
 from kairos import asks, crew, projects
-from kairos.store import Row, Store
+from kairos.store import Row, Store, now
 from kairos.who import KAIROS
 
 YES, NO = 'Yes', 'No'  # the answers; those of a question about a look are in asks.py
@@ -36,7 +36,7 @@ def named(store: Store, asked: str) -> str:
 
 def latest(store: Store, project: str, key: str, wanted: Wanted, before: Row) -> Row | None:
     """The newest question for exactly this yes. `before`: what a version before KAI-378 kept on the ticket of
-    its question about a landing, so that a yes given then still counts."""
+    its question about a landing, so that a yes given then still counts, and a no is not used again."""
     row = store.one(
         'SELECT * FROM asks WHERE project = ? AND ticket = ? AND of_step = ? AND pictures_of = ?'
         ' AND asked = ? AND look = ? ORDER BY rowid DESC LIMIT 1',
@@ -48,7 +48,9 @@ def latest(store: Store, project: str, key: str, wanted: Wanted, before: Row) ->
         int(wanted.look),
     )
     if row is None and wanted.files and before.get('commit') == wanted.commit:
-        return store.one('SELECT * FROM asks WHERE id = ?', before.get('ask'))
+        row = store.one('SELECT * FROM asks WHERE id = ?', before.get('ask'))
+        if row and before.get('judged'):
+            row['acted'] = row['answered']
     return row
 
 
@@ -60,6 +62,26 @@ def said(row: Row | None) -> tuple[str, str]:
     if words := asks.words_of(row):
         return NO, words
     return (YES if row['answer'] in (YES, asks.GOOD) else NO), ''
+
+
+def used(store: Store, row: Row) -> None:
+    """The no of this question sends its ticket back now. Kept on the question, as what the ticket holds after
+    a send-back is written over by the next failure of any phase."""
+    store.set('asks', {'id': row['id']}, acted=now())
+
+
+def right_since(store: Store, row: Row) -> bool:
+    """Whether an agent handed in success on the ticket after the no of this question sent it back."""
+    if not row['acted']:
+        return False
+    found = store.one(
+        "SELECT 1 FROM results WHERE project = ? AND ticket = ? AND outcome = 'success' AND counted = 1"
+        ' AND at > ?',
+        row['project'],
+        row['ticket'],
+        row['acted'],
+    )
+    return found is not None
 
 
 def who_said(row: Row) -> str:

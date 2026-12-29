@@ -276,6 +276,60 @@ def test_after_a_no_the_same_commit_is_asked_again_only_when_its_agent_says_it_i
     assert [ask['pictures_of'] for ask in _open(store)] == ['c1']
 
 
+def _no_and_then_a_failed_command(store: Store) -> None:
+    """The owner said no to c1, its builder says that c1 is right, and the command before the person fails
+    once on it: the ticket keeps one hold, and that failure has written over the one of the no."""
+    _machine(store, 'box', BOX)
+    flow = {
+        'building': {'steps': [AGENT, COMMAND], 'back': 'building'},
+        'checking': {'steps': [OWNERS], 'back': 'building'},
+    }
+    _set(store, flow)
+    _ticket(store, 'T-1', state='checking')
+    _head(store, 'box', 'story/T-1', 'c1')
+    phases.tick(store)
+    _answer(store, 'No: not like this')
+    phases.tick(store)
+    _right(store)
+    phases.tick(store)
+    _finish(store, 'box', 'failed', 'c1')
+    assert tickets.get(store, 'thing', 'T-1')['phase_steps']['hold']['state'] == 'building'
+
+
+def _right(store: Store) -> None:
+    """The builder hands in success on c1, and its runner says that the folder stood on it."""
+    id = sessions.start(store, OWNER, 'thing', 'T-1', machine='box')['id']
+    results.finish(store, Who('agent', 'builder T-1', 'thing', id), 'success', 'It is right.')
+    store.set('sessions', {'id': id}, last_commit='c1')
+    sessions.end(store, id, 'ended')
+
+
+def test_a_no_is_used_once_also_when_another_step_failed_on_the_commit_since(
+    store: Store, project: str
+) -> None:
+    _no_and_then_a_failed_command(store)
+    _right(store)
+    phases.tick(store)
+    _finish(store, 'box', 'success', 'c1')
+    for _ in range(2):
+        phases.tick(store)
+    assert _state(store) == 'checking'
+    assert [ask['pictures_of'] for ask in _open(store)] == ['c1']  # asked again, and not sent back again
+    _answer(store, 'Yes')
+    phases.tick(store)
+    assert _state(store) == 'done'
+
+
+def test_a_no_that_was_acted_on_sends_nothing_back_a_second_time(store: Store, project: str) -> None:
+    _no_and_then_a_failed_command(store)
+    store.run("DELETE FROM results WHERE outcome = 'success'")  # nobody handed in that c1 is right
+    tickets_move_to(store, 'checking')  # somebody puts it there by hand
+    for _ in range(2):
+        phases.tick(store)
+    assert _state(store) == 'checking' and _open(store) == []
+    assert 'It waits for a new commit' in _why(store)
+
+
 def _right_on(store: Store, commit: str) -> Row:
     """The runner of its agent said that the folder stood on this commit."""
     kept = tickets.get(store, 'thing', 'T-1')['phase_steps']
@@ -323,6 +377,22 @@ def test_the_agent_before_a_look_hands_in_pictures_and_is_told_so(store: Store, 
     results.finish(store, who, 'failed', 'It could not be done.')  # a failure needs none
     _checked_by(store, OWNERS)
     assert 'how it looks' not in checks.told(store, one | projects.get(store, 'thing'), ticket, 'builder')
+
+
+def test_pictures_of_the_commit_before_do_not_stand_in_for_those_of_the_new_one(
+    store: Store, project: str
+) -> None:
+    _machine(store, 'box', BOX)
+    _checked_by(store, LOOK)
+    _ticket(store, 'T-1')
+    _head(store, 'box', 'story/T-1', 'c1')
+    _hand_in(store, shown=[_shot(store)])
+    phases.tick(store)
+    _answer(store, 'Change something: the button is too small')
+    phases.tick(store)
+    # Its builder has pushed c2, and the machines still name c1, which has pictures.
+    with pytest.raises(Refused, match='After you, the owner is asked how it looks'):
+        _hand_in(store)
 
 
 def test_a_look_needs_an_agent_before_it(store: Store, project: str) -> None:
@@ -443,6 +513,19 @@ def test_a_yes_given_to_a_landing_before_this_version_still_counts(store: Store,
     _answer(store, 'Yes')
     phases.tick(store)
     assert len(_command_jobs(store)) == 1
+
+
+def test_a_no_acted_on_before_this_version_is_not_used_again(store: Store, project: str) -> None:
+    _machine(store, 'box', BOX)
+    _set(store, LANDING, states=LAND_STATES, owner_files=['Makefile'])
+    _ticket(store, 'T-1', state='checking')
+    _files_head(store, 'c1', ['Makefile'])
+    old = asks.add(store, KAIROS, 'thing', 'May T-1 land?', '', ['Yes', 'No'], ticket='T-1', worded='No')
+    _answer(store, 'No: it is too early')
+    kept = {'state': 'checking', 'person': {'commit': 'c1', 'ask': old['id'], 'judged': True}}
+    store.set('tickets', {'project': 'thing', 'key': 'T-1'}, phase_steps=kept)
+    phases.tick(store)
+    assert _state(store) == 'checking' and _open(store) == []
 
 
 def test_a_project_that_waits_only_for_a_person_says_so(store: Store, project: str) -> None:

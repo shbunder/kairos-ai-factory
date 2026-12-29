@@ -689,13 +689,14 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   - **A yes counts for one commit.** A new commit is asked again, and the open question about the old one is taken away,
     as it is when the ticket leaves the step or the step names somebody else.
   - **A no goes back** to the state the phase names, with the words, which a no always has. It is no failure of the
-    phase: it does not count towards the third, so the orchestrator is not asked. The same commit is asked again only
-    when an agent hands in that it is right.
+    phase: it does not count towards the third, so the orchestrator is not asked. A no sends the ticket back
+    once: the same commit is asked again only when an agent hands in that it is right, also when another step failed
+    on it meanwhile.
   - **About a look** (`look`): the answers are *Looks good* and *Change something*, and the question shows the pictures
     that an agent handed in of that commit, with `pictures` of `finish`. So an agent must work before such a step in the
     flow. The one right before it is told so at its start, runs on a machine, and its success without pictures is
-    refused. When there is no picture of the commit all the same, nobody is asked: the ticket goes back for them, as after
-    a failed step.
+    refused, also when the commit had pictures before. When there is no picture of the commit all the same, nobody is
+    asked: the ticket goes back for them, as after a failed step.
 - A phase with an agent step needs the state's agent.
 - **The page Flow** (project settings, *Flow*): the owner adds, orders and removes phases and their steps, and says where
   a failure goes back to; *Try it* runs a command once, with nothing moved. A ticket shows its phases with each step, every

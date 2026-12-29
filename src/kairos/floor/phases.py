@@ -914,14 +914,10 @@ def _not_seen_yet(store: Store, project: str, ticket: Row) -> bool:
 
 def _asked(store: Store, one: Row, ticket: Row, wanted: Wanted) -> Row | None:
     """The question for this yes that still counts. After a no the ticket went back, and its agent may say
-    that the same commit is right (`right`): then the person is asked again."""
+    that the same commit is right: then the person is asked again."""
     progress = _progress_now(store, one['id'], ticket['key'], ticket['state'])
     row = yes.latest(store, one['id'], ticket['key'], wanted, progress['person'])
-    hold = progress['hold']
-    held = hold.get('state') == ticket['state'] and hold.get('commit') == wanted.commit
-    if yes.said(row)[0] == NO and held and hold.get('right', 0.0) > row['answered']:
-        return None
-    return row
+    return None if row and yes.right_since(store, row) else row
 
 
 def _yes_waits(store: Store, one: Row, ticket: Row, spec: Row) -> str:
@@ -1022,7 +1018,8 @@ def owner_answers(store: Store) -> None:
 
 def _answered(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     """What the answer does to the ticket. A no holds its commit: it is not judged again until there is a new
-    one, or its agent says that it is right. A no is a person's word and no failure, so it is not counted."""
+    one, or its agent says that it is right. A no is a person's word and no failure, so it is not counted. It
+    sends the ticket back once (`acted`)."""
     project, key, state = one['id'], ticket['key'], ticket['state']
     step = projects.steps_of(spec)[_current(store, project, ticket, spec)]
     if step['kind'] == 'agent' or _blocked(store, project, ticket, state, step['kind']):
@@ -1030,7 +1027,7 @@ def _answered(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     _, wanted = _wanted(store, one, ticket, spec)
     row = _asked(store, one, ticket, wanted) if wanted else None
     answer, words = yes.said(row)
-    if wanted is None or row is None or not answer:
+    if wanted is None or row is None or not answer or row['acted']:
         return
     who = yes.who_said(row)
     if answer == YES:
@@ -1040,6 +1037,7 @@ def _answered(store: Store, one: Row, ticket: Row, spec: Row) -> None:
         return
     progress = _progress_now(store, project, key, state)
     progress.update(at=0, commit='', hold={'state': state, 'commit': wanted.commit})
+    yes.used(store, row)
     store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
     what = f'the change of {_names(list(wanted.files))} in commit' if wanted.files else 'commit'
     sentence = f'{who} did not say yes to {what} {wanted.commit[:7]}.'

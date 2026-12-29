@@ -104,14 +104,12 @@ def finish(
 
 
 def _needs_pictures(store: Store, one: Row) -> None:
-    """Refuses a success without pictures where a person is asked next how it looks (KAI-378), unless pictures
-    of the commit the branch is at were handed in before."""
+    """Refuses a success without pictures where a person is asked next how it looks (KAI-378). Pictures handed
+    in before do not do: the machines may still name an older commit for the branch than the one just pushed,
+    so Kairos cannot know here that they show this one."""
     ticket = tickets.get(store, one['project'], one['ticket'])
     step = projects.look_after(projects.get(store, one['project'])['settings'], ticket)
     if step is None or one['crossed']:
-        return
-    head = commit_of(store, one['project'], one['machine'], one['branch'])
-    if yes.pictures_of(store, one['project'], one['ticket'], head):
         return
     raise Refused(
         f'After you, {yes.named(store, step["who"])} is asked how it looks, and the question shows your'

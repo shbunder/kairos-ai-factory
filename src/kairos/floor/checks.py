@@ -39,7 +39,7 @@ def _for_a_look(store: Store, settings: Row, ticket: Row) -> str:
     return (
         f'After you, {yes.named(store, step["who"])} is asked how it looks. Hand in one to {pictures.MOST}'
         ' pictures of the commit you pushed, in `pictures` of `finish`: put each in first with the address of'
-        ' `upload_address`. Without one your success is refused, unless there are pictures of that commit.'
+        ' `upload_address`. Without one your success is refused, also when that commit had pictures before.'
     )
 
 
