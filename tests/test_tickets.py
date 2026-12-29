@@ -30,6 +30,14 @@ def test_a_key_is_used_once(store: Store, project: str) -> None:
         tickets_write.add(store, OWNER, project, 'Two', key='T-1')
 
 
+def test_a_closed_ticket_cannot_be_claimed(store: Store, project: str) -> None:
+    tickets_write.add(store, OWNER, project, 'Two', key='T-2')
+    store.set('tickets', {'project': project, 'key': 'T-2'}, state='done')
+    with pytest.raises(Refused, match=r'T-2 is closed\.'):
+        tickets_claim.claim(store, OWNER, project, 'T-2', 'by-hand-1')
+    assert tickets.get(store, project, 'T-2')['session'] is None
+
+
 def test_only_one_session_gets_a_ticket(store: Store, project: str) -> None:
     tickets_write.add(store, OWNER, project, 'One', key='T-1')
     tickets_claim.claim(store, AGENT, project, 'T-1', 'first')
