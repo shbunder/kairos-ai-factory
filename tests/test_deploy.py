@@ -8,8 +8,10 @@ reached. Nothing here starts a container, reads the live data, or touches a serv
 import contextlib
 import fcntl
 import importlib.util
+import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -117,6 +119,28 @@ def test_the_image_is_built_with_the_versions_uv_lock_names() -> None:
     dockerfile = (TOP / 'Dockerfile').read_text()
     assert 'uv sync --locked' in dockerfile
     assert 'CMD ["hub", "--host", "0.0.0.0", "--port", "7450"]' in dockerfile
+
+
+def test_the_image_is_built_with_a_uv_that_trusts_no_broken_root() -> None:
+    """uv before 0.13.4 trusts emSign ECC Root CA - G3, whose intermediates' keys were stolen."""
+    dockerfile = (TOP / 'Dockerfile').read_text()
+    pinned = re.search(r'pip install --no-cache-dir uv==(\d+)\.(\d+)\.(\d+)\b', dockerfile)
+    assert pinned, 'the Dockerfile names one uv version'
+    assert tuple(int(part) for part in pinned.groups()) >= (0, 13, 4)
+
+
+def test_the_build_backend_is_fetched_at_one_version_and_checked_by_its_hash() -> None:
+    """uv.lock does not hold the build backend: without these, the build runs whatever file it is served."""
+    project = tomllib.loads((TOP / 'pyproject.toml').read_text())
+    wheel = r'([a-z-]+) @ https://files\.pythonhosted\.org/\S+/[a-z_]+-([\d.]+)-py3-none-any\.whl#sha256=[0-9a-f]{64}'
+    required = [re.fullmatch(wheel, each) for each in project['build-system']['requires']]
+    assert all(required), 'each is one wheel with its hash'
+    fetched = {f'{each[1]}=={each[2]}' for each in required if each}
+    constraints = set(project['tool']['uv']['build-constraint-dependencies'])
+    assert any(each.startswith('hatchling==') for each in fetched)
+    # editables is asked for only by an editable install, which the image is not.
+    assert {each for each in constraints if not each.startswith('editables==')} == fetched
+    assert all(re.fullmatch(r'[a-z-]+==[\d.]+', each) for each in constraints)
 
 
 def _stub_docker(folder: Path, said: str) -> Path:
