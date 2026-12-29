@@ -122,7 +122,7 @@ def test_nobody_but_who_rules_gets_the_chat(files: Path, role: str) -> None:
 
 
 def test_a_new_agent_gets_an_id_the_hub_takes(files: Path) -> None:
-    ask = "const { idOf } = await import('./settings.js'); console.log(idOf(%s))"
+    ask = "const { idOf } = await import('./agents.js'); console.log(idOf(%s))"
     for name, id in (
         ('Our Writer!', 'our-writer'),
         ('3 Wise Men', 'wise-men'),
@@ -137,8 +137,8 @@ def test_the_chat_stays_open_from_page_to_page(files: Path) -> None:
     assert in_files(files, "innerWidth = 390; go('/p/thing/docs'); console.log(went[0])") == '/p/thing/docs'
 
 
-def test_the_schedule_tells_one_stopped_at_its_limit_apart(files: Path) -> None:
-    ask = "const { cameOf } = await import('./schedule.js'); console.log(cameOf(%s))"
+def test_the_jobs_tell_one_stopped_at_its_limit_apart(files: Path) -> None:
+    ask = "const { cameOf } = await import('./jobs.js'); console.log(cameOf(%s))"
     for last, said in (
         ({'state': 'ended', 'reached': ''}, 'Finished'),
         ({'state': 'ended', 'reached': '1 minute'}, 'Stopped at its limit of 1 minute'),

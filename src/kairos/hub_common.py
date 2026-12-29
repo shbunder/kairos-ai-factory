@@ -17,10 +17,18 @@ TEXT = {'text': str}
 type Json = Annotated[dict[str, Any], Body()]
 
 
+def _counted(request: Request, door: Door) -> None:
+    """Keeps for the answer how far the news was before anything was read for it; `_Headers` in hub.py sends
+    it. So the page knows which of its answers are older than its connection for news. Only for who may come
+    in: to anybody else the count would tell how busy the factory is."""
+    request.state.news = door.store.count
+
+
 def _owner(door: Door) -> Any:
     def check(request: Request) -> Who:
         who = door.who(request)
         who.only_owner('do this')
+        _counted(request, door)
         return who
 
     return Depends(check)
@@ -34,6 +42,7 @@ def _person(door: Door) -> Any:
         who = door.who(request)
         if not who.invited:
             who.only_owner('do this')
+        _counted(request, door)
         return who
 
     return Depends(check)

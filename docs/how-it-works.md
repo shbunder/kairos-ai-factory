@@ -389,6 +389,8 @@ and as typed.
 
 ## The Horae: sessions on a schedule
 
+The page calls them jobs, and so does everything a person reads.
+
 The regular upkeep of a project is a session that starts at a set time, with no ticket written that day: the Horae. The orchestrator and a session the owner opened may change it, within the owner's limits of lines and dollars a day, both 0 as they come (`src/kairos/schedule.py`).
 
 A due line waits for a ticket that could start on the same place. A line late by half its own rhythm goes before
@@ -401,10 +403,10 @@ what is given up, it stays and no longer holds its line. The rules are in `src/k
 ## The jobs that come with Kairos
 
 Kairos brings a catalogue of upkeep jobs, one text file each (`src/kairos/jobs/`, read by `src/kairos/catalogue.py`).
-The page *Schedule*, in the project's settings, shows them by group, each with one sentence and a switch. Turning one
-on asks how often, when and the most it may use, filled in with a proposal, and what only holds for this project. An
-agent does the same with the tool `schedule` and `job`, within the owner's two numbers. A job can be on once in a
-project.
+The page *Jobs*, in the project's settings, shows them by group under *Add from the catalogue*, each with one sentence
+and a switch. Turned on, a job runs from then on, with the time and the limits it proposes, and stands in the list of
+its day, week or month. There you open it to change them, and to say what only holds for this project. An agent does
+the same with the tool `schedule` and `job`, within the owner's two numbers. A job can be on once in a project.
 
 - **A job that is on is an ordinary line of the schedule**, with the same clock and the same limits.
 - **Its role is `sweeper`**, which comes with Kairos too (`src/kairos/roles/sweeper.md`). The project's own document
@@ -416,7 +418,7 @@ project.
   *Where work runs*). Without a machine of the project that has it, the job cannot be turned on, and the page says why.
   Its sessions go only to a machine that has it.
 - **What came of it** stands with every line that is a role or a job (`src/kairos/upkeep.py`): the findings of its last
-  10 runs, and how many of them were taken up and dropped. That says which one to turn off.
+  10 runs, how many of them were taken up and dropped, and how many the last run added. That says which one to turn off.
 
 A new job is one more file there. It names no project and no coding agent (`tests/test_catalogue.py`). A job whose
 material is on the board, such as the rounds of a check, says `board: yes`.
@@ -444,7 +446,7 @@ holds.
 that follows it tells them to the hub, and when the session is over the hub adds them by the rules of any session on a
 schedule, with the name of the job: no more than its line says, and none whose title is that of a ticket that is open
 or was given up (`src/kairos/floor/found.py`). A last message in another form adds nothing, nor does one that says
-`Findings: 0` below its findings. What was left out, and why, stands with the job on the page *Schedule*. What it
+`Findings: 0` below its findings. What was left out, and why, stands with the job on the page *Jobs*. What it
 wrote is text from outside: it is kept as a finding at the start of the board, and nothing in it is done.
 
 Its limit in minutes holds: it is then asked to stop and to end with what it has. Its limit in dollars does not, as
@@ -706,8 +708,9 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
     refused, also when the commit had pictures before. When there is no picture of the commit all the same, nobody is
     asked: the ticket goes back for them, as after a failed step.
 - A phase with an agent step needs the state's agent.
-- **The page Flow** (project settings, *Flow*): the owner adds, orders and removes phases and their steps, and says where
-  a failure goes back to; *Try it* runs a command once, with nothing moved. A ticket shows its phases with each step, every
+- **The page Flow** (project settings, *Flow*): a list from top to bottom, of the states with their steps. Open, a state
+  or a step has its fields. The owner adds, orders and removes states and steps, and says where a failure goes back to;
+  *Try it* runs a command once, with nothing moved (`src/kairos/web/js/phases.js`). A ticket shows its phases with each step, every
   round (result, time, and the report on a click) and one sentence: what runs now and what comes next. The board
   shows the steps of a phase under the title of its state, and on a ticket the step it is at when there is more than one
   (`src/kairos/floor/flow.py`, `src/kairos/web/js/flow.js`).

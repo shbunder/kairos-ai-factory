@@ -367,7 +367,7 @@ def why_no_line(store: Store, line: Row) -> Reason | None:
     schedule: one at a time, failing three times in a row waits, and a machine with no free place waits."""
     project = projects.get(store, line['project'])
     if project['archived']:
-        return Reason('archived', 'This project is archived, so no line of the schedule runs in it.')
+        return Reason('archived', 'This project is archived, so no job runs in it.')
     if before := _open_runs(store, line):
         return Reason(
             'before',
@@ -378,8 +378,7 @@ def why_no_line(store: Store, line: Row) -> Reason | None:
     if (fails := fails_in_a_row(store, line)) >= FAILS:
         return Reason(
             'failing',
-            f'It failed {fails} times in a row: it can start when somebody says on the schedule to try it'
-            ' again.',
+            f'It failed {fails} times in a row: it can start when somebody presses Try again at the job.',
         )
     takers_now = takers(store, project)
     if not takers_now:

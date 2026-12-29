@@ -114,7 +114,7 @@ def test_the_list_is_empty_and_only_the_owner_changes_it(hub: Hub, people: Peopl
     assert hub.web.patch(f'{path}/{one["id"]}', json={'minutes': 90}).json()['minutes'] == 90
     assert hub.web.delete(f'{path}/{one["id"]}').status_code == 200
     assert hub.web.get(path).json()['lines'] == []
-    assert happened(store, 'project')[-1] == 'Off the schedule: Docs check'
+    assert happened(store, 'project')[-1] == 'Took off the job Docs check'
 
 
 @pytest.mark.parametrize(
@@ -449,7 +449,7 @@ def test_a_machine_runs_one_at_a_time_unless_its_file_says_more(box: Store) -> N
     line(box, name='Dead links')
     assert schedule.start(box) == []
     waits = {one['name']: one['why'] for one in schedule.every(box, OWNER, 'thing')['lines']}
-    assert 'Box runs 1 of the Horae at a time, and 1 is at work' in waits['Dead links']
+    assert 'Box runs 1 job at a time, and 1 is at work' in waits['Dead links']
     floor_sessions.hello(box, 'box', {**BOX, 'horae': 2})
     (second,) = schedule.start(box)
     line(box, name='Third')
@@ -854,10 +854,7 @@ def test_one_that_failed_three_times_in_a_row_waits_until_somebody_says_try_agai
         floor_sessions.end(box, id, 'failed', 'out of memory')
     box.run('UPDATE schedule SET due = ?', now() - 60)
     assert schedule.start(box) == []
-    assert (
-        why(box)
-        == 'It failed 3 times in a row: it can start when somebody says on the schedule to try it again.'
-    )
+    assert why(box) == 'It failed 3 times in a row: it can start when somebody presses Try again at the job.'
     time.sleep(0.01)
     schedule.again(box, OWNER, 'thing', one['id'])
     assert happened(box, 'project')[-1] == 'Docs check may start again'

@@ -1,6 +1,8 @@
 """A machine works with every version of Kairos that speaks the same protocol: the number decides, not the
 commit. A machine that speaks another number is refused, and the sentence names the side that is behind."""
 
+from pathlib import Path
+
 import pytest
 
 from kairos import PROTOCOL, __version__, projects, schedule, tickets_write
@@ -95,6 +97,14 @@ def test_the_reason_that_no_machine_can_run_a_command_names_what_refusal_looks_a
     for said in (no.value.said, why.text, phases._no_machine(()), phases._no_machine(('linux',))):
         assert "have a Kairos that works with the factory's" in said
         assert 'version' not in said
+
+
+def test_the_page_does_not_ask_for_the_same_version() -> None:
+    """The sentence under Machines, in whichever file of the page it stands."""
+    pages = (Path(__file__).parent.parent / 'src/kairos/web/js').glob('*.js')
+    text = ' '.join(page.read_text() for page in pages)
+    assert 'A machine with another version gets work too' in text
+    assert 'same version' not in text
 
 
 def test_a_machine_that_works_is_not_refused(store: Store) -> None:

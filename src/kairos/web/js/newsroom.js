@@ -4,10 +4,10 @@ import { connect } from './news.js';
 
 const tabs = new Set();
 let line = null;
-let last = null; // how the connection stands, for a tab that comes later
+let last = null; // how the connection stands and how far its news is, for a tab that comes later
 
 const heard = (said) => {
-  if (!said.topics) last = said;
+  last = said.topics ? { ...last, at: said.at } : said;
   tabs.forEach((port) => port.postMessage(said));
 };
 const leave = (port) => {

@@ -17,8 +17,7 @@ from kairos.errors import Refused
 from kairos.store import Store, now
 from kairos.who import OWNER, end_key, make_key
 
-KEYS = "[...document.querySelectorAll('section')].find((s) => s.querySelector('h2')?.textContent === 'Keys')"
-ROW = f"[...({KEYS})?.querySelectorAll('tbody tr') || []].find((r) => r.innerText.includes('%s'))"
+ROW = "[...document.querySelectorAll('.set.key')].find((r) => r.innerText.includes('%s'))"
 
 
 def _owner_keys(store: Store) -> list[str]:
@@ -49,14 +48,16 @@ def test_the_owner_ends_the_lost_key_on_the_page(
 ) -> None:
     lost, new = page('lost-one'), page('new-one')
     leaked = make_key(store, 'owner', 'leaked-one')
-    lost.open('/settings')
-    new.open('/settings')
+    lost.open('/settings/claude-code')
+    new.open('/settings/claude-code')
     new.wait(ROW % 'leaked-one')
     assert new.js(f"({ROW % 'new-one'}).innerText.includes('This browser')")
     assert not new.js(f"({ROW % 'lost-one'}).innerText.includes('This browser')")
 
-    press = f"({ROW % '%s'}).querySelector('button').click();"
+    end = "[...row.querySelectorAll('button')].find((b) => b.textContent === 'End this key')"
+    press = f"const row = {ROW}; row.querySelector('.set-line').click(); await pause(); {end}.click();"
     new.do('window.confirm = (text) => { window.asked = text; return false; };' + press % 'lost-one')
+    new.do(f"({ROW % 'lost-one'}).querySelector('.set-line').click()")  # closed again
     assert 'lost-one' in new.js('window.asked')
     assert len(_owner_keys(store)) == 3  # not confirmed: nothing ends
 
@@ -69,8 +70,9 @@ def test_the_owner_ends_the_lost_key_on_the_page(
     assert told.status_code == 401
 
     # The one that is left has no button, and the page says why.
-    assert new.js(f"!({ROW % 'new-one'}).querySelector('button')")
-    assert new.js(f"({ROW % 'new-one'}).innerText.includes('Your only key to sign in')")
+    new.do(f"({ROW % 'new-one'}).querySelector('.set-line').click()")
+    left = new.js(f'({ROW % "new-one"}).innerText')
+    assert 'your only key to sign in, so it cannot be ended' in left and 'End this key' not in left
 
 
 def test_the_hub_refuses_to_end_the_only_owner_key(hub: Hub) -> None:

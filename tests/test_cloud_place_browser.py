@@ -33,7 +33,7 @@ def settings_page(
     tmp_path: Path,
     chromium: Chromium,
     path: str = '/p/thing/settings/agents',
-    ready: str = 'table.table',
+    ready: str = '.set',
     width: int = 1440,
     height: int = 900,
 ) -> Iterator[Page]:
@@ -74,7 +74,9 @@ def test_the_owner_sets_the_places_in_the_cloud_on_the_settings_page_and_it_is_k
 ) -> None:
     floor_sessions.hello(store, 'box', BOX)
     floor_sessions.hello(store, 'mac', MAC)
-    with settings_page(store, tmp_path, chromium, path='/settings', ready='#outside-places') as page:
+    with settings_page(store, tmp_path, chromium, path='/settings', ready='.outside-places') as page:
+        page.js('document.querySelector(".outside-places .set-line").click()')
+        until(lambda: page.js('document.querySelector("#outside-places") !== null'))
         assert page.js('document.querySelector("#outside-places").value') == '8'
         assert page.shows(f'Sessions at once in {PLACE}')
         page.js(
@@ -91,7 +93,9 @@ def test_an_emptied_number_of_places_in_the_cloud_saves_nothing_and_shows_the_ke
 ) -> None:
     """Empty is no number: read as 0 it would send no work there at all."""
     floor_sessions.hello(store, 'box', BOX)
-    with settings_page(store, tmp_path, chromium, path='/settings', ready='#outside-places') as page:
+    with settings_page(store, tmp_path, chromium, path='/settings', ready='.outside-places') as page:
+        page.js('document.querySelector(".outside-places .set-line").click()')
+        until(lambda: page.js('document.querySelector("#outside-places") !== null'))
         page.js(
             'const field = document.querySelector("#outside-places"); field.value = "";'
             ' field.dispatchEvent(new Event("input", { bubbles: true }));'
@@ -107,5 +111,5 @@ def test_without_a_place_outside_the_settings_page_shows_no_number_for_it(
     store: Store, tmp_path: Path, chromium: Chromium
 ) -> None:
     floor_sessions.hello(store, 'mac', MAC)
-    with settings_page(store, tmp_path, chromium, path='/settings', ready='.machines') as page:
-        assert page.js('document.querySelector("#outside-places")') is None
+    with settings_page(store, tmp_path, chromium, path='/settings', ready='.machine') as page:
+        assert page.js('document.querySelector(".outside-places")') is None

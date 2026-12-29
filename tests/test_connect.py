@@ -484,7 +484,7 @@ def test_the_plugin_is_pinned_to_a_commit_not_to_main() -> None:
 def test_the_page_and_the_docs_give_the_same_line_for_a_newer_plugin() -> None:
     top = Path(__file__).parent.parent
     line = 'claude plugin marketplace update kairos && claude plugin update kairos@kairos'
-    assert f'text="{line}"' in (top / 'src/kairos/web/js/settings.js').read_text()
+    assert f'text="{line}"' in (top / 'src/kairos/web/js/you.js').read_text()
     assert f'\n{line}\n' in (top / 'docs/install.md').read_text()
 
 

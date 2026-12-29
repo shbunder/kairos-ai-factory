@@ -99,11 +99,11 @@ OLD_OFF_BEHIND = _overview(
     ]
 )
 
-CARDS = """(() => [...document.querySelectorAll('.machine')].map((c) => {
+CARDS = """(() => [...document.querySelectorAll('.machine, .set.plan')].map((c) => {
   const box = c.getBoundingClientRect();
   return {
     plan: c.classList.contains('plan'),
-    name: c.querySelector('h3').textContent,
+    name: c.querySelector('.set-name > span').textContent,
     text: c.textContent,
     meters: c.querySelectorAll('.meter').length,
     inside: [...c.querySelectorAll('p, .meter')].every((p) => {
@@ -134,7 +134,9 @@ def _open(
     )
     monkeypatch.setattr(test_asks_stay, 'HARNESS', html)
     page = open_page(width, 900, theme)
-    page.wait('document.querySelector(".machines")')
+    page.wait('document.querySelector(".machine")')
+    page.js("document.querySelectorAll('.set-line').forEach((row) => row.click())")  # what a row holds
+    page.js('new Promise((done) => setTimeout(done, 60))')
     cards = page.js(CARDS)
     assert page.js('document.documentElement.scrollWidth <= window.innerWidth'), (width, theme, path)
     return cards
