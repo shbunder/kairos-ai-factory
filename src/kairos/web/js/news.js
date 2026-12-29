@@ -49,6 +49,7 @@ function share(say, gone, cannot) {
 export function hear(say) {
   let line = null, alone = typeof SharedWorker === 'undefined', missed = false;
   const told = (said) => {
+    if (said.lost) missed = true; // also before this tab's first connection: it may have fetched while nobody heard
     if (!said.version) return say(said);
     const before = missed;
     missed = true; // from now on, each new connection comes after one that was lost

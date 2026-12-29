@@ -5,10 +5,11 @@ of them: whichever closes, the others still hear."""
 import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from chrome import ELSEWHERE, Chromium
-from conftest import listening
+from conftest import listening, until
 from hub_page import HubPage
 from test_asks_stay import needs_chromium
 
@@ -49,10 +50,47 @@ window.Notification = class {
 """
 
 
+class Front:
+    """What stands before the hub. While `cut`, it ends the news and refuses new connections for it."""
+
+    def __init__(self, hub: Any) -> None:
+        self.hub = hub
+        self.state = hub.state
+        self.cut = False
+        self.refused = 0
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get('path') != '/api/news':
+            await self.hub(scope, receive, send)
+            return
+        if self.cut:
+            self.refused += 1
+            await send({'type': 'http.response.start', 'status': 503, 'headers': []})
+            await send({'type': 'http.response.body', 'body': b''})
+            return
+        ended = False
+
+        async def passed(message: Any) -> None:
+            nonlocal ended
+            if ended:
+                return
+            if self.cut and message['type'] == 'http.response.body':
+                ended = True
+                message = {'type': 'http.response.body', 'body': b''}
+            await send(message)
+
+        await self.hub(scope, receive, passed)
+
+
 @pytest.fixture
-def address(store: Store, tmp_path: Path) -> Iterator[str]:
+def front(store: Store, tmp_path: Path) -> Front:
     told = Settings(data=tmp_path / 'data', address=f'http://{ELSEWHERE}')
-    with listening(make_hub(told, store, ticks=3600)) as one:
+    return Front(make_hub(told, store, ticks=3600))
+
+
+@pytest.fixture
+def address(front: Front) -> Iterator[str]:
+    with listening(front) as one:
         yield one
 
 
@@ -61,7 +99,7 @@ type Open = Callable[..., list[HubPage]]
 
 @pytest.fixture
 def tabs(store: Store, project: str, address: str, chromium: Chromium) -> Iterator[Open]:
-    """Opens so many tabs in one browser context, each on a page of its own, one after the other."""
+    """Opens tabs in one browser context until there are so many, each on a page of its own."""
     tickets_write.add(store, OWNER, 'thing', 'Bread', key='T-1', body='Sourdough')
     docs.save(store, OWNER, 'thing', 'plan', 'Bake at dawn', title='The plan')
     docs.save(store, OWNER, 'thing', 'oven', 'Hot stones', title='The oven')
@@ -69,7 +107,7 @@ def tabs(store: Store, project: str, address: str, chromium: Chromium) -> Iterat
 
     def opened(many: int, first: str = '', host: str = '127.0.0.1') -> list[HubPage]:
         at = address.replace('127.0.0.1', host)
-        for path in list(PAGES)[:many]:
+        for path in list(PAGES)[len(made) : many]:
             beside = made[0] if made else None
             made.append(HubPage(chromium, at, store, beside=beside, first=SHORT + first))
             made[-1].open(path)
@@ -121,6 +159,23 @@ def test_when_the_browser_ends_the_worker_the_tabs_start_another_and_miss_nothin
     _hears(three, store)
     assert chromium.end_shared_workers(three[0].target) == 1
     _hears(three, store)  # asked while no tab listened
+    _hears(three, store)
+
+
+def test_a_tab_opened_while_the_connection_is_away_misses_nothing(
+    tabs: Open, store: Store, front: Front
+) -> None:
+    two = tabs(2)
+    _hears(two, store)
+    front.cut = True
+    store.tell('thing', 'tickets')  # the connection says something, and so finds that it is cut
+    until(lambda: front.refused)
+    three = tabs(3)
+    _shows(three, 1)
+    three[2].settle()
+    asks.ask(store, OWNER, 'thing', 'Asked while no tab hears?', '', ['Yes', 'No'])
+    front.cut = False
+    _shows(three, 2)
     _hears(three, store)
 
 

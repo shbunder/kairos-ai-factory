@@ -21,8 +21,9 @@ const does = {
   join(port) {
     if (typeof EventSource === 'undefined') { port.postMessage({ cannot: true }); return; }
     tabs.add(port);
-    if (!line) line = connect(heard);
-    else if (last) port.postMessage(last);
+    if (!line) { line = connect(heard); return; }
+    if (last) port.postMessage(last);
+    line.look(); // the pause after a lost connection may be long: a new tab does not wait it out
   },
   leave,
   // The connection was made with the sign-in of then, and the hub goes on with it. A new one has the sign-in of now: when

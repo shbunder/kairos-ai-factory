@@ -122,3 +122,31 @@ def test_a_page_whose_invitation_ended_hears_so_when_the_news_stops(tmp_path: Pa
         stop();
         """,
     )
+
+
+def test_a_tab_that_opens_while_the_shared_connection_waits_makes_it_try_at_once(tmp_path: Path) -> None:
+    """The pause between two tries grows to half a minute: a new tab does not wait out that of the others."""
+    page(
+        tmp_path,
+        """
+        let come;
+        globalThis.addEventListener = (_, does) => { come = does; };
+        await import('./js/newsroom.js');
+        const tab = () => {
+          const heard = [], port = { postMessage: (said) => heard.push(said) };
+          come({ ports: [port] });
+          port.onmessage({ data: 'join' });
+          return heard;
+        };
+        tab();
+        const first = source;
+        tab();
+        same(source === first, true);  // it is on its way: one connection for both
+        first.readyState = EventSource.CLOSED;
+        first.onerror();
+        same(source === first, true);  // it waits
+        same(tab(), [{ lost: true }]);
+        same(source === first, false);
+        process.exit(0);
+        """,
+    )
