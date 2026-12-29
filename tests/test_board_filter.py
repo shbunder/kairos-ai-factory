@@ -43,7 +43,7 @@ window.load = () => {};
 
 MEASURE = """(() => {
   const box = document.querySelector('.head .find').getBoundingClientRect();
-  const add = document.querySelector('.head button.main-act').getBoundingClientRect();
+  const add = document.querySelector('.head button.add-one').getBoundingClientRect();
   const row = document.querySelector('.head');
   const head = row.getBoundingClientRect();
   return { left: box.left, right: box.right, width: box.width, height: box.height, screen: innerWidth,
@@ -67,9 +67,9 @@ def test_the_filter_box_and_new_ticket_are_whole_on_the_screen_at_phone_width(
 ) -> None:
     page = browser(width, height)
     page.wait('document.querySelector(".head .find input")')
-    page.wait('!!document.querySelector(".head button.main-act")')
+    page.wait('!!document.querySelector(".head button.add-one")')
     got = page.js(MEASURE)
-    # Whole on the screen, and not only by scrolling the toolbar: nothing is cut off (page-design rule 11).
+    # Whole on the screen, and not only by scrolling the toolbar: nothing is cut off (page-design rule 21).
     assert got['headScroll'] == 0, got
     assert got['left'] >= 0 and got['right'] <= got['screen'], got
     assert got['addLeft'] >= 0 and got['addRight'] <= got['screen'], got

@@ -474,22 +474,40 @@ def test_a_day_opens_whole_and_what_went_wrong_is_red_with_what_is_next(
 )
 def test_the_old_addresses_arrive(page: Callable[..., HubPage], old: str, new: str) -> None:
     one = page(1000)
-    one.open(old, '.choices .on')
+    one.open(old, '.subs .on')
     assert one.js('location.pathname + location.search') == new
-    assert one.js('document.querySelector(".choices .on").textContent') == (
+    assert one.js('document.querySelector(".subs .on").textContent') == (
         'Decisions' if 'decisions' in new else 'Everything'
     )
 
 
 def test_only_the_old_pages_are_moved() -> None:
     source = base64.b64encode((WEB / 'js' / 'moved.js').read_bytes()).decode()
-    given = ['/p/a/activity/', '/p/a/history', '/p/a/docs/decisions', '/decisions', '/p/a/toString', '/']
+    given = [
+        '/p/a/activity/',
+        '/p/a/branches',
+        '/p/a/branches?chat=1',
+        '/p/a/history',
+        '/p/a/docs/decisions',
+        '/decisions',
+        '/p/a/toString',
+        '/',
+    ]
     script = (
         f"const m = await import('data:text/javascript;base64,{source}');"
-        f'console.log(JSON.stringify({json.dumps(given)}.map(m.moved)));'
+        f'console.log(JSON.stringify({json.dumps(given)}.map((one, i) => m.moved(one, i === 2))));'
     )
     out = subprocess.run(['node', '--input-type=module', '-e', script], capture_output=True, check=True)
-    assert json.loads(out.stdout) == ['/p/a/history', None, None, None, None, None]
+    assert json.loads(out.stdout) == [
+        '/p/a/history',
+        '/p/a/board',
+        '/p/a/settings/branches?chat=1',
+        None,
+        None,
+        None,
+        None,
+        None,
+    ]
 
 
 @needs_chromium

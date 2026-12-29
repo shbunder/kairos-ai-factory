@@ -1,5 +1,5 @@
 // Settings: of the factory (look, machines, keys) and of one project (states, limits, who works).
-import { html, Strip, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast, atWork } from './lib.js';
+import { html, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast, atWork, mayRule } from './lib.js';
 import { newest, changed } from './mine.js';
 import { Machines } from './machines.js';
 import { Schedule } from './schedule.js';
@@ -8,6 +8,8 @@ import { NewKey } from './connect.js';
 import { programs, outsidePlaces, offersOf, noEffortIn, outsideWords } from './places.js';
 import { SUPPORTED, turnOn, turnOff } from './push.js';
 import { FlowSetup } from './flow.js';
+import { BranchesWithout } from './branches.js';
+import { Subpages } from './menu.js';
 
 // What the notices switch says, by what this browser allows.
 const NOTICE = {
@@ -78,10 +80,11 @@ export function Settings({ overview, look, setLook }) {
       else { await turnOff(); setLook({ ...look, notify: false }); }
     } catch (problem) { toast.say(problem.message, 'trouble'); }
   };
-  return html`<div class="head"><h1>Settings</h1>${makes && html`<span class="grow"></span><button class="btn main-act" onClick=${() => setMaking(true)}><${Icon} name="plus" size=${14} />Connect a computer</button>`}</div><div class="scroll"><div class="page">
-    <section class="sec" style="margin-top:0"><h2>Look</h2><div class="form">
+  const connect = makes && html`<button class="btn main-act" onClick=${() => setMaking(true)}><${Icon} name="plus" size=${14} />Connect a computer</button>`;
+  return html`<${Subpages} label="Settings" groups=${settingsOf(overview.projects)} tools=${connect}><div class="scroll"><div class="page">
+    <section class="sec"><h2>Look</h2><div class="form">
       <div class="row"><span class="grow">Light instead of dark</span><${Switch} label="Light" on=${look.theme === 'light'} set=${(on) => setLook({ ...look, theme: on ? 'light' : 'dark' })} /></div>
-      <div class="row"><span class="grow">Pages on the right, conversation on the left</span><${Switch} label="Pages on the right" on=${look.right} set=${(right) => setLook({ ...look, right })} /></div>
+      <div class="row"><span class="grow">Talk on the left instead of the right</span><${Switch} label="Talk on the left" on=${look.right} set=${(right) => setLook({ ...look, right })} /></div>
       ${owner && html`<div class="row"><span class="grow">Tell me on this device when a question or a permission holds up work, of every question of an orchestrator, and once when a project has stood still for half an hour. Nothing else is sent.<br /><small>${NOTICE[note]}</small></span>${note !== 'none' && html`<${Switch} label="Notices" on=${look.notify && note === 'granted'} set=${switchOn} />`}</div>`}</div></section>
     ${!owner && html`<section class="sec"><h2>You</h2><p class="dim">You are here as ${name}. That name stands under what you do.</p><p style="margin-top:12px"><a class="btn" href="/cdn-cgi/access/logout" target="_self"><${Icon} name="log-out" size=${14} />Sign out</a></p></section>`}
     ${owner && html`<${People} projects=${overview.projects} />`}
@@ -89,12 +92,12 @@ export function Settings({ overview, look, setLook }) {
       ${overview.machines.length ? html`<${Machines} machines=${overview.machines} plans=${overview.plans} kairos=${owner && overview.version} />` : html`<p class="dim">Work happens on your own machines, under your own Claude sign-in. Each one calls the factory; the factory never calls a machine.</p>`}
       ${outside && html`<p class="dim" style="margin-top:12px">${outside}</p>`}
       ${owner && html`<${OutsidePlaces} machines=${overview.machines} places=${overview.outside_places} />`}
-      ${owner && overview.version && html`<p class="faint" style="font-size:12px;margin-top:12px">The factory runs Kairos ${overview.version}. A machine gets work only with that same version.</p>`}</section>`}
+      ${owner && overview.version && html`<p class="faint" style="margin-top:12px">The factory runs Kairos ${overview.version}. A machine gets work only with that same version.</p>`}</section>`}
     ${makes && html`<section class="sec"><h2>Claude Code</h2><p class="dim" style="max-width:70ch">With the Kairos plugin, every Claude session you open yourself can read and change tickets and documents too${owner ? ', and can bring a new project in' : ', in the projects you are a member of. It shows here under your name'}.</p>
       <p class="dim" style="max-width:70ch;margin-top:8px">The plugin does not renew itself. To bring the newest to a machine that has it, run this there, and then open its Claude sessions again. It needs no key.</p><${Copy} text="claude plugin marketplace update kairos && claude plugin update kairos@kairos" /></section>`}
     ${(makes || keys?.length > 0) && html`<section class="sec"><h2>Keys</h2>${!keys?.length ? html`<p class="dim">You have no keys.</p>` : html`<div class="wide"><table class="table mid"><thead><tr><th>For</th>${owner && html`<th>Whose</th>`}<th>Kind</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody>${keys.map((k) => html`<tr key=${k.id}><td>${k.name}${k.here && html` <span class="chip">This browser</span>`}</td>${owner && html`<td>${k.whose || 'Yours'}</td>`}<td class="dim">${{ owner: 'You', machine: 'Machine', agent: 'Claude Code' }[k.kind]}${k.project ? `, ${k.project} only` : ''}</td><td class="dim">${ago(k.created)}</td><td class="dim">${k.used ? ago(k.used) : 'Never'}</td><td style="text-align:right">${k.kind === 'owner' && keys.filter((one) => one.kind === 'owner').length < 2 ? html`<span class="dim">Your only key to sign in</span>` : html`<button class="btn quiet stop" onClick=${async () => { if (confirm(ending(k))) { await act('DELETE', `keys/${k.id}`); again(); } }}>End</button>`}</td></tr>`)}</tbody></table></div>`}
       ${owner && html`<p style="margin-top:18px"><button class="btn" onClick=${async () => { await act('POST', 'sign-out'); location.assign('/'); }}><${Icon} name="log-out" size=${14} />Sign out on this device</button></p>`}</section>`}
-  </div></div>${making && html`<${NewKey} owner=${owner} close=${() => { setMaking(false); again(); }} />`}`;
+  </div></div><//>${making && html`<${NewKey} owner=${owner} close=${() => { setMaking(false); again(); }} />`}`;
 }
 
 // What is set up for this project on each machine, and what is missing, with what to do about it.
@@ -110,8 +113,8 @@ function Setup({ project, machines }) {
     return ['good', 'Ready: fetched, and it can push.'];
   };
   if (!project.repo) return html`<p class="faint">Give the address of the repository; then this page shows which machines can work on it.</p>`;
-  return html`<section><h2 style="font-size:13px;margin-bottom:6px">On each machine</h2>${machines.length ? machines.map((m) => html`<div key=${m.id} style="padding:6px 0"><div class="row"><${Icon} name=${MACHINE[m.kind] || 'server'} size=${14} /><b>${m.name}</b><span class="faint">${m.report.runner ? `Kairos ${m.report.runner}` : ''}</span></div>
-    ${[line(m)].map(([how, text]) => html`<div class="row" style="align-items:flex-start;padding:3px 0 3px 22px;font-size:12.5px"><${Icon} name=${{ good: 'check', bad: 'triangle-alert', wait: 'clock', off: 'x' }[how]} size=${14} cls=${{ good: 'c-alive', bad: 'c-trouble', wait: 'dim', off: 'faint' }[how]} /><span style="min-width:0;overflow-wrap:anywhere">${text}</span></div>`)}</div>`) : html`<p class="faint">No machine has joined yet.</p>`}</section>`;
+  return html`<section><h2 style="margin-bottom:6px">On each machine</h2>${machines.length ? machines.map((m) => html`<div key=${m.id} style="padding:6px 0"><div class="row"><${Icon} name=${MACHINE[m.kind] || 'server'} size=${14} /><b>${m.name}</b><span class="faint">${m.report.runner ? `Kairos ${m.report.runner}` : ''}</span></div>
+    ${[line(m)].map(([how, text]) => html`<div class="row" style="align-items:flex-start;padding:3px 0 3px 22px;"><${Icon} name=${{ good: 'check', bad: 'triangle-alert', wait: 'clock', off: 'x' }[how]} size=${14} cls=${{ good: 'c-alive', bad: 'c-trouble', wait: 'dim', off: 'faint' }[how]} /><span style="min-width:0;overflow-wrap:anywhere">${text}</span></div>`)}</div>`) : html`<p class="faint">No machine has joined yet.</p>`}</section>`;
 }
 
 // What an agent is told: the project's own text, or the one Kairos brings.
@@ -133,7 +136,7 @@ const worksOffered = (machines, runs) => {
 // The coding agent of the project: the default for every worker that names none. Where it runs is Kairos's choice.
 function Program({ s, set, machines }) {
   if (!worksOffered(machines, s.agent)) return null;
-  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Coding agent</h2>
+  return html`<section><h2 style="margin-bottom:6px">Coding agent</h2>
     <p class="dim" style="max-width:70ch;margin-bottom:6px">The coding agent of the project, for each worker that names none. Kairos picks the machine it runs on, and says why on each ticket.</p>
     <select class="field" style="width:200px" aria-label="Coding agent, for the project" value=${s.agent} onChange=${(e) => set({ ...s, agent: e.target.value })}>${[...new Set([...programs(machines), s.agent].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select>
   </section>`;
@@ -176,6 +179,16 @@ const Worker = ({ label, value, agents, set }) => html`<select class="field" sty
 // The two ceilings stay as they were typed until Save, also empty or halfway a number. The hub says what they must be.
 const number = (typed) => (typed === '' ? '' : Number(typed));
 
+// The list of all settings: those of every project, then the parts of the one that is open, then the other projects.
+function settingsOf(projects, project, part) {
+  const others = projects.filter((p) => mayRule(p) && p.id !== project?.id).map((p) => ({ id: p.id, title: p.name, to: `/p/${p.id}/settings` }));
+  return [
+    { items: [{ id: '', title: 'All projects', to: '/settings', on: !project }] },
+    ...(project ? [{ title: project.name, items: PARTS.map(([id, title]) => ({ id: `part ${id}`, title, on: id === part, to: `/p/${project.id}/settings${id && `/${id}`}` })) }] : []),
+    ...(others.length ? [{ title: project ? 'Other projects' : 'One project', items: others }] : []),
+  ];
+}
+
 const PARTS = [['', 'Project'], ['agents', 'Agents'], ['flow', 'Flow'], ['schedule', 'Schedule'], ['pages', 'Pages']];
 
 export function ProjectSettings({ project, overview, refresh, part }) {
@@ -206,7 +219,8 @@ export function ProjectSettings({ project, overview, refresh, part }) {
     refresh(); setBusy(false);
   };
   const at = PARTS.some(([id]) => id === part) ? part : '';
-  return html`<div class="head"><${Strip} label="Settings" open=${at}>${PARTS.map(([id, title]) => html`<a key=${id} class="tab ${at === id ? 'on' : ''}" aria-current=${at === id ? 'page' : undefined} href=${`/p/${project.id}/settings${id && `/${id}`}`}>${title}</a>`)}<//>${!['schedule', 'pages'].includes(at) && html`<button class="btn main-act" disabled=${busy} onClick=${save}>Save</button>`}</div><div class="scroll"><div class="page"><div class="form ${['agents', 'flow', 'schedule'].includes(at) ? 'roomy' : ''}">
+  const saves = !['schedule', 'pages'].includes(at) && html`<button class="btn main-act" disabled=${busy} onClick=${save}>Save</button>`;
+  return html`<${Subpages} label="Settings" groups=${settingsOf(overview.projects, project, at)} tools=${saves}><div class="scroll"><div class="page"><div class="form ${['agents', 'flow', 'schedule'].includes(at) ? 'roomy' : ''}">
     ${at === 'pages' && html`<${Pages} project=${project} />`}
     ${at === '' && html`    <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => change({ about: e.target.value })} /></label>
     <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => change({ repo: e.target.value })} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
@@ -214,18 +228,19 @@ export function ProjectSettings({ project, overview, refresh, part }) {
     <label class="lab"><span>What a session may do without asking</span><select class="field" value=${s.permission_mode} onChange=${put('permission_mode')}><option value="auto">Claude judges each step, and asks when unsure</option><option value="acceptEdits">Change files; ask for the rest</option><option value="manual">Ask for everything</option><option value="dontAsk">Only what is allowed; never ask</option><option value="plan">Plan only</option></select></label>
     <label class="lab"><span>Getting a fresh copy ready to work in</span><input class="field mono" placeholder="make setup" value=${s.setup} onInput=${put('setup')} /></label>
     <label class="lab"><span>The project's check, run before a ticket is called built</span><input class="field mono" placeholder="make check" value=${s.check} onInput=${put('check')} /></label>
-    <label class="lab"><span>How finished work reaches the main branch</span><textarea class="field" rows="3" value=${s.land} onInput=${put('land')}></textarea></label>`}
+    <label class="lab"><span>How finished work reaches the main branch</span><textarea class="field" rows="3" value=${s.land} onInput=${put('land')}></textarea></label>
+    <${BranchesWithout} project=${project} machines=${overview.machines} shown=${part === 'branches'} />`}
     ${at === 'agents' && html`    <${Program} s=${s} set=${set} machines=${overview.machines} />
     <${Workers} project=${project} s=${s} set=${set} machines=${overview.machines} />`}
     ${at === 'schedule' && html`<${Schedule} project=${project} agents=${s.agents} Brief=${RoleText} />`}
     ${at === 'flow' && html`    <div class="row" style="padding:10px 0"><span class="grow"><b>Kairos hands out the work</b><br /><span class="dim">A free place goes to the ticket nearest to done, a review before a new build, then by priority. The orchestrator hears of new tickets, failures and what people did. Every limit holds.</span></span><${Switch} label="Kairos hands out the work" on=${s.coordinator} set=${(coordinator) => set({ ...s, coordinator })} /></div>
     <${FlowSetup} project=${project} s=${s} set=${set} agents=${s.agents.filter(hasTickets)} />
-    <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td></tr>`)}</tbody></table></div></section>
+    <section><h2 style="margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td></tr>`)}</tbody></table></div></section>
     <div class="pair"><label class="lab"><span>Most builder starts on one ticket. A builder woken up by a message counts too; a review or a landing does not</span><input class="field" type="number" min="1" value=${s.builder_starts_per_ticket} onInput=${(e) => set({ ...s, builder_starts_per_ticket: e.target.value })} /></label>
       <label class="lab"><span>Most sessions in 24 hours, the orchestrator's too</span><input class="field" type="number" min="1" value=${s.sessions_per_day} onInput=${(e) => set({ ...s, sessions_per_day: e.target.value })} /></label></div>
     <p class="dim" style="max-width:70ch">A ticket at its most asks you on the board: Go on gives it as many builder starts again, on that ticket alone; Stop leaves it where it stands, with its work, until you or the orchestrator take it up.</p>
     <div class="pair"><label class="lab"><span>Reserve kept on the Claude plan, in percent of the weekly window (all models), the one Claude Code is seen to report. The five-hour window holds only once Claude Code reports it; a window it does not report holds nothing. The reserve shrinks to nothing at the reset. Nothing starts by itself or by the orchestrator while less is left. 0 is off</span><input class="field" type="number" min="0" max="100" value=${s.reserve} onInput=${(e) => set({ ...s, reserve: e.target.value })} /></label></div>${project.reserve_gap && html`<p class="c-bronze">${project.reserve_gap}</p>`}
     <div class="pair"><label class="lab"><span>Lines the orchestrator and your own sessions may keep on the schedule. 0: only you change it</span><input class="field" type="number" min="0" max="1000" value=${s.schedule_lines} onInput=${(e) => set({ ...s, schedule_lines: e.target.value })} /></label>
       <label class="lab"><span>The most those lines may cost together, in whole dollars a day</span><input class="field" type="number" min="0" max="1000" value=${s.schedule_dollars} onInput=${(e) => set({ ...s, schedule_dollars: e.target.value })} /></label></div>`}
-  </div></div></div>`;
+  </div></div></div><//>`;
 }

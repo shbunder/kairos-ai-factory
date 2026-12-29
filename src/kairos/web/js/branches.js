@@ -1,37 +1,40 @@
-// The branches of a project on every machine, with what is in them. Those with something new stand in a list; those
-// that are all on the base branch are folded away under one line, since there is nothing in them to land.
-import { html, useMemo, Icon, useData, ago, Problem } from './lib.js';
+// The branches of a project on every machine, with what is in them: one stands with its ticket, and those that have
+// none stand in the settings of the project.
+import { html, useMemo, Icon, useData, ago } from './lib.js';
 import { Where } from './sessions.js';
 
-export function Branches({ project, overview }) {
-  const { data, error } = useData(`projects/${project.id}/branches`, project.id, ['branches', 'tickets']);
-  const { open, landed } = useMemo(() => ({ open: (data || []).filter((b) => b.ahead), landed: (data || []).filter((b) => !b.ahead) }), [data]);
-  const overlap = useMemo(() => overlaps(open), [open]);
-  if (!data) return html`<${Problem} error=${error} />`;
-  const base = project.settings.branch;
-  const place = (b, p) => html`<div class="row" style="flex-wrap:wrap;gap:4px 8px">${p.folder ? html`<${Where} machines=${overview.machines} id=${p.machine} />` : html`<span class="faint">Repository only</span>`}${p.dirty && html`<span class="chip bronze">Not committed</span>`}${p.folder && !p.remote && html`<span class="chip">Not pushed</span>`}</div>`;
-  return html`<div class="head"><h1>Branches</h1><span class="faint">next to ${base}</span></div><div class="scroll"><div class="page" style="max-width:820px">
-    ${!data.length ? html`<div class="empty"><h2>No branches besides ${base}</h2><p>They appear when a session starts building. A machine shows them when its own settings allow this repository.</p></div>` : html`
-      ${open.map((b, i) => {
-        // Two branches that change the same file are said of once: of the one that is listed second.
-        const earlier = (overlap[b.name] || []).filter((o) => open.findIndex((x) => x.name === o.name) < i);
-        return html`<article class="branch" key=${b.name}>
-          <div class="row" style="flex-wrap:wrap;gap:4px 10px"><span class="mono">${b.name}</span>${b.ticket && html`<a class="chip mono" href=${`/p/${project.id}/board/${b.ticket}`}>${b.ticket}</a>`}<span>${b.ahead} new, ${b.behind ? `${b.behind} behind` : 'none behind'}</span><span class="faint">${ago(b.at)}</span></div>
-          <div class="dim" style="overflow-wrap:anywhere">${b.subject}</div>
-          ${b.places.map((p) => place(b, p))}
-          ${earlier.length > 0 && html`<div class="row c-bronze" style="gap:5px;font-size:12px"><${Icon} name="triangle-alert" size=${12} />Changes the same files as ${earlier.map((o) => o.name).join(', ')}</div>`}
-        </article>`;
-      })}
-      ${landed.length > 0 && html`<details class="landed"><summary>${landed.length === 1 ? '1 branch is' : `${landed.length} branches are`} all on ${base}</summary>
-        ${landed.map((b) => html`<div class="row" style="flex-wrap:wrap;gap:4px 10px;padding:6px 0" key=${b.name}><span class="mono">${b.name}</span>${b.ticket && html`<a class="chip mono" href=${`/p/${project.id}/board/${b.ticket}`}>${b.ticket}</a>`}<span class="faint">${ago(b.at)}</span>${b.places.map((p) => place(b, p))}</div>`)}
-      </details>`}`}
-  </div></div>`;
+const useBranches = (project) => useData(`projects/${project.id}/branches`, project.id, ['branches', 'tickets']).data;
+
+// What is in one branch, on which machines, and with which others it will meet when they land.
+function Branch({ b, others, machines }) {
+  const files = b.files || [];
+  const meets = others.filter((o) => o.name !== b.name && o.ahead && o.files?.some((f) => files.includes(f)));
+  return html`<article class="branch" key=${b.name}>
+    <div class="row"><span class="mono">${b.name}</span><span>${b.ahead} new, ${b.behind ? `${b.behind} behind` : 'none behind'}</span><span class="dim">${ago(b.at)}</span></div>
+    <div class="dim">${b.subject}</div>
+    ${b.places.map((p) => html`<div class="row dim">${p.folder ? html`<${Where} machines=${machines} id=${p.machine} />` : html`<span>Repository only</span>`}${p.dirty && html`<span>Not committed</span>`}${p.folder && !p.remote && html`<span>Not pushed</span>`}</div>`)}
+    ${b.ahead > 0 && meets.length > 0 && html`<div>Changes the same files as ${meets.map((o) => o.name).join(', ')}</div>`}</article>`;
 }
 
-// Two branches that both have something new in the same file will meet when they land.
-function overlaps(branches) {
-  const out = {};
-  const live = branches.filter((b) => b.files?.length);
-  for (const a of live) for (const b of live) if (a !== b) { const same = a.files.filter((f) => b.files.includes(f)); if (same.length) (out[a.name] ||= []).push({ name: b.name, files: same }); }
-  return out;
+// On the ticket. No machine may show it: it was not made yet, or it was taken away after it landed.
+export function BranchOf({ project, name, machines }) {
+  const every = useBranches(project);
+  if (!name || !every) return null;
+  const b = every.find((one) => one.name === name);
+  return html`<section class="part"><h2>Branch</h2>${b ? html`<${Branch} b=${b} others=${every} machines=${machines} />`
+    : html`<p><span class="mono">${name}</span> <span class="dim">No machine has it now.</span></p>`}</section>`;
+}
+
+// In the settings. Those with nothing new in them are folded away under one line: there is nothing to land.
+export function BranchesWithout({ project, machines, shown }) {
+  const every = useBranches(project);
+  const [open, landed] = useMemo(() => { const mine = (every || []).filter((b) => !b.ticket); return [mine.filter((b) => b.ahead), mine.filter((b) => !b.ahead)]; }, [every]);
+  if (!every) return null;
+  const base = project.settings.branch;
+  // The address of the page Branches, which was one of its own, leads here.
+  return html`<section ref=${(el) => { if (el && shown && !el.dataset.seen) { el.dataset.seen = '1'; el.scrollIntoView({ block: 'start' }); } }}><h2>Branches without a ticket</h2>
+    <p class="dim">A branch of a ticket stands with that ticket.</p>
+    ${!open.length && !landed.length && html`<p>There are none besides ${base}.</p>`}
+    ${open.map((b) => html`<${Branch} key=${b.name} b=${b} others=${every} machines=${machines} />`)}
+    ${landed.length > 0 && html`<details class="landed"><summary>${landed.length === 1 ? '1 branch is' : `${landed.length} branches are`} all on ${base}</summary>${landed.map((b) => html`<${Branch} key=${b.name} b=${b} others=${[]} machines=${machines} />`)}</details>`}</section>`;
 }

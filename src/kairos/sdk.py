@@ -34,7 +34,7 @@ COLUMNS, PANELS, TABS, PARTS_IN, LARGEST = 2, 3, 4, 12, 200_000  # with the chat
 RULES = [
     'One page answers one question. The answer stands first, at the left, and what supports it beside it.',
     'One panel is enough for most pages. Take a second for what is read by itself, not to group things.',
-    'A panel has a line around it, so nothing in it has: group with a title and space.',
+    'A panel stands out by its tone, and nothing in it has a line around it: group with a title and space.',
     'Tabs are for things of the same kind, of which you need one at a time. Not for steps.',
     'Say each thing once. Leave out what is empty, what never changes and what nobody acts on.',
     'Colour is for what needs somebody: a tone, with words beside it.',

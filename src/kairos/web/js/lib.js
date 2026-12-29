@@ -16,20 +16,6 @@ export const Icon = ({ name, size = 16, width = 1.6, cls = '' }) =>
     stroke-width=${width} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
     dangerouslySetInnerHTML=${{ __html: ICONS[name] || ICONS['app-window'] }} />`;
 
-// The helmet of Talos (talos.js), small: the same outline. The mark in its crest and its eyes tell how the factory is.
-// The mask cuts the eye holes and the gap around the mark. Its id counts for the whole page, so each helmet has its own.
-let helmets = 0;
-export const Helmet = ({ size = 24, colour = 'currentColor' }) => {
-  const [id] = useState(() => `helmet-${++helmets}`);
-  return html`<svg width=${size} height=${size} viewBox="0 0 32 32" aria-hidden="true">
-    <defs><mask id=${id} maskUnits="userSpaceOnUse" x="-20" y="-20" width="160" height="170"><rect x="-20" y="-20" width="160" height="170" fill="#fff" /><path fill="#000" d="M30 55c5-5.500 17-4.500 22.500 4.500V68C39 69 32 64 30 55zm56 0c-5-5.500-17-4.500-22.500 4.500V68C77 69 84 64 86 55z" /><path fill="#000" d="M54 0H62V15H54z" /></mask></defs>
-    <g transform="translate(1 .941) scale(.2586)">
-      <g mask="url(#${id})" fill=${colour}><path d="M20 34C22 13 38 3 58 3s36 10 38 31l-9-3C83 19 72 13.500 58 13.500S33 19 29 31z" /><path d="M58 16c22 0 35 14 35 37v31c0 10-8 19-22 26l-6 2.500V70H51v42.500L45 110c-14-7-22-16-22-26V53c0-23 13-37 35-37z" /></g>
-      <g class="eye"><path d="M35.500 57.500c5-1.800 10.500.2 13.500 5-6.500.6-11.500-.8-13.500-5zm45 0c-5-1.800-10.500.2-13.500 5 6.500.6 11.500-.8 13.500-5z" /><rect x="55.5" y="-1" width="5" height="15.5" rx="2.5" /></g>
-    </g>
-  </svg>`;
-};
-
 export const MACHINE = { server: 'server', laptop: 'laptop', computer: 'monitor' };
 export const ROLE = { builder: 'hammer', reviewer: 'scan-eye', orchestrator: 'compass' };
 
@@ -65,17 +51,6 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
 export const Markdown = ({ text }) => html`<div class="md" dangerouslySetInnerHTML=${{
   __html: DOMPurify.sanitize(marked.parse(text || '', { gfm: true }), { FORBID_TAGS: ['style', 'form', 'iframe', 'input', 'button'], FORBID_ATTR: ['style', 'class', 'id'] }),
 }} />`;
-
-// The tabs of a panel. When they do not all fit they slide, by a swipe or the wheel, and an edge fades where there are more.
-export function Strip({ label, open, children }) {
-  const strip = useRef(null);
-  const look = () => { const e = strip.current; if (!e) return; e.classList.toggle('more-before', e.scrollLeft > 2); e.classList.toggle('more-after', e.scrollLeft + e.clientWidth < e.scrollWidth - 2); };
-  const show = () => { const on = strip.current?.querySelector('.on'); if (on) strip.current.scrollLeft = on.offsetLeft - strip.current.offsetLeft - (strip.current.clientWidth - on.offsetWidth) / 2; look(); }; // only the strip, never the page
-  const wheel = (e) => { const it = strip.current; if (it.scrollWidth > it.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); it.scrollLeft += e.deltaY; } };
-  useEffect(() => { const e = strip.current; const seen = new ResizeObserver(show); seen.observe(e); e.addEventListener('wheel', wheel, { passive: false }); return () => { seen.disconnect(); e.removeEventListener('wheel', wheel); }; }, []);
-  useEffect(show, [open, children?.length]);
-  return html`<nav class="tabs" aria-label=${label} ref=${strip} onScroll=${look}>${children}</nav>`;
-}
 
 // Calls to the hub
 

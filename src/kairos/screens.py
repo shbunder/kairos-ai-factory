@@ -24,15 +24,34 @@ LINKS: Row = {
 
 
 def every(store: Store, who: Who, project: str) -> list[Row]:
+    """In the order they were made. `updated`: when the page last changed, or what was added to it."""
     who.may_use(project)
     projects.get(store, project)
     brought = store.all(
-        'SELECT id, title, kind, settings, updated FROM screens WHERE project = ? AND id != ?'
-        ' AND removed = 0 ORDER BY position',
+        'SELECT id, title, kind, settings, MAX(updated, COALESCE((SELECT MAX(at) FROM screen_entries e'
+        ' WHERE e.project = s.project AND e.screen = s.id), 0)) AS updated'
+        ' FROM screens s WHERE project = ? AND id != ? AND removed = 0 ORDER BY position',
         project,
         LINKS['id'],
     )
     return [LINKS, *brought]
+
+
+def find(store: Store, who: Who, words: str, project: str = '') -> list[Row]:
+    """The pages that projects made whose name has all these words, as `docs.search` gives what it finds."""
+    if project:
+        who.may_use(project)
+    terms = words.casefold().split()
+    rows = store.all(
+        "SELECT project, 'page' AS kind, id AS ref, title, '' AS state, '' AS part FROM screens"
+        ' WHERE removed = 0 AND id != ? ORDER BY project, position',
+        LINKS['id'],
+    )
+    return [
+        row for row in rows
+        if terms and (not project or row['project'] == project) and who.sees(row['project'])
+        and all(term in row['title'].casefold() for term in terms)
+    ]  # fmt: skip
 
 
 def get(store: Store, who: Who, project: str, id: str) -> Row:

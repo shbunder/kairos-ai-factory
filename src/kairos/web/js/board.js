@@ -6,6 +6,7 @@ import { TicketFlow, stepsOf } from './flow.js';
 import { newest, changed, both, same } from './mine.js';
 import { Changed, MINE, LATE } from './changed.js';
 import { send } from './typed.js';
+import { BranchOf } from './branches.js';
 
 const COLUMNS = { backlog: 'Backlog', active: 'In progress', closed: 'Closed' };
 const TYPE = { story: ['bookmark', 'Story'], bug: ['bug', 'Bug'], finding: ['lightbulb', 'Finding'], task: ['list-todo', 'Task'] };
@@ -99,14 +100,14 @@ export function Board({ project, part, sessions, asks, overview }) {
   const open = part[0];
 
   return html`${!open && html`<div class="head toolbar">
-      <h1>Board</h1>
+      <h1 class="only-sr">Board</h1>
       <div class="find" style="max-width:240px"><${Icon} name="filter" size=${14} /><input aria-label="Filter the tickets" placeholder="Filter" value=${words} onInput=${(e) => setWords(e.target.value)} style="background:none;border:0;outline:0;width:100%;color:var(--text)" /></div>
       <${Pick} label="Type" value=${type} set=${setType} options=${Object.entries(TYPE).map(([id, [, word]]) => [id, word])} />
       ${named('area').length > 0 && html`<${Pick} label="Area" value=${area} set=${setArea} options=${named('area').map((a) => [a, a])} />`}
       ${named('milestone').length > 0 && html`<${Pick} label="Milestone" value=${milestone} set=${setMilestone} options=${named('milestone').map((m) => [m, m])} />`}
       ${filtered && html`<button class="btn quiet" onClick=${() => { setWords(''); setType(''); setArea(''); setMilestone(''); }}>Show all</button>`}
       <span class="grow"></span>
-      ${writes && html`<button class="btn main-act" onClick=${() => setAdding(true)} title="New ticket (C)"><${Icon} name="plus" size=${15} width=${2} />New ticket</button>`}
+      ${writes && html`<button class="btn add-one" onClick=${() => setAdding(true)} title="New ticket (C)"><${Icon} name="plus" size=${15} width=${2} />New ticket</button>`}
     </div>`}
     ${project.reserve_gap && html`<p class="c-bronze" style="padding:0 16px">${project.reserve_gap}</p>`}
     <div class="holds" hidden=${!!open}>
@@ -145,8 +146,8 @@ function NewTicket({ project, me, close }) {
   <//>`;
 }
 
-// The board stays a tab: one click, or Escape, and you are back where you were on it.
-const Beside = ({ base, name, icon }) => html`<nav class="tabs" aria-label="Board and ticket"><a class="tab" href=${base}>Board</a><a class="tab on" aria-current="page" href=${`${base}/${name}`}>${icon && html`<${Icon} name=${icon} size=${14} cls="dim" />`}${name}</a></nav>`;
+// The way back to where you were on the board: one click, or Escape.
+const Beside = ({ base, name, icon }) => html`<a class="btn quiet back" href=${base}><${Icon} name="chevron-left" size=${14} />Board</a><span class="row mono grow">${icon && html`<${Icon} name=${icon} size=${14} cls="dim" />`}${name}</span>`;
 
 // The parts of a ticket that are edited together, by their names on the page.
 const PARTS = { title: 'Title', body: 'Text', done_when: 'Done when' };
@@ -230,6 +231,7 @@ function Ticket({ project, id, close, sessions, tickets, machines, me }) {
         <div class="rest">${t.flow?.phases?.length > 0 && html`<${TicketFlow} flow=${t.flow} />`}
         ${(() => { const phased = new Set((t.flow?.phases || []).map((p) => p.state)); const other = t.results.filter((r) => !phased.has(r.state)); return other.length > 0 && html`<section class="part"><h2>Results</h2>${other.map((r) => html`<${Outcome} key=${r.session} r=${r} />`)}</section>`; })()}
         ${before.length > 0 && html`<section class="part"><h2>${now ? 'Sessions before this one' : 'Sessions'}</h2>${before.map((s) => html`<${Past} key=${s.id} s=${s} ...${each} />`)}</section>`}
+        <${BranchOf} project=${project} name=${t.branch} machines=${machines} />
         <section class="part"><h2>What happened</h2>
           <form class="row" style="margin-bottom:12px" onSubmit=${(e) => { e.preventDefault(); send(saying, async (text) => { const done = await act('POST', `${path}/comment`, { text }); if (done) again(); return !!done; }); }}><input class="field grow" aria-label="Comment" placeholder="Write a comment" value=${comment} onInput=${(e) => setComment(e.target.value)} />${comment.trim() && html`<button class="btn">Comment</button>`}</form>
           <${Happened} list=${t.activity} /></section></div>`}

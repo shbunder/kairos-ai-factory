@@ -76,6 +76,22 @@ def current(store: Store, project: str) -> Row | None:
     )
 
 
+def held_by_off(store: Store, project: str, every: list[Row]) -> list[Row]:
+    """The open tickets that wait for no more than a machine that is off, for Kairos's field on each page:
+    those machines by name, with how many tickets each lot of them holds up, the most first. Said at once, not
+    after half an hour. A paused project waits by the owner's own choice. `every`: the machines, with `on`."""
+    if all(m['on'] for m in every) or shares.of(store).get(project, 0) <= 0:
+        return []
+    here = Scene(store, project)
+    held: dict[Cause, int] = {}
+    for ticket, why in _stuck(store, here, every):
+        cause = _cause(store, here, every, ticket, why)
+        if cause[0] == 'off':
+            held[cause[2:]] = held.get(cause[2:], 0) + 1
+    most = sorted(held.items(), key=lambda one: (-one[1], one[0]))
+    return [{'machines': list(names), 'tickets': count} for names, count in most]
+
+
 def _tell_project(store: Store, here: Scene, every: list[Row], at: float) -> None:
     told = current(store, here.id)
     on = {m['id'] for m in every if m['on']}

@@ -1,6 +1,5 @@
 """The page says what holds, from the review of 21 December (KAI-296): what a session on a machine that is off
-says, what What happened draws and cuts, how the branches are said, the bar of pages, and what a
-ticket still waits for.
+says, what What happened draws and cuts, how the branches are said, and what a ticket still waits for.
 
 The pure parts are read by Node. The rest is drawn in headless Chromium with made-up data, and is skipped only
 where no Chromium starts (`make check` makes that a failure)."""
@@ -242,17 +241,6 @@ def test_a_long_text_is_cut_at_the_end_of_a_sentence() -> None:
     assert _node('cut.js', f'm.cutAtSentence({_js(no_sentence)})') == 'x' * 40  # at the last space
 
 
-def test_the_bar_keeps_the_open_page_in_its_place() -> None:
-    items = [{'key': 'a'}, {'key': 'b', 'on': True}, {'key': 'c'}, {'key': 'd'}]
-    shown, dropped = _node('fold.js', f'm.fold({_js(items)}, 2)')
-    assert [one['key'] for one in shown] == ['a', 'b']
-    assert [one['key'] for one in dropped] == ['c', 'd']
-    shown, dropped = _node('fold.js', f'm.fold({_js(items)}, 1)')  # the open one takes the last place
-    assert [one['key'] for one in shown] == ['b']
-    assert [one['key'] for one in dropped] == ['a', 'c', 'd']
-    assert _node('fold.js', f'm.fold({_js(items)}, 9)') == [items, []]  # all of them, when they fit
-
-
 # --- the page, in headless Chromium ---
 
 
@@ -276,17 +264,6 @@ def _text(page: Probe) -> str:
 
 def _texts(page: Probe, selector: str) -> list[str]:
     return page.js(f'[...document.querySelectorAll({_js(selector)})].map((one) => one.textContent.trim())')
-
-
-def _labels(page: Probe, selector: str) -> list[str]:
-    return page.js(
-        f'[...document.querySelectorAll({_js(selector)})].map((one) => one.getAttribute("aria-label"))'
-    )
-
-
-BAR_LINKS = 'nav.bar > a'
-MORE = 'button[aria-label="More pages"]'
-MORE_LINKS = '.menu.more a'
 
 
 @needs_chromium
@@ -344,13 +321,22 @@ def test_what_happened_draws_markdown_and_cuts_a_long_text_at_a_sentence(
 
 @needs_chromium
 @pytest.mark.parametrize('width', WIDTHS)
-def test_branches_say_each_thing_once_and_fold_what_is_all_on_main(
+def test_a_branch_stands_with_its_ticket_and_one_without_in_the_settings(
     probe: Callable[..., Probe], width: int
 ) -> None:
     page = probe(width)
-    page.show('branches', {'project': PROJECT, 'overview': OVERVIEW}, _fixtures())
-    assert page.js('document.querySelectorAll(".branch").length') == 2
-    assert _text(page).count('Changes the same files as') == 1, 'the same words stand twice'
+    loose = {**BRANCHES[1], 'name': 'try/one', 'ticket': None}
+    fixtures = {**_fixtures(), 'projects/thing/branches': [*BRANCHES, loose]}
+    page.show('branch', {'project': PROJECT, 'name': 'story/KAI-301', 'machines': MACHINES}, fixtures)
+    said = _text(page)
+    assert '3 new, 1 behind' in said and 'Not committed' in said and 'Not pushed' in said
+    assert said.count('Changes the same files as story/KAI-302, try/one') == 1
+    page.show('branch', {'project': PROJECT, 'name': 'story/gone', 'machines': MACHINES}, fixtures)
+    assert 'No machine has it now' in _text(page)
+    page.show('branches', {'project': PROJECT, 'machines': MACHINES}, fixtures)
+    assert page.js('[...document.querySelectorAll("section > .branch .mono")].map((e) => e.textContent)') == [
+        'try/one'
+    ]
     summary = 'document.querySelector("details.landed summary").textContent'
     assert page.js(summary) == '2 branches are all on main'
     assert page.js('!document.querySelector("details.landed").open')
@@ -361,36 +347,6 @@ def test_branches_say_each_thing_once_and_fold_what_is_all_on_main(
         && a.top < b.bottom - 1 && b.top < a.bottom - 1));
     })"""
     assert page.js(overlap) is False
-
-
-@needs_chromium
-@pytest.mark.parametrize('width', WIDTHS)
-def test_the_bar_shows_four_pages_and_the_rest_stands_under_more(
-    probe: Callable[..., Probe], width: int
-) -> None:
-    page = probe(width)
-    shown = {'project': PROJECT, 'at': ['p', 'thing', 'board'], 'screens': [], 'asks': []}
-    page.show('bar', {**shown, 'sessions': SESSIONS, 'machines': MACHINES}, _fixtures())
-    in_bar = set(_labels(page, BAR_LINKS))
-    assert {'Board', 'Who is at work', 'Documents', 'History'} <= in_bar
-    assert not {'Branches', 'Links'} & in_bar, 'they stand under More'
-    page.act(f'document.querySelector({_js(MORE)}).click()')
-    assert {'Branches', 'Links'} <= set(_texts(page, MORE_LINKS))
-
-
-@needs_chromium
-@pytest.mark.parametrize('width', WIDTHS)
-def test_the_open_page_stands_in_the_bar_even_when_it_is_one_of_the_rest(
-    probe: Callable[..., Probe], width: int
-) -> None:
-    page = probe(width)
-    shown = {'project': PROJECT, 'at': ['p', 'thing', 'branches'], 'screens': [], 'asks': []}
-    page.show('bar', {**shown, 'sessions': SESSIONS, 'machines': MACHINES}, _fixtures())
-    assert 'Branches' in _labels(page, BAR_LINKS)
-    page.act(f'document.querySelector({_js(MORE)}).click()')
-    under = _texts(page, MORE_LINKS)
-    assert 'Branches' not in under
-    assert 'Links' in under
 
 
 @needs_chromium

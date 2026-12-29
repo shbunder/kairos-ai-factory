@@ -16,7 +16,7 @@ export function Screen({ project, id }) {
       ${screen.standard && mayChange(project) && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a link</button>`}
       ${!screen.standard && mayRule(project) && html`<button class="btn quiet stop" onClick=${remove}>Remove</button>`}`;
   if (!screen.standard) return html`<${Panels} screen=${screen} project=${project} tools=${tools} />`;
-  return html`<div class="head"><h1><${Icon} name=${screen.settings.icon || KIND_ICON[screen.kind]} size=${14} cls="dim" />${screen.title}</h1><span class="faint cut grow">${screen.settings.about}</span>${tools}</div>
+  return html`<div class="head"><a class="tool phone-only" aria-label="All documents" href=${`/p/${project.id}/docs`}><${Icon} name="chevron-left" size=${18} /></a><h1>${screen.title}</h1><span class="faint cut grow">${screen.settings.about}</span>${tools}</div>
     <div class="scroll"><div class="page">${!screen.entries.length ? html`<div class="empty"><h2>Nothing here yet</h2><p>Claude artifacts, designs, dashboards: what belongs to this project and is kept elsewhere. You add links here, and sessions do with the tool post_to_screen.</p></div>` : html`<${Links} screen=${screen} project=${project} />`}</div></div>
     ${adding && html`<${NewLink} api=${api} close=${() => setAdding(false)} />`}`;
 }
@@ -36,7 +36,7 @@ const safe = (url) => (/^https?:\/\//.test(url || '') ? url : undefined);
 const Links = ({ screen, project }) => html`<div style="display:grid;gap:8px;max-width:760px">${[...screen.entries].sort((a, b) => (a.data.order ?? 0) - (b.data.order ?? 0)).map(({ id, data, at }) => {
   const name = data.title || data.link;
   const remove = () => { if (confirm(`Remove the link ${name}? The page it goes to stays.`)) act('DELETE', `projects/${project.id}/screens/${screen.id}/entries/${encodeURIComponent(id)}`); };
-  return html`<div class="row" key=${id}><a class="item grow" href=${safe(data.link)} target="_blank" rel="noreferrer"><div class="row"><${Icon} name=${data.icon || 'external-link'} size=${14} cls="c-bronze" /><span class="name grow">${name}</span><small>${day(at)}</small></div>${data.text && html`<div class="dim">${data.text}</div>`}</a>
+  return html`<div class="row" key=${id}><a class="item grow" href=${safe(data.link)} target="_blank" rel="noreferrer"><div class="row"><${Icon} name=${data.icon || 'external-link'} size=${14} cls="dim" /><span class="name grow">${name}</span><small>${day(at)}</small></div>${data.text && html`<div class="dim">${data.text}</div>`}</a>
     ${mayRule(project) && html`<button class="tool" title="Remove this link" aria-label=${`Remove the link ${name}`} onClick=${remove}><${Icon} name="x" size=${14} /></button>`}</div>`;
 })}</div>`;
 
@@ -45,7 +45,7 @@ export function Pages({ project }) {
   const here = (useData(`projects/${project.id}/screens`, project.id, ['screens']).data || []).filter((one) => !one.standard);
   const gone = useData(`projects/${project.id}/removed-screens`, project.id, ['screens']).data || [];
   const keeper = (one) => project.team.find((who) => who.id === one.settings.kept_by)?.name;
-  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Pages</h2><p class="dim" style="margin-bottom:6px">The agents make these, keep them true and remove them. Tell the orchestrator what you want to see, and which agent keeps it. A page that was removed can come back.</p>
+  return html`<section><h2 style="margin-bottom:6px">Pages</h2><p class="dim" style="margin-bottom:6px">The agents make these, keep them true and remove them. Tell the orchestrator what you want to see, and which agent keeps it. A page that was removed can come back.</p>
     ${here.map((one) => html`<a class="row" key=${one.id} style="padding:5px 0" href=${`/p/${project.id}/screens/${one.id}`}><${Icon} name=${one.settings.icon || KIND_ICON[one.kind]} size=${15} cls="dim" /><b>${one.title}</b><span class="dim cut grow">${keeper(one) ? `Kept by ${keeper(one)}${one.settings.changes ? `: ${one.settings.changes}` : ''}` : 'No agent keeps this one'}</span></a>`)}
     ${gone.map((one) => html`<div class="row" key=${one.id} style="padding:5px 0"><${Icon} name="x" size=${15} cls="faint" /><span class="faint cut grow">${one.title}, removed ${day(one.removed)}</span><button type="button" class="btn quiet" aria-label=${`Bring back ${one.title}`} onClick=${() => act('POST', `projects/${project.id}/removed-screens/${one.id}`)}>Bring back</button></div>`)}</section>`;
 }
