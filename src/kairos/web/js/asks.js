@@ -108,7 +108,8 @@ export function useDeck(asks, answered, looking = true) {
 
 // One question at a time, and all of them in a list. `names`: of the projects, where the page shows more than one.
 // `news`: what is only to be seen. `answered`: the answers on their way. `asked`: the one the address names.
-export function Cards({ hold, news, answered, names = {}, owner, asked }) {
+// `children`: what else waits, between the question and the news.
+export function Cards({ hold, news, answered, names = {}, owner, asked, children }) {
   const [all, setAll] = useState(false);
   const box = useRef(null);
   const { list, at, shown, came } = hold;
@@ -137,12 +138,14 @@ export function Cards({ hold, news, answered, names = {}, owner, asked }) {
     ${!shown && !all && list.length > 0 && html`<p class="dim put-off">${list.length === 1 ? 'You put one question off' : `You put ${list.length} questions off`} for later. ${list.length === 1 ? 'It still waits' : 'They still wait'} for you.</p>`}
     ${all && html`<div class="every">${list.map((a) => html`<button key=${a.id} class="ask-line" aria-current=${a.id === shown?.id ? 'true' : undefined} onClick=${by(() => hold.choose(a))}><${Icon} name=${a.kind === 'permission' ? 'lock' : 'hand'} cls="c-bronze" /><span><b>${a.question}</b><small>${[names[a.project], a.ticket, a.holds > 0 && waits(a.holds), ago(a.at), later.has(a.id) && 'put off for later'].filter(Boolean).join(' · ')}</small></span></button>`)}</div>`}
     ${shown && !all && html`<${Ask} key=${shown.id} ask=${shown} where=${names[shown.project]} next=${by(hold.next)} came=${came} more=${waiting.length > 0} owner=${owner} />`}
+    ${children}
     <${News} news=${news} names=${names} />
     ${ways.length > 0 && html`<section class="apart"><h2>Your answers</h2>${ways.map((a) => html`<${Way} key=${a.id} a=${a} where=${names[a.project]} owner=${owner} />`)}</section>`}
   </div>`;
 }
 
-function focusOn(box, what) {
+// Brings a card into view, from its top when it is a tall one, with the keyboard on it.
+export function focusOn(box, what) {
   const card = box?.querySelector(what);
   if (!card) return;
   card.focus({ preventScroll: true });

@@ -56,6 +56,6 @@ def test_a_machine_card_says_its_places_and_what_it_offers_outside_itself(
     store: object, project: str, tmp_path: Path, chromium: Chromium
 ) -> None:
     floor_sessions.hello(store, 'box', BOX)
-    with settings_page(store, tmp_path, chromium, path='/', ready='.machines') as page:
+    with settings_page(store, tmp_path, chromium, path='/settings', ready='.machines') as page:
         assert page.shows('5 places for sessions')
         assert page.shows("Also offers Claude's cloud, outside itself")

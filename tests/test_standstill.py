@@ -93,6 +93,8 @@ def test_the_home_page_names_it_for_the_owner(
     stands(hub.store, now())
     (shown,) = hub.web.get('/api/overview').json()['projects']
     assert shown['standstill']['text'] == told(hub.store)[0]['text']
+    # The page takes the name away by these words (web/js/stands.js): it stands above them already.
+    assert shown['standstill']['text'].startswith('Thing has stood still since ')
 
 
 @needs_chromium
@@ -102,8 +104,11 @@ def test_the_home_page_shows_the_standstill(browser: Callable[..., Browser]) -> 
     words = 'Thing has stood still since 10:08. 6 tickets wait for T-1, which waits for your answer.'
     overview['projects'][0]['standstill'] = {'since': 0, 'text': words, 'at': 0, 'id': 'one'}
     page.js(f'window.load({json.dumps(overview)})')
-    page.wait('!!document.querySelector(".standstill")')
-    assert page.js('document.querySelector(".standstill").innerText') == words
+    page.wait('!!document.querySelector(".proj .says")')
+    assert page.js('document.querySelector(".says").textContent') == words.replace(
+        'Thing has stood still', 'Stands still'
+    )
+    assert page.js('document.querySelector("h1").textContent') == 'Thing stands still'
 
 
 def test_nothing_is_said_while_an_agent_works(store: Store, project: str) -> None:

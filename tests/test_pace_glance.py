@@ -66,6 +66,7 @@ def test_finished_this_week_counts_the_last_seven_days_only(
     at[0] = MONDAY + 9 * DAY  # T-1 was eight days ago: done, but not this week
     result = glance(store)
     assert (result['done'], result['finished_week']) == (2, 1)
+    assert result['finished_days'] == [0, 0, 0, 1, 0, 0, 0]  # the day of T-2; the last one ends now
 
 
 def test_the_backlog_change_counts_what_enters_and_leaves_it(

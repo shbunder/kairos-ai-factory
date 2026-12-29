@@ -39,7 +39,7 @@ export const labelOf = (machines, machine, agent) => {
 // the factory's tools, so it never runs in a place outside its machine.
 export const HORAE_DEFAULT = 'Kairos picks one that is on and takes the project';
 
-// The first page's words for the sessions at work in a place outside their machine, now: '' when none is. Each
+// The settings' words for the sessions at work in a place outside their machine, now: '' when none is. Each
 // place is named once, as the session shows it, without the machine it goes through. `room`: how many the owner
 // lets work there at once, said beside the count when it is known.
 export const outsideWords = (sessions, room) => {

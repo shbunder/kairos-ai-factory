@@ -1,5 +1,5 @@
 """The Claude plan shows once for each account, with the machines that use it named beside it. The machine
-cards say nothing of the plan. On the home page and in the settings alike. Each card fits at 1440, 1000, 390
+cards say nothing of the plan. In the settings. Each card fits at 1440, 1000, 390
 and 320 pixels, light and dark. The overview is made as the hub makes it: the plans come from `plans_of`."""
 
 import json
@@ -153,7 +153,7 @@ def _fits(cards: list[dict[str, Any]]) -> None:
         assert card['inside'] and card['inRow'], card
 
 
-PATHS = ['/', '/settings']
+PATHS = ['/settings']
 
 
 @needs_chromium
@@ -225,7 +225,7 @@ def test_the_newest_reading_of_a_machine_on_is_the_one_shown(
     height: int,
     theme: str,
 ) -> None:
-    cards = _open(monkeypatch, browser, NEWEST_ON, width, theme, '/')
+    cards = _open(monkeypatch, browser, NEWEST_ON, width, theme, '/settings')
     (plan,) = _plans_only(cards)
     assert '30%' in plan['text'] and '80%' not in plan['text'], plan
 
@@ -240,7 +240,7 @@ def test_an_off_machine_does_not_bring_numbers_forward(
     height: int,
     theme: str,
 ) -> None:
-    cards = _open(monkeypatch, browser, OLD_OFF_BEHIND, width, theme, '/')
+    cards = _open(monkeypatch, browser, OLD_OFF_BEHIND, width, theme, '/settings')
     (plan,) = _plans_only(cards)
     assert '30%' in plan['text'] and '80%' not in plan['text'], plan
 
@@ -255,6 +255,24 @@ def test_when_all_are_off_the_plan_says_from_when_its_numbers_are(
     height: int,
     theme: str,
 ) -> None:
-    cards = _open(monkeypatch, browser, ALL_OFF, width, theme, '/')
+    cards = _open(monkeypatch, browser, ALL_OFF, width, theme, '/settings')
     (plan,) = _plans_only(cards)
     assert '60%' in plan['text'] and 'from' in plan['text'].lower(), plan
+
+
+@needs_chromium
+def test_the_settings_say_how_many_work_outside_the_machines(
+    monkeypatch: pytest.MonkeyPatch,
+    browser: Callable[..., Browser],  # noqa: F811
+) -> None:
+    one = {'id': 's', 'project': None, 'state': 'working', 'ours': 0, 'machine': ''}
+    away = {**one, 'place': "Claude's cloud, through Server"}
+    given = SHARED | {'sessions': [away, {**one, 'place': ''}], 'outside_places': 4}
+    pages: list[Browser] = []
+
+    def keep(*size: Any) -> Browser:
+        pages.append(browser(*size))
+        return pages[-1]
+
+    _open(monkeypatch, keep, given, 1440, 'light', '/settings')
+    assert "1 session is in Claude's cloud, of 4 at once." in pages[0].js('document.body.innerText')

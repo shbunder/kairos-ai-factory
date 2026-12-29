@@ -18,7 +18,7 @@ PAGE = """<!doctype html><html lang="en" data-theme="light"><head><meta charset=
 <body><div id="app"></div>
 <script>
 localStorage.setItem('kairos.look', __LOOK__);
-history.replaceState({}, '', '/');
+history.replaceState({}, '', '/settings');
 const overview = __OVERVIEW__;
 window.fetch = async (url) => {
   const body = String(url).includes('overview') ? overview : [];
