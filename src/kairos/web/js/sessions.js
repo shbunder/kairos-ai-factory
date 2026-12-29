@@ -112,10 +112,11 @@ function Session({ id, project, overview, ask }) {
   // With the orchestrator there is one place to talk: the chat. This page shows what it did.
   const lead = s.lead_of !== null && project.team.find((one) => one.lead);
   const who = s.who.name;
+  const off = dotOf(s, overview.machines) === 'off'; // still live, on a machine that is off: not at work now
   const machine = overview.machines.find((m) => m.id === s.machine);
   return html`<div class="head toolbar sess-head">
       <div class="grow" style="min-width:0"><h1 class="b"><span class="cut">${s.about || s.called}</span></h1>
-        <p class="dim">${who}${s.ticket ? html` on <a class="chip mono" href=${`/p/${project.id}/board/${s.ticket}`}>${s.ticket}</a>` : `, ${DOING(s)}`}, ${over ? lasted(s.started, s.updated).toLowerCase() : span(Date.now() / 1000 - s.started)}${s.place ? `, ${s.place}` : machine ? `, ${machine.name}` : ''}${s.state === 'waiting' ? html`, <span class="c-bronze">${stateWord(s, overview.machines)}${s.waiting ? `: ${s.waiting}` : ''}</span>` : over || s.state !== 'working' ? `, ${stateWord(s, overview.machines).toLowerCase()}` : ''}</p></div>
+        <p class="dim">${who}${s.ticket ? html` on <a class="chip mono" href=${`/p/${project.id}/board/${s.ticket}`}>${s.ticket}</a>` : `, ${DOING(s)}`}, ${over ? lasted(s.started, s.updated).toLowerCase() : span(Date.now() / 1000 - s.started)}${s.place ? `, ${s.place}` : machine ? `, ${machine.name}` : ''}${s.state === 'waiting' ? html`, <span class="c-bronze">${stateWord(s, overview.machines)}${s.waiting ? `: ${s.waiting}` : ''}</span>` : over || s.state !== 'working' || off ? `, ${off ? stateWord(s, overview.machines) : stateWord(s, overview.machines).toLowerCase()}` : ''}</p></div>
       <${Open} s=${s} />
       ${speaks && !over && html`<button class="btn quiet stop" disabled=${stopping} onClick=${async () => { setStopping(true); if (!(await act('POST', `sessions/${id}/stop`))) setStopping(false); }}>${stopping ? 'Stopping' : 'Stop'}</button>`}
     </div>
@@ -133,7 +134,7 @@ function Session({ id, project, overview, ask }) {
       ${s.state === 'failed' && s.waiting && html`<div class="trouble-line">${s.waiting}</div>`}
       ${s.state === 'failed' && s.todo && html`<p class="dim">${s.todo}</p>`}
       ${s.state === 'failed' && s.retry && mayRule(project) && html`<div class="row" style="padding:8px 0"><button class="btn quiet" onClick=${async () => { const one = await act('POST', `sessions/${id}/retry`); if (one) go(`/p/${project.id}/sessions/${one.id}`); }}><${Icon} name="refresh-cw" size=${13} />Try again</button></div>`}
-      ${s.state === 'working' && html`<p class="dim writing"><${Wave} large=${false} />Writing</p>`}
+      ${s.state === 'working' && !off && html`<p class="dim writing"><${Wave} large=${false} />Writing</p>`}
     </div>
     ${speaks && lead && html`<div class="row" style="padding:12px 16px"><a class="btn" href=${withChat(`/p/${project.id}/sessions/${id}`, true)}><${Icon} name="message-square" size=${14} />Talk to ${lead.name}</a></div>`}
     ${speaks && s.lead_of === null && (!over || (mayRule(project) && !s.schedule)) && html`<${Say} where=${`${overview.me.id} sessions/${id}`} hint=${over ? 'Say something to wake it up again' : 'Say something to this session'} onSay=${async (text) => { atEnd.current = true; const ok = await act('POST', `sessions/${id}/say`, { text }); again(); return ok; }} />`}`;
