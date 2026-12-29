@@ -106,7 +106,7 @@ body { background: var(--lowest); overflow: hidden; }
 .way .wire { left: 0; right: 0; height: 1px; background: var(--line); } .way .behind { left: 0; height: 3px; border-radius: 2px; background: var(--faint); }
 .way .stone { width: 16px; height: 12px; } .way .wave { width: calc(100% / var(--steps) - 6px); max-width: 54px; }
 .back { display: inline-block; width: 3px; height: 18px; border-radius: 1px; background: var(--trouble); }
-.step-names { display: grid; grid-template-columns: repeat(var(--steps), minmax(0, 1fr)); padding-left: 6px; margin-right: -6px; white-space: nowrap; } .step-names > span { overflow: hidden; text-overflow: ellipsis; padding-right: 4px; }
+.step-names { display: grid; grid-template-columns: repeat(var(--steps), minmax(0, 1fr)); padding-left: 6px; margin-right: -6px; white-space: nowrap; } .step-names > span { overflow: hidden; text-overflow: ellipsis; padding-right: 2px; }
 .day-wall { display: flex; justify-content: space-between; } .day { display: flex; flex-direction: column; align-items: center; width: 34px; border-radius: 6px; }
 .day .pile { display: flex; flex-wrap: wrap-reverse; align-content: flex-start; gap: 2px; width: 34px; height: 96px; } .day .name { padding-top: 6px; white-space: nowrap; color: var(--dim); } .day.on .name { color: var(--text); font-weight: 600; } .day:hover .name { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .wave { animation: none; } }
