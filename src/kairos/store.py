@@ -245,6 +245,12 @@ GROWN = (
     ('asks', 'pictures', "TEXT NOT NULL DEFAULT '[]'"),
     ('asks', 'pictures_of', "TEXT NOT NULL DEFAULT ''"),
     ('asks', 'pictures_seen', "TEXT NOT NULL DEFAULT ''"),
+    # A yes that a step of a ticket's phase waits for (floor/yes.py): that step, as its state and its place,
+    # and whom the step names: '' is the owner. `pictures_of` is the commit it is about.
+    ('asks', 'of_step', "TEXT NOT NULL DEFAULT ''"),
+    ('asks', 'asked', "TEXT NOT NULL DEFAULT ''"),
+    # What an agent handed in with its result for a person to look at: as those of a question.
+    ('results', 'pictures', "TEXT NOT NULL DEFAULT '[]'"),
     # Who said what in it: see spoken.py.
     ('messages', 'entries', "TEXT NOT NULL DEFAULT '[]'"),
     # What somebody said in it: see hearing.py.

@@ -400,11 +400,14 @@ def state_full(store: Store, project: str, settings: Row, state: str, key: str =
         return ''
     # A group counts once: its first ticket stands for it (tickets_group.py).
     here = store.all(
-        "SELECT key FROM tickets WHERE project = ? AND state = ? AND key != ? AND group_of IN ('', key)",
+        'SELECT key, state, phase_steps FROM tickets WHERE project = ? AND state = ? AND key != ?'
+        " AND group_of IN ('', key)",
         project,
         state,
         key,
     )
+    # One that waits for a person's yes takes nobody's place: that can last for days (KAI-378).
+    here = [row for row in here if (projects.step_at(settings, row)[1] or {}).get('kind') != 'person']
     if len(here) < most:
         return ''
     title = next(s['title'] for s in settings['states'] if s['id'] == state)

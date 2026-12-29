@@ -230,7 +230,9 @@ def _machines_off(store: Store, here: Scene, every: list[Row], ticket: Row) -> C
     words = list(needs.of(here.settings, ticket))
     spec = projects.phase_of(here.settings, ticket['state'])
     step = projects.steps_of(spec)[phases._current(store, here.id, ticket, spec)] if spec else None
-    if step and step['kind'] != 'agent':
+    if step and step['kind'] == 'person':
+        return None  # no machine is waited for
+    if step and step['kind'] == 'command':
         words += [word for word in step.get('needs') or [] if word not in words]
     elif goes_outside(here, Wish(ticket, KAIROS, _role_for(here.settings, ticket))):
         return None
@@ -370,7 +372,7 @@ def _step_name(here: Scene, state: str, at: int) -> str:
     spec = projects.phase_of(here.settings, state) or {}
     steps = projects.steps_of(spec) if spec else []
     step = steps[min(at, len(steps) - 1)] if steps else {}
-    return str(step.get('command') or 'of its agent')
+    return 'of a person' if step.get('kind') == 'person' else str(step.get('command') or 'of its agent')
 
 
 def _moment(at: float) -> str:

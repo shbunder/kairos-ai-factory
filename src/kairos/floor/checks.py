@@ -8,8 +8,8 @@ is told any of this: on the old rules the agents run the check themselves, as th
 no fourth review starts by itself is the rule of the third failure (`phases.SENT_BACK`).
 """
 
-from kairos import projects, tickets
-from kairos.floor import commands
+from kairos import pictures, projects, tickets
+from kairos.floor import commands, yes
 from kairos.floor.shared import _cut_to
 from kairos.floor.words import _judges
 from kairos.store import Row, Store
@@ -25,8 +25,22 @@ def told(store: Store, project: Row, ticket: Row, role: str) -> str:
         return ''
     if _judges(settings, ticket, role):
         parts = [_for_reviewer(store, ticket), _last_review(store, ticket, settings)]
-        return '\n\n'.join(part for part in parts if part)
-    return _for_builder(settings, ticket) if role in tickets.builder_roles(settings) else ''
+    else:
+        parts = [_for_builder(settings, ticket) if role in tickets.builder_roles(settings) else '']
+    parts.append(_for_a_look(store, settings, ticket))
+    return '\n\n'.join(part for part in parts if part)
+
+
+def _for_a_look(store: Store, settings: Row, ticket: Row) -> str:
+    """A person is asked after this agent how it looks: the question shows the pictures this one hands in."""
+    step = projects.look_after(settings, ticket)
+    if step is None:
+        return ''
+    return (
+        f'After you, {yes.named(store, step["who"])} is asked how it looks. Hand in one to {pictures.MOST}'
+        ' pictures of the commit you pushed, in `pictures` of `finish`: put each in first with the address of'
+        ' `upload_address`. Without one your success is refused, unless there are pictures of that commit.'
+    )
 
 
 def _for_builder(settings: Row, ticket: Row) -> str:
