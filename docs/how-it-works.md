@@ -190,6 +190,8 @@ Each time a place is free, Kairos goes through these steps in order, and the fir
    `docker`, goes to a machine that has it. So does a ticket of which two sessions there failed before
    they began (`CLOUD_TRIES`, `failed_outside`), and one that will need the owner's look (`look` of the ticket):
    a session outside cannot ask, or hand in pictures. The first question about a look sets that on its ticket.
+   So does a ticket whose needs have the word `machine`, the builder's and the reviewer's alike: its workers must
+   ask the owner, and a session outside cannot. It waits for a machine when all are full, and says so.
 5. **Outside first.** Every other builder and reviewer goes to a place outside the machines, such as Claude's cloud,
    while it has a free place.
 6. **Then a machine, at once.** When that place is full, or no machine that is on offers it, a machine with a free
@@ -216,7 +218,10 @@ places there are taken.*
 
 **Needs** are plain words: a system (`linux`, `macos`) or a program on the path (`xcodebuild`). An area of the
 project can have needs, and its tickets take them over. A machine only looks for a program and never runs it
-(`src/kairos/needs.py`). A new word reaches the machines in the answer to their next report. The owner is asked about
+(`src/kairos/needs.py`). Two words name no program: `any`, which stands alone and says any machine, and `machine`,
+which may stand beside others and says a machine of the factory, whichever, never a place outside them. No machine
+is asked for either, and the owner is never asked about them; Kairos does not guess `machine` from the words of a
+ticket. A new word reaches the machines in the answer to their next report. The owner is asked about
 a need that no machine has only when every machine that is on has answered for it; until then the ticket says that
 the machines are being asked. A session whose machine lacks a program ends without a failed start, and its ticket goes
 on to a machine that has it: Kairos starts it there by itself, where it starts the project's work. Where a Mac and a

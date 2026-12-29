@@ -577,7 +577,7 @@ def lacks(store: Store, who: Who, program: str, why: str = '') -> None:
     needs.check([program])
     settings = projects.get(store, project)['settings']
     ticket = tickets.get(store, project, key)
-    own = list(dict.fromkeys([*needs.of(settings, ticket), program]))
+    own = [w for w in dict.fromkeys([*needs.said_of(settings, ticket), program]) if w != needs.ANY]
     needs.check(own)
     machine = one_machine(store, one['machine'])
     if program in needs.of(settings, ticket):  # the machine was given the ticket for it: its report was wrong
