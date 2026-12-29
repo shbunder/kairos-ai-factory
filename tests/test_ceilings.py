@@ -442,6 +442,7 @@ def test_an_answer_at_the_ceiling_reaches_the_session_that_has_the_ticket_now(
     ready(store)
     id = floor_sessions.start(store, OWNER, project, 'T-1')['id']
     ask = asks.add(store, Who('agent', 'builder', project, id), project, 'Ship it?', session=id)
+    store.set('asks', {'id': ask['id']}, ticket='T-2')  # about another ticket: it does not hold T-1 (KAI-401)
     floor_sessions.end(store, id, 'ended')
     had(store, 4 if role == 'builder' else 5)
     there = floor_sessions.start(

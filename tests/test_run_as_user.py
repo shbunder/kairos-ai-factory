@@ -43,7 +43,7 @@ def test_the_hub_passes_the_word_of_a_runner_under_its_own_user_to_everybody() -
 def test_the_page_has_a_sentence_for_the_word_user() -> None:
     from pathlib import Path
 
-    home = (Path(__file__).parent.parent / 'src/kairos/web/js/home.js').read_text()
+    home = (Path(__file__).parent.parent / 'src/kairos/web/js/machines.js').read_text()
     assert "user: '" in home or 'user: "' in home
     assert 'a Linux user of its own' in home
     assert 'not as the owner' in home

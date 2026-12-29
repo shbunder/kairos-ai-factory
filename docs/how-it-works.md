@@ -137,6 +137,21 @@ it says so and waits for a tap. When no session waits for an answer any more, th
 owner presses *Put away*; the question and its answer stay in the project's history.
 Where another device still shows that card, it says that it was put away and waits for a tap, as every ended question does.
 
+**An open question holds its ticket, and the last answer frees it** (`src/kairos/holds.py`). While a question to the
+owner about a ticket is open and no session has that ticket, Kairos starts no session on it, by itself or with
+`start_session`, wakes none that is over, and starts no command of its phase; the board names the question by its
+number. When the last such question is answered, the ticket is free for whoever is next, and nobody has to touch it. A
+session at work, or waiting for its own answer, has the ticket and goes on as before, and so does a command that runs.
+A question about a look holds in the same way, so no review starts before the answer. News that only wants *Seen* holds
+nothing. What Kairos itself asks, such as the yes to a landing or *Go on* for a ticket at its most, holds only what its
+own rule says.
+
+So a question is enough, and a person's name on a ticket is for something only that person can do. The orchestrator is
+refused when it puts a person's name on a ticket that a question holds. When every question about a ticket in the
+owner's name is answered, the orchestrator is told so once (`tell_named` in `src/kairos/floor/board.py`): Kairos never
+takes the name off by itself. The orchestrator may then take it off, but only a name that a session put there; one that
+a person put there only a person takes off (`may_take_off`).
+
 **A question about a look** (`look` of `ask_owner`) has one to four pictures, each at most 1 MB, with a name and a sentence
 for who cannot see it; without one it is refused (`src/kairos/pictures.py`). A session puts a picture in with
 `upload_address`, as it does for a page. The answers are always *Looks good*, or *Change something* with words. The
@@ -151,8 +166,9 @@ spelling of the name (`RULES` in `src/kairos/docs.py`).
 ## Where work runs
 
 Kairos picks the machine of every session. Only the owner asks for one, and only when starting a session by hand.
-**The owner divides the work over the projects**, 100% in all (`src/kairos/shares.py`), on the home page: a line
-on the bar changes the two projects beside it, and the number in a project's row moves the others in proportion. A
+**The owner divides the work over the projects**, 100% in all (`src/kairos/shares.py`), on the pillar of the home
+page: a joint, dragged or moved with the arrow keys, changes the two projects beside it, and the - and + of a part move
+the others in proportion. *Pause* in the opened row of a project brings it to 0%. A
 free place goes to the project furthest below its share; one with no work that fits leaves it to the others. A
 project at 0% is paused: nothing starts there by itself until *Resume* gives it an equal part.
 What a project used is what its sessions cost, halved for every three days since. A session that began before 23
@@ -229,16 +245,31 @@ is after the builder hands in its result. Kairos moves it only by the steps of i
 old rules, until its change-over, keeps the agents' own moves as they were: the agent moves its ticket, and its role
 text says so (`src/kairos/roles/old_rules/`, KAI-337). Kairos then starts no second builder on it by itself:
 the owner or the orchestrator does (`_left_undone`, `src/kairos/floor/rules.py`).
-The first page says how many sessions work in a place outside a machine now, and how many may at once, beside the
-count of those at work.
+The settings say, under the machines, how many sessions work in a place outside a machine now, and how many may at
+once.
 
-## Yesterday, on the first page
+## The home page
 
-The owner's first page shows, for each project, what the day before brought (`src/kairos/summary.py`): the tickets that
-landed, what was decided without the owner and by whom, what failed and why, and what waits for the owner now. It is
-read from the hub's own records each time; no model writes it, and nothing is sent. A day runs from midnight to midnight
-by the clock of the hub. A ticket that failed stands once, with its last reason; a session somebody stopped is not a
-failure. Of each kind the first five are shown, with how many there were.
+It answers two questions: does everything move, and does something wait for you. Every word on it comes from plain code
+in the page and the hub's own records; no model writes any (`src/kairos/web/js/stands.js`).
+
+- **The headline** is the first of these that holds: what waits for you (a question, or an open ticket given to you),
+  what stands still, who is at work, nothing. *Answer* opens the questions under it, one card
+  at a time, and names those tickets. News that only wants *Seen* does not count; it stands under the questions, and
+  behind *News* when there are none.
+- **A row for each project** has one sentence that says how it stands (a standstill with its cause, below), and then the
+  open tickets, who is at work and what is for you. It opens in its place and shows the rest. A paused project is one
+  line at the end.
+- **The pillar** divides the compute, see *Where work runs*. It is there for the owner of two projects or more.
+
+**Yesterday.** The small line says how many tickets were finished the day before and how many failed. It opens to a line
+for each project, which leads to *What happened* of that project. There stands, for the owner, all that the day brought
+(`src/kairos/summary.py`): the tickets that landed, what was decided without the owner and by whom, what failed and why,
+and what waits for the owner now. It is read from the hub's own records each time, and nothing is sent. A day runs from
+midnight to midnight by the clock of the hub. A ticket that failed stands once, with its last reason; a session somebody
+stopped is not a failure.
+
+The machines and the Claude plans stand in the settings, for whoever may see them.
 
 ## Starting a session
 
@@ -408,8 +439,8 @@ names a branch the line may move (`src/kairos/schedule.py`, `src/kairos/floor/co
   passed (`starts` `new`): the branch's commit, as the machines last saw it, is not the commit of the line's last run
   that passed. Nothing is run for a commit that passed already. A line at its time is done once, however late.
 - **Its place**: from its start for its minutes, a command line keeps a place on its machine. No Claude session starts
-  there in that time that would take the place, and a ticket that would take it waits and says why. The home page
-  shows on each machine the hours that the command lines of every project keep there, and the schedule of a project
+  there in that time that would take the place, and a ticket that would take it waits and says why. The settings
+  show on each machine the hours that the command lines of every project keep there, and the schedule of a project
   shows the hours its own lines keep; a line that waits for a place says so.
 - **The result**: each run shows when it started, how long it took, on which machine, and whether it passed; a run that
   failed says what its last lines were. A run that fails, or reaches its minutes, becomes one finding of the line, with
@@ -671,6 +702,7 @@ A project with open tickets, and nothing at work or asked of the owner, says on 
 | Where a session goes | `src/kairos/floor/place.py`, `src/kairos/needs.py` |
 | What the orchestrator hears | `src/kairos/spoken.py`, `src/kairos/floor/orchestrator.py`, `src/kairos/hearing.py` |
 | Limits on sessions | `src/kairos/floor/ceilings.py`, `src/kairos/floor/handout.py` |
+| What an open question holds | `src/kairos/holds.py` |
 | What the card of a question shows | `src/kairos/asks.py`, `src/kairos/pictures.py`, `src/kairos/floor/cards.py`, `src/kairos/web/js/asks.js` |
 | Who may do what | `src/kairos/who.py`, `src/kairos/docs.py` |
 | What a session gets | `src/kairos/runner/config.py`, `src/kairos/runner/workspace.py` |

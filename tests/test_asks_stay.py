@@ -24,7 +24,7 @@ from kairos.hub import WEB
 STAYS = WEB / 'js' / 'stays.js'
 HARNESS = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="web/app.css"></head>
+<link rel="stylesheet" href="web/sdk.css"><link rel="stylesheet" href="web/app.css"></head>
 <body><div id="app"></div><div id="probe"></div>
 <script type="module">
 import { render, html } from './web/js/lib.js';
@@ -243,6 +243,12 @@ class Browser:
             assert time.time() < deadline, f'never true: {expression}'
             time.sleep(0.05)
 
+    def questions(self, overview: dict[str, Any]) -> None:
+        """Draws the home page with this overview, and opens the questions on it."""
+        self.js(f'window.load({json.dumps(overview)})')
+        self.wait('document.querySelector(".answer")')
+        self.js('document.querySelector(".answer[aria-expanded=false]")?.click()')
+
     def card(self) -> str:
         """The one question that is shown."""
         return 'document.querySelector(".deck > article.ask")'
@@ -316,7 +322,7 @@ def test_tapping_an_answer_keeps_the_card_in_place(
     browser: Callable[..., Browser], width: int, height: int, theme: str
 ) -> None:
     page = browser(width, height, theme)
-    page.js(f'window.load({json.dumps(_overview(_five()))})')
+    page.questions(_overview(_five()))
     page.wait(page.card())
     box = f'{page.card()}.getBoundingClientRect()'
     before = page.js(f'[{box}.top, {box}.height]')
@@ -344,7 +350,7 @@ def test_tapping_an_answer_keeps_the_card_in_place(
 @needs_chromium
 def test_a_heard_answer_keeps_its_height_and_says_so(browser: Callable[..., Browser]) -> None:
     page = browser(390, 844)
-    page.js(f'window.load({json.dumps(_overview(_five()))})')
+    page.questions(_overview(_five()))
     page.wait(page.card())
     page.js('window.moveToWay("ask-1", "Use two")')
     page.wait(f'{page.card()}.querySelector(".onway")')
@@ -358,7 +364,7 @@ def test_a_heard_answer_keeps_its_height_and_says_so(browser: Callable[..., Brow
 @needs_chromium
 def test_a_question_that_ended_says_so_and_waits_for_a_tap(browser: Callable[..., Browser]) -> None:
     page = browser(390, 844)
-    page.js(f'window.load({json.dumps(_overview(_five()[:2]))})')
+    page.questions(_overview(_five()[:2]))
     page.wait(page.card())
     page.js('window.takeAway("ask-1")')
     page.wait(f'{page.card()}.querySelector(".onway")?.textContent.includes("This question has ended")')
@@ -376,7 +382,7 @@ def test_a_question_that_ended_says_so_and_waits_for_a_tap(browser: Callable[...
 @needs_chromium
 def test_a_tap_just_after_the_card_changed_is_not_for_the_new_one(browser: Callable[..., Browser]) -> None:
     page = browser(390, 844)
-    page.js(f'window.load({json.dumps(_overview(_five()[:2]))})')
+    page.questions(_overview(_five()[:2]))
     page.wait(page.card())
     # Later, and at once a tap on an answer of the card that came up: it was still on its way.
     page.js(f"""(async () => {{ {page.button('Later')}.click();
@@ -393,7 +399,7 @@ def test_later_leaves_the_question_open_and_all_of_them_are_in_a_list(
     browser: Callable[..., Browser],
 ) -> None:
     page = browser(390, 844)
-    page.js(f'window.load({json.dumps(_overview(_five()[:2]))})')
+    page.questions(_overview(_five()[:2]))
     page.wait(page.card())
     page.tap(page.button('Later'))
     page.wait(f'{page.card()}.dataset.ask === "ask-2"')
@@ -412,7 +418,7 @@ def test_a_tap_before_the_list_is_painted_still_takes_the_keyboard_to_the_card(
     browser: Callable[..., Browser],
 ) -> None:
     page = browser(390, 844)
-    page.js(f'window.load({json.dumps(_overview(_five()[:2]))})')
+    page.questions(_overview(_five()[:2]))
     page.wait(page.card())
     page.js(f"""(async () => {{ {page.button('Show all')}.click();
       for (let i = 0; i < 50 && !document.querySelector('.ask-line'); i++) await Promise.resolve();
@@ -424,7 +430,7 @@ def test_a_tap_before_the_list_is_painted_still_takes_the_keyboard_to_the_card(
 @needs_chromium
 def test_a_refused_answer_is_not_shown_as_given(browser: Callable[..., Browser]) -> None:
     page = browser(390, 844)
-    page.js(f'window.load({json.dumps(_overview(_five()))})')
+    page.questions(_overview(_five()))
     page.wait(page.card())
     page.js('window.refuse = true')
     page.js(f'{page.card()}.querySelectorAll("button.opt")[1].click()')
@@ -445,7 +451,7 @@ def test_the_keyboard_keeps_its_place_on_the_answer(
     browser: Callable[..., Browser], width: int, height: int
 ) -> None:
     page = browser(width, height)
-    page.js(f'window.load({json.dumps(_overview(_five()))})')
+    page.questions(_overview(_five()))
     page.wait(page.card())
     page.js(f'{page.card()}.querySelectorAll("button.opt")[0].focus()')
     page.press_enter()
@@ -460,7 +466,7 @@ def test_the_keyboard_keeps_its_place_on_the_answer(
 @needs_chromium
 def test_new_questions_move_nothing_on_the_card_that_is_shown(browser: Callable[..., Browser]) -> None:
     page = browser(390, 844)
-    page.js(f'window.load({json.dumps(_overview(_five()[:1]))})')
+    page.questions(_overview(_five()[:1]))
     page.wait(page.card())
     top = f'{page.card()}.querySelector("button.opt").getBoundingClientRect().top'
     before = page.js(top)
@@ -482,7 +488,7 @@ def test_the_question_title_wraps_in_the_css() -> None:
 def test_a_long_unbroken_title_wraps_inside_its_card(browser: Callable[..., Browser], theme: str) -> None:
     page = browser(390, 844, theme)
     long = 'Q' * 115 + ' Is the longest question that the card allows, one line, read well enough on a phone?'
-    page.js(f'window.load({json.dumps(_overview([_ask(1, question=long), _ask(2)]))})')
+    page.questions(_overview([_ask(1, question=long), _ask(2)]))
     page.wait(page.card())
     inside = page.js(
         f'(() => {{ const a = {page.card()};'
@@ -497,7 +503,7 @@ def test_only_an_answer_no_session_waits_for_can_be_put_away(browser: Callable[.
     page = browser()
     kept = _ask(1, answer='Use two', on_its_way=True, nobody=True, waits='', ticket=None)
     going = _ask(2, answer='Use one', on_its_way=True, nobody=False, waits='it waits for its machine')
-    page.js(f'window.load({json.dumps(_overview([_ask(3)], [kept, going]))})')
+    page.questions(_overview([_ask(3)], [kept, going]))
     page.wait('document.querySelectorAll(".way").length === 2')
     said = page.js("""[...document.querySelectorAll('.way')].map((one) => [
       one.querySelector('.onway').textContent.trim(), one.querySelector('button')?.textContent ?? null])""")

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
-from kairos import crew, hearing, projects, tickets
+from kairos import crew, hearing, holds, projects, tickets
 from kairos.errors import Refused
 from kairos.floor.machines import machines, one_machine
 from kairos.floor.shared import AT_WORK, DAY
@@ -197,6 +197,11 @@ class Scene:
     @cached_property
     def at_ceiling(self) -> dict[str, int]:
         return tickets.at_ceiling(self.store, self.id)
+
+    @cached_property
+    def asked(self) -> dict[str, list[int]]:
+        """The tickets that an open question to the owner holds, with its numbers."""
+        return holds.holding(self.store, self.id)
 
     @cached_property
     def day_full(self) -> str:

@@ -1,7 +1,7 @@
 // The frame: the bar with pages, the conversation, the palette, and which page shows.
-import { hue } from './pie.js';
+import { hue } from './pillar.js';
 import { html, render, useState, useEffect, useMemo, useRef, Icon, Helmet, MACHINE, useData, useAddress, call, go, listen, onSignedOut, remembered, toast, Problem, mayRule, atWork } from './lib.js';
-import { Home } from './home.js';
+import { Home, planOf } from './home.js';
 import { Talos } from './talos.js';
 import { Board, Happened } from './board.js';
 import { Sessions } from './sessions.js';
@@ -16,6 +16,7 @@ import { isNewer } from './version.js';
 import { useNew, noticeHere } from './told.js';
 import { pushOn, held } from './push.js';
 import { Bar, PAGES } from './bar.js';
+import { Yesterday } from './yesterday.js';
 import { Cards, useDeck } from './asks.js';
 
 
@@ -59,7 +60,7 @@ function Toast() {
 
 function Activity({ project }) {
   const { data, error } = useData(`projects/${project.id}/activity`, project.id, ['activity']);
-  return html`<div class="head"><h1>What happened</h1></div><div class="scroll"><div class="page" style="max-width:820px">${data ? html`<${Happened} list=${data} keys base=${`/p/${project.id}`} />` : html`<${Problem} error=${error} />`}</div></div>`;
+  return html`<div class="head"><h1>What happened</h1></div><div class="scroll"><div class="page" style="max-width:820px">${mayRule(project) && html`<${Yesterday} project=${project} />`}${data ? html`<${Happened} list=${data} keys base=${`/p/${project.id}`} />` : html`<${Problem} error=${error} />`}</div></div>`;
 }
 
 // `asked`: the question the address names, as a notice on a phone does (push.py). It is opened and brought into view.
@@ -146,7 +147,7 @@ function App() {
   const page = !inProject ? (at[0] === 'settings' ? html`<${Settings} overview=${overview} look=${look} setLook=${setLook} />` : html`<${Home} overview=${overview} />`)
     : !project ? html`<${Problem} error=${new Error(`There is no project ${id}.`)} />`
     : { board: html`<${Board} key=${id} ...${shared} />`, sessions: html`<${Sessions} ...${shared} asks=${open} />`, branches: html`<${Branches} ...${shared} />`, docs: html`<${Docs} key=${id} ...${shared} />`, decisions: html`<${Decisions} key=${id} project=${project} />`, activity: html`<${Activity} project=${project} />`, settings: mayRule(project) ? html`<${ProjectSettings} key=${id} project=${project} overview=${overview} refresh=${again} part=${part[0]} />` : html`<${Problem} error=${new Error('Only the owner changes the settings of a project.')} />`, screens: html`<${Screen} key=${part[0]} project=${project} id=${part[0]} />` }[at[2] || 'board'] || html`<${Problem} error=${new Error('There is no such page.')} />`;
-  const plan = overview.machines.filter((m) => m.on).flatMap((m) => m.report.plan || []).sort((a, b) => b.percent - a.percent)[0];
+  const plan = planOf(overview.machines);
   const working = sessions.filter((s) => atWork(s, overview.machines)).length;
   const key = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl ';
   const wanted = rules && orchestratorNow({ sessions: mine, asks, on: true }).state === 'waiting';
