@@ -147,6 +147,8 @@ def edit(
                 version=ticket['version'] + 1,
                 updated=now(),
             )
+            if ticket['group_of'] and ({'needs', 'area'} & chosen.keys()):
+                projects.one_machine_per_group(store, project, projects.get(store, project)['settings'])
             after = get(store, project, key)
             store.index(project, 'ticket', key, f'{key} {after["title"]}', _text(after))
             if not quiet:

@@ -240,3 +240,52 @@ def test_the_board_shows_the_group(store: Store, project: str) -> None:
     tickets_group.make(store, OWNER, 'thing', THREE)
     rows = {row['key']: row for row in tickets.board(store, OWNER, 'thing')}
     assert [rows[key]['group_of'] for key in THREE] == ['T-1'] * 3
+
+
+def test_a_group_waits_for_what_each_of_its_tickets_waits_for(store: Store, project: str) -> None:
+    _project(store, *THREE, 'X-1', 'X-2')
+    tickets_write.edit(store, OWNER, 'thing', 'T-3', blocked_by=['T-1'])  # within the group: built together
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    tickets_write.edit(store, OWNER, 'thing', 'T-2', blocked_by=['X-1'])  # added after the group was made
+    assert 'X-1' in _why(store, 'T-1')
+    assert 'T-1' not in tickets.open_blockers(store, 'thing', _ticket(store, 'T-1'))
+    with pytest.raises(Refused, match='X-1'):
+        sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
+    assert _states(store, *THREE) == ['ready'] * 3
+    tickets_move.move(store, OWNER, 'thing', 'X-1', 'done', 'Shown done elsewhere.')
+    sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
+    assert _states(store, *THREE) == ['building'] * 3
+
+
+def test_a_grouped_ticket_does_not_come_to_need_other_machines_than_its_group(
+    store: Store, project: str
+) -> None:
+    _project(store, *THREE)
+    projects.set_area(store, OWNER, 'thing', 'mac', ['macos'])
+    tickets_write.edit(store, OWNER, 'thing', 'T-2', area='ios')
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    with pytest.raises(Refused, match='T-2'):
+        tickets_write.edit(store, OWNER, 'thing', 'T-2', needs=['macos'])
+    with pytest.raises(Refused, match='T-2'):
+        tickets_write.edit(store, OWNER, 'thing', 'T-2', area='mac')
+    with pytest.raises(Refused, match='T-2'):
+        projects.set_area(store, OWNER, 'thing', 'ios', ['macos'])
+    assert _ticket(store, 'T-2')['needs'] == []
+    assert not projects.get(store, 'thing')['settings'].get('areas', {}).get('ios')
+    tickets_write.edit(store, OWNER, 'thing', 'T-2', title='Still the same machines')  # other edits go on
+
+
+def test_a_program_the_group_s_machine_lacks_is_needed_by_the_whole_group(store: Store, project: str) -> None:
+    _project(store, *THREE)
+    tickets_group.make(store, OWNER, 'thing', THREE)
+    builder = sessions.start(store, OWNER, 'thing', 'T-1', machine='box')
+    sessions.lacks(store, _agent(builder['id'], store), 'docker')
+    assert [_ticket(store, key)['needs'] for key in THREE] == [['docker']] * 3
+
+
+def test_a_ticket_of_a_closed_group_is_not_taken_out(store: Store, project: str) -> None:
+    _project(store, 'T-1', 'T-2')
+    tickets_group.make(store, OWNER, 'thing', ['T-1', 'T-2'])
+    tickets_move.move(store, OWNER, 'thing', 'T-1', 'dropped', 'Not wanted.')
+    with pytest.raises(Refused, match='closed'):
+        tickets_group.take_out(store, OWNER, 'thing', 'T-2', 'Too late.')

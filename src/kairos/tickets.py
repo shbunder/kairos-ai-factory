@@ -232,11 +232,20 @@ def closed_keys(store: Store, project: str) -> set[str]:
 
 def open_blockers(store: Store, project: str, ticket: Row, here: Stands | None = None) -> list[str]:
     """What it waits for: the tickets that block it and are not closed. The one place that says so: the
-    board, starting a session and taking a ticket all ask here."""
-    if not ticket['blocked_by']:
+    board, starting a session and taking a ticket all ask here. The first ticket of a group waits for what
+    each ticket of the group waits for, outside the group: they are built and landed as one (KAI-319)."""
+    wanted, inside = list(ticket['blocked_by']), {ticket['key']}
+    if ticket.get('group_of') == ticket['key']:
+        group = store.all(
+            'SELECT key, blocked_by FROM tickets WHERE project = ? AND group_of = ?', project, ticket['key']
+        )
+        inside |= {row['key'] for row in group}
+        wanted += [key for row in group for key in row['blocked_by']]
+    wanted = [key for key in dict.fromkeys(wanted) if key not in inside]
+    if not wanted:
         return []
     free = (here or stands(store, project)).closed()
-    return [key for key in ticket['blocked_by'] if key not in free]
+    return [key for key in wanted if key not in free]
 
 
 def ready(store: Store, who: Who, project: str) -> list[Row]:

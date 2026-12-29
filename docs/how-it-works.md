@@ -630,6 +630,11 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   - **One builder** starts on the first, in one session, on one branch, `group/` and the first's key. It is told every
     ticket of the group, and builds them one after the other, with a commit for each whose message names its key. The
     others start nothing of their own: they say that they go where the first goes.
+  - **It waits as one**: the group starts only when nothing that any of its tickets waits for is open, outside the
+    group; a ticket that waits for another of the same group is built with it (`open_blockers`).
+  - **One machine, for good**: a change of a grouped ticket's needs or area, or of the needs of an area, that would
+    leave the group needing different machines is refused (`one_machine_per_group`, `src/kairos/projects.py`). A
+    program the group's machine lacks becomes a need of every ticket of the group.
   - **They move as one**: each move of the first takes the others along, by its phase or by a person, so one check, one
     review and one landing judge the whole group, and it lands as one branch. A command is told each ticket of it in
     `KAIROS_TICKETS`. Nobody moves one of the others alone. In a state with a limit the group counts once.
@@ -638,7 +643,7 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
     subjects of a branch's own commits for this (`unnamed`, `src/kairos/tickets_group.py`).
   - **Taken out** (`take_out`, by its builder, the owner or the orchestrator): a ticket that cannot be finished in the
     group goes back to the first state, without a branch, with its reason; the others go on. When it led the group,
-    the next one leads it, with its session, branch and phase.
+    the next one leads it, with its session, branch and phase. A ticket closed with its group is not taken out.
   - The board shows *Group of* and the first ticket's key on each card of a group, and a ticket lists its group.
 - A step that is a person comes later. A phase with an agent step needs the state's agent.
 - **The page Flow** (project settings, *Flow*): the owner adds, orders and removes phases and their steps, and says where

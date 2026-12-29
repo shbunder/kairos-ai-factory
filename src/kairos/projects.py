@@ -509,8 +509,27 @@ def set_area(store: Store, who: Who, id: str, area: str, words: list[str]) -> Ro
     areas = {**(settings.get('areas') or {}), area: list(words)}
     with store.change():
         store.set('projects', {'id': id}, settings={**settings, 'areas': areas})
+        one_machine_per_group(store, id, {**settings, 'areas': areas})
     store.tell('', 'projects')
     return get(store, id)
+
+
+def one_machine_per_group(store: Store, id: str, settings: Row) -> None:
+    """Refuses what leaves the tickets of one group needing different machines: one session builds a group, on
+    one machine (KAI-319). A ticket's needs, its area and the needs of areas all change what it needs, so each
+    of those changes asks here, with the settings as they would be."""
+    groups: dict[str, list[Row]] = {}
+    for row in store.all("SELECT * FROM tickets WHERE project = ? AND group_of != ''", id):
+        groups.setdefault(row['group_of'], []).append(row)
+    for lead, rows in groups.items():
+        first = sorted(needs.of(settings, next((r for r in rows if r['key'] == lead), rows[0])))
+        if differ := sorted(row['key'] for row in rows if sorted(needs.of(settings, row)) != first):
+            raise Refused(
+                f'{", ".join(differ)} would need other machines than {lead}, and one session builds their'
+                f' group on one machine. Take {differ[0]} out of the group first, or give the whole group the'
+                ' same needs.',
+                409,
+            )
 
 
 def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
@@ -531,6 +550,7 @@ def update(store: Store, who: Who, id: str, **changes: Any) -> Row:
         )
         _states_in_use(store, id, fields['settings']['states'])
         _agents_in_use(store, id, fields['settings'])
+        one_machine_per_group(store, id, fields['settings'])
     if 'repo' in fields:
         who.only_owner('move a project to another repository')
         fields['repo'] = an_address(fields['repo'])

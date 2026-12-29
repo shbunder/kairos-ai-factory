@@ -14,7 +14,7 @@ the machines see the branch (`unnamed`).
 
 import re
 
-from kairos import needs, projects
+from kairos import needs, projects, tickets
 from kairos.errors import Refused
 from kairos.store import Row, Store, now
 from kairos.tickets import _is_lead, builder_roles, get, note
@@ -93,6 +93,8 @@ def take_out(store: Store, who: Who, project: str, key: str, why: str) -> Row:
         lead = ticket['group_of']
         if not lead:
             raise Refused(f'{key} is in no group.', 409)
+        if key in tickets.closed_keys(store, project):  # its work is over: sending it back would undo it
+            raise Refused(f'{key} is closed with its group: nothing is left to take it out of.', 409)
         builder = who.session is not None and _is_builder_of(store, who.session, project, lead)
         if not (who.owner or _is_lead(store, who) or builder):
             raise Refused(

@@ -591,7 +591,14 @@ def lacks(store: Store, who: Who, program: str, why: str = '') -> None:
     )
     has = [word for word in machine['report'].get('has') or [] if word != program]
     with store.change():
-        store.set('tickets', {'project': project, 'key': key}, needs=own)
+        # A group is built on one machine: the whole of it needs the program now (KAI-319).
+        group = ticket['group_of']
+        keys = [
+            r['key']
+            for r in store.all('SELECT key FROM tickets WHERE project = ? AND group_of = ?', project, group)
+        ]
+        for each in keys if group else [key]:
+            store.set('tickets', {'project': project, 'key': each}, needs=own)
         store.set(
             'machines', {'id': machine['id']}, report={**machine['report'], 'has': has},
             words_answered=[*machine['words_answered'], program],
