@@ -265,6 +265,20 @@ def test_the_reason_follows_what_the_machines_see_and_goes(store: Store, builder
     assert shown(store) == '' and state(store) == 'built'
 
 
+def test_a_project_that_is_gone_does_not_stop_the_round_for_the_others(store: Store, builder: Who) -> None:
+    sees(store)
+    refused(store, builder, '2 commits')
+    gone = {'state': 'done', 'why': 'Said before.'}
+    store.add(
+        'tickets', project='gone', key='G-1', title='Gone', state='building', branch='story/G-1',
+        unproven=gone, position=1, created=1, updated=1,
+    )  # fmt: skip
+    sees(store, ahead=0)
+    proven.settle(store)
+    assert shown(store) == ''
+    assert tickets.get(store, 'gone', 'G-1')['unproven'] == gone
+
+
 def test_the_clock_of_the_hub_takes_the_reason_away(store: Store, builder: Who) -> None:
     sees(store)
     refused(store, builder, '2 commits')

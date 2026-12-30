@@ -2,13 +2,16 @@
 The refusal of an agent's move holds only on phases of steps: before the change-over an agent moves its
 ticket, after it the same agent is refused, and after undo it is allowed again. Each rule breaks one of these
 tests when it is removed.
+
+An agent that moves its ticket is also held by the rule for a ticket a review sent back (KAI-269, KAI-311): it
+goes to Built again only once a machine sees a commit of its branch that was not there at the review.
 """
 
 import pytest
 from test_changeover import PROJECT, _old, _switch
-from test_phase_steps import BOX, _machine, _ticket
+from test_phase_steps import BOX, SHED, _head, _machine, _ticket
 
-from kairos import changeover, projects, tickets, tickets_move
+from kairos import changeover, crew, projects, proven, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import sessions as floor_sessions
 from kairos.floor import words as floor_words
@@ -16,6 +19,9 @@ from kairos.store import Store, now
 from kairos.who import OWNER, Who, make_key, who_has
 
 REFUSED = 'An agent does not move it'
+REVIEW = 'The test is missing.'
+NO_COMMIT = 'T-1 was sent back, and story/T-1 has no commit since the review'
+WAIT = 'Please wait and try again'
 
 
 def _worker(store: Store, key: str) -> Who:
@@ -137,3 +143,124 @@ def test_a_role_nobody_wrote_is_refused_on_old_rules(store: Store, project: str)
     _old(store)
     with pytest.raises(Refused, match='There is no role gardener'):
         floor_words.role_text(store, PROJECT, 'gardener')
+
+
+def _sent_back(store: Store) -> None:
+    """T-1 was built at commit c1 as every machine sees it, and the reviewer's session sent it back."""
+    _old(store)
+    _ticket(store, 'T-1', state='built')
+    for machine in store.all('SELECT id FROM machines'):
+        _head(store, machine['id'], 'story/T-1', 'c1')
+    reviewer = _worker(store, 'T-1')
+    tickets_write.comment(store, reviewer, PROJECT, 'T-1', REVIEW)
+    tickets_move.move(store, reviewer, PROJECT, 'T-1', 'building', 'Sent back.')
+    assert reviewer.session is not None
+    floor_sessions.end(store, reviewer.session, 'ended')
+    assert tickets.get(store, PROJECT, 'T-1')['sent_back'] == {'commits': ['c1'], 'review': REVIEW}
+
+
+def _quiet(store: Store, machine: str) -> None:
+    """The machine reported last just too long ago to count as lately."""
+    store.set('machines', {'id': machine}, seen=now() - tickets.LATELY - 1)
+
+
+def _built(store: Store, who: Who) -> str:
+    return tickets_move.move(store, who, PROJECT, 'T-1', 'built', 'Checked.')['state']
+
+
+def _is_held(store: Store, who: Who, says: str) -> None:
+    with pytest.raises(tickets_move.NotSeen, match=says):
+        _built(store, who)
+    assert _state(store, 'T-1') == 'building'
+
+
+def test_a_sent_back_ticket_is_not_built_again_at_the_same_commit(store: Store, project: str) -> None:
+    _machine(store, 'box', BOX)
+    _sent_back(store)
+    builder = _worker(store, 'T-1')
+    _is_held(store, builder, f'{NO_COMMIT}.* The review asked: {REVIEW}')
+
+
+def test_a_commit_that_was_not_there_at_the_review_lets_it_go_on(store: Store, project: str) -> None:
+    _machine(store, 'box', BOX)
+    _machine(store, 'shed', SHED)
+    _sent_back(store)
+    builder = _worker(store, 'T-1')
+    _quiet(store, 'shed')  # one machine that saw it lately is enough
+    _head(store, 'box', 'story/T-1', 'c2')
+    assert _built(store, builder) == 'built'
+    assert tickets.get(store, PROJECT, 'T-1')['sent_back'] == {}
+
+
+@pytest.mark.parametrize('quiet', [['box', 'shed'], ['shed']])
+def test_a_machine_that_was_quiet_may_have_a_commit_so_the_answer_is_to_wait(
+    store: Store, project: str, quiet: list[str]
+) -> None:
+    _machine(store, 'box', BOX)
+    _machine(store, 'shed', SHED)
+    _sent_back(store)
+    builder = _worker(store, 'T-1')
+    _head(store, 'shed', 'story/T-1', 'c2')  # what a quiet machine told before is not yet a yes
+    for machine in quiet:
+        _quiet(store, machine)
+    _is_held(store, builder, WAIT)
+
+
+def test_a_branch_no_machine_reports_means_wait(store: Store, project: str) -> None:
+    _machine(store, 'box', BOX)
+    _sent_back(store)
+    builder = _worker(store, 'T-1')
+    store.run('DELETE FROM branches WHERE project = ?', PROJECT)
+    _is_held(store, builder, WAIT)
+
+
+@pytest.mark.parametrize('by', ['owner', 'orchestrator'])
+def test_the_owner_and_the_orchestrator_move_a_sent_back_ticket_without_a_commit(
+    store: Store, project: str, by: str
+) -> None:
+    _machine(store, 'box', BOX)
+    _sent_back(store)
+    who = OWNER
+    if by == 'orchestrator':
+        store.add(
+            'sessions', id='lead', project=PROJECT, ticket=None, machine='box', role=crew.ORCHESTRATOR,
+            name='Orchestrator', state='working', ours=1, started=now(), updated=now(),
+        )  # fmt: skip
+        lead = who_has(store, make_key(store, 'agent', 'lead', PROJECT, 'lead'))
+        assert lead is not None
+        who = lead
+    assert _built(store, who) == 'built'
+
+
+@pytest.mark.parametrize(
+    ('setup', 'says', 'asked'),
+    [
+        ({PROJECT: {}}, 'were asked to look again: .* try again in half a minute', ['box']),
+        ({}, 'No machine that is on works with this repository', []),
+    ],
+)
+def test_the_refusal_says_whether_machines_look_again_and_writes_nothing_on_the_ticket(
+    store: Store, project: str, setup: dict[str, object], says: str, asked: list[str]
+) -> None:
+    _machine(store, 'box', {**BOX, 'setup': setup})
+    _sent_back(store)
+    builder = _worker(store, 'T-1')
+    ticket = tickets.get(store, PROJECT, 'T-1')
+    activity = store.all('SELECT * FROM activity')
+    with pytest.raises(Refused, match=f'{NO_COMMIT}.*{says}'):
+        proven.move(store, builder, PROJECT, 'T-1', 'built', 'Checked.')
+    assert tickets.get(store, PROJECT, 'T-1') == ticket
+    assert store.all('SELECT * FROM activity') == activity
+    looks = store.all("SELECT machine FROM jobs WHERE kind = 'see' AND state = 'waiting'")
+    assert [row['machine'] for row in looks] == asked
+
+
+def test_a_session_open_at_the_change_over_is_held_by_the_same_rule(store: Store, project: str) -> None:
+    _machine(store, 'box', BOX)
+    _sent_back(store)
+    builder = _worker(store, 'T-1')
+    _switch(store)
+    assert projects.get(store, PROJECT)['flow'] == projects.STEPS_FLOW
+    _is_held(store, builder, NO_COMMIT)
+    _head(store, 'box', 'story/T-1', 'c2')
+    assert _built(store, builder) == 'built'
