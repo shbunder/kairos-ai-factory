@@ -176,7 +176,7 @@ function Waits({ ask, more, go }) {
 }
 
 // The last things that happened, the rest one press away, and a comment.
-function WhatHappened({ t, project, me, again }) {
+export function WhatHappened({ t, project, me, again }) {
   const [all, setAll] = useState(false);
   const saying = `${me} ${project.id} comment/${t.key}`;
   const [comment, setComment] = useTyped(saying);
@@ -201,7 +201,7 @@ function Said({ text }) {
 function Facts({ t, live, machines, tickets, state, more, setMore, children }) {
   const frees = tickets.filter((x) => (x.waits_for || []).includes(t.key)).length;
   const where = live && (live.machine ? machines.find((m) => m.id === live.machine)?.name || live.machine : 'their own computer');
-  const works = live ? `${live.who?.name || 'A session'}, on ${where}` : state.column === 'closed' ? '' : t.has?.name ? `${t.has.name}, ${t.has.how === 'at work' ? 'at work' : 'next'}` : 'Nobody yet';
+  const works = live ? `${live.who?.name || 'A session'}, on ${where}${dotOf(live, machines) === 'off' ? `. ${stateWord(live, machines)}` : ''}` : state.column === 'closed' ? '' : t.has?.name ? `${t.has.name}, ${t.has.how === 'at work' ? 'at work' : 'next'}` : 'Nobody yet';
   const facts = [
     ['Ticket', html`<span class="mono">${t.key}</span>`],
     ['Priority', PRIORITY[t.priority] || t.priority],
