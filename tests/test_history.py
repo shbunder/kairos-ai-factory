@@ -193,7 +193,7 @@ KINDS = (
     'new', 'edit', 'move', 'comment', 'assign', 'start', 'stop', 'end', 'left', 'trouble', 'unproven', 'ask',
     'decision', 'decided', 'overturned', 'doc', 'page', 'project', 'run', 'ran', 'run_trouble', 'refused',
     'cleared', 'missing', 'area_needs', 'silent', 'gone', 'silenced', 'nobody', 'stuck', 'on_main', 'held',
-    'ceiling', 'idle',
+    'ceiling', 'idle', 'asked_result',
 )  # fmt: skip
 
 

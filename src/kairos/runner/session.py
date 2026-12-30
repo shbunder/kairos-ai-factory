@@ -322,6 +322,11 @@ class Running:
     def _jobs(self, which: str = '') -> list[str]:
         return [one.job for one in self._given if not which or getattr(one, which)]
 
+    def _turn(self) -> Row:
+        """The news that its turn is over. `well`: that turn did not go wrong, as it does at a limit of the
+        plan: the hub asks nothing more of a session whose turn did."""
+        return {'state': 'turn', 'given': self._jobs(), 'well': self._well}
+
     def _turn_over(self) -> Row:
         """`idle`, unless another message came in during the turn: then the next turn is about to start.
         An agent that does not tell what it read may have taken that message along in this turn. So when
@@ -329,7 +334,7 @@ class Running:
         with self._count:
             waits = [one for one in self._given if not one.over]
             if not waits:
-                return {'state': 'turn', 'given': self._jobs()}
+                return self._turn()
             timer = threading.Timer(NOTHING_FOLLOWS, self._settle, (self._heard, waits))
         timer.daemon = True
         timer.start()
@@ -344,7 +349,7 @@ class Running:
             self._keep_pending()
             self._quiet = time.monotonic()
             over = all(one.over for one in self._given)
-            news: Row = {'state': 'turn', 'given': self._jobs(), 'took': self._jobs('took')}
+            news: Row = {**self._turn(), 'took': self._jobs('took')}
         if over and self.alive:
             self._heed(self.tell(self.id, news))
 
@@ -434,7 +439,7 @@ class Running:
                 return
             with self._count:
                 at_work = self._in_turn or any(not one.over for one in self._given)
-                news: Row = {'state': 'working' if at_work else 'turn', 'given': self._jobs()}
+                news: Row = {**self._turn(), **({'state': 'working'} if at_work else {})}
             self._heed(self.tell(self.id, {**news, 'settled': settled}))
 
     def _note_questions(self, noted: list[Heard]) -> None:

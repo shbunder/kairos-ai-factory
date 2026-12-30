@@ -4,7 +4,8 @@ What it does follows from words in the message: `please crash`, `please ask`, `p
 `please take long`, `please show` (where its own app shows it), `please take along` (the next message, in
 the same turn), `please stop a part` (which asks for a permission at that moment, `late`: when the turn is
 over already, `one of two`: while another question stays open), `please look round` (what a session on a
-schedule may do, and what it may not), `please spend` (until the amount it was given is used).
+schedule may do, and what it may not), `please spend` (until the amount it was given is used),
+`please forget the result` (it ends its turn without one, and hands it in once Kairos asks for it).
 
 It also stands in for Claude's cloud: `--cloud` starts a session there, which commits and pushes to the
 branch it finds; `-p --cloud <id>` sends it words; `--teleport` shows a copy and saves it when left.
@@ -31,6 +32,7 @@ LIFE = 300.0  # seconds: no test needs a made-up agent longer. Then it writes it
 # Claude Code counts a session from its first start, so a resumed session goes on from its count. Below,
 # each process counts from zero, and `tell` adds what the session had counted before this process.
 BEFORE = 0.0  # in dollars: what the session had counted when this process was started with --resume
+FORGOT = False  # it was told to forget its result, and has it ready for when it is asked
 COUNTED: Path | None = None  # beside the log, per session: the count after the last result told
 
 
@@ -257,7 +259,16 @@ def leave_a_program() -> None:
     subprocess.run(command, start_new_session=True, check=True, timeout=60, **quiet)  # its output: not ours
 
 
+def forgets(text: str) -> None:
+    """Its result comes only when Kairos asks for it, in a later turn."""
+    global FORGOT
+    if FORGOT and 'You stopped without a result' in text:
+        use('finish', outcome='success', summary='The paint is blue.', report='Handed in when asked.')
+    FORGOT = FORGOT or 'please forget the result' in text
+
+
 def answer(text: str, turn: int) -> None:  # noqa: C901 - one word each
+    forgets(text)
     if 'please leave a program' in text:
         leave_a_program()
     if 'please crash' in text:
@@ -304,7 +315,9 @@ def cloud_is(what: str) -> bool:
 def cloud_turn(text: str) -> None:
     """What the far side keeps of one turn. The first look at it comes in the middle."""
     turn = len(cloud_file().read_text().splitlines()) if cloud_file().exists() else 0
-    reply = cloud_file().with_name('cloud_says')  # what the last message of a turn says, when a test chose it
+    # What the last message of a turn says, when a test chose it: of this turn alone, or else of each one.
+    reply = cloud_file().with_name(f'cloud_says_{turn // 3}')
+    reply = reply if reply.exists() else cloud_file().with_name('cloud_says')
     final = reply.read_text() if reply.exists() else f'cloud heard: {text}'
     said = [{'type': 'text', 'text': final}]
     lines = [

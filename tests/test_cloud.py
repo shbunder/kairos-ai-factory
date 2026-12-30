@@ -42,6 +42,7 @@ def cloud(go: Callable[..., Floor], tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
 
 @tmux
+@pytest.mark.usefixtures('asked_before')
 def test_a_ticket_is_built_in_the_cloud(cloud: Floor, repo: Path, tmp_path: Path) -> None:
     tickets_write.add(cloud.store, OWNER, 'thing', 'Make it blue', key='T-1')
     id = floor_sessions.start(cloud.store, OWNER, 'thing', 'T-1')['id']
@@ -177,6 +178,7 @@ def test_stop_during_the_start_reaches_the_session_that_begins(cloud: Floor, hel
 
 
 @tmux
+@pytest.mark.usefixtures('asked_before')
 def test_a_start_whose_program_was_killed_is_found_again(cloud: Floor, held: Path) -> None:
     id = begin(cloud)
     until(lambda: begins(cloud))
@@ -205,6 +207,7 @@ def test_a_start_nobody_knows_of_is_neither_over_nor_made_again(cloud: Floor, he
 
 
 @tmux
+@pytest.mark.usefixtures('asked_before')
 def test_words_that_cannot_be_sent_do_not_end_a_session_at_work(
     cloud: Floor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -262,6 +265,7 @@ def test_one_that_cannot_be_seen_is_over_only_on_the_owners_word(cloud: Floor) -
 
 
 @tmux
+@pytest.mark.usefixtures('asked_before')
 def test_a_runner_that_comes_back_looks_again_and_says_nothing(
     cloud: Floor, go: Callable[..., Floor]
 ) -> None:
@@ -616,6 +620,7 @@ def pending(cloud: Floor, id: str) -> list[Row]:
 
 
 @tmux
+@pytest.mark.usefixtures('asked_before')
 def test_words_the_session_read_before_a_restart_are_heard_after_it(cloud: Floor) -> None:
     busy = cloud.log.with_name('busy')
     busy.touch()
@@ -699,6 +704,21 @@ def test_a_cloud_session_without_the_form_is_could_not_run_with_the_reason(
     assert kept['outcome'] == 'could_not_run'
     assert 'the session ended without a result' in kept['summary']
     assert 'no result in the form' in kept['summary']
+
+
+@tmux
+def test_a_cloud_session_without_the_form_is_asked_once_and_its_next_words_are_its_result(
+    cloud: Floor, tmp_path: Path
+) -> None:
+    says(tmp_path, FORM)
+    (tmp_path / 'cloud_says_0').write_text('I painted it, I think.')  # its first turn
+    id = begin(cloud)
+    cloud.reaches(id, 'ended')
+    [kept] = results_of(cloud.store, 'thing')
+    assert (kept['outcome'], kept['summary']) == ('success', 'The paint is blue.')
+    asked = [json.loads(line)['message']['content'] for line in (tmp_path / 'cloud.jsonl').open()]
+    [text] = [one for one in asked if isinstance(one, str) and 'You stopped without a result' in one]
+    assert 'You have no `finish`' in text and '`Result: success`' in text
 
 
 @pytest.mark.parametrize(
