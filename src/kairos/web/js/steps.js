@@ -31,24 +31,24 @@ export function fold(lines) {
 export function said(steps) {
   const n = {};
   const files = { read: new Set(), change: new Set() };
-  let tested = '';
+  const tested = []; // every run of the tests, in order: a run that failed stays said when a later one passes
   let failures = 0;
   for (const one of steps) {
     const kind = KNOWN.includes(one.step) ? one.step : 'other';
     if (kind === 'passed' || kind === 'failed') {
-      if (TESTS.test(one.text)) tested = one.text;
+      if (TESTS.test(one.text)) tested.push(one.text);
       else if (kind === 'failed') failures += 1;
       continue;
     }
     n[kind] = (n[kind] || 0) + 1;
     if (files[kind]) files[kind].add(about(one) || one.id);
   }
-  if (tested && !n.test) n.test = 1; // a result of tests, from a command the runner did not know as one
+  if (tested.length && !n.test) n.test = 1; // a result of tests, from a command the runner did not know as one
   const parts = [
     n.read && `looked in ${counted(files.read.size, 'file')}`,
     n.search && `searched ${times(n.search)}`,
     n.change && `changed ${counted(files.change.size, 'file')}`,
-    n.test && `ran the tests${tested ? `: ${tested}` : ''}`,
+    n.test && `ran the tests${tested.length ? `: ${tested.join(', then ')}` : ''}`,
     n.run && `ran ${counted(n.run, 'command')}`,
     n.web && `read ${counted(n.web, 'page')} on the web`,
     n.kairos && `${counted(n.kairos, 'step')} in Kairos`,
@@ -58,7 +58,7 @@ export function said(steps) {
     n.other && `${counted(n.other, 'other step')}`,
   ].filter(Boolean);
   const words = parts.join(', ');
-  return { words: words.charAt(0).toUpperCase() + words.slice(1), failed: failures > 0 || / failed\b/.test(tested) };
+  return { words: words.charAt(0).toUpperCase() + words.slice(1), failed: failures > 0 || tested.some((run) => /[1-9]\d* failed\b/.test(run)) };
 }
 
 // What one line of a fold says when it is open: the tool and what it was about, or what a step gave back.

@@ -70,6 +70,15 @@ def test_a_step_that_failed_is_said_in_the_line_itself() -> None:
     }
 
 
+def test_a_test_run_that_failed_stays_said_when_a_later_one_passes() -> None:
+    lines = [('test', 'Bash pytest'), ('failed', '3 failed, 209 passed'), ('change', 'Edit a.py'),
+             ('test', 'Bash pytest'), ('passed', '212 passed')]  # fmt: skip
+    assert _words(*lines) == {
+        'words': 'Changed 1 file, ran the tests: 3 failed, 209 passed, then 212 passed',
+        'failed': True,
+    }
+
+
 def test_a_kind_nobody_knows_is_one_of_the_other_steps_and_is_not_lost() -> None:
     lines = [('dance', 'Dance once'), ('', 'Old a runner that names none'), ('juggle', 'Juggle')]
     assert _words(*lines) == {'words': '3 other steps', 'failed': False}
@@ -129,9 +138,17 @@ def test_the_runner_names_the_kind_of_each_step(name: str, given: dict[str, Any]
     assert _used(name, given)['step'] == step
 
 
-def _result(content: Any, error: bool = False) -> list[dict[str, Any]]:
+def _result(
+    content: Any, error: bool = False, step: tuple[str, str] = ('Bash', 'uv run pytest')
+) -> list[Any]:
+    agent = ClaudeCode()
+    name, command = step
+    asked = {'type': 'tool_use', 'id': 't', 'name': name, 'input': {'command': command, 'file_path': command}}
+    agent.read(json.dumps({'type': 'assistant', 'message': {'content': [asked]}}))
     part = {'type': 'tool_result', 'tool_use_id': 't', 'content': content, 'is_error': error}
-    return _heard({'type': 'user', 'uuid': 'u1', 'message': {'role': 'user', 'content': [part]}})
+    return agent.read(
+        json.dumps({'type': 'user', 'uuid': 'u1', 'message': {'role': 'user', 'content': [part]}})
+    ).lines
 
 
 def test_the_runner_says_what_failed_and_how_many_tests_passed() -> None:
@@ -145,6 +162,14 @@ def test_the_runner_says_what_failed_and_how_many_tests_passed() -> None:
         {'kind': 'tool', 'step': 'failed', 'text': '3 failed, 209 passed'}
     ]
     assert _result('some output') == []  # what a step gave back is left out, as before
+
+
+@pytest.mark.parametrize('step', [('Read', 'check.log'), ('Grep', 'failed'), ('Bash', 'cat check.log')])
+def test_counts_in_what_another_step_gave_back_are_no_test_run(step: tuple[str, str]) -> None:
+    assert _result('== 3 failed, 209 passed ==', step=step) == []
+    assert _result('3 failed', error=True, step=step) == [
+        {'kind': 'tool', 'step': 'failed', 'text': '3 failed'}
+    ]
 
 
 def test_the_hub_keeps_the_kind_of_step_and_an_older_runner_still_tells_its_lines(store: Store) -> None:
