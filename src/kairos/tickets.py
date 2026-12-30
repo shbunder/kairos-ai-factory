@@ -6,7 +6,7 @@ The moves, the writes and the claims are in tickets_move, tickets_write and tick
 import re
 from dataclasses import dataclass
 
-from kairos import clock, crew, needs, projects
+from kairos import clock, crew, landed, needs, projects
 from kairos.errors import Refused, missing
 from kairos.given import Shape
 from kairos.store import Row, Store, now
@@ -240,7 +240,9 @@ def closed_keys(store: Store, project: str) -> set[str]:
 def open_blockers(store: Store, project: str, ticket: Row, here: Stands | None = None) -> list[str]:
     """What it waits for: the tickets that block it and are not closed. The one place that says so: the
     board, starting a session and taking a ticket all ask here. The first ticket of a group waits for what
-    each ticket of the group waits for, outside the group: they are built and landed as one (KAI-319)."""
+    each ticket of the group waits for, outside the group: they are built and landed as one (KAI-319). In a
+    project that lists its branches, a ticket also no longer holds up another once its work is on the branch
+    new tickets start from, as the machines see it: what starts there has it (KAI-320)."""
     wanted, inside = list(ticket['blocked_by']), {ticket['key']}
     if ticket.get('group_of') == ticket['key']:
         group = store.all(
@@ -251,8 +253,17 @@ def open_blockers(store: Store, project: str, ticket: Row, here: Stands | None =
     wanted = [key for key in dict.fromkeys(wanted) if key not in inside]
     if not wanted:
         return []
-    free = (here or stands(store, project)).closed()
-    return [key for key in wanted if key not in free]
+    here = here or stands(store, project)
+    left = [key for key in wanted if key not in here.closed()]
+    if not left or not here.settings['branches']:  # a project with one branch waits until it is closed
+        return left
+    return [key for key in left if not _on_start(store, project, key, projects.start_of(here.settings))]
+
+
+def _on_start(store: Store, project: str, key: str, start: str) -> bool:
+    """Whether the work of this ticket is on the branch new tickets start from, as the machines see it."""
+    row = store.one('SELECT key, branch FROM tickets WHERE project = ? AND key = ?', project, key)
+    return row is not None and landed.is_on(store, project, row, start)
 
 
 def ready(store: Store, who: Who, project: str) -> list[Row]:
@@ -407,13 +418,15 @@ def state_full(store: Store, project: str, settings: Row, state: str, key: str =
         key,
     )
     # One that waits for a person's yes takes nobody's place: that can last for days (KAI-378).
+    # Nor does one whose step waits until its work is on a branch (KAI-320).
     # Nor does one whose session waits for an answer (KAI-418). Once it is answered the ticket counts again,
     # and its session goes on whether there is room or not: this is asked only of what enters.
     waits = _waits_for_an_answer(store, project)
     here = [
         row
         for row in here
-        if (projects.step_at(settings, row)[1] or {}).get('kind') != 'person' and row['key'] not in waits
+        if (projects.step_at(settings, row)[1] or {}).get('kind') not in ('person', 'wait')
+        and row['key'] not in waits
     ]
     if len(here) < most:
         return ''

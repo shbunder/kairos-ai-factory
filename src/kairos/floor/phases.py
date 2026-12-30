@@ -46,7 +46,7 @@ Nothing here runs anything: the machine runs the command, and this module decide
 import re
 from typing import Any
 
-from kairos import asks, hearing, holds, needs, projects, shares, tickets, tickets_group, tickets_move
+from kairos import asks, hearing, holds, landed, needs, projects, shares, tickets, tickets_group, tickets_move
 from kairos.errors import Refused
 from kairos.floor import commands, groups, looks, returned, yes
 from kairos.floor.machines import WORKS_WITH, machine_name, one_machine
@@ -102,6 +102,7 @@ def _go_on(store: Store, project: str, key: str, waiting: list[Row]) -> None:
         _unable(store, *here)
         _look_for_push(store, *here)
         _ask_for_yes(store, *here)
+        _waited(store, *here)
         if (here := _in_phase(store, project, key)) is None:
             return  # what was looked at just now sent it back
         why, machine = _turn(store, *here)
@@ -201,11 +202,35 @@ def _turn(store: Store, one: Row, ticket: Row, spec: Row) -> tuple[str, Row | No
     current = projects.steps_of(spec)[_current(store, project, ticket, spec)]
     if current['kind'] == 'agent':
         return '', None  # the state's agent starts by the sessions' own rules
+    if current['kind'] == 'wait':  # it judges nothing, so only a ticket handed to the orchestrator holds it
+        stuck = _blocked(store, project, ticket, state, 'agent')
+        return stuck or _wait_why(store, one, ticket, current), None
     if blocked := _blocked(store, project, ticket, state, current['kind']):
         return blocked, None
     if (waits := _yes_waits(store, one, ticket, spec)) or current['kind'] == 'person':
         return waits or 'The yes is there: the ticket goes on in a moment.', None
     return _command_turn(store, one, ticket, current, _open(store, project, state))
+
+
+def _wait_why(store: Store, one: Row, ticket: Row, step: Row) -> str:
+    """What a step that waits until the ticket's work is on a branch says now (KAI-320)."""
+    if landed.is_on(store, one['id'], ticket, step['on']):
+        return f'Its work is on {step["on"]}: the ticket goes on in a moment.'
+    if not ticket['branch']:
+        return f'It has no branch, so no work of it can come on {step["on"]}.'
+    return f'It waits until its work is on {step["on"]}, as the machines see it.'
+
+
+def _waited(store: Store, one: Row, ticket: Row, spec: Row) -> None:
+    """A step that waits succeeds once the machines see all of the ticket's work on its branch. Kairos moves
+    nothing there: a command of the project does, as a job that moves that branch (KAI-320)."""
+    project, key, state = one['id'], ticket['key'], ticket['state']
+    step = projects.steps_of(spec)[_current(store, project, ticket, spec)]
+    if step['kind'] != 'wait' or _progress_now(store, project, key, state)['stuck'] == state:
+        return
+    if landed.is_on(store, project, ticket, step['on']):
+        sentence = f'Its work is on {step["on"]}, as the machines see it.'
+        _step_done(store, project, key, state, True, sentence, '', _head(store, project, ticket))
 
 
 def _command_turn(
@@ -614,6 +639,7 @@ def settle(store: Store) -> None:
         result = given['result']
         if not differs:
             store.set('jobs', {'id': row['id']}, payload={**given, 'verdict': 'judged'})
+            commands.moved(store, given['project'], given['to'], looks.tip_seen(store, row))
             _judged(store, row, True, result['sentence'], result['output'], landed_=True)
             continue
         sentence = (

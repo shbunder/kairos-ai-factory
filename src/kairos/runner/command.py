@@ -11,7 +11,8 @@ Its environment is `Config.session_environment()` (the names a session is given)
 
 Each run has one outcome:
 - the time limit reached: failed, and the sentence says the limit;
-- `KAIROS_RESULT` holds `retry`: could not run;
+- `KAIROS_RESULT` holds `retry`: could not run. Anything else it holds, such as the tickets to blame, goes to
+  the factory with the outcome as `named` (KAI-320);
 - no exit code, because the command ended without one (its machine or runner was stopped while it ran):
   could not run;
 - otherwise the exit code decides: 0 is success, anything else failed. An empty or missing result file is
@@ -41,6 +42,7 @@ PREFIX = 'cmd-'  # the name of a command's checkout: a clean-up at start leaves 
 TAKEN = 'taken'  # in the folder from the take on: a runner stopped before the command starts leaves this
 TAIL = 4000  # the most characters of output a result keeps
 RETRY = 'retry'
+NAMED = 500  # the most characters of what a command wrote into KAIROS_RESULT that go to the factory
 POLL = 0.5
 PATIENCE = 5.0  # for the shell of a command to end once its exit code is there
 
@@ -215,6 +217,7 @@ def _outcome(folder: Path, meta: dict[str, Any], how: str, code: int | None) -> 
         outcome, sentence = 'success', 'The command exited with code 0.'
     else:
         outcome, sentence = 'failed', f'The command exited with code {code}.'
+    named = {'named': said[:NAMED]} if said and said != RETRY else {}
     return keep(
         folder,
         {
@@ -222,6 +225,7 @@ def _outcome(folder: Path, meta: dict[str, Any], how: str, code: int | None) -> 
             'sentence': sentence,
             'output': _tail(folder / 'log'),
             'commit': str(meta.get('commit', '')),
+            **named,
         },
     )
 

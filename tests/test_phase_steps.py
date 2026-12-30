@@ -275,8 +275,8 @@ def test_a_phase_names_agent_steps_only_with_an_agent(store: Store, project: str
 
 
 def test_a_step_of_another_kind_is_refused(store: Store, project: str) -> None:
-    with pytest.raises(Refused, match='an agent, a command or a person'):
-        _flow(store, {'checking': {'steps': [{'kind': 'wait'}], 'back': 'building'}})
+    with pytest.raises(Refused, match='an agent, a command, a person or a wait'):
+        _flow(store, {'checking': {'steps': [{'kind': 'pause'}], 'back': 'building'}})
 
 
 def test_a_step_names_only_its_own_settings(store: Store, project: str) -> None:

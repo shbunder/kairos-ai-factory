@@ -161,6 +161,7 @@ def test_a_landing_phase_pushes_the_work_to_its_branch_and_the_ticket_goes_on(
     # it is judged on that, with no report of a later fetch.
     assert told['payload']['server'] == {
         'branch': 'story/T-1', 'to': 'main', 'commit': work, 'ahead': 0, 'landed': True,
+        'tip': git(repo, 'rev-parse', 'main'),  # where main is now (KAI-320)
     }  # fmt: skip
     phases.settle(it.store)
     assert tickets.get(it.store, 'thing', 'T-1')['state'] == 'done'
@@ -186,7 +187,9 @@ def test_a_line_of_the_schedule_is_judged_on_what_its_machine_saw_just_after_it(
     assert told['state'] == 'done', told['payload'].get('result')
     assert told['payload']['server'] == {
         'branch': '', 'to': 'main', 'commit': work, 'ahead': 0 if pushes else 1, 'landed': pushes,
+        'tip': git(repo, 'rev-parse', 'main'),  # where main is now: `work` when it was pushed (KAI-320)
     }  # fmt: skip
+    assert (told['payload']['server']['tip'] == work) is pushes
     commands.settle_moves(it.store)
     assert it.store.one('SELECT state FROM jobs WHERE id = ?', id)['state'] == (
         'done' if pushes else 'failed'

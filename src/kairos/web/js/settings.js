@@ -64,6 +64,7 @@ function Project({ project, mine, change, set, overview, one: [open, press], par
       ${row('about', about, text('about', about, (value) => change({ about: value }), '', ''))}
       ${row('repo', repo, text('repo', repo, (value) => change({ repo: value }), 'https://github.com/me/thing.git'), 'The address of its repository. A sign-in that stands in it is not kept: each machine has its own.')}
       ${row('branch', s.branch, setting('branch'))}
+      <${Branches} s=${s} set=${set} open=${open} press=${press} />
       ${row('setup', s.setup, setting('setup', 'make setup'), 'The command that makes a fresh copy ready to work in.')}
       ${row('check', s.check, setting('check', 'make check'), 'It runs before a ticket is called built.')}
       ${row('land', s.land, html`<textarea class="field" rows="4" aria-label=${TITLES.land} value=${s.land} onInput=${(e) => set({ ...s, land: e.target.value })}></textarea>`)}
@@ -71,6 +72,25 @@ function Project({ project, mine, change, set, overview, one: [open, press], par
     <${Setup} project=${project} machines=${overview.machines} />
     <div ref=${shown('pages')}><${Pages} project=${project} /></div>
     <${BranchesWithout} project=${project} machines=${overview.machines} shown=${part === 'branches'} />`;
+}
+
+const names = (text) => (text || '').split(/[\s,]+/).filter(Boolean);
+
+// The project's branches, and the one new tickets start from (KAI-320). One name, or none, is a project with one branch.
+function Branches({ s, set, open, press }) {
+  const [typed, setTyped] = useState((s.branches || []).join(' ') || s.branch || '');
+  const listed = names(typed);
+  const put = (text) => {
+    setTyped(text);
+    const next = names(text);
+    set({ ...s, branches: next.length > 1 ? next : [], start: next.length > 1 && next.includes(s.start) ? s.start : '' });
+  };
+  const says = s.branches?.length ? `${s.branches.join(', ')}; new tickets start from ${s.start || s.branch}` : `Only ${s.branch}`;
+  return html`<${Row} title=${TITLES.branches} says=${says} open=${open === 'branches'} press=${press('branches')}>
+    <input class="field mono" aria-label=${TITLES.branches} placeholder="next main" value=${typed} onInput=${(e) => put(e.target.value)} />
+    ${listed.length > 1 && html`<label class="lab"><span>${TITLES.start}</span><select class="field" aria-label=${TITLES.start} value=${s.start || s.branch} onChange=${(e) => set({ ...s, start: e.target.value })}>${listed.map((name) => html`<option value=${name}>${name}</option>`)}</select></label>`}
+    ${listed.length > 1 && !listed.includes(s.branch) && html`<p class="c-trouble">List the main branch, ${s.branch}, among them.</p>`}
+    <p class="dim">With spaces between them, such as next and main. What sessions are told, such as the memory and .claude, is always read from the main branch, ${s.branch}: a rule counts once it is there. A finished ticket's branch is removed once all of it is on ${s.branch}.</p><//>`;
 }
 
 // The ceilings stay as they were typed until Save, also empty or halfway a number. The hub says what they must be.

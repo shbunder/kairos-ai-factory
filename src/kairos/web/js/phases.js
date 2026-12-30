@@ -100,14 +100,15 @@ function State({ x, s, set, agents, one: [open, press, show], same }) {
   const earlier = inFlow.filter((one, n) => !one.owner && n <= at);
   const [up, down] = [`Earlier: ${x.title}`, `Later: ${x.title}`];
   const move = (by) => { set(flowOps.move(s, x.id, by)); focusOn(...(by < 0 ? [up, down] : [down, up])); };
-  const add = (kind) => { set(flowOps.steps(s, x.id, [...list, STEP[kind]])); show(`${x.id}/${list.length}`); };
+  const add = (kind) => { set(flowOps.steps(s, x.id, [...list, kind === 'wait' ? { kind, on: s.branch } : STEP[kind]])); show(`${x.id}/${list.length}`); };
+  const kinds = [['agent', 'An agent'], ['command', 'A command'], ['person', 'A person'], ...(s.branches?.length ? [['wait', 'A wait']] : [])];
   return html`<${Row} cls=${active ? 'state' : ''} title=${x.title} now=${now} hint=${active && 'Change'} open=${open === id} press=${press(id)}>
     <div class="pair">
       <label class="lab"><span>At most this many tickets at once</span><input class="field" type="number" min="0" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => set(flowOps.most(s, x.id, e.target.value))} /></label>
       ${!spec && html`<label class="lab"><span>Who works on it</span><select class="field" aria-label=${`Who works on ${x.title}`} value=${s.workers[x.id] || ''} onChange=${(e) => set(flowOps.agent(s, x.id, e.target.value))}><option value="">Nobody</option>${agents.map((who) => html`<option value=${who.id}>${who.name}</option>`)}${s.workers[x.id] && !agents.some((who) => who.id === s.workers[x.id]) && html`<option value=${s.workers[x.id]}>${s.workers[x.id]}</option>`}</select></label>`}
       ${spec && html`<label class="lab"><span>${list.some((step) => step.kind === 'person') ? 'When a step fails, or a person says no, the ticket goes back to' : 'When a step fails, the ticket goes back to'}</span><select class="field" aria-label=${`Where a failure in ${x.title} goes`} value=${spec.back} onChange=${(e) => set(flowOps.back(s, x.id, e.target.value))}>${earlier.map((one) => html`<option value=${one.id}>${one.title}</option>`)}</select></label>`}
     </div>
-    ${active && html`${!x.owner && list.length < MOST_STEPS && html`<div class="set-does"><span class="dim">Add a step:</span>${[['agent', 'An agent'], ['command', 'A command'], ['person', 'A person']].map(([kind, word]) => html`<button type="button" class="btn" onClick=${() => add(kind)}>${word}</button>`)}</div>`}
+    ${active && html`${!x.owner && list.length < MOST_STEPS && html`<div class="set-does"><span class="dim">Add a step:</span>${kinds.map(([kind, word]) => html`<button type="button" class="btn" onClick=${() => add(kind)}>${word}</button>`)}</div>`}
     <div class="set-does"><button type="button" class="btn quiet" aria-label=${up} disabled=${at === 0} onClick=${() => move(-1)}>Earlier</button><button type="button" class="btn quiet" aria-label=${down} disabled=${at === inFlow.length - 1} onClick=${() => move(1)}>Later</button>
       ${spec && html`<button type="button" class="btn quiet" onClick=${() => set(flowOps.steps(s, x.id, []))}>Remove its steps</button>`}
       ${!x.owner && inFlow.length > 1 && html`<button type="button" class="btn quiet stop" onClick=${() => { set(flowOps.remove(s, x.id)); show(''); }}>Remove the state</button>`}</div>`}<//>`;
@@ -120,6 +121,7 @@ function words(step, s, state, team, agents, n) {
     const id = s.workers[state];
     return id ? [agents.find((one) => one.id === id)?.name || id, DOES[id] || 'works on it'] : ['An agent', html`<span class="c-trouble">Choose which agent</span>`];
   }
+  if (step.kind === 'wait') return [`Until it is on ${step.on}`, 'runs nothing, and goes on once the machines see the work there'];
   if (step.kind === 'person') return [nameOf(team, step.who), step.look && !worksBefore(s, state, n) ? html`<span class="c-trouble">Put an agent before it</span>` : step.look ? 'is asked how it looks' : 'is asked for a yes'];
   return [step.command.split('\n')[0] || 'A command', step.command.trim() ? [step.one_at_a_time && 'one at a time', `at most ${step.minutes} min`, step.where === 'fresh' && step.branch && `in a fresh copy of ${step.branch}`, step.to && `moves ${step.to}`].filter(Boolean).join(', ') : html`<span class="c-trouble">Say which command</span>`];
 }
@@ -134,10 +136,18 @@ function Step({ project, x, step, n, list, s, set, agents, one: [open, press, sh
   return html`<${Row} title=${title} now=${now} open=${open === id} press=${press(id)}>
     ${step.kind === 'agent' ? html`<label class="lab"><span>Which agent</span><select class="field some" aria-label=${`Agent of ${x.title}`} value=${s.workers[x.id] || ''} onChange=${(e) => set(flowOps.agent(s, x.id, e.target.value))}>${!s.workers[x.id] && html`<option value="">Choose one</option>`}${agents.map((who) => html`<option value=${who.id}>${who.name}</option>`)}</select></label>`
     : step.kind === 'person' ? html`<${Person} step=${step} n=${n + 1} title=${x.title} team=${project.team} pictured=${worksBefore(s, x.id, n)} set=${change} />`
+    : step.kind === 'wait' ? html`<${Wait} s=${s} step=${step} n=${n + 1} title=${x.title} set=${change} />`
     : html`<${Command} project=${project} step=${step} state=${x.title} id=${x.id} set=${change} />`}
     <div class="set-does">
       ${list.length > 1 && html`<button type="button" class="btn quiet" aria-label=${up(n)} disabled=${n === 0} onClick=${() => move(n - 1)}>Move up</button><button type="button" class="btn quiet" aria-label=${down(n)} disabled=${n === list.length - 1} onClick=${() => move(n + 1)}>Move down</button>`}
       <button type="button" class="btn quiet stop" aria-label=${`Remove step ${n + 1} of ${x.title}`} onClick=${() => { put(list.filter((_, i) => i !== n)); show(''); }}>Remove the step</button></div><//>`;
+}
+
+// A step that waits until the ticket's work is on a branch: a job on the schedule moves that branch, not Kairos.
+function Wait({ s, step, n, title, set }) {
+  const all = [...new Set([s.branch, ...(s.branches || []), step.on])];
+  return html`<label class="lab"><span>Waits until the work is on</span><select class="field some" aria-label=${`Branch step ${n} of ${title} waits for`} value=${step.on} onChange=${(e) => set({ on: e.target.value })}>${all.map((name) => html`<option value=${name}>${name}</option>`)}</select></label>
+    <p class="dim">It goes on once the machines see all of the ticket's work there. A job on the schedule that moves that branch puts it there.</p>`;
 }
 
 // A step that is a person: who is asked, and whether it is about how the work looks.

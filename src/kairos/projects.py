@@ -38,7 +38,14 @@ DEFAULTS: Row = {
     # The owner's reserve on each window of the Claude plan, in percent: while less is left than this, nothing
     # starts by itself or by the orchestrator. It shrinks to nothing at the reset. 0 is off.
     'reserve': 0,
+    # The main branch: the proven one. What counts as finished is compared with it, a finished ticket's
+    # branch is removed only once all of it is there (KAI-208), and what sessions are told (`.claude`, the
+    # memory) is read from it, never from `start` (KAI-320).
     'branch': 'main',
+    # The project's branches, when it has more than one, such as ['next', 'main'], and the one of them new
+    # tickets start from. A project with one branch lists none, and its tickets start from `branch`.
+    'branches': [],
+    'start': '',
     'setup': '',
     'check': '',
     'land': '',
@@ -59,10 +66,10 @@ DEFAULTS: Row = {
     # Which role works on a ticket that stands here. A state with no agent is kept as ''; one that is missing
     # from an old project gets the default below, see `get`.
     'workers': {'ready': 'builder', 'building': 'builder', 'built': 'reviewer'},
-    # A state in progress with steps, each an agent, a command or a person: they run in order, and when all
-    # succeed the ticket goes on; a failure goes back (floor/phases.py). A state with one command and no steps
-    # is one command step. Only the owner sets it. A project that is added without them gets those that match
-    # its states and workers, see `_first_phases`.
+    # A state in progress with steps, each an agent, a command, a person or a wait: they run in order, and
+    # when all succeed the ticket goes on; a failure goes back (floor/phases.py). A state with one command and
+    # no steps is one command step. Only the owner sets it. A project that is added without them gets those
+    # that match its states and workers, see `_first_phases`.
     'phases': {},
     # Whether a ticket that is done must be on the main branch, as the machines see it. Off: its tickets need
     # not land. A project with a command in its phases never has to (see `must_land`).
@@ -219,8 +226,8 @@ OLD_FLOW, STEPS_FLOW = (
     'old',
     'steps',
 )  # what `flow` says: the rules before phases of steps, and phases of steps (KAI-335)
-STEPS = 'steps'  # a phase's ordered steps: each one an agent, a command or a person, run top to bottom
-STEP_KINDS = ('agent', 'command', 'person')
+STEPS = 'steps'  # a phase's ordered steps: an agent, a command, a person or a wait, run top to bottom
+STEP_KINDS = ('agent', 'command', 'person', 'wait')
 THE_OWNER = '@owner'  # as crew.OWNER: whoever a step asks when it names nobody else
 MOST_STEPS = 10
 TOGETHER = 5  # the tickets that a command in a fresh copy takes together, when its owner set no number
@@ -228,6 +235,29 @@ MOST_TOGETHER = 20
 WHERE = ('ticket', 'fresh')  # in the ticket's branch, or in a fresh copy of the branch named
 BRANCH = re.compile(r'[A-Za-z0-9._/-]{1,100}')
 LONGEST_COMMAND = 2000
+
+
+def start_of(settings: Row) -> str:
+    """The branch new tickets start from: `start`, or the main branch of a project with one branch."""
+    return settings.get('start') or settings['branch']
+
+
+def _check_branches(merged: Row) -> None:
+    """The branches a project lists: none, or the main branch and the others, each named once, with the one
+    new tickets start from among them."""
+    listed, start, main = merged['branches'], merged['start'], merged['branch']
+    if not all(type(name) is str and BRANCH.fullmatch(name) and '..' not in name for name in listed):
+        raise Refused('Each branch of the project is the name of a branch, such as next.')
+    if len(set(listed)) != len(listed):
+        raise Refused('A branch of the project is listed twice.')
+    if not listed:
+        if start not in ('', main):
+            raise Refused(f'New tickets start from a branch the project lists. List {start} and {main}.')
+        return
+    if main not in listed:
+        raise Refused(f'The branches of the project hold its main branch, {main}.')
+    if start and start not in listed:
+        raise Refused(f'New tickets start from a branch the project lists, and {start} is not one.')
 
 
 def phase_of(settings: Row, state: str) -> Row | None:
@@ -328,6 +358,7 @@ def _check_phases(merged: Row) -> None:
         if state not in place or states[place[state]]['column'] != 'active':
             raise Refused(f'A command goes in a state in progress, and {state} is not one here.')
         _check_phase_spec(state, spec)
+        _check_waits(merged, state, spec)
         kinds = {step['kind'] for step in steps_of(spec)}
         title = states[place[state]]['title']
         if 'agent' in kinds and not merged['workers'].get(state):
@@ -352,6 +383,18 @@ def _check_phases(merged: Row) -> None:
             raise Refused(f"A command that fails cannot send the ticket to {title}: it is the owner's.")
 
 
+def _check_waits(merged: Row, state: str, spec: Row) -> None:
+    """A step that waits until the ticket's work is on a branch names the main branch, or one the project
+    lists."""
+    known = {merged['branch'], *merged['branches']}
+    for step in steps_of(spec):
+        if step['kind'] == 'wait' and step['on'] not in known:
+            raise Refused(
+                f'A step of {state} waits until the work is on {step["on"]}, and the project does not list'
+                ' that branch.'
+            )
+
+
 def _check_looks(merged: Row) -> None:
     """A question about a look shows pictures, and an agent makes them: one works before it in the flow."""
     agent = False
@@ -365,6 +408,11 @@ def _check_looks(merged: Row) -> None:
                     f'A step of {state["title"]} asks how it looks, and no agent works before it: that one'
                     ' hands in the pictures. Put an agent before it, or do not ask about the look.'
                 )
+
+
+def _check_wait(state: str, step: Row) -> None:
+    if set(step) != {'kind', 'on'} or type(step['on']) is not str or not BRANCH.fullmatch(step['on']):
+        raise Refused(f'A step of {state} that waits names one setting: the branch it waits for, on.')
 
 
 def _check_person(state: str, step: Row) -> None:
@@ -415,12 +463,14 @@ def _check_steps(state: str, spec: Row) -> None:
         raise Refused(f'The phase of {state} has from 1 to {MOST_STEPS} steps, in order.')
     for step in steps:
         if not isinstance(step, dict) or step.get('kind') not in STEP_KINDS:
-            raise Refused(f'A step of {state} is an agent, a command or a person.')
+            raise Refused(f'A step of {state} is an agent, a command, a person or a wait.')
         if step['kind'] == 'agent':
             if set(step) != {'kind'}:
                 raise Refused(f'A step that is an agent of {state} has no settings of its own.')
         elif step['kind'] == 'person':
             _check_person(state, step)
+        elif step['kind'] == 'wait':
+            _check_wait(state, step)
         elif set(step) - {'kind', *COMMAND_KEYS}:
             raise Refused(
                 f'A command step of {state} has these settings only: {", ".join(sorted(COMMAND_KEYS))}.'
@@ -491,7 +541,7 @@ def _owners_rules(who: Who, before: Row, after: Row, new: bool = False) -> None:
     rules = (
         'coordinator', 'permission_mode', 'builder_starts_per_ticket', 'sessions_per_day',
         'agents', 'agent', 'reserve', 'schedule_lines', 'schedule_dollars', 'phases', 'lands',
-        'owner_files',
+        'owner_files', 'branches', 'start',
     )  # fmt: skip
     for rule in rules:
         if before[rule] != after[rule]:
@@ -520,6 +570,7 @@ def _settings(who: Who, given: Row, before: Row, new: bool = False, follow: bool
     merged = {**before, **given}
     check_states(merged['states'])
     _check_agents(merged['agents'])
+    _check_branches(merged)
     _check_workers(merged)
     if follow:
         merged['workers'] = _workers_now(merged['workers'])

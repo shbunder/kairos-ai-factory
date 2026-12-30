@@ -109,7 +109,10 @@ def _details(store: Store, one: Row) -> Row:
     return {
         'project': project['id'],
         'repo': project['repo'],
+        # what it is told and compared with (`.claude`, the memory): the main branch, the proven one
         'base': settings['branch'],
+        # where a new branch of a ticket starts: may be another branch of the project (KAI-320)
+        'start': projects.start_of(settings),
         'role': one['role'],
         'lead': is_lead(one),
         'reads_only': one['role'] in READ_ONLY,  # it reads, and its tools say so

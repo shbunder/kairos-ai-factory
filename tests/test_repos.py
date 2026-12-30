@@ -30,7 +30,8 @@ def test_a_machine_is_told_the_repository_and_which_branches_are_done(store: Sto
     tickets_move.move(store, OWNER, 'thing', 'T-2', 'done')
     (told,) = _repos(store)
     assert told == {'id': 'thing', 'repo': projects.get(store, 'thing')['repo'], 'branch': 'main'} | {
-        'closed': ['story/T-2']
+        'closed': ['story/T-2'],
+        'branches': [],  # a project with one branch lists none (KAI-320)
     }
 
 

@@ -14,7 +14,7 @@ import re
 import shlex
 from typing import Any
 
-from kairos import hearing, projects, tickets, tickets_write
+from kairos import hearing, projects, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
 from kairos.floor import groups, looks
 from kairos.floor.machines import WORKS_WITH, machine_name, machines
@@ -44,15 +44,20 @@ def checked(told: Any) -> Row | None:
     """A result a machine hands in, or None when it hands in none. Anything else is refused."""
     if told is None:
         return None
-    if type(told) is not dict or set(told) != {'outcome', 'sentence', 'output', 'commit'}:
+    known = {'outcome', 'sentence', 'output', 'commit'}
+    # `named`: what the command wrote into KAIROS_RESULT, such as the tickets to blame. A runner from before
+    # does not say it.
+    if type(told) is not dict or not known <= set(told) <= {*known, 'named'}:
         raise Refused('A result of a command is not what it should be.', 400)
     if told['outcome'] not in OUTCOMES:
         raise Refused('A result of a command names no known outcome.', 400)
+    named = _text(told.get('named'), SENTENCE, 'What a command named')
     return {
         'outcome': told['outcome'],
         'sentence': _text(told['sentence'], SENTENCE, 'The sentence of a result'),
         'output': _text(told['output'], OUTPUT, 'The output of a result'),
         'commit': _text(told['commit'], 64, 'The commit of a result'),
+        **({'named': named} if named else {}),
     }
 
 
@@ -63,12 +68,14 @@ def looked(told: Any) -> Row | None:
     its commits are not on the branch the command moves (`ahead`), and whether its work is all there
     (`landed`). None when it says nothing that reads so: the machines are then asked to look
     (`looks.differs`)."""
-    shape = {'branch': str, 'to': str, 'commit': str, 'ahead': int, 'landed': bool}
-    if type(told) is not dict or set(told) != set(shape):
+    shape = {'branch': str, 'to': str, 'commit': str, 'ahead': int, 'landed': bool, 'tip': str}
+    # `tip`: the commit the branch moved is at. A runner from before does not say it.
+    if type(told) is not dict or set(told) not in (set(shape), set(shape) - {'tip'}):
         return None
+    shape = {name: kind for name, kind in shape.items() if name in told}
     if any(type(told[name]) is not kind for name, kind in shape.items()):
         return None
-    if any(len(told[name]) > TEXT for name in ('branch', 'to', 'commit')) or told['ahead'] < 0:
+    if any(len(told.get(name, '')) > TEXT for name in ('branch', 'to', 'commit', 'tip')) or told['ahead'] < 0:
         return None
     return dict(told)
 
@@ -469,8 +476,9 @@ def _line_outcome(store: Store, job: str) -> None:
 
 def settle_moves(store: Store) -> None:
     """Judges the commands of lines that succeeded and move a branch: the commit of the run must be on that
-    branch on the server, as a machine saw it after the run ended (`looks.differs`, as for a phase). Until one
-    has looked, the run waits. When it is not there, the run did not succeed, whatever the exit code said. A
+    branch on the server, as a machine saw it after the run ended (`looks.differs`, as for a phase), and in a
+    project that lists its branches it must be at exactly that commit (`_past_proven`). Until one has
+    looked, the run waits. When it is not there, the run did not succeed, whatever the exit code said. A
     command of a phase is not judged here (`phases.settle`)."""
     for row in store.all(
         "SELECT * FROM jobs WHERE kind = 'command' AND state = 'done'"
@@ -484,12 +492,15 @@ def settle_moves(store: Store) -> None:
         differs = looks.differs(store, row, '', commit)
         if differs is None:
             continue
-        if not differs:
+        if not differs and not (past := _past_proven(store, row, commit)):
             store.set('jobs', {'id': row['id']}, payload={**given, 'verdict': 'judged'})
+            moved(store, given['project'], given['to'], commit)
             _line_judged(store, row, True, result['sentence'], result.get('output', ''))
             continue
         sentence = (
-            f'The command exited with code 0, but its commit {commit[:12] or "(none)"} is not on'
+            past
+            if not differs
+            else f'The command exited with code 0, but its commit {commit[:12] or "(none)"} is not on'
             f' {given["to"]}: {" ".join(differs)}'
         )
         # The owner reads it on the board.
@@ -509,6 +520,39 @@ def settle_moves(store: Store) -> None:
             sentence,
             result.get('output', ''),
         )
+
+
+def _past_proven(store: Store, row: Row, commit: str) -> str:
+    """Why the branch a line moved is not at exactly the commit the line proved, as a machine saw the server
+    after the run; '' when it is, or when no machine said where it is (a runner from before). What came onto
+    the branch it runs on meanwhile was not proven, so it must not be moved along: what was tested is what
+    moves (KAI-320). Only a project that lists its branches asks it: in one with a single branch the commit
+    being on the branch is enough, as before, since its command may add a commit of its own after it."""
+    to, tip = row['payload']['to'], looks.tip_seen(store, row)
+    if not tip or tip == commit or not projects.get(store, row['payload']['project'])['settings']['branches']:
+        return ''
+    return (
+        f'The command exited with code 0, but {to} is at commit {tip[:12]}, not at the commit it proved,'
+        f' {commit[:12] or "(none)"}, as a machine saw the server after it ended: what came meanwhile was'
+        ' moved along without being proven.'
+    )
+
+
+KEPT_TIPS = 50  # the commits kept for each branch that the flow put it at
+
+
+def moved(store: Store, project: str, branch: str, commit: str) -> None:
+    """The flow moved `branch` to `commit`, and a machine saw it there: another commit of it that no step put
+    there moved outside the flow (floor/branches.py). Kept only for a project that lists its branches."""
+    if not commit or not projects.get(store, project)['settings']['branches']:
+        return
+    keys = ('project', 'branch', 'commit_sha')
+    store.put('flow_tips', keys, project=project, branch=branch, commit_sha=commit, at=now())
+    store.run(
+        'DELETE FROM flow_tips WHERE project = ? AND branch = ? AND commit_sha NOT IN (SELECT commit_sha FROM'
+        ' flow_tips WHERE project = ? AND branch = ? ORDER BY at DESC LIMIT ?)',
+        project, branch, project, branch, KEPT_TIPS,
+    )  # fmt: skip
 
 
 def _line_judged(store: Store, row: Row, ok: bool, sentence: str, output: str) -> None:
@@ -542,13 +586,36 @@ def _line_judged(store: Store, row: Row, ok: bool, sentence: str, output: str) -
             f'{line["name"]} could not run on {where}: {sentence}',
             KAIROS,
         )
-    else:
+    elif not _send_back(store, project, line, row, sentence, output):
         _failed(store, project, line, row, sentence, output, where)
     if (
         line['starts'] == 'new'
     ):  # a run that failed on this commit waits a pause, and three in a row wait for somebody
         pause = PAUSES[min(max(fails_in_a_row(store, line), 1), len(PAUSES)) - 1]
         store.set('schedule', {'project': project, 'id': line['id']}, due=now() + pause)
+
+
+KEY = re.compile(r'[A-Z][A-Z0-9]*-\d+')  # a ticket's key, as a command names it in KAIROS_RESULT
+
+
+def _send_back(store: Store, project: str, line: Row, row: Row, sentence: str, output: str) -> bool:
+    """A run that failed and named the tickets to blame, in KAIROS_RESULT, sends each of them that stands in
+    a phase back to where its phase sends a failure, first in line. Nothing is moved on the branch: the line
+    moves it only by its own command. False when it named none here: then a finding is made (KAI-320)."""
+    named = (row['payload'].get('result') or {}).get('named', '')
+    settings = projects.get(store, project)['settings']
+    sent = []
+    for key in dict.fromkeys(KEY.findall(named)):
+        ticket = store.one('SELECT key, state FROM tickets WHERE project = ? AND key = ?', project, key)
+        spec = projects.phase_of(settings, ticket['state']) if ticket else None
+        if spec is None:
+            continue
+        text = f'{line["name"]} failed, and named it: {sentence}'
+        if tickets_move.by_phase(store, project, key, ticket['state'], spec['back'], text, output[-OUTPUT:]):
+            first = store.one('SELECT MIN(position) AS low FROM tickets WHERE project = ?', project)
+            store.set('tickets', {'project': project, 'key': key}, position=(first or {}).get('low', 0) - 1)
+            sent.append(key)
+    return bool(sent)
 
 
 def _failed(store: Store, project: str, line: Row, row: Row, sentence: str, output: str, where: str) -> None:

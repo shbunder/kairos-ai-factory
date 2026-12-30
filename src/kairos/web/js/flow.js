@@ -9,7 +9,7 @@ const SAID = { success: ['Yes', ...OUTCOME.success.slice(1)], failed: ['No', ...
 const cameTo = (r) => (r.role === 'person' && SAID[r.outcome]) || OUTCOME[r.outcome] || [r.outcome, 'circle-dot', 'faint'];
 const STEP = { done: ['Done', 'check', 'c-alive'], now: ['Now', 'circle-dot', 'c-alive'], next: ['Next', 'circle', 'faint'], failed: ['Failed', 'triangle-alert', 'c-trouble'] };
 const WHERE = { now: 'Now', passed: 'Passed', later: 'Later' };
-const KIND = { agent: ['bot', 'An agent'], command: ['terminal', 'A command'], person: ['user', 'A person'] };
+const KIND = { agent: ['bot', 'An agent'], command: ['terminal', 'A command'], person: ['user', 'A person'], wait: ['clock', 'A wait'] };
 
 // The sentence of the ticket, the phases with their steps; the rounds of each step, one button each.
 export function TicketFlow({ flow }) {
@@ -50,7 +50,7 @@ export function stepsOf({ settings, team }, state) {
   const spec = settings.phases?.[state];
   if (!spec) return [];
   const agent = (settings.agents || []).find((one) => one.id === settings.workers?.[state])?.name || 'An agent';
-  return steps(spec).map(({ kind, command, who }) => ({ kind, name: kind === 'agent' ? agent : kind === 'person' ? nameOf(team, who) : command.split('\n')[0] }));
+  return steps(spec).map(({ kind, command, who, on }) => ({ kind, name: kind === 'agent' ? agent : kind === 'person' ? nameOf(team, who) : kind === 'wait' ? `Until it is on ${on}` : command.split('\n')[0] }));
 }
 export const OWNER = '@owner'; // as the hub names the owner (crew.OWNER)
 export const nameOf = (team, who) => (team || []).find((one) => one.id === who)?.name || (who === OWNER ? 'The owner' : 'Somebody who left');

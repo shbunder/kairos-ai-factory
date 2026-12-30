@@ -3,7 +3,7 @@
 
 // What each setting of a project is called: on its row, and where it is said that it is not saved.
 export const TITLES = {
-  about: 'What it is', repo: 'Repository', branch: 'Main branch', permission_mode: 'What a session may do without asking',
+  about: 'What it is', repo: 'Repository', branch: 'Main branch', branches: 'Branches', start: 'Where new tickets start', permission_mode: 'What a session may do without asking',
   setup: 'Getting a fresh copy ready', check: 'The project\'s check', land: 'How finished work reaches the main branch',
   agent: 'Coding agent', coordinator: 'Kairos hands out the work', builder_starts_per_ticket: 'Builder starts on one ticket',
   sessions_per_day: 'Sessions in 24 hours', reserve: 'Reserve on the Claude plan',

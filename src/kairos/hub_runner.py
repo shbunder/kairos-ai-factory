@@ -10,7 +10,7 @@ from typing import Annotated, Any
 
 from fastapi import Body, Depends, FastAPI, Request
 
-from kairos import asks, projects, tickets
+from kairos import asks, landed, projects, tickets
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.floor import commands, shared
@@ -185,13 +185,17 @@ def _repos(store: Store) -> list[Row]:
         branches = store.all(
             "SELECT key, branch, session FROM tickets WHERE project = ? AND branch != ''", row['id']
         )
-        closed = [t['branch'] for t in branches if t['key'] in done and not t['session']]
+        closed = [t for t in branches if t['key'] in done and not t['session']]
+        listed = project['settings']['branches']
+        if listed:  # its folder goes once all of its work is on main, not on where tickets start (KAI-208)
+            closed = [t for t in closed if landed.is_on(store, row['id'], t, project['settings']['branch'])]
         out.append(
             {
                 'id': project['id'],
                 'repo': project['repo'],
                 'branch': project['settings']['branch'],
-                'closed': closed,
+                'branches': listed,
+                'closed': [t['branch'] for t in closed],
             }
         )
     return out

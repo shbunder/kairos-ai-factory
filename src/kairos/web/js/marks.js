@@ -26,7 +26,7 @@ export function stepsOfWay({ settings, team }, owner) {
       state: state.id,
       kind: step.kind,
       yours: step.kind === 'person' && step.who === OWNER,
-      name: step.kind === 'agent' ? named(state) : step.kind === 'person' ? (step.who === OWNER ? (owner ? 'Your yes' : 'Owner’s yes') : (team || []).find((one) => one.id === step.who)?.name || 'A person') : step.command.split('\n')[0],
+      name: step.kind === 'agent' ? named(state) : step.kind === 'person' ? (step.who === OWNER ? (owner ? 'Your yes' : 'Owner’s yes') : (team || []).find((one) => one.id === step.who)?.name || 'A person') : step.kind === 'wait' ? `On ${step.on}` : step.command.split('\n')[0],
     }));
   });
 }
