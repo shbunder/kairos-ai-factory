@@ -48,10 +48,6 @@ def test_the_programs_are_those_that_some_machine_offers() -> None:
     assert page('programs(machines)') == ['claude-code', 'claude-cloud']
 
 
-def test_the_horae_says_that_kairos_picks_a_machine_that_is_on_and_takes_the_project() -> None:
-    assert page('HORAE_DEFAULT') == 'Kairos picks one that is on and takes the project'
-
-
 def test_the_first_page_says_how_many_work_in_a_place_outside_a_machine_and_names_it_once() -> None:
     cloud = {'id': 'x1', 'place': "Claude's cloud, through Box"}
     assert page('outsideWords([])') == ''

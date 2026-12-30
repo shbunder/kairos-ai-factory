@@ -2,13 +2,10 @@
 // looks: design/mock-up/at-work-drawn). The hub makes every number and time (timeline.py); this only draws them.
 // On a phone the line shows the last six hours.
 import { html, useData, useState, useEffect, Problem, remembered } from './lib.js';
+import { Stone, Wave } from './marks.js';
 
 const HOUR = 3600;
 const PHONE = '(max-width: 960px)';
-
-// The marks of KAI-391 (web/js/marks.js there), under the same names and classes, until that lands here.
-export const Stone = ({ kind = '', small = false, title, style }) => html`<i class="stone ${kind} ${small ? 'small' : ''}" title=${title} style=${style} aria-hidden=${title ? undefined : 'true'}></i>`;
-export const Wave = ({ large = true, style }) => html`<i class="wave ${large ? 'large' : ''}" aria-hidden="true" style=${style}></i>`;
 
 // How long, as the time line says it beside a row: "3 min", "1 h", "1 h 17".
 export function span(seconds) {
@@ -64,6 +61,15 @@ function Others({ row, x, lo, hi, narrow }) {
   return html`<div class="tl-row dim"><span class="cut">${row.title}</span>${line}<span class="who"><span class="grow cut">${row.who}</span><span>${span(hi - row.since)}</span></span></div>`;
 }
 
+// What was finished, a stone at the time of each, with the last one named.
+function Finished({ finished, x, lo, hi, narrow }) {
+  const last = finished.at(-1);
+  const title = html`<span class="cut dim">Last: ${last.title}</span>`;
+  const line = html`<span class="tl" role="img" aria-label=${`${finished.length} finished in these hours`}><i class="wire"></i>${finished.filter((f) => f.at >= lo).map((f) => html`<${Stone} key=${f.key} kind="can" title=${`${f.key} ${f.title}, ${clockOf(f.at)}`} style=${`left:calc(${x(f.at)}% - 6px)`} />`)}</span>`;
+  const when = html`<span class="dim">${span(hi - last.at)} ago</span>`;
+  return html`<div class="tl-row">${title}${narrow ? html`<span class="under">${line}${when}</span>` : html`${line}${when}`}</div>`;
+}
+
 // A machine as a small temple, a column for each place: teal for this project, grey for another, an edge when free.
 export function Temple({ columns }) {
   const n = Math.max(columns.length, 1);
@@ -74,10 +80,13 @@ export function Temple({ columns }) {
     ${columns.map((c, i) => html`<rect key=${i} x=${5.5 + 9 * i} y="11" width="5" height="11" rx="1" fill=${fill[c]} stroke=${c === 'free' ? 'var(--line-strong)' : fill[c]} stroke-width="1.2" />`)}</svg>`;
 }
 
+// The most places there were in these hours: the top of the drawing.
+const topOf = (places) => Math.max(1, places.all, ...places.line.map((p) => Math.max(p.all, p.ours + p.others)));
+
 // How full the factory was: all that was in use in grey, this project's part of it in teal, all places dotted.
 function Fill({ places, lo, hi, height, name }) {
   const points = places.line.length ? places.line : [{ at: lo, ours: places.ours, others: places.others, all: places.all }];
-  const top = Math.max(1, ...points.map((p) => Math.max(p.all, p.ours + p.others)));
+  const top = topOf(places);
   const x = (t) => ((Math.max(t, lo) - lo) * 1000 / (hi - lo)).toFixed(1);
   const y = (v) => (height - (v * (height - 1)) / top).toFixed(1);
   const steps = (value) => {
@@ -93,7 +102,9 @@ function Fill({ places, lo, hi, height, name }) {
     <path d=${all} stroke="var(--faint)" stroke-width="1" stroke-dasharray="2 4" fill="none" vector-effect="non-scaling-stroke" /></svg>`;
 }
 
-// The hours under the line, every two (on a phone every two of six), and now.
+// The hours under the line, every two (on a phone every two of six), and now. On a phone the line begins at the edge
+// of the screen, so the first hour stands no further left than half its own width; on a wide screen an hour just before now is only a
+// line, or its word would run into the time of now.
 function hoursOf(lo, hi) {
   const marks = [];
   for (let t = Math.ceil(lo / (2 * HOUR)) * 2 * HOUR; t < hi - HOUR / 2; t += 2 * HOUR) marks.push(t);
@@ -121,21 +132,18 @@ export function AtWork({ project, stuck }) {
   const used = places.ours + places.others;
   const hours = hoursOf(lo, hi);
   const rows = (list) => list.map((row) => html`<${Row} key=${row.ticket} row=${row} x=${x} lo=${lo} hi=${hi} project=${project} narrow=${narrow} />`);
-  const last = data.finished.at(-1);
   const waitsFirst = data.waits.length > 0 && html`${lead('Waits for you', data.waits.length)}${rows(data.waits)}`;
   return html`<div class="at-work ${narrow ? 'narrow' : ''}"><h1 class="only-sr">At work</h1>${stuck}
     <div class="tl-grid">
       ${!narrow && html`<div class="tl-lines" aria-hidden="true"><span></span><span class="on">${hours.map((t) => html`<i key=${t} style=${`left:${x(t)}%`}></i>`)}<i class="tl-now"></i></span><span></span></div>`}
       <div class="tl-places"><span><span class="b big">${used} of ${places.all} places in use</span><br /><span class="dim">${places.ours} for ${project.name}, ${places.others} for others</span></span>
-        <span class="chart"><${Fill} places=${places} lo=${lo} hi=${hi} height=${narrow ? 40 : 54} name=${project.name} /></span>${!narrow && html`<span class="dim all">${places.all} places</span>`}</div>
-      <div class="tl-hours dim"><span></span><span class="on">${hours.map((t) => html`<span key=${t} style=${`left:${x(t)}%`}>${clockOf(t)}</span>`)}</span>${!narrow && html`<span class="b tl-now">${clockOf(hi)}</span>`}</div>
+        <span class="chart"><${Fill} places=${places} lo=${lo} hi=${hi} height=${narrow ? 40 : 54} name=${project.name} /></span>${!narrow && html`<span class="dim all" style=${`margin-top:${Math.round(54 * (1 - places.all / topOf(places))) - 8}px`}>${places.all} places</span>`}</div>
+      <div class="tl-hours dim"><span></span><span class="on">${hours.filter((t) => narrow || hi - t >= HOUR).map((t) => html`<span key=${t} style=${`left:${narrow ? `max(18px,${x(t)}%)` : `${x(t)}%`}`}>${clockOf(t)}</span>`)}</span>${!narrow && html`<span class="b tl-now">${clockOf(hi)}</span>`}</div>
       ${data.quiet && html`<p class="tl-quiet">${data.quiet}</p>`}
       ${waitsFirst}
       ${data.machines.map((m) => html`<h2 class="tl-head" key=${m.id}><span class="tl-what"><${Temple} columns=${m.columns} /><span><span class="b">${m.name}</span>${" "}<span class="dim count">${m.on ? `${m.ours + m.others} of ${m.room}` : 'off'}</span></span></span></h2>
         ${rows(m.rows)}${m.others_row && html`<${Others} row=${m.others_row} x=${x} lo=${lo} hi=${hi} narrow=${narrow} />`}`)}
-      ${data.finished.length > 0 && html`${lead('Finished', data.finished.length)}<div class="tl-row"><span class="cut dim">Last: ${last.title}</span>
-        <span class="tl" role="img" aria-label=${`${data.finished.length} finished in these hours`}><i class="wire"></i>${data.finished.filter((f) => f.at >= lo).map((f) => html`<${Stone} key=${f.key} kind="can" title=${`${f.key} ${f.title}, ${clockOf(f.at)}`} style=${`left:calc(${x(f.at)}% - 6px)`} />`)}</span>
-        <span class="dim">${span(hi - last.at)} ago</span></div>`}
+      ${data.finished.length > 0 && html`${lead('Finished', data.finished.length)}<${Finished} finished=${data.finished} x=${x} lo=${lo} hi=${hi} narrow=${narrow} />`}
     </div>
     <div class="tl-row tl-tonight"><span class="b">${tonightWord(data.tonight)}</span><span class="items">${data.tonight.length ? data.tonight.slice(0, 4).map((t) => html`<a key=${t.id} href=${`/p/${project.id}/settings/schedule`}><span class="dim">${clockOf(t.at)}</span> ${t.name}</a>`) : html`<span class="dim">Nothing on the schedule</span>`}</span>
       ${data.log ? html`<a class="dim" href=${`/p/${project.id}/sessions/${data.log}`}>Orchestrator’s log</a>` : html`<span></span>`}</div>

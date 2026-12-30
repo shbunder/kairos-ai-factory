@@ -211,14 +211,22 @@ def test_a_builder_sent_back_still_counts_to_the_most_starts_of_its_ticket(
     assert _why(store)['rule'] == 'ticket_full'
 
 
-def test_a_builder_that_stops_after_a_send_back_without_a_result_waits_for_somebody(
+def _breaks_off(store: Store) -> None:
+    """The builder at work ends without a result, long enough ago for Kairos to start one more."""
+    id = tickets.get(store, 'thing', 'T-1')['session']
+    sessions.end(store, id, 'ended')
+    store.run('UPDATE sessions SET updated = ? WHERE id = ?', now() - 86400, id)
+
+
+def test_builders_that_stop_after_a_send_back_without_a_result_wait_for_somebody_after_the_second(
     store: Store, project: str
 ) -> None:
     _checked(store)
     _builds(store, 'c1')
     _check_fails(store, 'c1')
-    assert handout.hand_out(store) == ['thing/T-1']
-    sessions.end(store, tickets.get(store, 'thing', 'T-1')['session'], 'ended')
+    for _ in range(2):
+        assert handout.hand_out(store) == ['thing/T-1']
+        _breaks_off(store)
     assert handout.hand_out(store) == []
     assert _why(store)['rule'] == rules.LEFT_UNDONE
 
@@ -300,8 +308,9 @@ def test_a_ready_ticket_at_its_most_is_held_where_the_project_names_no_agent_for
 
 def test_a_ticket_not_handed_on_is_still_held_when_it_is_made_ready(store: Store, project: str) -> None:
     _checked(store)
-    assert handout.hand_out(store) == ['thing/T-1']
-    sessions.end(store, tickets.get(store, 'thing', 'T-1')['session'], 'ended')
+    for _ in range(2):
+        assert handout.hand_out(store) == ['thing/T-1']
+        _breaks_off(store)
     tickets_move.move(store, OWNER, 'thing', 'T-1', 'ready', 'Later.')
     assert handout.hand_out(store) == []
     assert _why(store)['rule'] == rules.LEFT_UNDONE

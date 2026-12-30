@@ -31,7 +31,8 @@ def _says(words: str) -> str:
 def test_ten_pages_after_each_other_in_one_tab_all_show_what_they_asked_for(
     page: HubPage, store: Store
 ) -> None:
-    tickets_write.add(store, OWNER, 'thing', 'Bread', key='T-1', body='Sourdough')
+    # Ready: the board keeps ideas behind one word, with their number.
+    tickets_write.add(store, OWNER, 'thing', 'Bread', key='T-1', body='Sourdough', state='ready')
     docs.save(store, OWNER, 'thing', 'plan', 'Bake at dawn', title='The plan')
     docs.save(store, OWNER, 'thing', 'oven', 'Hot stones', title='The oven')
     pages = {

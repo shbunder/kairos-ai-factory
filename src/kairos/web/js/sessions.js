@@ -7,7 +7,8 @@ import { Pace } from './pace.js';
 import { labelOf } from './places.js';
 import { MachineLines } from './machines.js';
 import { Subpages } from './menu.js';
-import { AtWork, Wave, span } from './timeline.js';
+import { Wave } from './marks.js';
+import { AtWork, span } from './timeline.js';
 import { fold, stepLine } from './steps.js';
 
 // A session that is still live on a machine that is off stands in a group of its own: it is not at work.

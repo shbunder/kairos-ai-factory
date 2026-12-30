@@ -49,7 +49,7 @@ from typing import Any
 from kairos import asks, hearing, holds, needs, projects, shares, tickets, tickets_group, tickets_move
 from kairos.errors import Refused
 from kairos.floor import commands, groups, looks, yes
-from kairos.floor.machines import machine_name, one_machine
+from kairos.floor.machines import WORKS_WITH, machine_name, one_machine
 from kairos.floor.scene import Reason, Scene, Wish
 from kairos.floor.shared import CHOOSE_FOR, PAUSES, RETRIES, _job, apart
 from kairos.floor.yes import NO, YES, Wanted
@@ -425,8 +425,8 @@ def _unable(store: Store, one: Row, ticket: Row, spec: Row) -> None:
 def _no_machine(words: tuple[str, ...]) -> str:
     said = f', and have {" and ".join(words)}' if words else ''
     return (
-        'No machine can run its command now: one must be on, take this repository, have the same version as'
-        f' the factory, and not be under an install{said}.'
+        f'No machine can run its command now: one must be on, take this repository, {WORKS_WITH}, and not be'
+        f' under an install{said}.'
     )
 
 
@@ -466,6 +466,11 @@ def _open(store: Store, project: str, state: str) -> list[Row]:
         for row in rows
         if row['payload'].get('project') == project and row['payload'].get('state') == state
     ]
+
+
+def open_commands(store: Store, project: str, state: str) -> list[Row]:
+    """The commands of this phase that are not over, for the board (floor/way.py): see `_open`."""
+    return _open(store, project, state)
 
 
 def runs_now(store: Store, project: str, key: str, state: str) -> bool:

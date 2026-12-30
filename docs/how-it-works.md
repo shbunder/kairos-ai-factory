@@ -184,7 +184,8 @@ Each time a place is free, Kairos goes through these steps in order, and the fir
    machine, as does every worker the owner did not allow in a place outside the machines. The exception is a job of
    the catalogue that does not read the board, when the owner allowed its worker outside: it goes by the steps below
    as a ticket does (*A job in a place outside the machines*).
-3. **Where its work is.** For a worker allowed outside: work that stands on one machine only, in no commit or in
+3. **Where its work is.** After a session that ended without a result, the next one goes to the machine where the work
+   it left stands (`_left_on`). For a worker allowed outside: work that stands on one machine only, in no commit or in
    commits that are not pushed, goes to that machine (`held_on`). When that machine lacks a need of the ticket,
    a machine that has it takes the ticket, if there is one.
 4. **What only a machine has.** A ticket that needs what the place outside lacks, such as `xcodebuild`, `macos` or
@@ -314,10 +315,11 @@ a project that stands still, and a machine that is off and holds tickets up. The
 stopped without handing the ticket on, or the ticket was moved back), the owner or the orchestrator starts the next
 one. A start that failed before the agent said anything, because its machine or its program refused it, does not
 count here: Kairos tries it again by its own rule (see Limits, below). Nor does a session whose machine lacked a
-program, or one that handed in its result before a phase sent its ticket back, such as after a failed `make check`:
-the same agent starts again, within the limits of the phase and of the ticket. That also holds when the orchestrator
-chose to send it back after its phase was stuck, and when the ticket was moved to Ready after it was sent back, such
-as to wait for another ticket: it starts once it waits for nothing.
+program, one that ended without a result (one more starts by itself, see Limits), or one that handed in its result
+before a phase sent its ticket back, such as after a failed `make check`: the same agent starts again, within the
+limits of the phase and of the ticket. That also holds when the orchestrator chose to send it back after its phase was
+stuck, and when the ticket was moved to Ready after it was sent back, such as to wait for another ticket: it starts
+once it waits for nothing.
 
 **Limits**, set by the owner in the project's settings and enforced in code:
 
@@ -328,7 +330,9 @@ as to wait for another ticket: it starts once it waits for nothing.
 - The most tickets in a state is `at_most`, 4 in Building by default. It holds back new work only: a ticket that goes
   back from a state in progress to an earlier one is never refused for it, whoever moves it. The state can then be over
   its limit, and nothing new enters until it is under it again. A ticket that stands in the state needs no free place
-  in it, so its builder starts, before that of a ready ticket (`enters` in `src/kairos/tickets.py`).
+  in it, so its builder starts, before that of a ready ticket (`enters` in `src/kairos/tickets.py`). A ticket whose
+  session waits for the answer to its question does not count (`state_full`), as that can last for days. Once it is
+  answered it counts again, and its session goes on, also when the state is full by then.
 - A reserve on the Claude plan (`reserve`). At 75% of the plan, reviews and landings go before new builds; at 90%,
   nothing starts by itself and no orchestrator is woken (`src/kairos/floor/rules.py`).
 
@@ -338,6 +342,18 @@ could not run for one of them is started again by Kairos, with the same role, af
 three times at most in one phase of the ticket; then the orchestrator is woken with the reasons and nothing starts by
 itself. A sign-in, a used-up plan, a wrong setting or a failure the session reported itself is never tried again by
 Kairos (`src/kairos/floor/rules.py`).
+
+**A session that broke off is followed by one more** (`_broke_off` in `src/kairos/floor/rules.py`). It ended without a
+result and without a word, or failed for a reason nobody named, such as a machine that was too busy. Kairos starts the
+same role once more after the pause of a minute, also when the ticket was put back in Ready since. When that one ends
+without a result too, whatever the cause, nothing starts until the owner or the orchestrator looks. This does not hold
+for a session that handed in `failed`, for one that somebody stopped, or for a ticket that somebody moved while its
+session worked, or put in a state in progress after it.
+
+**What it left behind is not lost.** The session after one that ended without a result is told that there may be work
+in no commit, or not pushed. When a machine says that it has such work, the session goes to that machine, and waits
+for it when it is off or full (`_left_on` in `src/kairos/floor/place.py`). Two things go before that: a machine the
+owner asks for by hand, and a need of the ticket that the machine lacks.
 
 A session that hangs is named, from what its runner last reported (`stuck` in `src/kairos/floor/sessions.py`):
 *silent* when it is at work and said no line for 45 minutes (`SILENT` in `src/kairos/__init__.py`, not a setting),
@@ -389,6 +405,8 @@ and as typed.
 
 ## The Horae: sessions on a schedule
 
+The page calls them jobs, and so does everything a person reads.
+
 The regular upkeep of a project is a session that starts at a set time, with no ticket written that day: the Horae. The orchestrator and a session the owner opened may change it, within the owner's limits of lines and dollars a day, both 0 as they come (`src/kairos/schedule.py`).
 
 A due line waits for a ticket that could start on the same place. A line late by half its own rhythm goes before
@@ -401,10 +419,10 @@ what is given up, it stays and no longer holds its line. The rules are in `src/k
 ## The jobs that come with Kairos
 
 Kairos brings a catalogue of upkeep jobs, one text file each (`src/kairos/jobs/`, read by `src/kairos/catalogue.py`).
-The page *Schedule*, in the project's settings, shows them by group, each with one sentence and a switch. Turning one
-on asks how often, when and the most it may use, filled in with a proposal, and what only holds for this project. An
-agent does the same with the tool `schedule` and `job`, within the owner's two numbers. A job can be on once in a
-project.
+The page *Jobs*, in the project's settings, shows them by group under *Add from the catalogue*, each with one sentence
+and a switch. Turned on, a job runs from then on, with the time and the limits it proposes, and stands in the list of
+its day, week or month. There you open it to change them, and to say what only holds for this project. An agent does
+the same with the tool `schedule` and `job`, within the owner's two numbers. A job can be on once in a project.
 
 - **A job that is on is an ordinary line of the schedule**, with the same clock and the same limits.
 - **Its role is `sweeper`**, which comes with Kairos too (`src/kairos/roles/sweeper.md`). The project's own document
@@ -416,7 +434,7 @@ project.
   *Where work runs*). Without a machine of the project that has it, the job cannot be turned on, and the page says why.
   Its sessions go only to a machine that has it.
 - **What came of it** stands with every line that is a role or a job (`src/kairos/upkeep.py`): the findings of its last
-  10 runs, and how many of them were taken up and dropped. That says which one to turn off.
+  10 runs, how many of them were taken up and dropped, and how many the last run added. That says which one to turn off.
 
 A new job is one more file there. It names no project and no coding agent (`tests/test_catalogue.py`). A job whose
 material is on the board, such as the rounds of a check, says `board: yes`.
@@ -444,7 +462,7 @@ holds.
 that follows it tells them to the hub, and when the session is over the hub adds them by the rules of any session on a
 schedule, with the name of the job: no more than its line says, and none whose title is that of a ticket that is open
 or was given up (`src/kairos/floor/found.py`). A last message in another form adds nothing, nor does one that says
-`Findings: 0` below its findings. What was left out, and why, stands with the job on the page *Schedule*. What it
+`Findings: 0` below its findings. What was left out, and why, stands with the job on the page *Jobs*. What it
 wrote is text from outside: it is kept as a finding at the start of the board, and nothing in it is done.
 
 Its limit in minutes holds: it is then asked to stop and to end with what it has. Its limit in dollars does not, as
@@ -481,8 +499,8 @@ names a branch the line may move (`src/kairos/schedule.py`, `src/kairos/floor/co
   that moves a branch (below): only on what a machine saw of the server after the run ended, in one place for both
   (`src/kairos/floor/looks.py`). Until a machine has looked, the run waits for its verdict and the line does not
   start again. If the commit is not there, the run failed, whatever the exit code said, and the board says why.
-- **Where it runs**: only on a machine that takes the project's repository, has the factory's version, and is not
-  under an install. The hub never runs code; the machine does.
+- **Where it runs**: only on a machine that takes the project's repository, speaks the same protocol as
+  the hub (`PROTOCOL`), and is not under an install. The hub never runs code; the machine does.
 
 A command may start a run on GitHub and follow it: the command is the same as any other, and GitHub's own tools do
 the work. Kairos needs no code for it. For example, a nightly check on GitHub that runs on the branch `next`:
@@ -502,7 +520,8 @@ names a session gets (`src/kairos/runner/config.py`).
 Four:
 
 1. **Runner to hub**, HTTPS, always started by the runner, under `/api/runner/` (`src/kairos/hub_runner.py`). No
-   machine needs an open port. A runner of another protocol (`PROTOCOL`) or version gets no work.
+   machine needs an open port. A runner of another protocol (`PROTOCOL`) gets no work; one of another
+   version with the same protocol does. A runner from before the number works only with a hub of its own version.
 2. **Any coding agent to hub**, [MCP](https://modelcontextprotocol.io) at `/mcp` (`src/kairos/tools.py`). Whatever
    speaks MCP can work with tickets and documents, without a runner.
 3. **Runner to coding agent**, the `CodingAgent` protocol in `src/kairos/runner/agents/__init__.py`. Claude Code is
@@ -634,8 +653,8 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   - **The number**: beside it on the page Flow stand the most tickets that waited at once and how many runs failed, over
     the last 30 days (`counted` in `src/kairos/floor/groups.py`). A ticket shows with which others its command runs now,
     and ran before. The group is chosen in `_together`, `src/kairos/floor/phases.py`.
-- **Where it may run**: only on a machine that takes the project's repository, has the version of the factory, and
-  has the needs of the command: its own when it names any, else the ticket's. Never in Claude's cloud,
+- **Where it may run**: only on a machine that takes the project's repository, speaks the same protocol as
+  the hub, and has the needs of the command: its own when it names any, else the ticket's. Never in Claude's cloud,
   even when the project's agents work there.
 - **Its own needs**: a command may name `needs` too, plain words such as `linux` or `docker`, set by the owner like the
   rest of `phases`. They take the place of the ticket's needs for that command, so a ticket that needs `macos` can be
@@ -684,7 +703,7 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   - **Taken out** (`take_out`, by its builder, the owner or the orchestrator): a ticket that cannot be finished in the
     group goes back to the first state, without a branch, with its reason; the others go on. When it led the group,
     the next one leads it, with its session, branch and phase. A ticket closed with its group is not taken out.
-  - The board shows *Group of* and the first ticket's key on each card of a group, and a ticket lists its group.
+  - A ticket lists its group. On the board each of them stands on its own way, or in Next under what holds it.
 - **A step that is a person** (`who`, `look`): the ticket waits until that person says yes to the commit it is at
   (`src/kairos/floor/yes.py`). `who` is the owner or one member of the project.
   - **It asks with a card**, as every question to the owner. The answer goes to the hub, and the next round of its clock
@@ -705,11 +724,14 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
     refused, also when the commit had pictures before. When there is no picture of the commit all the same, nobody is
     asked: the ticket goes back for them, as after a failed step.
 - A phase with an agent step needs the state's agent.
-- **The page Flow** (project settings, *Flow*): the owner adds, orders and removes phases and their steps, and says where
-  a failure goes back to; *Try it* runs a command once, with nothing moved. A ticket shows its phases with each step, every
-  round (result, time, and the report on a click) and one sentence: what runs now and what comes next. The board
-  shows the steps of a phase under the title of its state, and on a ticket the step it is at when there is more than one
-  (`src/kairos/floor/flow.py`, `src/kairos/web/js/flow.js`).
+- **The page Flow** (project settings, *Flow*): a list from top to bottom, of the states with their steps. Open, a state
+  or a step has its fields. The owner adds, orders and removes states and steps, and says where a failure goes back to;
+  *Try it* runs a command once, with nothing moved (`src/kairos/web/js/phases.js`). A ticket shows its phases with each step, every
+  round (result, time, and the report on a click) and one sentence: what runs now and what comes next
+  (`src/kairos/floor/flow.py`, `src/kairos/web/js/flow.js`). The board draws each ticket in progress on its way through
+  every step of the flow: at work, waiting, waiting for the owner, or standing still, with a red mark at a step it came
+  back from and has not passed since; a ticket that waits to start stands under the kind of what holds it
+  (`src/kairos/floor/way.py`, `src/kairos/web/js/marks.js`).
   A round is kept with the state it ran in (`results.state`).
 
 ## The change-over of a project to phases of steps
@@ -727,7 +749,7 @@ run', so no second session starts beside it. The page does not show the table ye
 
 The owner can run one command of a project once: `POST /api/projects/{project}/commands`, and the last ones with
 `GET` (owner only, `src/kairos/hub_api.py`). The hub picks the first machine, by name, that is on, takes the
-project's repository, runs the factory's version of Kairos, and is not under an install. No other place is looked
+project's repository, speaks the same protocol as the hub, and is not under an install. No other place is looked
 at, so a project whose agent runs in Claude's cloud still runs its commands on a machine (`src/kairos/floor/commands.py`).
 
 The machine runs the command as a shell script, in a fresh checkout of the project's branch, with a time limit the

@@ -362,6 +362,3 @@ def test_a_ticket_waits_for_only_what_is_not_done(probe: Callable[..., Probe], w
     assert page.js(field) == 'KAI-300', 'the ticket waits for what is done too'
     # Its session is on the laptop, which is off: the page says since when, and does not say that it works.
     assert 'Machine off since' in _text(page)
-    card = 'document.querySelector(\'.card[data-key="KAI-301"]\').textContent'  # the board holds it, hidden
-    assert 'on a machine that is off since' in page.js(card)
-    assert 'Working' not in page.js(card)

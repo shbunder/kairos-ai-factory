@@ -249,9 +249,8 @@ def _one_at_a_time(here: Scene, wish: Wish) -> Reason | None:
     n = sum(not _far(machine, one['agent']) for one in at_work)
     if n < most:
         return None
-    text = (
-        f'{machine["name"]} runs {most} of the Horae at a time, and {n} {"is" if n == 1 else "are"} at work'
-    )
+    jobs = projects.counted(most, 'job')
+    text = f'{machine["name"]} runs {jobs} at a time, and {n} {"is" if n == 1 else "are"} at work'
     return Reason('horae', f'{text}: it can start when one ends.')
 
 
@@ -269,7 +268,7 @@ def _keeps_failing(here: Scene, wish: Wish) -> Reason | None:
         return None
     return Reason(
         'failing',
-        f'It failed {FAILS} times in a row: it can start when somebody says on the schedule to try it again.',
+        f'It failed {FAILS} times in a row: it can start when somebody presses Try again at the job.',
     )
 
 
@@ -394,7 +393,7 @@ def _no_machine(here: Scene, wish: Wish) -> Reason | None:
 def _is_archived(here: Scene, wish: Wish) -> Reason | None:
     if not here.project['archived']:
         return None
-    return Reason('archived', 'This project is archived, so no session on a schedule starts in it.')
+    return Reason('archived', 'This project is archived, so no job starts in it.')
 
 
 FRESH = 1200.0  # seconds: a runner reads the plan every ten minutes, so older numbers are old
@@ -534,8 +533,10 @@ def _recent(store: Store, ticket: Row) -> list[Row]:
     """The newest sessions on a ticket, at most RETRIES + 1 of them, with the phase each ended in and the
     result each handed in or Kairos wrote."""
     return store.all(
-        'SELECT s.role, s.state, s.failed_for, s.updated, s.waiting, s.phase, s.crossed, r.outcome,'
-        ' r.at AS handed_at, r.state AS handed_in'
+        'SELECT s.role, s.state, s.failed_for, s.updated, s.waiting, s.said, s.phase, s.crossed, r.outcome,'
+        ' r.at AS handed_at, r.state AS handed_in,'
+        ' EXISTS (SELECT 1 FROM activity a WHERE a.project = s.project AND a.ticket = s.ticket'
+        " AND a.kind = 'stop' AND a.at >= s.started) AS stopped"
         ' FROM sessions s'
         ' LEFT JOIN results r ON r.session = s.id'
         ' WHERE s.project = ? AND s.ticket = ? ORDER BY s.started DESC, s.rowid DESC LIMIT ?',
@@ -558,15 +559,63 @@ def _could_not_run(row: Row) -> bool:
     )
 
 
-def _in_a_row(rows: list[Row], state: str) -> int:
-    """How many of the newest sessions could not run one after the other, all in the phase `state`: the
-    ticket's present state. A new commit does not start the count again; only a move of the ticket does."""
-    n = 0
+def _broke_off(row: Row) -> bool:
+    """A session that ended without a result, and without a cause that is known to pass or to stay: it stopped
+    without a word, or it failed for a reason nobody named, such as a machine that was too busy to answer. So
+    Kairos wrote that it could not run. Not one that somebody stopped, nor one that ran through the
+    change-over (changeover.py)."""
+    return (
+        row['outcome'] == results.COULD_NOT_RUN
+        and (row['state'], row['failed_for']) in (('ended', ''), ('failed', 'other'))
+        and not (row['stopped'] or row['crossed'])
+    )
+
+
+def _in_a_row(here: Scene, ticket: Row, role: str, rows: list[Row]) -> list[Row]:
+    """The newest sessions that could not run one after the other, all of this role and in the phase the
+    ticket is in. A new commit does not start the count again; only a move of the ticket does. A move back to
+    the state where work is ready takes nothing away: a start takes the ticket to the first state in
+    progress, so its sessions there still count (KAI-418)."""
+    phases_ = {ticket['state'], here.first} if ticket['state'] == here.last else {ticket['state']}
+    found: list[Row] = []
     for row in rows:
-        if row['phase'] != state or not _could_not_run(row):
+        if row['role'] != role or row['phase'] not in phases_:
             break
-        n += 1
-    return n
+        if not (_could_not_run(row) or _broke_off(row)):
+            break
+        found.append(row)
+    if found and _broke_off(found[0]) and _moved_by_somebody(here, ticket, found[0]):
+        return []
+    return found
+
+
+def _tried_enough(broken: list[Row]) -> bool:
+    """Whether somebody looks now, after these sessions that could not run in a row, the newest first. A cause
+    that passes is tried again RETRIES times. One that broke off is followed by one more, and when that one
+    could not run either, whatever the cause, by none."""
+    return len(broken) > RETRIES or any(_broke_off(one) for one in broken[1:])
+
+
+def _moved_by_somebody(here: Scene, ticket: Row, last: Row) -> bool:
+    """Whether a person or an agent moved the ticket while its last session was at work on it, or put it in a
+    state in progress after that: they chose where it stands, so what comes next is theirs too. A move to the
+    backlog once that session was over only says that it may be built. Kairos's own moves do not count."""
+    backlog = {state['title'] for state in here.settings['states'] if state['column'] == 'backlog'}
+    moves = here.store.all(
+        "SELECT names, at FROM activity WHERE project = ? AND ticket = ? AND kind = 'move' AND speaker != ?"
+        ' AND id > (SELECT COALESCE(MAX(id), 0) FROM activity'
+        "  WHERE project = ? AND ticket = ? AND kind = 'start')",
+        here.id,
+        ticket['key'],
+        KAIROS.kind,
+        here.id,
+        ticket['key'],
+    )
+    return any(move['at'] <= last['handed_at'] or move['names'].get('state') not in backlog for move in moves)
+
+
+def _reason_of(row: Row) -> str:
+    return (row['waiting'] or row['said'] or results.NO_REASON)[:200]
 
 
 def _sent_back(here: Scene, ticket: Row, last: Row) -> bool:
@@ -603,8 +652,9 @@ def _left_undone(here: Scene, wish: Wish) -> Reason | None:
     """Kairos never starts the same role twice in a row on a ticket by itself. A session that failed, that
     stopped without handing its ticket on, or whose ticket was moved back, would only be started again and
     again: somebody looks first. The owner or the orchestrator starts the next one. A session that could not
-    run does not count: Kairos tries it again (`_retry_pause`) up to RETRIES times, and only then is it for
-    somebody to look at, with the reasons. Sessions of earlier phases of the ticket do not count.
+    run does not count: Kairos tries it again (`_retry_pause`), up to RETRIES times for a cause that passes
+    and once when it broke off without a result (`_broke_off`). Only then is it for somebody to look at, with
+    the reasons. Sessions of earlier phases of the ticket do not count.
 
     Two more do not count, since the next one does not do the same again. One whose machine lacked a program:
     the ticket needs that program now, so the next goes to a machine that has it. And one that handed in its
@@ -612,14 +662,15 @@ def _left_undone(here: Scene, wish: Wish) -> Reason | None:
     if not here.settings['coordinator']:
         return None
     rows = _recent(here.store, wish.ticket)
-    n = _in_a_row(rows, wish.ticket['state'])
-    if n:
-        if n <= RETRIES:
+    broken = _in_a_row(here, wish.ticket, wish.role, rows)
+    if broken:
+        if not _tried_enough(broken):
             return None  # the pause (`_retry_pause`) decides, and then Kairos starts it again
-        reasons = ' / '.join(dict.fromkeys((row['waiting'] or results.NO_REASON)[:200] for row in rows[:n]))
+        reasons = ' / '.join(dict.fromkeys(_reason_of(row) for row in broken))
+        tried = f'tried it again {RETRIES} times' if len(broken) > RETRIES else 'tried it again'
         return Reason(
             LEFT_UNDONE,
-            f'Its {wish.role} could not run {n} times in a row, and Kairos tried it again {RETRIES} times.'
+            f'Its {wish.role} could not run {len(broken)} times in a row, and Kairos {tried}.'
             f' The reasons: {reasons} Kairos starts no more by itself: the owner or the orchestrator starts'
             ' the next one.',
         )
@@ -650,25 +701,27 @@ def _same_role_again(here: Scene, wish: Wish, last: Row) -> Reason:
 
 def _retry_pause(here: Scene, wish: Wish) -> Reason | None:
     """A session that could not run is tried again by Kairos, with the same role, after a pause that grows
-    (PAUSES): RETRIES times at most in a phase of the ticket. Until the pause is over, the ticket is held back
-    from Kairos; the owner and the orchestrator are not held by it. Where the coordinator is off, Kairos
-    starts nothing, so there is no pause to tell of."""
+    (PAUSES), as often as `_tried_enough` lets it in a phase of the ticket. Until the pause is over, the
+    ticket is held back from Kairos; the owner and the orchestrator are not held by it. Where the coordinator
+    is off, Kairos starts nothing, so there is no pause to tell of."""
     if not here.settings['coordinator']:
         return None
     rows = _recent(here.store, wish.ticket)
-    n = _in_a_row(rows, wish.ticket['state'])
-    if not n or n > RETRIES or rows[0]['role'] != wish.role:
+    broken = _in_a_row(here, wish.ticket, wish.role, rows)
+    if not broken or _tried_enough(broken):
         return None
+    n = len(broken)
+    most = n if _broke_off(broken[0]) else RETRIES
     due = (rows[0]['updated'] or 0) + PAUSES[n - 1]
     if now() >= due:
         return None
     minutes = max(1, -(-int(due - now()) // 60))
-    reason = (rows[0]['waiting'] or results.NO_REASON)[:200]
+    reason = _reason_of(rows[0])
     unit = 'minute' if minutes == 1 else 'minutes'
     return Reason(
         AGAIN,
         f'The {wish.role} could not run: {reason} Kairos tries it again in {minutes} {unit},'
-        f' try {n} of {RETRIES}.',
+        f' try {n} of {most}.',
     )
 
 

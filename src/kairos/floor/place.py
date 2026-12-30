@@ -1,10 +1,11 @@
 """Places: which machine or place a session goes to, and how full each machine is.
 
-The order, the first step that decides it stands: asked for by hand on a named machine; else, for a worker on
-a ticket that the owner allowed outside the machines (`cloud`), work that stands on one machine only goes
-there if that machine has every need, a ticket the owner will have to look at, that needs `machine` or
-what the place outside lacks, or that failed to start there twice takes a machine, and every other one goes
-to the place outside, while it has a free place (`_place_for`). Else a machine that fits (on, takes the
+The order, the first step that decides it stands: asked for by hand on a named machine; else, on a ticket
+whose last session ended without a result, the machine where the work it left stands (`_left_on`); else, for
+a worker on a ticket that the owner allowed outside the machines (`cloud`), work that stands on one machine
+only goes there if that machine has every need, a ticket the owner will have to look at, that needs `machine`
+or what the place outside lacks, or that failed to start there twice takes a machine, and every other one
+goes to the place outside, while it has a free place (`_place_for`). Else a machine that fits (on, takes the
 project's repository, has the agent and every need of the ticket); a machine kept for open work that only it
 can do, and that Kairos would start there by itself, is left to that work (rules.py, `_kept_for`); a machine
 that runs the agent itself before one that runs it outside; then the most free places, a tie in name order.
@@ -20,9 +21,10 @@ from dataclasses import replace
 
 from kairos import asks, catalogue, crew, hearing, needs, projects, tickets, tickets_group
 from kairos.errors import Refused
+from kairos.floor import results
 from kairos.floor.machines import has_answered, machines, one_machine
 from kairos.floor.scene import Reason, Scene, Wish, _agent_full, _room, _takes, outside_has
-from kairos.floor.shared import apart, is_lead
+from kairos.floor.shared import MISSING, OVER, apart, is_lead
 from kairos.floor.words import _worker
 from kairos.store import Row, Store, now
 from kairos.who import KAIROS, Who
@@ -469,11 +471,44 @@ def failed_outside(store: Store, project: str, key: str, far: set[str], line: st
     return (row or {})['n']
 
 
+def broke_off(store: Store, project: str, key: str) -> Row | None:
+    """The last session on this ticket, when it is over and handed in no result: it may have left work behind.
+    Not one whose machine lacked a program: that one was told to push what it had."""
+    last = store.one(
+        'SELECT s.role, s.machine, s.state, s.failed_for, r.outcome FROM sessions s'
+        ' LEFT JOIN results r ON r.session = s.id WHERE s.project = ? AND s.ticket = ? AND s.ours = 1'
+        ' ORDER BY s.started DESC, s.rowid DESC LIMIT 1',
+        project,
+        key,
+    )
+    if last is None or last['state'] not in OVER or last['failed_for'] == MISSING:
+        return None
+    return None if last['outcome'] in results.HANDED else last
+
+
+def _left_on(here: Scene, key: str, branch: str, words: tuple[str, ...]) -> str:
+    """The machine where the work stands that a session left behind when it ended without a result (KAI-418).
+    '' when there is none, or when that machine lacks a need of the ticket. Its own machine goes before
+    another that has older work of the branch."""
+    last = broke_off(here.store, here.id, key) if key else None
+    if last is None:
+        return ''
+    held = _held_by(here.store, here.id, branch)
+    able = [m['id'] for m in here.machines if m['id'] in held and _has(m, words)]
+    return last['machine'] if last['machine'] in able else next(iter(able), '')
+
+
 def held_on(store: Store, project: str, branch: str) -> str:
     """The machine where the work of this branch stands and nowhere else: changes in no commit, or commits
     that are not on the repository's server. '' when there is none."""
+    return next(iter(_held_by(store, project, branch)), '')
+
+
+def _held_by(store: Store, project: str, branch: str) -> list[str]:
+    """Every machine that has work of this branch which is not on the server, in name order."""
     if not branch:
-        return ''
+        return []
+    held = []
     for row in store.all(
         'SELECT machine, data FROM branches WHERE project = ? AND name = ? ORDER BY machine', project, branch
     ):
@@ -481,8 +516,8 @@ def held_on(store: Store, project: str, branch: str) -> str:
         if data.get('gone'):
             continue
         if data.get('dirty') or (data.get('ahead') and not data.get('pushed') and not data.get('landed')):
-            return row['machine']
-    return ''
+            held.append(row['machine'])
+    return held
 
 
 def _place_for(
@@ -498,7 +533,7 @@ def _place_for(
     """Where a session goes, and with which agent. The first that decides it stands (2 to 4: `_sorted`):
     1. A session that may not work outside the machines (`_may_outside`) takes a machine, as it always did.
        A ticket the owner will have to look at, or that needs `machine`, runs that machine's own program there
-       (`_kept_home`).
+       (`_kept_home`). Work that a session left when it ended without a result decides which (`_left_on`).
     2. Work that stands on one machine only (`held_on`) goes to that machine. When that machine lacks a need
        of the ticket, it goes to a machine that has it, if there is one.
     3. A ticket the owner will have to look at, that needs `machine` or what no place outside has, or that
@@ -512,7 +547,13 @@ def _place_for(
         program = crew.program(here.settings, role)
         far = next((m['report']['where'][program]['place'] for m in here.machines if _far(m, program)), '')
         # Its program works only outside: on a machine it runs the machine's own.
-        if far and (home := _kept_home(here, key, far)):
+        home = _kept_home(here, key, far) if far else ''
+        # With a program that works outside, and no need of a machine, no folder of a machine is used.
+        reads = role == crew.CHALLENGER
+        left = '' if machine or reads or (far and not home) else _left_on(here, key, branch, words)
+        if left:
+            return _where_left(here, left, role, scheduled, words, bool(home))
+        if home:
             return _own_place(here, machine, role, scheduled, words, home, True)
         return _own_place(here, machine, role, scheduled, words)
     held, because, (out, agent, why, sentence) = _sorted(here, words, key, branch, line)
@@ -587,6 +628,19 @@ def _own_place(
         name = next(m['name'] for m in here.machines if m['id'] == place)
         return place, agent, None, f'Runs on {name}: {because}.'
     return '', '', _said_more(reason, _because_more(because)), ''
+
+
+def _where_left(
+    here: Scene, machine: str, role: str, scheduled: bool, words: tuple[str, ...], own: bool
+) -> tuple[str, str, Reason | None, str]:
+    """The one machine where a session left work behind. It waits for that one when it is off or full:
+    elsewhere the work would be done again, and what stands there lost."""
+    name = next(m['name'] for m in here.machines if m['id'] == machine)
+    because = f'work of the session before it, in no commit or not pushed, stands on {name}'
+    place, agent, reason, _ = _own_place_at(here, machine, role, scheduled, words, own)
+    if place:
+        return place, agent, None, f'Runs on {name}: {because}.'
+    return '', '', _said_more(reason, f'It goes to no other machine: {because}.'), ''
 
 
 def _own_place_at(
@@ -714,8 +768,9 @@ def tell_needs(store: Store) -> None:
             for ask in store.all(
                 "SELECT * FROM asks WHERE project = ? AND says = 'needs' AND answered IS NULL", project
             ):
-                if wanted.get(ask['ticket']) is None or ask['question'] != _needs_question(
-                    ask['ticket'], wanted[ask['ticket']]
+                if wanted.get(ask['ticket']) is None or ask['question'] not in (
+                    _needs_question(ask['ticket'], wanted[ask['ticket']]),
+                    _needs_question_before(ask['ticket'], wanted[ask['ticket']]),
                 ):
                     store.run('DELETE FROM asks WHERE id = ?', ask['id'])
                     store.tell(project, 'asks')
@@ -734,8 +789,19 @@ def _outside_can(every: list[Row], settings: Row, role: str, words: tuple[str, .
 
 
 def _needs_question(key: str, words: tuple[str, ...]) -> str:
+    them = _them(words)
+    return f'{key} needs {_said_needs(words)}, and no machine has {them}. Nothing starts on it until one has.'
+
+
+def _needs_question_before(key: str, words: tuple[str, ...]) -> str:
+    """The same question as it was worded before KAI-411. One that is still open with these words holds as it
+    stands: taken away, it would be lost, as a need is told only once (`_ask_needs`)."""
     said = _said_needs(words)
     return f'{key} needs {said}, and no machine has all of them. Nothing starts on it until one does.'
+
+
+def _them(words: tuple[str, ...]) -> str:
+    return 'it' if len(words) == 1 else 'all of them'
 
 
 def _ask_needs(store: Store, project: str, key: str, words: tuple[str, ...]) -> None:
@@ -748,8 +814,8 @@ def _ask_needs(store: Store, project: str, key: str, words: tuple[str, ...]) -> 
         store.put('marks', ('project', 'name'), project=project, name=mark, value=now())
         asks.add(
             store, KAIROS, project, _needs_question(key, words),
-            'Give a machine the program, or change what the ticket needs. Until a machine has all of them,'
-            ' the ticket waits and nothing is started on it.',
+            'Give a machine the program, or change what the ticket needs. Until a machine has'
+            f' {_them(words)}, the ticket waits and nothing is started on it.',
             ['Seen'], key, says='needs',
         )  # fmt: skip
 

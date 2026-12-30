@@ -183,6 +183,43 @@ def test_lines_that_come_in_are_added_without_the_page_jumping_and_what_failed_i
     )  # what was open stays open
 
 
+@needs_chromium
+def test_on_a_phone_the_bars_stand_under_their_hours_and_a_session_has_the_whole_width(
+    page: Callable[..., HubPage], store: Store, project: str
+) -> None:
+    at_work_data.full(store, project)
+    one = page(390, 844)
+    one.open('/p/thing/sessions', '.tl-row')
+    edges = (
+        '(() => {{ const at = document.querySelector("{0}").getBoundingClientRect();'
+        ' return [Math.round(at.left), Math.round(at.right)]; }})()'
+    )
+    lines = (
+        '[...new Set([...document.querySelectorAll(".tl-row .tl")]'
+        '.map((t) => t.getBoundingClientRect())'
+        '.map((at) => `${Math.round(at.left)} ${Math.round(at.right)}`))]'
+    )
+    left, right = one.js(edges.format('.fill'))
+    assert one.js(lines) == [f'{left} {right}']  # every row, and the stones of what was finished
+    # The first hour is whole, also when it is the first moment of the line.
+    hours = '[...document.querySelectorAll(".tl-hours .on span")].map((h) => h.getBoundingClientRect().left)'
+    assert min(one.js(hours)) >= one.js(edges.format('.fill'))[0] - 2
+    one.open('/p/thing/sessions/e1', '.log details.steps')
+    left, right = one.js(edges.format('.split > section'))
+    assert right - left > 360
+
+
+@needs_chromium
+def test_no_hour_runs_into_the_time_of_now(page: Callable[..., HubPage], store: Store, project: str) -> None:
+    at_work_data.full(store, project)
+    one = page(1000, 900)
+    one.open('/p/thing/sessions', '.tl-row')
+    ends = '[...document.querySelectorAll(".tl-hours .on span")].map((h) => h.getBoundingClientRect().right)'
+    assert max(one.js(ends)) < one.js(
+        'document.querySelector(".tl-hours .tl-now").getBoundingClientRect().left'
+    )
+
+
 # The pictures, for the page "The new look": made when KAIROS_PICTURES names a folder.
 
 SIZES = [(1440, 900), (1000, 900), (390, 844)]

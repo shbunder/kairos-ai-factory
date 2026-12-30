@@ -1,11 +1,13 @@
 """A machine works with every version of Kairos that speaks the same protocol: the number decides, not the
 commit. A machine that speaks another number is refused, and the sentence names the side that is behind."""
 
+from pathlib import Path
+
 import pytest
 
-from kairos import PROTOCOL, __version__, tickets_write
+from kairos import PROTOCOL, __version__, projects, schedule, tickets_write
 from kairos.errors import Refused
-from kairos.floor import machines, sessions
+from kairos.floor import commands, machines, phases, sessions
 from kairos.store import Store
 from kairos.who import OWNER
 
@@ -73,6 +75,36 @@ def test_a_refused_machine_is_shown_as_refused_with_its_sentence(
     (box,) = machines.machines(store)
     assert box['refused'].startswith('This machine speaks protocol')
     assert box['refused'] == machines.refusal(box['report'])
+
+
+def test_the_reason_that_no_machine_can_run_a_command_names_what_refusal_looks_at(
+    store: Store, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another commit is no reason, another protocol is: so the sentences ask for a Kairos that works with the
+    factory's, and never for the same version."""
+    given = {'name': 'Marcel', 'commands': 'make prove', 'branch': 'next', 'minutes': 60}
+    line = schedule.add(store, OWNER, project, given)
+    machines.check_version(store, 'box', told(runner=OTHER_COMMIT, protocol=PROTOCOL))
+    sessions.hello(store, 'box', told(runner=OTHER_COMMIT, protocol=PROTOCOL, repos=['github.com/someone/*']))
+    one = projects.get(store, project)
+    assert commands.fitting(store, one) and commands.why_no_line(store, line) is None
+    monkeypatch.setattr(machines, 'PROTOCOL', PROTOCOL + 1)
+    assert commands.fitting(store, one) is None
+    with pytest.raises(Refused) as no:
+        commands.ask(store, project, 'make check', 30)
+    why = commands.why_no_line(store, line)
+    assert why is not None
+    for said in (no.value.said, why.text, phases._no_machine(()), phases._no_machine(('linux',))):
+        assert "have a Kairos that works with the factory's" in said
+        assert 'version' not in said
+
+
+def test_the_page_does_not_ask_for_the_same_version() -> None:
+    """The sentence under Machines, in whichever file of the page it stands."""
+    pages = (Path(__file__).parent.parent / 'src/kairos/web/js').glob('*.js')
+    text = ' '.join(page.read_text() for page in pages)
+    assert 'A machine with another version gets work too' in text
+    assert 'same version' not in text
 
 
 def test_a_machine_that_works_is_not_refused(store: Store) -> None:

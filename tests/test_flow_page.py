@@ -326,17 +326,18 @@ def _fits(one: Browser) -> None:
 @needs_chromium
 @pytest.mark.parametrize('width,height', SIZES)
 @pytest.mark.parametrize('theme', THEMES)
-def test_a_phase_with_an_agent_and_a_command_is_added_and_saved(
+def test_a_state_with_an_agent_and_a_command_is_added_and_saved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chromium: Chromium, width: int, height: int, theme: str
 ) -> None:
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/settings/flow', [T1], width, height, theme)
     try:
-        one.wait("!!document.querySelector('.phase-edit')")
-        _type(one, 'Name of a new phase', 'Review')
-        _click(one, 'Add a phase')
-        one.wait('!!document.querySelector(\'[aria-label="Phase Review"]\')')
-        _click(one, 'Command step', within='Phase Review')
-        _type(one, 'Command of Review', 'make review', within='Phase Review')
+        one.wait("!!document.querySelector('.set')")
+        _click(one, 'Add a state')
+        _type(one, 'Name of a new state', 'Review')
+        _click(one, 'Add a state')
+        one.wait('!!document.querySelector(\'[aria-label="State Review"]\')')
+        _click(one, 'A command', within='State Review')
+        _type(one, 'Command of Review', 'make review', within='State Review')
         _press(one, f'{SAVE}.click()')
         one.wait('window.sent.length === 1')
         sent = one.js('window.sent[0]')
@@ -380,26 +381,29 @@ def test_a_step_that_is_a_person_says_who_is_asked_and_whether_it_is_about_a_loo
 ) -> None:
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/settings/flow', [T1], width, height, theme)
     try:
-        one.wait("!!document.querySelector('.phase-edit')")
-        _click(one, 'Person step', within='Phase Checking')
+        one.wait("!!document.querySelector('.set')")
+        _click(one, 'Checking', within='State Checking')
+        back = one.js('document.querySelector(\'[aria-label="State Checking"]\').innerText')
+        _click(one, 'A person', within='State Checking')
         asked = one.js('document.querySelector(\'[aria-label="Who step 2 of Checking asks"]\').innerText')
         _choose(one, 'Who step 2 of Checking asks', '@b0b')
         _press(
             one, 'document.querySelector(\'[aria-label="Step 2 of Checking is about how it looks"]\').click()'
         )
-        text = one.js('document.querySelector(\'[aria-label="Phase Checking"]\').innerText')
+        text = one.js('document.querySelector(\'[aria-label="State Checking"]\').innerText')
         one.js(
-            "document.querySelector('[aria-label=\"Phase Checking\"]').scrollIntoView({ block: 'center' })"
+            "document.querySelector('[aria-label=\"State Checking\"]').scrollIntoView({ block: 'center' })"
         )
         _picture(one, tmp_path / f'flow-person-{width}-{theme}.png')
         _fits(one)
         # First in the flow, no agent works before it: the page says so before anything is saved.
-        _click(one, 'Person step', within='Phase Building')
-        _press(one, 'document.querySelector(\'[aria-label="Move step 2 up"]\').click()')
+        _click(one, 'Building', within='State Building')
+        _click(one, 'A person', within='State Building')
+        _press(one, 'document.querySelector(\'[aria-label="Move step 2 of Building up"]\').click()')
         _press(
             one, 'document.querySelector(\'[aria-label="Step 1 of Building is about how it looks"]\').click()'
         )
-        alone = one.js('document.querySelector(\'[aria-label="Phase Building"]\').innerText')
+        alone = one.js('document.querySelector(\'[aria-label="State Building"]\').innerText')
         _press(one, 'document.querySelector(\'[aria-label="Remove step 1 of Building"]\').click()')
         _press(one, f'{SAVE}.click()')
         one.wait('window.sent.length === 1')
@@ -408,7 +412,7 @@ def test_a_step_that_is_a_person_says_who_is_asked_and_whether_it_is_about_a_loo
         one.close()
     assert 'The owner' in asked and 'Bob' in asked and 'Builder' not in asked, asked
     assert 'shows the pictures that the agent before this step hands in' in text, text
-    assert 'or a person says no, the ticket goes back to' in text, text
+    assert 'When a step fails, the ticket goes back to' in back, back
     assert 'Put an agent before this step' in alone and 'Put an agent before this step' not in text
     assert phases['checking']['steps'][1] == {'kind': 'person', 'who': '@b0b', 'look': True}
     assert phases['building']['steps'] == [{'kind': 'agent'}]
@@ -530,18 +534,17 @@ def test_the_board_shows_the_steps_of_each_phase_and_why_its_tickets_wait(
 ) -> None:
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board', [T1, T2], width, height, theme)
     try:
-        one.wait("!!document.querySelector('.board')")
-        groups = 'document.querySelectorAll(\'.col[aria-label="In progress"] .group\')'
-        columns = one.js(f'[...{groups}].map((c) => c.innerText)')
+        one.wait("!!document.querySelector('.ways [data-key]')")
+        names = one.js("[...document.querySelector('.step-head .step-names').children].map((s) => s.title)")
+        ways = one.js("""Object.fromEntries([...document.querySelectorAll('.ways a[data-key]')].map((a) =>
+          [a.dataset.key, a.querySelector('.way').getAttribute('aria-label')]))""")
         _picture(one, tmp_path / f'board-{width}-{theme}.png')
         _fits(one)
     finally:
         one.close()
-    assert len(columns) == 2, columns
-    assert 'Builder' in columns[0] and 'make check' in columns[1], columns
-    assert 'Building' in columns[0] and 'T-2' in columns[0] and 'Waits for KAI-316.' in columns[0], columns
-    assert 'Checking' in columns[1] and 'T-1' in columns[1], columns
-    assert json.dumps(columns)  # the columns are text
+    assert names == ['Builder', 'make check'], names
+    assert ways['T-1'] == 'At make check, step 2 of 2, waits there.', ways
+    assert ways['T-2'] == 'At Builder, step 1 of 2, waits there. Waits for KAI-316.', ways
 
 
 LANDING = {
@@ -562,9 +565,12 @@ def test_the_number_of_tickets_together_stands_with_how_many_waited_and_failed_a
     monkeypatch.setitem(PROJECT, 'settings', settings)
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/settings/flow', [T1], width, height, theme)
     try:
+        one.wait("!!document.querySelector('.set')")
+        _click(one, 'make check', within='State Checking')
+        checking = one.js('document.querySelector(\'[aria-label="State Checking"]\').innerText')
+        _click(one, 'make land', within='State Landing')
         one.wait('document.body.innerText.includes("14 runs failed")')
-        text = one.js('document.querySelector(\'[aria-label="Phase Landing"]\').innerText')
-        checking = one.js('document.querySelector(\'[aria-label="Phase Checking"]\').innerText')
+        text = one.js('document.querySelector(\'[aria-label="State Landing"]\').innerText')
         _type(one, 'Tickets together in Landing', '3')
         one.js('document.querySelector(\'[aria-label="Tickets together in Landing"]\').scrollIntoView()')
         _press(one, f'{SAVE}.click()')
@@ -621,8 +627,8 @@ def test_the_board_and_the_ticket_show_which_tickets_are_one_group(
 ) -> None:
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board', GROUPED, width, height, theme)
     try:
-        one.wait("document.querySelectorAll('.card').length === 2")
-        cards = one.js("[...document.querySelectorAll('.card')].map((c) => c.innerText)")
+        one.wait("document.querySelectorAll('.ways [data-key]').length === 2")
+        rows = one.js("[...document.querySelectorAll('.ways [data-key]')].map((c) => c.dataset.key)")
         _picture(one, tmp_path / f'group-board-{width}-{theme}.png')
         _fits(one)
         one.js(
@@ -640,6 +646,6 @@ def test_the_board_and_the_ticket_show_which_tickets_are_one_group(
         waits = one.js(f"{field}.querySelector('input').value")
     finally:
         one.close()
-    assert all('Group of T-1' in card for card in cards), cards
+    assert sorted(rows) == ['T-1', 'T-2'], rows  # each of the group stands on its way
     assert 'Built as one group' in page and 'T-1' in page, page
     assert waits == 'T-8'  # a change there is kept as its own
