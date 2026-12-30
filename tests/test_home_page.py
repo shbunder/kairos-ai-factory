@@ -300,6 +300,11 @@ CALM = """(() => {
   };
 })()"""
 
+# Every project is open, and what ends by itself is over. What goes on without an end is not waited for: the
+# test says which that may be. A fixed moment was too short for the opening on a busy machine (KAI-431).
+OPENED = """document.querySelectorAll('.proj').length === document.querySelectorAll('.proj.open .rest').length
+  && document.getAnimations().every((a) => a.effect.getComputedTiming().endTime === Infinity)"""
+
 
 @pytest.mark.parametrize('theme', ['light', 'dark'])
 @pytest.mark.parametrize('width,height', SIZES)
@@ -317,7 +322,7 @@ def test_it_fits_with_three_sizes_of_text_and_only_the_wave_moves(
     page = browser(width, height, theme)
     show(page, factory(count, **more))
     page.js("document.querySelectorAll('.who-is').forEach((one) => one.click())")
-    page.js('new Promise((done) => setTimeout(done, 400))')
+    page.wait(OPENED)
     calm = page.js(CALM)
     assert calm['fits']
     assert set(calm['sizes']) <= {'14px', '16px', '24px'}, calm['sizes']
