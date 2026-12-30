@@ -25,7 +25,8 @@ HARNESS = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <script type="module">
 import { render, html } from './web/js/lib.js';
 import { Home } from './web/js/home.js';
-import { Board, Happened } from './web/js/board.js';
+import { Board } from './web/js/board.js';
+import { WhatHappened } from './web/js/ticket.js';
 import { Sessions } from './web/js/sessions.js';
 import { BranchOf, BranchesWithout } from './web/js/branches.js';
 const VIEWS = {
@@ -34,7 +35,7 @@ const VIEWS = {
   sessions: Sessions,
   branch: BranchOf,
   branches: BranchesWithout,
-  happened: Happened,
+  happened: WhatHappened,
 };
 window.fixtures = {};
 window.mount = (view, props) => render(html`<${VIEWS[view]} ...${props} />`, document.getElementById('app'));

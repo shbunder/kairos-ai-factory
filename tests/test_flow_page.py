@@ -291,6 +291,12 @@ def _open(
     return Browser(tmp_path / f'{width}-{theme}', width, height, theme, chromium)
 
 
+def _more(one: Browser) -> None:
+    """Opens "More about it" on the page of a ticket: the phases stand there (KAI-392)."""
+    one.wait("!!document.querySelector('.more-word')")
+    _press(one, "document.querySelector('.more-word').click()")
+
+
 def _press(one: Browser, expression: str) -> None:
     """Presses what `expression` finds, and lets the page draw what the press changes."""
     one.js(expression)
@@ -455,6 +461,7 @@ def test_a_ticket_shows_the_step_of_a_person_and_what_they_said(
     ticket = _ticket('T-1', 'checking', PERSON_FLOW, None, [])
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board/T-1', [ticket], width, height, 'light')
     try:
+        _more(one)
         one.wait("!!document.querySelector('.phases')")
         text = one.js("document.querySelector('.phase.now').innerText")
         _picture(one, tmp_path / f'ticket-person-{width}.png')
@@ -477,6 +484,7 @@ def test_a_ticket_in_its_second_round_shows_both_rounds_and_what_comes_next(
 ) -> None:
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board/T-1', [T1], width, height, theme)
     try:
+        _more(one)
         one.wait("!!document.querySelector('.phases')")
         text = one.js("document.querySelector('.flow').innerText")
         _picture(one, tmp_path / f'ticket-rounds-{width}-{theme}.png')
@@ -496,6 +504,7 @@ def test_a_failed_step_opens_its_report(
 ) -> None:
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board/T-1', [T1], width, height, theme)
     try:
+        _more(one)
         one.wait("!!document.querySelector('.round')")
         _press(one, "document.querySelector('.round').click()")
         one.wait("!!document.querySelector('[role=dialog]')")
@@ -515,6 +524,7 @@ def test_a_waiting_ticket_names_what_it_waits_for(
 ) -> None:
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board/T-2', [T2], width, height, theme)
     try:
+        _more(one)
         one.wait("!!document.querySelector('.flow-now')")
         now = one.js("document.querySelector('.flow-now').innerText")
         waits = one.js("document.querySelector('.ticket').innerText")
@@ -598,6 +608,7 @@ def test_a_ticket_shows_with_which_it_is_landed(
     ticket = _ticket('T-1', 'checking', flow, None, [])
     one = _open(tmp_path, monkeypatch, chromium, '/p/thing/board/T-1', [ticket], width, height, theme)
     try:
+        _more(one)
         one.wait("!!document.querySelector('.phases')")
         text = one.js("document.querySelector('.flow').innerText")
         _picture(one, tmp_path / f'ticket-together-{width}-{theme}.png')
@@ -642,8 +653,11 @@ def test_the_board_and_the_ticket_show_which_tickets_are_one_group(
             "history.pushState({}, '', '/p/thing/board/T-1'); dispatchEvent(new PopStateEvent('popstate'))"
         )
         one.wait("(document.querySelector('.ticket')?.innerText || '').includes('T-9')")
-        field = "[...document.querySelectorAll('.its label')].find((l) => l.innerText.includes('Waits for'))"
-        waits = one.js(f"{field}.querySelector('input').value")
+        _more(one)
+        fact = (
+            "[...document.querySelectorAll('.more-about .fact')].find((f) => /Waits for/.test(f.innerText))"
+        )
+        waits = one.js(f'{fact}.lastElementChild.textContent')
     finally:
         one.close()
     assert sorted(rows) == ['T-1', 'T-2'], rows  # each of the group stands on its way

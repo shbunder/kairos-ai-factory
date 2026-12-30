@@ -118,9 +118,9 @@ def test_the_helmet_of_the_tab_has_the_outline_of_the_bust() -> None:
 def test_a_card_warning_at_a_ceiling_has_the_warning_colour_on_its_words() -> None:
     """KAI-44: the sentence takes the warning colour on its own span. The line above it sets the dim colour
     (`.why`); a colour inherited from it would lose to that by order in app.css. Other reasons stay dim."""
-    board = (WEB / 'js' / 'board.js').read_text()
-    assert "const CEILINGS = ['ticket_full', 'day_full'];" in board
-    why = re.search(r'^const Why = .*$', board, re.M)
+    ticket = (WEB / 'js' / 'ticket.js').read_text()
+    assert "const CEILINGS = ['ticket_full', 'day_full'];" in ticket
+    why = re.search(r'^const Why = .*$', ticket, re.M)
     assert why is not None
     assert "<span class=${CEILINGS.includes(why.rule) ? 'c-trouble' : ''}>${why.text}</span>" in why.group(0)
     assert re.search(r'\.c-trouble \{ color: var\(--trouble\); \}', (WEB / 'sdk.css').read_text())
