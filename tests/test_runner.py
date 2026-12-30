@@ -35,6 +35,7 @@ def test_a_machine_shows_its_own_name_and_plan(go: Callable[..., Floor]) -> None
     assert place['report']['signed_in_until'] == 1893456000
 
 
+@pytest.mark.usefixtures('asked_before')
 def test_a_ticket_is_built_in_a_folder_and_branch_of_its_own(go: Callable[..., Floor]) -> None:
     it = go()
     tickets_write.add(
@@ -65,6 +66,7 @@ def test_a_ticket_is_built_in_a_folder_and_branch_of_its_own(go: Callable[..., F
     assert it.store.all('SELECT id FROM keys WHERE session = ? AND revoked = 0', id) == []
 
 
+@pytest.mark.usefixtures('asked_before')
 def test_the_owner_answers_a_permission_question(go: Callable[..., Floor]) -> None:
     it = go()
     tickets_write.add(it.store, OWNER, 'thing', 'please ask', key='T-1')
@@ -76,6 +78,7 @@ def test_the_owner_answers_a_permission_question(go: Callable[..., Floor]) -> No
     assert it.reaches(id, 'ended')['said'] == 'permission: deny'
 
 
+@pytest.mark.usefixtures('asked_before')
 def test_a_question_keeps_the_session_until_the_answer(go: Callable[..., Floor]) -> None:
     it = go()
     tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
@@ -89,6 +92,7 @@ def test_a_question_keeps_the_session_until_the_answer(go: Callable[..., Floor])
     assert len(it.started()) == 1
 
 
+@pytest.mark.usefixtures('asked_before')
 def test_a_session_that_stopped_goes_on_where_it_was(go: Callable[..., Floor]) -> None:
     it = go()
     tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')

@@ -293,7 +293,7 @@ def test_who_is_at_work_puts_a_session_on_an_off_machine_in_a_group_of_its_own(
         'let one = [...document.querySelectorAll("nav a.item")]'
         '.find((a) => a.textContent.includes("KAI-302"));'
         ' while (one.tagName !== "H2") one = one.previousElementSibling;'
-        ' return one.textContent;'
+        ' return one.firstChild.textContent;'  # the name of the group, without its count
     )
     assert page.js(f'(() => {{ {group} }})()') == 'On a machine that is off'
 
@@ -308,7 +308,8 @@ def test_what_happened_draws_markdown_and_cuts_a_long_text_at_a_sentence(
     text += 'Last fourth line.'
     rows = [{'id': 1, 'kind': 'comment', 'text': text, 'by': 'Builder', 'at': NOW - 60, 'ticket': ''}]
     page = probe(width)
-    page.show('happened', {'list': rows}, {})
+    ticket = {'key': 'KAI-301', 'activity': rows}
+    page.show('happened', {'t': ticket, 'project': PROJECT, 'me': 'owner'}, {})
     assert page.js('document.querySelector(".md strong").textContent') == 'the board'
     assert page.js('document.querySelector(".md code").textContent') == 'three'
     assert 'Last fourth line' not in _text(page)
@@ -355,10 +356,14 @@ def test_a_ticket_waits_for_only_what_is_not_done(probe: Callable[..., Probe], w
     page = probe(width)
     props = {'project': PROJECT, 'part': ['KAI-301'], 'sessions': SESSIONS, 'asks': [], 'overview': OVERVIEW}
     page.show('board', props, _fixtures())
+    # Its session is on the laptop, which is off: the page says since when, and does not say that it works.
+    works = _texts(page, '.about-it > .fact')[-1]
+    assert works.startswith('Works on itBuilder, on Laptop. Machine off since')
+    page.act("document.querySelector('.more-word').click()")
+    assert 'Waits forKAI-300' in _texts(page, '.facts-more .fact'), 'the ticket waits for what is done too'
+    page.act("[...document.querySelectorAll('.top-of button')].find((b) => b.textContent === 'Edit').click()")
     field = (
-        '[...document.querySelectorAll("fieldset.its label")]'
+        '[...document.querySelectorAll(".form label")]'
         '.find((l) => l.querySelector("span").textContent === "Waits for").querySelector("input").value'
     )
     assert page.js(field) == 'KAI-300', 'the ticket waits for what is done too'
-    # Its session is on the laptop, which is off: the page says since when, and does not say that it works.
-    assert 'Machine off since' in _text(page)

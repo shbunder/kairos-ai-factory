@@ -56,7 +56,7 @@ def test_ten_pages_after_each_other_in_one_tab_all_show_what_they_asked_for(
     pages = {
         '/': 'Add a project',
         '/p/thing': 'Bread',
-        '/p/thing/sessions': 'Nobody is at work now',
+        '/p/thing/sessions': 'Nothing is at work',
         '/p/thing/docs/plan': 'Bake at dawn',
         '/p/thing/docs/oven': 'Hot stones',
         '/p/thing/history': 'nothing finished',

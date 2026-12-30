@@ -300,6 +300,17 @@ def store(tmp_path: Path, empty_database: Path) -> Generator[Store]:
 
 
 @pytest.fixture
+def asked_before(store: Store) -> None:
+    """Each session counts as asked for its result already (KAI-423), so one without a result ends at the end
+    of its turn: for a test of what comes with that end, or after it. In the database, so that no session of a
+    runner is quicker."""
+    store.run(
+        'CREATE TRIGGER asked_before AFTER INSERT ON sessions BEGIN'
+        ' UPDATE sessions SET asked_result = 1 WHERE id = NEW.id; END'
+    )
+
+
+@pytest.fixture
 def project(store: Store) -> str:
     # No phases: most tests are of the rules around them. Those a new project gets: test_flow_repairs.py.
     projects.create(store, OWNER, 'thing', 'Thing', 'Does things.', REPO, {'prefix': 'T', 'phases': {}})

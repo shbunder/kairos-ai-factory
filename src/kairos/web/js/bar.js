@@ -39,12 +39,13 @@ function Own({ project, screens, at }) {
   const open = items.find((one) => one.on);
   const few = !shown.length; // all of them stand under one word: that word is then the page that is open
   const listed = few ? items : rest;
-  const count = items.length ? `${items.length} ${items.length === 1 ? 'page' : 'pages'}` : `${done.length} finished`; // when all stepped back
+  const pages = (n, kind = '') => `${n} ${kind}${n === 1 ? 'page' : 'pages'}`;
+  const count = items.length ? pages(items.length) : `${done.length} finished`; // when all stepped back
   const word = !few ? (rest.length ? `${rest.length} more` : `${done.length} finished`) : size?.narrow ? 'Pages' : html`<span class="cut">${open ? open.title : count}</span>`;
   return html`<div class="own" ref=${line}>
     <div class="ruler" ref=${ruler} aria-hidden="true"><span class="word">${all.length} more<i></i></span>${items.map((one) => html`<span class="word" key=${one.id}><span class="cut">${one.title}</span></span>`)}</div>
     ${known && html`${!few && html`<nav class="words" aria-label=${`Pages of ${project.name}`}>${shown.map((one) => html`<a key=${one.id} class="word ${one.on ? 'on' : ''}" href=${one.to} title=${one.title} aria-current=${one.on ? 'page' : undefined}><span class="cut">${one.title}</span></a>`)}</nav>`}
-      ${(rest.length > 0 || done.length > 0) && html`<${Menu} cls="rest-of" title=${few ? `${items.length ? count : `${done.length} pages of finished tickets`} of ${project.name}${open ? `. ${open.title} is open` : ''}` : `${rest.length + done.length} more pages of ${project.name}`} on=${few && !!open} word=${word}><${List} project=${project} items=${items} listed=${listed} done=${done} /><//>`}`}</div>`;
+      ${(rest.length > 0 || done.length > 0) && html`<${Menu} cls="rest-of" title=${few ? `${items.length ? count : `${pages(done.length)} of finished tickets`} of ${project.name}${open ? `. ${open.title} is open` : ''}` : `${pages(rest.length + done.length, 'more ')} of ${project.name}`} on=${few && !!open} word=${word}><${List} project=${project} items=${items} listed=${listed} done=${done} /><//>`}`}</div>`;
 }
 
 // What the word of the other pages opens: those pages, those of finished tickets, and the way to change the order.

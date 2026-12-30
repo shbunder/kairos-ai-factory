@@ -166,6 +166,28 @@ def settle(store: Store, one: Row, state: str, why: str, refused: bool) -> None:
     could_not_run(store, one, state, kept.get('missing') or why, refused)
 
 
+def told_in_words(store: Store, id: str) -> Row:
+    """What the machine of this session read in the last message of its turn: a result, or why it holds none.
+    Empty for a session that has the tool `finish`, whose machine reads nothing."""
+    row = store.one('SELECT handed FROM sessions WHERE id = ?', id)
+    return json.loads((row or {}).get('handed') or '{}')
+
+
+def handed_in(store: Store, id: str) -> bool:
+    """Whether this session handed in a result of its own, now or before it was woken up."""
+    if 'outcome' in told_in_words(store, id):
+        return True
+    marks = ', '.join('?' * len(HANDED))
+    return bool(
+        store.one(
+            f"SELECT 1 FROM results WHERE (session = ? OR session LIKE ? || '/%') AND outcome IN ({marks})",  # noqa: S608 - only marks
+            id,
+            id,
+            *HANDED,
+        )
+    )
+
+
 def told_commit(store: Store, id: str, commit: Any) -> None:
     """The commit of the session's folder, as its machine tells it at the end of a turn. The last one told
     before the session ends is the commit its result counts for (`at_end`)."""

@@ -20,9 +20,10 @@ export function Menu({ word, title, cls = '', on, children }) {
 }
 
 // One of a list: a link with `to`, or a button with `press` where the choice has no address.
-const One = ({ one, cls }) => (one.to
-  ? html`<a class=${cls} href=${one.to} aria-current=${one.on ? 'page' : undefined}>${one.title}</a>`
-  : html`<button type="button" class=${cls} aria-current=${one.on ? 'true' : undefined} onClick=${one.press}>${one.title}</button>`);
+// `shows`: what stands in the list in place of the title, where it has more than a word.
+const One = ({ one, cls, full }) => (one.to
+  ? html`<a class=${cls} href=${one.to} aria-current=${one.on ? 'page' : undefined}>${(full && one.shows) || one.title}</a>`
+  : html`<button type="button" class=${cls} aria-current=${one.on ? 'true' : undefined} onClick=${one.press}>${(full && one.shows) || one.title}</button>`);
 
 // The one that is open, as a word that opens the others.
 export const Choose = ({ label, groups, cls = '' }) => {
@@ -31,8 +32,9 @@ export const Choose = ({ label, groups, cls = '' }) => {
     ${groups.map((g) => html`${g.title && html`<h2 class="cap">${g.title}</h2>`}${g.items.map((one) => html`<${One} key=${one.id} one=${one} />`)}`)}<//>`;
 };
 
-// A page with subpages. `groups`: [{ title, items: [{ id, title, on, to or press }] }]. `tools`: what stands at the
-// right above the subpage. Beside each other as in Documents; on a phone the list is one word above the subpage.
-export const Subpages = ({ label, groups, tools, children }) => html`<div class="split subs"><nav aria-label=${label}>
-    ${groups.map((g) => html`${g.title && html`<h2 class="cap">${g.title}</h2>`}${g.items.map((one) => html`<${One} key=${one.id} one=${one} cls="item ${one.on ? 'on' : ''}" />`)}`)}</nav>
+// A page with subpages. `groups`: [{ title, items: [{ id, title, on, to or press, shows }] }]. `tools`: what stands at
+// the right above the subpage. Beside each other as in Documents; on a phone the list is one word above the subpage.
+// `wide`: a list whose items say more than their title, as the sessions at work.
+export const Subpages = ({ label, groups, tools, wide, children }) => html`<div class="split subs ${wide ? 'wide' : ''}"><nav aria-label=${label}>
+    ${groups.map((g) => html`${g.title && html`<h2 class="cap">${g.title}${wide && html`<span class="ct">${g.items.length}</span>`}</h2>`}${g.items.map((one) => html`<${One} key=${one.id} one=${one} full cls="item ${one.on ? 'on' : ''}" />`)}`)}</nav>
   <section><div class="head ${tools ? '' : 'phone-only'}"><h1 class="only-sr">${label}</h1><${Choose} cls="phone-only" label=${label} groups=${groups} /><span class="grow"></span>${tools}</div>${children}</section></div>`;
