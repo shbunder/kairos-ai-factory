@@ -9,6 +9,7 @@ from typing import Any
 
 from kairos import crew, hearing, projects, spoken, tickets, tickets_group
 from kairos.errors import Refused
+from kairos.floor import returned
 from kairos.floor.shared import LAST, MAYBE_HEARD, MOST, ROLES, TOLD_AGAIN, UNHEARD, _cut_to, _job, is_lead
 from kairos.store import Row, Store
 from kairos.who import GUEST, KAIROS, MEMBER, Who
@@ -170,11 +171,12 @@ def _ticket_prompt(
             f'The branch to judge is {ticket["branch"]}; the main branch is {settings["branch"]}.',
         ]
     else:
-        review = (ticket['sent_back'] or {}).get('review')  # the last review, first: what to repair
+        # First why it came back: a step that failed, or a review that moved the ticket itself. Of the two
+        # only the latest is told: such a move takes the step away (`returned.after_move`).
+        review = (ticket['sent_back'] or {}).get('review')
+        asked = f'The last review sent this ticket back. Repair what it asks first:\n\n{review}'
         parts = [
-            f'The last review sent this ticket back. Repair what it asks first:\n\n{review}'
-            if review
-            else '',
+            returned.told(ticket, settings) or (asked if review else ''),
             f'Your ticket is {ticket["key"]}: {ticket["title"]}',
             ticket['body'],
             f'Done when: {ticket["done_when"]}' if ticket['done_when'] else '',
