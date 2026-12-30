@@ -301,6 +301,7 @@ def test_the_service_stops_the_runner_first() -> None:
     assert 'KillMode=mixed' in unit.read_text()
 
 
+@pytest.mark.usefixtures('asked_before')
 def test_a_turn_that_ends_does_not_end_a_session_whose_program_still_runs(store: Store, project: str) -> None:
     id = work(store)
     finish_all(store)
