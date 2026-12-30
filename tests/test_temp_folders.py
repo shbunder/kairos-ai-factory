@@ -4,6 +4,7 @@ A run that is cut off (its process killed) leaves its folder behind, and the nex
 process is still going is never touched. The runs that these tests start have a temporary folder of their own.
 """
 
+import fcntl
 import os
 import shutil
 import signal
@@ -19,6 +20,19 @@ from conftest import ROOT_NAME, run_folder, sheltered
 
 TESTS = Path(__file__).parent
 PRINT_RUN = 'import conftest; print(conftest.run_folder(), flush=True)'
+# A run that stands still at the moment it takes its lock, until it is told to go on.
+SLOW_START = """
+import fcntl, tempfile
+real = fcntl.flock
+def slow(*args):
+    print('starting', flush=True)
+    input()
+    real(*args)
+fcntl.flock = slow
+import conftest
+tempfile.mkdtemp()  # what the first test does: it fails when the run's folder is gone
+print(conftest.run_folder(), flush=True)
+"""
 
 
 @pytest.fixture
@@ -37,7 +51,9 @@ def _start(code: str, temp: Path) -> subprocess.Popen[str]:
     The run of this test is not handed on to it: it makes a run of its own."""
     env = {key: value for key, value in os.environ.items() if key not in ('KAIROS_TESTS_RUN', 'TMPDIR')}
     env.update(TMPDIR=str(temp), PYTHONPATH=str(TESTS))
-    return subprocess.Popen([sys.executable, '-c', code], env=env, stdout=subprocess.PIPE, text=True)
+    return subprocess.Popen(
+        [sys.executable, '-c', code], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
 
 
 def _run_of(process: subprocess.Popen[str]) -> Path:
@@ -107,3 +123,42 @@ def test_a_run_still_going_is_kept_by_another_run(temp: Path) -> None:
         going.wait(timeout=30)
     _run_of(_start(PRINT_RUN, temp))  # once its process is gone, the next run takes its folder away
     assert not run.exists()
+
+
+def test_a_run_that_is_starting_keeps_its_folder_while_another_run_starts(temp: Path) -> None:
+    starting = _start(SLOW_START, temp)
+    try:
+        assert starting.stdout.readline().strip() == 'starting'  # its folder is made, and not yet locked
+        (folder,) = (temp / ROOT_NAME).iterdir()
+
+        _run_of(_start(PRINT_RUN, temp))
+
+        assert folder.is_dir()
+        out, _ = starting.communicate('go on\n', timeout=300)
+        assert starting.returncode == 0
+        assert Path(out.strip()) == folder
+    finally:
+        starting.kill()
+        starting.wait(timeout=30)
+
+
+@pytest.mark.parametrize('step', [(os, 'open'), (fcntl, 'flock')], ids=['before-open', 'before-lock'])
+def test_a_folder_that_goes_away_while_a_run_looks_at_it_does_not_stop_that_run(
+    step: tuple[object, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its own run ended, or another run that starts removed it first."""
+    gone = tmp_path / 'rgone'
+    gone.mkdir()
+    (gone / 'lock').touch()
+    module, name = step
+    real = getattr(module, name)
+
+    def goes_away_first(*args: object) -> object:
+        monkeypatch.setattr(module, name, real)
+        shutil.rmtree(gone)
+        return real(*args)
+
+    monkeypatch.setattr(module, name, goes_away_first)
+    conftest._ends_cut_off_runs(tmp_path)
+
+    assert not gone.exists()
