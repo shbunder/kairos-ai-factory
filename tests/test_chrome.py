@@ -1,11 +1,13 @@
 """The shared Chromium (chrome.py): a browser that does not start says so in one sentence with what
 it wrote, and the pages of the tests do not share what a page keeps (KAI-258)."""
 
+import os
+import signal
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from chrome import Chromium, needs_chromium
+from chrome import Chromium, Silent, needs_chromium
 from test_asks_stay import Browser, browser  # noqa: F401 (browser is a fixture)
 
 
@@ -36,3 +38,38 @@ def test_two_pages_share_no_cookie_and_one_chromium_serves_both(
     second = browser(390, 844)
     assert second.js('document.cookie') == '', 'a cookie of one page reached the next test'
     assert chromium.started == 1
+
+
+@needs_chromium
+def test_a_chromium_that_stops_answering_is_ended_and_the_next_page_has_a_fresh_one(tmp_path: Path) -> None:
+    """A Chromium that hangs does not come back by itself: kept, it failed every later page test on its worker
+    (KAI-436). Ended, the test that met it fails once, and the next page is in a fresh one."""
+    one = Chromium(tmp_path / 'chromium-folder', patience=2)
+    try:
+        _, release = one.new_page()
+        release()
+        hung = one.proc
+        assert hung is not None
+        os.kill(hung.pid, signal.SIGSTOP)  # as a browser that hangs: alive, and it answers nothing
+        with pytest.raises(Silent):
+            one._send('Browser.getVersion')
+        assert hung.poll() is not None  # ended, not left behind stopped
+        _, release = one.new_page()
+        release()
+        assert one.started == 2
+    finally:
+        one.close()
+
+
+@needs_chromium
+def test_a_new_page_that_finds_chromium_hung_is_made_in_a_fresh_one(tmp_path: Path) -> None:
+    one = Chromium(tmp_path / 'chromium-folder', patience=2)
+    try:
+        one.new_page()[1]()
+        assert one.proc is not None
+        os.kill(one.proc.pid, signal.SIGSTOP)
+        _, release = one.new_page()
+        release()
+        assert one.started == 2
+    finally:
+        one.close()

@@ -89,6 +89,10 @@ def devtools(address: str) -> ClientConnection:
 WENT = 'Inspected target navigated or closed'
 
 
+class Silent(AssertionError):
+    """Chromium gave no answer in the time a test waits."""
+
+
 class CutOff(AssertionError):
     """The page loaded again, or went elsewhere, before it answered: it says nothing of what was asked. Only
     a wait asks again (`wait_true`); anywhere else it fails the test as any error does."""
@@ -103,7 +107,7 @@ def answer(ws: ClientConnection, mine: int, method: str, seconds: float = PATIEN
         try:
             reply = json.loads(ws.recv(timeout=max(deadline - time.monotonic(), 0)))
         except TimeoutError:
-            raise AssertionError(f'Chromium gave no answer to {method} in {seconds:g} seconds') from None
+            raise Silent(f'Chromium gave no answer to {method} in {seconds:g} seconds') from None
         if reply.get('id') == mine:
             if reply.get('error', {}).get('message') == WENT:
                 raise CutOff(f'{method}: {reply}')
@@ -187,10 +191,13 @@ def _port_file(profile: Path) -> tuple[int, str] | None:
 class Chromium:
     """The one Chromium of a test process. It starts on first use, and is started again if it has ended."""
 
-    def __init__(self, folder: Path, program: str | None = None, wait: float = WAIT) -> None:
+    def __init__(
+        self, folder: Path, program: str | None = None, wait: float = WAIT, patience: float = PATIENT
+    ) -> None:
         self.folder = folder
         self.program = program or CHROME
         self.wait = wait
+        self.patience = patience  # seconds it has to answer a command of its own connection
         self.started = 0  # how many times this Chromium has been started
         self.wrote = ''  # what the last start wrote to its stderr
         self.proc: subprocess.Popen[bytes] | None = None
@@ -263,7 +270,13 @@ class Chromium:
         self.n += 1
         mine = self.n
         self.control.send(json.dumps({'id': mine, 'method': method, 'params': params}))
-        return answer(self.control, mine, method)
+        try:
+            return answer(self.control, mine, method, self.patience)
+        except Silent:
+            # A Chromium that stopped answering did not start again by itself: kept, it failed each page test
+            # after it on this worker, 18 in one check (KAI-436). Ended, the next one starts a fresh one.
+            self._stop(hung=True)
+            raise
 
     def _target_address(self, target: str) -> str:
         listing = f'http://127.0.0.1:{self.port}/json/list'
@@ -279,8 +292,8 @@ class Chromium:
         """A page in a browser context of its own: its DevTools address, and what ends both. With
         `beside`, the address of another page: a tab in the context of that one, which ends with the last.
         With `window`, that tab stands in a window of its own, so none stands behind another (`HubPage`)."""
+        context = self.contexts.get(beside) or self._new_context()
         generation = self.started
-        context = self.contexts.get(beside) or self._send('Target.createBrowserContext')['browserContextId']
         # Only when it is asked for: `newWindow: false`, said out loud, finds no window for a new context.
         own = {'newWindow': True} if window else {}
         made = self._send('Target.createTarget', url='about:blank', browserContextId=context, **own)
@@ -298,6 +311,13 @@ class Chromium:
 
         return address, release
 
+    def _new_context(self) -> str:
+        """A browser context of its own; once more in a fresh Chromium when this one has stopped answering."""
+        try:
+            return self._send('Target.createBrowserContext')['browserContextId']
+        except Silent:
+            return self._send('Target.createBrowserContext')['browserContextId']
+
     def end_shared_workers(self, address: str) -> int:
         """Ends the workers that the page at `address` shares with its tabs, as a browser may: how many."""
         mine = [
@@ -309,12 +329,12 @@ class Chromium:
             self._send('Target.closeTarget', targetId=target)
         return len(mine)
 
-    def _stop(self) -> None:
+    def _stop(self, hung: bool = False) -> None:
         if self.control is not None:
             self.control.close()
             self.control = None
         if self.proc is not None:
-            self.proc.terminate()
+            (self.proc.kill if hung else self.proc.terminate)()  # a hung one ends no tidier than it answers
             try:
                 self.proc.wait(timeout=20)
             except subprocess.TimeoutExpired:
