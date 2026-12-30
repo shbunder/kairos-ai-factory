@@ -4,7 +4,7 @@ import { html, useRef, useState, useEffect, Icon } from './lib.js';
 const SHUTS = ['mousedown', 'keydown', 'focusin', 'popstate']; // the last one: Back
 
 // What opens is a list of links or buttons. It closes with Escape, with a press or the keyboard elsewhere, with Back,
-// and when one of them is taken.
+// and when one of them is taken, except a button marked `data-stay`, which changes what the list shows.
 export function Menu({ word, title, cls = '', on, children }) {
   const [open, set] = useState(false);
   const box = useRef(null);
@@ -16,7 +16,7 @@ export function Menu({ word, title, cls = '', on, children }) {
     return () => { for (const kind of SHUTS) removeEventListener(kind, shut); };
   }, [open]);
   return html`<div class="opens ${cls}" ref=${box}><button type="button" class="word ${on ? 'on' : ''}" aria-expanded=${String(open)} aria-current=${on ? 'page' : undefined} title=${title} aria-label=${title} onClick=${() => set(!open)}>${word}<${Icon} name="chevron-down" size=${12} width=${2} /></button>
-    ${open && html`<nav class="menu" aria-label=${title} onClick=${(e) => { if (e.target.closest('a, button')) set(false); }}>${children}</nav>`}</div>`;
+    ${open && html`<nav class="menu" aria-label=${title} onClick=${(e) => { if (e.target.closest('a, button:not([data-stay])')) set(false); }}>${children}</nav>`}</div>`;
 }
 
 // One of a list: a link with `to`, or a button with `press` where the choice has no address.

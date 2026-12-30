@@ -360,6 +360,11 @@ GROWN = (
     # The first ticket of the group this one is built in, its own key for that first one (tickets_group.py).
     # Empty: no group.
     ('tickets', 'group_of', "TEXT NOT NULL DEFAULT ''"),
+    # Of a page a project made: the key of the ticket it was made for, so it steps back when that ticket is
+    # done or dropped (screens.py). Empty: it is there to stay, as every page from before this column.
+    # `stays`: 1 when the owner put such a page back in the bar; it stays there whatever its ticket does.
+    ('screens', 'ticket', "TEXT NOT NULL DEFAULT ''"),
+    ('screens', 'stays', 'INTEGER NOT NULL DEFAULT 0'),
 )
 
 JSON_FIELDS = {
