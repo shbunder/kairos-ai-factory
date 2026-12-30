@@ -501,10 +501,10 @@ names a session gets (`src/kairos/runner/config.py`).
 
 ## A project with two branches
 
-A project can list its branches and say from which one new tickets start (`branches` and `start` in its
-settings, owner only, on the page *Flow*), such as `next` and `main`, with new tickets starting from `next`. A
-project that lists none has one branch, `branch`, and nothing of this chapter changes anything for it. Each use
-of a branch says which of the two it means (`src/kairos/projects.py`):
+A project can list its branches and say from which one new tickets start (`branches` and `start`, owner
+only, in the project's settings beside the main branch), such as `next` and `main`, with new tickets starting
+from `next`. A project that lists none has one branch, `branch`, and nothing of this chapter changes anything
+for it. Each use of a branch says which of the two it means (`src/kairos/projects.py`):
 
 | | Which branch |
 |---|---|

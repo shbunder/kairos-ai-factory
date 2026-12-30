@@ -78,7 +78,6 @@ export function Flow({ project, s, set, one }) {
   return html`<p class="dim set-text">${phased.length ? `A ticket goes through these from top to bottom. When a step fails, it goes back to ${same || 'the state that is named there'}, twice at most; then the orchestrator looks at it.${all.some((step) => step.kind === 'person') ? ' The no of a person sends it back too, with their words, each time.' : ''}` : 'No state has steps yet, so tickets only move by hand.'}</p>
     <${Row} title=${TITLES.coordinator} now=${s.coordinator ? 'On' : 'Off'} open=${open === '@hands'} press=${press('@hands')}>
       <div class="row"><span class="grow">A free place goes to the ticket nearest to done, a review before a new build, then by priority. The orchestrator hears of new tickets, failures and what people did. Every limit holds.</span><${Switch} label=${TITLES.coordinator} on=${s.coordinator} set=${(coordinator) => set({ ...s, coordinator })} /></div><//>
-    <${Branches} s=${s} set=${set} one=${one} />
     <${Part} title="Before the work">${column('backlog').map((x) => html`<${State} key=${x.id} x=${x} ...${shared} />`)}<//>
     ${column('active').map((x) => html`<section class="set-of" key=${x.id} aria-label=${`State ${x.title}`}><${State} x=${x} ...${shared} />
       ${s.phases?.[x.id] && steps(s.phases[x.id]).map((step, n, list) => html`<${Step} key=${n} x=${x} step=${step} n=${n} list=${list} ...${shared} />`)}</section>`)}
@@ -149,25 +148,6 @@ function Wait({ s, step, n, title, set }) {
   const all = [...new Set([s.branch, ...(s.branches || []), step.on])];
   return html`<label class="lab"><span>Waits until the work is on</span><select class="field some" aria-label=${`Branch step ${n} of ${title} waits for`} value=${step.on} onChange=${(e) => set({ on: e.target.value })}>${all.map((name) => html`<option value=${name}>${name}</option>`)}</select></label>
     <p class="dim">It goes on once the machines see all of the ticket's work there. A job on the schedule that moves that branch puts it there.</p>`;
-}
-
-const names = (text) => text.split(/[\s,]+/).filter(Boolean);
-
-// The project's branches, and the one new tickets start from (KAI-320). One name, or none, is a project with one branch.
-function Branches({ s, set, one: [open, press] }) {
-  const [typed, setTyped] = useState((s.branches || []).join(' ') || s.branch);
-  const listed = names(typed);
-  const put = (text) => {
-    setTyped(text);
-    const next = names(text);
-    set({ ...s, branches: next.length > 1 ? next : [], start: next.length > 1 && next.includes(s.start) ? s.start : '' });
-  };
-  const now = s.branches?.length ? `${s.branches.join(', ')}; new tickets start from ${s.start || s.branch}` : `Only ${s.branch}`;
-  return html`<${Row} title="Branches" now=${now} open=${open === '@branches'} press=${press('@branches')}>
-    <label class="lab"><span>The project's branches, with spaces between them</span><input class="field mono" aria-label="The project's branches" value=${typed} onInput=${(e) => put(e.target.value)} /></label>
-    ${listed.length > 1 && html`<label class="lab"><span>New tickets start from</span><select class="field some" aria-label="Where new tickets start" value=${s.start || s.branch} onChange=${(e) => set({ ...s, start: e.target.value })}>${listed.map((name) => html`<option value=${name}>${name}</option>`)}</select></label>`}
-    ${listed.length > 1 && !listed.includes(s.branch) && html`<p class="c-trouble">List the main branch, ${s.branch}, among them.</p>`}
-    <p class="dim">What sessions are told, such as the memory and .claude, is always read from the main branch, ${s.branch}: a rule counts once it is there. A finished ticket's branch is removed once all of it is on ${s.branch}.</p><//>`;
 }
 
 // A step that is a person: who is asked, and whether it is about how the work looks.
