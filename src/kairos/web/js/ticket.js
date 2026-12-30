@@ -40,20 +40,24 @@ export function wayOf(t, steps, states) {
   return { at: first + (t.step || 0), mark: 'waits', back: [] };
 }
 
-// Each step it came back from, with how often: the rounds that did not pass of a step that sends a ticket back to
-// another state, or of a command or a person, which send it back to where its work is done.
+// Each step it came back from, with how often: the rounds that failed of a step that sends a ticket back to
+// another state, or of a command or a person, which send it back to where its work is done. A run that could not
+// run judged nothing, so it sent nothing back.
 export function cameBack(flow, steps) {
   const out = [];
   for (const phase of flow?.phases || []) {
     const start = steps.findIndex((s) => s.state === phase.state);
     for (const step of phase.steps) {
       if (step.kind === 'agent' && (!phase.back || phase.back === phase.state)) continue;
-      const failed = step.rounds.filter((r) => r.outcome !== 'success').length;
+      const failed = step.rounds.filter((r) => r.outcome === 'failed').length;
       if (failed) out.push([steps[start + step.index]?.name || step.label, failed]);
     }
   }
   return out;
 }
+
+// How many tickets wait for this one: the sentence and the facts say the same number. A closed one waits for nothing.
+const behindIt = (t, tickets, states) => tickets.filter((x) => (x.waits_for || []).includes(t.key) && states.find((s) => s.id === x.state)?.column !== 'closed').length;
 
 // The one sentence under the line.
 export function sentenceOf(back, waiting) {
@@ -125,7 +129,7 @@ export function Ticket({ project, id, close, sessions, tickets, asks, machines, 
         ${writes && !editing && html`<button type="button" class="btn quiet" onClick=${begin}>Edit</button>`}</div>
       ${editing ? html`<${Edit} t=${t} project=${project} tickets=${tickets} editing=${editing} keep=${keep} stop=${() => { keep(null); setOpened(null); }} there=${there} path=${path} again=${again} />`
         : html`<${About} t=${t} project=${project} tickets=${tickets} asks=${asks} base=${base} state=${state} machines=${machines} me=${me} again=${again} />
-        <${Facts} t=${t} live=${live} machines=${machines} tickets=${tickets} state=${state} more=${more} setMore=${setMore}>
+        <${Facts} t=${t} live=${live} machines=${machines} tickets=${tickets} states=${states} state=${state} more=${more} setMore=${setMore}>
           ${more && html`<${MoreAbout} t=${t} project=${project} machines=${machines} state=${state} own=${own} again=${again} />`}<//>`}
     </div></div>
     ${starting && html`<${Start} ticket=${t} project=${project} machines=${machines} close=${() => setStarting(false)} />`}
@@ -137,7 +141,7 @@ function About({ t, project, tickets, asks, base, state, machines, me, again }) 
   const owner = mayRule(project);
   const steps = stepsOfWay(project, owner);
   const way = wayOf(t, steps, project.settings.states);
-  const waiting = tickets.filter((x) => (x.waits_for || []).includes(t.key) && !['closed'].includes(project.settings.states.find((s) => s.id === x.state)?.column)).length;
+  const waiting = behindIt(t, tickets, project.settings.states);
   const sentence = sentenceOf(cameBack(t.flow, steps), waiting) || t.flow?.sentence || '';
   const mine = (asks || []).filter((a) => a.ticket === t.key);
   const free = !t.session && !t.at_ceiling && state.column !== 'closed';
@@ -198,8 +202,8 @@ function Said({ text }) {
 
 // The facts beside it: key, priority, area, milestone, how many wait for it, who works on it and where, how long.
 // The rest opens in its place, under them.
-function Facts({ t, live, machines, tickets, state, more, setMore, children }) {
-  const frees = tickets.filter((x) => (x.waits_for || []).includes(t.key)).length;
+function Facts({ t, live, machines, tickets, states, state, more, setMore, children }) {
+  const frees = behindIt(t, tickets, states);
   const where = live && (live.machine ? machines.find((m) => m.id === live.machine)?.name || live.machine : 'their own computer');
   const works = live ? `${live.who?.name || 'A session'}, on ${where}${dotOf(live, machines) === 'off' ? `. ${stateWord(live, machines)}` : ''}` : state.column === 'closed' ? '' : t.has?.name ? `${t.has.name}, ${t.has.how === 'at work' ? 'at work' : 'next'}` : 'Nobody yet';
   const facts = [

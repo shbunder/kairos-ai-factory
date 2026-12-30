@@ -88,6 +88,8 @@ def test_a_ticket_sent_back_has_a_mark_at_the_step_it_came_back_from_until_it_pa
     assert _ways(store, project)['T-1']['back'] == [2]
     store.add('results', session='s2', outcome='success', at=now(), **review)
     assert _ways(store, project)['T-1']['back'] == []  # it passed that step since
+    store.add('results', session='s3', outcome='could_not_run', at=now() + 1, **review)
+    assert _ways(store, project)['T-1']['back'] == []  # a session that could not run sent nothing back
 
 
 def test_a_ticket_at_the_owners_yes_waits_for_the_owner(store: Store, project: str) -> None:

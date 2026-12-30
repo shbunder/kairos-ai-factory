@@ -9,7 +9,7 @@ here moves a ticket.
 """
 
 from kairos import crew, hearing, projects
-from kairos.floor import flow, groups, phases
+from kairos.floor import flow, groups, phases, results
 from kairos.floor.machines import machines
 from kairos.floor.rules import FREE
 from kairos.store import Row, Store
@@ -116,9 +116,15 @@ def _where(row: Row, strip: Row, place: dict[tuple[str, int], int]) -> tuple[int
         place[(p['state'], s['index'])]
         for p in strip['phases']
         for s in p['steps']
-        if s['rounds'] and s['rounds'][-1]['outcome'] != 'success' and place[(p['state'], s['index'])] > at
+        if _failed_last(s['rounds']) and place[(p['state'], s['index'])] > at
     )
     return at, since, back
+
+
+def _failed_last(rounds: list[Row]) -> bool:
+    """Whether the last round that judged the ticket failed. A run that could not run judged nothing."""
+    judged = [r['outcome'] for r in rounds if r['outcome'] in results.HANDED]
+    return bool(judged) and judged[-1] == results.FAILED
 
 
 def _mark(

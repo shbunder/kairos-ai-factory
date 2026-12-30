@@ -49,6 +49,15 @@ def _sent_back(store: Store, project: str, key: str, times: int) -> None:
         )  # fmt: skip
 
 
+def _check(store: Store, project: str, key: str, n: int, outcome: str) -> None:
+    result = {'outcome': outcome, 'sentence': 'It ended.', 'output': '', 'commit': ''}
+    payload = {'project': project, 'ticket': key, 'state': 'building', 'step': 1, 'command': 'make check',
+               'ref': '', 'result': result}  # fmt: skip
+    at = time.time() - 3600 + n
+    store.add('jobs', id=f'c-{key}-{n}', machine='box', kind='command', payload=payload, state='failed',
+              created=at, taken=at, finished=at)  # fmt: skip
+
+
 def test_the_line_is_right_for_a_ticket_in_each_state_and_the_same_as_on_the_board(
     store: Store, project: str, address: str, chromium: Chromium
 ) -> None:
@@ -130,6 +139,35 @@ def test_a_ticket_sent_back_says_so_and_how_many_wait_behind_it(
     assert 'Frees\n6 tickets' in frees
     assert twice == 'Came back from Reviewer twice.'
     assert 'Came back' not in never
+
+
+def test_a_run_that_could_not_run_sent_nothing_back_and_a_dropped_ticket_waits_for_nothing(
+    store: Store, project: str, address: str, chromium: Chromium
+) -> None:
+    board_data.flow(store, project)
+    _ticket(store, project, 'T-1', 'building', 0)
+    for n, outcome in enumerate(('could not run', 'failed', 'could not run')):
+        _check(store, project, 'T-1', n, outcome)
+    _ticket(store, project, 'T-2', 'building', 0)
+    _check(store, project, 'T-2', 0, 'could not run')
+    store.add('results', session='r-2', project=project, ticket='T-2', role='reviewer', state='built',
+              outcome='could_not_run', summary='', report='', at=time.time())  # fmt: skip
+    board_data.add(store, project, 'T-3', 'ready', blocked_by=['T-1'])
+    board_data.add(store, project, 'T-4', 'dropped', blocked_by=['T-1'])
+    page = HubPage(chromium, address, store, 1440, 900)
+    try:
+        page.open('/p/thing/board/T-1', '.line-of')
+        once, label, text = page.js(SENTENCE), page.js(LINE), page.js(TEXT)
+        page.go('/p/thing/board/T-2', '.line-of')
+        page.wait("document.querySelector('.what h1')?.textContent.endsWith('(2)')")
+        never, clean = page.js(SENTENCE), page.js(LINE)
+    finally:
+        page.close()
+    assert once == 'Came back from make check once. One ticket waits behind it.'
+    assert 'Came back from make check.' in label
+    assert 'Frees\n1 ticket\n' in text
+    assert 'Came back' not in never
+    assert 'Came back' not in clean
 
 
 @pytest.mark.parametrize('steps', [2, 8])
