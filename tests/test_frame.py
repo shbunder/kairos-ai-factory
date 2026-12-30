@@ -551,5 +551,7 @@ def test_what_the_bottom_line_said_stands_at_work_and_in_the_settings(
         assert 'Box' in said and '61%' in said, name
     one.open(looks['at-work'])
     one.wait("/Laptop\\s+Off since/.test(document.querySelector('main').innerText)")
-    one.go(looks['ticket'], '.branch')
+    one.go(looks['ticket'], '.more-word')
+    one.do("document.querySelector('.more-word').click();")  # the branch stands under More about it (KAI-392)
+    one.wait("document.querySelector('.branch')")
     assert 'story/T-6' in one.js("document.querySelector('.branch').innerText")

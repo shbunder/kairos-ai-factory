@@ -10,11 +10,10 @@ import functools
 import http.server
 import json
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
-from chrome import PATIENT, SETTLE, Chromium, PageServer, answer, devtools, settled
+from chrome import PATIENT, SETTLE, Chromium, PageServer, answer, devtools, settled, wait_true
 from websockets.sync.client import ClientConnection
 
 from kairos.hub import WEB
@@ -26,7 +25,8 @@ HARNESS = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <script type="module">
 import { render, html } from './web/js/lib.js';
 import { Home } from './web/js/home.js';
-import { Board, Happened } from './web/js/board.js';
+import { Board } from './web/js/board.js';
+import { WhatHappened } from './web/js/ticket.js';
 import { Sessions } from './web/js/sessions.js';
 import { BranchOf, BranchesWithout } from './web/js/branches.js';
 const VIEWS = {
@@ -35,7 +35,7 @@ const VIEWS = {
   sessions: Sessions,
   branch: BranchOf,
   branches: BranchesWithout,
-  happened: Happened,
+  happened: WhatHappened,
 };
 window.fixtures = {};
 window.mount = (view, props) => render(html`<${VIEWS[view]} ...${props} />`, document.getElementById('app'));
@@ -98,10 +98,7 @@ class Probe:
         return reply['result'].get('value')
 
     def wait(self, expression: str, seconds: float = PATIENT) -> None:
-        deadline = time.time() + seconds
-        while not self.js(f'!!({expression})'):
-            assert time.time() < deadline, f'never true: {expression}'
-            time.sleep(0.05)
+        wait_true(self.js, expression, seconds)
 
     def show(self, view: str, props: dict[str, Any], fixtures: dict[str, Any]) -> None:
         """Draws `view` with `props`; `fixtures` answers the page's own fetches, by the path after /api/."""

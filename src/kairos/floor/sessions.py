@@ -1,10 +1,11 @@
 """Sessions: start, say, stop and end; what a machine reports of them; what they hear back.
 
 A failed session has one reason (`FAILED_FOR`): `sign_in` (Claude Code signed out), `plan` (the Claude plan
-used up), `setting` (a setting refuses the work), `machine` (the notes of the session were lost), `restart`,
-or `other`. Only `machine` and `restart` can be tried again, and only by the owner's *Try again*
-(`RETRY_PASSES`). The wording for each is in WHAT_TO_DO. A session whose machine lacks a program ends with
-`MISSING`: it did not fail, and its ticket gets the program as a need (see `src/kairos/needs.py`).
+used up), `setting` (a setting refuses the work), `program` (its machine lacks a program it said it has),
+`machine` (the notes of the session were lost), `restart`, `crash`, or `other`. The owner's *Try again* is
+there for `machine`, `restart` and `crash` (`RETRY_PASSES`); what Kairos tries again by itself is in rules.py.
+The wording for each is in WHAT_TO_DO. A session whose machine lacks a program ends with `MISSING`: it did
+not fail, and its ticket gets the program as a need (see `src/kairos/needs.py`).
 """
 
 import re
@@ -17,7 +18,7 @@ from kairos.floor import checks, commands, phases, results
 from kairos.floor import found as floor_found
 from kairos.floor.ceilings import _check_day, _check_room
 from kairos.floor.machines import BEFORE, _kept, _see_branches, could_call, machines, one_machine, seen_again
-from kairos.floor.place import _add_session, _check_agent, _place_at, _placed, let_on
+from kairos.floor.place import _add_session, _check_agent, _place_at, _placed, broke_off, let_on
 from kairos.floor.rules import FREE, _count_wake, _plan_holds, why_not
 from kairos.floor.runs import _note_run
 from kairos.floor.scene import NO_TICKET, Scene, Wish
@@ -51,11 +52,19 @@ from kairos.floor.words import _kept_words, _role_for, _tell, _ticket_prompt
 from kairos.store import Row, Store, new_id, now
 from kairos.who import KAIROS, OWNER, Who, make_key, revoke, who_has
 
+LEFT_BEHIND = (
+    'The session before you on this ticket, a {role}, ended without a result. It may have left work that is'
+    ' in no commit, or in commits that are not pushed. Look first, with `git status` and `git log`: keep what'
+    ' is good, go on from it, and throw nothing away unread.'
+)
+
 WHAT_TO_DO = {  # said under the reason, so they do not say it again
     'sign_in': 'Not tried again. Sign Claude Code in on that machine, then start the ticket again.',
     'plan': 'Not tried again. Start the ticket again when the Claude plan has room.',
     'setting': 'Not tried again. Change the setting named above, then start the ticket again.',
-    'other': 'Not tried again. Read the log of the session, then start the ticket again if that is right.',
+    'program': 'Not tried again. Put the program on that machine, then start the ticket again.',
+    'other': 'Kairos starts one more by itself, where it hands out the work. When that one ends without a'
+    ' result too, read the log of the session, then start the ticket again if that is right.',
 }
 
 
@@ -294,12 +303,14 @@ def stuck(store: Store, one: Row, every: list[Row]) -> Row | None:
             'last_at': 0,
         }
     last = store.one(
-        'SELECT kind, text, at FROM session_log WHERE session = ? ORDER BY id DESC LIMIT 1', one['id']
+        'SELECT kind, text, at, step FROM session_log WHERE session = ? ORDER BY id DESC LIMIT 1', one['id']
     )
     since = max(one['started'], one['at_work'], last['at'] if last else 0.0)
     if now() - since < SILENT:
         return None
-    step = last if last and last['kind'] == 'tool' else {'text': '', 'at': 0}
+    # what a step gave back is no step that may still run
+    running = last and last['kind'] == 'tool' and last['step'] not in OUTCOMES
+    step = last if running else {'text': '', 'at': 0}
     return {
         'how': 'silent', 'since': since, 'last': _cut_short(step['text'], SAID_LINE), 'last_at': step['at'],
     }  # fmt: skip
@@ -360,7 +371,11 @@ def one_session(store: Store, who: Who, id: str) -> Row:
     said = log(store, who, id)  # first: it says no to whoever may not see this session
     every = machines(store)
     one = _placed(store, crew.shown(store, crew.as_seen(who, session(store, id))), every)
-    return {**_offer(one), 'log': said, 'stuck': stuck(store, one, every)}
+    ticket = one['ticket'] and store.one(
+        'SELECT title FROM tickets WHERE project = ? AND key = ?', one['project'], one['ticket']
+    )
+    about = ticket['title'] if ticket else ''  # the title of its ticket, as in the list (`sessions`)
+    return {**_offer(one), 'about': about, 'log': said, 'stuck': stuck(store, one, every)}
 
 
 def _check_may_start(who: Who) -> None:
@@ -408,6 +423,7 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
     with store.change():
         here = Scene(store, project)
         ticket = tickets.get(store, project, key)
+        before = broke_off(store, project, key)  # asked before this session is one of the ticket's
         wish = Wish(ticket, who, role or _role_for(here.settings, ticket), machine)
         if (why := why_not(here, wish)) and not (who.kind == KAIROS.kind and why.rule == FREE):
             raise Refused(why.told(who), 409)
@@ -421,7 +437,8 @@ def _start(store: Store, who: Who, project: str, key: str, role: str, machine: s
             store.set('tickets', {'project': project, 'key': each}, branch=branch, **taken_up)
         ticket = tickets.get(store, project, key)
         told = checks.told(store, here.project, ticket, role)
-        prompt = _ticket_prompt(store, ticket, settings, words, role, told)
+        left = LEFT_BEHIND.format(role=before['role']) if before else ''
+        prompt = _ticket_prompt(store, ticket, settings, words, role, told, left)
         said = [words] if words.strip() else []
         _tell(store, session(store, id), 'start', prompt, said, branch=branch, folder=key)
         called = one_machine(store, place)['name']
@@ -589,7 +606,7 @@ def lacks(store: Store, who: Who, program: str, why: str = '') -> None:
     if program in needs.of(settings, ticket):  # the machine was given the ticket for it: its report was wrong
         text = f'The {one["role"]} on {machine["name"]} has no {program}, which the ticket already needs.'
         text += ' Failed.'
-        end(store, id, 'failed', text, reason='other')
+        end(store, id, 'failed', text, reason='program')
         return
     text = (
         f'The {one["role"]} on {machine["name"]} has no {program}. The ticket needs it now, and goes on a'
@@ -912,18 +929,30 @@ def _hear_lines(store: Store, one: Row, news: Row) -> None:
         return bool(store.one('SELECT 1 FROM session_log WHERE session = ? AND mark = ?', one['id'], mark))
 
     told = [
-        {**line, 'mark': str(line.get('mark') or '')[:100]}
+        {**line, 'mark': str(line.get('mark') or '')[:100], 'step': _step(line.get('step'))}
         for line in news.get('lines') or []
         if type(line) is dict and _fits(line.get('kind'), NAME) and type(line.get('text')) is str
     ]  # a line that is no text, or no kind, is left out
     old = {line['mark'] for line in told if line['mark'] and known(line['mark'])}
     for line in told:
         if line['mark'] not in old:
-            _hear_line(store, one, line['kind'], line['text'], line['mark'])
+            _hear_line(store, one, line['kind'], line['text'], line['mark'], line['step'])
 
 
-def _hear_line(store: Store, one: Row, kind: str, text: str, mark: str = '') -> None:
-    _log(store, one['id'], kind, text, mark=mark)  # cut to LOG there, and it says so
+OUTCOMES = (
+    'failed',
+    'passed',
+)  # the kinds of step that say what a step gave back (runner/agents/claude_code.py)
+
+
+def _step(told: Any) -> str:
+    """The kind of step a runner names for a line, as a word the page may know; any other word is kept, and
+    the page counts it with the other steps."""
+    return told if _fits(told, NAME) else ''
+
+
+def _hear_line(store: Store, one: Row, kind: str, text: str, mark: str = '', step: str = '') -> None:
+    _log(store, one['id'], kind, text, mark=mark, step=step)  # cut to LOG there, and it says so
     # Its runner ended its program, silent after its input was closed: its ticket says so.
     if kind == SILENCED and one['project'] and one['ticket']:
         tickets.note(store, one['project'], one['ticket'], SILENCED, _cut_to(text, LOG), _itself(one))

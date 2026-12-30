@@ -69,6 +69,10 @@ CREATE TABLE IF NOT EXISTS asks (
   answer TEXT, by TEXT NOT NULL, at REAL NOT NULL, answered REAL);
 CREATE TABLE IF NOT EXISTS machines (
   id TEXT PRIMARY KEY, seen REAL NOT NULL DEFAULT 0, report TEXT NOT NULL DEFAULT '{}');
+-- When a machine was off: from the last time it was seen to the time it was seen again (machines.seen_again).
+CREATE TABLE IF NOT EXISTS machine_off (
+  id INTEGER PRIMARY KEY, machine TEXT NOT NULL, start REAL NOT NULL, end REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS machine_off_by_end ON machine_off (end);
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY, project TEXT, ticket TEXT, machine TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, waiting TEXT NOT NULL DEFAULT '',
@@ -272,6 +276,9 @@ GROWN = (
     # What the agent's own record of the conversation knows this line by. The last one says how far Kairos
     # was told. Empty on what is older than that, and on what is in no such record.
     ('session_log', 'mark', "TEXT NOT NULL DEFAULT ''"),
+    # The kind of step of a line of kind `tool`, as its runner names it (read, change, test, failed, ...): the
+    # page counts them in one line between two sentences. Empty from a runner that names none.
+    ('session_log', 'step', "TEXT NOT NULL DEFAULT ''"),
     # `member` or `guest` when somebody the owner invited did this; empty otherwise.
     ('asks', 'invited', "TEXT NOT NULL DEFAULT ''"),
     ('activity', 'invited', "TEXT NOT NULL DEFAULT ''"),
@@ -358,6 +365,11 @@ GROWN = (
     # The first ticket of the group this one is built in, its own key for that first one (tickets_group.py).
     # Empty: no group.
     ('tickets', 'group_of', "TEXT NOT NULL DEFAULT ''"),
+    # Of a page a project made: the key of the ticket it was made for, so it steps back when that ticket is
+    # done or dropped (screens.py). Empty: it is there to stay, as every page from before this column.
+    # `stays`: 1 when the owner put such a page back in the bar; it stays there whatever its ticket does.
+    ('screens', 'ticket', "TEXT NOT NULL DEFAULT ''"),
+    ('screens', 'stays', 'INTEGER NOT NULL DEFAULT 0'),
 )
 
 JSON_FIELDS = {

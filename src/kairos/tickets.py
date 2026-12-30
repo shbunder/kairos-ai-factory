@@ -419,10 +419,14 @@ def state_full(store: Store, project: str, settings: Row, state: str, key: str =
     )
     # One that waits for a person's yes takes nobody's place: that can last for days (KAI-378).
     # Nor does one whose step waits until its work is on a branch (KAI-320).
+    # Nor does one whose session waits for an answer (KAI-418). Once it is answered the ticket counts again,
+    # and its session goes on whether there is room or not: this is asked only of what enters.
+    waits = _waits_for_an_answer(store, project)
     here = [
         row
         for row in here
         if (projects.step_at(settings, row)[1] or {}).get('kind') not in ('person', 'wait')
+        and row['key'] not in waits
     ]
     if len(here) < most:
         return ''
@@ -436,6 +440,24 @@ def state_full(store: Store, project: str, settings: Row, state: str, key: str =
             ' to move on before another one enters.'
         )
     return f'{title} is full: at most {most}, now {now_in}. One of them has to move on first.'
+
+
+# Whether session `s` can do nothing until somebody answers what it asked. Not one that asked and works on,
+# nor one that waits for something else, such as word of its work outside its machine. The limit of a state
+# and that of an agent (`_agent_full` in floor/scene.py) both leave such a session out.
+WAITS_FOR_AN_ANSWER = (
+    "(s.state = 'waiting' AND EXISTS (SELECT 1 FROM asks a WHERE a.session = s.id AND a.answered IS NULL))"
+)
+
+
+def _waits_for_an_answer(store: Store, project: str) -> set[str]:
+    """The tickets whose session waits for an answer."""
+    rows = store.all(
+        'SELECT t.key FROM tickets t JOIN sessions s ON s.id = t.session'  # noqa: S608 - only our own words
+        f' WHERE t.project = ? AND {WAITS_FOR_AN_ANSWER}',
+        project,
+    )
+    return {row['key'] for row in rows}
 
 
 def _is_somebody(who: Who) -> bool:

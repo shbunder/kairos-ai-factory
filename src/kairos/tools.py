@@ -755,15 +755,27 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         title: str,
         content: str | dict[str, Any],
         settings: dict[str, Any] | None = None,
+        ticket: str | None = None,
         project: str = '',
     ) -> str:
         """Adds or changes a screen of the project. `content` says which panels stand where and what is in
         them, from the parts that `project_screens` gives. `settings.about` says in one line what it is.
         `settings.kept_by` is the id of the agent that keeps it true, and `settings.changes` says when, in
-        one line. Without `settings` they stay as they are. One that was removed is back, with what was on
-        it. Not for a list of links: every project has the screen `links` for those."""
-        screens.save(store, who(), here(project), id, title, content, settings)
-        return f'The screen {title} is there.'
+        one line. Without `settings` they stay as they are. `ticket`: the key of the ticket it is made for,
+        so it steps back when that ticket is done; '' when it is there to stay; without it, it stays as it
+        was. One that was removed is back, with what was on it. Not for a list of links: every project has
+        the screen `links` for those. Before you add one, see in `project_screens` whether one fits
+        already."""
+        project = here(project)
+        there = [one for one in screens.every(store, who(), project) if not one.get('standard')]
+        screens.save(store, who(), project, id, title, content, settings, ticket)
+        others = [one['title'] for one in there if one['id'] != id]
+        if any(one['id'] == id for one in there) or not others:
+            return f'The screen {title} is there.'
+        return (
+            f'The screen {title} is there, beside {len(others)} other pages: {", ".join(others)}. When what'
+            ' you show next fits one of them, add it to that one rather than making a new page.'
+        )
 
     @mcp.tool(annotations=change)
     def post_to_screen(screen: str, data: dict[str, Any], id: str = '', project: str = '') -> str:

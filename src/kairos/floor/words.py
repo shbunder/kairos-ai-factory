@@ -152,10 +152,10 @@ def _lands_by_command(settings: Row) -> bool:
 
 
 def _ticket_prompt(
-    store: Store, ticket: Row, settings: Row, words: str, role: str = '', checks: str = ''
+    store: Store, ticket: Row, settings: Row, words: str, role: str = '', checks: str = '', left: str = ''
 ) -> str:
     """What a session on a ticket is told at its start. `checks`: who runs the whole check, and what the last
-    review said (`checks.told`)."""
+    review said (`checks.told`). `left`: that the session before it may have left work behind."""
     states = ' -> '.join(s['id'] for s in settings['states'])
     land = settings['land']
     if _judges(settings, ticket, role):
@@ -183,6 +183,7 @@ def _ticket_prompt(
             + _starts(settings),
         ]
     parts += [
+        left,
         tickets_group.said(store, ticket, role),
         f'States a ticket goes through: {states}.',
         f'To make a fresh copy ready: {settings["setup"]}' if settings['setup'] else '',

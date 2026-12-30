@@ -134,7 +134,7 @@ def test_a_machine_that_lacks_what_the_ticket_already_needs_fails_the_session(
     id = sessions.start(store, OWNER, project, 'T-1')['id']
     sessions.lacks(store, as_session(store, project, id), 'xcodebuild')
     took = row(store, id)
-    assert took['state'] == 'failed' and took['failed_for'] == 'other'
+    assert took['state'] == 'failed' and took['failed_for'] == 'program'
 
 
 def test_only_a_session_on_a_ticket_says_it(store: Store, project: str) -> None:

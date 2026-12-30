@@ -135,7 +135,7 @@ def test_a_comment_is_kept_until_it_is_sent(page: Callable[..., HubPage], store:
     assert one.js(value) == ''
 
 
-EDIT = """document.querySelector('[aria-label="Edit"]').click(); await pause();"""
+EDIT = """button('Edit').click(); await pause();"""
 
 
 def test_a_ticket_edit_is_kept_when_the_page_is_left_and_gone_after_cancel(

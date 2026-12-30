@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from chrome import Chromium, devtools, needs_chromium
-from conftest import Hub, listening, until
+from conftest import Hub, listening
 from test_try_again_page import Page, owner_cookie
 from test_why_not import tool
 
@@ -209,7 +209,7 @@ def test_a_page_asks_for_the_overview_once_when_it_opens(
                 page.send('Network.setCookie', name='kairos', value=cookie, url=url, httpOnly=True,
                           sameSite='Strict')  # fmt: skip
                 page.send('Page.navigate', url=f'{url}/')
-                until(lambda: page.shows('Thing'))
+                page.wait('document.body.innerText.includes("Thing")')
                 time.sleep(1.5)  # a news event of the hub would have come by now
                 assert page.js(count) == 1
         finally:

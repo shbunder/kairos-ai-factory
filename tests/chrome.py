@@ -80,6 +80,16 @@ def devtools(address: str) -> ClientConnection:
     return connect(address, max_size=None, ping_interval=None)
 
 
+# Chromium's words for a question that was open while its page went. Known by the words: other errors have the
+# same number, -32000.
+WENT = 'Inspected target navigated or closed'
+
+
+class CutOff(AssertionError):
+    """The page loaded again, or went elsewhere, before it answered: it says nothing of what was asked. Only
+    a wait asks again (`wait_true`); anywhere else it fails the test as any error does."""
+
+
 def answer(ws: ClientConnection, mine: int, method: str, seconds: float = PATIENT) -> dict[str, Any]:
     """Chromium's answer to the command numbered `mine`, which is `method`, on `ws`. On a busy machine one
     answer can take many seconds while the page is well (12 seconds were seen, KAI-394): so as long as a test
@@ -91,8 +101,24 @@ def answer(ws: ClientConnection, mine: int, method: str, seconds: float = PATIEN
         except TimeoutError:
             raise AssertionError(f'Chromium gave no answer to {method} in {seconds:g} seconds') from None
         if reply.get('id') == mine:
+            if reply.get('error', {}).get('message') == WENT:
+                raise CutOff(f'{method}: {reply}')
             assert 'error' not in reply, reply
             return reply.get('result', {})
+
+
+def wait_true(js: Callable[[str], Any], expression: str, seconds: float = PATIENT) -> None:
+    """Asks the page with `js` until `expression` is true there. A page may load itself again meanwhile, as it
+    does once when a script is lost: a question cut off by that is asked again, of the new page (KAI-427)."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            if js(f'!!({expression})'):
+                return
+        except CutOff:
+            pass
+        assert time.monotonic() < deadline, f'never true: {expression}'
+        time.sleep(0.05)
 
 
 # What a page test runs in the page before the page's own scripts: it knows which of the page's requests are
