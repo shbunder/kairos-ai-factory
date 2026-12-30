@@ -1,7 +1,7 @@
 """A ticket never stands still for nothing (KAI-418). One whose session waits for an answer takes no place
-in a state with a limit, and goes on once it is answered. One whose builder broke off, so that it ended
-without a result, gets one more by itself, where the work of the first stands. After the second somebody
-looks."""
+in a state with a limit, nor of its agent, and goes on once it is answered. One whose builder broke off, so
+that it ended without a result, gets one more by itself, where the work of the first stands. After the second
+somebody looks."""
 
 from typing import Any
 
@@ -86,6 +86,53 @@ def test_a_session_that_waits_without_a_question_keeps_its_place(store: Store, p
     """As one whose work goes on outside its machine, where Kairos cannot see it."""
     _two_at_work(store)
     store.set('sessions', {'id': newest(store, 'T-1')}, state='waiting')
+    assert rounds(store, 1) == []
+
+
+# Nor does its session count for how many its agent does at once (KAI-425)
+
+
+def _one_builder_at_once(store: Store) -> None:
+    """The builder does one at a time, and is at work on T-1. T-2 and T-3 are ready."""
+    box(store)
+    for key in ('T-1', 'T-2', 'T-3'):
+        add(store, key)
+    agents = projects.get(store, 'thing')['settings']['agents']
+    on(store, agents=[{**one, 'at_once': 1} if one['id'] == 'builder' else one for one in agents])
+    assert rounds(store, 2) == ['thing/T-1']  # a builder at work counts
+    assert why(store, 'T-2')['rule'] == 'agent_full'
+
+
+def test_with_its_one_builder_waiting_for_an_answer_a_second_ticket_starts(
+    store: Store, project: str
+) -> None:
+    _one_builder_at_once(store)
+    _asks(store, 'T-1')
+    assert rounds(store, 2) == ['thing/T-2']  # and that one counts, so no third
+    assert why(store, 'T-3')['rule'] == 'agent_full'
+
+
+def test_an_answered_session_goes_on_when_its_agent_is_at_its_limit(store: Store, project: str) -> None:
+    _one_builder_at_once(store)
+    ask = _asks(store, 'T-1')
+    assert rounds(store, 1) == ['thing/T-2']
+    waits, other = newest(store, 'T-1'), newest(store, 'T-2')
+    orchestrator.answer_card(store, OWNER, ask, 'Left')
+    assert shared.session(store, waits)['state'] == 'starting'
+    assert shared.session(store, other)['state'] in shared.AT_WORK
+    assert rounds(store, 2) == []
+    assert 'is at work on 2, and does at most 1' in why(store, 'T-3')['text']  # it counts again
+
+
+def test_a_builder_that_asked_and_works_on_or_waits_without_a_question_counts(
+    store: Store, project: str
+) -> None:
+    _one_builder_at_once(store)
+    id = newest(store, 'T-1')
+    store.set('sessions', {'id': id}, state='waiting')
+    assert rounds(store, 1) == []
+    asks.ask(store, _itself(store, id), 'thing', 'Which way?', 'Left.', ['Left', 'Right'], 'T-1', id)
+    store.set('sessions', {'id': id}, state='working')
     assert rounds(store, 1) == []
 
 

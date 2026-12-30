@@ -118,10 +118,14 @@ def _places_taken(store: Store, name: str) -> str:
 
 
 def _agent_full(store: Store, project: str, settings: Row, role: str) -> str:
+    """Why this agent takes no more work; nothing when it does. A session that waits for an answer does not
+    count, as that can last for days (KAI-425). Once it is answered it counts again, and goes on whether there
+    is room or not: this is asked only of a session that starts, or that wakes up after it was over."""
     one = crew.agent(settings, role)
     row = store.one(
-        'SELECT COUNT(*) AS n FROM sessions WHERE project = ? AND role = ? AND ours = 1'
-        " AND state IN ('queued', 'starting', 'working', 'waiting', 'held')",
+        'SELECT COUNT(*) AS n FROM sessions s WHERE s.project = ? AND s.role = ? AND s.ours = 1'  # noqa: S608
+        " AND s.state IN ('queued', 'starting', 'working', 'waiting', 'held')"
+        f' AND NOT {tickets.WAITS_FOR_AN_ANSWER}',
         project,
         role,
     )
