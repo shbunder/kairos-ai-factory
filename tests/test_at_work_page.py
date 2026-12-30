@@ -1,6 +1,7 @@
 """At work on the page (KAI-393): the time line of a full and a quiet day, and one session that reads as what
 Claude said, with its steps folded into one line between two sentences. And the pictures of both days."""
 
+import base64
 import json
 import os
 from collections.abc import Callable, Iterator
@@ -66,7 +67,12 @@ def test_a_full_day_stands_on_one_time_line(page: Callable[..., HubPage], store:
     )  # bronze, no wave
     assert one.js('document.querySelectorAll(".tl-grid .back").length') == 4  # came back
     assert one.js('document.querySelectorAll(".tl-grid .stone").length') == 9
-    assert 'Tonight' in text and 'Flaky tests' in text and 'Orchestrator’s log' in text
+    assert (
+        ('Tonight' in text or 'Coming' in text)
+        and 'Flaky tests' in text
+        and 'Planted bugs' in text
+        and 'Orchestrator’s log' in text
+    )
     # Every row says in words what its bars show.
     said = one.js(
         '[...document.querySelectorAll(".tl-grid a.tl-row .tl")].map((t) => t.getAttribute("aria-label"))'
@@ -185,20 +191,19 @@ SIZES = [(1440, 900), (1000, 900), (390, 844)]
 @needs_chromium
 @pytest.mark.skipif(not os.environ.get('KAIROS_PICTURES'), reason='pictures are made on request')
 @pytest.mark.parametrize('day', ['full', 'quiet', 'session'])
-def test_pictures(page: Callable[..., HubPage], store: Store, project: str, day: str) -> None:
+def test_pictures(store: Store, project: str, address: str, chromium: Chromium, day: str) -> None:
     folder = Path(os.environ['KAIROS_PICTURES'])
     folder.mkdir(parents=True, exist_ok=True)
     getattr(at_work_data, 'quiet' if day == 'quiet' else 'full')(store, project)
     path = '/p/thing/sessions/e1' if day == 'session' else '/p/thing/sessions'
     for width, height in SIZES:
         for theme in ('light', 'dark'):
-            one = page(width, height, theme)
+            one = HubPage(chromium, address, store, width, height, theme)
             one.open(path, '.log' if day == 'session' else '.tl-grid')
             one.settle(300)
             one.js('document.querySelectorAll(".wave").forEach((w) => { w.style.animation = "none"; })')
             shot = one.send('Page.captureScreenshot', format='png')
-            import base64
-
             (folder / f'{day}-{width}-{theme}.png').write_bytes(base64.b64decode(shot['data']))
             words = one.js('document.querySelector(".split > section, .at-work")?.innerText ?? ""')
             (folder / f'{day}-{width}-{theme}.json').write_text(json.dumps({'words': len(words.split())}))
+            one.close()  # one browser page at a time

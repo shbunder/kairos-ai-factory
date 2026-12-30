@@ -77,7 +77,7 @@ export function Sessions({ project, part, sessions, overview, asks }) {
   const groups = [...GROUPS.map(([title, states]) => [title, (s) => states.includes(s.state) && !away(s)]), [AWAY, away]];
   const item = (s) => ({
     id: s.id, to: `${base}/${s.id}`, on: open === s.id, title: s.about || DOING(s),
-    shows: html`${s.state === 'working' && !away(s) ? html`<${Wave} large=${false} />` : html`<${Status} state=${dotOf(s, machines)} />`}<span class="what"><span class="cut">${s.about || s.name || DOING(s)}</span><span class="dim cut">${s.who.name}, ${OVER.includes(s.state) ? ago(s.updated) : span(Date.now() / 1000 - s.started)}</span></span>`,
+    shows: html`${s.state === 'working' && !away(s) ? html`<${Wave} large=${false} />` : html`<${Status} state=${dotOf(s, machines)} />`}<span class="tl-what"><span class="cut">${s.about || s.name || DOING(s)}</span><span class="dim cut">${s.who.name}, ${OVER.includes(s.state) ? ago(s.updated) : span(Date.now() / 1000 - s.started)}</span></span>`,
   });
   const listed = groups.map(([title, pick]) => ({ title, items: sessions.filter(pick).map(item) })).filter((g) => g.items.length);
   if (!listed.some((g) => g.items.some((one) => one.on))) listed.unshift({ title: '', items: [{ id: open, to: `${base}/${open}`, on: true, title: 'This session' }] });
@@ -121,7 +121,7 @@ function Session({ id, project, overview, ask }) {
       ${speaks && !over && html`<button class="btn quiet stop" disabled=${stopping} onClick=${async () => { setStopping(true); if (!(await act('POST', `sessions/${id}/stop`))) setStopping(false); }}>${stopping ? 'Stopping' : 'Stop'}</button>`}
     </div>
     ${s.stuck && !over && html`<p class="c-trouble sess-trouble">${(STUCK[s.stuck.how] || STUCK.silent)(s)}</p>`}
-    <details class="sess-more dim"><summary>More about it</summary><div class="row" style="flex-wrap:wrap;gap:4px 18px;padding-top:6px">
+    <details class="sess-more dim"><summary>More about it <span aria-hidden="true">›</span></summary><div class="row" style="flex-wrap:wrap;gap:4px 18px;padding-top:6px">
       <span>${stateWord(s, overview.machines)}</span><${Where} machines=${overview.machines} id=${s.machine} place=${s.place} />
       ${s.branch && html`<span class="row mono" style="gap:5px"><${Icon} name="git-branch" size=${13} />${s.branch}</span>`}
       <span title="How long it ran">${lasted(s.started, over ? s.updated : undefined)}</span>${s.cost > 0 && html`<span title="What Claude Code reckons this would cost at API prices. A Claude plan is not billed this way.">$${s.cost.toFixed(2)} at API prices</span>`}${s.cost === null && html`<span title="This place outside the machine gives no cost. It counts with the project's usual cost in the shares.">cost not known</span>`}

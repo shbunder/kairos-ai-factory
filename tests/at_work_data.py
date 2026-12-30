@@ -39,7 +39,8 @@ def session(
     state = more.pop('state', 'working' if any(end is None for _, _, end in spans) else 'ended')
     fields = {
         'id': id, 'project': project, 'ticket': key, 'machine': where, 'role': 'builder', 'state': state,
-        'ours': 1, 'started': now - first * HOUR, 'updated': now, 'name': f'builder {key}', **more,
+        'ours': 1, 'started': now - first * HOUR, 'updated': now, 'at_work': now, 'name': f'builder {key}',
+        **more,
     }  # fmt: skip
     store.run(
         f'INSERT INTO sessions ({", ".join(fields)}) VALUES ({", ".join("?" * len(fields))})',  # noqa: S608
@@ -76,7 +77,8 @@ def base(store: Store, project: str) -> None:
     ):
         ticket(store, project, f'T-{n + 1}', title, 'done')
         move(store, project, f'T-{n + 1}', 'Done', hours)
-    for name, at in (('Flaky tests', '00:30'), ('Planted bugs', '01:30')):
+    soon = [(datetime.now() + timedelta(hours=h)).strftime('%H:%M') for h in (1, 2)]  # whatever the hour
+    for name, at in zip(('Flaky tests', 'Planted bugs'), soon, strict=True):
         schedule.add(store, OWNER, project, {'name': name, 'role': 'builder', 'every': 'day', 'at': at,
                                              'zone': _zone()})  # fmt: skip
     session(store, project, 'lead', None, 'srv', [('work', 11.0, 10.9)], lead_of=project, role='orchestrator')
