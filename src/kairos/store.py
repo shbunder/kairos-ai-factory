@@ -361,6 +361,12 @@ GROWN = (
     ('schedule', 'job', "TEXT NOT NULL DEFAULT ''"),
     ('schedule', 'own_words', "TEXT NOT NULL DEFAULT ''"),
     ('schedule', 'own_by', "TEXT NOT NULL DEFAULT ''"),
+    # Of a line that looks only at new code: that it did not start at its last time, as the page says it.
+    # Empty once a session of it starts.
+    ('schedule', 'skipped', "TEXT NOT NULL DEFAULT ''"),
+    # Of a session of such a line: the commit of the main branch at its start, as the machines saw it. Empty:
+    # none was known, or its line looks at more than what is new.
+    ('sessions', 'looked_at', "TEXT NOT NULL DEFAULT ''"),
     # What a ticket needs of a machine, as plain words: its own, in place of its area's. Empty: none.
     ('tickets', 'needs', "TEXT NOT NULL DEFAULT '[]'"),
     # 1: the owner will have to look at it, so its sessions run where they can ask (floor/place.py).

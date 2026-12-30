@@ -125,7 +125,7 @@ export function Jobs({ project, s, set, one: [open, press, show], loose, keep })
       <${Row} title=${TITLES.schedule_lines} now=${Number(most) ? `${most}, for at most $${dollars || 0} a day together` : 'None: only you change them'} open=${open === '@limits'} press=${press('@limits')}>
         <div class="pair"><label class="lab"><span>Jobs the orchestrator and your own sessions may keep. 0: only you change them</span><input class="field" type="number" min="0" max="1000" aria-label=${TITLES.schedule_lines} value=${most} onInput=${(e) => set({ ...s, schedule_lines: e.target.value })} /></label>
         <label class="lab"><span>The most they may cost together, in whole dollars a day</span><input class="field" type="number" min="0" max="1000" aria-label=${TITLES.schedule_dollars} value=${dollars} onInput=${(e) => set({ ...s, schedule_dollars: e.target.value })} /></label></div><//><//>
-    <details class="set-text about"><summary>When a job runs, and where</summary><p class="dim">A job starts at its time without a ticket and takes a place as a ticket does, on the machine Kairos picks for it. A due one waits while a ticket that could start wants that place. One that is late by half its rhythm (half a day, or half a week) goes before new builds, but not before a review or a landing. One that was missed is done once.</p>
+    <details class="set-text about"><summary>When a job runs, and where</summary><p class="dim">A job starts at its time without a ticket and takes a place as a ticket does, on the machine Kairos picks for it. A due one waits while a ticket that could start wants that place. One that is late by half its rhythm (half a day, or half a week) goes before new builds, but not before a review or a landing. One that was missed is done once. One that looks only at new code does not start when nothing new landed since its last look.</p>
       <p class="dim">A job of the catalogue may work in a place outside the machines when you let the agent with the id sweeper do so, under Agents: add one named Sweeper there if there is none. A job that needs a program only a machine has, that reads the board, or whose text you changed, stays on a machine, and so does every other job.</p></details>`;
 }
 
@@ -139,7 +139,7 @@ function Rhythm({ title, lines, row, open }) {
 
 function Line({ line: l, draft, project, job, open, press, more, retry, remove, told, tell, loose, keep }) {
   const role = { id: l.role, name: l.role === 'sweeper' ? 'Sweeper' : l.role };
-  const says = l.why ? html`<span class=${l.stuck ? 'c-bronze' : ''}>It is time. ${l.why}</span>` : l.last?.left || '';
+  const says = l.why ? html`<span class=${l.stuck ? 'c-bronze' : ''}>It is time. ${l.why}</span>` : [l.skipped, l.last?.left].filter(Boolean).join(' ');
   const last = lastWords(l);
   return html`<${Row} title=${l.name} says=${says} now=${html`<span class="set-when">${isTimed(l) ? when(l) : l.branch || 'The main branch'}</span><span class="set-last ${wentWrong(l) ? 'c-trouble' : ''}">${last}</span>`} open=${open} press=${press}>
     <p class="dim">${l.starts === 'new' && l.commands ? 'It starts when there is something new.' : `Next: ${moment(l.due)}.`} ${l.last?.command ? `Last: ${outcomeWords(l.last)}, ${moment(l.last.started)}, ${lateWords(l.last.seconds)} on ${l.last.machine}.${l.last.finding ? ` Finding ${l.last.finding}.` : ''}`

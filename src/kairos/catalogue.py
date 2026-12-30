@@ -22,9 +22,12 @@ FACTS = {
     'name': str, 'group': str, 'sentence': str, 'every': str, 'day': int, 'at': str,
     'minutes': int, 'cost': float, 'findings': int, 'needs': str.split,
 }  # fmt: skip
-# And one that a file says only when it holds: `board: yes`, for a job whose material is on the board itself,
-# such as the rounds of a check. Its session needs the factory's tools, so it stays on a machine.
+# And two that a file says only when they hold. `board: yes`: a job whose material is on the board itself,
+# such as the rounds of a check. Its session needs the factory's tools, so it stays on a machine. `new: yes`:
+# a job that looks only at what came onto the main branch since the session before it, so it does not start
+# when nothing did.
 BOARD = 'board'
+NEW = 'new'
 PROPOSED = ('name', 'every', 'day', 'at', 'minutes', 'cost', 'findings')
 
 
@@ -34,12 +37,13 @@ def read(id: str, text: str) -> Row:
     told = {
         name.strip(): value.strip() for name, _, value in (one.partition(':') for one in head.split('\n'))
     }
-    board = told.pop(BOARD, '')
-    if set(told) != set(FACTS) or board not in ('', 'yes') or told['group'] not in GROUPS or not look.strip():
+    holds = {name: told.pop(name, '') for name in (BOARD, NEW)}
+    wrong = set(told) != set(FACTS) or not set(holds.values()) <= {'', 'yes'}
+    if wrong or told['group'] not in GROUPS or not look.strip():
         raise ValueError(f'The job {id} says exactly these, then ---, then its text: {", ".join(FACTS)}')
     facts = {name: kind(told[name]) for name, kind in FACTS.items()}
     needs.check(facts['needs'])
-    return {'id': id, **facts, BOARD: bool(board), 'look': look.strip()}
+    return {'id': id, **facts, **{name: bool(said) for name, said in holds.items()}, 'look': look.strip()}
 
 
 @cache
@@ -86,6 +90,12 @@ def may_go_outside(line: Row) -> bool:
     catalogue with its own text is that known: what somebody wrote by hand may ask for anything."""
     job = jobs().get(line['job'])
     return job is not None and not line['look'] and not job[BOARD]
+
+
+def only_new(line: Row) -> bool:
+    """Whether the session of this line looks only at what is new on the main branch. As with
+    `may_go_outside`, a text written by hand may ask for anything, so it is never known of that."""
+    return not line['look'] and bool(jobs().get(line['job'], {}).get(NEW))
 
 
 def words() -> list[str]:
