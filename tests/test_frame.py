@@ -311,6 +311,12 @@ def _key(one: HubPage, key: str, text: str = '', **more: Any) -> None:
                  text=text if kind == 'keyDown' else '', **more)  # fmt: skip
 
 
+TOP = (
+    '((e) => { e.tabIndex = -1; document.body.prepend(e); e.focus(); e.remove(); })'
+    "(document.createElement('span'))"
+)
+
+
 def _tab_to(one: HubPage, is_it: str) -> None:
     for _ in range(40):
         _key(one, 'Tab')
@@ -326,7 +332,9 @@ def test_every_page_is_reached_by_the_keyboard(page: Opens, store: Store, projec
 
     def reach(start: str, *stops: str) -> str:
         one.go(start, '.panel')
-        one.do('document.activeElement?.blur()')
+        # Blur alone leaves the browser's next Tab after the link followed last, which can stand past the
+        # one sought: the walk then went round the whole page. Each walk starts at the top of the page.
+        one.do(TOP)
         for stop in stops:  # a menu puts the keyboard on its first link by itself
             if not one.js(f'((e) => {stop})(document.activeElement)'):
                 _tab_to(one, stop)
