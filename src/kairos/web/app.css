@@ -423,6 +423,8 @@ i.hue { display: inline-block; flex: none; width: 10px; height: 10px; border-rad
 .at-work h2.tl-head { font: inherit; padding-top: 20px; padding-bottom: 4px; position: relative; } .tl-head .tl-what { display: flex; align-items: center; gap: 12px; } .tl-head .count { margin-left: .6em; }
 .tl-row { min-height: 38px; position: relative; } a.tl-row { border-radius: 8px; } a.tl-row:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
 .tl { position: relative; display: block; height: 20px; } .tl > i { position: absolute; top: 50%; transform: translateY(-50%); }
+.tl .wave { -webkit-mask-position: right center; mask-position: right center; animation-name: walk-now; } /* its last turn is whole, at now */
+@keyframes walk-now { to { -webkit-mask-position: calc(100% + 18px) center; mask-position: calc(100% + 18px) center; } }
 .tl .wire { left: 0; right: 0; height: 1px; background: var(--line); }
 .bar { display: inline-block; height: 10px; border-radius: 2px; } .bar.full { background: var(--faint); } .bar.edge { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--faint); } .bar.you { background: var(--bronze); }
 .tl-row .who { display: flex; min-width: 0; } .faded { opacity: .45; }
@@ -431,6 +433,7 @@ i.hue { display: inline-block; flex: none; width: 10px; height: 10px; border-rad
 .at-work .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; margin: 40px 0 0; padding: 0 12px; } .at-work .legend > span { display: flex; align-items: center; gap: 8px; } .at-work .legend .bar { width: 18px; } .at-work .legend .wave { width: 36px; } .legend .put-away { margin-left: auto; min-height: 32px; } .legend .put-away:hover { color: var(--text); }
 .tl-stuck { padding: 0 12px 16px; display: grid; gap: 8px; } .tl-stuck > .row { flex-wrap: wrap; gap: 4px 12px; }
 .at-work-more { max-width: none; padding: 0 44px 64px; }
+@media (min-width: 961px) and (max-width: 1380px) { .tl-hours .near { display: none; } }
 @media (max-width: 1240px) { .at-work { --what: 220px; --who: 150px; padding-inline: 20px; } .at-work-more { padding-inline: 32px; } }
 @media (max-width: 960px) {
   .at-work { padding: 8px 4px 0; }
@@ -452,7 +455,7 @@ i.hue { display: inline-block; flex: none; width: 10px; height: 10px; border-rad
 .sess-trouble { margin: 0; padding: 0 40px 8px; } .sess-more { padding: 0 40px 8px; } .sess-more summary { cursor: pointer; width: fit-content; } .sess-more summary:hover { color: var(--text); }
 .split .log { gap: 18px; padding: 16px 40px 24px; } .log .tx { max-width: 640px; } .log .tx .md { font-size: 16px; line-height: 26px; }
 .subs.wide > section > .say { margin-inline: 40px; max-width: 720px; }
-.log details.steps { padding: 0; } .split .head.sess-head { padding: 24px 40px 0; }
+.log details.steps { padding: 0; display: block; } .split .head.sess-head { padding: 24px 40px 0; }
 details.steps summary, .sess-more summary { display: block; list-style: none; cursor: pointer; color: var(--dim); width: fit-content; } details.steps summary::-webkit-details-marker { display: none; } details.steps summary:hover { color: var(--text); }
 details.steps.failed summary { color: var(--trouble); } details.steps[open] summary span { display: inline-block; transform: rotate(90deg); }
 details.steps ol { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 2px; font: 14px/20px var(--mono); color: var(--faint); } details.steps li b { font-weight: 500; color: var(--dim); } details.steps li span { overflow-wrap: anywhere; }

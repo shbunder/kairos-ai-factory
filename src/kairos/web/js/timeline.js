@@ -104,7 +104,7 @@ function Fill({ places, lo, hi, height, name }) {
 
 // The hours under the line, every two (on a phone every two of six), and now. On a phone the line begins at the edge
 // of the screen, so the first hour stands no further left than half its own width; on a wide screen an hour just before now is only a
-// line, or its word would run into the time of now.
+// line, or its word would run into the time of now (`near`: only where the line is short).
 function hoursOf(lo, hi) {
   const marks = [];
   for (let t = Math.ceil(lo / (2 * HOUR)) * 2 * HOUR; t < hi - HOUR / 2; t += 2 * HOUR) marks.push(t);
@@ -138,7 +138,7 @@ export function AtWork({ project, stuck }) {
       ${!narrow && html`<div class="tl-lines" aria-hidden="true"><span></span><span class="on">${hours.map((t) => html`<i key=${t} style=${`left:${x(t)}%`}></i>`)}<i class="tl-now"></i></span><span></span></div>`}
       <div class="tl-places"><span><span class="b big">${used} of ${places.all} places in use</span><br /><span class="dim">${places.ours} for ${project.name}, ${places.others} for others</span></span>
         <span class="chart"><${Fill} places=${places} lo=${lo} hi=${hi} height=${narrow ? 40 : 54} name=${project.name} /></span>${!narrow && html`<span class="dim all" style=${`margin-top:${Math.round(54 * (1 - places.all / topOf(places))) - 8}px`}>${places.all} places</span>`}</div>
-      <div class="tl-hours dim"><span></span><span class="on">${hours.filter((t) => narrow || hi - t >= HOUR).map((t) => html`<span key=${t} style=${`left:${narrow ? `max(18px,${x(t)}%)` : `${x(t)}%`}`}>${clockOf(t)}</span>`)}</span>${!narrow && html`<span class="b tl-now">${clockOf(hi)}</span>`}</div>
+      <div class="tl-hours dim"><span></span><span class="on">${hours.filter((t) => narrow || hi - t >= 0.75 * HOUR).map((t) => html`<span key=${t} class=${hi - t < 1.1 * HOUR ? 'near' : ''} style=${`left:${narrow ? `max(18px,${x(t)}%)` : `${x(t)}%`}`}>${clockOf(t)}</span>`)}</span>${!narrow && html`<span class="b tl-now">${clockOf(hi)}</span>`}</div>
       ${data.quiet && html`<p class="tl-quiet">${data.quiet}</p>`}
       ${waitsFirst}
       ${data.machines.map((m) => html`<h2 class="tl-head" key=${m.id}><span class="tl-what"><${Temple} columns=${m.columns} /><span><span class="b">${m.name}</span>${" "}<span class="dim count">${m.on ? `${m.ours + m.others} of ${m.room}` : 'off'}</span></span></span></h2>
