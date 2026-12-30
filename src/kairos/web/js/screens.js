@@ -1,22 +1,23 @@
 // The screens of a project: its links, and those it brought, which are panels of the kairos-sdk.
 import { Panels } from './panels.js';
 import { Order } from './order.js';
+import { Does } from './acts.js';
+import { useOpen } from './opened.js';
 import { Part, Flat } from './rows.js';
-import { html, useState, Icon, useData, act, go, day, Dialog, Problem, mayChange, mayRule } from './lib.js';
+import { html, useState, Icon, useData, act, day, Dialog, Problem, mayRule } from './lib.js';
 
 export const KIND_ICON = { panels: 'layout-dashboard', links: 'link' };
 
 export function Screen({ project, id }) {
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useOpen(`link ${project.id}`);
   const { data: screen, error } = useData(`projects/${project.id}/screens/${id}`, project.id, ['screens']);
   if (!screen) return html`<${Problem} error=${error} />`;
   const api = `projects/${project.id}/screens/${id}`;
   const keeper = project.team.find((one) => one.id === screen.settings.kept_by);
-  const remove = async () => { if (confirm(`Remove the page ${screen.title}? You can bring it back in the project settings.`) && await act('DELETE', api)) go(`/p/${project.id}/board`); };
   const tools = html`${keeper && html`<span class="faint wide-only" title=${screen.settings.changes || ''}>Kept by ${keeper.name}</span>`}
       ${screen.settings.link && html`<a class="btn quiet" href=${safe(screen.settings.link)} target="_blank" rel="noreferrer">${screen.settings.link_title || 'Open'}<${Icon} name="external-link" size=${13} /></a>`}
-      ${screen.standard && mayChange(project) && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a link</button>`}
-      ${!screen.standard && mayRule(project) && html`<button class="btn quiet stop" onClick=${remove}>Remove</button>`}`;
+      ${screen.standard && html`<${Does} id="link" on=${{ project, at: { project } }} class="btn" icon="plus" />`}
+      <${Does} id="remove_page" on=${{ project, screen }} class="btn quiet stop" />`;
   if (!screen.standard) return html`<${Panels} screen=${screen} project=${project} tools=${tools} />`;
   return html`<div class="head"><a class="tool phone-only" aria-label="All documents" href=${`/p/${project.id}/docs`}><${Icon} name="chevron-left" size=${18} /></a><h1>${screen.title}</h1><span class="faint cut grow">${screen.settings.about}</span>${tools}</div>
     <div class="scroll"><div class="page">${!screen.entries.length ? html`<div class="empty"><h2>Nothing here yet</h2><p>Claude artifacts, designs, dashboards: what belongs to this project and is kept elsewhere. You add links here, and sessions do with the tool post_to_screen.</p></div>` : html`<${Links} screen=${screen} project=${project} />`}</div></div>

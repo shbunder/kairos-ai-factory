@@ -56,6 +56,9 @@ export function slide(shares, order, left, right, edge) {
 
 export const resume = (shares, id) => give(shares, id, 100 / (working(shares).length + 1));
 
+// Sends every share to the hub at once.
+export const divide = (next) => act('PUT', 'shares', { shares: next });
+
 // What the page shows of the shares: what the hub said, or what the owner is changing right now.
 export function useShares(told) {
   const [draft, setDraft] = useState(null);
@@ -68,7 +71,7 @@ export function useShares(told) {
   const send = async (next) => {
     timer.current = 0;
     sending.current++;
-    const ok = await act('PUT', 'shares', { shares: next });
+    const ok = await divide(next);
     sending.current--;
     if (!ok && !timer.current) setDraft(null); // the hub said no, and why: show what holds
   };

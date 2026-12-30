@@ -1,7 +1,8 @@
 // One project on the home page: its name with the sentence that says how it stands, and three cells. A cell is one
 // number, at most one small drawing and one line; with nothing to say it is empty. The row opens in its place.
 import { html, useState, stateWord } from './lib.js';
-import { hue, give, resume, working } from './pillar.js';
+import { hue } from './pillar.js';
+import { Does } from './acts.js';
 import { Stands } from './stands.js';
 import { atWork } from './states.js';
 
@@ -30,9 +31,9 @@ export function Project({ p, most, sessions, machines, asks, told, division, sho
     ${!open && html`<span class="line"><span class="cut">${asks.length ? asks[0].question : given[0].what}</span>${waits > 1 && html`<span class="dim">and ${waits - 1} more</span>`}</span>`}`;
   const forYou = waits > 0 && (asks.length ? html`<button type="button" class="cell for-you" onClick=${() => show(asks[0])}>${inYours}</button>`
     : html`<a class="cell for-you" href=${`/p/${p.id}/board/${given[0].ticket}`}>${inYours}</a>`);
+  const mine = { project: p, shares, save, owner: !!told };
   const rest = open && html`<${Rest} p=${p} sessions=${sessions} busy=${busy} machines=${machines} asks=${asks} show=${show} told=${told}>
-    ${paused ? html`<button type="button" class="btn" aria-label=${`Resume ${p.name}`} onClick=${() => save(resume(shares, p.id))}>Resume</button>`
-      : told && working(shares).length > 1 && html`<button type="button" class="btn quiet" aria-label=${`Pause ${p.name}`} title="It then starts nothing by itself" onClick=${() => save(give(shares, p.id, 0))}>Pause</button>`}<//>`;
+    <${Does} id="resume" on=${mine} class="btn" /><${Does} id="pause" on=${mine} class="btn quiet" title="It then starts nothing by itself" /><//>`;
   const row = { onMouseEnter: () => point(p.id), onMouseLeave: () => point(null), onFocusIn: () => point(p.id), onFocusOut: () => point(null) };
   const toggle = { type: 'button', 'aria-expanded': String(open), onClick: () => setOpen(!open) };
   if (paused) return html`<section class="proj paused ${open ? 'open' : ''}" aria-label=${p.name}>

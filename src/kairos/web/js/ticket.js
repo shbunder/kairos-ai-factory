@@ -2,7 +2,9 @@
 // flow as the same line as on the board, with one sentence under it; the question that waits for you right under that;
 // then the text, Done when, and the last things that happened. The facts stand beside it, or under it on a phone, and
 // the rest under "More about it". Edit opens all fields at once, and what was typed there stays when the page is left.
-import { html, useState, useEffect, Icon, useData, act, call, go, ago, moment, day, Markdown, Status, STATE_WORDS, Open, Dialog, toast, mayChange, mayRule, stateWord, dotOf, useTyped } from './lib.js';
+import { html, useState, useEffect, Icon, useData, act, call, go, ago, moment, day, Markdown, Status, STATE_WORDS, Open, Dialog, toast, mayRule, stateWord, dotOf, useTyped } from './lib.js';
+import { Does } from './acts.js';
+import { useOpen } from './opened.js';
 import { spent, Spent } from './time.js';
 import { cutAtSentence } from './cut.js';
 import { TicketFlow } from './flow.js';
@@ -88,6 +90,9 @@ function when(at) {
 
 // What an edit holds: every field of the ticket, as its field shows it.
 const fieldsOf = (t, own) => ({ title: t.title, body: t.body, done_when: t.done_when, type: t.type, priority: String(t.priority), area: t.area, milestone: t.milestone, state: t.state, assignee: t.assignee, look: t.look ? 'yes' : '', waits: own.join(', ') });
+// The first of a group waits for what each of them waits for; the field holds, and changes, only its own.
+const ownOf = (t) => (t.waits_for || []).filter((key) => (t.blocked_by || []).includes(key));
+const asIs = (t) => { const now = fieldsOf(t, ownOf(t)); return { from: now, mine: now }; };
 const NAMES = { title: 'Title', body: 'Text', done_when: 'Done when', type: 'Type', priority: 'Priority', area: 'Area', milestone: 'Milestone', state: 'State', assignee: 'For', look: 'Owner’s look', waits: 'Waits for' };
 // What the hub is sent for the fields that changed. The state is a move of its own.
 const toHub = (fields) => Object.fromEntries(Object.entries(fields).filter(([name]) => name !== 'state').map(([name, value]) => (
@@ -102,7 +107,10 @@ export function Ticket({ project, id, close, sessions, tickets, asks, machines, 
   const [kept, keep] = useTyped(`${me} ${project.id} edit/${id}`);
   const [opened, setOpened] = useState(null);
   const [more, setMore] = useState(false);
-  const [starting, setStarting] = useState(false);
+  const [starting, setStarting] = useOpen(`start ${project.id}/${id}`);
+  const [begins, setBegins] = useOpen(`edit ${project.id}/${id}`); // Edit was pressed, here or in Kairos's field
+  useEffect(() => { if (begins && t) { if (!kept && !opened) setOpened(asIs(t)); setBegins(false); } }, [begins, !t]);
+  useEffect(() => { if (opened) document.querySelector('.ticket .form input')?.focus({ preventScroll: true }); }, [!!opened]);
   useEffect(() => {
     const key = (e) => { if (e.key === 'Escape' && !e.target.closest('input, textarea, select, [role=dialog]')) close(); };
     addEventListener('keydown', key);
@@ -113,20 +121,17 @@ export function Ticket({ project, id, close, sessions, tickets, asks, machines, 
   if (!t) return html`<section class="ticket"></section>`;
   const editing = kept || opened;
   const { states } = project.settings;
-  const writes = mayChange(project);
-  const owner = mayRule(project);
   const state = states.find((s) => s.id === t.state) || { column: 'backlog', title: t.state };
   const live = sessions.find((s) => s.id === t.session);
-  // The first of a group waits for what each of them waits for; the field holds, and changes, only its own.
-  const own = (t.waits_for || []).filter((key) => (t.blocked_by || []).includes(key));
+  const own = ownOf(t);
   const there = fieldsOf(t, own);
-  const begin = () => setOpened({ from: there, mine: there });
+  const on = { project, ticket: t, busy: !!live, editing: !!editing };
 
   return html`<section class="ticket" aria-label=${`Ticket ${t.key}`}>
     <div class="scroll"><div class="sheet ${editing ? 'one' : ''}">
       <div class="top-of">${back}<span class="grow"></span>
-        ${owner && !live && !t.at_ceiling && state.column !== 'closed' && !editing && html`<button type="button" class="btn line" onClick=${() => setStarting(true)}>Start an agent</button>`}
-        ${writes && !editing && html`<button type="button" class="btn quiet" onClick=${begin}>Edit</button>`}</div>
+        <${Does} id="start" on=${on} class="btn line" />
+        <${Does} id="edit" on=${on} class="btn quiet" /></div>
       ${editing ? html`<${Edit} t=${t} project=${project} tickets=${tickets} editing=${editing} keep=${keep} stop=${() => { keep(null); setOpened(null); }} there=${there} path=${path} again=${again} />`
         : html`<${About} t=${t} project=${project} tickets=${tickets} asks=${asks} base=${base} state=${state} machines=${machines} me=${me} again=${again} />
         <${Facts} t=${t} live=${live} machines=${machines} tickets=${tickets} states=${states} state=${state} more=${more} setMore=${setMore}>
@@ -277,15 +282,13 @@ function Edit({ t, project, tickets, editing, keep, stop, there, path, again }) 
 // One session of the ticket: who, what was said last, and what can be done about it.
 function Past({ s, project, machines, ticket, free, again }) {
   const over = ['ended', 'failed'].includes(s.state);
-  const [busy, setBusy] = useState(false);
-  const does = async (to, body) => { setBusy(true); await act('POST', to, body); setBusy(false); again(); };
   const words = s.state === 'failed' ? s.waiting : s.said;
   const off = dotOf(s, machines) === 'off';
   return html`<div class="item run"><a class="over" href=${`/p/${project.id}/sessions/${s.id}`} aria-label=${`${s.who.name}, ${STATE_WORDS[s.state]}`}></a>
     <${Status} state=${dotOf(s, machines)} /><span class="name">${s.who.name}</span><small class="grow">${s.ours ? '' : 'by hand, '}${off ? stateWord(s, machines) : stateWord(s, machines).toLowerCase()}, ${off ? '' : `${over ? ago(s.updated) : `since ${moment(s.started)}`}, `}${s.machine ? `on ${machines.find((m) => m.id === s.machine)?.name || s.machine}` : 'on their own computer'}</small>
     ${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}
-    ${s.ours === 1 && !over && mayChange(project) && html`<button class="btn quiet stop" disabled=${busy} onClick=${() => does(`sessions/${s.id}/stop`)}><${Icon} name="circle-stop" size=${13} />Stop</button>`}
-    ${s.retry && free && mayRule(project) && html`<button class="btn quiet" disabled=${busy} title=${`Starts ${s.who.name} on ${ticket} once more, under the same limits as any start`} onClick=${() => does(`sessions/${s.id}/retry`)}><${Icon} name="refresh-cw" size=${13} />Try again</button>`}
+    <${Does} id="stop" on=${{ project, session: s }} then=${again} class="btn quiet stop" icon="circle-stop" />
+    <${Does} id="again" on=${{ project, session: s, free, stay: true }} then=${again} class="btn quiet" icon="refresh-cw" title=${`Starts ${s.who.name} on ${ticket} once more, under the same limits as any start`} />
     ${words && html`<div class="dim ${s.state === 'failed' ? '' : 'cut'}" style="flex:1 0 100%">${words}</div>`}
     ${s.todo && html`<div class="dim" style="flex:1 0 100%">${s.todo}</div>`}</div>`;
 }

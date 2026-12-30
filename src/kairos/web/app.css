@@ -28,11 +28,12 @@ body { background: var(--lowest); overflow: hidden; }
 .kairos { position: relative; height: 40px; }
 .field-of { display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 12px 0 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--lowest); transition: border-color .15s; } .field-of:hover { border-color: var(--faint); } .kairos.open .field-of { opacity: 0; }
 .field-of .hint, kbd { flex: none; font: inherit; color: var(--dim); }
-.sheet-of { position: absolute; z-index: 1; top: -3px; left: 0; right: 0; display: grid; gap: 2px; padding: 0 6px 6px; border-radius: 14px; background: var(--container); box-shadow: var(--float), 0 0 0 1px var(--line-strong); } .sheet-of > p { padding: 8px 12px 4px; }
+.sheet-of { position: absolute; z-index: 1; top: -3px; left: 0; right: 0; display: grid; gap: 2px; padding: 0 6px 6px; border-radius: 14px; background: var(--container); box-shadow: var(--float), 0 0 0 1px var(--line-strong); } .sheet-of p { padding: 8px 12px 4px; } .sheet-of [role=group] > p { display: flex; justify-content: space-between; gap: 12px; }
 .asked { display: flex; align-items: center; gap: 10px; padding: 4px 0 0 6px; } .asked input { flex: 1; height: 46px; border: 0; outline: 0; background: none; }
 .scope { flex: 0 1 auto; display: flex; align-items: center; gap: 6px; max-width: 40%; height: 28px; padding: 0 8px; border-radius: 7px; background: var(--high); }
-.sheet-of ul { max-height: min(56vh, 480px); overflow: auto; list-style: none; padding: 0; } .sheet-of li { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 0 12px; border-radius: 8px; cursor: pointer; } .sheet-of li[aria-selected=true] { background: var(--high); }
-.sheet-of .title { flex: 0 1 auto; } .sheet-of li .grow { flex: 1 20 0; } .sheet-of .what { flex: 0 0 auto; max-width: 45%; }
+.sheet-of [role=listbox] { max-height: min(56vh, 480px); overflow: auto; } .sheet-of ul { list-style: none; padding: 0; } .sheet-of li { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 0 12px; border-radius: 8px; cursor: pointer; } .sheet-of li[aria-selected=true] { background: var(--high); }
+.sheet-of .title { flex: 0 1 auto; } .sheet-of li .grow { flex: 1 20 0; } .sheet-of .what { margin-left: auto; flex: 0 0 auto; max-width: 45%; }
+.sure { display: grid; gap: 10px; padding: 8px 12px 10px; } .sure h2 { font-size: 16px; line-height: 22px; font-weight: 600; } .sure p { padding: 0; } .sure .row { gap: 8px; padding-top: 2px; } .sure .btn { min-height: 34px; padding: 0 14px; }
 @media (max-width: 1240px) { .top { padding: 0 8px; gap: 8px; } .field-of .hint { display: none; } }
 
 .main { grid-area: main; display: flex; flex-direction: column; gap: 8px; overflow: hidden; } .main > .panel { flex: none; } .main > .panel.grow { flex: 1 1 0; }
@@ -364,7 +365,7 @@ body { background: var(--lowest); overflow: hidden; }
   .frame:not(:has(.four)) { grid-template-rows: 48px 0 minmax(0, 1fr) auto; } /* no project is open: it has no words */
   .main { margin: 0 8px; } .side, .right .side { grid-area: main; }
   .kairos { grid-area: kairos; height: auto; padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px)); } .field-of { height: 56px; gap: 12px; border-radius: 16px; } .field-of .talos { width: 34px; height: 39px; } kbd { display: none; }
-  .sheet-of { position: fixed; z-index: 46; inset: 8px 8px auto; } .sheet-of li { min-height: 48px; } .asked input { font-size: 16px; } .scope { height: 44px; } .sheet-of .grow { display: none; }
+  .sheet-of { position: fixed; z-index: 46; inset: 8px 8px auto; } .sheet-of li { min-height: 48px; } .sure .btn { min-height: 44px; } .asked input { font-size: 16px; } .scope { height: 44px; } .sheet-of .grow { display: none; }
 }
 /* A phone on its side */
 @media (max-width: 960px) and (max-height: 500px) { .frame, .frame.right { grid-template: 44px minmax(0, 1fr) auto / 4px minmax(0, max-content) auto minmax(0, 1fr) auto 4px; grid-template-areas: '. which words own acts .' 'main main main main main main' 'kairos kairos kairos kairos kairos kairos'; } .kairos { padding-block: 4px; } .field-of { height: 44px; } .field-of .talos { width: 28px; height: 32px; } .rest-of .menu { top: 48px; } .menu { max-height: calc(100dvh - 60px); } .frame:not(:has(.four)) { grid-template-rows: 44px minmax(0, 1fr) auto; } }

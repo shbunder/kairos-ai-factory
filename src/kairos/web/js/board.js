@@ -4,6 +4,8 @@
 import { html, useState, useRef, useEffect, Icon, useData, act, go, moment, remembered, Problem, mayChange, mayRule, useTyped } from './lib.js';
 import { Stone, Stones, Wave, Way, StepNames, Days, stepsOfWay } from './marks.js';
 import { Ticket, TYPE } from './ticket.js';
+import { Does } from './acts.js';
+import { useOpen } from './opened.js';
 
 const MORE = 25; // rows of a long list that show before "more"
 
@@ -48,7 +50,7 @@ export function Board({ project, part, sessions, asks, overview }) {
   const { data: tickets, error, again } = useData(`projects/${project.id}/tickets`, project.id, ['tickets', 'projects', 'machines']);
   const { data: wall } = useData(`projects/${project.id}/finished?days=7`, project.id, ['tickets']);
   const [filter, setFilter] = remembered(`filter.${project.id}`, { words: '', type: '', area: '', milestone: '' });
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useOpen(`ticket ${project.id}`);
   const [dragging, setDragging] = useState({ key: null, over: null, before: null });
   const writes = mayChange(project);
   const moving = useRef(null); // the ticket moved with the keys: it keeps the focus once the board is read again
@@ -99,7 +101,7 @@ export function Board({ project, part, sessions, asks, overview }) {
       <h1 class="only-sr">Board</h1>
       <div class="board-tools">
         ${tickets.length > 0 && html`<${Filter} filter=${filter} set=${setFilter} on=${on} tickets=${tickets} />`}
-        ${writes && html`<button type="button" class="btn line add-one" onClick=${() => setAdding(true)} title="New ticket (C)">New ticket</button>`}
+        <${Does} id="ticket" on=${{ project, at: { project } }} class="btn line add-one" title="New ticket (C)" />
       </div>
       ${project.reserve_gap && html`<p class="c-bronze reserve-gap">${project.reserve_gap}</p>`}
       ${tickets.length === 0 ? html`<div class="empty"><h2>No tickets yet</h2><p>${mayRule(project) ? 'Add the first one, or tell the orchestrator what you want and let it write them.' : writes ? 'Add the first one.' : 'The owner and the members add them.'}</p></div>`
@@ -277,10 +279,12 @@ function NewTicket({ project, me, close }) {
     return () => removeEventListener('keydown', key);
   }, []);
   const some = t.title || t.body || t.done_when;
+  const first = useRef(null);
+  useEffect(() => { first.current.focus(); }, []); // also when it was opened from Kairos's field, which had the keyboard
   return html`<div class="scroll"><form class="new-ticket" onSubmit=${add}>
     <button type="button" class="back-to dim" onClick=${close}>‹ Board</button>
     <h1>New ticket</h1>
-    <label class="lab"><span>What can somebody do when it is there?</span><input class="field" autofocus value=${t.title} onInput=${put('title')} /></label>
+    <label class="lab"><span>What can somebody do when it is there?</span><input class="field" ref=${first} value=${t.title} onInput=${put('title')} /></label>
     <label class="lab"><span>What it is</span><textarea class="field" rows="6" value=${t.body} onInput=${put('body')}></textarea></label>
     <label class="lab"><span>Done when</span><textarea class="field" rows="3" placeholder="How will you see that it works?" value=${t.done_when} onInput=${put('done_when')}></textarea></label>
     <div class="row"><button class="btn main-act" disabled=${!t.title.trim()}>Add it</button><button type="button" class="btn quiet" onClick=${close}>Leave it</button><span class="grow"></span>${some && html`<button type="button" class="btn quiet" onClick=${() => { set(null); close(); }}>Throw it away</button>`}</div>
