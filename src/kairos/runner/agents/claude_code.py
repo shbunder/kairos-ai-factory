@@ -65,6 +65,12 @@ class ClaudeCode:
         'efforts': ['low', 'medium', 'high', 'xhigh', 'max'],
     }
 
+    def __init__(self) -> None:
+        # The steps that ran the tests, by the id their result comes back with: only their result is read for
+        # how many passed or failed, so that a log read by another step is not taken for a test run. One
+        # agent reads all sessions, and ids are unique, so one table serves them all.
+        self._tests: dict[str, None] = {}
+
     def there(self) -> bool:
         return shutil.which('claude') is not None
 
@@ -154,18 +160,43 @@ class ClaudeCode:
             return Heard(answered=[told['ask']])
         if told.get('type') == 'assistant' and not told.get('parent_tool_use_id'):
             message = told.get('message', {})
-            lines = [said for part in message.get('content') or [] if (said := _line(part))]
+            parts = message.get('content') or []
+            lines = [said for part in parts if (said := _line(part))]
+            self._note_tests(parts)
             # Claude Code says itself that it could not reach the model, in such a message.
             mark = str(told.get('uuid') or '')
             took = message.get('model') != '<synthetic>'
             return Heard(lines=lines, took=took, mark=mark)
         if told.get('type') == 'user' and told.get('isReplay') and told.get('uuid'):
             return Heard(read=[told['uuid']])
+        if told.get('type') == 'user' and not told.get('parent_tool_use_id'):
+            content = (told.get('message') or {}).get('content')
+            parts = content if isinstance(content, list) else []
+            outcomes = [
+                said
+                for part in parts
+                if isinstance(part, dict) and (said := _outcome(part, self._tested(part)))
+            ]
+            return Heard(lines=outcomes, mark=str(told.get('uuid') or '')) if outcomes else Heard()
         if told.get('type') == 'result':
             return self._result(told)
         if told.get('type') == claude_window.PLACE:
             return Heard(address=told['address'], seen_as=told['name'])
         return Heard()
+
+    def _note_tests(self, parts: list[Row]) -> None:
+        tests = [part for part in parts if part.get('type') == 'tool_use' and part.get('id')]
+        for part in tests:
+            if _step(part['name'], part.get('input') or {}) == 'test':
+                self._tests[str(part['id'])] = None
+        while len(self._tests) > 1000:  # a result that never came back does not keep its place for ever
+            del self._tests[next(iter(self._tests))]
+
+    def _tested(self, part: Row) -> bool:
+        asked = str(part.get('tool_use_id'))
+        tested = asked in self._tests
+        self._tests.pop(asked, None)
+        return tested
 
     def _result(self, told: Row) -> Heard:
         went_wrong = bool(told.get('is_error'))
@@ -492,8 +523,54 @@ def _line(part: Row) -> Row | None:
         detail = next(
             (given[k] for k in ('command', 'file_path', 'pattern', 'query', 'key') if given.get(k)), ''
         )
-        return {'kind': 'tool', 'text': f'{part["name"]} {detail}'.strip()[:2000]}
+        return {
+            'kind': 'tool',
+            'step': _step(part['name'], given),
+            'text': f'{part["name"]} {detail}'.strip()[:2000],
+        }
     return None
+
+
+# The kind of each step, named for the hub: the page counts them in one line between two sentences ("Looked in
+# 9 files"). A tool not named here is one of the other steps.
+STEPS = {
+    'Read': 'read', 'NotebookRead': 'read',
+    'Grep': 'search', 'Glob': 'search', 'LS': 'search',
+    'Edit': 'change', 'MultiEdit': 'change', 'Write': 'change', 'NotebookEdit': 'change',
+    'WebFetch': 'web', 'WebSearch': 'web',
+    'Task': 'agent', 'Agent': 'agent',
+    'TodoWrite': 'plan',
+}  # fmt: skip
+TESTS = re.compile(
+    r'\b(pytest|make (check|test)|(npm|pnpm|yarn|bun)( run)? test|cargo test|go test|jest|vitest|unittest'
+    r'|tox)\b'
+)
+COUNTED = re.compile(r'\b(\d+) (passed|failed)\b')
+
+
+def _step(name: str, given: Row) -> str:
+    if name == 'Bash':
+        return 'test' if TESTS.search(str(given.get('command') or '')) else 'run'
+    if name.startswith('mcp__kairos__'):
+        return 'kairos'
+    return STEPS.get(name, '')
+
+
+def _outcome(part: Row, tested: bool) -> Row | None:
+    """What the page must not fold away unsaid: a step that failed, and, for a step that ran the tests, how
+    many passed or failed. Anything else a step gave back is left out, as before."""
+    if part.get('type') != 'tool_result':
+        return None
+    given = part.get('content')
+    text = given if isinstance(given, str) else ''
+    if isinstance(given, list):
+        text = '\n'.join(str(one.get('text') or '') for one in given if isinstance(one, dict))
+    counts = {kind: int(n) for n, kind in COUNTED.findall(text)} if tested else {}
+    counted = ', '.join(f'{counts[kind]} {kind}' for kind in ('failed', 'passed') if kind in counts)
+    if part.get('is_error') or counts.get('failed'):
+        first = next((line.strip() for line in text.splitlines() if line.strip()), 'It failed.')
+        return {'kind': 'tool', 'step': 'failed', 'text': (counted or first)[:300]}
+    return {'kind': 'tool', 'step': 'passed', 'text': counted} if counted else None
 
 
 def _plan(text: str) -> list[Row]:

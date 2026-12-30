@@ -30,6 +30,7 @@ from kairos import (
     tickets,
     tickets_move,
     tickets_write,
+    timeline,
 )
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
@@ -400,6 +401,10 @@ def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.get('/api/projects/{project}/history')
     def days(project: str, who: Who = person, show: str = history.ALL, before: str = '') -> Row:
         return history.days(store, who, project, show, before)
+
+    @hub.get('/api/projects/{project}/at-work')
+    def at_work(project: str, who: Who = person) -> Row:
+        return timeline.at_work(store, who, project)
 
     @hub.get('/api/projects/{project}/finished')
     def finished(project: str, who: Who = person, days: int = history.WALL) -> Row:
