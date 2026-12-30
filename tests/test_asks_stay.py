@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from chrome import PATIENT, Chromium, PageServer, answer, devtools, needs_chromium
+from chrome import PATIENT, Chromium, PageServer, answer, devtools, needs_chromium, wait_true
 from websockets.sync.client import ClientConnection
 
 from kairos.hub import WEB
@@ -238,10 +238,7 @@ class Browser:
         return reply['result'].get('value')
 
     def wait(self, expression: str, seconds: float = PATIENT) -> None:
-        deadline = time.time() + seconds
-        while not self.js(f'!!({expression})'):
-            assert time.time() < deadline, f'never true: {expression}'
-            time.sleep(0.05)
+        wait_true(self.js, expression, seconds)
 
     def questions(self, overview: dict[str, Any]) -> None:
         """Draws the home page with this overview, and opens the questions on it."""
