@@ -25,6 +25,7 @@ from origin import git, origin
 STATES = {'busy': 'working', 'idle': 'idle', 'waiting': 'waiting'}  # as Claude Code lists them
 ASKS = 'input needed', 'permission prompt'  # its own words for what it waits for
 TRIES = (0, 2, 10)  # seconds before each try
+GIT = 30  # seconds git may take: nobody waits for `follow`, and without an address the factory drops the news
 GONE = 'ended', ''
 SURE = 3  # looks: with two questions the list says in between that it works
 
@@ -75,8 +76,8 @@ def send(one: dict[str, Any]) -> bool:
 def follow(one: dict[str, Any]) -> None:
     """Tells this event, and then how it goes on for as long as a question is open."""
     folder = one['folder']
-    one['repo'] = origin(folder)
-    one['branch'] = git(folder, 'branch', '--show-current')
+    one['repo'] = origin(folder, wait=GIT)
+    one['branch'] = git(folder, 'branch', '--show-current', wait=GIT)
     wanted = send(one)
     began, calm, known = time.monotonic(), 0, False
     looks = SURE if one['state'] == 'waiting' else 1

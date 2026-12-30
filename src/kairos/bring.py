@@ -7,7 +7,7 @@ straight from the disk, so nothing has to pass through a model word by word.
 from dataclasses import replace
 from typing import Any
 
-from kairos import docs, projects, tickets
+from kairos import docs, projects, tickets, tickets_write
 from kairos.errors import Refused, missing
 from kairos.given import only
 from kairos.store import Row, Store, new_id, now
@@ -49,7 +49,9 @@ def take(store: Store, who: Who, told: Row) -> Row:
         for one in new_tickets:  # only now: a ticket may wait for one further on in the list
             if one.get('blocked_by'):
                 # By Kairos, as a part of adding it: not everybody who adds a ticket may change one.
-                tickets.edit(store, KAIROS, project, one['key'], blocked_by=one['blocked_by'], quiet=True)
+                tickets_write.edit(
+                    store, KAIROS, project, one['key'], blocked_by=one['blocked_by'], quiet=True
+                )
         if new_docs or new_tickets:
             docs_in = projects.counted(len(new_docs), 'document')
             tickets_in = projects.counted(len(new_tickets), 'ticket')
@@ -72,7 +74,7 @@ def _ticket(store: Store, who: Who, project: str, one: dict[str, Any]) -> bool:
     if store.one('SELECT key FROM tickets WHERE project = ? AND key = ?', project, one['key']):
         return False
     fields = {k: v for k, v in one.items() if k in tickets.EDITABLE and k not in ('title', 'blocked_by')}
-    tickets.add(
+    tickets_write.add(
         store,
         who,
         project,

@@ -18,11 +18,13 @@ from typing import Any
 from urllib.parse import unquote
 
 import pytest
-from conftest import AGENT, Floor, Hub, People, git, until
+from conftest import AGENT, PATIENT, Floor, Hub, People, git, patient_plugin, until
 from test_behind import bearer, theirs
 from test_places import BOX, answer, begin, jobs, may_it, state
 
-from kairos import asks, byhand, crew, floor, tickets
+from kairos import asks, byhand, crew, tickets, tickets_claim, tickets_move, tickets_write
+from kairos.floor import orchestrator, scene, shared
+from kairos.floor import sessions as floor_sessions
 from kairos.runner.agents import claude_window
 from kairos.store import Row, Store, now
 from kairos.who import OWNER, make_key, who_has
@@ -39,7 +41,7 @@ def tell(hub: Hub, what: str, **more: Any) -> bool:
 def sees(store: Store, what: str, **more: Any) -> None:
     """The report of a runner."""
     one = {'id': 'mine', 'name': 'my work', 'state': what, 'waiting': '', 'repo': REPO}
-    floor.report(store, 'box', {**BOX, 'sessions': [one], **more})
+    floor_sessions.report(store, 'box', {**BOX, 'sessions': [one], **more})
 
 
 # Opened by hand: what the hub makes of it
@@ -65,7 +67,7 @@ def test_what_a_runner_saw_earlier_does_not_undo_it(hub: Hub, project: str) -> N
     assert tell(hub, 'waiting', waiting='permission prompt', at=at)
     sees(store, 'working', looked=at - 5)
     sees(store, 'working')  # a runner from before this does not say when it looked
-    floor.report(store, 'box', {**BOX, 'sessions': [], 'looked': at - 5})
+    floor_sessions.report(store, 'box', {**BOX, 'sessions': [], 'looked': at - 5})
     assert state(store, 'mine') == 'waiting'
     store.run('UPDATE sessions SET told_at = ?', now() - 60)
     sees(store, 'working', looked=now())
@@ -77,7 +79,7 @@ def test_what_a_runner_saw_earlier_does_not_undo_it(hub: Hub, project: str) -> N
 def test_a_runner_says_later_which_machine_and_name_it_has(hub: Hub, project: str) -> None:
     tell(hub, 'working')
     sees(hub.store, 'working')
-    one = floor.session(hub.store, 'mine')
+    one = shared.session(hub.store, 'mine')
     assert (one['machine'], one['name'], one['state']) == ('box', 'my work', 'working')
 
 
@@ -96,12 +98,12 @@ def test_it_says_nothing_of_sessions_the_board_does_not_show(hub: Hub, project: 
     assert not tell(hub, 'working', repo='github.com/somebody/else')
     (ours,) = begin(store, 'T-1')
     assert not tell(hub, 'waiting', id=ours)
-    assert [one['id'] for one in floor.sessions(store, OWNER)] == [ours]
+    assert [one['id'] for one in floor_sessions.sessions(store, OWNER)] == [ours]
     assert state(store, ours) == 'working'
     other = hub.key('agent', project='other')
     told = {'id': 'mine', 'state': 'working', 'repo': REPO}
     assert hub.web.post('/api/agent/session', json=told, headers=other).json() == {'ok': False}
-    own = {'Authorization': f'Bearer {floor.new_key(store, "box", ours)}'}
+    own = {'Authorization': f'Bearer {floor_sessions.new_key(store, "box", ours)}'}
     for key in (own, hub.key('machine')):
         assert hub.web.post('/api/agent/session', json=told, headers=key).status_code == 403
     assert (
@@ -111,10 +113,13 @@ def test_it_says_nothing_of_sessions_the_board_does_not_show(hub: Hub, project: 
 
 def test_without_a_runner_one_that_fell_silent_gives_its_ticket_back(hub: Hub, project: str) -> None:
     store = hub.store
-    tickets.add(store, OWNER, project, 'Work', key='T-1')
-    tickets.claim(store, AGENT, project, 'T-1', 'mine')
+    tickets_write.add(store, OWNER, project, 'Work', key='T-1')
+    tickets_claim.claim(store, AGENT, project, 'T-1', 'mine')
     tell(hub, 'working')
-    assert floor.session(store, 'mine')['ticket'] == 'T-1'
+    assert shared.session(store, 'mine')['ticket'] == 'T-1'
+    byhand.tidy(store)
+    assert state(store, 'mine') == 'working'
+    store.run('UPDATE sessions SET told_at = ?', now() - 3 * 3600)  # an afternoon away is not too long
     byhand.tidy(store)
     assert state(store, 'mine') == 'working'
     store.run('UPDATE sessions SET told_at = ?', now() - 2 * 86400)
@@ -128,14 +133,14 @@ def test_one_that_never_told_its_state_is_kept_by_its_ticket(people: People, pro
     store = people.store
     people.invite('bob', thing='member')
     for key in ('T-1', 'T-2'):
-        tickets.add(store, OWNER, project, 'Work', key=key)
+        tickets_write.add(store, OWNER, project, 'Work', key=key)
     who = who_has(store, theirs(people, 'bob')) or OWNER
-    tickets.claim(store, who, project, 'T-1', 'mine')
+    tickets_claim.claim(store, who, project, 'T-1', 'mine')
     byhand.tidy(store)
     assert state(store, 'mine') == 'working'
     told = {'id': 'mine', 'state': 'working', 'repo': REPO}
     assert byhand.heard(store, who, told)
-    tickets.move(store, OWNER, project, 'T-1', 'done')
+    tickets_move.move(store, OWNER, project, 'T-1', 'done')
     assert state(store, 'mine') == 'working'  # it says itself when it is over
 
 
@@ -151,11 +156,11 @@ def test_a_key_of_a_member_tells_only_of_their_own_sessions(people: People, proj
         return web.post('/api/agent/session', json=told, headers=bearer(key)).json()['ok']
 
     assert says('bob', 'his')
-    one = floor.session(store, 'his')
+    one = shared.session(store, 'his')
     assert (one['state'], one['person']) == ('waiting', people.ids['bob'])
     sees(store, 'working')  # a machine of the owner's tells of this one
-    tickets.add(store, OWNER, project, 'Work', key='T-1')
-    tickets.claim(store, AGENT, project, 'T-1', 'early')  # no machine told about that one
+    tickets_write.add(store, OWNER, project, 'Work', key='T-1')
+    tickets_claim.claim(store, AGENT, project, 'T-1', 'early')  # no machine told about that one
     assert says('', 'owners', 'working')
     for name, id in (
         ('carol', 'his'), ('bob', 'mine'), ('bob', 'early'), ('bob', 'owners'), ('gus', 'hers'),
@@ -176,8 +181,8 @@ class Hook:
 
     def __init__(self, folder: Path, address: str, key: str) -> None:
         self.folder, self.list = folder, folder.parent / 'list.json'
-        self.plugin = folder.parent / 'plugin'  # a copy, so that what this one starts is known by its path
-        shutil.copytree(PLUGIN / 'bin', self.plugin)
+        # a copy, so that what this one starts is known by its path
+        self.plugin = patient_plugin(folder.parent / 'plugin')
         bin = folder.parent / 'bin'
         bin.mkdir()
         (bin / 'claude').write_text(f'#!/bin/sh\ncat "{self.list}"\necho >> "{self.list}.looks"\n')
@@ -192,6 +197,17 @@ class Hook:
         one = {'sessionId': 'mine', 'status': status, 'waitingFor': waits}
         fresh.write_text(json.dumps([one] if status else []))
         fresh.replace(self.list)
+
+    def slow_git(self, seconds: float) -> None:
+        """From here on the plugin is as it ships, with its own limits, and git takes this long to answer."""
+        shutil.copytree(PLUGIN / 'bin', self.plugin, dirs_exist_ok=True)
+        slow = self.folder.parent / 'bin' / 'git'
+        real = shutil.which('git')
+        slow.write_text(
+            f'#!{sys.executable}\nimport os, sys, time\n'
+            f'time.sleep({seconds})\nos.execv({real!r}, [{real!r}, *sys.argv[1:]])\n'
+        )
+        slow.chmod(0o755)
 
     def looks(self) -> int:
         looked = Path(f'{self.list}.looks')
@@ -246,6 +262,9 @@ def test_the_plugin_tells_what_a_session_does(hook: Hook, store: Store) -> None:
     assert is_now(store, 'waiting')['waiting'] == 'permission prompt'
     hook.lists('busy')  # somebody said yes, and it still runs: no hook tells that
     is_now(store, 'working')
+    # The one that followed the prompt can have seen the question too. On a busy machine it says only after
+    # the Stop below that the work goes on, as this list still says so; the hub then takes no older news.
+    until(lambda: not hook.beside())
     hook('Stop', background_tasks=[{'id': 'b'}])
     time.sleep(0.3)
     assert state(store, 'mine') == 'working'
@@ -321,6 +340,11 @@ def test_no_key_in_the_address_of_a_repository_leaves_the_machine(
     git(hook.folder, 'remote', 'set-url', 'origin', address)
     got: list[str] = []
 
+    def both() -> bool:
+        return all(
+            any(one.startswith(path) for one in got) for path in ('/api/agent/session', '/api/agent/project')
+        )
+
     class Listens(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             length = int(self.headers.get('Content-Length') or 0)
@@ -339,9 +363,14 @@ def test_no_key_in_the_address_of_a_repository_leaves_the_machine(
         hook('SessionStart')
         told = json.dumps({'session_id': 'mine', 'cwd': str(hook.folder)})
         subprocess.run([sys.executable, str(hook.plugin / 'start.py')], input=told, text=True, env=hook.env)
-        until(lambda: len(got) == 2)
+        # Not a count: the plugin sends its state again when the answer takes long, as on a busy machine.
+        with contextlib.suppress(AssertionError):
+            until(both)
         hub.shutdown()
-    assert all(sent in one and 'KEN' not in one for one in got)
+    assert both(), f'Not both programs called: {got}'
+    for one in got:
+        assert 'KEN' not in one, f'The key was sent: {got}'
+        assert sent in one, f'The address is not in it: {got}'
 
 
 def test_the_plugin_never_holds_a_session_up(hook: Hook, store: Store) -> None:
@@ -352,6 +381,26 @@ def test_the_plugin_never_holds_a_session_up(hook: Hook, store: Store) -> None:
         assert hook('PermissionRequest', tool_name='Bash') < 2
     hook.env['CLAUDE_PLUGIN_OPTION_ADDRESS'] = ''
     hook('Stop')
+
+
+def test_a_session_is_on_the_board_when_git_is_slow(hook: Hook, store: Store, project: str) -> None:
+    hook.slow_git(4)
+    assert hook('UserPromptSubmit') < 4  # and the session does not wait for it
+    one = is_now(store, 'working')
+    assert (one['project'], one['branch'], one['folder']) == (project, 'main', str(hook.folder))
+    assert 'mine' in {shown['id'] for shown in floor_sessions.sessions(store, OWNER, project)}
+
+
+def test_a_slow_git_does_not_hold_up_the_start_of_a_session(hook: Hook) -> None:
+    hook.slow_git(PATIENT)
+    told = json.dumps({'session_id': 'mine', 'cwd': str(hook.folder)})
+    began = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, str(hook.plugin / 'start.py')],
+        input=told, capture_output=True, text=True, env=hook.env,
+    )  # fmt: skip
+    assert time.monotonic() - began < 10  # git gets 3 seconds; the rest is for a busy machine
+    assert (done.returncode, done.stdout, done.stderr) == (0, '', '')
 
 
 def test_a_script_that_runs_claude_is_nobodys_session(hook: Hook, store: Store) -> None:
@@ -384,10 +433,10 @@ def test_with_two_questions_open_it_waits_until_both_are_answered(hub: Hub, proj
     assert state(store, id) == 'waiting'
     where = f'/api/hook/permission/{first["id"]}'
     assert hub.web.get(where, headers=key).json() == {'answer': 'Allow'}
-    floor.say(store, OWNER, id, 'And use blue')  # it hears this, and still cannot go on
+    orchestrator.say(store, OWNER, id, 'And use blue')  # it hears this, and still cannot go on
     assert jobs(store) == [('say', id)]
-    assert floor.heard(store, 'box', id, {'state': 'working'}) == 'waiting'
-    assert floor.session(store, id)['waiting'] == 'May builder T-1 use Bash?'
+    assert floor_sessions.heard(store, 'box', id, {'state': 'working'}) == 'waiting'
+    assert shared.session(store, id)['waiting'] == 'May builder T-1 use Bash?'
     answer(hub, id, 'Allow')
     jobs(store)
     assert state(store, id) == 'working'
@@ -397,15 +446,15 @@ def test_a_question_that_was_taken_back_gives_the_place_back(hub: Hub, project: 
     store = hub.store
     (id,) = begin(store, 'T-1')
     ask, _ = may_it(hub, id)
-    assert floor.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]}) == 'working'
+    assert floor_sessions.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]}) == 'working'
     row = store.one('SELECT * FROM asks WHERE id = ?', ask['id']) or {}
     assert row['answer'] == asks.ELSEWHERE
-    assert floor._room(store, 'box')[1] == 1
+    assert scene._room(store, 'box')[1] == 1
     ask, _ = may_it(hub, id)
     begin(store, 'T-2', 'T-3')
     answer(hub, id, 'Allow')
     assert state(store, id) == 'held'
-    assert floor.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]}) == 'working'
+    assert floor_sessions.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]}) == 'working'
 
 
 def test_a_question_taken_back_closes_only_that_question(hub: Hub, project: str) -> None:
@@ -414,10 +463,10 @@ def test_a_question_taken_back_closes_only_that_question(hub: Hub, project: str)
     own, key = may_it(hub, id)
     side, _ = may_it(hub, id)
     elsewhere, _ = may_it(hub, other)
-    assert floor.heard(store, 'box', id, {'state': 'working'}) == 'waiting'
+    assert floor_sessions.heard(store, 'box', id, {'state': 'working'}) == 'waiting'
     news = {'state': 'working', 'settled': [own['id'], elsewhere['id']]}
-    assert floor.heard(store, 'box', id, news) == 'waiting'
-    assert floor.session(store, id)['waiting'] == 'May builder T-1 use Bash?'
+    assert floor_sessions.heard(store, 'box', id, news) == 'waiting'
+    assert shared.session(store, id)['waiting'] == 'May builder T-1 use Bash?'
     assert {one['id'] for one in asks.waiting(store, OWNER)} == {side['id'], elsewhere['id']}
     answer(hub, id, 'Allow')  # and the one that stayed takes its answer
     jobs(store)
@@ -437,7 +486,7 @@ def asking(store: Store, address: str) -> Generator[Asking]:
     hooks: list[subprocess.Popen[str]] = []
 
     def ask(id: str, notes: Path) -> tuple[subprocess.Popen[str], Row]:
-        keys[id] = keys.get(id) or floor.new_key(store, 'box', id)
+        keys[id] = keys.get(id) or floor_sessions.new_key(store, 'box', id)
         one = _asking(store, address, keys[id], notes)
         hooks.append(one[0])
         return one
@@ -473,9 +522,12 @@ def test_a_question_that_needs_no_answer_any_more_gives_claude_none(
 ) -> None:
     (id,) = begin(store, 'T-1')
     hook, ask = asking(id, tmp_path / 'notes')
-    floor.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]})
+    floor_sessions.heard(store, 'box', id, {'state': 'working', 'settled': [ask['id']]})
     assert (hook.communicate(timeout=15)[0], hook.returncode) == ('', 0)
-    assert not (tmp_path / 'notes').exists()
+    assert noted(tmp_path / 'notes') == [
+        (claude_window.ASKED, ask['id']),
+        (claude_window.ANSWERED, ask['id']),
+    ]
 
 
 def test_each_question_tells_what_became_of_it(
@@ -487,40 +539,48 @@ def test_each_question_tells_what_became_of_it(
     allowed, second = asking(id, tmp_path / 'second')
     said_no.terminate()
     assert (said_no.communicate(timeout=15)[0], said_no.returncode) == ('', 0)
-    assert noted(tmp_path / 'first') == [(claude_window.WITHDRAWN, first['id'])]
+    assert noted(tmp_path / 'first') == [
+        (claude_window.ASKED, first['id']),
+        (claude_window.WITHDRAWN, first['id']),
+    ]
     asks.answer(store, OWNER, first['id'], 'Deny')
     asks.answer(store, OWNER, second['id'], 'Allow')
     jobs(store)
     assert '"allow"' in allowed.communicate(timeout=15)[0]
-    assert not (tmp_path / 'second').exists()
+    assert noted(tmp_path / 'second') == [
+        (claude_window.ASKED, second['id']),
+        (claude_window.ANSWERED, second['id']),
+    ]
 
 
+@pytest.mark.usefixtures('asked_before')
 def test_a_question_taken_back_after_the_turn_ends_the_session(hub: Hub, project: str) -> None:
     store = hub.store
     (id,) = begin(store, 'T-1')
     first, _ = may_it(hub, id)
     second, _ = may_it(hub, id)
-    assert floor.heard(store, 'box', id, {'state': 'turn'}) == 'waiting'
-    assert floor.heard(store, 'box', id, {'state': 'turn', 'settled': [first['id']]}) == 'waiting'
-    assert floor.heard(store, 'box', id, {'state': 'turn', 'settled': [second['id']]}) == 'closing'
-    assert floor.heard(store, 'box', id, {'state': 'idle'}) == 'ended'
+    assert floor_sessions.heard(store, 'box', id, {'state': 'turn'}) == 'waiting'
+    assert floor_sessions.heard(store, 'box', id, {'state': 'turn', 'settled': [first['id']]}) == 'waiting'
+    assert floor_sessions.heard(store, 'box', id, {'state': 'turn', 'settled': [second['id']]}) == 'closing'
+    assert floor_sessions.heard(store, 'box', id, {'state': 'idle'}) == 'ended'
 
 
+@pytest.mark.usefixtures('asked_before')
 def test_one_that_was_allowed_just_before_it_was_taken_back(hub: Hub, project: str) -> None:
     store = hub.store
     (id,) = begin(store, 'T-1')
     ask, _ = may_it(hub, id)
-    floor.heard(store, 'box', id, {'state': 'turn'})
+    floor_sessions.heard(store, 'box', id, {'state': 'turn'})
     answer(hub, id, 'Allow')
-    assert floor.heard(store, 'box', id, {'state': 'turn', 'settled': [ask['id']]}) == 'closing'
+    assert floor_sessions.heard(store, 'box', id, {'state': 'turn', 'settled': [ask['id']]}) == 'closing'
 
 
 @pytest.mark.parametrize('when', ['', 'at once', 'late'])
 def test_hidden_a_question_of_a_part_that_was_stopped_is_closed(go: Callable[..., Floor], when: str) -> None:
     here = go()
     store = here.store
-    tickets.add(store, OWNER, 'thing', f'please stop a part {when}', key='T-1', state='ready')
-    id = floor.start(store, OWNER, 'thing', 'T-1')['id']
+    tickets_write.add(store, OWNER, 'thing', f'please stop a part {when}', key='T-1', state='ready')
+    id = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
     if when != 'at once':
         here.reaches(id, 'waiting')
     here.reaches(id, 'ended')
@@ -534,8 +594,8 @@ def test_hidden_the_other_question_stays_open(go: Callable[..., Floor]) -> None:
     here = go()
     store = here.store
     text = 'please stop a part, one of two'
-    tickets.add(store, OWNER, 'thing', text, key='T-1', state='ready')
-    id = floor.start(store, OWNER, 'thing', 'T-1')['id']
+    tickets_write.add(store, OWNER, 'thing', text, key='T-1', state='ready')
+    id = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
     until(lambda: len(store.all('SELECT 1 FROM asks WHERE answered IS NOT NULL')) == 1)
     until(lambda: 'stopped a part' in here.lines(id))
     (ask,) = asks.waiting(store, OWNER)

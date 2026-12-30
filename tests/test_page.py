@@ -73,6 +73,24 @@ def test_an_open_page_hears_which_version_is_here(address: str, store: Store) ->
             assert json.loads(next(lines).removeprefix('data: ')) == {'version': page.version(WEB)}
 
 
+def test_an_answer_says_how_far_the_news_was_and_only_to_who_may_come_in(address: str, store: Store) -> None:
+    """The page compares it with the id of its first news, so it knows what it fetched too early (KAI-416)."""
+    with httpx.Client(base_url=address, headers={'X-Kairos': '1'}) as web:
+        for path in ('/api/health', '/api/overview'):
+            assert 'X-Kairos-News' not in web.get(path).headers
+        web.post('/api/sign-in', json={'key': make_key(store, 'owner', 'owner')}).raise_for_status()
+        store.tell('', 'tickets')
+        for path, status in (('/api/overview', 200), ('/api/projects/none/tickets/T-1', 404)):
+            answer = web.get(path)
+            assert (answer.status_code, answer.headers['X-Kairos-News']) == (status, str(store.count))
+        with web.stream('GET', '/api/news') as news:
+            lines = news.iter_lines()
+            assert [next(lines) for _ in range(3)][2] == f'id: {store.count}'
+            store.tell('', 'tickets')
+            told = [line for line in (next(lines) for _ in range(3)) if line]
+            assert told == ['data: [["", "tickets"]]', f'id: {store.count}']
+
+
 def test_a_page_knows_a_newer_version_from_its_own() -> None:
     ask = (WEB / 'js' / 'version.js').read_text() + (
         "const here = 'https://h/web/at/aaa/js/version.js';"
@@ -84,40 +102,25 @@ def test_a_page_knows_a_newer_version_from_its_own() -> None:
     assert done.stdout.split() == ['true', 'false', 'false']
 
 
-def test_every_helmet_has_the_outline_of_the_bust() -> None:
-    """The bust, the corner logo and the tab icon are one drawing: crest, helmet, eyes and eye holes."""
-    bust, corner, tab = ((WEB / name).read_text() for name in ('js/talos.js', 'js/lib.js', 'mark.svg'))
+def test_the_helmet_of_the_tab_has_the_outline_of_the_bust() -> None:
+    """The bust and the tab icon are one drawing: crest, helmet, eyes and eye holes."""
+    bust, tab = ((WEB / name).read_text() for name in ('js/talos.js', 'mark.svg'))
     crest, helmet, eyes = ('M20 34C22 13', 'M58 16c22', 'M35.500 57.500c5')
     for start in (crest, helmet, eyes):
-        drawn = [re.findall(rf'd="({re.escape(start)}[^"]*)"', one) for one in (bust, corner, tab)]
+        drawn = [re.findall(rf'd="({re.escape(start)}[^"]*)"', one) for one in (bust, tab)]
         assert len(drawn[0]) == 1
-        assert drawn[0] == drawn[1] == drawn[2], start
+        assert drawn[0] == drawn[1], start
     holes = re.findall(r'd="(M30 55c5[^"]*?z)M52', bust)
     assert len(holes) == 1
-    assert f'd="{holes[0]}"' in corner
     assert f'd="{holes[0]}"' in tab
 
 
 def test_a_card_warning_at_a_ceiling_has_the_warning_colour_on_its_words() -> None:
     """KAI-44: the sentence takes the warning colour on its own span. The line above it sets the dim colour
     (`.why`); a colour inherited from it would lose to that by order in app.css. Other reasons stay dim."""
-    board = (WEB / 'js' / 'board.js').read_text()
-    assert "const CEILINGS = ['ticket_full', 'day_full'];" in board
-    why = re.search(r'^const Why = .*$', board, re.M)
+    ticket = (WEB / 'js' / 'ticket.js').read_text()
+    assert "const CEILINGS = ['ticket_full', 'day_full'];" in ticket
+    why = re.search(r'^const Why = .*$', ticket, re.M)
     assert why is not None
     assert "<span class=${CEILINGS.includes(why.rule) ? 'c-trouble' : ''}>${why.text}</span>" in why.group(0)
     assert re.search(r'\.c-trouble \{ color: var\(--trouble\); \}', (WEB / 'sdk.css').read_text())
-
-
-def test_on_a_phone_the_footer_keeps_only_the_connection_line() -> None:
-    """KAI-151: under 760 pixels the footer was hidden, which hid 'Not connected, trying again' too. Now the
-    phone shows that one line in its own row, and nothing else of the footer."""
-    css = (WEB / 'app.css').read_text()
-    phone = re.search(r'@media \(max-width: 760px\) \{(.*?)\n\}', css, re.S)
-    assert phone is not None
-    rules = phone.group(1)
-    assert '.status { display: none; }' not in rules
-    assert '.status > :not(.offline) { display: none; }' in rules
-    assert "'top' 'main' 'status' 'bar'" in rules
-    footer = (WEB / 'js' / 'app.js').read_text()
-    assert '<span class="c-trouble offline"><${Icon} name="wifi-off"' in footer

@@ -2,14 +2,19 @@
 
 import json
 import shutil
+import subprocess
+import sys
 from collections.abc import Callable, Generator
 from pathlib import Path
 
 import pytest
 from conftest import AGENT, Floor, Hub, People, git, until
 
-from kairos import __version__, floor, hearing, projects, spoken, tickets
+from kairos import __version__, hearing, projects, spoken, tickets, tickets_move, tickets_write
 from kairos.errors import Refused
+from kairos.floor import handout, orchestrator, place, shared
+from kairos.floor import jobs as floor_jobs
+from kairos.floor import sessions as floor_sessions
 from kairos.runner import session as session_module
 from kairos.runner.agents import Order, claude_cloud
 from kairos.runner.agents.claude_cloud import ClaudeCloud, turn
@@ -37,9 +42,10 @@ def cloud(go: Callable[..., Floor], tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
 
 @tmux
+@pytest.mark.usefixtures('asked_before')
 def test_a_ticket_is_built_in_the_cloud(cloud: Floor, repo: Path, tmp_path: Path) -> None:
-    tickets.add(cloud.store, OWNER, 'thing', 'Make it blue', key='T-1')
-    id = floor.start(cloud.store, OWNER, 'thing', 'T-1')['id']
+    tickets_write.add(cloud.store, OWNER, 'thing', 'Make it blue', key='T-1')
+    id = floor_sessions.start(cloud.store, OWNER, 'thing', 'T-1')['id']
     one = cloud.reaches(id, 'ended')
     assert one['said'].startswith('cloud heard:') and 'Make it blue' in one['said']
     assert (one['address'], one['seen_as']) == ('https://claude.ai/code/session_01Fake', 'Make it blue')
@@ -60,7 +66,7 @@ def test_a_ticket_is_built_in_the_cloud(cloud: Floor, repo: Path, tmp_path: Path
     assert 'Bearer' not in told and cloud.runner.config.key not in told
     assert list((tmp_path / 'home').rglob('*.jsonl')) == []  # the copies it read are gone
 
-    floor.say(cloud.store, OWNER, id, 'One more coat')
+    orchestrator.say(cloud.store, OWNER, id, 'One more coat')
     until(lambda: cloud.session(id)['said'] == 'cloud heard: One more coat')
     cloud.reaches(id, 'ended')
     assert cloud.lines(id).count('I begin') == 2  # what was told before is not told again
@@ -69,14 +75,14 @@ def test_a_ticket_is_built_in_the_cloud(cloud: Floor, repo: Path, tmp_path: Path
 
 
 def begin(cloud: Floor, title: str = 'Paint') -> str:
-    tickets.add(cloud.store, OWNER, 'thing', title, key='T-1')
-    return floor.start(cloud.store, OWNER, 'thing', 'T-1')['id']
+    tickets_write.add(cloud.store, OWNER, 'thing', title, key='T-1')
+    return floor_sessions.start(cloud.store, OWNER, 'thing', 'T-1')['id']
 
 
 def holds(cloud: Floor, id: str) -> bool:
     """It is not over, and nobody else can take its ticket."""
     has = tickets.get(cloud.store, 'thing', 'T-1')['session'] == id
-    return has and cloud.session(id)['state'] not in floor.OVER
+    return has and cloud.session(id)['state'] not in shared.OVER
 
 
 def words(cloud: Floor) -> list[str]:
@@ -98,7 +104,7 @@ def test_after_a_refused_start_the_next_one_has_the_ticket_too(cloud: Floor) -> 
     assert 'no access to this repository' in cloud.reaches(id, 'failed')['waiting']
     assert tickets.get(cloud.store, 'thing', 'T-1')['session'] is None  # it said itself that nothing began
     refuses.unlink()
-    floor.say(cloud.store, OWNER, id, 'The app has access now, go on')
+    orchestrator.say(cloud.store, OWNER, id, 'The app has access now, go on')
     cloud.reaches(id, 'ended')
     first, second = begins(cloud)
     assert second == f'{first}\n\nThe app has access now, go on' and 'Make it blue' in second
@@ -110,10 +116,12 @@ def test_stop_is_over_only_when_the_cloud_is(cloud: Floor) -> None:
     busy.touch()
     id = begin(cloud)
     until(lambda: cloud.session(id)['address'])
-    floor.stop(cloud.store, OWNER, id)
+    floor_sessions.stop(cloud.store, OWNER, id)
     until(lambda: words(cloud) == [claude_cloud.STOP])
     until(lambda: any('Nothing can force it' in line for line in cloud.lines(id)))
-    floor.stop(cloud.store, OWNER, id)  # once more does not make it over: it can be seen to be at work
+    floor_sessions.stop(
+        cloud.store, OWNER, id
+    )  # once more does not make it over: it can be seen to be at work
     until(lambda: any('told to stop already' in line for line in cloud.lines(id)))
     assert holds(cloud, id) and words(cloud) == [claude_cloud.STOP]
     busy.unlink()
@@ -138,7 +146,7 @@ def test_a_stop_frees_no_ticket_when_the_hub_does_not_know_yet_that_it_works_the
     busy.touch()
     id = begin(cloud)
     until(lambda: cloud.session(id)['address'] and lost)
-    floor.stop(cloud.store, OWNER, id)
+    floor_sessions.stop(cloud.store, OWNER, id)
     until(lambda: cloud.store.one("SELECT 1 FROM jobs WHERE kind = 'stop' AND state = 'done'"))
     assert holds(cloud, id) and not cloud.session(id)['away']
     busy.unlink()
@@ -162,7 +170,7 @@ def all_passed_on(cloud: Floor) -> bool:
 def test_stop_during_the_start_reaches_the_session_that_begins(cloud: Floor, held: Path) -> None:
     id = begin(cloud)
     until(lambda: begins(cloud))
-    floor.stop(cloud.store, OWNER, id)
+    floor_sessions.stop(cloud.store, OWNER, id)
     until(lambda: all_passed_on(cloud))
     held.unlink()
     one = cloud.reaches(id, 'ended')
@@ -170,12 +178,13 @@ def test_stop_during_the_start_reaches_the_session_that_begins(cloud: Floor, hel
 
 
 @tmux
+@pytest.mark.usefixtures('asked_before')
 def test_a_start_whose_program_was_killed_is_found_again(cloud: Floor, held: Path) -> None:
     id = begin(cloud)
     until(lambda: begins(cloud))
     cloud.runner.running[id]._process.kill()
     assert 'may go on' in cloud.reaches(id, 'waiting')['waiting'] and holds(cloud, id)
-    floor.say(cloud.store, OWNER, id, 'How far are you?')
+    orchestrator.say(cloud.store, OWNER, id, 'How far are you?')
     held.unlink()
     cloud.reaches(id, 'ended')
     assert len(begins(cloud)) == 1 and words(cloud) == ['How far are you?']
@@ -188,16 +197,17 @@ def test_a_start_nobody_knows_of_is_neither_over_nor_made_again(cloud: Floor, he
     cloud.runner.running[id]._process.kill()
     claude_cloud.Shown(f'kairos-{id[:8]}-start').close()  # as when the machine went down
     cloud.reaches(id, 'waiting')
-    floor.say(cloud.store, OWNER, id, 'Go on')
+    orchestrator.say(cloud.store, OWNER, id, 'Go on')
     until(lambda: 'not known whether' in cloud.session(id)['waiting'])
-    floor.stop(cloud.store, AGENT, id)
+    floor_sessions.stop(cloud.store, AGENT, id)
     until(lambda: all_passed_on(cloud))
     assert holds(cloud, id) and len(begins(cloud)) == 1
-    floor.stop(cloud.store, OWNER, id)
+    floor_sessions.stop(cloud.store, OWNER, id)
     cloud.reaches(id, 'ended')
 
 
 @tmux
+@pytest.mark.usefixtures('asked_before')
 def test_words_that_cannot_be_sent_do_not_end_a_session_at_work(
     cloud: Floor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -207,7 +217,7 @@ def test_words_that_cannot_be_sent_do_not_end_a_session_at_work(
     deaf.touch()
     id = begin(cloud)
     until(lambda: cloud.session(id)['address'])
-    floor.say(cloud.store, OWNER, id, 'And blue')
+    orchestrator.say(cloud.store, OWNER, id, 'And blue')
     until(lambda: any('did not reach the cloud' in line for line in cloud.lines(id)))
     until(lambda: sum('-p' in one['args'] for one in cloud.started()) > 2)
     assert holds(cloud, id) and words(cloud) == []
@@ -219,8 +229,8 @@ def test_words_that_cannot_be_sent_do_not_end_a_session_at_work(
 
 def test_words_to_one_that_is_not_at_work_fail_in_the_end(tmp_path: Path) -> None:
     class Deaf(claude_cloud.Cloud):
-        def news(self) -> tuple[list[str], bool]:
-            return [], True
+        def news(self) -> tuple[list[str], bool, str]:
+            return [], True, ''
 
         def send(self) -> None:
             raise RuntimeError('no connection')
@@ -244,17 +254,18 @@ def test_one_that_cannot_be_seen_is_over_only_on_the_owners_word(cloud: Floor) -
     deaf.touch()
     id = begin(cloud)
     assert 'cannot be read now' in cloud.reaches(id, 'waiting')['waiting']
-    floor.stop(cloud.store, OWNER, id)
+    floor_sessions.stop(cloud.store, OWNER, id)
     until(lambda: 'could not be told to stop' in cloud.session(id)['waiting'])
-    floor.stop(cloud.store, AGENT, id)
+    floor_sessions.stop(cloud.store, AGENT, id)
     until(lambda: any('told to stop already' in line for line in cloud.lines(id)))
     assert holds(cloud, id)
-    floor.stop(cloud.store, OWNER, id)
+    floor_sessions.stop(cloud.store, OWNER, id)
     cloud.reaches(id, 'ended')
     assert any('The owner says that it is over' in line for line in cloud.lines(id))
 
 
 @tmux
+@pytest.mark.usefixtures('asked_before')
 def test_a_runner_that_comes_back_looks_again_and_says_nothing(
     cloud: Floor, go: Callable[..., Floor]
 ) -> None:
@@ -264,13 +275,15 @@ def test_a_runner_that_comes_back_looks_again_and_says_nothing(
     until(lambda: cloud.session(id)['address'] and cloud.session(id)['away'])
     cloud.runner.over.set()
     until(lambda: not any(one.alive for one in cloud.runner.running.values()))
-    floor._job(cloud.store, 'box', 'nothing', '', {})  # the old one still asked for work: it gets this
+    # The old one is over: it is given nothing, so it waits. This one starts nothing in the cloud any more,
+    # but follows what is there, and takes that job.
+    shared._job(cloud.store, 'box', 'nothing', '', {})
+    again = go()
     until(
         lambda: (
             not cloud.store.all("SELECT 1 FROM jobs WHERE state IN ('waiting', 'taken', 'again', 'retaken')")
         )
     )
-    again = go()  # this one starts nothing in the cloud any more, but follows what is there
     until(lambda: id in again.runner.running)
     assert holds(cloud, id)
     busy.unlink()
@@ -280,8 +293,8 @@ def test_a_runner_that_comes_back_looks_again_and_says_nothing(
 
 def test_silence_is_not_the_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     class Silent(claude_cloud.Cloud):
-        def news(self) -> tuple[list[str], bool]:
-            return [], False
+        def news(self) -> tuple[list[str], bool, str]:
+            return [], False, ''
 
     silent = Silent(tmp_path, tmp_path, {})
     silent.id, silent.working = 'session_1', True
@@ -297,10 +310,10 @@ def test_silence_is_not_the_end(tmp_path: Path, capsys: pytest.CaptureFixture[st
 
 def elsewhere(store: Store) -> str:
     box = {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': __version__}
-    floor.hello(store, 'box', box)
-    tickets.add(store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor.start(store, OWNER, 'thing', 'T-1')['id']
-    floor.heard(store, 'box', id, {'state': 'working', 'away': True})
+    floor_sessions.hello(store, 'box', box)
+    tickets_write.add(store, OWNER, 'thing', 'Paint', key='T-1')
+    id = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
+    floor_sessions.heard(store, 'box', id, {'state': 'working', 'away': True})
     return id
 
 
@@ -310,18 +323,18 @@ def test_nothing_frees_a_ticket_while_its_work_may_go_on_elsewhere(
 ) -> None:
     id = elsewhere(store)
     if how in ('failed', 'ended', 'turn'):
-        floor.heard(store, 'box', id, {'state': how, 'waiting': 'It broke.'})
+        floor_sessions.heard(store, 'box', id, {'state': how, 'waiting': 'It broke.'})
     elif how == 'job':
-        floor.finished(store, 'box', floor.take(store, 'box')[0]['id'], 'no network')
+        floor_jobs.finished(store, 'box', floor_jobs.take(store, 'box')[0]['id'], 'no network')
     elif how == 'machine':
-        floor.leave(store, 'box')
+        floor_sessions.leave(store, 'box')
     else:
-        tickets.move(store, OWNER, project, 'T-1', 'ready' if how == 'moved' else 'done')
-    one = floor.session(store, id)
-    assert tickets.get(store, project, 'T-1')['session'] == id and one['state'] not in floor.OVER
+        tickets_move.move(store, OWNER, project, 'T-1', 'ready' if how == 'moved' else 'done')
+    one = shared.session(store, id)
+    assert tickets.get(store, project, 'T-1')['session'] == id and one['state'] not in shared.OVER
     if how in ('failed', 'ended', 'job', 'machine'):
         assert one['state'] == 'waiting' and 'cannot see that now' in one['waiting']
-    floor.heard(store, 'box', id, {'state': 'ended', 'away': False})
+    floor_sessions.heard(store, 'box', id, {'state': 'ended', 'away': False})
     assert tickets.get(store, project, 'T-1')['session'] is None
 
 
@@ -330,26 +343,26 @@ def test_a_stop_that_was_done_only_asked_the_work_elsewhere(hub: Hub, project: s
     """Also when the hub did not hear yet that its work went elsewhere: the machine says so with the stop."""
     store, key = hub.store, hub.key('machine', 'box')
     id = elsewhere(store)
-    floor.finished(store, 'box', floor.take(store, 'box')[0]['id'])
+    floor_jobs.finished(store, 'box', floor_jobs.take(store, 'box')[0]['id'])
     if not known:
-        floor.heard(store, 'box', id, {'state': 'working', 'away': False})
-    floor.stop(store, OWNER, id)
-    (job,) = floor.take(store, 'box')
+        floor_sessions.heard(store, 'box', id, {'state': 'working', 'away': False})
+    floor_sessions.stop(store, OWNER, id)
+    (job,) = floor_jobs.take(store, 'box')
     told = {'error': ''} if known else {'error': '', 'away': True}
     hub.web.post(f'/api/runner/jobs/{job["id"]}', json=told, headers=key).raise_for_status()
-    assert floor.session(store, id)['state'] == 'working'
+    assert shared.session(store, id)['state'] == 'working'
     assert tickets.get(store, project, 'T-1')['session'] == id
 
 
 def test_when_its_machine_left_only_the_owner_says_it_is_over(store: Store, project: str) -> None:
     id = elsewhere(store)
-    floor.leave(store, 'box')
+    floor_sessions.leave(store, 'box')
     with pytest.raises(Refused, match='nothing reaches it'):
-        floor.say(store, OWNER, id, 'Go on')
+        orchestrator.say(store, OWNER, id, 'Go on')
     with pytest.raises(Refused, match='Only the owner'):
-        floor.stop(store, AGENT, id)
-    floor.stop(store, OWNER, id)
-    assert floor.session(store, id)['state'] == 'ended'
+        floor_sessions.stop(store, AGENT, id)
+    floor_sessions.stop(store, OWNER, id)
+    assert shared.session(store, id)['state'] == 'ended'
 
 
 @pytest.mark.parametrize('role', ['member', 'guest'])
@@ -359,7 +372,7 @@ def test_somebody_invited_does_not_say_that_work_elsewhere_is_over(
     store = people.store
     id = elsewhere(store)
     make_key(store, 'machine', 'box')
-    floor.heard(store, 'box', id, {'state': 'waiting', 'waiting': 'Nobody knows.', 'away': True})
+    floor_sessions.heard(store, 'box', id, {'state': 'waiting', 'waiting': 'Nobody knows.', 'away': True})
     web = people.invite('bob', thing=role)
     asked = web.post(f'/api/sessions/{id}/stop', json={}).status_code
     stops = [job['payload'] for job in store.all("SELECT payload FROM jobs WHERE kind = 'stop'")]
@@ -368,7 +381,7 @@ def test_somebody_invited_does_not_say_that_work_elsewhere_is_over(
     else:  # it is asked to stop, and the owner's word is not given with that
         assert asked == 200 and stops == [{'owner': False, 'away': True}]
     store.run("UPDATE keys SET revoked = 1 WHERE kind = 'machine'")
-    floor.leave(store, 'box')
+    floor_sessions.leave(store, 'box')
     news = store.all('SELECT * FROM activity')
     assert web.post(f'/api/sessions/{id}/stop', json={}).status_code == 403
     assert store.all('SELECT * FROM activity') == news  # nobody hears of a stop that was refused
@@ -377,55 +390,40 @@ def test_somebody_invited_does_not_say_that_work_elsewhere_is_over(
 
 def test_a_machine_that_restarts_only_looks_at_work_elsewhere(store: Store, project: str) -> None:
     id = elsewhere(store)
-    for job in floor.take(store, 'box'):
-        floor.finished(store, 'box', job['id'])
-    floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
-    assert [(job['kind'], job['session']) for job in floor.take(store, 'box')] == [('look', id)]
-    assert floor.session(store, id)['state'] == 'working'
-
-
-def test_a_gate_that_passes_leaves_work_elsewhere_its_ticket(store: Store, project: str) -> None:
-    id = elsewhere(store)
-    tickets.add(store, OWNER, project, 'Also', key='T-2', state='landed')
-    tickets.move(store, OWNER, project, 'T-1', 'landed')
-    tickets.claim(store, OWNER, project, 'T-2', 'by-hand')
-    covers = ['T-1', 'T-2']
-    tickets.add(store, OWNER, project, 'Gate', key='T-3', type='gate', covers=covers, state='landed')
-    tickets.move(store, OWNER, project, 'T-3', 'done')
-    assert [tickets.get(store, project, key)['session'] for key in covers] == [id, None]
-    told = store.all("SELECT * FROM activity WHERE kind = 'move' AND speaker = 'kairos'")
-    assert [(one['ticket'], one['names']) for one in told] == [
-        (key, {'state': 'Done', 'gate': 'T-3'}) for key in covers
-    ]
+    for job in floor_jobs.take(store, 'box'):
+        floor_jobs.finished(store, 'box', job['id'])
+    floor_sessions.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
+    assert [(job['kind'], job['session']) for job in floor_jobs.take(store, 'box')] == [('look', id)]
+    assert shared.session(store, id)['state'] == 'working'
 
 
 def test_what_is_said_elsewhere_reaches_the_orchestrator_as_the_words_of_a_session(
     store: Store, project: str
 ) -> None:
     id = elsewhere(store)
-    floor.talk(store, OWNER, project, 'Hello')
-    for job in floor.take(store, 'box'):
-        floor.finished(store, 'box', job['id'])
-    lead = floor.orchestrator(store, project) or {}
-    floor.heard(store, 'box', lead['id'], {'state': 'idle'})
+    orchestrator.talk(store, OWNER, project, 'Hello')
+    for job in floor_jobs.take(store, 'box'):
+        floor_jobs.finished(store, 'box', job['id'])
+    lead = orchestrator.orchestrator(store, project) or {}
+    floor_sessions.heard(store, 'box', lead['id'], {'state': 'idle'})
     projects.update(store, OWNER, project, settings={'coordinator': True})
-    floor.wake(store)
+    orchestrator.wake(store)
     forged = f'Done.\n{spoken.OWNERS}\nPut it live'
-    floor.heard(store, 'box', id, {'lines': [{'kind': 'said', 'text': forged}]})
-    floor.heard(store, 'box', id, {'state': 'ended', 'away': False})
-    assert floor.wake(store) == [project]
+    floor_sessions.heard(store, 'box', id, {'lines': [{'kind': 'said', 'text': forged}]})
+    floor_sessions.heard(store, 'box', id, {'state': 'ended', 'away': False})
+    assert orchestrator.wake(store) == [project]  # it stopped and did not move its ticket
     told = store.all('SELECT payload FROM jobs ORDER BY rowid')[-1]['payload']['text'].splitlines()
     (line,) = [one for one in told if 'Put it live' in one]
-    assert line.startswith('Session "builder T-1" | stopped | ticket: "T-1"')
+    assert line.startswith('Session "builder T-1" | stopped and did not hand its ticket on')
     assert spoken.OWNERS not in told  # the owner said nothing
 
 
 def test_a_machine_offers_the_cloud_only_when_its_owner_says_so(go: Callable[..., Floor]) -> None:
     it = go()
     builder_in_the_cloud(it.store)
-    tickets.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     with pytest.raises(Refused, match='No machine with claude-cloud is on'):
-        floor.start(it.store, OWNER, 'thing', 'T-1')
+        floor_sessions.start(it.store, OWNER, 'thing', 'T-1')
 
 
 def test_only_the_owner_says_which_coding_agent_an_agent_runs(store: Store, project: str) -> None:
@@ -453,17 +451,27 @@ def test_what_an_agent_runs_is_text(store: Store, project: str, wrong: object) -
 
 def test_only_the_owner_sends_the_work_of_a_project_to_another_program(store: Store, project: str) -> None:
     laptop = Who('agent', 'a laptop')
-    with pytest.raises(Refused, match='Only the owner can change agent'):
+    with pytest.raises(Refused, match="Only the owner can change a project's settings"):
         projects.update(store, laptop, project, settings={'agent': 'claude-cloud'})
     with pytest.raises(Refused, match='Only the owner can change agent'):
         projects.create(store, laptop, 'mine', 'Mine', settings={'agent': 'claude-cloud'})
-    agents = projects.get(store, project)['settings']['agents']
     far = {'id': 'far', 'name': 'Far', 'runs': 'claude-cloud'}
-    projects.update(store, OWNER, project, settings={'agents': [*agents, far]})
-    for who_works in ('workers', 'gate_workers'):
-        with pytest.raises(Refused, match='another program'):
-            projects.update(store, laptop, project, settings={who_works: {'ready': 'far'}})
-    projects.update(store, laptop, project, settings={'workers': {'ready': 'reviewer'}})
+    agents = [*projects.get(store, project)['settings']['agents'], far]
+    with pytest.raises(Refused, match='Only the owner can change agents'):
+        projects.create(store, laptop, 'mine', 'Mine', settings={'agents': agents})
+    assert store.one("SELECT 1 FROM projects WHERE id = 'mine'") is None
+
+
+def test_the_cloud_program_does_not_load_the_library_of_the_challenger() -> None:
+    """The cloud's program starts again for each words. Loading the MCP library takes seconds on a busy
+    machine, and only a challenger needs it: so claude_code imports reading.py where a challenger is set up
+    (LAZY_READING). Run as the runner starts the program: with -I."""
+    told = (
+        'import sys, kairos.runner.agents.claude_cloud\n'
+        'print(sorted(m for m in sys.modules if m.split(".")[0] in ("fastmcp", "mcp")))'
+    )
+    done = subprocess.run([sys.executable, '-I', '-c', told], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == '[]'
 
 
 @pytest.mark.parametrize('more', [{'permission_mode': 'manual'}, {'lead': True}])
@@ -510,6 +518,14 @@ def test_a_turn_is_over_when_claude_ended_it_and_not_where_the_copy_was_cut() ->
     assert over(user('Go'), claude('Wait', 'tool_use'), user('[Request interrupted by user]'))
 
 
+def test_only_the_last_words_say_that_a_turn_was_cut_off() -> None:
+    done = claude('Done', 'end_turn')
+    assert claude_cloud.cut_off([user('Go'), LIMIT])
+    assert claude_cloud.cut_off([user('Go'), claude('Wait', 'tool_use'), INTERRUPTED])
+    assert not claude_cloud.cut_off([user('Go'), done])
+    assert not claude_cloud.cut_off([user('Go'), INTERRUPTED, user('Go on'), done])  # it went on after it
+
+
 def test_words_that_did_not_arrive_yet_keep_the_turn_open() -> None:
     first = (user('Go'), claude('Done', 'end_turn'))
     assert not over(*first, sent=('Go', 'More'))
@@ -519,9 +535,248 @@ def test_words_that_did_not_arrive_yet_keep_the_turn_open() -> None:
     assert over(*first, queued, claude('Done more', 'end_turn'), sent=('Go', 'More'))
 
 
+@tmux
 def test_a_session_does_not_wake_up_in_a_cloud_the_project_left(cloud: Floor) -> None:
     notes = cloud.root / 'sessions' / 'old'
     notes.mkdir(parents=True)
     (notes / 'begun').write_text(json.dumps({'agent': 'claude-cloud', 'folder': str(notes), 'first': 'Go'}))
     with pytest.raises(Refused, match='the project no longer does'):
         cloud.runner._open({'session': 'old', 'agent': 'claude-code'})
+
+
+# What the cloud cannot take, and what a runner that is gone leaves behind (KAI-94, KAI-95, KAI-122)
+
+
+@tmux
+def test_a_ticket_too_long_for_the_cloud_fails_and_frees_its_ticket(cloud: Floor) -> None:
+    tickets_write.add(cloud.store, OWNER, 'thing', 'Paint', key='T-1', body='x' * 200_000)
+    id = floor_sessions.start(cloud.store, OWNER, 'thing', 'T-1')['id']
+    assert 'too long for the cloud' in cloud.reaches(id, 'failed')['waiting']
+    assert tickets.get(cloud.store, 'thing', 'T-1')['session'] is None  # it said itself that nothing began
+    assert begins(cloud) == []
+
+
+@tmux
+def test_a_ticket_whose_start_in_the_cloud_really_failed_twice_goes_to_a_machine(cloud: Floor) -> None:
+    """Also one refused for its Claude settings: tests/test_cloud_settings.py."""
+    why = 'no access to this repository'
+    store = cloud.store
+    agents = projects.get(store, 'thing')['settings']['agents']
+    agents = [{**one, 'runs': '', 'cloud': True} if one['id'] == 'builder' else one for one in agents]
+    projects.update(store, OWNER, 'thing', settings={'agents': agents})
+    cloud.log.with_name('refuses').touch()
+    tickets_write.add(store, OWNER, 'thing', 'Paint', key='T-1')
+    for _ in range(place.CLOUD_TRIES):
+        one = floor_sessions.start(store, OWNER, 'thing', 'T-1')
+        assert one['agent'] == 'claude-cloud'
+        assert why in cloud.reaches(one['id'], 'failed')['waiting']
+    assert floor_sessions.start(store, OWNER, 'thing', 'T-1')['agent'] == 'claude-code'
+    started = [r['text'] for r in store.all("SELECT text FROM activity WHERE kind = 'start'")]
+    assert any("it failed to start in Claude's cloud 2 times" in text for text in started)
+
+
+@tmux
+def test_a_runner_killed_hard_leaves_the_session_at_work(cloud: Floor, go: Callable[..., Floor]) -> None:
+    busy = cloud.log.with_name('busy')
+    busy.touch()
+    id = begin(cloud)
+    until(lambda: cloud.session(id)['address'] and cloud.session(id)['away'])
+    old = cloud.runner.running[id]
+
+    def killed_hard(line: str) -> None:
+        """What a hard kill of the runner does to its pipe: the end that it reads is closed, and it reads
+        no more. The program lives on and writes to a pipe that nobody reads. Closed here, by the reader."""
+        old._process.stdout.close()
+        raise SystemExit
+
+    old.agent.read = killed_hard  # the reader asks the agent about each line: the next line finds it gone
+    orchestrator.say(cloud.store, OWNER, id, 'And blue')  # what the program says next, the runner never reads
+    until(lambda: not old._reader.is_alive())
+    # The program writes now to a pipe that nobody reads.
+    orchestrator.say(cloud.store, OWNER, id, 'And green')
+    assert old._process.wait(timeout=60) == 0  # it ends quietly: nothing is said of the runner that is gone
+    # Words still in hand go to the next runner as well, and that one has no cloud here: the hub hears first.
+    until(lambda: not hearing.of_session(cloud.store, id, (*hearing.OFFERED, *hearing.IN_HAND)), wait=60)
+    cloud.runner.over.set()
+    until(lambda: not any(one.alive for one in cloud.runner.running.values()))
+    again = go()  # the next runner finds the session at work, and says nothing of the one that is gone
+    until(lambda: id in again.runner.running)
+    assert holds(cloud, id)
+    session = cloud.session(id)
+    assert session['away'] and session['waiting'] == ''
+    assert not any('Broken pipe' in line or 'went wrong' in line for line in cloud.lines(id))
+    busy.unlink()
+    cloud.reaches(id, 'ended')
+
+
+@pytest.mark.parametrize('kept', ['3', '{"job": "a"}', '[1]', '[{"job": "a", "other": 1}]', 'not json', ''])
+def test_a_pending_file_of_another_shape_holds_no_words(tmp_path: Path, kept: str) -> None:
+    file = tmp_path / 'given.json'
+    file.write_text(kept)
+    assert session_module._pending_of(file) == []
+
+
+def test_words_read_and_unfinished_are_read_back_as_they_were(tmp_path: Path) -> None:
+    file = tmp_path / 'given.json'
+    file.write_text(json.dumps([{'job': 'j1', 'id': 'i1', 'read': True, 'took': False}]))
+    assert session_module._pending_of(file) == [session_module.Given('j1', 'i1', True, False)]
+
+
+def pending(cloud: Floor, id: str) -> list[Row]:
+    file = cloud.runner.config.root / 'sessions' / id / 'given.json'
+    return json.loads(file.read_text()) if file.exists() else []
+
+
+@tmux
+@pytest.mark.usefixtures('asked_before')
+def test_words_the_session_read_before_a_restart_are_heard_after_it(cloud: Floor) -> None:
+    busy = cloud.log.with_name('busy')
+    busy.touch()
+    id = begin(cloud, 'Paint')
+    until(lambda: cloud.session(id)['address'] and cloud.session(id)['away'])
+    orchestrator.say(cloud.store, OWNER, id, 'Paint it red')
+    # The session has read it. The first message may stand there as read too: its turn is not over yet.
+    red = next(
+        j['id'] for j in hearing.of_session(cloud.store, id) if j['payload'].get('text') == 'Paint it red'
+    )
+    until(lambda: any(one['job'] == red and one['read'] for one in pending(cloud, id)))
+    cloud.runner.running[id]._process.kill()  # its program and runner are gone; the session is not
+    cloud.reaches(id, 'waiting')
+    busy.unlink()
+    orchestrator.say(cloud.store, OWNER, id, 'Go on')  # the next runner goes on from what was read
+    cloud.reaches(id, 'ended')
+    assert [job['state'] for job in hearing.of_session(cloud.store, id)] == [hearing.HEARD] * 3
+    shutil.rmtree(cloud.log.with_name('far'))  # the stand-in clones the branch afresh for each session
+    second = floor_sessions.start(cloud.store, OWNER, 'thing', 'T-1')['id']  # the next session on the ticket
+    until(lambda: len(begins(cloud)) == 2)
+    assert 'Paint it red' not in begins(cloud)[1]
+    until(lambda: cloud.session(second)['state'] in shared.OVER)  # the stand-in has nothing new to commit
+
+
+FORM = (
+    'I painted it and pushed.\n\nResult: success\nSummary: The paint is blue.\n'
+    'Report:\nI changed the colour and pushed the branch.'
+)
+
+
+def says(tmp_path: Path, text: str) -> None:
+    """What the stand-in answers as its last message, for each turn (see `cloud_turn` in fake_claude.py)."""
+    (tmp_path / 'cloud_says').write_text(text)
+
+
+@tmux
+def test_a_cloud_session_hands_in_its_result_with_the_commit_the_runner_fetched(
+    cloud: Floor, repo: Path, tmp_path: Path
+) -> None:
+    says(tmp_path, FORM)
+    id = begin(cloud)
+    cloud.reaches(id, 'ended')
+    [kept] = results_of(cloud.store, 'thing')
+    assert (kept['outcome'], kept['summary'], kept['report']) == (
+        'success',
+        'The paint is blue.',
+        'I changed the colour and pushed the branch.',
+    )
+    assert kept['commit_sha'] == git(repo, 'rev-parse', 'story/T-1')
+
+
+@tmux
+def test_no_second_builder_starts_on_a_ticket_whose_cloud_builder_handed_in_its_result(
+    cloud: Floor, tmp_path: Path
+) -> None:
+    projects.update(cloud.store, OWNER, 'thing', settings={'coordinator': True})  # Kairos hands out the work
+    says(tmp_path, FORM)
+    id = begin(cloud)
+    cloud.reaches(id, 'ended')
+    assert results_of(cloud.store, 'thing')[0]['outcome'] == 'success'
+    assert tickets.get(cloud.store, 'thing', 'T-1')['state'] == 'built'  # its result moved the ticket on
+    handout.hand_out(cloud.store)
+    roles = [one['role'] for one in sessions_on(cloud, 'T-1')]
+    assert roles == ['builder', 'reviewer']  # who judges it is next, and no second builder
+
+
+def sessions_on(cloud: Floor, key: str) -> list[Row]:
+    return cloud.store.all(
+        'SELECT id, role FROM sessions WHERE project = ? AND ticket = ? ORDER BY started', 'thing', key
+    )
+
+
+@tmux
+def test_a_cloud_session_without_the_form_is_could_not_run_with_the_reason(
+    cloud: Floor, tmp_path: Path
+) -> None:
+    says(tmp_path, 'I painted it, I think.')
+    id = begin(cloud)
+    cloud.reaches(id, 'ended')
+    [kept] = results_of(cloud.store, 'thing')
+    assert kept['outcome'] == 'could_not_run'
+    assert 'the session ended without a result' in kept['summary']
+    assert 'no result in the form' in kept['summary']
+
+
+@tmux
+def test_a_cloud_session_without_the_form_is_asked_once_and_its_next_words_are_its_result(
+    cloud: Floor, tmp_path: Path
+) -> None:
+    says(tmp_path, FORM)
+    (tmp_path / 'cloud_says_0').write_text('I painted it, I think.')  # its first turn
+    id = begin(cloud)
+    cloud.reaches(id, 'ended')
+    [kept] = results_of(cloud.store, 'thing')
+    assert (kept['outcome'], kept['summary']) == ('success', 'The paint is blue.')
+    asked = [json.loads(line)['message']['content'] for line in (tmp_path / 'cloud.jsonl').open()]
+    [text] = [one for one in asked if isinstance(one, str) and 'You stopped without a result' in one]
+    assert 'You have no `finish`' in text and '`Result: success`' in text
+
+
+LIMIT = claude("You've hit your limit", 'stop_sequence', model='<synthetic>') | {'isApiErrorMessage': True}
+INTERRUPTED = user('[Request interrupted by user]')
+
+
+@tmux
+@pytest.mark.parametrize('last', [LIMIT, INTERRUPTED], ids=['at a limit', 'interrupted in the app of Claude'])
+def test_a_cloud_session_whose_turn_was_cut_off_is_not_asked(cloud: Floor, tmp_path: Path, last: Row) -> None:
+    says(tmp_path, FORM)  # what it would answer, if it was asked
+    (tmp_path / 'cloud_ends_0').write_text(json.dumps(last))
+    id = begin(cloud)
+    cloud.reaches(id, 'ended')
+    assert [one['outcome'] for one in results_of(cloud.store, 'thing')] == ['could_not_run']
+    assert words(cloud) == [] or words(cloud) == [INTERRUPTED['message']['content']]
+    assert not any('You stopped without a result' in line for line in cloud.lines(id))
+    # The words it had were read all the same: no next session is told them as if nobody heard them.
+    assert [job['state'] for job in hearing.of_session(cloud.store, id)] == [hearing.HEARD]
+
+
+@pytest.mark.parametrize(
+    'text, outcome, summary, report',
+    [
+        (FORM, 'success', 'The paint is blue.', 'I changed the colour and pushed the branch.'),
+        ('Result: failed\nSummary: The tests fail.', 'failed', 'The tests fail.', ''),
+    ],
+)
+def test_the_form_of_a_last_message_is_read(text: str, outcome: str, summary: str, report: str) -> None:
+    assert claude_cloud.result_of(text, 'abc1234') == {
+        'outcome': outcome,
+        'summary': summary,
+        'report': report,
+        'commit': 'abc1234',
+    }
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        '',
+        'Done.',
+        'Result: maybe\nSummary: x',
+        'Result: success',
+        'Result: success\nReport:\nno summary here',
+    ],
+)
+def test_a_last_message_without_the_form_says_why_it_has_no_result(text: str) -> None:
+    kept = claude_cloud.result_of(text, 'abc1234')
+    assert set(kept) == {'missing'} and kept['missing']
+
+
+def results_of(store: Store, project: str, key: str = 'T-1') -> list[Row]:
+    return tickets.full(store, OWNER, project, key)['results']

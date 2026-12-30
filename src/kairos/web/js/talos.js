@@ -1,8 +1,9 @@
 import { html } from './lib.js';
 
-// Talos, the bronze guard who walked around Crete, as a bust: his eyes say how things are.
+// Talos, the bronze guard who walked around Crete, as a bust: his eyes say how things are. `face`: still, waits,
+// worried or asleep, from face.js. How large he is, app.css says.
 // His crest is the dial of a clock. The mark at the top is the right moment, and glows as his eyes do.
-export const Talos = ({ mood, working }) => html`<svg class="talos ${mood} ${working ? 'working' : ''}" width="116" height="132" viewBox="0 0 116 132" role="img" aria-label="Talos, the bronze guard">
+export const Talos = ({ face }) => html`<svg class="talos ${face}" viewBox="0 0 116 132" aria-hidden="true">
   <defs><linearGradient id="metal" x1="0" y1="0" x2="1" y2=".9"><stop offset="0" stop-color="oklch(84% .085 76)" /><stop offset=".45" stop-color="oklch(64% .095 62)" /><stop offset="1" stop-color="oklch(40% .065 50)" /></linearGradient>
     <linearGradient id="crest" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="oklch(64% .140 33)" /><stop offset="1" stop-color="oklch(44% .110 30)" /></linearGradient></defs>
   <path fill="url(#crest)" d="M20 34C22 13 38 3 58 3s36 10 38 31l-9-3C83 19 72 13.500 58 13.500S33 19 29 31z" /><g stroke="oklch(34% .080 30)" stroke-width="1.6" stroke-linecap="round" fill="none"><path d="M30.20 26.95L25.96 24.50M35.30 20.30L31.84 16.84M41.95 15.20L39.50 10.96M49.69 11.99L48.42 7.26M66.31 11.99L67.58 7.26M74.05 15.20L76.50 10.96M80.70 20.30L84.16 16.84M85.80 26.95L90.04 24.50" /></g>

@@ -1,182 +1,154 @@
-// Settings: of the factory (look, machines, keys) and of one project (states, limits, who works).
-import { html, Strip, useState, useEffect, Icon, MACHINE, useData, act, call, ago, Copy, Dialog, Switch, toast } from './lib.js';
-import { Machine } from './home.js';
-import { Schedule } from './schedule.js';
-import { Face } from './crew.js';
+// All settings in one place: a list at the left, and at the right the rows of what is open there. Those of no project
+// are in you.js; of a project this file has Project and what saves them all, and phases.js, agents.js and jobs.js the rest.
+import { html, useState, useRef, useEffect, useData, act, toast, mayRule } from './lib.js';
+import { newest, changed } from './mine.js';
+import { You, People, ClaudeCode } from './you.js';
 import { Pages } from './screens.js';
-import { isLead, idOf } from './leadsetup.js';
+import { Flow } from './phases.js';
+import { Agents } from './agents.js';
+import { Jobs } from './jobs.js';
+import { BranchesWithout } from './branches.js';
+import { Subpages } from './menu.js';
+import { Row, Flat, Part, Unsaved, useOne } from './rows.js';
+import { TITLES, namesOf } from './unsaved.js';
 
-const KAIROS = 'git+https://github.com/shbunder/kairos-ai-factory';
+const PARTS = [['', 'Project'], ['flow', 'Flow'], ['agents', 'Agents'], ['jobs', 'Jobs']];
+const makesKeys = ({ me, projects }) => me.owner || projects.some((p) => p.role === 'member');
 
-// Who the owner let in, and to which projects.
-const ROLES = [['', 'Not in it'], ['member', 'Member'], ['guest', 'Guest']];
-
-function People({ projects }) {
-  const { data, again } = useData('people', '', ['people']);
-  const [inviting, setInviting] = useState(false);
-  if (!data) return null;
-  const put = async (one, project, role) => { await act('PUT', `people/${one.id}/projects/${project.id}`, { role }); again(); };
-  return html`<section class="sec"><h2>People<span class="grow"></span><button class="btn" onClick=${() => setInviting(true)}><${Icon} name="plus" size=${14} />Invite somebody</button></h2>
-    <p class="dim" style="max-width:70ch">A member writes tickets and documents, answers questions and speaks to sessions, in the projects you add them to, and can make keys for their own Claude Code. A guest reads and comments. Limits, settings and machines stay yours, and only you start work.</p>
-    ${!data.can_come && html`<p class="c-trouble row" style="align-items:flex-start"><${Icon} name="triangle-alert" size=${14} /><span>Nobody you invite can sign in yet. That goes through Cloudflare Access, which is not set up for this factory.</span></p>`}
-    ${data.people.length > 0 && html`<div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Address</th><th>Last here</th>${projects.map((p) => html`<th key=${p.id}>${p.name}</th>`)}<th></th></tr></thead><tbody>${data.people.map((one) => html`<tr key=${one.id}><td>${one.name}</td><td class="dim">${one.address}</td><td class="dim">${one.seen ? ago(one.seen) : 'Never'}</td>
-      ${projects.map((p) => html`<td key=${p.id}><select class="field" style="width:110px" aria-label=${`${one.name} in ${p.name}`} value=${one.projects[p.id] || ''} onChange=${(e) => put(one, p, e.target.value)}>${ROLES.map(([id, word]) => html`<option value=${id}>${word}</option>`)}</select></td>`)}
-      <td style="text-align:right"><button class="btn quiet stop" onClick=${async () => { if (confirm(`End the invitation of ${one.name}? They cannot sign in any more, from now on.`)) { await act('DELETE', `people/${one.id}`); again(); } }}>End</button></td></tr>`)}</tbody></table></div>`}
-    ${inviting && html`<${Invite} close=${() => { setInviting(false); again(); }} />`}</section>`;
+// The list is the same on every one of these pages. `at`: the address of the one that is open.
+function Frame({ overview, at, intro, children, after }) {
+  const { me, projects } = overview;
+  // Who may make no key sees the page of keys only when there is one from before.
+  const old = useData(makesKeys(overview) ? null : 'keys', '', ['keys']).data;
+  const item = (to, title) => ({ id: to, title, to, on: to === at });
+  const groups = [
+    { items: [item('/settings', 'You and your devices'), ...(me.owner ? [item('/settings/people', 'People')] : []), ...(makesKeys(overview) || old?.length ? [item('/settings/claude-code', 'Claude Code')] : [])] },
+    ...projects.filter(mayRule).map((p) => ({ title: p.name, items: PARTS.map(([id, title]) => item(`/p/${p.id}/settings${id && `/${id}`}`, title)) })),
+  ];
+  const title = groups.flatMap((g) => g.items).find((one) => one.on)?.title;
+  return html`<${Subpages} label="Settings" groups=${groups}><div class="scroll" key=${at}><div class="page sets"><h2 class="wide-only">${title}</h2>${intro && html`<p class="dim set-text">${intro}</p>`}${children}</div></div>${after}<//>`;
 }
 
-function Invite({ close }) {
-  const [p, set] = useState({ address: '', name: '' });
-  const put = (name) => (e) => set({ ...p, [name]: e.target.value });
-  return html`<${Dialog} title="Invite somebody" close=${close} onSubmit=${async () => { if (await act('POST', 'people', p)) close(); }}>
-    <label class="lab"><span>The address they sign in with</span><input class="field" type="email" value=${p.address} onInput=${put('address')} /></label>
-    <label class="lab"><span>Their name. It stands under everything they do.</span><input class="field" value=${p.name} onInput=${put('name')} /></label>
-    <p class="dim">Kairos sends no message. Let the address in at Cloudflare Access too, add them to a project here, and tell them where this page is.</p>
-    <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!p.address.trim() || !p.name.trim()}>Invite</button></div><//>`;
-}
-
-export function Settings({ overview, look, setLook }) {
-  const { owner, name } = overview.me;
-  const { data: keys, again } = useData('keys', '', ['machines', 'keys', 'people']);
-  const makes = owner || overview.projects.some((p) => p.role === 'member');
-  const [making, setMaking] = useState(null);
-  const [note, setNote] = useState(typeof Notification === 'undefined' ? 'none' : Notification.permission);
-  return html`<div class="head"><h1>Settings</h1></div><div class="scroll"><div class="page">
-    <section class="sec" style="margin-top:0"><h2>Look</h2><div class="form">
-      <div class="row"><span class="grow">Light instead of dark</span><${Switch} label="Light" on=${look.theme === 'light'} set=${(on) => setLook({ ...look, theme: on ? 'light' : 'dark' })} /></div>
-      <div class="row"><span class="grow">Pages on the right, conversation on the left</span><${Switch} label="Pages on the right" on=${look.right} set=${(right) => setLook({ ...look, right })} /></div>
-      ${note !== 'none' && html`<div class="row"><span class="grow">Tell me on this device when something waits for me<br /><small>${note === 'denied' ? 'This browser blocks it. Allow notifications for this site first.' : 'Works while Kairos is open, also in the background.'}</small></span><${Switch} label="Notifications" on=${look.notify && note === 'granted'} set=${async (on) => { if (on && note !== 'granted') setNote(await Notification.requestPermission()); setLook({ ...look, notify: on }); }} /></div>`}</div></section>
-    ${!owner && html`<section class="sec"><h2>You</h2><p class="dim">You are here as ${name}. That name stands under what you do.</p><p style="margin-top:12px"><a class="btn" href="/cdn-cgi/access/logout" target="_self"><${Icon} name="log-out" size=${14} />Sign out</a></p></section>`}
-    ${owner && html`<${People} projects=${overview.projects} />
-    <section class="sec"><h2>Machines<span class="grow"></span><button class="btn" onClick=${() => setMaking('machine')}><${Icon} name="plus" size=${14} />Let a machine join</button></h2>
-      ${overview.machines.length ? html`<div class="machines">${overview.machines.map((m) => html`<${Machine} key=${m.id} m=${m} kairos=${overview.version} />`)}</div>` : html`<p class="dim">Work happens on your own machines, under your own Claude sign-in. Each one calls the factory; the factory never calls a machine.</p>`}</section>
-`}
-    ${makes && html`<section class="sec"><h2>Claude Code<span class="grow"></span><button class="btn" onClick=${() => setMaking('agent')}><${Icon} name="plus" size=${14} />Connect Claude Code</button></h2><p class="dim" style="max-width:70ch">With the Kairos plugin, every Claude session you open yourself can read and change tickets and documents too${owner ? ', and can bring a new project in' : ', in the projects you are a member of. It shows here under your name'}.</p>
-      <p class="dim" style="max-width:70ch;margin-top:8px">The plugin does not renew itself. To bring the newest to a machine that has it, run this there, and then open its Claude sessions again. It needs no key.</p><${Copy} text="claude plugin marketplace update kairos && claude plugin update kairos@kairos" /></section>`}
-    ${(makes || keys?.length > 0) && html`<section class="sec"><h2>Keys</h2>${!keys?.length ? html`<p class="dim">You have no keys.</p>` : html`<div class="wide"><table class="table mid"><thead><tr><th>For</th>${owner && html`<th>Whose</th>`}<th>Kind</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody>${keys.map((k) => html`<tr key=${k.id}><td>${k.name}</td>${owner && html`<td>${k.whose || 'Yours'}</td>`}<td class="dim">${{ owner: 'You', machine: 'Machine', agent: 'Claude Code' }[k.kind]}${k.project ? `, ${k.project} only` : ''}</td><td class="dim">${ago(k.created)}</td><td class="dim">${k.used ? ago(k.used) : 'Never'}</td><td style="text-align:right">${k.kind !== 'owner' && html`<button class="btn quiet stop" onClick=${async () => { if (confirm(`End the key for ${k.name}? Whatever uses it stops working at once.`)) { await act('DELETE', `keys/${k.id}`); again(); } }}>End</button>`}</td></tr>`)}</tbody></table></div>`}
-      ${owner && html`<p style="margin-top:18px"><button class="btn" onClick=${async () => { await act('POST', 'sign-out'); location.assign('/'); }}><${Icon} name="log-out" size=${14} />Sign out on this device</button></p>`}</section>`}
-  </div></div>${making && html`<${NewKey} kind=${making} owner=${owner} close=${() => { setMaking(null); again(); }} />`}`;
-}
-
-function NewKey({ kind, owner, close }) {
-  const [name, set] = useState('');
-  const [made, setMade] = useState(null);
-  const machine = kind === 'machine';
-  const address = made?.address || location.origin;
-  return html`<${Dialog} title=${machine ? 'Let a machine join' : 'Connect Claude Code'} close=${close} onSubmit=${async () => { if (!made) setMade(await act('POST', 'keys', { kind, name: machine ? name.toLowerCase().replace(/[^a-z0-9]+/g, '-') : name })); }}>
-    ${!made ? html`<label class="lab"><span>${machine ? 'A short name for its key. Kairos shows the name the machine gives itself.' : 'Where this Claude Code runs'}</span><input class="field" placeholder=${machine ? 'home-server' : 'my laptop'} value=${name} onInput=${(e) => set(e.target.value)} /></label><div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!name.trim()}>Make a key</button></div>`
-    : html`<p class="dim">The key is shown only now. Paste it when the command asks for it, and never type it in a command.</p><${Copy} text=${made.key} /><p class="dim">${machine ? 'On that machine, where Claude Code is signed in and git can reach your repositories:' : 'In a terminal where Claude Code runs:'}</p><ol class="steps">
-        ${machine ? html`<li>Install Kairos.<${Copy} text=${`uv tool install ${KAIROS}`} /></li><li>Join, and say which repositories may be worked on there.<${Copy} text=${`kairos join ${address} --repo 'github.com/YOUR-NAME/*'`} />It asks for the key.</li><li>Start working.<${Copy} text="kairos runner" /></li><li>To let the sessions you open there yourself reach the factory too, close this and press <b>Connect Claude Code</b>.</li>`
-        : html`<li>On a machine that joined:<${Copy} text="kairos connect" />On any other, with uv:<${Copy} text=${`uvx --from ${KAIROS} kairos connect ${address}`} />It asks for the key, and adds the Kairos plugin.</li><li>${owner ? 'In a project\'s folder, start Claude and ask: “Onboard this project to Kairos”.' : 'In the folder of one of your projects, start Claude and ask what is ready to work on.'}</li>`}</ol>
-      <div class="row"><span class="grow"></span><button type="button" class="btn main-act" onClick=${close}>Done</button></div>`}<//>`;
+export function Settings({ overview, look, setLook, part = '' }) {
+  if (part === 'people' && overview.me.owner) return html`<${Frame} overview=${overview} at="/settings/people" intro="A member writes tickets and documents, answers the questions a session marks for members and speaks to sessions, in the projects you add them to, and can make keys for their own Claude Code. A guest reads and comments. Limits, settings and machines stay yours, and only you start work."><${People} projects=${overview.projects} /><//>`;
+  if (part === 'claude-code') return html`<${Frame} overview=${overview} at="/settings/claude-code"><${ClaudeCode} overview=${overview} makes=${makesKeys(overview)} /><//>`;
+  return html`<${Frame} overview=${overview} at="/settings"><${You} overview=${overview} look=${look} setLook=${setLook} /><//>`;
 }
 
 // What is set up for this project on each machine, and what is missing, with what to do about it.
 function Setup({ project, machines }) {
   const line = (m) => {
     const found = (m.report.setup || {})[project.id];
-    if (!m.on) return ['off', 'This machine is off.'];
-    if (!found) return ['off', html`Not worked on here. To allow it, add <span class="mono">${project.repo}</span> to <span class="mono">repos</span> in <span class="mono">~/.config/kairos/runner.toml</span> on this machine and start the runner again.`];
-    if (found.fetch) return ['bad', html`Cannot get the repository: <span class="mono">${found.fetch}</span>`];
-    if (found.push) return ['bad', html`Can read but not push, so work done here would stay here. Give this machine a key for the repository's server, or a <span class="mono">[rewrite]</span> in its runner.toml. Git said: <span class="mono">${found.push}</span>`];
-    return ['good', 'Ready: fetched, and it can push.'];
+    if (!m.on) return [false, 'This machine is off.'];
+    if (!found && (m.report.allows || []).includes(project.id)) return [false, 'Allowed, not fetched yet. The runner fetches it on its next round.'];
+    if (!found && !project.repo_line) return [false, html`Not worked on here, and no line of <span class="mono">repos</span> can allow it: a runner cannot compare this address with one. Give the repository a plain address, such as <span class="mono">https://github.com/me/thing.git</span>.`];
+    if (!found) return [false, html`Not worked on here. To allow it, add <span class="mono">${project.repo_line}</span> to <span class="mono">repos</span> in <span class="mono">~/.config/kairos/runner.toml</span> on this machine and start the runner again.`];
+    if (found.fetch) return [true, html`Cannot get the repository: <span class="mono">${found.fetch}</span>`];
+    if (found.push) return [true, html`Can read but not push, so work done here would stay here. Give this machine a key for the repository's server, or a <span class="mono">[rewrite]</span> in its runner.toml. Git said: <span class="mono">${found.push}</span>`];
+    return [false, 'Ready: fetched, and it can push.'];
   };
-  if (!project.repo) return html`<p class="faint">Give the address of the repository; then this page shows which machines can work on it.</p>`;
-  return html`<section><h2 style="font-size:13px;margin-bottom:6px">On each machine</h2>${machines.length ? machines.map((m) => html`<div key=${m.id} style="padding:6px 0"><div class="row"><${Icon} name=${MACHINE[m.kind] || 'server'} size=${14} /><b>${m.name}</b><span class="faint">${m.report.runner ? `Kairos ${m.report.runner}` : ''}</span></div>
-    ${[line(m)].map(([how, text]) => html`<div class="row" style="align-items:flex-start;padding:3px 0 3px 22px;font-size:12.5px"><${Icon} name=${{ good: 'check', bad: 'triangle-alert', warn: 'triangle-alert', off: 'x' }[how]} size=${14} cls=${{ good: 'c-alive', bad: 'c-trouble', warn: 'c-bronze', off: 'faint' }[how]} /><span style="min-width:0;overflow-wrap:anywhere">${text}</span></div>`)}</div>`) : html`<p class="faint">No machine has joined yet.</p>`}</section>`;
+  if (!project.repo) return html`<p class="dim set-text">Give the address of the repository; then this page shows which machines can work on it.</p>`;
+  return html`<${Part} title="On each machine">${machines.length ? machines.map((m) => { const [bad, text] = line(m); return html`<${Flat} key=${m.id} title=${m.name} says=${html`<span class=${bad ? 'c-trouble' : ''}>${text}</span>`} />`; }) : html`<p class="dim">No machine has joined yet.</p>`}<//>`;
 }
 
-// What an agent is told: the project's own text, or the one Kairos brings.
-function RoleText({ project, one, close }) {
-  const [role, set] = useState(null);
-  useEffect(() => { call('GET', `projects/${project.id}/roles/${one.id}`).then(set, (problem) => { toast.say(problem.message, 'trouble'); close(); }); }, []);
-  const save = async () => { if (await act('PUT', `projects/${project.id}/docs/roles/${one.id}`, { body: role.text, title: `What the ${one.name} is told`, version: role.version })) { toast.say('Saved'); close(); } };
-  return html`<${Dialog} title=${`What ${one.name} is told`} close=${close} onSubmit=${save}>${role && html`<p class="dim">${role.version ? `This project's own text, in the document roles/${one.id}.` : role.text ? 'The text Kairos brings. Saved here, it becomes this project\'s own.' : 'It has no text yet, and cannot start without one.'}</p>
-    <textarea class="field code" rows="18" aria-label="Role text" value=${role.text} onInput=${(e) => set({ ...role, text: e.target.value })}></textarea>`}
-    <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!role?.text.trim()}>Save the text</button></div><//>`;
-}
+const MAY = { auto: 'Claude judges each step, and asks when unsure', acceptEdits: 'Change files; ask for the rest', manual: 'Ask for everything', dontAsk: 'Only what is allowed; never ask', plan: 'Plan only' };
 
-// Who you talk to. Each is set up in the same dialog as beside the page, and that is saved at once.
-const Leads = ({ project, setUp }) => html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">Each has a tab in the chat. The orchestrator is always there: it alone hears what happens on the board and hands tickets to the workers.</p>
-  ${project.team.filter((one) => one.lead).map((one) => html`<div class="row" key=${one.id} style="padding:5px 0"><${Face} who=${one} team=${project.team} size=${18} /><b>${one.name}</b><span class="dim cut grow">${one.about}</span><button type="button" class="btn quiet" aria-label=${`Set up ${one.name}`} onClick=${() => setUp(one.id)}>Set up</button></div>`)}
-  <button type="button" class="btn" style="margin-top:8px" onClick=${() => setUp('')}><${Icon} name="plus" size=${14} />Add a lead</button></section>`;
-
-function Workers({ project, s, set, machines }) {
-  const [reading, setReading] = useState(null);
-  const [name, setName] = useState('');
-  const id = idOf(name);
-  const free = id && ![...s.agents, ...project.team].some((x) => x.id === id);
-  const change = (one, fields) => set({ ...s, agents: s.agents.map((x) => (x === one ? { ...x, ...fields } : x)) });
-  const add = () => { if (free) { set({ ...s, agents: [...s.agents, { id, name: name.trim(), machine: '', at_once: 0 }] }); setName(''); } };
-  return html`<section><p class="dim" style="margin-bottom:6px;max-width:70ch">Each session is one run of one of them on one ticket. Model: a name Claude Code knows, such as sonnet or opus; empty is what that machine uses.</p>
-    <div class="wide"><table class="table mid"><thead><tr><th>Name</th><th>Runs on</th><th>Works with</th><th>At once</th><th>Model</th><th></th><th></th></tr></thead><tbody>${s.agents.filter((one) => !isLead(one)).map((one) => html`<tr key=${one.id}>
-      <td><input class="field" style="width:150px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
-      <td><select class="field" style="width:170px" aria-label=${`Where ${one.name} runs`} value=${one.machine || ''} onChange=${(e) => change(one, { machine: e.target.value })}><option value="">As the project</option>${machines.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</select></td>
-      <td><select class="field" style="width:130px" aria-label=${`Coding agent of ${one.name}`} value=${one.runs || ''} onChange=${(e) => change(one, { runs: e.target.value })}><option value="">As the project</option>${[...new Set([...machines.flatMap((m) => m.report.agents || []), one.runs].filter(Boolean))].map((x) => html`<option value=${x}>${x}</option>`)}</select></td>
-      <td><input class="field" type="number" min="0" style="width:76px" placeholder="Any" aria-label=${`How many ${one.name} does at once`} value=${one.at_once || ''} onInput=${(e) => change(one, { at_once: Number(e.target.value) })} /></td>
-      <td><input class="field mono" style="width:120px" placeholder="The machine's" aria-label=${`Model of ${one.name}`} value=${one.model || ''} onInput=${(e) => change(one, { model: e.target.value.trim() })} /></td>
-      <td><button type="button" class="btn quiet" onClick=${() => setReading(one)}>Role text</button></td>
-      <td><button type="button" class="tool" aria-label=${`Remove ${one.name}`} title="Remove" onClick=${() => set({ ...s, agents: s.agents.filter((x) => x !== one) })}><${Icon} name="x" size=${14} /></button></td></tr>`)}</tbody></table></div>
-    <div class="row" style="margin-top:8px"><input class="field" style="width:220px" aria-label="Name of a new worker" placeholder="Another worker, such as Translator" value=${name} onInput=${(e) => setName(e.target.value)} /><button type="button" class="btn" disabled=${!free} onClick=${add}><${Icon} name="plus" size=${14} />Add a worker</button></div>
-    ${reading && html`<${RoleText} project=${project} one=${reading} close=${() => setReading(null)} />`}</section>`;
-}
-
-// Which kinds of decision there are, and which are the owner's. Those Kairos always sends stand first.
-function Kinds({ project, s, set }) {
-  const [name, setName] = useState('');
-  const kinds = s.decision_kinds;
-  const fixed = project.kinds.filter((one) => one.always);
-  const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 30).replace(/-+$/, '');
-  const taken = [...fixed, ...kinds].some((one) => one.id === id);
-  const put = (decision_kinds) => set({ ...s, decision_kinds });
-  const change = (one, fields) => put(kinds.map((x) => (x === one ? { ...x, ...fields } : x)));
-  const add = () => { if (id && !taken) { put([...kinds, { id, name: name.trim(), owner: true }]); setName(''); } };
-  return html`<section><h2 style="font-size:13px;margin-bottom:6px">Decisions</h2><p class="dim" style="margin-bottom:6px">A session says which kind of decision it faces. Kairos sends yours to you as a question, and writes the others down. What fits no kind comes to you.</p>
-    <div class="wide"><table class="table mid"><thead><tr><th>Kind</th><th>Who decides</th><th></th></tr></thead><tbody>
-      ${fixed.map((one) => html`<tr key=${one.id}><td>${one.name}</td><td class="dim">You, in every project</td><td></td></tr>`)}
-      ${kinds.map((one) => html`<tr key=${one.id}><td><input class="field" style="width:230px" aria-label=${`Name of ${one.id}`} value=${one.name} onInput=${(e) => change(one, { name: e.target.value })} /></td>
-        <td><select class="field" style="width:130px" aria-label=${`Who decides: ${one.name}`} value=${one.owner ? 'owner' : 'agent'} onChange=${(e) => change(one, { owner: e.target.value === 'owner' })}><option value="owner">You</option><option value="agent">The agent</option></select></td>
-        <td><button type="button" class="tool" aria-label=${`Remove ${one.name}`} title="Remove" onClick=${() => put(kinds.filter((x) => x !== one))}><${Icon} name="x" size=${14} /></button></td></tr>`)}</tbody></table></div>
-    <div class="row" style="margin-top:8px"><input class="field" style="width:260px" aria-label="Another kind of decision" placeholder="Another kind, such as Writing to customers" value=${name} onInput=${(e) => setName(e.target.value)} /><button type="button" class="btn" disabled=${!id || taken} onClick=${add}><${Icon} name="plus" size=${14} />Add</button></div></section>`;
-}
-
-const Worker = ({ label, value, agents, set }) => html`<select class="field" style="width:130px" aria-label=${label} value=${value || ''} onChange=${(e) => set(e.target.value)}><option value="">Nobody</option>${agents.filter((one) => !isLead(one)).map((one) => html`<option value=${one.id}>${one.name}</option>`)}${value && !agents.some((one) => one.id === value) && html`<option value=${value}>${value}</option>`}</select>`;
-
-// The two ceilings stay as they were typed until Save, also empty or halfway a number. The hub says what they must be.
-const number = (typed) => (typed === '' ? '' : Number(typed));
-
-const PARTS = [['', 'Project'], ['leads', 'Leads'], ['workers', 'Workers'], ['flow', 'Flow'], ['pages', 'Pages']];
-
-export function ProjectSettings({ project, overview, refresh, part, setUp }) {
-  const [s, set] = useState(project.settings);
-  const [about, setAbout] = useState(project.about);
-  const [repo, setRepo] = useState(project.repo);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { set(project.settings); setAbout(project.about); setRepo(project.repo); }, [project.id]);
-  const put = (name) => (e) => set({ ...s, [name]: e.target.value });
-  const limit = (state, n) => { const at_most = { ...s.at_most }; if (n) at_most[state] = Number(n); else delete at_most[state]; set({ ...s, at_most }); };
-  const worker = (state, role) => { const workers = { ...s.workers }; if (role) workers[state] = role; else delete workers[state]; set({ ...s, workers }); };
-  // The leads are as they were saved in their own dialog, also since this form opened.
-  const agents = [...project.settings.agents.filter(isLead), ...s.agents.filter((one) => !isLead(one))];
-  const save = async () => { setBusy(true); if (await act('PATCH', `projects/${project.id}`, { about, repo, settings: { ...s, agents, sessions_per_ticket: number(s.sessions_per_ticket), sessions_per_day: number(s.sessions_per_day) } })) toast.say('Saved'); refresh(); setBusy(false); };
-  const at = PARTS.some(([id]) => id === part) ? part : '';
-  return html`<div class="head"><${Strip} label="Settings" open=${at}>${PARTS.map(([id, title]) => html`<a key=${id} class="tab ${at === id ? 'on' : ''}" aria-current=${at === id ? 'page' : undefined} href=${`/p/${project.id}/settings${id && `/${id}`}`}>${title}</a>`)}<//>${!['leads', 'pages'].includes(at) && html`<button class="btn main-act" disabled=${busy} onClick=${save}>Save</button>`}</div><div class="scroll"><div class="page"><div class="form ${['workers', 'flow'].includes(at) ? 'roomy' : ''}">
-    ${at === 'leads' && html`<${Leads} project=${project} setUp=${setUp} />`}${at === 'pages' && html`<${Pages} project=${project} />`}
-    ${at === '' && html`    <label class="lab"><span>What it is</span><input class="field" value=${about} onInput=${(e) => setAbout(e.target.value)} /></label>
-    <div class="pair"><label class="lab"><span>Address of its repository</span><input class="field mono" value=${repo} onInput=${(e) => setRepo(e.target.value)} /></label><label class="lab"><span>Main branch</span><input class="field mono" value=${s.branch} onInput=${put('branch')} /></label></div>
+function Project({ project, mine, change, set, overview, one: [open, press], part }) {
+  const { about, repo, settings: s } = mine;
+  const row = (id, value, field, more) => html`<${Row} title=${TITLES[id]} says=${value || 'Not set'} open=${open === id} press=${press(id)}>${field}${more && html`<p class="dim">${more}</p>`}<//>`;
+  const text = (id, value, put, hint = '', cls = 'mono') => html`<input class="field ${cls}" aria-label=${TITLES[id]} placeholder=${hint} value=${value} onInput=${(e) => put(e.target.value)} />`;
+  const setting = (id, hint) => text(id, s[id], (value) => set({ ...s, [id]: value }), hint);
+  // The addresses of the pages Branches and Pages, which were pages of their own, lead here.
+  const shown = (id) => (el) => { if (el && part === id && !el.dataset.seen) { el.dataset.seen = '1'; el.scrollIntoView({ block: 'start' }); } };
+  return html`<${Part}>
+      ${row('about', about, text('about', about, (value) => change({ about: value }), '', ''))}
+      ${row('repo', repo, text('repo', repo, (value) => change({ repo: value }), 'https://github.com/me/thing.git'), 'The address of its repository. A sign-in that stands in it is not kept: each machine has its own.')}
+      ${row('branch', s.branch, setting('branch'))}
+      <${Branches} s=${s} set=${set} open=${open} press=${press} />
+      ${row('setup', s.setup, setting('setup', 'make setup'), 'The command that makes a fresh copy ready to work in.')}
+      ${row('check', s.check, setting('check', 'make check'), 'It runs before a ticket is called built.')}
+      ${row('land', s.land, html`<textarea class="field" rows="4" aria-label=${TITLES.land} value=${s.land} onInput=${(e) => set({ ...s, land: e.target.value })}></textarea>`)}
+      ${row('permission_mode', MAY[s.permission_mode] || s.permission_mode, html`<select class="field" aria-label=${TITLES.permission_mode} value=${s.permission_mode} onChange=${(e) => set({ ...s, permission_mode: e.target.value })}>${Object.entries(MAY).map(([id, word]) => html`<option value=${id}>${word}</option>`)}</select>`)}<//>
     <${Setup} project=${project} machines=${overview.machines} />
-    <div class="pair"><label class="lab"><span>Machine, also for the orchestrator</span><select class="field" value=${s.machine} onChange=${put('machine')}><option value="">Any that is on</option>${overview.machines.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</select></label>
-      <label class="lab"><span>What a session may do without asking</span><select class="field" value=${s.permission_mode} onChange=${put('permission_mode')}><option value="auto">Claude judges each step, and asks when unsure</option><option value="acceptEdits">Change files; ask for the rest</option><option value="manual">Ask for everything</option><option value="dontAsk">Only what is allowed; never ask</option><option value="plan">Plan only</option></select></label></div>
-    <label class="lab"><span>Getting a fresh copy ready to work in</span><input class="field mono" placeholder="make setup" value=${s.setup} onInput=${put('setup')} /></label>
-    <label class="lab"><span>The project's check, run before a ticket is called built</span><input class="field mono" placeholder="make check" value=${s.check} onInput=${put('check')} /></label>
-    <label class="lab"><span>How finished work reaches the main branch</span><textarea class="field" rows="3" value=${s.land} onInput=${put('land')}></textarea></label>`}
-    ${at === 'workers' && html`    <${Workers} project=${project} s=${s} set=${set} machines=${overview.machines} />
-    <${Schedule} project=${project} agents=${s.agents} machines=${overview.machines} Brief=${RoleText} />`}
-    ${at === 'flow' && html`    <div class="row" style="padding:10px 0"><span class="grow"><b>The orchestrator coordinates</b><br /><span class="dim">Kairos tells the orchestrator what happens on the board. It hands out the work, groups it under gates and starts the tests. Kairos still keeps every limit.</span></span><${Switch} label="The orchestrator coordinates" on=${s.coordinator} set=${(coordinator) => set({ ...s, coordinator })} /></div>
-    <section><h2 style="font-size:13px;margin-bottom:6px">States</h2><div class="wide"><table class="table mid"><thead><tr><th>State</th><th>Column</th><th>At most</th><th>Who works on it</th><th>Who works on a gate</th></tr></thead><tbody>${s.states.map((x) => html`<tr key=${x.id}><td style="font-weight:500">${x.title}</td><td class="dim">${{ backlog: 'Backlog', active: 'In progress', closed: 'Closed' }[x.column]}</td><td><input class="field" type="number" min="0" style="width:76px" aria-label=${`At most in ${x.title}`} placeholder="Any" value=${s.at_most[x.id] ?? ''} onInput=${(e) => limit(x.id, e.target.value)} /></td><td><${Worker} label=${`Who works on ${x.title}`} agents=${s.agents} value=${s.workers[x.id]} set=${(role) => worker(x.id, role)} /></td><td><${Worker} label=${`Who works on a gate in ${x.title}`} agents=${s.agents} value=${s.gate_workers[x.id]} set=${(role) => { const gate_workers = { ...s.gate_workers }; if (role) gate_workers[x.id] = role; else delete gate_workers[x.id]; set({ ...s, gate_workers }); }} /></td></tr>`)}</tbody></table></div></section>
-    <p class="faint">A gate is a ticket over other tickets: work that is landed and tested as one. It is worked on once all of them came as far as it stands.</p>
-    <div class="pair"><label class="lab"><span>Most sessions on one ticket, all roles together</span><input class="field" type="number" min="1" value=${s.sessions_per_ticket} onInput=${(e) => set({ ...s, sessions_per_ticket: e.target.value })} /></label>
-      <label class="lab"><span>Most sessions in 24 hours, those of the leads too</span><input class="field" type="number" min="1" value=${s.sessions_per_day} onInput=${(e) => set({ ...s, sessions_per_day: e.target.value })} /></label></div>
-    <${Kinds} project=${project} s=${s} set=${set} />`}
-  </div></div></div>`;
+    <div ref=${shown('pages')}><${Pages} project=${project} /></div>
+    <${BranchesWithout} project=${project} machines=${overview.machines} shown=${part === 'branches'} />`;
+}
+
+const names = (text) => (text || '').split(/[\s,]+/).filter(Boolean);
+
+// The project's branches, and the one new tickets start from (KAI-320). One name, or none, is a project with one branch.
+function Branches({ s, set, open, press }) {
+  const [typed, setTyped] = useState((s.branches || []).join(' ') || s.branch || '');
+  const listed = names(typed);
+  const put = (text) => {
+    setTyped(text);
+    const next = names(text);
+    set({ ...s, branches: next.length > 1 ? next : [], start: next.length > 1 && next.includes(s.start) ? s.start : '' });
+  };
+  const says = s.branches?.length ? `${s.branches.join(', ')}; new tickets start from ${s.start || s.branch}` : `Only ${s.branch}`;
+  return html`<${Row} title=${TITLES.branches} says=${says} open=${open === 'branches'} press=${press('branches')}>
+    <input class="field mono" aria-label=${TITLES.branches} placeholder="next main" value=${typed} onInput=${(e) => put(e.target.value)} />
+    ${listed.length > 1 && html`<label class="lab"><span>${TITLES.start}</span><select class="field" aria-label=${TITLES.start} value=${s.start || s.branch} onChange=${(e) => set({ ...s, start: e.target.value })}>${listed.map((name) => html`<option value=${name}>${name}</option>`)}</select></label>`}
+    ${listed.length > 1 && !listed.includes(s.branch) && html`<p class="c-trouble">List the main branch, ${s.branch}, among them.</p>`}
+    <p class="dim">With spaces between them, such as next and main. What sessions are told, such as the memory and .claude, is always read from the main branch, ${s.branch}: a rule counts once it is there. A finished ticket's branch is removed once all of it is on ${s.branch}.</p><//>`;
+}
+
+// The ceilings stay as they were typed until Save, also empty or halfway a number. The hub says what they must be.
+const number = (typed) => (typed === '' ? '' : Number(typed));
+const asSent = (s) => ({ ...s, builder_starts_per_ticket: number(s.builder_starts_per_ticket), sessions_per_day: number(s.sessions_per_day), reserve: number(s.reserve) || 0, schedule_lines: number(s.schedule_lines) || 0, schedule_dollars: number(s.schedule_dollars) || 0 });
+
+// Its four pages share one draft and one Save, so going from one to the other loses nothing and asks nothing.
+export function ProjectSettings({ project, overview, refresh, part = '' }) {
+  // `from`: as the hub has it. `mine`: the same with what was changed on this page and not saved yet.
+  const theirs = { about: project.about, repo: project.repo, settings: project.settings };
+  const [{ from, mine }, keep] = useState({ from: theirs, mine: theirs });
+  // What is not a setting of the project and is saved by itself: jobs, and what agents are told. By id, each
+  // { name, value, cannot, save }; `save` gives what makes a value typed meanwhile fit what was saved.
+  const [loose, setLoose] = useState({});
+  const [busy, setBusy] = useState(false);
+  const change = (fields) => keep((old) => ({ ...old, mine: { ...old.mine, ...fields } }));
+  const set = (settings) => change({ settings });
+  const hold = (id, entry) => setLoose((old) => { const { [id]: _, ...rest } = old; return entry ? { ...rest, [id]: entry } : rest; });
+  // What was changed elsewhere shows here too, and is never sent back as it was before.
+  useEffect(() => keep((old) => ({ from: theirs, mine: newest(old.from, old.mine, theirs) })), [JSON.stringify(theirs)]);
+  const now = { ...mine, settings: asSent(mine.settings) };
+  const at = PARTS.some(([id]) => id === part) ? part : '';
+  const one = useOne();
+  const was = useRef(at); // the row that is open closes when another page opens, and not because the first one drew
+  useEffect(() => { if (was.current !== at) { was.current = at; one[2](''); } }, [at]);
+
+  const saveProject = async () => {
+    const settings = changed(from.settings, now.settings);
+    const body = { ...changed({ about: from.about, repo: from.repo }, { about: mine.about, repo: mine.repo }), ...(Object.keys(settings).length ? { settings } : {}) };
+    if (!Object.keys(body).length) return true;
+    const kept = await act('PATCH', `projects/${project.id}`, body);
+    if (!kept) return false;
+    const saved = { about: kept.about, repo: kept.repo, settings: kept.settings };
+    keep((old) => ({ from: saved, mine: newest(mine, old.mine, saved) })); // what was typed while it was saved stays
+    if (kept.repo !== mine.repo) toast.say('Saved, without the sign-in that stood in an address. End it at the repository\'s server.', 'trouble');
+    else toast.say('Saved');
+    return true;
+  };
+  const save = async () => {
+    setBusy(true);
+    let ok = await saveProject();
+    for (const [id, entry] of ok ? Object.entries(loose) : []) {
+      try {
+        const after = await entry.save(entry.value);
+        setLoose((old) => { const { [id]: is, ...rest } = old; return !is || is === entry ? rest : { ...rest, [id]: { ...is, value: after(is.value) } }; });
+        toast.say('Saved');
+      } catch (problem) { toast.say(`${entry.name}: ${problem.message}`, 'trouble'); ok = false; break; }
+    }
+    refresh(); setBusy(false);
+    return ok;
+  };
+  const names = [...namesOf(from, now), ...Object.values(loose).map((entry) => entry.name)];
+  const base = `/p/${project.id}/settings`;
+  const unsaved = html`<${Unsaved} names=${names} cannot=${Object.values(loose).map((entry) => entry.cannot).find(Boolean)} busy=${busy} save=${save} back=${() => { keep(({ from: is }) => ({ from: is, mine: is })); setLoose({}); }} within=${(to) => new RegExp(`^${base}([/?]|$)`).test(to)} />`;
+  const shared = { project, s: mine.settings, set, one, loose, keep: hold };
+  return html`<${Frame} overview=${overview} at=${at ? `${base}/${at}` : base} after=${unsaved}>
+    ${at === '' && html`<${Project} project=${project} mine=${mine} change=${change} set=${set} overview=${overview} one=${one} part=${part} />`}
+    ${at === 'flow' && html`<${Flow} ...${shared} />`}
+    ${at === 'agents' && html`<p class="dim set-text">Open one to change its model, how many may work at once, or what it is told. A change counts for the next session that starts.</p><${Agents} ...${shared} machines=${overview.machines} />`}
+    ${at === 'jobs' && html`<${Jobs} ...${shared} />`}<//>`;
 }

@@ -1,5 +1,6 @@
 """What this machine is: the name its owner gave it, and whether it is a server or a computer."""
 
+import os
 import platform
 import shutil
 import subprocess
@@ -44,6 +45,14 @@ def kind() -> str:
         return 'computer'
     chassis = Path('/sys/class/dmi/id/chassis_type')
     return 'laptop' if chassis.is_file() and chassis.read_text().strip() in LAPTOP_CHASSIS else 'server'
+
+
+def run_as() -> str:
+    """As whom its sessions run: `user` when this runner runs as a Linux system user (uid below 1000, not
+    root), as the install guide sets it up; otherwise `owner`, the user of the machine's owner."""
+    if platform.system() == 'Linux' and 0 < os.getuid() < 1000:
+        return 'user'
+    return 'owner'
 
 
 def system() -> str:

@@ -1,8 +1,10 @@
 """Sessions somebody opened by hand, as they tell about themselves: the plugin's hooks say so at once. A
-machine's report tells the same later, and which machine it is: see `_see_sessions` in floor.py."""
+machine's report tells the same later, and which machine it is: see `_see_sessions` in floor/sessions.py."""
 
-from kairos import floor, projects
+from kairos import projects
 from kairos.errors import Refused
+from kairos.floor import sessions as floor_sessions
+from kairos.floor import shared
 from kairos.given import only
 from kairos.store import Row, Store, now
 from kairos.who import GUEST, Who
@@ -11,6 +13,7 @@ TELLS = {'id': str, 'state': str, 'waiting': str, 'at': float, 'repo': str, 'fol
 STATES = ('working', 'waiting', 'idle', 'ended')
 SHOWN = ('waiting', 'folder', 'branch')
 LONGEST = 300  # characters of each of those
+DAY = 86400.0  # a session by hand that said nothing this long, where no runner sees it, is over
 
 
 def heard(store: Store, who: Who, told: Row) -> bool:
@@ -35,8 +38,8 @@ def heard(store: Store, who: Who, told: Row) -> bool:
         if unknown or not who.sees(project) or who.roles.get(project) == GUEST:
             return False
         if one['state'] == 'ended':
-            if old['state'] not in floor.OVER:
-                floor.end(store, one['id'], 'ended')
+            if old['state'] not in shared.OVER:
+                floor_sessions.end(store, one['id'], 'ended')
             store.set('sessions', {'id': one['id']}, told_at=at)
             return True
         new = {'state': one['state'], 'waiting': one.get('waiting', ''), 'project': project}
@@ -54,11 +57,11 @@ def heard(store: Store, who: Who, told: Row) -> bool:
 
 def tidy(store: Store) -> None:
     """One round: where no runner is, nobody tells that a session was cut off. After a day without a word
-    it is over, and its ticket is free; a next word brings it back. One that never told anything, such as from
-    a plugin before this, is known only by its ticket, and stays."""
+    it is over, and its ticket is free; a next word brings it back. A person away for an afternoon keeps it.
+    One that never told anything is known only by its ticket: `tickets_claim.free_unseen` ends it."""
     for one in store.all(
         "SELECT id FROM sessions WHERE ours = 0 AND machine = '' AND told_at > 0 AND told_at < ?"
         " AND state NOT IN ('ended', 'failed')",
-        now() - floor.DAY,
+        now() - DAY,
     ):
-        floor.end(store, one['id'], 'ended')
+        floor_sessions.end(store, one['id'], 'ended')

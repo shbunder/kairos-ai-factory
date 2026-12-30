@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from conftest import AGENT
 
-from kairos import bring, tickets
+from kairos import bring, tickets, tickets_write
 from kairos.backup import copy_to
 from kairos.errors import Refused
 from kairos.store import Store
@@ -12,7 +12,7 @@ from kairos.who import OWNER
 
 
 def test_a_copy_made_while_the_hub_runs_holds_everything(store: Store, project: str, tmp_path: Path) -> None:
-    tickets.add(store, OWNER, project, 'Keep me', key='T-1')
+    tickets_write.add(store, OWNER, project, 'Keep me', key='T-1')
     id = bring.picture(store, AGENT, project, 'a.png', 'image/png', b'picture')
     copy = copy_to(store.folder, tmp_path / 'copies', 3)
     assert copy.stat().st_mode & 0o77 == 0

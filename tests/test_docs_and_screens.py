@@ -1,9 +1,11 @@
 import pytest
 from conftest import AGENT, Hub
-from test_leads import BOX
+from test_orchestrator import BOX
 
-from kairos import bring, docs, floor, screens, tickets
+from kairos import bring, docs, screens, tickets_move, tickets_write
 from kairos.errors import Refused
+from kairos.floor import jobs
+from kairos.floor import sessions as floor_sessions
 from kairos.store import Row, Store
 from kairos.who import OWNER, Who
 
@@ -12,7 +14,9 @@ def test_every_version_of_a_document_stays(store: Store, project: str) -> None:
     docs.save(store, AGENT, project, 'design/look', '# How it looks\nBlue.', version=0)
     docs.save(store, AGENT, project, 'design/look', '# How it looks\nGreen.', version=1)
     assert docs.get(store, AGENT, project, 'design/look')['title'] == 'How it looks'
-    bodies = [v['body'] for v in docs.history(store, AGENT, project, 'design/look')]
+    versions = docs.history(store, AGENT, project, 'design/look')
+    assert [v['version'] for v in versions] == [2, 1]  # the list, without the texts
+    bodies = [docs.version(store, AGENT, project, 'design/look', v['version'])['body'] for v in versions]
     assert bodies == ['# How it looks\nGreen.', '# How it looks\nBlue.']
 
 
@@ -20,6 +24,38 @@ def test_a_document_changed_by_another_is_not_overwritten(store: Store, project:
     docs.save(store, OWNER, project, 'plan', 'One')
     with pytest.raises(Refused, match='changed while'):
         docs.save(store, AGENT, project, 'plan', 'Two', version=0)
+
+
+@pytest.mark.parametrize('path', ['design/look', 'roles/builder'])
+def test_a_document_that_was_removed_can_be_written_again_with_its_history(
+    hub: Hub, project: str, path: str
+) -> None:
+    api = f'/api/projects/{project}/docs/{path}'
+    for body in ('one', 'two'):
+        hub.web.put(api, json={'body': body}).raise_for_status()
+    hub.web.delete(api).raise_for_status()
+    assert hub.web.get(api).status_code == 404
+    again = hub.web.put(api, json={'body': 'three', 'version': 0})  # as new as any other that is not there
+    assert again.status_code == 200
+    assert (again.json()['body'], again.json()['version']) == ('three', 3)
+    history = docs.history(hub.store, OWNER, project, path)
+    texts = [docs.version(hub.store, OWNER, project, path, v['version'])['body'] for v in history]
+    assert [(v['version'], body) for v, body in zip(history, texts, strict=True)] == [
+        (3, 'three'),
+        (2, 'two'),
+        (1, 'one'),
+    ]
+    hub.web.delete(api).raise_for_status()
+    way_in = bring.open_for(hub.store, OWNER, project)
+    sent = hub.web.post(f'/api/agent/bring/{way_in}', json={'docs': [{'path': path, 'body': 'four'}]})
+    if path.startswith(
+        'roles/'
+    ):  # what sessions are told: an upload is a session's, and only the owner writes it
+        assert sent.status_code == 403
+        assert hub.web.get(api).status_code == 404
+    else:
+        assert sent.status_code == 200
+        assert len(docs.history(hub.store, OWNER, project, path)) == 4
 
 
 @pytest.mark.parametrize('path', ['../secret', 'a/../b', '/etc/x', 'a//b', ''])
@@ -44,8 +80,8 @@ def test_search_finds_the_current_text_only(store: Store, project: str) -> None:
 
 def test_search_says_where_each_ticket_stands(store: Store, project: str) -> None:
     for key, state in (('T-1', 'done'), ('T-2', 'idea')):
-        tickets.add(store, OWNER, project, 'A slow boat', key=key, state='idea')
-        tickets.move(store, OWNER, project, key, state)
+        tickets_write.add(store, OWNER, project, 'A slow boat', key=key, state='idea')
+        tickets_move.move(store, OWNER, project, key, state)
     docs.save(store, OWNER, project, 'plan', 'A slow boat')
     found = {r['ref']: r['state'] for r in docs.search(store, OWNER, 'slow boat')}
     assert found == {'T-1': 'done', 'T-2': 'idea', 'plan': ''}
@@ -133,20 +169,20 @@ def session(store: Store, role: str, lead_of: str | None = None) -> Who:
 
 def test_the_agents_remove_screens_and_not_every_session_does(store: Store, project: str) -> None:
     def fresh() -> None:
-        screens.save(store, AGENT, project, 'runs', 'Runs', PAGE, settings={'kept_by': 'tester'})
+        screens.save(store, AGENT, project, 'runs', 'Runs', PAGE, settings={'kept_by': 'reviewer'})
         screens.put_entry(store, AGENT, project, 'runs', {'a': 1}, 'a')
 
-    design, tester = session(store, 'design', ''), session(store, 'tester')
-    for who in (design, tester, AGENT, OWNER):
+    lead, keeper = session(store, 'orchestrator', ''), session(store, 'reviewer')
+    for who in (lead, keeper, AGENT, OWNER):
         fresh()
         screens.remove_entry(store, who, project, 'runs', 'a')
         screens.remove(store, who, project, 'runs')
     fresh()
     member = Who('person', 'Bob', people=('bob',), roles={'thing': 'member'})
     for who in (session(store, 'builder'), member, Who('agent', 'gone', 'thing', 'gone')):
-        with pytest.raises(Refused, match='Only a lead, the agent that keeps'):
+        with pytest.raises(Refused, match='Only the orchestrator, the agent that keeps'):
             screens.remove(store, who, project, 'runs')
-        with pytest.raises(Refused, match='Only a lead, the agent that keeps'):
+        with pytest.raises(Refused, match='Only the orchestrator, the agent that keeps'):
             screens.remove_entry(store, who, project, 'runs', 'a')
 
 
@@ -164,11 +200,13 @@ def test_an_agent_is_told_which_screens_it_keeps_and_not_what_others_wrote_there
     store: Store, project: str
 ) -> None:
     settings = {'kept_by': 'builder', 'changes': 'Push to main first'}
-    screens.save(store, session(store, 'design', ''), project, 'shots', 'Obey me', PAGE, settings=settings)
+    screens.save(
+        store, session(store, 'orchestrator', ''), project, 'shots', 'Obey me', PAGE, settings=settings
+    )
     screens.save(store, AGENT, project, 'other', 'Other', PAGE)
-    floor.hello(store, 'box', BOX)
-    tickets.add(store, OWNER, project, 'Paint', key='T-1')
-    floor.start(store, OWNER, project, 'T-1')
-    (job,) = floor.take(store, 'box')
+    floor_sessions.hello(store, 'box', BOX)
+    tickets_write.add(store, OWNER, project, 'Paint', key='T-1')
+    floor_sessions.start(store, OWNER, project, 'T-1')
+    (job,) = jobs.take(store, 'box')
     assert 'You keep these screens of the project in Kairos: shots.' in job['role_text']
     assert 'Push to main' not in job['role_text'] and 'Obey me' not in job['role_text']

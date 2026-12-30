@@ -8,12 +8,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import AGENT, Hub, Sign
+from conftest import AGENT, REPO, Hub, Sign, clone_of_main
 from fastapi.testclient import TestClient
 
-from kairos import asks, docs, floor, projects, tickets
+from kairos import asks, docs, projects, tickets_claim, tickets_move, tickets_write
 from kairos.door import Door
 from kairos.errors import Refused
+from kairos.floor import jobs, shared
+from kairos.floor import sessions as floor_sessions
 from kairos.runner import workspace
 from kairos.runner.agents import Order
 from kairos.runner.agents.claude_code import ClaudeCode
@@ -34,9 +36,9 @@ def other(store: Store) -> str:
 
 def work(store: Store, project: str, key: str, machine: str = 'box', role: str = '') -> Row:
     """A ticket with a session Kairos started on it."""
-    floor.hello(store, machine, BOX)
-    tickets.add(store, OWNER, project, 'Something', key=key)
-    return floor.start(store, OWNER, project, key, role=role, machine=machine)
+    floor_sessions.hello(store, machine, BOX)
+    tickets_write.add(store, OWNER, project, 'Something', key=key)
+    return floor_sessions.start(store, OWNER, project, key, role=role, machine=machine)
 
 
 def as_session(one: Row) -> Who:
@@ -70,34 +72,34 @@ def test_a_machines_key_opens_no_tool_at_all(hub: Hub, project: str) -> None:
 
 def test_a_machine_cannot_take_over_a_session_by_reporting_it(store: Store, project: str) -> None:
     one = work(store, project, 'T-1')
-    by_hand = {'id': 'hand', 'name': 'Mine', 'state': 'working', 'folder': '/x'}
-    floor.report(store, 'box', {**BOX, 'sessions': [by_hand]})
-    floor.report(
+    by_hand = {'id': 'hand', 'name': 'Mine', 'state': 'working', 'folder': '/x', 'repo': REPO}
+    floor_sessions.report(store, 'box', {**BOX, 'sessions': [by_hand]})
+    floor_sessions.report(
         store, 'thief', {**BOX, 'sessions': [{'id': one['id'], 'state': 'idle'}, {**by_hand, 'name': 'No'}]}
     )
-    assert floor.session(store, one['id'])['machine'] == 'box'
-    assert floor.session(store, 'hand')['name'] == 'Mine'
+    assert shared.session(store, one['id'])['machine'] == 'box'
+    assert shared.session(store, 'hand')['name'] == 'Mine'
     with pytest.raises(Refused):
-        floor.new_key(store, 'thief', one['id'])
+        floor_sessions.new_key(store, 'thief', one['id'])
 
 
 def test_a_machine_finishes_only_its_own_jobs(store: Store, project: str) -> None:
     work(store, project, 'T-1')
-    job = floor.take(store, 'box')[0]
+    job = jobs.take(store, 'box')[0]
     with pytest.raises(Refused):
-        floor.finished(store, 'thief', job['id'], 'broken')
+        jobs.finished(store, 'thief', job['id'], 'broken')
 
 
 def test_a_key_that_ends_takes_its_sessions_along(hub: Hub, project: str) -> None:
     make_key(hub.store, 'machine', 'box')
     one = work(hub.store, project, 'T-1')
-    key = floor.new_key(hub.store, 'box', one['id'])
+    key = floor_sessions.new_key(hub.store, 'box', one['id'])
     ended = hub.store.one("SELECT id FROM keys WHERE kind = 'machine'") or {}
     hub.web.delete(f'/api/keys/{ended["id"]}')
     assert who_has(hub.store, key) is None
-    assert floor.session(hub.store, one['id'])['state'] == 'ended'
+    assert shared.session(hub.store, one['id'])['state'] == 'ended'
     with pytest.raises(Refused, match='over'):
-        floor.new_key(hub.store, 'box', one['id'])
+        floor_sessions.new_key(hub.store, 'box', one['id'])
 
 
 def test_the_browser_is_signed_out_when_the_owners_key_ends(hub: Hub) -> None:
@@ -115,26 +117,26 @@ def test_the_browser_is_signed_out_when_the_owners_key_ends(hub: Hub) -> None:
 
 def test_a_session_changes_only_its_own_ticket(store: Store, project: str) -> None:
     one = as_session(work(store, project, 'T-1'))
-    tickets.add(store, OWNER, project, 'Another', key='T-2')
+    tickets_write.add(store, OWNER, project, 'Another', key='T-2')
     with pytest.raises(Refused, match='works on T-1'):
-        tickets.edit(store, one, project, 'T-2', title='Mine now')
+        tickets_write.edit(store, one, project, 'T-2', title='Mine now')
     with pytest.raises(Refused, match='branch'):
-        tickets.edit(store, one, project, 'T-1', branch='story/T-2')
-    assert tickets.edit(store, one, project, 'T-1', body='Found it')['body'] == 'Found it'
+        tickets_write.edit(store, one, project, 'T-1', branch='story/T-2')
+    assert tickets_write.edit(store, one, project, 'T-1', body='Found it')['body'] == 'Found it'
 
 
 def test_only_the_owner_puts_a_ticket_where_only_the_owner_may(store: Store, project: str) -> None:
     states = projects.get(store, project)['settings']['states']
     marked = [{**s, 'owner': True} if s['id'] == 'done' else s for s in states]
     projects.update(store, OWNER, project, settings={'states': marked})
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     with pytest.raises(Refused, match='Only the owner'):
-        tickets.move(store, AGENT, project, 'T-1', 'done')
+        tickets_move.move(store, AGENT, project, 'T-1', 'done')
     with pytest.raises(Refused, match='Only the owner'):
-        tickets.add(store, AGENT, project, 'Two', state='done')
+        tickets_write.add(store, AGENT, project, 'Two', state='done')
     with pytest.raises(Refused, match='Only the owner'):
         projects.update(store, AGENT, project, settings={'states': states})
-    assert tickets.move(store, OWNER, project, 'T-1', 'done')['state'] == 'done'
+    assert tickets_move.move(store, OWNER, project, 'T-1', 'done')['state'] == 'done'
 
 
 @pytest.mark.parametrize('rule', [{'coordinator': True}, {'permission_mode': 'dontAsk'}])
@@ -143,7 +145,16 @@ def test_only_the_owner_gives_sessions_more_freedom(store: Store, project: str, 
         projects.update(store, AGENT, project, settings=rule)
     with pytest.raises(Refused, match='Only the owner'):
         projects.create(store, AGENT, 'fresh', 'Fresh', settings=rule)
-    projects.update(store, AGENT, project, settings={'check': 'make check'})
+
+
+def test_only_the_owner_changes_the_settings_of_a_project(store: Store, project: str) -> None:
+    """Also not a session the owner opened by hand: it works under them. Its name and what it is, it may."""
+    before = projects.get(store, project)['settings']
+    with pytest.raises(Refused, match="Only the owner can change a project's settings"):
+        projects.update(store, AGENT, project, settings={'check': 'make check'})
+    assert projects.get(store, project)['settings'] == before
+    assert projects.update(store, AGENT, project, about='Does more.')['about'] == 'Does more.'
+    assert projects.update(store, OWNER, project, settings={'check': 'make check'})['settings']['check']
 
 
 def test_nobody_turns_the_permission_checks_off(store: Store, project: str, tmp_path: Path) -> None:
@@ -157,14 +168,14 @@ def test_nobody_turns_the_permission_checks_off(store: Store, project: str, tmp_
 
 def test_a_session_of_one_project_is_not_pulled_into_another(store: Store, project: str, other: str) -> None:
     theirs = work(store, other, 'O-1')
-    tickets.add(store, OWNER, project, 'Mine', key='T-1')
+    tickets_write.add(store, OWNER, project, 'Mine', key='T-1')
     with pytest.raises(Refused, match='another project'):
-        tickets.claim(store, Who('agent', 'a', project), project, 'T-1', theirs['id'])
+        tickets_claim.claim(store, Who('agent', 'a', project), project, 'T-1', theirs['id'])
 
 
 def test_a_key_for_one_project_lists_no_sessions_of_another(store: Store, project: str, other: str) -> None:
     work(store, other, 'O-1')
-    assert floor.sessions(store, Who('agent', 'a', project)) == []
+    assert floor_sessions.sessions(store, Who('agent', 'a', project)) == []
 
 
 def test_an_agent_removes_no_documents(store: Store, project: str) -> None:
@@ -178,7 +189,7 @@ def test_an_agent_removes_no_documents(store: Store, project: str) -> None:
 
 def asked(hub: Hub, project: str, key: str, told: Row) -> tuple[Row, dict[str, str]]:
     one = work(hub.store, project, key)
-    headers = {'Authorization': f'Bearer {floor.new_key(hub.store, "box", one["id"])}'}
+    headers = {'Authorization': f'Bearer {floor_sessions.new_key(hub.store, "box", one["id"])}'}
     id = hub.web.post('/api/hook/permission', json=told, headers=headers).json()['id']
     return asks.get(hub.store, id), headers
 
@@ -208,7 +219,11 @@ def test_a_session_reads_only_its_own_permission_answers(hub: Hub, project: str)
 
 
 def _order(tmp_path: Path) -> Order:
-    return Order('s', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {})
+    main = clone_of_main(tmp_path / 'main')
+    return Order(
+        's', 'n', 'builder', 'text', tmp_path, tmp_path, 'http://127.0.0.1:9', 'k', {}, {},
+        main=main, main_ref='HEAD',
+    )  # fmt: skip
 
 
 def test_a_file_in_the_code_cannot_answer_for_the_owner(tmp_path: Path) -> None:
@@ -313,3 +328,43 @@ def test_made_up_sign_ins_do_not_keep_the_hub_fetching(access: tuple[TestClient,
 def test_a_browser_asks_each_time_whether_the_page_changed(hub: Hub) -> None:
     for path in ('/', '/web/js/app.js', '/web/app.css', '/web/sdk.css'):
         assert hub.web.get(path).headers['cache-control'] == 'no-cache', path
+
+
+OWNERS = [
+    ({'builder_starts_per_ticket': 100}, 'builder_starts_per_ticket'),
+    ({'sessions_per_day': 1000}, 'sessions_per_day'),
+    ({'reserve': 5}, 'reserve'),
+    ({'agent': 'claude-cloud'}, 'agent'),
+    (
+        {'agents': [{'id': 'orchestrator', 'name': 'O'}, {'id': 'builder', 'name': 'B', 'at_once': 9}]},
+        'agents',
+    ),
+    ({'states': 'owned'}, 'say which states'),
+]
+
+
+@pytest.mark.parametrize(('rule', 'said'), OWNERS)
+def test_a_project_a_session_makes_gets_no_freedom_the_owner_did_not_give(
+    store: Store, rule: dict[str, Any], said: str
+) -> None:
+    """A session opened by hand may bring a project in. What is the owner's to say, it cannot say there."""
+    if rule.get('states') == 'owned':
+        states = [dict(s) for s in projects.DEFAULTS['states']]
+        states[-2]['owner'] = True
+        rule = {'states': states}
+    with pytest.raises(Refused, match=f'Only the owner can .*{said}'):
+        projects.create(store, AGENT, 'fresh', 'Fresh', settings=rule)
+    assert store.one("SELECT 1 FROM projects WHERE id = 'fresh'") is None
+
+
+def test_the_overview_says_where_the_work_stands(store: Store, project: str) -> None:
+    tickets_write.add(store, OWNER, project, 'An idea')
+    tickets_write.add(store, OWNER, project, 'At work', state='building')
+    for title in ('Waits for its review', 'Waits too'):
+        tickets_write.add(store, OWNER, project, title, state='built')
+    finished = tickets_write.add(store, OWNER, project, 'Finished', state='building')
+    tickets_move.move(store, OWNER, project, finished['key'], 'done')
+    (one,) = projects.overview(store, OWNER)
+    assert one['counts'] == {'backlog': 1, 'active': 3, 'closed': 1}
+    assert [(s['id'], s['n']) for s in one['active']] == [('building', 1), ('built', 2)]
+    assert {s['title'] for s in one['active']} == {'Building', 'Built'}

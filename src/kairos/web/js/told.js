@@ -10,3 +10,8 @@ export function useNew(waiting, tell) {
     known.current = waiting.map((a) => a.id);
   }, [waiting?.map((a) => a.id).join()]);
 }
+
+// Whether the page gives its own notice of a new question. Push gives it where it is on (push.js), so this is
+// only for a device where push is off, and only while the page is in the background, where the question is
+// not in view. Nothing is shown twice.
+export const noticeHere = ({ pushing, hidden, permission }) => !pushing && hidden && permission === 'granted';

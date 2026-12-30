@@ -9,12 +9,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO, Hub, git, opts
+from conftest import REPO, Hub, git, opts, patient_plugin
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 
-from kairos import asks, docs, floor, projects, screens, tickets
+from kairos import asks, docs, projects, screens, tickets, tickets_write
+from kairos.floor import sessions
 from kairos.store import Store, now
 from kairos.who import OWNER, make_key
 
@@ -183,18 +184,20 @@ def test_a_picture_reaches_a_screen(store: Store, address: str, project: str, tm
 def test_a_session_of_the_factory_needs_to_say_nothing_about_itself(
     store: Store, address: str, project: str
 ) -> None:
-    floor.hello(store, 'box', {'agents': ['claude-code']})
-    tickets.add(store, OWNER, project, 'Paint', key='T-1')
-    id = floor.start(store, OWNER, project, 'T-1')['id']
-    key = floor.new_key(store, 'box', id)
+    sessions.hello(store, 'box', {'agents': ['claude-code']})
+    tickets_write.add(store, OWNER, project, 'Paint', key='T-1')
+    id = sessions.start(store, OWNER, project, 'T-1')['id']
+    key = sessions.new_key(store, 'box', id)
     assert use(address, key, 'project')['id'] == project
     use(address, key, 'ask_owner', question='Which blue?', options=opts('Navy', 'Sky'))
     ask = asks.waiting(store, OWNER)[0]
     assert (ask['session'], ask['by'], ask['options']) == (id, 'builder T-1', ['Navy', 'Sky'])
     with pytest.raises(ToolError, match='Only the owner and the orchestrator'):
         use(address, key, 'start_session', key='T-1')
-    use(address, key, 'move_ticket', key='T-1', state='built', why='The test passes')
-    assert tickets.get(store, project, 'T-1')['state'] == 'built'
+    before = tickets.get(store, project, 'T-1')['state']
+    with pytest.raises(ToolError, match='An agent does not move it'):
+        use(address, key, 'move_ticket', key='T-1', state='built', why='The test passes')
+    assert tickets.get(store, project, 'T-1')['state'] == before
 
 
 def test_nobody_uses_the_tools_without_a_key(address: str) -> None:
@@ -202,10 +205,10 @@ def test_nobody_uses_the_tools_without_a_key(address: str) -> None:
         use(address, 'wrong', 'project')
 
 
-def start(folder: Path, address: str, key: str) -> subprocess.CompletedProcess[str]:
+def start(plugin: Path, folder: Path, address: str, key: str) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, 'CLAUDE_PLUGIN_OPTION_ADDRESS': address, 'CLAUDE_PLUGIN_OPTION_KEY': key}
     told = json.dumps({'session_id': 'abc-123', 'cwd': str(folder)})
-    program = [sys.executable, str(PLUGIN / 'bin/start.py')]
+    program = [sys.executable, str(plugin / 'start.py')]
     return subprocess.run(program, input=told, capture_output=True, text=True, env=env)
 
 
@@ -216,12 +219,13 @@ def test_a_new_session_hears_which_project_it_is_in(
     folder.mkdir()
     git(folder, 'init', '-q')
     key = make_key(store, 'agent', 'laptop')
-    assert start(folder, address, key).stdout == ''
+    plugin = patient_plugin(tmp_path / 'plugin')
+    assert start(plugin, folder, address, key).stdout == ''
     git(folder, 'remote', 'add', 'origin', 'git@github.com:Someone/Thing.git')
-    said = start(folder, address, key).stdout
+    said = start(plugin, folder, address, key).stdout
     assert 'the project "Thing" (id thing)' in said
     assert 'abc-123' in said
-    quiet = start(folder, 'http://127.0.0.1:9', key)
+    quiet = start(plugin, folder, 'http://127.0.0.1:9', key)
     assert (quiet.stdout, quiet.returncode) == ('', 0)
 
 

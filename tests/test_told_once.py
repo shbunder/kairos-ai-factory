@@ -1,4 +1,4 @@
-"""A lead is spoken to, and its program or its runner dies at any moment. Nothing that was said is lost."""
+"""The orchestrator is spoken to, and its program or its runner dies at any moment. Nothing said is lost."""
 
 import json
 from pathlib import Path
@@ -6,9 +6,11 @@ from typing import Any
 
 from conftest import until
 from test_hearing import says
-from test_leads import BOX
+from test_orchestrator import BOX
 
-from kairos import floor
+from kairos.floor import jobs as floor_jobs
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import sessions as floor_sessions
 from kairos.runner.agents import Heard, Order
 from kairos.runner.agents.claude_code import ClaudeCode
 from kairos.runner.session import Running
@@ -19,7 +21,7 @@ from kairos.who import OWNER
 
 
 def running(tmp_path: Path, lines: list[str], answers: list[str], **more: Any) -> tuple[Running, list[Row]]:
-    """A lead whose program prints these lines and then waits. `answers`: what the hub says, in turn."""
+    """One whose program prints these lines and then waits. `answers`: what the hub says, in turn."""
     told: list[Row] = []
 
     def tell(_: str, news: Row) -> str:
@@ -36,7 +38,7 @@ def running(tmp_path: Path, lines: list[str], answers: list[str], **more: Any) -
         def clear(self, session: str) -> None: ...
 
     (tmp_path / 'said').write_text(''.join(f'{line}\n' for line in lines))
-    order = Order('s', 'n', 'product', 't', tmp_path, tmp_path, 'http://h', 'k', {}, {}, lead=True)
+    order = Order('s', 'n', 'orchestrator', 't', tmp_path, tmp_path, 'http://h', 'k', {}, {}, lead=True)
     return Running(Prints(), order, tell, **more), told
 
 
@@ -50,7 +52,9 @@ def test_nothing_is_told_past_what_did_not_arrive(tmp_path: Path) -> None:
     one, told = running(tmp_path, [assistant('a'), assistant('b'), assistant('c')], ['', 'idle', 'idle'])
     until(lambda: len(told) == 3)
     one.stop()
-    assert [[line['mark'] for line in news['lines']] for news in told[:3]] == [['a'], ['a', 'b'], ['c']]
+    # Each line is told once here. What the hub did not get is kept by the runner's `tell`, and told again
+    # with the next news, first: test_standing_news checks that.
+    assert [[line['mark'] for line in news['lines']] for news in told[:3]] == [['a'], ['b'], ['c']]
 
 
 def test_a_program_with_a_message_open_is_not_quiet(tmp_path: Path) -> None:
@@ -62,7 +66,7 @@ def test_a_program_with_a_message_open_is_not_quiet(tmp_path: Path) -> None:
     one.stop()
 
 
-def test_a_lead_that_dies_says_what_it_gave_no_sign_of(tmp_path: Path) -> None:
+def test_an_orchestrator_that_dies_says_what_it_gave_no_sign_of(tmp_path: Path) -> None:
     told: list[Row] = []
 
     class Dies(ClaudeCode):
@@ -78,7 +82,7 @@ def test_a_lead_that_dies_says_what_it_gave_no_sign_of(tmp_path: Path) -> None:
         told.append(news)
         return 'idle'
 
-    order = Order('s', 'n', 'product', 't', tmp_path, tmp_path, 'http://h', 'k', {}, {}, lead=True)
+    order = Order('s', 'n', 'orchestrator', 't', tmp_path, tmp_path, 'http://h', 'k', {}, {}, lead=True)
     one = Running(Dies(), order, tell)
     assert one.say('Paint it', 'job-1')
     until(lambda: one.quiet_since)
@@ -91,27 +95,27 @@ def test_a_lead_that_dies_says_what_it_gave_no_sign_of(tmp_path: Path) -> None:
 
 
 def test_words_a_dead_program_gave_no_sign_of_go_along_marked(store: Store, project: str) -> None:
-    floor.hello(store, 'box', BOX)
-    floor.talk(store, OWNER, project, 'Paint it', 'product')
-    jobs = [job for job in floor.take(store, 'box') if 'Paint it' in job.get('prompt', '')]
-    floor.finished(store, 'box', jobs[0]['id'])
+    floor_sessions.hello(store, 'box', BOX)
+    floor_orchestrator.talk(store, OWNER, project, 'Paint it')
+    jobs = [job for job in floor_jobs.take(store, 'box') if 'Paint it' in job.get('prompt', '')]
+    floor_jobs.finished(store, 'box', jobs[0]['id'])
     id = jobs[0]['session']
-    floor.heard(store, 'box', id, {'state': 'idle'})
-    floor.heard(store, 'box', id, {'lost': [jobs[0]['id']]})
-    floor.talk(store, OWNER, project, 'And then?', 'product')
-    (job,) = (job for job in floor.take(store, 'box') if job['session'] == id)
+    floor_sessions.heard(store, 'box', id, {'state': 'idle'})
+    floor_sessions.heard(store, 'box', id, {'lost': [jobs[0]['id']]})
+    floor_orchestrator.talk(store, OWNER, project, 'And then?')
+    (job,) = (job for job in floor_jobs.take(store, 'box') if job['session'] == id)
     assert job['session'] == id and 'Maybe told before. The owner wrote to you:\nPaint it' in job['text']
 
 
 def test_a_session_opened_by_hand_without_a_name_has_a_title(store: Store, project: str) -> None:
-    floor.hello(store, 'box', BOX)
+    floor_sessions.hello(store, 'box', BOX)
     seen = {'id': 'h1', 'state': 'idle', 'repo': 'https://github.com/someone/thing.git'}
-    floor.report(store, 'box', {**BOX, 'sessions': [seen, {**seen, 'id': 'h2', 'name': 'Mine'}]})
-    assert floor.one_session(store, OWNER, 'h1')['called'] == 'The owner'
-    assert floor.one_session(store, OWNER, 'h2')['called'] == 'Mine'
+    floor_sessions.report(store, 'box', {**BOX, 'sessions': [seen, {**seen, 'id': 'h2', 'name': 'Mine'}]})
+    assert floor_sessions.one_session(store, OWNER, 'h1')['called'] == 'The owner'
+    assert floor_sessions.one_session(store, OWNER, 'h2')['called'] == 'Mine'
 
 
-def test_a_lead_that_dies_with_a_message_open_is_over_and_the_next_one_hears_it(tmp_path: Path) -> None:
+def test_one_that_dies_with_a_message_open_is_over_and_the_next_one_hears_it(tmp_path: Path) -> None:
     """It answered the first one, and did nothing yet for the second."""
     told: list[Row] = []
 
@@ -128,7 +132,7 @@ def test_a_lead_that_dies_with_a_message_open_is_over_and_the_next_one_hears_it(
         told.append(news)
         return 'idle'
 
-    order = Order('s', 'n', 'product', 't', tmp_path, tmp_path, 'http://h', 'k', {}, {}, lead=True)
+    order = Order('s', 'n', 'orchestrator', 't', tmp_path, tmp_path, 'http://h', 'k', {}, {}, lead=True)
     one = Running(Dies(), order, tell)
     one.say('A', 'job-a')
     until(lambda: one.quiet_since)

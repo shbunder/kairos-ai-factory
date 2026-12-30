@@ -8,7 +8,7 @@ Kairos is the Greek word for the right moment. K41-R05, if you are a robot.
 
 - **One place for every project.** A board, documents with all their versions, sessions, branches, and screens of the project's own.
 - **Nothing in your repository.** The code stays the code. Kairos finds a project by the address of its repository.
-- **Talk to a few agents, not to all.** A project starts with four leads, each with one subject and a conversation of its own. Product turns what you want into tickets, Design sketches screens, the Architect answers for how it is built, and the orchestrator hands out the work and tells you how things stand.
+- **Talk to one agent, not to all.** The orchestrator hands out the work and tells you how things stand. What is made and how, you work out in your own Claude sessions, which write the tickets and tell the orchestrator what it should know.
 - **You decide.** What needs you is on top, with advice. Only you can answer.
 - **Your machines, your sign-in.** Work happens where Claude Code is installed and signed in. Kairos never sees that sign-in.
 
@@ -21,7 +21,7 @@ uv tool install git+https://github.com/shbunder/kairos-ai-factory
 kairos hub            # http://127.0.0.1:7450; your key is in ~/.kairos/owner.key
 ```
 
-Sign in, open **Settings**, and follow *Let a machine join* and *Connect Claude Code*. Then, in a project's folder, ask Claude:
+Sign in, open **Settings**, and press *Connect a computer*. Tick what the computer is for, and follow the steps it shows. Then, in a project's folder, ask Claude:
 
 > Onboard this project to Kairos
 

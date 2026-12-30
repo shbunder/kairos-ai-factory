@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 from conftest import AGENT, Hub
 from fastapi.testclient import TestClient
@@ -82,3 +84,21 @@ def test_only_the_owner_answers(store: Store, project: str) -> None:
     with pytest.raises(Refused, match='already answered'):
         asks.answer(store, OWNER, ask['id'], 'Green')
     assert asks.waiting(store, OWNER) == []
+
+
+def test_a_token_without_an_end_is_no_sign_in(access: tuple[TestClient, Any, list[int]]) -> None:
+    web, sign, _ = access
+    assert web.get('/api/overview', headers=_says(sign)).status_code == 200  # the control
+    assert web.get('/api/overview', headers=_says(sign, exp=None)).status_code == 401
+
+
+@pytest.mark.parametrize('end', ['soon', [], {}, True, '1900000000'])
+def test_an_end_that_is_no_number_is_no_sign_in(
+    access: tuple[TestClient, Any, list[int]], end: object
+) -> None:
+    web, sign, _ = access
+    assert web.get('/api/overview', headers=_says(sign, exp=end)).status_code == 401
+
+
+def _says(sign: Any, **other: object) -> dict[str, str]:
+    return {'Cf-Access-Jwt-Assertion': sign(**other)}

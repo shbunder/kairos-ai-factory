@@ -3,6 +3,15 @@
   "owner": { "name": "Kairos" },
   "metadata": { "description": "Connects Claude Code to your own Kairos factory." },
   "plugins": [
-    { "name": "kairos", "source": "./plugin", "description": "Tickets, documents and sessions from your own Kairos factory, and a skill that brings a project in." }
+    {
+      "name": "kairos",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/shbunder/kairos-ai-factory.git",
+        "path": "plugin",
+        "sha": "e9932744a6143766d929b08cc4f4098599e47b14"
+      },
+      "description": "Tickets, documents and sessions from your own Kairos factory, and a skill that brings a project in."
+    }
   ]
 }

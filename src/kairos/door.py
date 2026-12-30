@@ -15,6 +15,7 @@ import http.client
 import secrets
 import threading
 import time
+from dataclasses import replace
 from typing import Any
 
 import jwt
@@ -56,11 +57,12 @@ class Door:
     def _sign(self, text: str) -> str:
         return hmac.new(self._secret, text.encode(), hashlib.sha256).hexdigest()
 
-    def _good_cookie(self, value: str) -> bool:
+    def _key_of(self, value: str) -> str:
+        """The id of the key a cookie was given for; nothing when either is not good any more."""
         told, _, sign = value.rpartition('.')
         until, _, key = told.partition('.')
         signed = hmac.compare_digest(sign.encode(), self._sign(told).encode())
-        return signed and int(until) > time.time() and still_good(self.store, key)
+        return key if signed and int(until) > time.time() and still_good(self.store, key) else ''
 
     def sign_in(self, key: str) -> str:
         """A cookie for the owner's key. After ten wrong keys in a minute, nobody gets in for a while."""
@@ -97,10 +99,14 @@ class Door:
         try:
             key = self._access_key(team, str(jwt.get_unverified_header(token).get('kid')))
             told = jwt.decode(
-                token, key, algorithms=['RS256'], audience=self.settings.access_audience, issuer=team
-            )
+                token, key, algorithms=['RS256'], audience=self.settings.access_audience, issuer=team,
+                options={'require': ['exp']},
+            )  # fmt: skip
         except jwt.PyJWTError:
             return ''
+        end = told.get('exp')
+        if isinstance(end, bool) or not isinstance(end, int | float):
+            return ''  # an end that is not a number: nobody can say when this sign-in stops
         return one_spelling(str(told.get('email') or ''))
 
     def who(self, request: Request) -> Who:
@@ -123,8 +129,8 @@ class Door:
         return who
 
     def _browser(self, request: Request) -> Who:
-        if self._good_cookie(request.cookies.get(COOKIE, '')):
-            return OWNER
+        if key := self._key_of(request.cookies.get(COOKIE, '')):
+            return replace(OWNER, key=key)
         token = request.headers.get('cf-access-jwt-assertion', '')
         address = self._through_access(token) if self.settings.access and token else ''
         if not address:

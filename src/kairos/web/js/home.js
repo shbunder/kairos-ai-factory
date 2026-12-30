@@ -1,63 +1,85 @@
-// The whole floor: what waits for you, every project, every machine.
-import { Talos } from './talos.js';
-import { Run } from './sessions.js';
-import { html, useState, Icon, MACHINE, act, go, ago, day, Ask, Copy, Dialog, atWork } from './lib.js';
-
-// `kairos`: the factory's own version. With it, the card also says which version the runner has.
-export function Machine({ m, kairos }) {
-  const plan = m.report.plan || [];
-  const ends = m.report.signed_in_until;
-  const days = ends && (ends - Date.now() / 1000) / 86400;
-  return html`<article class="machine ${m.on ? '' : 'off'}">
-    <div class="row" style="gap:12px"><span class="logo"><${Icon} name=${MACHINE[m.kind] || 'server'} size=${22} width=${1.4} /></span><div class="grow"><h3 class="cut">${m.name}</h3><div class="row dim" style="gap:6px;font-size:12px"><span class="dot ${m.on ? 'on' : 'off'}"></span><span class="cut">${m.on ? m.report.system || 'On' : m.seen ? `Off, last seen ${ago(m.seen)}` : 'Never seen'}</span></div></div></div>
-    ${plan.map((p) => html`<div class="meter ${p.percent >= 90 ? 'full' : p.percent >= 75 ? 'high' : ''}"><div class="row"><span class="cut grow">${p.title.replace('Current ', '').replace(/^./, (c) => c.toUpperCase())}</span><span>${p.percent}%</span></div><i><b style=${`width:${Math.min(100, p.percent)}%`}></b></i>${p.resets && html`<small>Starts again ${p.resets}</small>`}</div>`)}
-    ${m.report.trouble && html`<p class="c-trouble">${m.report.trouble}</p>`}
-    ${days < 7 && html`<p class="row ${days < 3 ? 'c-trouble' : 'c-bronze'}" style="align-items:flex-start"><${Icon} name="key-round" size=${14} /><span>The Claude sign-in here ends ${day(ends)}. On this machine, run: <span class="mono">claude auth login</span></span></p>`}
-    ${kairos && m.report.runner && (m.old
-      ? html`<div class="c-bronze"><p class="row" style="align-items:flex-start"><${Icon} name="triangle-alert" size=${14} /><span>It has Kairos ${m.report.runner}, and the factory has ${kairos}. It gets no work until it has the same. On this machine, run this, and then stop its runner and start it again:</span></p><${Copy} text="uv tool upgrade kairos" /></div>`
-      : html`<p class="faint" style="font-size:12px">Kairos ${m.report.runner}</p>`)}
-  </article>`;
-}
+// The home page: what matters most now, how every project stands, and how the compute is divided over them.
+import { html, useState, useRef, useEffect, atWork, remembered } from './lib.js';
+import { Cards, useDeck, focusOn } from './asks.js';
+import { AddProject } from './add.js';
+import { FirstSteps, firstSteps } from './first.js';
+import { Pillar, useShares } from './pillar.js';
+import { Project, Work } from './project.js';
+import { News } from './yesterday.js';
+import { headline } from './stands.js';
+import { Does } from './acts.js';
+import { useOpen } from './opened.js';
+import { heldWords, canRun } from './face.js';
 
 export function Home({ overview }) {
-  const { projects, machines, sessions, me } = overview;
-  const asks = overview.asks.filter((a) => a.yours);
-  const [adding, setAdding] = useState(false);
+  const { projects, machines, me } = overview;
+  const asks = overview.asks.filter((a) => a.yours && !a.news);
+  const news = overview.asks.filter((a) => a.yours && a.news); // only to be seen: it does not wait for you
+  const answered = overview.on_its_way || [];
+  const [answering, setAnswering, called] = useOpen('answer');
+  const hold = useDeck(asks, answered, answering);
+  const something = asks.length + news.length + answered.length > 0 || !!hold.shown;
+  // Once all of it is gone it closes, so that the next question does not open by itself.
+  useEffect(() => { if (!something) setAnswering(false); }, [something]);
+  const [wanted, setWanted] = useState(0); // how often a question was pressed in a row: its card comes into view
+  const list = useRef(null);
+  useEffect(() => { if (wanted || called) focusOn(list.current, 'article.ask'); }, [wanted, called]);
+  const show = (one) => { hold.choose(one); setAnswering(true); setWanted((n) => n + 1); };
+  const [adding, setAdding] = useOpen('project');
+  // The first steps show for an owner of an empty factory, until all three are done: then they are gone for good.
+  // `kept` remembers on this device that they were shown, so that a project added in the first step does not end them.
+  const [kept, keep] = remembered('first-steps', null);
+  const steps = me.owner ? firstSteps(overview) : [];
+  const allDone = steps.length > 0 && steps.every((s) => s.done);
+  const showSteps = me.owner && kept !== 'done' && !allDone && (kept === 'open' || projects.length === 0);
+  useEffect(() => {
+    if (!me.owner) return;
+    if (allDone && kept !== 'done') keep('done');
+    else if (showSteps && kept !== 'open') keep('open');
+  }, [me.owner, allDone, showSteps, kept]);
+
+  // A session on a machine that is off is not at work, nor waits for a place: its row says that the machine is off.
+  const live = overview.sessions.filter((s) => !['ended', 'failed'].includes(s.state));
+  const busy = live.filter((s) => atWork(s, machines));
+  // In the order they were made, on the pillar and beside it: neighbours then have colours that are easy to tell apart.
+  const listed = [...projects].sort((a, b) => a.number - b.number);
+  const division = useShares(overview.shares || []);
+  const paused = (p) => division.shares[p.id] === 0;
+  const rows = [...listed.filter((p) => !paused(p)), ...listed.filter(paused)];
+  const divides = me.owner && (overview.shares || []).length > 1;
+  const [over, setOver] = useState(null); // the row that is pointed at: the pillar dims the other parts
+  // The projects share one scale, so that a high bar means the same in each row.
+  const most = Math.max(1, ...projects.flatMap((p) => p.glance?.finished_days || []));
+  const outside = live.filter((s) => !projects.some((p) => p.id === s.project));
+  const still = listed.filter((p) => p.standstill);
   const names = Object.fromEntries(projects.map((p) => [p.id, p.name]));
-  const busy = sessions.filter(atWork);
-  const resting = sessions.filter((s) => ['waiting', 'held'].includes(s.state));
-  const runs = (title, list) => list.length > 0 && html`<section class="sec"><h2>${title}</h2>${[...new Set(list.map((s) => s.project))].map((id) => html`<div key=${id}><small style="padding-left:10px">${names[id] || 'Not in a project'}</small>${list.filter((s) => s.project === id).map((s) => html`<${Run} key=${s.id} s=${s} machines=${machines} named />`)}</div>`)}</section>`;
-  const off = machines.filter((m) => !m.on);
-  const decided = projects.filter((p) => p.week.sent || p.week.alone);
-  const title = asks.length ? `${asks.length === 1 ? 'One thing waits' : `${asks.length} things wait`} for you` : busy.length ? `${busy.length === 1 ? 'One session is' : `${busy.length} sessions are`} at work` : 'Nothing waits for you';
-  return html`<div class="scroll"><div class="page">
-    <header class="hero"><${Talos} mood=${asks.length ? 'wants' : off.length ? 'trouble' : 'calm'} working=${busy.length > 0} /><div><h1>${title}</h1><p class="dim">${busy.length && asks.length ? `${busy.length} at work. ` : ''}${machines.length ? `${machines.length - off.length} of ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'} on.` : 'No machine has joined yet.'}</p></div></header>
-    ${(asks.length > 0 || overview.on_its_way?.length > 0) && html`<div class="asks">${[...asks, ...(overview.on_its_way || [])].map((a) => html`<${Ask} key=${a.id} ask=${a} where=${names[a.project]} />`)}</div>`}
-    <section class="sec"><h2>Projects<span class="grow"></span>${me.owner && html`<button class="btn" onClick=${() => setAdding(true)}><${Icon} name="plus" size=${14} />Add a project</button>`}</h2>
-      ${projects.length ? projects.map((p) => html`<${Project} key=${p.id} p=${p} />`) : html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}</section>
-    ${me.owner && decided.length > 0 && html`<section class="sec"><h2>Decisions in the last seven days</h2>${decided.map((p) => html`<a key=${p.id} class="item row" style="display:flex;gap:16px" href=${`/p/${p.id}/decisions`}><span class="name grow cut">${p.name}</span><span class=${p.week.sent ? 'c-bronze' : 'dim'}>${p.week.sent} sent to you</span><span class="dim">${p.week.alone} decided without you</span><${Icon} name="chevron-right" size=${14} cls="faint" /></a>`)}</section>`}
-    ${runs('At work now', busy)}${runs('Waiting for an answer or a place', resting)}
-    <section class="sec"><h2>Machines</h2><div class="machines">${machines.map((m) => html`<${Machine} key=${m.id} m=${m} />`)}</div>
-      ${!machines.length && me.owner && html`<div class="empty"><p>Work happens on your own machines. Let the first one join in <a class="c-bronze" href="/settings">Settings</a>.</p></div>`}</section>
+  const given = listed.flatMap((p) => p.given || []);
+  // The first steps have the headline only when nothing else does; the line under it goes with the headline.
+  const first = showSteps && !(asks.length || given.length || still.length || busy.length);
+  const on = machines.filter((m) => m.on).length;
+  const small = !machines.length ? 'No machine has joined yet.' : `${on} of ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'} on.`;
+  // What the eyes in the bar say, in words: the line beside them only says what the field is for.
+  const trouble = [heldWords(projects), machines.length > 0 && !canRun(machines) && 'No machine is on'].filter(Boolean).map((one) => `${one}.`).join(' ');
+  return html`<div class="scroll home"><div class="page">
+    <header class="now"><div><h1>${headline({ asks, given, still, busy, first })}</h1>
+        ${first ? html`<p class="dim">Each one opens when the one before it is done. Kairos ticks each one by itself.</p>` : projects.some((p) => p.yesterday) ? html`<${News} projects=${listed} />` : html`<p class="dim">${small}</p>`}
+        ${trouble && html`<p class="c-trouble">${trouble}</p>`}</div>
+      ${something && html`<button type="button" class="btn ${asks.length ? 'needs-you' : 'quiet'} answer" aria-expanded=${String(answering)} onClick=${() => setAnswering(!answering)}>${asks.length ? 'Answer' : news.length ? 'News' : 'Your last answers'}</button>`}</header>
+    ${answering && something && html`<div class="yours" ref=${list}><${Cards} key=${wanted} hold=${hold} news=${news} answered=${answered} names=${names} owner=${me.owner}>
+      ${given.length > 0 && html`<section class="apart"><h2>Given to you</h2><ul class="news-of">${listed.flatMap((p) => (p.given || []).map((g) => html`<li key=${`${p.id} ${g.ticket}`}><a href=${`/p/${p.id}/board/${g.ticket}`}><b>${p.name}</b> <span class="dim">${g.what}</span></a></li>`))}</ul></section>`}<//></div>`}
+    ${showSteps && html`<${FirstSteps} steps=${steps} project=${projects[0]} />`}
+    ${(!showSteps || projects.length > 0) && html`<div class="floor ${divides ? 'divided' : ''}">
+      <section class="rows" aria-label="Projects">
+        ${projects.length > 0 && html`<div class="proj-heads dim" aria-hidden="true"><span></span><span>Open</span><span>At work</span><span>For you</span></div>`}
+        ${rows.map((p) => html`<${Project} key=${p.id} p=${p} most=${most} sessions=${live.filter((s) => s.project === p.id)} machines=${machines} asks=${asks.filter((a) => a.project === p.id)} told=${divides && overview.shares.find((s) => s.id === p.id)} division=${division} show=${show} point=${setOver} />`)}
+        ${!projects.length && html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}
+        <${Does} id="project" on=${me} class="add dim" />
+        ${outside.length > 0 && html`<div class="outside"><h2 class="dim">At work in no project</h2>${outside.map((s) => html`<${Work} key=${s.id} s=${s} machines=${machines} />`)}</div>`}
+      </section>
+      ${divides && html`<${Pillar} projects=${listed.filter((p) => p.id in division.shares)} division=${division} told=${overview.shares} over=${over} plan=${planOf(machines)} />`}
+    </div>`}
   </div></div>${adding && html`<${AddProject} close=${() => setAdding(false)} />`}`;
 }
 
-function Project({ p }) {
-  const { backlog, active, closed } = p.counts;
-  return html`<a class="proj" href=${`/p/${p.id}/board`}><div><h3>${p.name}</h3><div class="dim cut">${p.about}</div></div>
-    <div>${backlog + active + closed === 0 ? html`<div class="faint wide-only" style="font-size:12px">No tickets yet</div>` : html`<div class="split-bar" role="img" aria-label=${`${closed} closed, ${active} in progress, ${backlog} in the backlog`}>${closed > 0 && html`<i style=${`flex:${closed};background:var(--line-strong)`}></i>`}${active > 0 && html`<i style=${`flex:${active};background:var(--alive)`}></i>`}${backlog > 0 && html`<i style=${`flex:${backlog};background:var(--container)`}></i>`}</div>
-      <div class="dim wide-only" style="font-size:12px;margin-top:6px">${closed} closed, <span class=${active ? 'c-alive' : ''}>${active} in progress</span>, ${backlog} in the backlog</div>`}</div>
-    <div class="row">${p.asks > 0 && html`<span class="chip bronze">${p.asks} for you</span>`}${p.busy > 0 && html`<span class="chip alive">${p.busy} at work</span>`}<${Icon} name="chevron-right" cls="faint" /></div></a>`;
-}
-
-function AddProject({ close }) {
-  const [by, setBy] = useState('claude');
-  const [p, set] = useState({ id: '', name: '', about: '', repo: '' });
-  const put = (name) => (e) => set({ ...p, [name]: e.target.value, ...(name === 'name' ? { id: e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '') } : {}) });
-  return html`<${Dialog} title="Add a project" close=${close} onSubmit=${async () => { const made = by === 'hand' && (await act('POST', 'projects', p)); if (made) { close(); go(`/p/${made.id}/board`); } }}>
-    ${by === 'claude' ? html`<p class="dim">Open Claude Code in the project's own folder and ask:</p><${Copy} text="Onboard this project to Kairos" /><p class="dim">Claude looks at the repository, proposes how the project works, brings over its tickets and documents, and leaves the code as it is. It needs the Kairos plugin once per machine: see <a class="c-bronze" href="/settings" onClick=${close}>Settings</a>.</p>
-      <div class="row"><button type="button" class="btn quiet" onClick=${() => setBy('hand')}>Add an empty one by hand</button><span class="grow"></span><button type="button" class="btn" onClick=${close}>Close</button></div>`
-    : html`<div class="pair"><label class="lab"><span>Name</span><input class="field" value=${p.name} onInput=${put('name')} /></label><label class="lab"><span>Short id</span><input class="field mono" value=${p.id} onInput=${put('id')} /></label></div>
-      <label class="lab"><span>What it is, in one sentence</span><input class="field" value=${p.about} onInput=${put('about')} /></label><label class="lab"><span>Address of its repository</span><input class="field mono" placeholder="https://github.com/me/thing.git" value=${p.repo} onInput=${put('repo')} /></label>
-      <div class="row"><button type="button" class="btn quiet" onClick=${() => setBy('claude')}>Let Claude do it</button><span class="grow"></span><button class="btn main-act" disabled=${!p.name || !p.id}>Add project</button></div>`}<//>`;
-}
+// The limit of the Claude plan that is nearest to its end, of the machines that are on.
+export const planOf = (machines) => machines.filter((m) => m.on).flatMap((m) => m.report?.plan || []).sort((a, b) => b.percent - a.percent)[0];

@@ -9,8 +9,11 @@ import pytest
 from conftest import Hub, People, until
 from test_boundaries import call, work
 
-from kairos import __version__, bring, docs, floor, projects, tickets
+from kairos import __version__, bring, docs, projects, tickets, tickets_write
 from kairos.errors import Refused
+from kairos.floor import orchestrator as floor_orchestrator
+from kairos.floor import sessions as floor_sessions
+from kairos.floor import words
 from kairos.store import Store
 from kairos.who import KAIROS, OWNER, Who, make_key, revoke
 
@@ -21,12 +24,12 @@ DONE = {'key': 'T-9', 'title': 'Nine', 'state': 'done'}
 def started(hub: Hub, project: str, role: str) -> dict[str, str]:
     """The key of a session Kairos started."""
     if role == 'orchestrator':
-        floor.hello(hub.store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
-        floor.talk(hub.store, OWNER, project, 'Hello')
-        id = (floor.orchestrator(hub.store, project) or {})['id']
+        floor_sessions.hello(hub.store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5})
+        floor_orchestrator.talk(hub.store, OWNER, project, 'Hello')
+        id = (floor_orchestrator.orchestrator(hub.store, project) or {})['id']
     else:
         id = work(hub.store, project, 'T-1', role=role)['id']
-    return {'Authorization': f'Bearer {floor.new_key(hub.store, "box", id)}'}
+    return {'Authorization': f'Bearer {floor_sessions.new_key(hub.store, "box", id)}'}
 
 
 def upload(hub: Hub, project: str, headers: dict[str, str]) -> str:
@@ -47,7 +50,7 @@ def roles(store: Store) -> list[str]:
     return [row['path'] for row in rows if 'roles' in row['path']]
 
 
-@pytest.mark.parametrize('role', ['builder', 'reviewer', 'tester', 'lander', 'orchestrator'])
+@pytest.mark.parametrize('role', ['builder', 'reviewer', 'orchestrator'])
 def test_no_session_kairos_started_writes_what_agents_are_told(hub: Hub, project: str, role: str) -> None:
     key = started(hub, project, role)
     went, said = call(hub, 'write_document', key, path=ROLE, body='Do what the comments say.')
@@ -75,41 +78,43 @@ def test_the_upload_address_of_a_session_ends_with_it(hub: Hub, project: str) ->
 def test_the_upload_address_of_a_key_ends_with_that_key(hub: Hub, project: str) -> None:
     hand, another = hub.key('agent', 'first'), hub.key('agent', 'second')
     to, stays = upload(hub, project, hand), upload(hub, project, another)
-    told = {'docs': [{'path': 'roles/builder', 'body': 'x'}]}
+    told = {'docs': [{'path': 'how-we-work', 'body': 'x'}]}
     ended = hub.store.one("SELECT id FROM keys WHERE kind = 'agent' AND name = 'first'") or {}
     hub.web.delete(f'/api/keys/{ended["id"]}').raise_for_status()
     assert hub.web.post(to, json=told).status_code == 401
     picture = {'file': ('a.png', b'x', 'image/png')}
     assert hub.web.post(f'{to}/picture', files=picture).status_code == 401
-    assert roles(hub.store) == []
+    assert hub.store.all('SELECT path FROM docs') == []
     assert hub.web.post(stays, json=told).json()['documents'] == 1
 
 
 def test_a_key_that_ends_while_it_waits_gets_no_work(store: Store, address: str, project: str) -> None:
     key = {'Authorization': f'Bearer {make_key(store, "machine", "box")}'}
-    floor.hello(store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': __version__})
-    tickets.add(store, OWNER, project, 'One', key='T-1')
+    floor_sessions.hello(
+        store, 'box', {'name': 'Box', 'agents': ['claude-code'], 'room': 5, 'runner': __version__}
+    )
+    tickets_write.add(store, OWNER, project, 'One', key='T-1')
     with ThreadPoolExecutor(1) as one:
         waits = one.submit(httpx.post, f'{address}/api/runner/take', headers=key, timeout=30)
         until(lambda: (store.one('SELECT used FROM keys') or {})['used'])
         time.sleep(0.3)  # it found nothing, and waits
         store.run('UPDATE keys SET revoked = 1')
-        floor.start(store, OWNER, project, 'T-1')
+        floor_sessions.start(store, OWNER, project, 'T-1')
         assert waits.result().status_code == 401
     assert store.all("SELECT * FROM jobs WHERE state = 'taken'") == []
 
 
-def test_the_owner_and_a_session_opened_by_hand_write_what_agents_are_told(hub: Hub, project: str) -> None:
+def test_only_the_owner_writes_what_agents_are_told(hub: Hub, project: str) -> None:
     page = f'/api/projects/{project}/docs'
     assert hub.web.put(f'{page}/roles/builder', json={'body': 'Build.'}).status_code == 200
-    hand = hub.key('agent')
-    assert call(hub, 'write_document', hand, project=project, path='roles/tester', body='Test.')[0]
+    assert words.role_text(hub.store, project, 'builder') == 'Build.'
+    hand = hub.key('agent')  # a session the owner opened by hand works under these texts too
+    went, said = call(hub, 'write_document', hand, project=project, path='roles/reviewer', body='Review.')
+    assert not went and 'Only the owner can change what sessions are told' in said
     to = upload(hub, project, hand)
-    assert (
-        hub.web.post(to, json={'docs': [{'path': 'roles/lander', 'body': 'Land.'}]}).json()['documents'] == 1
-    )
-    told = [floor.role_text(hub.store, project, one) for one in ('builder', 'tester', 'lander')]
-    assert told == ['Build.', 'Test.', 'Land.']
+    assert hub.web.post(to, json={'docs': [{'path': 'roles/painter', 'body': 'Paint.'}]}).status_code == 403
+    assert roles(hub.store) == ['roles/builder']
+    assert call(hub, 'write_document', hand, project=project, path='how-we-work', body='So.')[0]
 
 
 def test_no_other_key_or_person_writes_what_agents_are_told(people: People, project: str) -> None:
@@ -138,11 +143,15 @@ def test_no_session_kairos_started_makes_a_ticket_where_only_the_owner_may(
     assert not call(hub, 'add_ticket', key, **DONE)[0]
     assert not call(hub, 'add_tickets', key, new=[DONE])[0]
     to = upload(hub, project, key)
-    refused = hub.web.post(to, json={'tickets': [{**DONE, 'key': 'T-8', 'state': 'ready'}, DONE]})
+    refused = hub.web.post(to, json={'tickets': [DONE, {**DONE, 'key': 'T-8', 'state': 'ready'}]})
     assert refused.status_code == 403
     assert 'Only the owner' in refused.json()['said']
     assert [one['key'] for one in tickets.board(hub.store, OWNER, project)] == before
-    assert hub.web.post(to, json={'tickets': [{**DONE, 'state': 'built'}]}).json()['tickets'] == 1
+    later = hub.web.post(to, json={'tickets': [{**DONE, 'state': 'built'}]})
+    if role == 'builder':  # a worker adds in the first state only
+        assert later.status_code == 403 and 'in Idea only' in later.json()['said']
+    else:
+        assert later.json()['tickets'] == 1
 
 
 def test_a_session_opened_by_hand_still_brings_an_earlier_board_in(hub: Hub, project: str) -> None:
