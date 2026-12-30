@@ -44,14 +44,21 @@ def backdate(store: Store, id: str) -> None:
     store.run('UPDATE sessions SET updated = ? WHERE id = ?', now() - 10 * 86400.0, id)
 
 
+def breaks_off_twice(store: Store) -> None:
+    """The builder of T-1 ends without a result, and so does the one Kairos starts after it."""
+    for _ in range(2):
+        id, _ = working_session(store)
+        floor_sessions.end(store, id, 'ended')
+        backdate(store, id)
+
+
 def test_a_ticket_only_the_orchestrator_starts_again_is_named_and_wakes_it(
     store: Store, project: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     box(store)
     add(store, 'T-1')
     on(store)
-    id, _ = working_session(store)
-    floor_sessions.end(store, id, 'ended')  # it stopped and did not hand on
+    breaks_off_twice(store)
     assert floor_orchestrator.wake(store) == ['thing']  # the news of that end was told once
     orchestrator = floor_orchestrator.orchestrator(store, 'thing')
     floor_sessions.heard(store, 'box', orchestrator['id'], {'state': 'idle'})
@@ -61,7 +68,7 @@ def test_a_ticket_only_the_orchestrator_starts_again_is_named_and_wakes_it(
     floor_board.tell_stuck(store)  # the reason stands, and nobody was named for it
     floor_board.tell_stuck(store)
     (said,) = kinds(store, 'stuck')
-    assert said['ticket'] == 'T-1' and 'did not hand it on' in said['text']
+    assert said['ticket'] == 'T-1' and 'could not run 2 times' in said['text']
     assert floor_orchestrator.wake(store) == ['thing']  # named in the round, and it is woken
 
 
@@ -69,8 +76,7 @@ def test_the_reason_coming_back_is_named_again(store: Store, project: str) -> No
     box(store)
     add(store, 'T-1')
     on(store)
-    id, _ = working_session(store)
-    floor_sessions.end(store, id, 'ended')
+    breaks_off_twice(store)
     floor_board.tell_stuck(store)
     assert len(kinds(store, 'stuck')) == 1
     floor_sessions.start(store, OWNER, 'thing', 'T-1')  # the owner starts it: the reason is gone
@@ -114,13 +120,17 @@ def newest_session(store: Store) -> str:
     ]
 
 
-def test_a_failure_after_the_agent_spoke_still_counts_as_the_last_session(store: Store, project: str) -> None:
+def test_a_failure_after_the_agent_spoke_is_followed_by_one_more_only(store: Store, project: str) -> None:
     box(store)
     add(store, 'T-1')
     on(store)
-    reviewer = reviewer_on_built(store)
-    store.set('sessions', {'id': reviewer}, said='I read the branch and it does not build')
-    floor_sessions.end(store, reviewer, 'failed', 'It stopped', reason='other')
+    reviewer_on_built(store)
+    for starts in (['thing/T-1'], []):
+        reviewer = newest_session(store)
+        store.set('sessions', {'id': reviewer}, said='I read the branch and it does not build')
+        floor_sessions.end(store, reviewer, 'failed', 'It stopped', reason='other')
+        backdate(store, reviewer)
+        assert rounds(store, 1) == starts
     assert rounds(store, 2) == []
     assert why(store, 'T-1')['rule'] == 'left'
 

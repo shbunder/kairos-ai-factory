@@ -407,7 +407,14 @@ def state_full(store: Store, project: str, settings: Row, state: str, key: str =
         key,
     )
     # One that waits for a person's yes takes nobody's place: that can last for days (KAI-378).
-    here = [row for row in here if (projects.step_at(settings, row)[1] or {}).get('kind') != 'person']
+    # Nor does one whose session waits for an answer (KAI-418). Once it is answered the ticket counts again,
+    # and its session goes on whether there is room or not: this is asked only of what enters.
+    waits = _waits_for_an_answer(store, project)
+    here = [
+        row
+        for row in here
+        if (projects.step_at(settings, row)[1] or {}).get('kind') != 'person' and row['key'] not in waits
+    ]
     if len(here) < most:
         return ''
     title = next(s['title'] for s in settings['states'] if s['id'] == state)
@@ -420,6 +427,18 @@ def state_full(store: Store, project: str, settings: Row, state: str, key: str =
             ' to move on before another one enters.'
         )
     return f'{title} is full: at most {most}, now {now_in}. One of them has to move on first.'
+
+
+def _waits_for_an_answer(store: Store, project: str) -> set[str]:
+    """The tickets whose session can do nothing until somebody answers what it asked. One that asked and works
+    on is not here, nor one that waits for something else, such as word of its work outside its machine."""
+    rows = store.all(
+        "SELECT t.key FROM tickets t JOIN sessions s ON s.id = t.session AND s.state = 'waiting'"
+        ' WHERE t.project = ? AND EXISTS'
+        ' (SELECT 1 FROM asks a WHERE a.session = s.id AND a.answered IS NULL)',
+        project,
+    )
+    return {row['key'] for row in rows}
 
 
 def _is_somebody(who: Who) -> bool:

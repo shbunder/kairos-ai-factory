@@ -23,18 +23,70 @@ LINKS: Row = {
 }
 
 
+ORDER = 'SELECT id, position FROM screens WHERE project = ? ORDER BY position, id'
+
+
 def every(store: Store, who: Who, project: str) -> list[Row]:
-    """In the order they were made. `updated`: when the page last changed, or what was added to it."""
+    """In the order the owner gave them; a new one comes last. `updated`: when the page last changed, or what
+    was added to it. `ticket`: the ticket it was made for, or '' when it is there to stay. `finished`: that
+    ticket is done or dropped and the owner did not put the page back, so it stands under *Of finished
+    tickets*. That follows from the ticket each time, so a ticket that opens again brings its page back."""
     who.may_use(project)
     projects.get(store, project)
     brought = store.all(
-        'SELECT id, title, kind, settings, MAX(updated, COALESCE((SELECT MAX(at) FROM screen_entries e'
-        ' WHERE e.project = s.project AND e.screen = s.id), 0)) AS updated'
-        ' FROM screens s WHERE project = ? AND id != ? AND removed = 0 ORDER BY position',
+        'SELECT s.id, s.title, s.kind, s.settings, s.ticket, s.stays,'
+        ' MAX(s.updated, COALESCE((SELECT MAX(at) FROM screen_entries e'
+        ' WHERE e.project = s.project AND e.screen = s.id), 0)) AS updated,'
+        " (s.stays = 0 AND COALESCE(t.state IN ('done', 'dropped'), 0)) AS finished"
+        ' FROM screens s LEFT JOIN tickets t ON t.project = s.project AND t.key = s.ticket'
+        ' WHERE s.project = ? AND s.id != ? AND s.removed = 0 ORDER BY s.position, s.id',
         project,
         LINKS['id'],
     )
-    return [LINKS, *brought]
+    return [
+        LINKS,
+        *({**one, 'stays': bool(one['stays']), 'finished': bool(one['finished'])} for one in brought),
+    ]
+
+
+def move(store: Store, who: Who, project: str, id: str, before: str = '') -> None:
+    """Puts one page in front of another, or last with no `before`. Only that page moves, so two people who
+    move pages at the same moment both keep what they did, and a page added meanwhile stays where it is."""
+    who.may_change(project)
+    with store.change():
+        get(store, who, project, id)
+        if before == id:
+            return
+        if before:
+            get(store, who, project, before)
+        place = _between(store, project, id, before)
+        if place is None:  # no number lies between them any more: number them all again, in their order
+            ids = [one['id'] for one in store.all(ORDER, project)]
+            for n, one in enumerate(ids):
+                store.set('screens', {'project': project, 'id': one}, position=n + 1)
+            place = _between(store, project, id, before)
+        store.set('screens', {'project': project, 'id': id}, position=place)
+    store.tell(project, 'screens')
+
+
+def _between(store: Store, project: str, id: str, before: str) -> float | None:
+    others = [one for one in store.all(ORDER, project) if one['id'] != id]
+    if not before:
+        return (others[-1]['position'] if others else 0) + 1
+    at = next(n for n, one in enumerate(others) if one['id'] == before)
+    after = others[at]['position']
+    ahead = others[at - 1]['position'] if at else after - 2
+    place = (ahead + after) / 2
+    return place if ahead < place < after else None
+
+
+def keep(store: Store, who: Who, project: str, id: str, stays: bool) -> None:
+    """The owner puts a page of a finished ticket back in the bar, or lets it step back again."""
+    who.may_change(project)
+    with store.change():
+        get(store, who, project, id)
+        store.set('screens', {'project': project, 'id': id}, stays=int(stays))
+    store.tell(project, 'screens')
 
 
 def find(store: Store, who: Who, words: str, project: str = '') -> list[Row]:
@@ -79,8 +131,11 @@ def save(
     title: str,
     content: str | Row,
     settings: Row | None = None,
+    ticket: str | None = None,
 ) -> Row:
-    """Without `settings` it keeps those it has. One that was removed is back, with what was on it."""
+    """Without `settings` it keeps those it has. One that was removed is back, with what was on it.
+    `ticket`: the key of the ticket it is made for, '' for one that is there to stay; without it, it keeps
+    what it had."""
     who.may_change(project)
     project_settings = projects.get(store, project)['settings']
     if not re.fullmatch(r'[a-z][a-z0-9-]{0,39}', id):
@@ -88,8 +143,13 @@ def save(
     if id == LINKS['id']:
         raise Refused('Every project has the screen links already. Add an entry to it.')
     last = store.one('SELECT MAX(position) AS p FROM screens WHERE project = ?', project)
-    before = store.one('SELECT position, settings FROM screens WHERE project = ? AND id = ?', project, id)
+    before = store.one(
+        'SELECT position, settings, ticket FROM screens WHERE project = ? AND id = ?', project, id
+    )
     settings = (before['settings'] if before else {}) if settings is None else settings
+    ticket = (before['ticket'] if before else '') if ticket is None else ticket.strip()
+    if ticket and not store.one('SELECT key FROM tickets WHERE project = ? AND key = ?', project, ticket):
+        raise missing(f'The ticket {ticket}')
     _check_keeper(project_settings, settings)
     content = sdk.read(content)
     for file in sdk.files(content):
@@ -103,6 +163,7 @@ def save(
         kind=PANELS,
         settings=settings,
         content=content,
+        ticket=ticket,
         position=before['position'] if before else ((last or {})['p'] or 0) + 1,
         updated=now(),
         removed=0,
