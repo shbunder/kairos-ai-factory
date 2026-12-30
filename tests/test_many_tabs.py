@@ -25,7 +25,7 @@ pytestmark = needs_chromium
 PAGES = {
     '/': 'Thing',
     '/p/thing': 'Bread',
-    '/p/thing/sessions': 'Nobody is at work now',
+    '/p/thing/sessions': 'Nothing is at work',
     '/p/thing/docs/plan': 'Bake at dawn',
     '/p/thing/docs/oven': 'Hot stones',
     '/p/thing/history': 'nothing finished',

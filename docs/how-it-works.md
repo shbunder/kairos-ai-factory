@@ -334,6 +334,10 @@ once it waits for nothing.
   in it, so its builder starts, before that of a ready ticket (`enters` in `src/kairos/tickets.py`). A ticket whose
   session waits for the answer to its question does not count (`state_full`), as that can last for days. Once it is
   answered it counts again, and its session goes on, also when the state is full by then.
+- The most sessions one agent has at once is its `at_once`, any number by default. A session that waits for the answer
+  to its question does not count here either (`_agent_full` in `src/kairos/floor/scene.py`). Once it is answered it
+  counts again and goes on, also when the agent is at its limit by then. The places of a machine are counted on their
+  own.
 - A reserve on the Claude plan (`reserve`). At 75% of the plan, reviews and landings go before new builds; at 90%,
   nothing starts by itself and no orchestrator is woken (`src/kairos/floor/rules.py`).
 

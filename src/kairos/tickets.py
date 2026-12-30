@@ -429,13 +429,19 @@ def state_full(store: Store, project: str, settings: Row, state: str, key: str =
     return f'{title} is full: at most {most}, now {now_in}. One of them has to move on first.'
 
 
+# Whether session `s` can do nothing until somebody answers what it asked. Not one that asked and works on,
+# nor one that waits for something else, such as word of its work outside its machine. The limit of a state
+# and that of an agent (`_agent_full` in floor/scene.py) both leave such a session out.
+WAITS_FOR_AN_ANSWER = (
+    "(s.state = 'waiting' AND EXISTS (SELECT 1 FROM asks a WHERE a.session = s.id AND a.answered IS NULL))"
+)
+
+
 def _waits_for_an_answer(store: Store, project: str) -> set[str]:
-    """The tickets whose session can do nothing until somebody answers what it asked. One that asked and works
-    on is not here, nor one that waits for something else, such as word of its work outside its machine."""
+    """The tickets whose session waits for an answer."""
     rows = store.all(
-        "SELECT t.key FROM tickets t JOIN sessions s ON s.id = t.session AND s.state = 'waiting'"
-        ' WHERE t.project = ? AND EXISTS'
-        ' (SELECT 1 FROM asks a WHERE a.session = s.id AND a.answered IS NULL)',
+        'SELECT t.key FROM tickets t JOIN sessions s ON s.id = t.session'  # noqa: S608 - only our own words
+        f' WHERE t.project = ? AND {WAITS_FOR_AN_ANSWER}',
         project,
     )
     return {row['key'] for row in rows}

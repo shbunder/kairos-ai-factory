@@ -65,6 +65,12 @@ class ClaudeCode:
         'efforts': ['low', 'medium', 'high', 'xhigh', 'max'],
     }
 
+    def __init__(self) -> None:
+        # The steps that ran the tests, by the id their result comes back with: only their result is read for
+        # how many passed or failed, so that a log read by another step is not taken for a test run. One
+        # agent reads all sessions, and ids are unique, so one table serves them all.
+        self._tests: dict[str, None] = {}
+
     def there(self) -> bool:
         return shutil.which('claude') is not None
 
@@ -154,18 +160,43 @@ class ClaudeCode:
             return Heard(answered=[told['ask']])
         if told.get('type') == 'assistant' and not told.get('parent_tool_use_id'):
             message = told.get('message', {})
-            lines = [said for part in message.get('content') or [] if (said := _line(part))]
+            parts = message.get('content') or []
+            lines = [said for part in parts if (said := _line(part))]
+            self._note_tests(parts)
             # Claude Code says itself that it could not reach the model, in such a message.
             mark = str(told.get('uuid') or '')
             took = message.get('model') != '<synthetic>'
             return Heard(lines=lines, took=took, mark=mark)
         if told.get('type') == 'user' and told.get('isReplay') and told.get('uuid'):
             return Heard(read=[told['uuid']])
+        if told.get('type') == 'user' and not told.get('parent_tool_use_id'):
+            content = (told.get('message') or {}).get('content')
+            parts = content if isinstance(content, list) else []
+            outcomes = [
+                said
+                for part in parts
+                if isinstance(part, dict) and (said := _outcome(part, self._tested(part)))
+            ]
+            return Heard(lines=outcomes, mark=str(told.get('uuid') or '')) if outcomes else Heard()
         if told.get('type') == 'result':
             return self._result(told)
         if told.get('type') == claude_window.PLACE:
             return Heard(address=told['address'], seen_as=told['name'])
         return Heard()
+
+    def _note_tests(self, parts: list[Row]) -> None:
+        tests = [part for part in parts if part.get('type') == 'tool_use' and part.get('id')]
+        for part in tests:
+            if _step(part['name'], part.get('input') or {}) == 'test':
+                self._tests[str(part['id'])] = None
+        while len(self._tests) > 1000:  # a result that never came back does not keep its place for ever
+            del self._tests[next(iter(self._tests))]
+
+    def _tested(self, part: Row) -> bool:
+        asked = str(part.get('tool_use_id'))
+        tested = asked in self._tests
+        self._tests.pop(asked, None)
+        return tested
 
     def _result(self, told: Row) -> Heard:
         went_wrong = bool(told.get('is_error'))
@@ -492,8 +523,54 @@ def _line(part: Row) -> Row | None:
         detail = next(
             (given[k] for k in ('command', 'file_path', 'pattern', 'query', 'key') if given.get(k)), ''
         )
-        return {'kind': 'tool', 'text': f'{part["name"]} {detail}'.strip()[:2000]}
+        return {
+            'kind': 'tool',
+            'step': _step(part['name'], given),
+            'text': f'{part["name"]} {detail}'.strip()[:2000],
+        }
     return None
+
+
+# The kind of each step, named for the hub: the page counts them in one line between two sentences ("Looked in
+# 9 files"). A tool not named here is one of the other steps.
+STEPS = {
+    'Read': 'read', 'NotebookRead': 'read',
+    'Grep': 'search', 'Glob': 'search', 'LS': 'search',
+    'Edit': 'change', 'MultiEdit': 'change', 'Write': 'change', 'NotebookEdit': 'change',
+    'WebFetch': 'web', 'WebSearch': 'web',
+    'Task': 'agent', 'Agent': 'agent',
+    'TodoWrite': 'plan',
+}  # fmt: skip
+TESTS = re.compile(
+    r'\b(pytest|make (check|test)|(npm|pnpm|yarn|bun)( run)? test|cargo test|go test|jest|vitest|unittest'
+    r'|tox)\b'
+)
+COUNTED = re.compile(r'\b(\d+) (passed|failed)\b')
+
+
+def _step(name: str, given: Row) -> str:
+    if name == 'Bash':
+        return 'test' if TESTS.search(str(given.get('command') or '')) else 'run'
+    if name.startswith('mcp__kairos__'):
+        return 'kairos'
+    return STEPS.get(name, '')
+
+
+def _outcome(part: Row, tested: bool) -> Row | None:
+    """What the page must not fold away unsaid: a step that failed, and, for a step that ran the tests, how
+    many passed or failed. Anything else a step gave back is left out, as before."""
+    if part.get('type') != 'tool_result':
+        return None
+    given = part.get('content')
+    text = given if isinstance(given, str) else ''
+    if isinstance(given, list):
+        text = '\n'.join(str(one.get('text') or '') for one in given if isinstance(one, dict))
+    counts = {kind: int(n) for n, kind in COUNTED.findall(text)} if tested else {}
+    counted = ', '.join(f'{counts[kind]} {kind}' for kind in ('failed', 'passed') if kind in counts)
+    if part.get('is_error') or counts.get('failed'):
+        first = next((line.strip() for line in text.splitlines() if line.strip()), 'It failed.')
+        return {'kind': 'tool', 'step': 'failed', 'text': (counted or first)[:300]}
+    return {'kind': 'tool', 'step': 'passed', 'text': counted} if counted else None
 
 
 def _plan(text: str) -> list[Row]:
@@ -515,10 +592,12 @@ WINDOWS = {
     'Current week (all models)': ('week', 'the weekly window', 7 * DAY),
     'Current session': ('five_hour', 'the five-hour window', 5 * 3600.0),
 }
-# What a reset reads as: `Dec 25, 2am (UTC)`, `Dec 25 at 3:30am (Europe/Brussels)`, or `6pm`. The month, the
-# day and the zone in brackets are each optional. The zone is an IANA name, or UTC.
+# What a reset reads as: `Dec 25, 2am (UTC)`, `Dec 25 at 3:30am (Europe/Brussels)`, or `6pm`; with a year
+# after the day around New Year: `Jan 1, 2027, 2am (UTC)`, `Jan 1, 2027 at 3am (Europe/Brussels)`. The date,
+# its year and the zone in brackets are each optional. The zone is an IANA name, or UTC.
 RESET = re.compile(
-    r'(?:([A-Za-z]{3}) (\d{1,2}),?(?: at)? )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^()]+)\))?',
+    r'(?:([A-Za-z]{3}) (\d{1,2})(?:, (20\d{2}))?,?(?: at)? )?'
+    r'(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^()]+)\))?',
     re.IGNORECASE,
 )
 
@@ -536,14 +615,14 @@ def _zone(name: str) -> tzinfo | None:
 
 def _when(text: str, now: float) -> int | None:
     """`Dec 25, 2am (UTC)` or `Dec 25 at 3am (Europe/Brussels)` as unix seconds, on the zone's own clock with
-    its summer and winter time. Claude Code gives no year: it is the year that puts the reset nearest to now,
-    so a January reset read in December is the coming one. `6pm` alone is the next such time of day after now.
-    Without a zone the time is this machine's. None when the text is not a reset, or its zone or hour is not
-    one this machine can read."""
+    its summer and winter time. A year that is given is used. Without one it is the year that puts the reset
+    nearest to now, so a January reset read in December is the coming one. `6pm` alone is the next such
+    time of day after now. Without a zone the time is this machine's. None when the text is not a reset, or
+    its zone or hour is not one this machine can read."""
     found = RESET.fullmatch(text.strip())
     if found is None:
         return None
-    month, day, hour, minute, half, name = found.groups()
+    month, day, year, hour, minute, half, name = found.groups()
     hour, minute = int(hour), int(minute or 0)
     if not (1 <= hour <= 12 and minute < 60):
         return None
@@ -553,7 +632,7 @@ def _when(text: str, now: float) -> int | None:
         return None
     if month is None:
         return _time_of_day(hour, minute, zone, now)
-    return _date(month, day, hour, minute, zone, now)
+    return _date(month, day, year, hour, minute, zone, now)
 
 
 def _time_of_day(hour: int, minute: int, zone: tzinfo | None, now: float) -> int:
@@ -563,14 +642,16 @@ def _time_of_day(hour: int, minute: int, zone: tzinfo | None, now: float) -> int
     return int(at.timestamp())
 
 
-def _date(month: str, day: str, hour: int, minute: int, zone: tzinfo | None, now: float) -> int | None:
+def _date(
+    month: str, day: str, given: str | None, hour: int, minute: int, zone: tzinfo | None, now: float
+) -> int | None:
     try:
         number = datetime.strptime(month, '%b').month
     except ValueError:
         return None
     year = datetime.fromtimestamp(now, zone).year
     options = []
-    for one in (year - 1, year, year + 1):
+    for one in (int(given),) if given else (year - 1, year, year + 1):
         with suppress(ValueError):  # such as the 29th of February in a year without one
             options.append(datetime(one, number, int(day), hour, minute, tzinfo=zone))
     if not options:

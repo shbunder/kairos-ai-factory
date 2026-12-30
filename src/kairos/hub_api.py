@@ -30,6 +30,7 @@ from kairos import (
     tickets,
     tickets_move,
     tickets_write,
+    timeline,
 )
 from kairos.door import COOKIE, STAYS, Door
 from kairos.errors import Refused, missing
@@ -401,6 +402,10 @@ def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:
     def days(project: str, who: Who = person, show: str = history.ALL, before: str = '') -> Row:
         return history.days(store, who, project, show, before)
 
+    @hub.get('/api/projects/{project}/at-work')
+    def at_work(project: str, who: Who = person) -> Row:
+        return timeline.at_work(store, who, project)
+
     @hub.get('/api/projects/{project}/finished')
     def finished(project: str, who: Who = person, days: int = history.WALL) -> Row:
         return history.wall(store, who, project, days)
@@ -463,6 +468,18 @@ def _screen_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.get('/api/projects/{project}/screens/{id}')
     def one(project: str, id: str, who: Who = person) -> Row:
         return screens.get(store, who, project, id)
+
+    # The order of the pages, and a page of a finished ticket put back: both are one page's change, so that
+    # two people who change them at once lose nothing.
+    @hub.post('/api/projects/{project}/screens/{id}/move')
+    def move(project: str, id: str, body: Json, who: Who = person) -> Row:
+        screens.move(store, who, project, id, str(body.get('before') or ''))
+        return {'ok': True}
+
+    @hub.post('/api/projects/{project}/screens/{id}/stays')
+    def stays(project: str, id: str, body: Json, who: Who = person) -> Row:
+        screens.keep(store, who, project, id, bool(body.get('stays')))
+        return {'ok': True}
 
     @hub.delete('/api/projects/{project}/screens/{id}')
     def remove(project: str, id: str, who: Who = owner) -> Row:
