@@ -101,7 +101,7 @@ class Running:
         # What an earlier program was given and had not finished: this one goes on from it (KAI-122).
         self._given: list[Given] = _pending_of(self._pending)
         self._written = ''  # what the file holds, so it is written only when that changes
-        self._well = False  # its last turn was no failure
+        self._well = False  # its last turn was no failure, and was not cut off
         self._heard = 0
         self._in_turn = False  # the agent did something since its last turn ended
         self._count = threading.Lock()
@@ -279,7 +279,7 @@ class Running:
                 one.took = one.took or (one.read and heard.took)
             self._in_turn = (self._in_turn or heard.took) and not heard.turn_over
             if heard.turn_over:
-                self._well = heard.took
+                self._well = heard.took and not heard.cut
                 self._answered(heard)
             self._keep_pending()
 
@@ -324,7 +324,7 @@ class Running:
 
     def _turn(self) -> Row:
         """The news that its turn is over. `well`: that turn did not go wrong, as it does at a limit of the
-        plan: the hub asks nothing more of a session whose turn did."""
+        plan, and nobody cut it off: the hub asks nothing more of a session whose turn did."""
         return {'state': 'turn', 'given': self._jobs(), 'well': self._well}
 
     def _turn_over(self) -> Row:

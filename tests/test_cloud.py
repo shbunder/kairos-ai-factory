@@ -518,6 +518,14 @@ def test_a_turn_is_over_when_claude_ended_it_and_not_where_the_copy_was_cut() ->
     assert over(user('Go'), claude('Wait', 'tool_use'), user('[Request interrupted by user]'))
 
 
+def test_only_the_last_words_say_that_a_turn_was_cut_off() -> None:
+    done = claude('Done', 'end_turn')
+    assert claude_cloud.cut_off([user('Go'), LIMIT])
+    assert claude_cloud.cut_off([user('Go'), claude('Wait', 'tool_use'), INTERRUPTED])
+    assert not claude_cloud.cut_off([user('Go'), done])
+    assert not claude_cloud.cut_off([user('Go'), INTERRUPTED, user('Go on'), done])  # it went on after it
+
+
 def test_words_that_did_not_arrive_yet_keep_the_turn_open() -> None:
     first = (user('Go'), claude('Done', 'end_turn'))
     assert not over(*first, sent=('Go', 'More'))
@@ -719,6 +727,24 @@ def test_a_cloud_session_without_the_form_is_asked_once_and_its_next_words_are_i
     asked = [json.loads(line)['message']['content'] for line in (tmp_path / 'cloud.jsonl').open()]
     [text] = [one for one in asked if isinstance(one, str) and 'You stopped without a result' in one]
     assert 'You have no `finish`' in text and '`Result: success`' in text
+
+
+LIMIT = claude("You've hit your limit", 'stop_sequence', model='<synthetic>') | {'isApiErrorMessage': True}
+INTERRUPTED = user('[Request interrupted by user]')
+
+
+@tmux
+@pytest.mark.parametrize('last', [LIMIT, INTERRUPTED], ids=['at a limit', 'interrupted in the app of Claude'])
+def test_a_cloud_session_whose_turn_was_cut_off_is_not_asked(cloud: Floor, tmp_path: Path, last: Row) -> None:
+    says(tmp_path, FORM)  # what it would answer, if it was asked
+    (tmp_path / 'cloud_ends_0').write_text(json.dumps(last))
+    id = begin(cloud)
+    cloud.reaches(id, 'ended')
+    assert [one['outcome'] for one in results_of(cloud.store, 'thing')] == ['could_not_run']
+    assert words(cloud) == [] or words(cloud) == [INTERRUPTED['message']['content']]
+    assert not any('You stopped without a result' in line for line in cloud.lines(id))
+    # The words it had were read all the same: no next session is told them as if nobody heard them.
+    assert [job['state'] for job in hearing.of_session(cloud.store, id)] == [hearing.HEARD]
 
 
 @pytest.mark.parametrize(

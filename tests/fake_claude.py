@@ -329,6 +329,9 @@ def cloud_turn(text: str) -> None:
         },
         {'type': 'assistant', 'uuid': f'b{turn}', 'message': {'content': said, 'stop_reason': 'end_turn'}},
     ]
+    last = cloud_file().with_name(f'cloud_ends_{turn // 3}')  # a turn that Claude does not end itself
+    if last.exists():
+        lines[-1] = json.loads(last.read_text())
     with cloud_file().open('a') as file:
         file.writelines(json.dumps(line) + '\n' for line in lines)
 
