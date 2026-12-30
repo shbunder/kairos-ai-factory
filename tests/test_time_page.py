@@ -72,6 +72,8 @@ def test_the_time_of_a_ticket_is_one_line_that_fits(
     )
     one = Browser(tmp_path / 'ticket', width, height, theme, chromium)
     try:
+        one.wait("!!document.querySelector('.more-word')")
+        one.js("document.querySelector('.more-word').click()")  # where the time went is under More about it
         one.wait("!!document.querySelector('.spent')")
         got = one.js(FITS.replace('__SELECTOR__', "'.spent'"))
     finally:

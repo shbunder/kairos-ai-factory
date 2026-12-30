@@ -289,10 +289,14 @@ def test_the_ticket_says_that_the_owner_will_look_at_it(
 ) -> None:
     tickets_write.add(store, OWNER, project, 'Bread', key='T-1')
     one = page(1440, 900)
-    one.open('/p/thing/board/T-1', '.its')
+    one.open('/p/thing/board/T-1', '.line-of')
     look = "field('Owner’s look')"
+    one.do("button('Edit').click();")  # every field opens at once (KAI-392)
     assert one.js(f'{look}.value') == ''
     one.do(f'type({look}, "yes");')
-    one.wait(f'{look}.value === "yes"')
-    assert tickets.get(store, project, 'T-1')['look'] == 1
     assert json.dumps(one.js(f'{look}.selectedOptions[0].textContent')) == '"Needed"'
+    one.do("button('Save').click();")
+    one.wait("document.querySelector('.line-of')")
+    assert tickets.get(store, project, 'T-1')['look'] == 1
+    one.do("document.querySelector('.more-word').click();")
+    assert 'Owner’s look\nNeeded' in one.js("document.querySelector('.more-about').innerText")

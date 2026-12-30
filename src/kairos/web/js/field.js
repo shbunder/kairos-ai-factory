@@ -89,7 +89,7 @@ function Finder({ face, close, project, at, overview, asks, screens, talking, ta
   const key = scope && at[2] === 'board' ? at[3] : '';
   const { data: ticket } = useData(key ? `projects/${scope.id}/tickets/${key}` : null, scope?.id, ['tickets', 'sessions', 'projects']);
   const can = toDo({
-    project: scope, projects, sessions, asks, shares: shares || [], owner: me.owner, talking, talk, ticket,
+    project: scope, projects, sessions, machines: overview.machines, asks, shares: shares || [], owner: me.owner, talking, talk, ticket,
     editing: !!(ticket && draft(`${me.id} ${scope.id} edit/${ticket.key}`)),
     session: scope && at[2] === 'sessions' ? at[3] : '', links: scope && at[2] === 'screens' && at[3] === 'links',
     screen: scope && at[2] === 'screens' ? screens.find((s) => s.id === at[3]) : null,

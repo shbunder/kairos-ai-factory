@@ -4,7 +4,7 @@ import { Order } from './order.js';
 import { Does } from './acts.js';
 import { useOpen } from './opened.js';
 import { Part, Flat } from './rows.js';
-import { html, useState, Icon, useData, act, go, day, Dialog, Problem, mayChange, mayRule } from './lib.js';
+import { html, useState, Icon, useData, act, day, Dialog, Problem, mayRule } from './lib.js';
 
 export const KIND_ICON = { panels: 'layout-dashboard', links: 'link' };
 

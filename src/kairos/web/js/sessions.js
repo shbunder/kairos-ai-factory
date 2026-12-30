@@ -1,5 +1,5 @@
 // Who works on what, and what they say while they do.
-import { html, useRef, useEffect, useState, Icon, MACHINE, whoIcon, DOING, Open, moment, useData, act, go, ago, lasted, Markdown, Status, STATE_WORDS, Say, Problem, mayChange, mayRule, offMachine, stateWord, dotOf } from './lib.js';
+import { html, useRef, useEffect, Icon, MACHINE, whoIcon, DOING, Open, moment, useData, act, ago, lasted, Markdown, Status, STATE_WORDS, Say, Problem, mayChange, mayRule, offMachine, stateWord, dotOf } from './lib.js';
 import { Ask } from './asks.js';
 import { withChat } from './orchestrator.js';
 import { Weeks } from './time.js';

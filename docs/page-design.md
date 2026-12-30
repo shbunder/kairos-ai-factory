@@ -15,7 +15,7 @@ There is one bar, at the top of every page, and nothing else around the page: no
 
 ## Kairos in the field
 
-7. **He finds.** The field finds tickets, documents and pages, those a project made too, from every page. It opens when somebody presses it or Ctrl K. He never opens a window by himself, and makes no sound.
+7. **He finds and does.** The field finds tickets, documents and pages, those a project made too, from every page, and does what the buttons do. *Do* stands before *Found*, what belongs to what you look at first, and Enter takes the row that is lit. The key of a ticket alone only finds. A > at the start shows only what can be done. What stops or changes something asks once more in the same window and says what happens to the work, with the keyboard on *Leave it*, so Enter alone never does it. What somebody may not do is not shown. **A button that does something goes in the list of `acts.js`**, which the buttons (`Does`) and the field both read; `tests/test_doing.py` fails on one that is not there and does not say why. It opens when somebody presses it or Ctrl K. He never opens a window by himself, and makes no sound.
 8. **His line and his face come from what the hub knows**, in plain code (`face.js`): *Waits* when something waits for you, *Worried* when a machine that is off holds work up or a project stands still, *Asleep* when no machine is on, and *Still* when everything goes well. The line says the same in words. What waits for you comes first, with what is wrong behind it, short enough to be read whole in a narrow field. On the home page the line only says what the field is for, as the headline there says the rest. When the hub does not answer, it says so everywhere.
 
 ## What stands on a page

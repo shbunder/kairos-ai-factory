@@ -29,7 +29,7 @@ def board(store: Store, who: Who, project: str, drawn: bool = False) -> list[Row
 
 
 def ticket(store: Store, who: Who, project: str, key: str) -> Row:
-    """One ticket whole, with the same reason as on the board."""
+    """One ticket whole, with the same reason as on the board, and the same kind of hold and way (KAI-392)."""
     row = tickets.full(store, who, project, key)
     every = machines(store)
     here = Scene(store, project)
@@ -37,6 +37,8 @@ def ticket(store: Store, who: Who, project: str, key: str) -> Row:
     return {
         **row,
         'why': why,
+        'held': way.held(why),
+        'way': way.ways(store, who, project, here.settings, [{**row, 'why': why}]).get(key),
         'sessions': [_offer(_placed(store, one, every)) for one in row['sessions']],
         'flow': flow.of_ticket(store, project, row, here.settings, why),  # the phases of the ticket (KAI-317)
         'group': [one['key'] for one in tickets_group.members(store, project, row['group_of'])],

@@ -162,7 +162,9 @@ def test_what_asks_the_hub_asks_it_the_same_as_its_button_and_says_the_same_when
 def test_do_first_is_the_priority_of_the_ticket(page: Opens, looks: dict[str, str]) -> None:
     one = page()
     start(one, looks['ticket'])
-    one.do("type([...document.querySelectorAll('.its select')].find((s) => s.value === '3'), '1');")
+    one.do("document.querySelector('[data-does=edit]').click();")
+    one.do("type(field('Priority'), '1');")
+    one.do("button('Save').click();")
     until(lambda: one.js('wrote()'))
     by_hand = one.js('wrote()')
     assert by_hand[0][:2] == ['PATCH', '/api/projects/thing/tickets/T-6'] and by_hand[0][2]['priority'] == 1
@@ -455,12 +457,12 @@ NOT_IN_THE_LIST = {
     'app.js POST sign-in': 'nobody is in yet',
     'asks.js POST asks/$': 'the answer is one of the options on its card, which the field opens',
     'asks.js POST asks/$/away': 'it stands on the card of its question',
-    'board.js PATCH $': 'the fields of the ticket and its edit, which the field opens',
-    'board.js POST $/comment': WORDS,
-    'board.js POST $/move': 'which state is chosen from a list on the ticket',
+    'ticket.js PATCH $': 'the fields of the ticket and its edit, which the field opens',
+    'ticket.js POST projects/$/tickets/$/comment': WORDS,
+    'ticket.js POST $/move': 'which state is chosen from a list on the ticket',
     'board.js POST projects/$/tickets': FORM,
     'board.js POST projects/$/tickets/$/move': 'dragging, or the arrow keys',
-    'board.js POST projects/$/tickets/$/start': FORM,
+    'ticket.js POST projects/$/tickets/$/start': FORM,
     'chat.js POST $': WORDS,
     'connect.js POST keys': FORM,
     'docs.js PUT $': WORDS,

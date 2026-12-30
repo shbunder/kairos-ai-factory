@@ -39,17 +39,35 @@ const AT = {
   you: ['waits for you', 'you'],
   still: ['stands still there until somebody starts it', 'bad'],
 };
+// The same for a ticket that has not started: its stone stands before the first step. `none`: an idea, or one that
+// stopped without going through, has no stone.
+const BEFORE = {
+  can: ['can start now', 'can'],
+  waits: ['waits to start', 'held'],
+  you: ['waits for you', 'you'],
+  still: ['stands still until somebody starts it', 'bad'],
+};
 
 // The way of a ticket: a solid line for what is behind it, the wave for the step at work now, a stone where it waits,
 // and a red mark that stands up at a step it came back from and has not passed since. `steps`: from `stepsOfWay`.
 // `reason`: why it waits, as the hub says it; who points at the way, or cannot see it, hears it.
+// `way.at` is -1 for a ticket that has not started (its stone stands before the first step, or none with mark `none`),
+// and the number of steps for one that went through all of them.
 export function Way({ steps, way, reason = '' }) {
   const n = Math.max(steps.length, 1);
-  const at = Math.min(Math.max(way.at, 0), n - 1);
   const pct = (x) => `${(x * 100) / n}%`;
+  const said = reason && way.mark !== 'work' ? ` ${reason}` : '';
+  if (way.at < 0 || way.at >= n) {
+    const through = way.at >= n;
+    const [doing, kind] = BEFORE[way.mark] || [];
+    const words = through ? `Went through all ${n} steps.` : doing ? `Not on its way yet, ${doing}.${said}` : 'Not on its way.';
+    return html`<span class="way" role="img" aria-label=${words} title=${words} style=${`--steps:${n}`}>
+      <i class="wire"></i>${through ? html`<i class="behind" style="width:100%"></i>` : kind && html`<${Stone} kind=${kind} style="left:0" />`}</span>`;
+  }
+  const at = Math.max(way.at, 0);
   const [doing, kind] = AT[way.mark] || AT.waits;
   const back = (way.back || []).filter((i) => i > at && i < n);
-  const words = `At ${steps[at]?.name || 'its step'}, step ${at + 1} of ${n}, ${doing}.${back.length ? ` Came back from ${back.map((i) => steps[i].name).join(' and ')}.` : ''}${reason && way.mark !== 'work' ? ` ${reason}` : ''}`;
+  const words = `At ${steps[at]?.name || 'its step'}, step ${at + 1} of ${n}, ${doing}.${back.length ? ` Came back from ${back.map((i) => steps[i].name).join(' and ')}.` : ''}${said}`;
   return html`<span class="way" role="img" aria-label=${words} title=${words} style=${`--steps:${n}`}>
     <i class="wire"></i>
     ${at > 0 && html`<i class="behind" style=${`width:${pct(at)}`}></i>`}
@@ -62,7 +80,8 @@ export function Way({ steps, way, reason = '' }) {
 // The names of the steps once, above the ways. `short`: on a phone a step of yours is only "You".
 // A command is named by its last word there, such as "check" for "make check": the whole of it is in its title.
 const wordOf = (one, short) => (short && one.yours ? 'You' : one.kind === 'command' ? one.name.trim().split(/\s+/).at(-1) : one.name);
-export const StepNames = ({ steps, short = false }) => html`<span class="step-names" aria-hidden="true" style=${`--steps:${Math.max(steps.length, 1)}`}>${steps.map((one, i) => html`<span key=${i} class=${one.yours ? 'c-bronze' : ''} title=${one.name}>${wordOf(one, short)}</span>`)}</span>`;
+// `at`: the step the ticket stands at, which is named in bold.
+export const StepNames = ({ steps, short = false, at = -1 }) => html`<span class="step-names" aria-hidden="true" style=${`--steps:${Math.max(steps.length, 1)}`}>${steps.map((one, i) => html`<span key=${i} class=${`${one.yours ? 'c-bronze' : ''} ${i === at ? 'here' : ''}`} title=${one.name}>${wordOf(one, short)}</span>`)}</span>`;
 
 const WEEKDAY = (iso) => new Date(`${iso}T12:00`).toLocaleDateString('en-GB', { weekday: 'short' });
 export const MOST_A_DAY = 36; // stones of one day: more, and the wall stays that high and the number says the rest

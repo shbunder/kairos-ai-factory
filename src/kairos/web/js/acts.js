@@ -7,7 +7,7 @@
 // when it stops or changes something: what happens to the work, and the word that does it. The field asks that before;
 // a button only where `sure` is set. `said` is what the field says afterwards. `on` finds, from what somebody looks at, what it can be done with; `near` is 0 for
 // the very thing they look at, 1 for the project or the page around it, and 2 for the rest.
-import { html, useState, useEffect, act, go, Icon, mayChange, mayRule, STATE_WORDS, toast } from './lib.js';
+import { html, useState, useEffect, act, go, Icon, mayChange, mayRule, STATE_WORDS, offMachine, toast } from './lib.js';
 import { give, resume, whole, working, divide } from './pillar.js';
 import { opens } from './opened.js';
 import { answerWords } from './face.js';
@@ -22,13 +22,15 @@ const here = ({ project }) => (project ? 2 : 1); // what belongs to no project i
 const looked = (at) => (at.ticket ? [{ on: { project: at.project, ticket: at.ticket, busy: at.sessions.some((s) => s.id === at.ticket.session && live(s)), editing: at.editing }, near: 0 }] : []);
 const projectsOf = (at, near = 1) => at.projects.map((project) => ({ on: { project, at }, near: project.id === at.project?.id ? near : 2 }));
 const sessionsOf = (at) => at.sessions.map((session) => ({
-  on: { session, project: at.projects.find((p) => p.id === session.project) },
+  on: { session, machines: at.machines, project: at.projects.find((p) => p.id === session.project) },
   near: session.id === at.session || (at.ticket && session.ticket === at.ticket.key && session.project === at.project.id) ? 0 : session.project === at.project?.id ? 1 : 2,
 }));
 const sharesOf = (at) => whole(Object.fromEntries(at.shares.map((p) => [p.id, p.given])));
 const divided = (at) => (at.shares.length ? at.projects.filter((p) => at.shares.some((s) => s.id === p.id)).map((project) => ({ on: { project, owner: at.owner, shares: sharesOf(at) }, near: project.id === at.project?.id ? 1 : 2 })) : []);
 
-function stopped({ session: s, project }) {
+// What becomes of the work of a session that is stopped, as floor/sessions.py and floor/rules.py have it.
+function stopped({ session: s, project, machines }) {
+  if (offMachine(s, machines)) return 'Its machine is off, so it stops once that machine is on again. What it committed stays on its branch.';
   if (s.lead_of !== null) return 'It stops what it does now. What it wrote stays, and it goes on when there is something new for it, or when you talk to it.';
   if (s.schedule) return 'This run ends here. The job runs again at its next time.';
   if (!s.ticket) return 'What it committed stays on its branch. It goes on only when somebody says something to it.';
@@ -67,11 +69,6 @@ export const ACTS = {
     asks: () => ({ says: 'You can bring it back in the project settings.', yes: 'Remove it' }),
     does: async ({ project, screen }) => { const done = await act('DELETE', `projects/${project.id}/screens/${screen.id}`); if (done) go(board(project)); return done; },
   },
-  link: {
-    word: 'Add a link', title: ({ project, at }) => (at?.project ? 'Add a link' : `Add a link in ${project.name}`), also: 'new',
-    on: (at) => projectsOf(at, at.links ? 0 : 1).filter((one) => !at.project || one.near < 2), may: ({ project }) => mayChange(project),
-    does: ({ project }) => opens(`link ${project.id}`, `/p/${project.id}/screens/links`),
-  },
   ticket: {
     word: 'New ticket', title: ({ project, at }) => (project.id === at?.project?.id ? 'New ticket' : `New ticket in ${project.name}`), also: 'add a',
     on: (at) => projectsOf(at), may: ({ project }) => mayChange(project),
@@ -88,10 +85,15 @@ export const ACTS = {
     may: ({ project }) => mayRule(project),
     does: ({ talk }) => talk(),
   },
+  link: {
+    word: 'Add a link', title: ({ project, at }) => (at?.project ? 'Add a link' : `Add a link in ${project.name}`), also: 'new',
+    on: (at) => projectsOf(at, at.links ? 0 : 1).filter((one) => !at.project || one.near < 2), may: ({ project }) => mayChange(project),
+    does: ({ project }) => opens(`link ${project.id}`, `/p/${project.id}/screens/links`),
+  },
   stop: {
     word: 'Stop', busy: 'Stopping', also: 'end', on: sessionsOf,
     title: ({ session: s }) => `Stop the ${nameOf(s)}${s.ticket ? ` on ${s.ticket}` : s.lead_of === null && s.about ? `: ${s.about}` : ''}`,
-    more: ({ session: s }) => (s.state === 'working' ? `${span(Date.now() / 1000 - s.started)} at work` : STATE_WORDS[s.state]),
+    more: ({ session: s, machines }) => (offMachine(s, machines) ? 'Its machine is off' : s.state === 'working' ? `${span(Date.now() / 1000 - s.started)} at work` : STATE_WORDS[s.state]),
     // A member stops who works in their project, but not the orchestrator: it works for the owner.
     may: ({ project, session: s }) => !!project && live(s) && s.ours === 1 && (mayRule(project) || (mayChange(project) && s.lead_of === null)),
     asks: (on) => ({ says: stopped(on), yes: 'Stop it' }),
