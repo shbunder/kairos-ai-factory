@@ -31,6 +31,7 @@ def test_a_machine_is_told_the_repository_and_which_branches_are_done(store: Sto
     (told,) = _repos(store)
     assert told == {'id': 'thing', 'repo': projects.get(store, 'thing')['repo'], 'branch': 'main'} | {
         'closed': ['story/T-2'],
+        'finished': [],  # no machine sees it, so nothing says that its work is on main
         'branches': [],  # a project with one branch lists none (KAI-320)
     }
 

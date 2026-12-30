@@ -7,7 +7,7 @@ import { Pages } from './screens.js';
 import { Flow } from './phases.js';
 import { Agents } from './agents.js';
 import { Jobs } from './jobs.js';
-import { BranchesWithout } from './branches.js';
+import { BranchesWithout, Removed } from './branches.js';
 import { Subpages } from './menu.js';
 import { Row, Flat, Part, Unsaved, useOne } from './rows.js';
 import { TITLES, namesOf } from './unsaved.js';
@@ -71,7 +71,8 @@ function Project({ project, mine, change, set, overview, one: [open, press], par
       ${row('permission_mode', MAY[s.permission_mode] || s.permission_mode, html`<select class="field" aria-label=${TITLES.permission_mode} value=${s.permission_mode} onChange=${(e) => set({ ...s, permission_mode: e.target.value })}>${Object.entries(MAY).map(([id, word]) => html`<option value=${id}>${word}</option>`)}</select>`)}<//>
     <${Setup} project=${project} machines=${overview.machines} />
     <div ref=${shown('pages')}><${Pages} project=${project} /></div>
-    <${BranchesWithout} project=${project} machines=${overview.machines} shown=${part === 'branches'} />`;
+    <${BranchesWithout} project=${project} machines=${overview.machines} shown=${part === 'branches'} />
+    <${Removed} project=${project} />`;
 }
 
 const names = (text) => (text || '').split(/[\s,]+/).filter(Boolean);

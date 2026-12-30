@@ -114,7 +114,7 @@ def test_the_helper_is_given_in_the_environment_and_on_no_command_line(
     runner.refresh(PROJECT, remote)
     folder = runner.for_branch(PROJECT, remote, 'main', 'story/T-41')
     runner.branches(PROJECT, 'main')
-    runner.tidy(PROJECT, 'main', [])
+    runner.tidy(PROJECT, [])
     monkeypatch.undo()
 
     git_calls = [(argv, env) for argv, env in seen if argv and argv[0] == 'git']

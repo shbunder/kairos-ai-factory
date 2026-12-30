@@ -163,6 +163,11 @@ CREATE TABLE IF NOT EXISTS standstills (
 CREATE TABLE IF NOT EXISTS flow_tips (
   project TEXT NOT NULL, branch TEXT NOT NULL, commit_sha TEXT NOT NULL, at REAL NOT NULL,
   PRIMARY KEY (project, branch, commit_sha));
+-- The finished branches that are gone, each with its last commit, from which it can be made again
+-- (floor/finished.py, KAI-208). `made`: when that commit was made; `at`: when it was seen to be gone.
+CREATE TABLE IF NOT EXISTS removed_branches (
+  project TEXT NOT NULL, name TEXT NOT NULL, commit_sha TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '',
+  made REAL NOT NULL, at REAL NOT NULL, PRIMARY KEY (project, name, commit_sha));
 CREATE TABLE IF NOT EXISTS push_key (
   id INTEGER PRIMARY KEY CHECK (id = 1), private TEXT NOT NULL, public TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS search

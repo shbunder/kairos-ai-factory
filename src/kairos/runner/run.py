@@ -5,6 +5,7 @@ import json
 import re
 import socket
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -255,6 +256,7 @@ class Runner:
         self._state_at = 0.0
         self._fetched: dict[str, float] = {}
         self._said_kept: set[str] = set()  # the folders of finished branches that stay, once said
+        self._to_tidy: set[str] = set()  # the projects fetched since their finished branches were removed
         self._setup: dict[str, Row] = {}  # per repository: can this machine fetch it, and push to it
         self._projects: list[Row] = []
         self._listed = threading.Event()  # set once the factory gave the list of projects
@@ -908,11 +910,13 @@ class Runner:
                 told |= {'sessions': others, 'looked': looked}
             if (hold := installing.request()) is not None:
                 told['installing'] = hold  # the factory gives no new work here meanwhile, and says why
-            told = self._post_report(told)
+            seen, told = told['branches'], self._post_report(told)
             self._hub_busy = told.get('busy') if type(told.get('busy')) is list else None
             self._projects = [p for p in told['repos'] if self.config.allows(p['repo'])]
             self._listed.set()
             self._words = _words_of(told)
+            if others is not None:  # else somebody may work in a folder, and it cannot be told
+                self._tidy(seen, others)
         if time.monotonic() - self._state_at > LOOK_AT_PLAN or not self._state_at:
             self._state_at = time.monotonic()
             threading.Thread(target=self._look_at_plan, daemon=True).start()
@@ -983,9 +987,7 @@ class Runner:
                             project['id'], project['repo'], self.config.session_environment()
                         ),
                     }
-                    for gone in self.spaces.tidy(project['id'], project['branch'], project['closed']):
-                        say(f'{project["id"]}: removed the folder of the finished branch {gone}')
-                    self._say_kept(project['id'])
+                    self._to_tidy.add(project['id'])
                 out[project['id']] = self.spaces.branches(
                     project['id'], project['branch'], project.get('branches', [])
                 )
@@ -997,6 +999,29 @@ class Runner:
             id: found for id, found in self._setup.items() if id in {p['id'] for p in self._projects}
         }
         return out
+
+    def _tidy(self, seen: Row, others: list[Row]) -> None:
+        """Removes what is finished, once after each fetch of a project. Only after the hub took the report,
+        with what it says now: it keeps from that report that a branch was on main, and its last commit. The
+        other way round a ticket could never close once its branch is gone. `seen`: the branches of that
+        report. `others`: the sessions somebody opened by hand."""
+        busy = {str(one.order.folder) for one in list(self.running.values()) if not one.gone}
+        busy |= {one['folder'] for one in others}
+        for its in self._projects:
+            if its['id'] not in self._to_tidy:
+                continue
+            self._to_tidy.discard(its['id'])
+            try:
+                # A hub from before this names none. What this report did not tell is not removed.
+                if its.get('finished') and its['id'] in seen:
+                    for line in self.spaces.remove(its, seen[its['id']], busy):
+                        say(f'{its["id"]}: {line}')
+                for gone in self.spaces.tidy(its['id'], its['closed'], busy):
+                    say(f'{its["id"]}: removed the folder of the finished branch {gone}')
+            except (Refused, subprocess.TimeoutExpired) as no:
+                why = no.said if isinstance(no, Refused) else 'git did not answer in time.'
+                say(f'{its["id"]}: finished branches stay for now. {why}')
+            self._say_kept(its['id'])
 
     def _say_kept(self, project: str) -> None:
         """Why the folder of a finished branch stays, once for each."""

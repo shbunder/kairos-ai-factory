@@ -28,13 +28,14 @@ import { Home } from './web/js/home.js';
 import { Board } from './web/js/board.js';
 import { WhatHappened } from './web/js/ticket.js';
 import { Sessions } from './web/js/sessions.js';
-import { BranchOf, BranchesWithout } from './web/js/branches.js';
+import { BranchOf, BranchesWithout, Removed } from './web/js/branches.js';
 const VIEWS = {
   home: Home,
   board: Board,
   sessions: Sessions,
   branch: BranchOf,
   branches: BranchesWithout,
+  removed: Removed,
   happened: WhatHappened,
 };
 window.fixtures = {};

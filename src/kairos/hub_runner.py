@@ -10,10 +10,11 @@ from typing import Annotated, Any
 
 from fastapi import Body, Depends, FastAPI, Request
 
-from kairos import asks, landed, projects, tickets
+from kairos import asks, landed, projects
 from kairos.door import Door
 from kairos.errors import Refused
 from kairos.floor import commands, shared
+from kairos.floor import finished as floor_finished
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
 from kairos.floor import sessions as floor_sessions
@@ -177,25 +178,27 @@ def _hook_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
 
 def _repos(store: Store) -> list[Row]:
-    """What a runner needs to know of each project. `closed`: branches whose ticket is finished."""
+    """What a runner needs to know of each project. `closed`: branches whose tickets are finished, of which it
+    may remove a folder. `finished`: those it may remove whole, on the server too (floor/finished.py)."""
     out = []
     for row in store.all("SELECT id FROM projects WHERE archived = 0 AND repo != ''"):
         project = projects.get(store, row['id'])
-        done = tickets.closed_keys(store, row['id'])
-        branches = store.all(
-            "SELECT key, branch, session FROM tickets WHERE project = ? AND branch != ''", row['id']
-        )
-        closed = [t for t in branches if t['key'] in done and not t['session']]
+        closed, whole = floor_finished.for_machines(store, row['id'])
         listed = project['settings']['branches']
         if listed:  # its folder goes once all of its work is on main, not on where tickets start (KAI-208)
-            closed = [t for t in closed if landed.is_on(store, row['id'], t, project['settings']['branch'])]
+            closed = [
+                name
+                for name in closed
+                if landed.is_on(store, row['id'], {'branch': name}, project['settings']['branch'])
+            ]
         out.append(
             {
                 'id': project['id'],
                 'repo': project['repo'],
                 'branch': project['settings']['branch'],
                 'branches': listed,
-                'closed': [t['branch'] for t in closed],
+                'closed': closed,
+                'finished': whole,
             }
         )
     return out
