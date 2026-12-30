@@ -44,7 +44,7 @@ const Links = ({ screen, project }) => html`<div style="display:grid;gap:8px;max
 
 // The pages of a project, in its settings: which agent looks after which, and those that were removed.
 export function Pages({ project }) {
-  const here = (useData(`projects/${project.id}/screens`, project.id, ['screens']).data || []).filter((one) => !one.standard);
+  const here = (useData(`projects/${project.id}/screens`, project.id, ['screens', 'tickets']).data || []).filter((one) => !one.standard);
   const gone = useData(`projects/${project.id}/removed-screens`, project.id, ['screens']).data || [];
   const keeper = (one) => project.team.find((who) => who.id === one.settings.kept_by)?.name;
   const [ordering, setOrdering] = useState(false);

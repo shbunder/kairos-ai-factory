@@ -12,7 +12,7 @@ from hub_page import HubPage
 from test_frame import CLASH, MENU, READ, Opens
 from test_own_pages_order import finished, order_of
 
-from kairos import screens
+from kairos import screens, tickets_move
 from kairos.store import Store
 from kairos.who import OWNER
 
@@ -130,6 +130,35 @@ def test_the_open_page_of_a_finished_ticket_stays_in_the_bar(page: Opens, store:
     one.settle()
     assert 'Three ways to show a fee' not in one.js(
         "[...document.querySelectorAll('.own .words a')].map((a) => a.title)"
+    )
+
+
+@needs_chromium
+def test_when_every_page_stepped_back_the_word_says_how_many_are_finished(
+    page: Opens, store: Store, project: str
+) -> None:
+    looks = fill(store, project, own=[])
+    _finished_pages(store, project)
+    one = page(1440)
+    one.open(looks['board'])
+    one.settle()
+    assert one.js(f'{MENU}.innerText').strip() == '2 finished'
+
+
+@needs_chromium
+def test_the_pages_in_the_settings_follow_a_ticket_that_is_done(
+    page: Opens, store: Store, project: str
+) -> None:
+    fill(store, project)
+    screens.save(store, OWNER, project, 'form', 'The order form', PAGE, ticket='T-4')
+    one = page(1440)
+    one.open(f'/p/{project}/settings/pages', '.set-of')
+    one.settle()
+    one.do("[...document.querySelectorAll('button')].find((b) => b.innerText === 'Change the order').click()")
+    one.wait(f"{ROWS}.some((row) => row.dataset.page === 'form')")
+    tickets_move.move(store, OWNER, project, 'T-4', 'done')
+    one.wait(
+        "[...document.querySelectorAll('.order .put')].some((row) => row.innerText.includes('order form'))"
     )
 
 
