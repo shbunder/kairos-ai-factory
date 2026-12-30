@@ -101,7 +101,8 @@ def server_moves(tmp: Path, remote: str) -> None:
 
 
 @pytest.fixture
-def spaces(tmp_path: Path) -> tuple[Workspaces, str, Path]:
+def spaces(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Workspaces, str, Path]:
+    monkeypatch.setattr(workspace, 'GIVEN', 0.0)  # as if each folder was handed out long ago
     root, remote = made_project(tmp_path)
     ws = Workspaces(root)
     ws.refresh(PROJECT, remote)
@@ -224,7 +225,7 @@ def test_a_commit_is_pushed_only_if_the_server_had_it_at_the_last_fetch(
     git(folder, 'commit', '-q', '--allow-empty', '-m', 'not pushed')
     git(folder, 'update-ref', 'refs/remotes/origin/story/T-11', git(folder, 'rev-parse', 'HEAD'))
 
-    assert ws.tidy(PROJECT, 'main', ['story/T-11']) == []
+    assert ws.tidy(PROJECT, ['story/T-11']) == []
     assert folder.is_dir()
     row = next(one for one in ws.branches(PROJECT, 'main') if one['name'] == 'story/T-11')
     assert row['remote'] is False and row['pushed'] is False
@@ -301,7 +302,7 @@ def test_tidy_removes_a_finished_folder_as_files_and_runs_no_program_in_it(
     folder = ws.for_branch(PROJECT, remote, 'main', 'story/T-6')
     redirect(folder, planted_git(tmp / 'made', {'core.fsmonitor': stand_in(tmp, 'tidy')}))
 
-    assert ws.tidy(PROJECT, 'main', ['story/T-6']) == ['story/T-6']
+    assert ws.tidy(PROJECT, ['story/T-6']) == ['story/T-6']
 
     assert not folder.exists()
     assert not marked(tmp, 'tidy')
@@ -318,7 +319,7 @@ def test_tidy_keeps_a_folder_with_a_submodule(spaces: tuple[Workspaces, str, Pat
     # Pushed: then the submodule is the only thing that keeps the folder.
     git(folder, 'update-ref', 'refs/remotes/origin/story/T-8', git(folder, 'rev-parse', 'HEAD'))
 
-    assert ws.tidy(PROJECT, 'main', ['story/T-8']) == []
+    assert ws.tidy(PROJECT, ['story/T-8']) == []
     assert folder.is_dir()
 
 
@@ -395,12 +396,12 @@ def test_a_hub_that_does_not_answer_removes_nothing(spaces: tuple[Workspaces, st
     with pytest.raises(Refused, match='git ls-remote') as no:
         ws.refresh(PROJECT, gone)
     assert 'asks for a sign-in' not in no.value.said  # the hub is not reached: nothing is said of a sign-in
-    assert ws.tidy(PROJECT, 'main', ['story/T-20']) == []
+    assert ws.tidy(PROJECT, ['story/T-20']) == []
 
     fresh = Workspaces(ws.root)  # a runner that started again, and has no record of the server
     with pytest.raises(Refused):
         fresh.refresh(PROJECT, gone)
-    assert fresh.tidy(PROJECT, 'main', ['story/T-20']) == []
+    assert fresh.tidy(PROJECT, ['story/T-20']) == []
     assert folder.is_dir()
 
 
@@ -427,7 +428,7 @@ def test_recorded_tips_that_are_missing_keep_every_folder_with_work_not_pushed(
     folder = ws.for_branch(PROJECT, remote, 'main', 'story/T-21')
     fresh = Workspaces(ws.root)  # no record of the server at all
 
-    assert fresh.tidy(PROJECT, 'main', ['story/T-21']) == []
+    assert fresh.tidy(PROJECT, ['story/T-21']) == []
     assert folder.is_dir()
 
 
@@ -442,9 +443,9 @@ def test_a_folder_pushed_and_finished_goes_once_the_fetch_records_its_commit(
     git(folder, 'push', '-q', remote, 'HEAD:refs/heads/story/T-22')
     fresh = Workspaces(ws.root)
 
-    assert fresh.tidy(PROJECT, 'main', ['story/T-22']) == []
+    assert fresh.tidy(PROJECT, ['story/T-22']) == []
     fresh.refresh(PROJECT, remote)
-    assert fresh.tidy(PROJECT, 'main', ['story/T-22']) == ['story/T-22']
+    assert fresh.tidy(PROJECT, ['story/T-22']) == ['story/T-22']
     assert not folder.exists()
     assert tmp.exists()
 
@@ -471,7 +472,7 @@ def test_half_written_tips_are_not_recorded_and_the_old_ones_stay(
     monkeypatch.undo()
 
     assert ws._tips[PROJECT] == before
-    assert ws.tidy(PROJECT, 'main', ['story/T-23']) == []
+    assert ws.tidy(PROJECT, ['story/T-23']) == []
     assert folder.is_dir()
 
 
@@ -524,10 +525,10 @@ def test_a_clone_and_worktree_from_before_this_change_go_on_without_help(
     assert copy == old_copy and (copy / '.git').is_file()  # its git folder is the runner's now
     assert (old_root / PROJECT / 'once-git' / 'S-2' / 'HEAD').is_file()
     git(old_work, 'commit', '-q', '--allow-empty', '-m', 'not pushed')
-    assert runner.tidy(PROJECT, 'main', ['story/T-24']) == []  # its commit is not pushed: it stays
+    assert runner.tidy(PROJECT, ['story/T-24']) == []  # its commit is not pushed: it stays
     git(old_work, 'push', '-q', remote, 'story/T-24')
     runner.refresh(PROJECT, remote)
-    assert runner.tidy(PROJECT, 'main', ['story/T-24']) == ['story/T-24']
+    assert runner.tidy(PROJECT, ['story/T-24']) == ['story/T-24']
 
 
 def test_a_session_that_moves_its_branch_and_head_back_keeps_an_unpushed_commit(
@@ -539,7 +540,7 @@ def test_a_session_that_moves_its_branch_and_head_back_keeps_an_unpushed_commit(
     folder = unpushed_folder(ws, remote, 'story/T-25')
     git(folder, 'update-ref', '-m', 'moved by a session', 'refs/heads/story/T-25', 'origin/main')
 
-    assert ws.tidy(PROJECT, 'main', ['story/T-25']) == []
+    assert ws.tidy(PROJECT, ['story/T-25']) == []
     assert folder.is_dir()
 
 
@@ -552,7 +553,7 @@ def test_a_recorded_tip_whose_commit_is_missing_keeps_the_folder(
     folder = unpushed_folder(ws, remote, 'story/T-26')
     ws._tips[PROJECT]['ghost'] = '1' * 40
 
-    assert ws.tidy(PROJECT, 'main', ['story/T-26']) == []
+    assert ws.tidy(PROJECT, ['story/T-26']) == []
     assert folder.is_dir()
 
 

@@ -322,6 +322,24 @@ def test_what_happened_draws_markdown_and_cuts_a_long_text_at_a_sentence(
 
 @needs_chromium
 @pytest.mark.parametrize('width', WIDTHS)
+def test_a_removed_branch_is_named_with_its_last_commit(probe: Callable[..., Probe], width: int) -> None:
+    """In the settings, with the command that brings it back, and with its ticket (KAI-208)."""
+    page = probe(width)
+    commit = 'c' * 40
+    gone = {'name': 'story/gone', 'commit': commit, 'ticket': 'KAI-7', 'subject': 'An oven', 'at': NOW - 60}
+    fixtures = {**_fixtures(), 'projects/thing/branches/removed': [gone]}
+    page.show('removed', {'project': PROJECT}, fixtures)
+    assert page.js('document.querySelector("details.removed summary").textContent') == '1 branch was removed'
+    page.act('document.querySelector("details.removed summary").click()')
+    said = _text(page)
+    assert 'KAI-7' in said and f'git push origin {commit}:refs/heads/story/gone' in said
+    assert page.js('document.documentElement.scrollWidth <= innerWidth')
+    page.show('branch', {'project': PROJECT, 'name': 'story/gone', 'machines': MACHINES}, fixtures)
+    assert f'Its last commit is {commit}' in _text(page) and 'No machine has it now' not in _text(page)
+
+
+@needs_chromium
+@pytest.mark.parametrize('width', WIDTHS)
 def test_a_branch_stands_with_its_ticket_and_one_without_in_the_settings(
     probe: Callable[..., Probe], width: int
 ) -> None:

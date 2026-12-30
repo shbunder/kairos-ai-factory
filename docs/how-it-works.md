@@ -547,7 +547,7 @@ for it. Each use of a branch says which of the two it means (`src/kairos/project
 | Where a new ticket's branch starts | `start` |
 | What a session is told: `.claude`, the memory, every rule for sessions | `branch`, the main one |
 | What a done ticket is compared with, and what *Done* says when the work is not there | `branch` |
-| When the folder of a finished ticket is removed | once all of its work is on `branch`, not on `start` (KAI-208) |
+| When a finished branch, or the folder of a finished ticket, is removed | once all of its work is on `branch`, not on `start` (*Finished branches*) |
 | When a ticket that another waits for no longer holds it up | once its work is on `start`, as the machines see it |
 
 **What sessions are told stays on main.** A session's memory is the `CLAUDE.md` of main, and its folder's
@@ -588,6 +588,37 @@ round. The runner says of each branch whether all of it is on each listed branch
 
 Not built yet: a job with a step that is a person, or with an agent step and command steps in one list; a job
 is either a role or a list of commands.
+
+## Finished branches
+
+Kairos removes a finished branch by itself: its folder and the branch on each machine, and the branch on the server
+of the repository. The hub says which may go (`src/kairos/floor/finished.py`), and the runner looks again before it
+removes anything (`remove` in `src/kairos/runner/workspace.py`). A branch goes only when all of this holds:
+
+- **Every commit of it is on the main branch**, on each machine that has it and on the server. That a ticket is done
+  is not enough. In a project with two branches, work that is only on `next` keeps its branch. So does work that came
+  to main as another commit, such as a squash, since the commits of the branch itself are then nowhere else.
+- **No ticket on it is open.** Of a group, each ticket is closed.
+- **Nobody works on it**: no session has it, also none you opened by hand, no command of a phase or of a job runs on
+  it or waits to, and no line of the schedule names it.
+- **Nothing would be lost with its folder.** A folder with changes that are not committed is never touched, nor one
+  with commits that are nowhere else, also when the branch was moved off them, as by an amend. The log of the runner
+  says why such a folder stays. Files that git ignores, such as an `.env`, go with the folder.
+- **Kairos named it**: `story/`, `gate/` or `group/` with the key of a ticket. A branch whose name somebody chose is
+  theirs, and stays, also when a ticket is on it.
+
+A runner removes only after the hub took its report, so the hub keeps that the work was on main, and a ticket stays
+proven when its branch is gone. It does so each time it has fetched, every three minutes, ten branches of a project at
+a time. The server removes a branch only when it still stands at the commit the runner saw: what somebody pushed
+meanwhile stays. What could not be removed is tried again after an hour. A runner that cannot tell which sessions
+are open on its machine removes nothing.
+
+**To bring one back.** Settings, *Project*, lists under *Removed branches* each branch that is gone, with its last
+commit and the command that makes it again; the ticket names that commit too. The commit is on main, so it stays.
+Kairos leaves a branch that was brought back alone, until it has another commit.
+
+Of a closed ticket whose work is not on main, such as a dropped one, only the folder goes, once all of it is on the
+server. In a project with two branches it stays too.
 
 ## Interfaces
 

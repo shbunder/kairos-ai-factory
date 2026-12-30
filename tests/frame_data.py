@@ -149,6 +149,8 @@ def fill(store: Store, project: str, own: list[str] | None = None) -> dict[str, 
                 'files': ['src/card.js'], 'folder': f'/work/{ahead}', 'dirty': ahead == 2,
                 'remote': ahead != 2}  # fmt: skip
         store.add('branches', project=project, machine='box', name=name, data=data, seen=at)
+    store.add('removed_branches', project=project, name='story/old', commit_sha='c' * 40,
+              subject='The oven has a door', made=at - DAY, at=at - HOUR)  # fmt: skip
     crew.invite(store, OWNER, 'ada@example.com', 'Ada')
     base = f'/p/{project}'
     return {

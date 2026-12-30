@@ -16,7 +16,7 @@ from kairos.floor import machines as floor_machines
 from kairos.floor import orchestrator as floor_orchestrator
 from kairos.floor import sessions as floor_sessions
 from kairos.floor import shared
-from kairos.runner import config
+from kairos.runner import config, workspace
 from kairos.runner.run import FULL_AGAIN, Runner, plain
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
@@ -412,22 +412,25 @@ def _setup(it: Floor) -> Row:
     return next(m['report']['setup'] for m in floor_machines.machines(it.store) if m['report'].get('setup'))
 
 
-def test_a_finished_folder_goes_only_when_nothing_is_lost(go: Callable[..., Floor], repo: Path) -> None:
+def test_a_finished_folder_goes_only_when_nothing_is_lost(
+    go: Callable[..., Floor], repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(workspace, 'GIVEN', 0.0)  # its folder was handed out long ago
     it = go()
     tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     it.reaches(floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id'], 'ended')
     folder = it.root / 'thing' / 'work' / 'story--T-1'
     spaces = it.runner.spaces
     (folder / 'README.md').write_text('# Blue thing\n')
-    assert spaces.tidy('thing', 'main', ['story/T-1']) == []  # not committed
+    assert spaces.tidy('thing', ['story/T-1']) == []  # not committed
     git(folder, 'commit', '-q', '-a', '-m', 'Blue')
-    assert spaces.tidy('thing', 'main', ['story/T-1']) == []  # not in the repository yet
+    assert spaces.tidy('thing', ['story/T-1']) == []  # not in the repository yet
     git(folder, 'push', '-q', 'origin', 'story/T-1')
-    assert spaces.tidy('thing', 'main', ['story/T-1']) == []  # pushed, but the runner has not fetched since
+    assert spaces.tidy('thing', ['story/T-1']) == []  # pushed, but the runner has not fetched since
     spaces.refresh('thing', str(repo))  # what every round of the runner does before it tidies
-    assert spaces.tidy('thing', 'main', []) == []  # the ticket is still open
+    assert spaces.tidy('thing', []) == []  # the ticket is still open
     assert folder.exists()
-    assert spaces.tidy('thing', 'main', ['story/T-1']) == ['story/T-1']
+    assert spaces.tidy('thing', ['story/T-1']) == ['story/T-1']
     assert not folder.exists()
 
 

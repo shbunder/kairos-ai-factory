@@ -5,6 +5,7 @@ from typing import Any
 
 from kairos import PROTOCOL, __version__, catalogue, clock, landed, needs, projects, tickets
 from kairos.errors import Refused, missing
+from kairos.floor import finished
 from kairos.floor.shared import MANY, NAME, ON, WHY, _fits, _job, _short, _sized
 from kairos.store import Row, Store, now
 from kairos.who import Who
@@ -442,6 +443,7 @@ def _see_branches(store: Store, name: str, project: str, found: list[Row]) -> No
     here = store.all('SELECT name, data FROM branches WHERE project = ? AND machine = ?', project, name)
     before = {r['name']: r['data'] for r in here}
     after = {b['name']: b for b in found}
+    finished.see(store, project, before, after)
     # A server may delete a branch once it is merged. That this machine saw it on the main branch is kept.
     after |= {n: {**b, 'gone': True} for n, b in before.items() if n not in after and landed.stays_known(b)}
     if before == after:
