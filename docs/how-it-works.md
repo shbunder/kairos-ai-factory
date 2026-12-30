@@ -589,6 +589,11 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   to the next state, and nobody moves it. A step that did not succeed is a failure of the phase.
 - **Success**, exit code 0: the next step goes on. **Failed**: the ticket goes back to the state the owner names, with
   the command's output as a comment. A phase of steps may name its own state: its agent works it again.
+- **The next builder is told why its ticket came back**, before anything else: which step failed, on which commit, the
+  reason, and the end of the command's output (2,000 characters) or the start of the agent's report (4,000). A builder
+  outside the machines cannot read the ticket. The output is given as information, not as an order. Only the latest
+  return is told, also a no of a person and what the orchestrator sent back with a note, and nothing once the ticket
+  has gone on past that step (`src/kairos/floor/returned.py`).
 - **At most twice** for one ticket and phase: the third failure is handed to the orchestrator, and the ticket stays
   where it is. It chooses one with `choose_after_failure` (`src/kairos/floor/orchestrator.py`): try again, send back
   with a note, change the ticket (after an edit of it), ask the owner, or give it up. A failed step is never passed:
