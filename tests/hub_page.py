@@ -20,6 +20,10 @@ window.type = (el, text) => {
 window.button = (text) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === text);
 window.field = (text) => [...document.querySelectorAll('.lab')]
   .find((l) => l.firstElementChild.textContent.trim() === text)?.querySelector('input, textarea, select');
+// A row of the settings, by what it is called; it is open once `open` pressed it.
+window.row = (title) => [...document.querySelectorAll('.set')]
+  .find((r) => r.querySelector('.set-name > span').textContent.trim() === title);
+window.open_row = async (title) => { row(title).querySelector('.set-line').click(); await pause(); };
 // The page takes up what changed after its next frame, and what it asked the hub for after the answer,
 // which on a busy machine may both come later than `ms`: so it waits for them as well (chrome.SETTLE).
 window.pause = (ms = 60) => settled(ms);

@@ -23,21 +23,21 @@ export function Field({ face, line, open, set, ...more }) {
 }
 
 // The pages there are, each with what it is. Those of the project you look at come first.
-function pagesOf({ project, projects, screens }) {
+function pagesOf({ project, projects, screens, owner }) {
   const base = project && `/p/${project.id}`;
   return [
     ...(project ? [
       ...PAGES.map(([id, title]) => ({ to: `${base}/${id}`, title, what: project.name })),
       { to: `${base}/screens/links`, title: 'Links', what: project.name },
       ...screens.map((s) => ({ to: `${base}/screens/${s.id}`, title: s.title, what: `Page of ${project.name}` })),
-      ...(mayRule(project) ? [{ to: `${base}/settings`, title: `Settings of ${project.name}`, what: 'Settings' }, { to: `${base}/settings/branches`, title: 'Branches', what: `Settings of ${project.name}` }] : []),
+      ...(mayRule(project) ? [{ to: `${base}/settings`, title: `Settings of ${project.name}`, what: 'Settings' }, ...['Flow', 'Agents', 'Jobs'].map((title) => ({ to: `${base}/settings/${title.toLowerCase()}`, title, what: `Settings of ${project.name}` })), { to: `${base}/settings/branches`, title: 'Branches', what: `Settings of ${project.name}` }] : []),
     ] : []),
     ...projects.filter((p) => p.id !== project?.id).map((p) => ({ to: `/p/${p.id}/board`, title: p.name, what: 'Project' })),
-    { to: '/', title: 'All projects', what: '' }, { to: '/settings', title: 'Settings', what: 'You, people, machines and keys' },
+    { to: '/', title: 'All projects', what: '' }, { to: '/settings', title: 'Settings', what: 'You, your devices and machines' }, ...(owner ? [{ to: '/settings/people', title: 'People', what: 'Settings' }] : []), { to: '/settings/claude-code', title: 'Claude Code', what: 'Settings' },
   ];
 }
 
-function Finder({ face, close, project, projects, screens }) {
+function Finder({ face, close, project, projects, screens, owner }) {
   const [words, setWords] = useState('');
   const [everywhere, setEverywhere] = useState(false);
   const [found, setFound] = useState([]);
@@ -57,7 +57,7 @@ function Finder({ face, close, project, projects, screens }) {
 
   const name = (id) => projects.find((p) => p.id === id)?.name || id;
   const typed = words.trim().toLowerCase();
-  const pages = pagesOf({ project, projects, screens }).filter((one) => one.title.toLowerCase().includes(typed));
+  const pages = pagesOf({ project, projects, screens, owner }).filter((one) => one.title.toLowerCase().includes(typed));
   const AT = { doc: 'docs', ticket: 'board', page: 'screens' };
   const ofHub = found.map((f) => ({ to: `/p/${f.project}/${AT[f.kind]}/${f.ref}`, title: f.title, part: f.part, what: f.kind === 'page' ? `Page of ${name(f.project)}` : [f.kind === 'doc' && 'Document', !scope && name(f.project)].filter(Boolean).join(', ') }));
   // Pages first: they are known at once, so the row that is lit does not move when the hub answers. Each one once.

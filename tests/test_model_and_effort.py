@@ -136,6 +136,13 @@ def test_offers_that_are_too_large_are_refused() -> None:
 MENU = """[...document.querySelector('[aria-label="%s of Builder"]').options].map((o) => [o.value, o.text])"""
 
 
+def _open_builder(page: Any) -> None:
+    """Its fields stand only in its row, once that is open."""
+    page.js("""[...document.querySelectorAll('.set-line')]
+      .find((b) => b.textContent.startsWith('Builder')).click()""")
+    until(lambda: page.js("""document.querySelector('[aria-label="Model of Builder"]') !== null"""))
+
+
 def _pick(page: Any, menu: str, value: str) -> None:
     page.js(f"""(() => {{ const el = document.querySelector('[aria-label="{menu} of Builder"]');
       el.value = {json.dumps(value)}; el.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()""")
@@ -157,6 +164,7 @@ def test_the_menus_show_what_the_runner_reported(
 ) -> None:
     sessions.hello(store, 'box', BOX)
     with settings_page(store, tmp_path, chromium) as page:
+        _open_builder(page)
         assert page.js(MENU % 'Model') == [
             ['', "The machine's own choice"], ['big', 'Big one'], ['tiny', 'Tiny'],
         ]  # fmt: skip
@@ -177,6 +185,7 @@ def test_a_model_that_is_not_in_the_list_stays(
     sessions.hello(store, 'box', BOX)
     _choose(store, model='claude-old-1', effort='high')  # nor does this machine offer that effort
     with settings_page(store, tmp_path, chromium) as page:
+        _open_builder(page)
         value = """document.querySelector('[aria-label="%s of Builder"]').value"""
         assert page.js(value % 'Model') == 'claude-old-1'
         assert ['claude-old-1', 'claude-old-1'] in page.js(MENU % 'Model')
@@ -198,6 +207,7 @@ def test_an_agent_with_a_program_of_its_own_gets_the_menu_of_that_program(
     sessions.hello(store, 'box', WITH_CLOUD)
     _choose(store, runs='claude-cloud')
     with settings_page(store, tmp_path, chromium) as page:
+        _open_builder(page)
         assert page.js(MENU % 'Model') == [['', "The machine's own choice"], ['far', 'Far one']]
         assert page.js(MENU % 'Effort') == [['', "The agent's own default"]]
 
@@ -212,12 +222,14 @@ def test_the_page_says_where_no_effort_is_taken(
     look = json.dumps(json.dumps({'theme': theme, 'right': False, 'notify': False}))
     for width in (1440, 1000, 390):
         with settings_page(store, tmp_path, chromium, width=width) as page:
+            _open_builder(page)
             assert page.shows(f'{CLOUD} takes no effort')
             page.js(
                 f"localStorage.setItem('kairos.look', {look}); localStorage.setItem('kairos.chat', 'false')"
             )
             page.js('window.old = true')
             page.send('Page.reload')
-            until(lambda: page.js("!window.old && document.querySelector('table.table') !== null"))
+            until(lambda: page.js("!window.old && document.querySelector('.set') !== null"))
+            _open_builder(page)
             assert page.js('document.documentElement.scrollWidth <= innerWidth')
             _look(page, f'agents-{width}', theme)

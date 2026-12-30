@@ -2,6 +2,7 @@
 its tabs together, so they share the one on which the hub tells what changed (KAI-414). It belongs to none
 of them: whichever closes, the others still hear."""
 
+import asyncio
 import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -49,20 +50,55 @@ window.Notification = class {
 };
 """
 
+# Notes when this tab hears that the connection is there. While `apart`, the tab does not join the shared one.
+JOINS = """{
+  const post = MessagePort.prototype.postMessage, Own = window.EventSource, Shared = window.SharedWorker;
+  const waits = [];
+  window.apart = false;
+  window.join = () => { apart = false; waits.splice(0).forEach((go) => go()); };
+  MessagePort.prototype.postMessage = function (...said) {
+    const go = () => post.apply(this, said);
+    if (apart && said[0] === 'join') waits.push(go); else go();
+  };
+  window.EventSource = class extends Own {
+    constructor(at) {
+      super(at);
+      this.addEventListener('open', ({ data }) => { if (data) window.joined = true; });
+    }
+  };
+  if (Shared) window.SharedWorker = class extends Shared {
+    constructor(...how) {
+      super(...how);
+      this.port.addEventListener('message', ({ data }) => { if (data.version) window.joined = true; });
+    }
+  };
+}"""
+ALONE = 'delete window.SharedWorker;'
+
 
 class Front:
-    """What stands before the hub. While `cut`, it ends the news and refuses new connections for it."""
+    """What stands before the hub. While `cut`, it ends the news and refuses new connections for it.
+    While `held`, a new connection for news waits; while `late`, the answer of that address waits, after the
+    hub has read it."""
 
     def __init__(self, hub: Any) -> None:
         self.hub = hub
         self.state = hub.state
         self.cut = False
         self.refused = 0
+        self.held = False
+        self.late = ''
+        self.read = 0  # how many answers were held back
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if self.late and scope.get('path') == self.late:
+            await self._later(scope, receive, send)
+            return
         if scope.get('path') != '/api/news':
             await self.hub(scope, receive, send)
             return
+        while self.held:
+            await asyncio.sleep(0.01)
         if self.cut:
             self.refused += 1
             await send({'type': 'http.response.start', 'status': 503, 'headers': []})
@@ -80,6 +116,16 @@ class Front:
             await send(message)
 
         await self.hub(scope, receive, passed)
+
+    async def _later(self, scope: Any, receive: Any, send: Any) -> None:
+        async def later(message: Any) -> None:
+            if message['type'] == 'http.response.start':
+                self.read += 1
+                while self.late:
+                    await asyncio.sleep(0.01)
+            await send(message)
+
+        await self.hub(scope, receive, later)
 
 
 @pytest.fixture
@@ -100,7 +146,8 @@ type Open = Callable[..., list[HubPage]]
 @pytest.fixture
 def tabs(store: Store, project: str, address: str, chromium: Chromium) -> Iterator[Open]:
     """Opens tabs in one browser context until there are so many, each on a page of its own."""
-    tickets_write.add(store, OWNER, 'thing', 'Bread', key='T-1', body='Sourdough')
+    # Ready: the board keeps ideas behind one word, with their number.
+    tickets_write.add(store, OWNER, 'thing', 'Bread', key='T-1', body='Sourdough', state='ready')
     docs.save(store, OWNER, 'thing', 'plan', 'Bake at dawn', title='The plan')
     docs.save(store, OWNER, 'thing', 'oven', 'Hot stones', title='The oven')
     made: list[HubPage] = []
@@ -226,3 +273,67 @@ def test_where_tabs_cannot_share_each_listens_by_itself(tabs: Open, store: Store
     two = tabs(2, first=without)
     _hears(two, store)
     _hears(two, store)
+
+
+# What changes between the first answers of a page and its connection for news (KAI-416)
+
+
+@pytest.mark.parametrize('how', ['', ALONE], ids=['shared', 'by itself'])
+def test_what_changes_before_the_first_connection_is_shown_once_it_is_there(
+    tabs: Open, store: Store, front: Front, how: str
+) -> None:
+    front.held = True
+    one = tabs(1, first=how + JOINS)
+    one[0].settle()
+    asks.ask(store, OWNER, 'thing', 'Asked before the news?', '', ['Yes', 'No'])
+    one[0].settle(300)
+    assert not one[0].js('window.joined || document.title.startsWith("(1)")')
+    front.held = False
+    _shows(one, 1)
+
+
+def test_what_changes_before_a_tab_joins_the_shared_connection_is_shown_once_it_has(
+    tabs: Open, store: Store
+) -> None:
+    _hears(tabs(1), store)
+    two = tabs(2, first=JOINS + 'window.apart = true;')
+    two[1].settle()
+    asks.ask(store, OWNER, 'thing', 'Asked before it joined?', '', ['Yes', 'No'])
+    _shows(two[:1], 2)  # the shared connection has told this, and tells it no more
+    two[1].settle(300)
+    assert two[1].js('!window.joined && document.title.startsWith("(1)")')
+    two[1].js('join()')
+    _shows(two, 2)
+
+
+def test_an_answer_read_before_the_connection_and_come_after_it_is_asked_again(
+    tabs: Open, store: Store, front: Front
+) -> None:
+    one = tabs(1, first=ALONE + JOINS)[0]
+    one._load('/web/mark.svg')
+    one.settle(300)  # the page that is left asks once more as its connection ends: not that answer is meant
+    front.held, front.late = True, '/api/overview'
+    one._load('/')
+    until(lambda: front.read)
+    asks.ask(store, OWNER, 'thing', 'Asked in between?', '', ['Yes', 'No'])
+    front.held = False
+    one.wait('window.joined')
+    front.late = ''
+    _shows([one], 1)
+
+
+@pytest.mark.parametrize('how', ['', ALONE], ids=['shared', 'by itself'])
+def test_a_page_that_loads_while_nothing_changes_fetches_nothing_twice(
+    tabs: Open, front: Front, how: str
+) -> None:
+    front.held = True
+    one = tabs(1, first=how + JOINS)[0]
+    one.settle()
+    asked = "performance.getEntriesByType('resource').map((r) => r.name).filter((at) => at.includes('/api/'))"
+    before = one.js(asked)
+    assert any(at.endswith('/api/overview') for at in before)
+    front.held = False
+    one.wait('window.joined')
+    one.settle(500)  # longer than the page waits before it fetches again
+    after = [at for at in one.js(asked) if not at.endswith('/api/news')]
+    assert after == [at for at in before if not at.endswith('/api/news')]

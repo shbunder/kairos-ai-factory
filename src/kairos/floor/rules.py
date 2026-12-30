@@ -249,9 +249,8 @@ def _one_at_a_time(here: Scene, wish: Wish) -> Reason | None:
     n = sum(not _far(machine, one['agent']) for one in at_work)
     if n < most:
         return None
-    text = (
-        f'{machine["name"]} runs {most} of the Horae at a time, and {n} {"is" if n == 1 else "are"} at work'
-    )
+    jobs = projects.counted(most, 'job')
+    text = f'{machine["name"]} runs {jobs} at a time, and {n} {"is" if n == 1 else "are"} at work'
     return Reason('horae', f'{text}: it can start when one ends.')
 
 
@@ -269,7 +268,7 @@ def _keeps_failing(here: Scene, wish: Wish) -> Reason | None:
         return None
     return Reason(
         'failing',
-        f'It failed {FAILS} times in a row: it can start when somebody says on the schedule to try it again.',
+        f'It failed {FAILS} times in a row: it can start when somebody presses Try again at the job.',
     )
 
 
@@ -394,7 +393,7 @@ def _no_machine(here: Scene, wish: Wish) -> Reason | None:
 def _is_archived(here: Scene, wish: Wish) -> Reason | None:
     if not here.project['archived']:
         return None
-    return Reason('archived', 'This project is archived, so no session on a schedule starts in it.')
+    return Reason('archived', 'This project is archived, so no job starts in it.')
 
 
 FRESH = 1200.0  # seconds: a runner reads the plan every ten minutes, so older numbers are old

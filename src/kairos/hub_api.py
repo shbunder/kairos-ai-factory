@@ -266,11 +266,12 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get('/api/news')
     async def news(request: Request, who: Who = person) -> StreamingResponse:
-        """Tells an open page which version is here, and what to fetch again. Never the data itself."""
+        """Tells an open page which version is here, and what to fetch again. Never the data itself.
+        The id of each is how far the news is with it: what was read before that may be old."""
 
         async def stream() -> AsyncGenerator[str]:
             after = store.count
-            yield f'event: open\ndata: {json.dumps({"version": hub.state.version})}\n\n'
+            yield f'event: open\ndata: {json.dumps({"version": hub.state.version})}\nid: {after}\n\n'
             while not (store.over or await request.is_disconnected()):
                 after, topics = await asyncio.to_thread(store.news, after, NEWS_WAIT)
                 try:  # they may have been taken out of a project, or let go, while this page was open
@@ -278,7 +279,7 @@ def _project_routes(hub: FastAPI, store: Store, door: Door) -> None:
                 except Refused:
                     return
                 theirs = [(project, topic) for project, topic in topics if _may_hear(now_is, project)]
-                yield f'data: {json.dumps(theirs)}\n\n' if theirs else ': still here\n\n'
+                yield f'data: {json.dumps(theirs)}\nid: {after}\n\n' if theirs else ': still here\n\n'
 
         return StreamingResponse(
             stream(),
@@ -293,7 +294,7 @@ def _ticket_routes(hub: FastAPI, store: Store, door: Door) -> None:
 
     @hub.get(base)
     def board(project: str, who: Who = person) -> list[Row]:
-        return floor_board.board(store, who, project)
+        return floor_board.board(store, who, project, drawn=True)
 
     @hub.post(base)
     def add(project: str, told: Json, who: Who = person) -> Row:
@@ -399,6 +400,10 @@ def _decision_routes(hub: FastAPI, store: Store, door: Door) -> None:
     @hub.get('/api/projects/{project}/history')
     def days(project: str, who: Who = person, show: str = history.ALL, before: str = '') -> Row:
         return history.days(store, who, project, show, before)
+
+    @hub.get('/api/projects/{project}/finished')
+    def finished(project: str, who: Who = person, days: int = history.WALL) -> Row:
+        return history.wall(store, who, project, days)
 
     @hub.get('/api/projects/{project}/history/{day}')
     def one_day(project: str, day: str, who: Who = person, show: str = history.ALL) -> Row:

@@ -319,7 +319,7 @@ def test_a_job_that_failed_says_when_it_runs_next(bare: Store) -> None:
     bare.run('UPDATE schedule SET due = 1')
     assert _wrong(bare)['next']
     schedule.remove(bare, OWNER, 'thing', id)
-    assert _wrong(bare)['next'] == 'It is not on the schedule, so it does not run again by itself.'
+    assert _wrong(bare)['next'] == 'The job is off, so it does not run again by itself.'
 
 
 def test_a_command_that_failed_stands_once_and_knows_its_job(bare: Store) -> None:
@@ -487,6 +487,7 @@ def test_only_the_old_pages_are_moved() -> None:
         '/p/a/activity/',
         '/p/a/branches',
         '/p/a/branches?chat=1',
+        '/p/a/settings/schedule',
         '/p/a/history',
         '/p/a/docs/decisions',
         '/decisions',
@@ -502,6 +503,7 @@ def test_only_the_old_pages_are_moved() -> None:
         '/p/a/history',
         '/p/a/board',
         '/p/a/settings/branches?chat=1',
+        '/p/a/settings/jobs',
         None,
         None,
         None,

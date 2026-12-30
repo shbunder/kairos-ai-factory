@@ -86,7 +86,7 @@ def test_no_machine_is_asked_for_it_and_the_owner_gets_no_question_that_it_is_mi
         assert needs.MACHINE not in asked_of
     # No question names the word; T-2 may not go to the cloud, so the owner is asked about node alone.
     asked = [r['question'] for r in store.all("SELECT question FROM asks WHERE says = 'needs'")]
-    assert asked == ['T-2 needs node, and no machine has all of them. Nothing starts on it until one does.']
+    assert asked == ['T-2 needs node, and no machine has it. Nothing starts on it until one has.']
     assert _where(store, floor, 'T-1', role)[1] == 'claude-code'
 
 

@@ -124,7 +124,7 @@ def next_words(store: Store, project: str, id: str) -> str:
     if line is None:
         return ''
     if _stuck(store, line):
-        return 'It does not start again by itself: say so in the project settings, under Schedule.'
+        return 'It does not start again by itself: say so in the project settings, under Jobs.'
     if line['due'] <= now():
         return 'It starts again as soon as it can.'
     due = datetime.fromtimestamp(line['due'])
@@ -185,7 +185,7 @@ def add(store: Store, who: Who, project: str, given: Row) -> Row:
             due=due_of(line, now()),
             made=now(),
         )
-        tickets.note(store, project, None, 'project', f'On the schedule now: {_said(line)}', who)
+        tickets.note(store, project, None, 'project', f'New job: {_said(line)}', who)
     store.tell(project, 'schedule')
     return get(store, project, id)
 
@@ -216,7 +216,7 @@ def change(store: Store, who: Who, project: str, id: str, given: Row) -> Row:
             if 'own_words' in chosen:
                 chosen['own_by'] = _by(who)
             store.set('schedule', {'project': project, 'id': id}, **chosen)
-            tickets.note(store, project, None, 'project', f'Changed on the schedule: {_said(line)}', who)
+            tickets.note(store, project, None, 'project', f'Changed the job {_said(line)}', who)
     store.tell(project, 'schedule')
     return get(store, project, id)
 
@@ -266,7 +266,7 @@ def remove(store: Store, who: Who, project: str, id: str) -> None:
         line = get(store, project, id)
         _check_allowed(store, who, project, [], None)
         store.run('DELETE FROM schedule WHERE project = ? AND id = ?', project, id)
-        tickets.note(store, project, None, 'project', f'Off the schedule: {line["name"]}', who)
+        tickets.note(store, project, None, 'project', f'Took off the job {line["name"]}', who)
     store.tell(project, 'schedule')
 
 

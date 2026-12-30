@@ -89,7 +89,7 @@ VIEWS = {'owner': OWNER_VIEW, 'member': OTHER_VIEW, 'guest': OTHER_VIEW}
 CARDS = """(() => [...document.querySelectorAll('.machine')].map((c) => {
   const box = c.getBoundingClientRect();
   return {
-    name: c.querySelector('h3').textContent,
+    name: c.querySelector('.set-name > span').textContent,
     text: c.textContent,
     inside: [...c.querySelectorAll('p')].every((p) => {
       const r = p.getBoundingClientRect();
@@ -115,6 +115,8 @@ def _open(
     monkeypatch.setattr(test_asks_stay, 'HARNESS', html)
     page = open_page(width, 900, theme)
     page.wait('document.querySelector(".machine")')
+    page.js("document.querySelectorAll('.set-line').forEach((row) => row.click())")  # what a row holds
+    page.js('new Promise((done) => setTimeout(done, 60))')
     cards = page.js(CARDS)
     assert page.js('document.documentElement.scrollWidth <= window.innerWidth'), (view, width, theme)
     return cards

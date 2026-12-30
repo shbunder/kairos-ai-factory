@@ -74,7 +74,7 @@ SAYS = {
     'ticket_full': 'asked the owner whether a ticket that had all its builder starts goes on: nothing starts'
     ' on it until the owner says Go on or Stop',
     'needs': 'asked the owner about a ticket whose needs no machine has all of: nothing starts on it'
-    ' until one does',
+    ' until one has',
     'day_full': 'told the owner: this project had all the sessions it may have in 24 hours. Nothing more'
     ' starts until older ones are a day old',
     'outside': 'told the owner: a branch that a step of the flow moves moved in another way. Kairos changed'

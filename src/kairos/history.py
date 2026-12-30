@@ -84,6 +84,36 @@ def days(store: Store, who: Who, project: str, show: str = ALL, before: str = ''
     return {'today': today.isoformat(), 'days': out, 'older': end.isoformat() if newest else ''}
 
 
+WALL = 14  # days of the wall of what was finished: History has fourteen, the board asks for seven
+WALL_MOST = 60
+
+
+def wall(store: Store, who: Who, project: str, days: int = WALL) -> Row:
+    """What was finished on each of the last days, today last: the same tickets that History counts as
+    finished on that day, each with its title, the last finished first."""
+    who.may_use(project)
+    if not 1 <= days <= WALL_MOST:
+        raise Refused(f'The wall has from 1 to {WALL_MOST} days, not {days}.')
+    settings = projects.get(store, project)['settings']
+    today = datetime.fromtimestamp(clock.now()).date()
+    titles = {
+        row['key']: row['title']
+        for row in store.all('SELECT key, title FROM tickets WHERE project = ?', project)
+    }
+    out = []
+    for back in range(days - 1, -1, -1):
+        day = today - timedelta(days=back)
+        keys = list(tickets.finished(store, project, settings, _start(day), _start(day + timedelta(days=1))))
+        out.append(
+            {
+                'day': day.isoformat(),
+                'n': len(keys),
+                'tickets': [{'key': key, 'title': titles.get(key, key)} for key in reversed(keys)],
+            }
+        )
+    return {'today': today.isoformat(), 'days': out}
+
+
 def one_day(store: Store, who: Who, project: str, day: str, show: str = ALL) -> Row:
     """Everything of one day, for who asks for more than its first rows."""
     who.may_use(project)
@@ -266,5 +296,5 @@ def _finish(store: Store, who: Who, project: str, rows: list[Row]) -> None:
         else:  # an older line names its line of the schedule only in its words
             named = [id for name, id in names.items() if row['text'].startswith(f'{name} ')]
             after = schedule.next_words(store, project, row.get('schedule') or (named or [''])[-1])
-            after = after or 'It is not on the schedule, so it does not run again by itself.'
+            after = after or 'The job is off, so it does not run again by itself.'
         row['next'] = f'{row["next"]} {after}'.strip()
