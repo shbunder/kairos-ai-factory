@@ -57,6 +57,10 @@ class PageServer(http.server.ThreadingHTTPServer):
     request_queue_size = 128
 
 
+# On a Mac, headless Chromium draws to the beat of the display. While the display sleeps no frame comes: no
+# requestAnimationFrame, no screenshot, no touch or drag, and every page test fails waiting (KAI-436). Without
+# the limit it draws when there is something to draw. Linux keeps a beat of its own, which this would hurry.
+BEAT = ['--disable-frame-rate-limit'] if sys.platform == 'darwin' else []
 WAIT = 30  # seconds for Chromium to write its DevToolsActivePort, which it does once it has started
 # Seconds a test waits for what it expects, on a page or in the hub: a second or two, and many more on a busy
 # machine. Under a minute: a program that a test starts and Kairos must end would end by itself then. Under
@@ -232,6 +236,7 @@ class Chromium:
                     f'--host-resolver-rules=MAP {ELSEWHERE} 127.0.0.1',
                     '--remote-debugging-port=0',
                     f'--user-data-dir={profile}',
+                    *BEAT,
                     'about:blank',
                 ],
                 stdout=subprocess.DEVNULL,
